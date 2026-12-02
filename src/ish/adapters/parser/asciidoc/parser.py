@@ -46,6 +46,16 @@ class AsciiDocParser(SectionParser):
         # file, and build_parsers() sets the cap here.
         self.limit = MAX_CHUNK_CHARS
 
+    @property
+    def encodings(self) -> tuple[str, ...]:
+        """Return the encodings to try for an included file that is not UTF-8."""
+        return self._expander.encodings
+
+    @encodings.setter
+    def encodings(self, names: tuple[str, ...]) -> None:
+        # build_parsers() sets the encodings of the settings here.
+        self._expander.encodings = tuple(names)
+
     def _blocks(
         self, lines: list[str], expanded: list[str], start: int, end: int
     ) -> list[tuple[int, int]]:

@@ -7,6 +7,7 @@ from pathlib import Path
 
 from ish.application.ports.parser import ParseError, Parser
 from ish.domain.chunk import Chunk
+from ish.domain.text import check_encodings, decode
 
 log = logging.getLogger(__name__)
 
@@ -49,7 +50,12 @@ class Scan:
         grepable: Sequence[str] = (),
         root: Path | None = None,
         anchor: Path | None = None,
+        encodings: Sequence[str] = (),
     ) -> None:
+        # The encodings to try for a file that is not UTF-8. Check the
+        # names here, so a misspelled one stops the run before the walk.
+        check_encodings(encodings)
+        self._encodings = tuple(encodings)
         # The tree an include pattern is anchored at. Without one, a
         # pattern is matched against the whole path.
         self._root = root
@@ -203,7 +209,7 @@ class Scan:
         """
         log.debug("Parsing %s", path)
         try:
-            source = path.read_text(encoding="utf-8")
+            source = decode(path.read_bytes(), self._encodings)
         except (OSError, UnicodeDecodeError) as exc:
             self._unreadable.append(path)
             log.info("Cannot read %s: %s", path, exc)

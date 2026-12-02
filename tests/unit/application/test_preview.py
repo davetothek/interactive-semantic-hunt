@@ -81,6 +81,28 @@ class TestFailures:
         assert "Cannot read" in load_text(chunk(target, 1, 1))
 
 
+class TestEncodings:
+    """Verify that a preview reads a file in the configured encodings."""
+
+    def test_load_text_reads_the_configured_encoding(self, tmp_path: Path) -> None:
+        target = tmp_path / "a.py"
+        target.write_bytes("one\r\nblåbær\r\n".encode("cp1252"))
+        assert load_text(chunk(target, 2, 2), ("cp1252",)) == "blåbær\n"
+
+    def test_load_text_explains_a_file_no_encoding_reads(self, tmp_path: Path) -> None:
+        target = tmp_path / "a.py"
+        target.write_bytes("blåbær\n".encode("cp1252"))
+        assert load_text(chunk(target, 1, 1)).startswith(f"Cannot read {target}")
+
+    def test_read_lines_reads_the_configured_encoding(self, tmp_path: Path) -> None:
+        from ish.application.preview import read_lines
+
+        target = tmp_path / "a.py"
+        target.write_bytes("# ウォッチドッグ\n".encode("shift_jis"))
+        assert read_lines(chunk(target, 1, 1), ("shift_jis",)) == "# ウォッチドッグ\n"
+        assert read_lines(chunk(target, 1, 1)) is None
+
+
 class TestReadLines:
     """read_lines gives the real text or nothing, never an explanation."""
 

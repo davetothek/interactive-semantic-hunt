@@ -46,6 +46,7 @@ from ish.application.search import Search
 from ish.application.sources import Sources, read_sources
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
+from ish.domain.text import decode
 from ish.interfaces import completion, heartbeat
 from ish.settings import Settings, load_settings
 
@@ -444,7 +445,8 @@ class Ish:
         if root not in path.parents:
             return None
         try:
-            lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+            raw = path.read_bytes()
+            lines = decode(raw, self.settings.encodings).splitlines(keepends=True)
         except (OSError, UnicodeDecodeError):
             return None
         if first > len(lines):

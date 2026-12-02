@@ -287,6 +287,22 @@ class TestCache:
 class TestParser:
     """The AsciiDoc parser embeds resolved text, on the lines of the file."""
 
+    def test_an_include_reads_in_the_encodings_of_the_parser(
+        self, tmp_path: Path
+    ) -> None:
+        (tmp_path / "part.adoc").write_bytes("|RÉG |0x1\n".encode("cp1252"))
+        doc = tmp_path / "spec.adoc"
+        doc.write_text("= Spec\n\n== Regs\ninclude::part.adoc[]\n")
+        parser = AsciiDocParser()
+        assert parser.encodings == ()
+        unread = parser.parse(doc, doc.read_text())
+        assert "include::part.adoc[]" in unread[-1].text
+
+        parser = AsciiDocParser()
+        parser.encodings = ("cp1252",)
+        chunks = parser.parse(doc, doc.read_text())
+        assert "|RÉG |0x1\n" in chunks[-1].text
+
     def test_a_section_holds_the_rows_it_includes(self, spec: Path) -> None:
         chunks = AsciiDocParser().parse(spec, spec.read_text())
         registers = next(c for c in chunks if c.symbol == "Spec > Registers")

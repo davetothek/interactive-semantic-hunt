@@ -8,6 +8,16 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+
+- The `encodings` option names the encodings to try for a source file
+  that is not UTF-8, in order, such as `encodings = ["shift_jis",
+  "cp1252"]`. ish indexed no such file before. It said only that the file
+  could not be read. The scan, the preview, and the reader of an answer
+  all use the same encodings, so line numbers agree.
+- A file that starts with a UTF-16 or UTF-32 byte order mark is read in
+  that encoding.
+
 ## 0.14.1 - 2026-11-24
 
 ### Changed

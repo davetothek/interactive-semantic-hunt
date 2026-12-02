@@ -26,6 +26,8 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ish.domain.text import decode
+
 log = logging.getLogger(__name__)
 
 # Includes nest: a document includes an attribute file that includes
@@ -71,6 +73,9 @@ class Expander:
     """
 
     def __init__(self) -> None:
+        # The encodings to try for an included file that is not UTF-8.
+        # The parser sets them, so an include reads as the scan reads.
+        self.encodings: tuple[str, ...] = ()
         self._files: dict[Path, tuple[float, list[str]]] = {}
         # A file of definitions alone, and the attributes it reads that it
         # does not define itself. None for a file that shows text.
@@ -193,7 +198,8 @@ class Expander:
         if cached and cached[0] == stamp:
             return cached[1]
         try:
-            lines = file.read_text(encoding="utf-8").splitlines(keepends=True)
+            raw = file.read_bytes()
+            lines = decode(raw, self.encodings).splitlines(keepends=True)
         except (OSError, UnicodeDecodeError):
             context.missing.add(file)
             return None
