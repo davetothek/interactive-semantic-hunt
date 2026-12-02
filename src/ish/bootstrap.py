@@ -140,6 +140,10 @@ def build_parsers(settings: Settings) -> list[Parser]:
         # port does not name the attribute, so the write is a cast.
         if hasattr(built, "limit"):
             cast(Any, built).limit = cap
+        # A parser that reads files of its own, such as the includes of
+        # AsciiDoc, reads them in the encodings the scan uses.
+        if hasattr(built, "encodings"):
+            cast(Any, built).encodings = settings.encodings
         parsers.append(
             CountLimited(
                 SizeLimited(built, limit=cap), limit=settings.max_chunks, head=cap
@@ -168,6 +172,7 @@ def build_reader(settings: Settings) -> Callable[[Chunk], str | None]:
     from collections import OrderedDict
 
     from ish.application.preview import read_lines
+    from ish.domain.text import decode
 
     parsers = {parser.language: parser for parser in build_parsers(settings)}
     parsed: OrderedDict[tuple[Path, float], dict[tuple[int, int], str]] = OrderedDict()
@@ -188,7 +193,7 @@ def build_reader(settings: Settings) -> Callable[[Chunk], str | None]:
         texts = parsed.get(key)
         if texts is None and parser is not None:
             try:
-                source = chunk.path.read_text(encoding="utf-8")
+                source = decode(chunk.path.read_bytes(), settings.encodings)
                 texts = {
                     (c.start_line, c.end_line): c.text
                     for c in parser.parse(chunk.path, source)
@@ -200,7 +205,7 @@ def build_reader(settings: Settings) -> Callable[[Chunk], str | None]:
             if len(parsed) > keep:
                 parsed.popitem(last=False)
         text = (texts or {}).get((chunk.start_line, chunk.end_line))
-        return text if text is not None else read_lines(chunk)
+        return text if text is not None else read_lines(chunk, settings.encodings)
 
     return read
 
@@ -880,6 +885,7 @@ def build_scan(
         grepable=[entry.path for entry in parse_grepable(settings.grepable)],
         root=root,
         anchor=checkout,
+        encodings=settings.encodings,
     )
 
 

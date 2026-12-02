@@ -34,6 +34,19 @@ def test_build_scan_wires_the_use_case(tmp_path) -> None:
     assert isinstance(bootstrap.build_scan(Settings(), tmp_path), Scan)
 
 
+def test_build_scan_reads_the_configured_encodings(tmp_path) -> None:
+    legacy = tmp_path / "legacy.py"
+    legacy.write_bytes("def café():\n    pass\n".encode("cp1252"))
+    scan = bootstrap.build_scan(Settings(encodings=("cp1252",), git=False), tmp_path)
+    assert [c.symbol for c in scan.run(tmp_path)] == ["café"]
+
+
+def test_build_parsers_gives_asciidoc_the_configured_encodings() -> None:
+    built = bootstrap.build_parsers(Settings(encodings=("cp1252", "shift_jis")))
+    asciidoc = next(p for p in built if p.language == "asciidoc")
+    assert asciidoc._inner._inner.encodings == ("cp1252", "shift_jis")
+
+
 class TestGrepableWiring:
     def test_the_scan_leaves_a_grepable_path_out(self, tmp_path) -> None:
         (tmp_path / "gen").mkdir()
@@ -1553,6 +1566,14 @@ class TestReader:
         doc.write_text("one\ntwo\n")
         read = bootstrap.build_reader(Settings())
         assert read(self._chunk(doc, 2, 2, "text")) == "two\n"
+
+    def test_the_reader_reads_the_configured_encodings(self, tmp_path: Path) -> None:
+        (tmp_path / "part.adoc").write_bytes("|RÉG |0x1\n".encode("cp1252"))
+        doc = tmp_path / "spec.adoc"
+        doc.write_bytes("= Spéc\n\n== Regs\ninclude::part.adoc[]\n".encode("cp1252"))
+        read = bootstrap.build_reader(Settings(encodings=("cp1252",)))
+        assert read(self._chunk(doc, 3, 4)) == "== Regs\n|RÉG |0x1\n"
+        assert read(self._chunk(doc, 1, 1, "text")) == "= Spéc\n"
 
     def test_a_gone_file_reads_as_nothing(self, tmp_path: Path) -> None:
         read = bootstrap.build_reader(Settings())

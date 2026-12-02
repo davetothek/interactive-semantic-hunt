@@ -186,6 +186,53 @@ class TestNonUtf8File:
         assert "could not be read" in err
 
 
+class TestEncodings:
+    """Verify that a file that is not UTF-8 reads in the configured encodings."""
+
+    def test_reads_a_file_in_the_first_encoding_that_fits(
+        self, fake_parser: FakeParser, tmp_path: Path
+    ) -> None:
+        legacy = tmp_path / "legacy.py"
+        legacy.write_bytes("# ウォッチドッグ\r\nx = 1\r\n".encode("shift_jis"))
+        nordic = tmp_path / "nordic.py"
+        nordic.write_bytes("# café\n".encode("cp1252"))
+
+        scanner = Scan(parsers=[fake_parser], encodings=("shift_jis", "cp1252"))
+
+        assert scanner.parse_file(legacy)[0].text == "# ウォッチドッグ\nx = 1\n"
+        assert scanner.parse_file(nordic)[0].text == "# café\n"
+
+    def test_reads_a_utf16_file_with_a_byte_order_mark(
+        self, fake_parser: FakeParser, tmp_path: Path
+    ) -> None:
+        wide = tmp_path / "wide.py"
+        wide.write_bytes("x = 'ø'\n".encode("utf-16"))
+
+        chunks = Scan(parsers=[fake_parser]).parse_file(wide)
+
+        assert chunks is not None and chunks[0].text == "x = 'ø'\n"
+
+    def test_a_file_no_encoding_reads_is_unreadable(
+        self,
+        fake_parser: FakeParser,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        bad = tmp_path / "latin1.py"
+        bad.write_bytes("# café\n".encode("cp1252"))
+
+        chunks = Scan(parsers=[fake_parser], encodings=("shift_jis",)).run(tmp_path)
+
+        assert chunks == []
+        assert "could not be read" in capsys.readouterr().err
+
+    def test_an_unknown_encoding_stops_the_scan_before_the_walk(
+        self, fake_parser: FakeParser
+    ) -> None:
+        with pytest.raises(ValueError, match="'cp-1252'"):
+            Scan(parsers=[fake_parser], encodings=("cp-1252",))
+
+
 class TestSyntaxErrorFile:
     """Verify that a parse failure is reported and skipped."""
 

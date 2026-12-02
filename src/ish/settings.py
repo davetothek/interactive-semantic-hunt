@@ -318,6 +318,17 @@ class Settings:
             metavar="LANG",
         ),
     )
+    encodings: tuple[str, ...] = field(
+        default=(),
+        metadata=_opt(
+            INDEXED,
+            "Encodings to try, in order, for a source file that is not UTF-8 "
+            "and has no byte order mark, such as cp1252 or shift_jis. Put an "
+            "encoding that reads every byte, such as latin-1, last.",
+            nargs="+",
+            metavar="ENCODING",
+        ),
+    )
     format: str = field(
         default="plain",
         metadata=_opt(

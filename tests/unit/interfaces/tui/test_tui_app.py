@@ -58,7 +58,9 @@ class FakeSession:
         chunks: Sequence[Chunk] | None = None,
         fail: str = "",
         filters: Filters | None = None,
+        settings: Settings | None = None,
     ) -> None:
+        self.settings = settings or Settings()
         if chunks is None:
             chunks = [chunk("alpha"), chunk("beta", line=5)]
         self._chunks = list(chunks)
@@ -275,6 +277,22 @@ class TestPreview:
                 await _ready(app, pilot)
                 syntax = preview_content(app)
                 assert syntax.lexer.name.lower() == "markdown"
+
+        run(body())
+
+    def test_preview_reads_a_file_in_the_configured_encoding(
+        self, tmp_path: Path
+    ) -> None:
+        source = tmp_path / "legacy.py"
+        source.write_bytes("# blåbær\nx = 1\n".encode("cp1252"))
+        held = Chunk(source, "", "function", "python", "x", 1, 2)
+        session = FakeSession(chunks=[held], settings=Settings(encodings=("cp1252",)))
+        app = IshApp(session, Path("."))
+
+        async def body():
+            async with app.run_test() as pilot:
+                await _ready(app, pilot)
+                assert preview_content(app).code == "# blåbær\nx = 1\n"
 
         run(body())
 
@@ -841,6 +859,7 @@ class TestStaleWorkIsDropped:
 
         def __init__(self, delay: float = 0.25) -> None:
             self.delay = delay
+            self.settings = Settings()
             self.begun: list[str] = []
             self._chunks = [chunk(f"sym{i}") for i in range(5)]
 
@@ -1015,6 +1034,7 @@ class TestTypingBeforeTheIndexOpens:
 
         def __init__(self, delay: float = 0.4) -> None:
             self.delay = delay
+            self.settings = Settings()
             self.queries: list[str] = []
             self._chunks = [chunk("alpha"), chunk("beta", line=5)]
 
@@ -1436,6 +1456,7 @@ class TestPaintBeforeTheScan:
 
         def __init__(self, delay: float = 1.5) -> None:
             self.delay = delay
+            self.settings = Settings()
             self.queries: list[tuple[str, bool]] = []
             self._held = [chunk("alpha"), chunk("beta", line=5)]
             self._fresh = [*self._held, chunk("gamma", line=9)]

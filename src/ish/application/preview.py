@@ -7,24 +7,27 @@ when it was indexed.
 """
 
 import logging
+from collections.abc import Sequence
 
 from ish.domain.chunk import Chunk
+from ish.domain.text import decode
 
 log = logging.getLogger(__name__)
 
 
-def read_lines(chunk: Chunk) -> str | None:
+def read_lines(chunk: Chunk, encodings: Sequence[str] = ()) -> str | None:
     """Return the text a chunk covers, or None when it cannot be read.
 
     Return the chunk's own text when it carries some. Read the file
-    otherwise, and return None when the file is gone, unreadable, or
-    shorter than the chunk, so a caller that needs the real text can
-    leave the chunk out.
+    otherwise, in the first of *encodings* that reads it when it is not
+    UTF-8. Return None when the file is gone, unreadable, or shorter than
+    the chunk, so a caller that needs the real text can leave the chunk
+    out.
     """
     if chunk.text:
         return chunk.text
     try:
-        lines = chunk.path.read_text(encoding="utf-8").splitlines(keepends=True)
+        lines = decode(chunk.path.read_bytes(), encodings).splitlines(keepends=True)
     except (OSError, UnicodeDecodeError):
         return None
     if chunk.start_line > len(lines):
@@ -32,11 +35,12 @@ def read_lines(chunk: Chunk) -> str | None:
     return "".join(lines[chunk.start_line - 1 : chunk.end_line])
 
 
-def load_text(chunk: Chunk) -> str:
+def load_text(chunk: Chunk, encodings: Sequence[str] = ()) -> str:
     """Return the lines a chunk covers, read from the file.
 
     Return the chunk's own text when it already carries some, which is
-    the case for a chunk that has just been parsed. Explain the problem
+    the case for a chunk that has just been parsed. Read a file that is
+    not UTF-8 in the first of *encodings* that reads it. Explain the problem
     in place of the source when the file cannot be read, so a preview
     shows a reason rather than nothing.
     """
@@ -44,7 +48,7 @@ def load_text(chunk: Chunk) -> str:
         return chunk.text
 
     try:
-        lines = chunk.path.read_text(encoding="utf-8").splitlines(keepends=True)
+        lines = decode(chunk.path.read_bytes(), encodings).splitlines(keepends=True)
     except FileNotFoundError:
         return f"{chunk.path} no longer exists.\nRe-index to drop it from results."
     except (OSError, UnicodeDecodeError) as exc:

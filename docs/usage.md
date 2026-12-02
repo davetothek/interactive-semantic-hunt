@@ -451,6 +451,7 @@ builds a language model and sends no text anywhere.
 | `--under REGEX` | Show results only from matching paths |
 | `--type TYPE ...` | Show results only of these kinds: `code`, `doc`, `test`, `config` |
 | `--type-patterns TYPE:REGEX ...` | Say what a path holds, overriding the built-in reading |
+| `--encodings ENCODING ...` | Encodings to try, in order, for a source file that is not UTF-8, such as `cp1252 shift_jis` |
 | `--max-chunks N` | Index a file that yields more chunks than this as one chunk (default 1000) |
 | `--context-tokens N` | How many tokens the model reads of each chunk (default 2048) |
 | `--model NAME` | Override the backend model |

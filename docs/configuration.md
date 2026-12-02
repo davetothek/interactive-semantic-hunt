@@ -130,6 +130,22 @@ one chunk under its own name, and the run says so once. A file that large is
 generated: the largest hand-written file measured split into 374 pieces, the
 register map into 32,768. Raise the limit for a tree that is different.
 
+ish reads a source file as UTF-8. A file that starts with a UTF-16 or
+UTF-32 byte order mark is read in that encoding. A file of another
+encoding is skipped, and the run says so, until `encodings` names it.
+ish tries each name in order and uses the first that reads the whole file:
+
+```toml
+encodings = ["shift_jis", "cp1252"]
+```
+
+Put the more strict encoding first. cp1252 reads nearly every byte, so
+with cp1252 first a Shift_JIS file reads as wrong characters. `shift_jis`
+refuses a line such as `# café`, but reads `# Øl og æbler` as half-width
+katakana, so a tree that holds both is safest with a config file for each
+subtree. An encoding such as `latin-1` reads every byte, so ish never
+tries a name after it.
+
 `--lang` and `--under` narrow what a search *returns*. They never change what is
 indexed, so a narrowed query cannot shrink the index:
 

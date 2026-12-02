@@ -354,7 +354,7 @@ class IshApp(App[Match | None]):
             return
 
         chunk, _ = self._current_results[index]
-        code = load_text(chunk)
+        code = load_text(chunk, self.session.settings.encodings)
         # Highlight with the chunk's own language so every parser renders right.
         syntax = Syntax(
             code,
