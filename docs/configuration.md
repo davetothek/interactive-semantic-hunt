@@ -89,6 +89,53 @@ ish "" . --no-cache --exclude '/generated/' | wc -l  # what the pattern leaves
 If most of a tree is generated, it is usually less work to exclude the
 directory than to name each suffix.
 
+## Index a tree on a server
+
+ish can index a tree of a Subversion repository with no checkout. Name
+each tree in `trees`, in the user file `~/.config/ish/config.toml`:
+
+```toml
+[[trees]]
+name = "specs"
+url = "svn+https://svn.example.com/hw/trunk/docs"
+
+[[trees]]
+name = "release"
+url = "svn://svn.example.com/hw/tags/2.1/docs"
+revision = "48211"
+```
+
+- `svn://`, `svn+ssh://`, and `svn+` before another scheme name
+  Subversion. ish removes `svn+` before it calls `svn`, but keeps
+  `svn+ssh`.
+- With no `revision`, a tree follows the newest commit. With one, it
+  stays at that revision. A revision is a number, `HEAD`, or a date in
+  braces, as `svn` reads it.
+- Every search reads the index of each tree beside its own, and filters
+  its results the same way.
+- `ish --refresh` and `ish-serve` bring each tree up to date after the
+  trees of this machine. A server that cannot be reached stops its own
+  tree, and the run goes on. A search never asks a server.
+- ish lists the tree with `svn list` and reads each file with `svn cat`,
+  into memory. Nothing of the text is written to disk. The index holds
+  where each chunk is, as for any tree. A preview and an answer read the
+  file from the server again.
+- A refresh lists the tree again, and reads only the files whose last
+  revision moved.
+- ish runs `svn` with `--non-interactive`. Save the credentials of the
+  server with `svn` first. ish keeps none.
+- `include`, `exclude`, and `ignore` judge a path from the root of the
+  tree. git ignores nothing in it. A symbolic link is left
+  out. Its target is indexed when it is in the tree.
+- The tree has a root beside the indexes, such as
+  `~/.local/share/ish/trees/specs`. The directory stays empty. A result
+  names a file under it.
+
+A file in a tree cannot set `trees`, because a tree that names a server
+chooses where the credentials of the user go. Name trees in the user
+file, in a file named with `--config`, or on the command line, as
+`--trees NAME=URL` or `NAME=URL=REVISION`.
+
 ## Leave tables out, and let the model grep them
 
 Some generated files hold facts that a question needs, such as one table

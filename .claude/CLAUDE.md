@@ -67,7 +67,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Domain | `src/ish/domain/match.py` | `Match`, a chunk with its score |
 | Domain | `src/ish/domain/location.py` | `Location`, where a chunk sits: lines, pages, slides, cells, sections |
 | Domain | `src/ish/domain/text.py` | `decode()`, the text of a source file: a byte order mark, UTF-8, then the `encodings` option |
-| Composition | `src/ish/bootstrap.py` | Composition root — wiring, selects from the four registries |
+| Composition | `src/ish/bootstrap.py` | Composition root — wiring, selects from the five registries |
 | Composition | `src/ish/settings.py` | Option set — one source of truth for CLI flags and TOML keys |
 | Composition | `src/ish/runtime.py` | The directory where the processes of one user share files while they run |
 | Port | `src/ish/application/ports/parser.py` | `Parser` Protocol and `ParseError` |
@@ -81,6 +81,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Port | `src/ish/application/ports/login_store.py` | `LoginStore` Protocol and `Login`, the hash of a login token as a server keeps it |
 | Port | `src/ish/application/ports/login.py` | `Login` Protocol, `SignedIn`, and `LoginError`: sign this machine in to a server |
 | Application | `src/ish/application/files.py` | `Files`: read a file from the disk, or from the source whose root holds it |
+| Application | `src/ish/application/trees.py` | `Tree`, `parse_trees()`: the trees on a server of the `trees` option |
 | Application | `src/ish/application/scan.py` | Scan use case: discover, accept, parse |
 | Application | `src/ish/application/index.py` | Index use case: staleness, orphans, embedding |
 | Application | `src/ish/application/search.py` | Search use case: refresh once, then query |
@@ -135,6 +136,8 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Adapter | `src/ish/adapters/vector_store/pure_python.py` | In-memory vector store (`--no-cache`, tests) |
 | Adapter | `src/ish/adapters/vector_store/federated.py` | Read several indexes as one |
 | Adapter | `src/ish/adapters/vector_store/_catalog.py` | Which index file describes which tree |
+| Adapter | `src/ish/adapters/file_source/__init__.py` | `FILE_SOURCES` — every server a tree is read from, and the recipe for adding one |
+| Adapter | `src/ish/adapters/file_source/svn.py` | A tree of a Subversion repository, through `svn list` and `svn cat` |
 | Adapter | `src/ish/adapters/vcs/git.py` | Ask git what it ignores |
 | Interface | `src/ish/interfaces/python/api.py` | `Ish`, the session every interface shares |
 | Interface | `src/ish/interfaces/python/remote.py` | `RemoteIsh`, the session for the tree of a server |
@@ -158,6 +161,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/mcp/server.py` | MCP tools (`ish-mcp`) |
 | Interface | `src/ish/interfaces/mcp/remote.py` | The tools that read a server, on stdio (`ish remote mcp`) |
 
+Servers of a tree: `svn`.
 Languages: `python`, `markdown`, `asciidoc`, `cpp`, `systemverilog`, `yaml`, `json`, `docx`, `pptx`, `xlsx`. Backends: `ollama` (default), `llama.cpp`, `st`.
 Language models: `anthropic`, `ollama`, `claude-cli`, none by default.
 
@@ -324,6 +328,18 @@ something broke. This is that record, so a rule is never argued from taste.
   again: 41,156 new vectors, nearly all windows, at 1.5 to 1.7 a second,
   about 7 hours. Search returned nothing at the start of each run and
   then only the files the run had reached. No rule follows from it yet.
+
+### Trees on a server
+
+- The asciidoctor tree in a Subversion repository on `file://`, 386
+  files, read as a tree with a stub embedder: the first refresh ran 1
+  `svn info`, 1 `svn propget`, 1 `svn list`, and 193 `svn cat`, the
+  includes among them, in 1.49 s. A second refresh with no commit ran the
+  first three and no `svn cat`, 0.09 s. Its 1,001 chunks had the same
+  text as the same files on disk, and the directory of the tree stayed
+  empty. The disk scan had 16 chunks more, from a symbolic link to a
+  file of the tree. `svn cat` gives a link as `link TARGET`, hence the
+  listing leaves a link out.
 
 ### Answering
 

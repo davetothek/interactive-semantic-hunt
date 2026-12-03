@@ -104,3 +104,21 @@ paths:
 - `prune_vectors()` on a shared store asks every sibling index before it
   deletes, siblings whose tree is gone included. A sibling that cannot be
   read keeps everything.
+
+## Trees on a server
+
+- A tree of the `trees` option has a root beside the indexes,
+  `index_dir/trees/NAME`. The directory stays empty. Never write the text
+  of a file of the tree to disk.
+- Read every file through `Files`. A path under the root of a tree reads
+  from its `FileSource`. Every other path reads from the disk.
+- A listing is complete or it raises `FileSourceError`. Only then is a
+  file it leaves out gone. A source error is an `OSError` and keeps the
+  file. A missing `svn` or `git` is a source error, never
+  `FileNotFoundError`.
+- Every search reads the index of each tree beside its own. A search
+  never asks a server. `refresh_indexes()` visits the trees last, and a
+  tree whose server fails stops alone.
+- A file in a tree cannot set `trees`, because the option chooses where
+  the credentials of the user go.
+

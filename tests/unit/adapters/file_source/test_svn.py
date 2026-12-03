@@ -1,0 +1,196 @@
+"""Test the Subversion file source, against a fake command and a real repository."""
+
+import shutil
+import subprocess
+from collections.abc import Sequence
+from pathlib import Path
+
+import pytest
+
+from ish.adapters.file_source.svn import SvnSource
+from ish.application.ports.file_source import FileSource, FileSourceError
+from ish.application.ports.vector_store import FileStamp
+
+URL = "https://svn.example.invalid/hw/trunk"
+
+INFO = (
+    b'<info><entry path="trunk" revision="42" kind="dir">'
+    b"<url>https://svn.example.invalid/hw/trunk</url></entry></info>"
+)
+LIST = b"""<lists><list path="x">
+<entry kind="file"><name>b @x.md</name><size>5</size><commit revision="40"/></entry>
+<entry kind="dir"><name>docs</name><commit revision="7"/></entry>
+<entry kind="file"><name>docs/a.adoc</name><size>11</size><commit revision="7"/></entry>
+<entry kind="file"><name>docs/a link.adoc</name><size>9</size>
+<commit revision="7"/></entry>
+</list></lists>"""
+LINKS = b"""<properties>
+<target path="https://svn.example.invalid/hw/trunk/docs/a%20link.adoc">
+<property name="svn:special">*</property></target>
+<target path="https://elsewhere.invalid/x"/>
+</properties>"""
+
+
+class FakeSvn:
+    """Answer each svn command from a table, and record every command line."""
+
+    def __init__(self, answers: dict[str, tuple[int, bytes, bytes]]) -> None:
+        self.answers = answers
+        self.calls: list[list[str]] = []
+
+    def __call__(
+        self, argv: Sequence[str], timeout: float
+    ) -> subprocess.CompletedProcess[bytes]:
+        self.calls.append(list(argv))
+        code, out, err = self.answers[argv[2]]
+        return subprocess.CompletedProcess(argv, code, out, err)
+
+
+def source(**answers: tuple[int, bytes, bytes]) -> tuple[SvnSource, FakeSvn]:
+    fake = FakeSvn(
+        {
+            "info": (0, INFO, b""),
+            "list": (0, LIST, b""),
+            "propget": (0, LINKS, b""),
+            **answers,
+        }
+    )
+    return SvnSource(URL + "/", run=fake), fake
+
+
+class TestListing:
+    """Verify a listing settles the revision and stamps each file."""
+
+    def test_satisfies_the_port(self) -> None:
+        made, _fake = source()
+        assert isinstance(made, FileSource)
+        assert made.url == URL
+
+    def test_each_file_but_a_link_has_its_last_revision_and_its_size(self) -> None:
+        made, fake = source()
+        assert made.listing() == {
+            "b @x.md": FileStamp(40, 5),
+            "docs/a.adoc": FileStamp(7, 11),
+        }
+        assert fake.calls == [
+            ["svn", "--non-interactive", "info", "--xml", f"{URL}@HEAD"],
+            [
+                "svn",
+                "--non-interactive",
+                "propget",
+                "-R",
+                "--xml",
+                "svn:special",
+                f"{URL}@42",
+            ],
+            ["svn", "--non-interactive", "list", "-R", "--xml", f"{URL}@42"],
+        ]
+
+    def test_a_pinned_revision_is_asked_for(self) -> None:
+        _made, fake = source()
+        SvnSource(URL, "41", run=fake).listing()
+        assert fake.calls[0][-1] == f"{URL}@41"
+
+    def test_a_command_that_fails_fails_the_listing(self) -> None:
+        made, _fake = source(info=(1, b"", b"svn: E170013: Unable to connect"))
+        with pytest.raises(FileSourceError, match="E170013"):
+            made.listing()
+
+    @pytest.mark.parametrize(
+        "info", [b"<info/>", b'<info><entry kind="dir"/></info>', b"<info"]
+    )
+    def test_an_answer_with_no_revision_fails(self, info: bytes) -> None:
+        made, _fake = source(info=(0, info, b""))
+        with pytest.raises(FileSourceError):
+            made.listing()
+
+    def test_a_file_with_no_commit_fails_the_listing(self) -> None:
+        listed = (
+            b'<lists><list><entry kind="file"><name>a</name></entry></list></lists>'
+        )
+        made, _fake = source(list=(0, listed, b""))
+        with pytest.raises(FileSourceError, match="no name or commit"):
+            made.listing()
+
+
+class TestRead:
+    """Verify a read uses the revision of the listing."""
+
+    def test_a_read_after_a_listing_uses_its_revision(self) -> None:
+        made, fake = source(cat=(0, b"# B\n", b""))
+        made.listing()
+        assert made.read("b @x.md") == b"# B\n"
+        assert fake.calls[-1][-1] == f"{URL}/b%20%40x.md@42"
+        made.prepare(["b @x.md"])
+        assert len(fake.calls) == 4
+
+    def test_a_read_before_a_listing_uses_the_configured_revision(self) -> None:
+        made, fake = source(cat=(0, b"x", b""))
+        made.read("a.md")
+        assert fake.calls[-1][-1] == f"{URL}/a.md@HEAD"
+
+    def test_a_path_the_revision_lacks_is_not_found(self) -> None:
+        missing = b"svn: warning: W160013: '/trunk/a.md' path not found\n"
+        made, _fake = source(cat=(1, b"", missing))
+        with pytest.raises(FileNotFoundError):
+            made.read("a.md")
+
+    def test_any_other_failure_is_the_source_failing(self) -> None:
+        made, _fake = source(cat=(1, b"", b"svn: E215004: No more credentials"))
+        with pytest.raises(FileSourceError, match="E215004"):
+            made.read("a.md")
+
+
+class TestTheCommand:
+    """Verify a command that cannot run is the source failing, not a gone file."""
+
+    def test_a_missing_command_is_the_source_failing(self) -> None:
+        made = SvnSource(URL, command="/nonexistent/svn")
+        with pytest.raises(FileSourceError, match="Cannot run") as caught:
+            made.read("a.md")
+        assert not isinstance(caught.value, FileNotFoundError)
+
+    def test_a_command_that_runs_too_long_fails(self) -> None:
+        def slow(argv, timeout):
+            raise subprocess.TimeoutExpired(argv, timeout)
+
+        with pytest.raises(FileSourceError, match="took more than"):
+            SvnSource(URL, run=slow).listing()
+
+
+@pytest.mark.skipif(shutil.which("svnadmin") is None, reason="svn is not installed")
+class TestARealRepository:
+    """Verify the commands against a repository that svnadmin makes."""
+
+    def test_list_change_and_read(self, tmp_path: Path) -> None:
+        def svn(*args: str) -> None:
+            subprocess.run(args, check=True, capture_output=True, cwd=tmp_path)
+
+        svn("svnadmin", "create", "repo")
+        url = (tmp_path / "repo").as_uri()
+        svn("svn", "checkout", "-q", url, "wc")
+        trunk = tmp_path / "wc" / "trunk"
+        (trunk / "docs").mkdir(parents=True)
+        (trunk / "docs" / "a.adoc").write_text("= A\n")
+        (trunk / "b @x.md").write_text("# B\n")
+        (trunk / "docs" / "link.adoc").symlink_to("a.adoc")
+        svn("svn", "add", "-q", "wc/trunk")
+        svn("svn", "commit", "-q", "-m", "one", "wc")
+
+        head = SvnSource(url + "/trunk")
+        first = head.listing()
+        assert set(first) == {"docs/a.adoc", "b @x.md"}
+        assert head.read("b @x.md") == b"# B\n"
+
+        (trunk / "b @x.md").write_text("# B, again\n")
+        svn("svn", "commit", "-q", "-m", "two", "wc")
+        second = head.listing()
+        assert second["docs/a.adoc"] == first["docs/a.adoc"]
+        assert second["b @x.md"] != first["b @x.md"]
+        assert head.read("b @x.md") == b"# B, again\n"
+
+        pinned = SvnSource(url + "/trunk", "1")
+        pinned.listing()
+        assert pinned.read("b @x.md") == b"# B\n"
+        with pytest.raises(FileNotFoundError):
+            pinned.read("gone.md")

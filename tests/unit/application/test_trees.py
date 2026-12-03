@@ -1,0 +1,55 @@
+"""Test the reading of the trees option."""
+
+import pytest
+
+from ish.application.trees import Tree, parse_trees
+
+
+class TestParse:
+    """Verify each entry gives a name, a URL, and a revision."""
+
+    def test_an_entry_with_and_without_a_revision(self) -> None:
+        assert parse_trees(
+            [
+                "specs=svn+https://svn.example.invalid/hw/trunk=48211",
+                " fw = https://x/fw.git ",
+            ]
+        ) == (
+            Tree("specs", "svn+https://svn.example.invalid/hw/trunk", "48211"),
+            Tree("fw", "https://x/fw.git"),
+        )
+
+    @pytest.mark.parametrize(
+        "entry", ["=https://x", "../up=https://x", ".hidden=https://x"]
+    )
+    def test_a_name_that_cannot_name_a_directory_fails(self, entry: str) -> None:
+        with pytest.raises(ValueError, match="no usable name"):
+            parse_trees([entry])
+
+    def test_a_url_with_no_scheme_fails(self) -> None:
+        with pytest.raises(ValueError, match="no URL with a scheme"):
+            parse_trees(["specs=svn.example.invalid/hw"])
+
+    def test_a_name_used_twice_fails(self) -> None:
+        with pytest.raises(ValueError, match="names 'a' twice"):
+            parse_trees(["a=https://x/one.git", "a=https://x/two.git"])
+
+
+class TestKind:
+    """Verify the scheme of a URL names the server and the address its client reads."""
+
+    @pytest.mark.parametrize(
+        ("url", "kind", "address"),
+        [
+            ("svn://svn.example.invalid/hw", "svn", "svn://svn.example.invalid/hw"),
+            ("svn+ssh://host/hw", "svn", "svn+ssh://host/hw"),
+            ("svn+https://host/hw", "svn", "https://host/hw"),
+            ("SVN+file:///srv/repo", "svn", "file:///srv/repo"),
+            ("https://host/fw.git", "git", "https://host/fw.git"),
+            ("git+https://host/fw", "git", "https://host/fw"),
+            ("git+ssh://host/fw", "git", "git+ssh://host/fw"),
+        ],
+    )
+    def test_the_scheme_decides(self, url: str, kind: str, address: str) -> None:
+        tree = Tree("t", url)
+        assert (tree.kind, tree.address) == (kind, address)

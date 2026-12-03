@@ -904,9 +904,26 @@ class TestTextOf:
             asked.append(chunk)
             return "slide one"
 
-        monkeypatch.setattr(bootstrap, "build_reader", lambda settings: reader)
+        monkeypatch.setattr(
+            bootstrap, "build_reader", lambda settings, files=None: reader
+        )
         slide = Chunk(tmp_path / "deck.pptx", "", "slide", "pptx", "s", 1, 1)
         with Ish(tmp_path, settings=Settings(no_cache=True, git=False)) as session:
             assert session.text_of(slide) == "slide one"
             assert session.text_of(slide) == "slide one"
         assert asked == [slide, slide]
+
+
+class TestFiles:
+    """Verify the session reads its files through one object, with each tree in it."""
+
+    def test_the_files_are_built_once_from_the_trees_option(self, tmp_path) -> None:
+        settings = Settings(
+            trees=("specs=svn://svn.example.invalid/hw",),
+            cache_dir=str(tmp_path / "ix"),
+        )
+        ish = Ish(tmp_path, settings=settings)
+        files = ish.files
+        assert ish.files is files
+        assert files.roots == ((tmp_path / "ix").resolve() / "trees" / "specs",)
+        assert files.url_of(files.roots[0]) == "svn://svn.example.invalid/hw"

@@ -36,6 +36,7 @@ from ish.application.answer import (
     AnswerQuestion,
 )
 from ish.application.candidates import candidates
+from ish.application.files import Files
 from ish.application.filters import Filters, parse_query
 from ish.application.glossary import Glossary
 from ish.application.grepable import parse_grepable
@@ -148,6 +149,7 @@ class Ish:
         # What the acronyms of the tree stand for, from every text read.
         self._glossary = Glossary()
         self._links: LinkResolver | None = None
+        self._files: Files | None = None
 
     # ------------------------------------------------------------------
     # Lifetime
@@ -195,6 +197,17 @@ class Ish:
         return self._identity
 
     @property
+    def files(self) -> Files:
+        """Return what reads the files of this session: the disk and each tree.
+
+        Every reader of a file in the session shares it, so a preview of
+        a tree on a server reads from that server.
+        """
+        if self._files is None:
+            self._files = bootstrap.build_files(self.settings)
+        return self._files
+
+    @property
     def _use_case(self) -> Search:
         """Return the use case, building it on first use."""
         if self._search is None:
@@ -203,6 +216,7 @@ class Ish:
                 self.path,
                 identity=self.identity,
                 kept=self.kept_by() is not None,
+                files=self.files,
             )
         return self._search
 
@@ -552,7 +566,7 @@ class Ish:
         a file parsed for one is parsed for the next.
         """
         if self._reader is None:
-            self._reader = bootstrap.build_reader(self.settings)
+            self._reader = bootstrap.build_reader(self.settings, self.files)
         return self._reader
 
     def warm_reader_plan(self) -> list[Chunk]:
