@@ -35,7 +35,11 @@ UNCONFIRMED_HEADING = (
 
 
 def display_path(
-    path: Path, base: Path | None = None, files: Files | None = None
+    path: Path,
+    base: Path | None = None,
+    files: Files | None = None,
+    *,
+    openable: bool = True,
 ) -> Path:
     """Return *path* relative to *base*, or to the working directory, when possible.
 
@@ -46,11 +50,15 @@ def display_path(
 
     Name a file of a tree on a server from the name of the tree, as
     *files* knows it, such as ``specs/docs/a.adoc``. Its root on this
-    machine is an empty directory, which tells a reader nothing.
+    machine is an empty directory, which tells a reader nothing. Name a
+    file of a place on the disk too, unless the reader must be able to
+    open the path: an editor, a picker, and a program that parses the
+    path open what they get.
     """
-    named = files.name_of(path) if files is not None else None
-    if named is not None:
-        return Path(named)
+    if files is not None:
+        named = files.name_of(path)
+        if named is not None and (not openable or files.mount_of(path)):
+            return Path(named)
     try:
         return path.relative_to(base if base is not None else Path.cwd())
     except ValueError:
@@ -58,13 +66,15 @@ def display_path(
 
 
 def format_chunk_line(
-    chunk: Chunk, base: Path | None = None, files: Files | None = None
+    chunk: Chunk,
+    base: Path | None = None,
+    files: Files | None = None,
+    *,
+    openable: bool = True,
 ) -> str:
     """Format one chunk in the plain scan output format."""
-    return (
-        f"{display_path(chunk.path, base, files)}{chunk.location.render()}  "
-        f"{chunk.kind}  {symbol_of(chunk)}"
-    )
+    shown = display_path(chunk.path, base, files, openable=openable)
+    return f"{shown}{chunk.location.render()}  {chunk.kind}  {symbol_of(chunk)}"
 
 
 def symbol_of(chunk: Chunk) -> str:
@@ -73,10 +83,16 @@ def symbol_of(chunk: Chunk) -> str:
 
 
 def format_result_line(
-    chunk: Chunk, score: float, base: Path | None = None, files: Files | None = None
+    chunk: Chunk,
+    score: float,
+    base: Path | None = None,
+    files: Files | None = None,
+    *,
+    openable: bool = True,
 ) -> str:
     """Format one ranked search result."""
-    return f"[{score:.2f}] {format_chunk_line(chunk, base, files)}"
+    line = format_chunk_line(chunk, base, files, openable=openable)
+    return f"[{score:.2f}] {line}"
 
 
 def format_grep_line(
@@ -107,6 +123,7 @@ def render(
     files: Files | None = None,
     text: str | None = None,
     matched: bool = False,
+    openable: bool = True,
 ) -> str:
     """Render one chunk in the shape the caller asked for.
 
@@ -116,14 +133,16 @@ def render(
     otherwise. The text shape shows *text* when it is given, the text of
     the file otherwise. With *matched*, *text* is the part of the chunk
     that matched the query, and the excerpt says so. Name a file of a
-    tree on a server, and read it, through *files*.
+    tree on a server, and read it, through *files*. A person reads the
+    line and text shapes when *openable* is False, so they name a file
+    of a place too. The grep shape is for an editor, and stays openable.
     """
     if shape == "grep":
         return format_grep_line(chunk, score, base, files)
     line = (
-        format_chunk_line(chunk, base, files)
+        format_chunk_line(chunk, base, files, openable=openable)
         if score is None
-        else format_result_line(chunk, score, base, files)
+        else format_result_line(chunk, score, base, files, openable=openable)
     )
     if shape == "text":
         return f"{line}\n{format_excerpt(chunk, text, matched, files)}"
@@ -169,9 +188,12 @@ def format_excerpt(
     return excerpt
 
 
-def format_selection(chunk: Chunk, files: Files | None = None) -> str:
+def format_selection(
+    chunk: Chunk, files: Files | None = None, *, openable: bool = True
+) -> str:
     """Format a selected chunk as an editor-friendly ``path:line`` locator."""
-    return f"{display_path(chunk.path, files=files)}:{chunk.start_line}"
+    shown = display_path(chunk.path, files=files, openable=openable)
+    return f"{shown}:{chunk.start_line}"
 
 
 NOT_COVERED_TEXT = "The documents do not answer this. The closest sources:"
@@ -382,7 +404,9 @@ def answer_tail(
         lines.append(_fill(" · ".join([*about, heading]), indent))
         # A directory does not wrap: a path broken over two lines no longer
         # pastes into a shell.
-        directory = display_path(chunk.path.parent, base, files).as_posix()
+        directory = display_path(
+            chunk.path.parent, base, files, openable=False
+        ).as_posix()
         lines.append(f"{indent}{directory}/")
     if answer.searches:
         lines += ["", "## Follow-up searches", ""]
@@ -441,7 +465,8 @@ def format_chat(
     if cited:
         lines.append("")
         for n, c in enumerate(cited, 1):
-            place = f"{display_path(c.path, files=files)}{c.location.render()}"
+            shown = display_path(c.path, files=files, openable=False)
+            place = f"{shown}{c.location.render()}"
             lines.append(f"{n}. {_linked(place, link(c))}")
     return "\n".join(lines), cited
 

@@ -441,6 +441,7 @@ class IshTools:
         def described(chunk: Chunk) -> dict[str, Any]:
             entry: dict[str, Any] = {
                 "path": str(display_path(chunk.path, root, session.files)),
+                "name": session.files.name_of(chunk.path),
                 "type": session.kind_of(chunk),
                 "location": chunk.location.to_dict(),
                 "kind": chunk.kind,
@@ -843,7 +844,8 @@ def answer_data(
 
     Give the answer with numbered citations, and for each citation the
     path from *base*, or from the name of its tree through *files*, the
-    location as data, and a link. A question the documents do not cover
+    name of a file of a source or a place, the location as data, and a
+    link. A question the documents do not cover
     gets the closest sources in place of an answer.
     """
 
@@ -851,6 +853,7 @@ def answer_data(
         entry: dict[str, Any] = {} if number is None else {"n": number}
         entry |= {
             "path": str(display_path(chunk.path, base, files)),
+            "name": None if files is None else files.name_of(chunk.path),
             "type": kind_of(chunk),
             "location": chunk.location.to_dict(),
             "kind": chunk.kind,

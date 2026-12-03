@@ -71,10 +71,14 @@ def make_world(
 
 @dataclass
 class Folders:
-    """A project and three trees, in the folders ``hwe`` and ``sys``."""
+    """A project and three trees, in the folders ``hwe`` and ``sys``.
+
+    With a place, a directory on the disk is the source ``hwe/local``.
+    """
 
     project: Path
     settings: Settings
+    place: Path | None = None
 
     @property
     def base(self) -> Path:
@@ -89,8 +93,13 @@ FOLDERS = {
 }
 
 
-def make_folders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Folders:
-    """Return a project and the trees of ``FOLDERS``, all indexed."""
+def make_folders(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, place: bool = False
+) -> Folders:
+    """Return a project and the trees of ``FOLDERS``, all indexed.
+
+    With *place*, add the directory ``local`` as the source ``hwe/local``.
+    """
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.setattr(bootstrap, "build_embedder", lambda settings: _Embedder())
     sources = {
@@ -104,6 +113,16 @@ def make_folders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Folders:
     entries = tuple(
         f"{name}=svn+https://svn.example.invalid/{name}=7" for name in FOLDERS
     )
+    local = None
+    if place:
+        local = (tmp_path / "local").resolve()
+        (local / "src").mkdir(parents=True)
+        (local / "src" / "local.py").write_text(LOCAL)
+        (local / "top.py").write_text("def top_watchdog():\n    return 3\n")
+        entries += (f"hwe/local={local}",)
     settings = Settings(git=False, sources=entries)
     bootstrap.refresh_indexes(settings, project)
-    return Folders(project, settings)
+    return Folders(project, settings, local)
+
+
+LOCAL = "def watchdog_local():\n    return 2\n"

@@ -27,7 +27,13 @@ finishes a filter word. Nothing else is added.
   `files` of the session to every function of `interfaces/format.py` that
   writes a path or reads a text, so a path shows as `NAME/path` and a
   text comes from the server. Read a path argument through
-  `bootstrap.locate()`, so `NAME/path` names a place in a tree.
+  `bootstrap.locate()`, so `NAME/path` names a place in a source, and a
+  folder of names names every source in it.
+- A file of a named directory on the disk shows as `NAME/path` only
+  where a person reads it: the line and text shapes of the CLI, the
+  picker list, an answer, and a chat. Pass `openable=False` there. The
+  grep shape, a selection, and every MCP reply keep the path an editor
+  opens, and a JSON entry adds its `name`.
 - `Ish.index()` refreshes no tree on a server. Only `refresh_all()` and
   `ish-serve` ask a server.
 

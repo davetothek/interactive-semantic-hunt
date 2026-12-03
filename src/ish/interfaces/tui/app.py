@@ -335,7 +335,8 @@ class IshApp(App[Match | None]):
 
         for chunk, score in results:
             locator = (
-                f"{format_selection(chunk, self.session.files)}  {symbol_of(chunk)}"
+                f"{format_selection(chunk, self.session.files, openable=False)}  "
+                f"{symbol_of(chunk)}"
             )
             label = f"[{score:.2f}] {locator}" if show_scores else locator
             option_list.add_option(Option(label))

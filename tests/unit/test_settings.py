@@ -715,6 +715,23 @@ class TestSources:
             "fw=https://git.example.invalid/fw.git==https://web/{path}?at=main",
         )
 
+    def test_a_table_with_a_path(self, tmp_path) -> None:
+        _write(
+            user_config_path(),
+            "[[sources]]\nname = 'hwe/local'\npath = '/srv/hw/local'\n",
+        )
+        assert load_settings(start=tmp_path, environ={}).sources == (
+            "hwe/local=/srv/hw/local",
+        )
+
+    def test_a_table_with_a_url_and_a_path_fails(self, tmp_path) -> None:
+        _write(
+            user_config_path(),
+            "[[sources]]\nname = 'x'\nurl = 'https://x/a.git'\npath = '/srv/a'\n",
+        )
+        with pytest.raises(ConfigError, match="one of url and path, not both"):
+            load_settings(start=tmp_path, environ={})
+
     def test_a_file_in_a_tree_does_not_set_them(self, tmp_path) -> None:
         """A tree that names a server chooses where the credentials of the user go."""
         _write(tmp_path / CONFIG_FILENAME, "limit = 9\n" + self.TABLE)

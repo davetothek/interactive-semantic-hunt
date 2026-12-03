@@ -334,7 +334,7 @@ class CliArgs:
         # lone word moves to the path, as above, only when written as one.
         moves = bool(not command and query_val and path_val == ".")
         typed = query_val if moves else path_val
-        if not path.exists() and (_is_path_syntax(typed) or not moves):
+        if not Path(typed).exists() and (_is_path_syntax(typed) or not moves):
             located = _in_a_tree(settings, Path(typed))
             if located is not None:
                 path = located

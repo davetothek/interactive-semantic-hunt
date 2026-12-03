@@ -15,6 +15,7 @@ from pathlib import Path
 
 from ish import bootstrap
 from ish.application.categories import TYPES
+from ish.application.named_sources import parse_sources
 from ish.settings import Settings
 
 # The filters a query may carry. `parse_query()` reads these same words.
@@ -68,16 +69,16 @@ def _values_for(key: str, settings: Settings, root: Path) -> Sequence[str]:
         return sorted(TYPES)
     if key == "lang:":
         return bootstrap.build_vocabulary(settings).spellings
-    # Each tree on a server joins every search, and its directory here
-    # is empty, so offer it by its name, and each folder of trees too.
-    return [*_directories(root), *_trees(settings)]
+    # Each source joins every search, and `under` matches a file of one
+    # by its name, so offer each name, and each folder of names too.
+    return [*_directories(root), *_names(settings)]
 
 
-def _trees(settings: Settings) -> list[str]:
-    """Return each tree on a server, and each folder above one, as ``/NAME/``."""
+def _names(settings: Settings) -> list[str]:
+    """Return each source, and each folder above one, as ``/NAME/``."""
     found: dict[str, None] = {}
-    for tree in bootstrap.source_roots(settings).values():
-        parts = tree.name.split("/")
+    for source in parse_sources(settings.sources):
+        parts = source.name.split("/")
         for end in range(1, len(parts) + 1):
             found["/" + "/".join(parts[:end]) + "/"] = None
     return list(found)

@@ -201,7 +201,7 @@ class _Loop:
             sys.stderr.write("The last answer read no chunk.\n")
             return
         for n, chunk in enumerate(turn.answer.sources, 1):
-            path = display_path(chunk.path, files=self.session.files)
+            path = display_path(chunk.path, files=self.session.files, openable=False)
             where = f"{path}{chunk.location.render()}"
             sys.stdout.write(f"{n}. {where}  {chunk.kind}  {chunk.symbol}\n")
 
