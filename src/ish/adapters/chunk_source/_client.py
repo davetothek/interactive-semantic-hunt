@@ -72,6 +72,8 @@ class RemoteClient:
         self._open = False
         # What the server called its version when the session opened.
         self.server_version = ""
+        # The arguments each tool of the server takes, once asked for.
+        self._arguments: dict[str, set[str]] | None = None
 
     def call(self, tool: str, arguments: dict[str, Any]) -> str:
         """Return the text that *tool* answers with.
@@ -79,6 +81,44 @@ class RemoteClient:
         Raise ``ChunkSourceError`` when the server cannot be reached,
         refuses the token, or reports that the tool failed.
         """
+        self._start()
+        result = self._request("tools/call", {"name": tool, "arguments": arguments})
+        text = "".join(
+            str(item.get("text", ""))
+            for item in result.get("content", [])
+            if item.get("type") == "text"
+        )
+        if result.get("isError"):
+            raise ChunkSourceError(text or f"The {tool} tool failed on {self._url}.")
+        return text
+
+    def require(self, tool: str, argument: str) -> None:
+        """Raise ``ChunkSourceError`` when *tool* of the server lacks *argument*.
+
+        A server ignores an argument it does not know, so a filter it
+        cannot apply would give results that it did not narrow. Ask the
+        server for its tools once a session, and only when a call needs
+        an argument that an older release lacks.
+        """
+        self._start()
+        if self._arguments is None:
+            listed = self._request("tools/list", {}).get("tools", [])
+            self._arguments = {
+                str(entry.get("name")): set(
+                    entry.get("inputSchema", {}).get("properties", {})
+                )
+                for entry in listed
+                if isinstance(entry, dict)
+            }
+        if argument not in self._arguments.get(tool, set()):
+            release = self.server_version or "an older release"
+            raise ChunkSourceError(
+                f"{self.host} runs ish {release}, which cannot filter "
+                f"{tool} by {argument}. Update ish on the server."
+            )
+
+    def _start(self) -> None:
+        """Open the session with ``initialize``, once."""
         if not self._open:
             opened = self._request(
                 "initialize",
@@ -96,15 +136,6 @@ class RemoteClient:
                 self.server_version = str(info.get("version") or "")
             self._post({"jsonrpc": "2.0", "method": "notifications/initialized"})
             self._open = True
-        result = self._request("tools/call", {"name": tool, "arguments": arguments})
-        text = "".join(
-            str(item.get("text", ""))
-            for item in result.get("content", [])
-            if item.get("type") == "text"
-        )
-        if result.get("isError"):
-            raise ChunkSourceError(text or f"The {tool} tool failed on {self._url}.")
-        return text
 
     def _request(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         """Send one request and return its result."""

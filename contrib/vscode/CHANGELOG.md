@@ -9,6 +9,10 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
 
 ### Added
 
+- Tab finishes `label:` and its values, as for `lang:` and `type:`. A
+  label keeps the results of the sources that have it, on a server of
+  ish 0.15.0 or later.
+
 - `ish: Ask a question` runs `ish --ask` and opens the answer as a
   read-only Markdown document beside the editor. The command line
   answers, so the `remote` server and the language model are the ones a

@@ -9,6 +9,7 @@ import pytest
 from ish import bootstrap
 from ish.adapters.parser import PARSERS
 from ish.application.ports.parser import Parser
+from ish.application.ports.vector_store import StoreBusy
 from ish.application.scan import Scan
 from ish.settings import (
     CONFIG_BASENAME,
@@ -32,6 +33,28 @@ def test_build_parsers_satisfy_the_port() -> None:
 
 def test_build_scan_wires_the_use_case(tmp_path) -> None:
     assert isinstance(bootstrap.build_scan(Settings(), tmp_path), Scan)
+
+
+def test_build_scan_reads_the_configured_encodings(tmp_path) -> None:
+    legacy = tmp_path / "legacy.py"
+    legacy.write_bytes("def café():\n    pass\n".encode("cp1252"))
+    scan = bootstrap.build_scan(Settings(encodings=("cp1252",), git=False), tmp_path)
+    assert [c.symbol for c in scan.run(tmp_path)] == ["café"]
+
+
+def test_build_parsers_gives_asciidoc_the_files_of_the_session() -> None:
+    from ish.application.files import Files
+
+    files = Files()
+    built = bootstrap.build_parsers(Settings(), files=files)
+    asciidoc = next(p for p in built if p.language == "asciidoc")
+    assert asciidoc._inner._inner.files is files
+
+
+def test_build_parsers_gives_asciidoc_the_configured_encodings() -> None:
+    built = bootstrap.build_parsers(Settings(encodings=("cp1252", "shift_jis")))
+    asciidoc = next(p for p in built if p.language == "asciidoc")
+    assert asciidoc._inner._inner.encodings == ("cp1252", "shift_jis")
 
 
 class TestGrepableWiring:
@@ -1554,9 +1577,44 @@ class TestReader:
         read = bootstrap.build_reader(Settings())
         assert read(self._chunk(doc, 2, 2, "text")) == "two\n"
 
+    def test_the_reader_reads_the_configured_encodings(self, tmp_path: Path) -> None:
+        (tmp_path / "part.adoc").write_bytes("|RÉG |0x1\n".encode("cp1252"))
+        doc = tmp_path / "spec.adoc"
+        doc.write_bytes("= Spéc\n\n== Regs\ninclude::part.adoc[]\n".encode("cp1252"))
+        read = bootstrap.build_reader(Settings(encodings=("cp1252",)))
+        assert read(self._chunk(doc, 3, 4)) == "== Regs\n|RÉG |0x1\n"
+        assert read(self._chunk(doc, 1, 1, "text")) == "= Spéc\n"
+
     def test_a_gone_file_reads_as_nothing(self, tmp_path: Path) -> None:
         read = bootstrap.build_reader(Settings())
         assert read(self._chunk(tmp_path / "gone.adoc", 1, 2)) is None
+
+    def test_a_binary_parser_reads_the_bytes_again(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """A slide has no lines in its file. Only its parser gives its text."""
+        from ish.domain.chunk import Chunk
+        from ish.domain.location import SlideRange
+
+        class Deck:
+            language = "pptx"
+            suffixes = frozenset({".pptx"})
+            binary = True
+
+            def parse(self, path, source):
+                raise AssertionError("a binary parser reads bytes")
+
+            def parse_bytes(self, path, data):
+                text = data.decode("latin-1")
+                return [Chunk(path, text, "slide", "pptx", "s", 1, 1, SlideRange(1, 1))]
+
+        deck = tmp_path / "deck.pptx"
+        deck.write_bytes(b"\xffslide one")
+        monkeypatch.setattr(
+            bootstrap, "build_parsers", lambda settings, files=None: [Deck()]
+        )
+        read = bootstrap.build_reader(Settings())
+        assert read(self._chunk(deck, 1, 1, "pptx")) == "\xffslide one"
 
     def test_a_file_that_fails_to_parse_reads_its_lines(self, tmp_path: Path) -> None:
         bad = tmp_path / "bad.py"
@@ -1934,3 +1992,241 @@ class TestCallOptions:
             1.0,
             None,
         )
+
+
+class TestTreesOnAServer:
+    """Verify a tree on a server is refreshed and read beside every tree."""
+
+    @pytest.fixture()
+    def offline(self, monkeypatch):
+        class Fake:
+            model_name = "fake"
+
+            def embed_documents(self, texts):
+                return [[float(len(t)), 1.0] for t in texts]
+
+            def embed_query(self, text):
+                return [float(len(text)), 1.0]
+
+        monkeypatch.setattr(bootstrap, "build_embedder", lambda settings: Fake())
+
+    @pytest.fixture()
+    def server(self, monkeypatch):
+        from ish.adapters import file_source
+        from tests.unit.application.fake_source import FakeSource
+
+        fake = FakeSource({"docs/spec.py": b"def watchdog():\n    pass\n"})
+        made: list[tuple[str, str]] = []
+
+        def build(url: str, revision: str) -> FakeSource:
+            made.append((url, revision))
+            return fake
+
+        monkeypatch.setitem(file_source.FILE_SOURCES, "svn", build)
+        fake.made = made
+        return fake
+
+    @pytest.fixture()
+    def project(self, tmp_path: Path, monkeypatch) -> Path:
+        monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+        root = tmp_path / "proj"
+        (root / "a").mkdir(parents=True)
+        (root / "a" / "one.py").write_text("def one():\n    pass\n")
+        return root
+
+    def settings(self) -> Settings:
+        return Settings(
+            git=False, sources=("specs=svn+https://svn.example.invalid/hw=7",)
+        )
+
+    def root(self) -> Path:
+        return bootstrap.index_dir(self.settings()).resolve() / "trees" / "specs"
+
+    def test_no_option_and_no_store_give_no_tree(self) -> None:
+        assert bootstrap.source_roots(Settings()) == {}
+        assert bootstrap.source_roots(replace(self.settings(), no_cache=True)) == {}
+        assert bootstrap.build_files(Settings()).roots == ()
+
+    def test_each_tree_has_a_root_beside_the_indexes(self, project, server) -> None:
+        (root,) = bootstrap.source_roots(self.settings())
+        assert root == self.root()
+        files = bootstrap.build_files(self.settings())
+        assert files.roots == (root,)
+        assert server.made == [("https://svn.example.invalid/hw", "7")]
+
+    def test_a_tree_of_another_scheme_reads_from_git(self, project, monkeypatch):
+        from ish.adapters import file_source
+        from ish.adapters.file_source.git import GitSource
+        from tests.unit.application.fake_source import FakeSource
+
+        assert file_source.FILE_SOURCES["git"] is GitSource
+        made: list[tuple[str, str]] = []
+
+        def build(url: str, revision: str) -> FakeSource:
+            made.append((url, revision))
+            return FakeSource()
+
+        monkeypatch.setitem(file_source.FILE_SOURCES, "git", build)
+        settings = Settings(
+            git=False, sources=("lib=git+https://git.example.invalid/hw/lib.git=v1",)
+        )
+        (root,) = bootstrap.build_files(settings).roots
+        assert root.name == "lib"
+        assert made == [("https://git.example.invalid/hw/lib.git", "v1")]
+
+    def test_a_refresh_reads_the_tree_last_and_a_search_finds_it(
+        self, project, server, offline
+    ) -> None:
+        settings = self.settings()
+        refreshed = bootstrap.refresh_indexes(settings, project)
+        assert refreshed == [project, self.root()]
+        assert self.root().is_dir()
+        assert list(self.root().iterdir()) == []
+
+        search = bootstrap.build_search(settings, project)
+        found = {m.chunk.path for m in search.search("watchdog", limit=10)}
+        search.close()
+        assert self.root() / "docs/spec.py" in found
+        assert project / "a/one.py" in found
+
+    def test_a_search_inside_an_indexed_tree_reads_the_tree_too(
+        self, project, server, offline
+    ) -> None:
+        settings = self.settings()
+        bootstrap.refresh_indexes(settings, project)
+        search = bootstrap.build_search(settings, project / "a")
+        paths = {m.chunk.path for m in search.search("watchdog", limit=10)}
+        search.close()
+        assert paths == {project / "a/one.py", self.root() / "docs/spec.py"}
+
+    def test_a_search_of_the_tree_itself_reads_it_alone(
+        self, project, server, offline
+    ) -> None:
+        settings = self.settings()
+        bootstrap.refresh_indexes(settings, project)
+        search = bootstrap.build_search(settings, self.root())
+        paths = {c.path for c in search.all_chunks()}
+        search.close()
+        assert paths == {self.root() / "docs/spec.py"}
+
+    def test_a_search_of_a_place_in_the_tree_reads_that_place_alone(
+        self, project, server, offline
+    ) -> None:
+        server.put("top.md", b"# Top\n\nThe watchdog.\n")
+        settings = self.settings()
+        bootstrap.refresh_indexes(settings, project)
+        search = bootstrap.build_search(settings, self.root() / "docs")
+        paths = {m.chunk.path for m in search.search("watchdog", limit=10)}
+        search.close()
+        assert paths == {self.root() / "docs/spec.py"}
+
+    def test_a_place_is_found_on_the_disk_first_then_in_a_tree(
+        self, project, monkeypatch
+    ) -> None:
+        settings = self.settings()
+        monkeypatch.chdir(project)
+        assert bootstrap.locate(settings, Path("a")) == Path("a")
+        assert bootstrap.locate(settings, Path("specs/docs")) == self.root() / "docs"
+        assert bootstrap.locate(settings, Path("other/docs")) is None
+        (project / "specs").mkdir()
+        assert bootstrap.locate(settings, Path("specs")) == Path("specs")
+
+    def test_a_chunk_of_a_tree_links_to_its_page(self, project) -> None:
+        from ish.domain.chunk import Chunk
+
+        def page(entry: str, path: Path) -> str:
+            settings = Settings(git=False, sources=(entry,))
+            found = Chunk(path, "", "function", "python", "f", 3, 4)
+            return bootstrap.build_link_resolver(settings, project).link(found)
+
+        named = self.root() / "docs/spec.py"
+        assert page("specs=https://github.com/acme/hw", named) == (
+            "https://github.com/acme/hw/blob/HEAD/docs/spec.py#L3-L4"
+        )
+        assert page(
+            "specs=https://git.example.invalid/hw==https://w/{path}", named
+        ) == ("https://w/docs/spec.py")
+        assert page("specs=https://git.example.invalid/hw", named) == ""
+        assert page("specs=https://git.example.invalid/hw", project / "a.py") == (
+            f"{(project / 'a.py').as_uri()}#L3-4"
+        )
+
+    def test_a_server_that_is_down_skips_its_tree(
+        self, project, server, offline, caplog
+    ) -> None:
+        server.down = True
+        with caplog.at_level("WARNING"):
+            refreshed = bootstrap.refresh_indexes(self.settings(), project)
+        assert refreshed == [project]
+        assert f"Cannot refresh {server.url}" in caplog.text
+
+    def test_a_tree_another_process_fills_is_skipped(
+        self, project, server, offline, monkeypatch, caplog
+    ) -> None:
+        real = bootstrap.build_search
+
+        def busy(settings, root, *args, files=None, **kwargs):
+            if files is not None:
+                raise StoreBusy("held")
+            return real(settings, root, *args, **kwargs)
+
+        monkeypatch.setattr(bootstrap, "build_search", busy)
+        with caplog.at_level("WARNING"):
+            assert bootstrap.refresh_indexes(self.settings(), project) == [project]
+        assert "held" in caplog.text
+
+    def test_a_tree_of_this_machine_that_fails_still_stops_the_refresh(
+        self, project, server, offline, monkeypatch
+    ) -> None:
+        from ish.application.search import Search
+
+        def broken(self, root, on_progress=None):
+            raise PermissionError("denied")
+
+        monkeypatch.setattr(Search, "build_index", broken)
+        with pytest.raises(PermissionError):
+            bootstrap.refresh_indexes(self.settings(), project)
+
+    def test_a_held_index_of_a_tree_is_left_out_of_a_search(
+        self, project, server, offline, monkeypatch, caplog
+    ) -> None:
+        from ish.adapters.vector_store import sqlite
+
+        settings = self.settings()
+        bootstrap.refresh_indexes(settings, project)
+        real = sqlite.SqliteVectorStore
+
+        def held(path, *args, root=None, **kwargs):
+            if root == self.root():
+                raise StoreBusy(f"Another process holds {path}.")
+            return real(path, *args, root=root, **kwargs)
+
+        monkeypatch.setattr(sqlite, "SqliteVectorStore", held)
+        with caplog.at_level("WARNING"):
+            search = bootstrap.build_search(settings, project)
+            paths = {m.chunk.path for m in search.search("watchdog", limit=10)}
+            search.close()
+        assert paths == {project / "a/one.py"}
+        assert "Leaving it out of this search" in caplog.text
+
+    def test_a_search_of_several_indexes_reads_the_tree_beside_them(
+        self, project, server, offline
+    ) -> None:
+        settings = self.settings()
+        (project / "b").mkdir()
+        (project / "b" / "two.py").write_text("def two():\n    pass\n")
+        for sub in ("a", "b"):
+            search = bootstrap.build_search(
+                replace(settings, federate=False), project / sub
+            )
+            search.build_index(project / sub)
+            search.close()
+        bootstrap.refresh_indexes(settings, project / "a")
+        search = bootstrap.build_search(settings, project)
+        paths = {m.chunk.path for m in search.search("watchdog", limit=10)}
+        search.close()
+        assert paths == {
+            project / "a/one.py",
+            project / "b/two.py",
+            self.root() / "docs/spec.py",
+        }

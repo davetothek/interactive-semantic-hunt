@@ -9,11 +9,13 @@ paths:
 
 ## bootstrap.py
 
-- This is the composition root. It selects from the four registries,
+- This is the composition root. It selects from the five registries,
   `PARSERS` in `adapters/parser`, `EMBEDDERS` in `adapters/embedder`,
-  `LANGUAGE_MODELS` in `adapters/language_model`, and `AUTHENTICATORS` in
-  `adapters/authenticator`, and wires adapters into use cases. It does not
-  hold a registry itself.
+  `LANGUAGE_MODELS` in `adapters/language_model`, `AUTHENTICATORS` in
+  `adapters/authenticator`, and `FILE_SOURCES` in `adapters/file_source`,
+  and wires adapters into use cases. It does not hold a registry itself.
+- `build_files()` is the one place that builds a file source. Every
+  reader of a file in a session goes through the `Files` it returns.
 - `build_access()` is the one place that reads the values of the
   authentication methods. It imports their registry inside the function,
   so a local search loads no authentication code. `build_login()` and
@@ -59,7 +61,7 @@ paths:
 - An unknown key warns and is skipped. A malformed or unreadable file raises
   `ConfigError` and exits 1. A directory of the config file's name is absent.
 - Every field carries a `scope`. Query scope (`lang`, `under`, `type`,
-  `limit`, `no_hybrid`, `ask_turns`) may be set per call. Index scope may not. A per-call
+  `label`, `limit`, `no_hybrid`, `ask_turns`) may be set per call. Index scope may not. A per-call
   index option would make the next refresh prune what that call excluded.
 
 ## Use cases

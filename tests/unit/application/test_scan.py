@@ -186,6 +186,53 @@ class TestNonUtf8File:
         assert "could not be read" in err
 
 
+class TestEncodings:
+    """Verify that a file that is not UTF-8 reads in the configured encodings."""
+
+    def test_reads_a_file_in_the_first_encoding_that_fits(
+        self, fake_parser: FakeParser, tmp_path: Path
+    ) -> None:
+        legacy = tmp_path / "legacy.py"
+        legacy.write_bytes("# ウォッチドッグ\r\nx = 1\r\n".encode("shift_jis"))
+        nordic = tmp_path / "nordic.py"
+        nordic.write_bytes("# café\n".encode("cp1252"))
+
+        scanner = Scan(parsers=[fake_parser], encodings=("shift_jis", "cp1252"))
+
+        assert scanner.parse_file(legacy)[0].text == "# ウォッチドッグ\nx = 1\n"
+        assert scanner.parse_file(nordic)[0].text == "# café\n"
+
+    def test_reads_a_utf16_file_with_a_byte_order_mark(
+        self, fake_parser: FakeParser, tmp_path: Path
+    ) -> None:
+        wide = tmp_path / "wide.py"
+        wide.write_bytes("x = 'ø'\n".encode("utf-16"))
+
+        chunks = Scan(parsers=[fake_parser]).parse_file(wide)
+
+        assert chunks is not None and chunks[0].text == "x = 'ø'\n"
+
+    def test_a_file_no_encoding_reads_is_unreadable(
+        self,
+        fake_parser: FakeParser,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        bad = tmp_path / "latin1.py"
+        bad.write_bytes("# café\n".encode("cp1252"))
+
+        chunks = Scan(parsers=[fake_parser], encodings=("shift_jis",)).run(tmp_path)
+
+        assert chunks == []
+        assert "could not be read" in capsys.readouterr().err
+
+    def test_an_unknown_encoding_stops_the_scan_before_the_walk(
+        self, fake_parser: FakeParser
+    ) -> None:
+        with pytest.raises(ValueError, match="'cp-1252'"):
+            Scan(parsers=[fake_parser], encodings=("cp-1252",))
+
+
 class TestSyntaxErrorFile:
     """Verify that a parse failure is reported and skipped."""
 
@@ -874,3 +921,90 @@ class TestGrepable:
     def test_an_invalid_expression_names_the_option(self) -> None:
         with pytest.raises(ValueError, match="'grepable'"):
             Scan(parsers=[FakeParser()], grepable=["(unclosed"])
+
+
+class TestAFileThatIsNotText:
+    """Verify a binary parser gets the bytes of a file, never decoded."""
+
+    class Bytes(FakeParser):
+        language = "pptx"
+        suffixes = frozenset({".pptx"})
+        binary = True
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.data: list[bytes] = []
+
+        def parse_bytes(self, path: Path, data: bytes) -> Sequence[Chunk]:
+            if data.startswith(b"bad"):
+                raise ParseError("not a zip file")
+            self.data.append(data)
+            return self.parse(path, "slide one\n")
+
+    def test_the_parser_reads_bytes_that_are_not_utf8(self, tmp_path: Path) -> None:
+        (tmp_path / "deck.pptx").write_bytes(b"PK\x03\x04\xff\xfe")
+        parser = self.Bytes()
+        chunks = Scan(parsers=[parser]).run(tmp_path)
+        assert parser.data == [b"PK\x03\x04\xff\xfe"]
+        assert [c.text for c in chunks] == ["slide one\n"]
+
+    def test_a_file_the_parser_refuses_counts_as_unparsed(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        (tmp_path / "broken.pptx").write_bytes(b"bad")
+        assert Scan(parsers=[self.Bytes()]).run(tmp_path) == []
+        assert "could not be parsed" in capsys.readouterr().err
+
+
+class TestATreeFromASource:
+    """Verify a tree from a source is listed rather than walked."""
+
+    ROOT = Path("/data/ish/sources/specs")
+
+    def scan(self, fake_parser, source, **options) -> Scan:
+        from ish.application.files import Files
+
+        files = Files({self.ROOT: source})
+        return Scan(parsers=[fake_parser], files=files, root=self.ROOT, **options)
+
+    def test_discovery_keeps_the_accepted_files_in_order(self, fake_parser) -> None:
+        from tests.unit.application.fake_source import FakeSource
+
+        source = FakeSource(
+            {"z.py": b"", "a/b.py": b"", "notes.txt": b"", ".venv/x.py": b""}
+        )
+        found = self.scan(fake_parser, source).discover(self.ROOT)
+        assert found == [self.ROOT / "a/b.py", self.ROOT / "z.py"]
+
+    def test_discovery_of_a_folder_keeps_the_files_inside_it(self, fake_parser) -> None:
+        from tests.unit.application.fake_source import FakeSource
+
+        source = FakeSource({"z.py": b"", "a/b.py": b""})
+        scan = self.scan(fake_parser, source)
+        assert scan.discover(self.ROOT / "a") == [self.ROOT / "a/b.py"]
+
+    def test_a_file_is_read_from_the_source(self, fake_parser) -> None:
+        from tests.unit.application.fake_source import FakeSource
+
+        source = FakeSource({"a.py": b"x = 1\n"})
+        (chunk,) = self.scan(fake_parser, source).run(self.ROOT)
+        assert (chunk.path, chunk.text) == (self.ROOT / "a.py", "x = 1\n")
+
+    def test_a_file_the_source_cannot_give_is_unread(self, fake_parser) -> None:
+        from tests.unit.application.fake_source import FakeSource
+
+        source = FakeSource({"a.py": b"x = 1\n"})
+        scan = self.scan(fake_parser, source)
+        scan.discover(self.ROOT)
+        source.down = True
+        assert scan.parse_file(self.ROOT / "a.py") is None
+
+    def test_stamps_leave_out_a_file_that_is_gone(self, fake_parser) -> None:
+        from tests.unit.application.fake_source import FakeSource
+
+        source = FakeSource({"a.py": b"x"})
+        scan = self.scan(fake_parser, source)
+        stamps = scan.stamps([self.ROOT / "a.py", self.ROOT / "gone.py"])
+        assert list(stamps) == [self.ROOT / "a.py"]
+        assert scan.present(self.ROOT / "a.py")
+        assert not scan.present(self.ROOT / "gone.py")

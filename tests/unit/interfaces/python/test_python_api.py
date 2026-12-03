@@ -691,8 +691,8 @@ class TestWarmReader:
         seen: list[str] = []
         real = bootstrap.build_parsers
 
-        def counting(settings):
-            parsers = real(settings)
+        def counting(settings, files=None):
+            parsers = real(settings, files)
             for parser in parsers:
                 parse = parser.parse
 
@@ -888,3 +888,373 @@ class TestEachQuestionIsAConversation:
             ish.ask("function")
             ish.ask("function")
         assert len(named) == 2 and all(named) and named[0] != named[1]
+
+
+class TestTextOf:
+    """Verify the session gives the text of a chunk as the index parsed it."""
+
+    def test_the_text_comes_from_the_reader_answers_share(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        from ish.domain.chunk import Chunk
+
+        asked: list[Chunk] = []
+
+        def reader(chunk: Chunk) -> str:
+            asked.append(chunk)
+            return "slide one"
+
+        monkeypatch.setattr(
+            bootstrap, "build_reader", lambda settings, files=None: reader
+        )
+        slide = Chunk(tmp_path / "deck.pptx", "", "slide", "pptx", "s", 1, 1)
+        with Ish(tmp_path, settings=Settings(no_cache=True, git=False)) as session:
+            assert session.text_of(slide) == "slide one"
+            assert session.text_of(slide) == "slide one"
+        assert asked == [slide, slide]
+
+
+class TestFiles:
+    """Verify the session reads its files through one object, with each tree in it."""
+
+    def test_the_files_are_built_once_from_the_trees_option(self, tmp_path) -> None:
+        settings = Settings(
+            sources=("specs=svn://svn.example.invalid/hw",),
+            cache_dir=str(tmp_path / "ix"),
+        )
+        ish = Ish(tmp_path, settings=settings)
+        files = ish.files
+        assert ish.files is files
+        assert files.roots == ((tmp_path / "ix").resolve() / "trees" / "specs",)
+        assert files.url_of(files.roots[0]) == "svn://svn.example.invalid/hw"
+
+
+class TestFoldersOfTrees:
+    """Verify a folder of tree names narrows a search, as a directory does."""
+
+    @pytest.fixture()
+    def world(self, tmp_path: Path, monkeypatch):
+        from tests.unit.interfaces.tree_world import make_folders
+
+        return make_folders(tmp_path, monkeypatch)
+
+    @staticmethod
+    def found(ish: Ish, **filters) -> set[str]:
+        return {c.path.name for c, _score in ish.search("watchdog", **filters)}
+
+    def test_a_search_of_the_disk_reads_every_tree(self, world) -> None:
+        with Ish(world.project, settings=world.settings) as ish:
+            assert {"fw.py", "hwe_spec.md", "sys_spec.md"} <= self.found(ish)
+
+    def test_a_search_of_a_folder_reads_its_trees_alone(self, world) -> None:
+        folder = bootstrap.locate(world.settings, Path("hwe"))
+        assert folder == world.base / "hwe"
+        with Ish(folder, settings=world.settings) as ish:
+            assert self.found(ish) == {"fw.py", "hwe_spec.md"}
+            indexes = ish.status()["indexes"]
+        assert indexes == [world.base / "hwe/fw", world.base / "hwe/specs"]
+
+    def test_a_search_of_a_folder_asks_git_nothing(self, world, monkeypatch):
+        def refused(root):
+            raise AssertionError(f"git asked about {root}")
+
+        monkeypatch.setattr(bootstrap, "repository_identity", refused)
+        with Ish(world.base / "hwe", settings=world.settings) as ish:
+            assert ish.identity == (None, None)
+            assert ish.index() == ish.held()
+
+    def test_a_scan_of_a_folder_reads_the_indexes(self, world) -> None:
+        with Ish(world.base / "sys", settings=world.settings) as ish:
+            assert {c.path.name for c in ish.scan()} == {"sys_spec.md"}
+
+    @pytest.mark.parametrize(
+        ("under", "names"),
+        [
+            ("^/hwe/", {"fw.py", "hwe_spec.md"}),
+            ("^/hwe/fw/", {"fw.py"}),
+            ("^/(hwe|sys)/specs/", {"hwe_spec.md", "sys_spec.md"}),
+            ("/specs/", {"hwe_spec.md", "sys_spec.md"}),
+        ],
+    )
+    def test_under_matches_the_path_a_person_sees(self, world, under, names):
+        with Ish(world.project, settings=world.settings) as ish:
+            assert self.found(ish, under=under) == names
+
+    def test_under_never_matches_the_root_on_this_machine(self, world) -> None:
+        hidden = world.base.as_posix()
+        with Ish(world.project, settings=world.settings) as ish:
+            assert not self.found(ish, under=hidden)
+            assert {c.path.name for c in ish.chunks(under=hidden)} == set()
+
+    def test_a_path_shows_the_folder(self, world) -> None:
+        with Ish(world.project, settings=world.settings) as ish:
+            spec = next(c for c in ish.chunks() if c.path.name == "sys_spec.md")
+            assert ish.files.name_of(spec.path) == "sys/specs/sys_spec.md"
+
+
+class TestLabels:
+    """Verify `label` narrows a search to the sources with those labels."""
+
+    @pytest.fixture()
+    def world(self, tmp_path: Path, monkeypatch):
+        from tests.unit.interfaces.tree_world import make_folders
+
+        world = make_folders(tmp_path, monkeypatch, place=True)
+        labels = {
+            "hwe/fw": "hwe,code",
+            "hwe/specs": "hwe,specs",
+            "sys/specs": "sys,specs",
+            "hwe/local": "hwe,disk",
+        }
+        # Label the sources only after they are indexed. A label is read at
+        # query time, so a search needs no new index for it.
+        entries = tuple(
+            entry.replace("=", f":{labels[entry.split('=')[0]]}=", 1)
+            for entry in world.settings.sources
+        )
+        inner = f"inner:nested={world.place / 'src'}"
+        world.settings = Settings(git=False, sources=(*entries, inner))
+        return world
+
+    @staticmethod
+    def found(ish: Ish, *label: str) -> set[str]:
+        hits = ish.search("watchdog", limit=100, label=label)
+        return {c.path.name for c, _score in hits}
+
+    def test_one_label(self, world) -> None:
+        with Ish(world.project, settings=world.settings) as ish:
+            assert self.found(ish, "specs") == {"hwe_spec.md", "sys_spec.md"}
+
+    def test_a_comma_takes_either_label(self, world) -> None:
+        with Ish(world.project, settings=world.settings) as ish:
+            assert self.found(ish, "code,sys") == {"fw.py", "sys_spec.md"}
+
+    def test_two_labels_take_a_source_with_both(self, world) -> None:
+        with Ish(world.project, settings=world.settings) as ish:
+            assert self.found(ish, "hwe", "specs") == {"hwe_spec.md"}
+
+    def test_a_label_takes_a_directory_on_the_disk(self, world) -> None:
+        with Ish(world.project, settings=world.settings) as ish:
+            assert self.found(ish, "disk") == {"local.py", "top.py"}
+
+    def test_the_labels_of_nested_sources_stack(self, world) -> None:
+        with Ish(world.project, settings=world.settings) as ish:
+            assert self.found(ish, "nested", "disk") == {"local.py"}
+            local = world.place / "src" / "local.py"
+            assert ish.files.name_of(local) == "inner/local.py"
+
+    def test_a_directory_with_no_entry_has_no_label(self, world) -> None:
+        with Ish(world.project, settings=world.settings) as ish:
+            assert "one.py" in self.found(ish)
+            labels = "hwe,sys,specs,code,disk,nested"
+            assert "one.py" not in self.found(ish, labels)
+
+    def test_a_label_in_the_query_narrows(self, world) -> None:
+        with Ish(world.project, settings=world.settings) as ish:
+            hits = ish.search("label:sys watchdog", limit=100)
+            assert {c.path.name for c, _score in hits} == {"sys_spec.md"}
+
+
+class TestPlaces:
+    """Verify a directory with a name reads as a source of the folder it names."""
+
+    @pytest.fixture()
+    def world(self, tmp_path: Path, monkeypatch):
+        from tests.unit.interfaces.tree_world import make_folders
+
+        return make_folders(tmp_path, monkeypatch, place=True)
+
+    @staticmethod
+    def found(ish: Ish, **filters) -> set[str]:
+        hits = ish.search("watchdog", limit=100, **filters)
+        return {c.path.name for c, _score in hits}
+
+    def test_a_search_of_any_tree_reads_the_place(self, world) -> None:
+        with Ish(world.project, settings=world.settings) as ish:
+            assert {"local.py", "one.py", "fw.py"} <= self.found(ish)
+            assert world.place in ish.status()["indexes"]
+
+    def test_a_folder_holds_the_place_and_the_trees_on_a_server(self, world):
+        folder = bootstrap.locate(world.settings, Path("hwe/"))
+        assert folder is not None
+        with Ish(folder, settings=world.settings) as ish:
+            assert self.found(ish) == {"fw.py", "hwe_spec.md", "local.py", "top.py"}
+
+    def test_under_matches_the_name_of_the_place(self, world) -> None:
+        with Ish(world.project, settings=world.settings) as ish:
+            assert self.found(ish, under="^/hwe/local/src/") == {"local.py"}
+            assert self.found(ish, under="^/hwe/") == {
+                "fw.py",
+                "hwe_spec.md",
+                "local.py",
+                "top.py",
+            }
+
+    def test_a_name_in_the_place_is_its_directory(self, world) -> None:
+        located = bootstrap.locate(world.settings, Path("hwe/local/src"))
+        assert located == world.place / "src"
+
+    def test_a_search_of_a_part_of_the_place_stays_in_that_part(self, world):
+        """The place holds the path asked about, so it does not join whole."""
+        with Ish(world.place / "src", settings=world.settings) as ish:
+            found = self.found(ish)
+        assert "local.py" in found
+        assert "top.py" not in found
+        assert "fw.py" in found
+
+    def test_a_file_of_the_place_shows_its_name(self, world) -> None:
+        with Ish(world.project, settings=world.settings) as ish:
+            chunk = next(c for c in ish.chunks() if c.path.name == "local.py")
+            assert ish.files.name_of(chunk.path) == "hwe/local/src/local.py"
+            assert chunk.path == world.place / "src" / "local.py"
+
+    def test_a_refresh_visits_the_place_after_the_tree(self, world) -> None:
+        refreshed = bootstrap.refresh_indexes(world.settings, world.project)
+        assert refreshed[:2] == [world.project.resolve(), world.place]
+        assert set(refreshed[2:]) == {
+            world.base / n for n in ("hwe/fw", "hwe/specs", "sys/specs")
+        }
+
+    def test_a_refresh_of_a_folder_visits_its_sources_alone(self, world) -> None:
+        refreshed = bootstrap.refresh_indexes(world.settings, world.base / "hwe")
+        assert sorted(refreshed) == sorted(
+            [world.base / "hwe/fw", world.base / "hwe/specs", world.place]
+        )
+
+    def test_a_place_that_is_gone_is_left_out_with_a_warning(
+        self, world, caplog
+    ) -> None:
+        import shutil
+
+        assert world.place is not None
+        shutil.rmtree(world.place)
+        with caplog.at_level("WARNING"):
+            refreshed = bootstrap.refresh_indexes(world.settings, world.project)
+        assert world.place not in refreshed
+        assert f"Cannot refresh {world.place}: it is not a directory." in caplog.text
+
+    def test_a_folder_with_nothing_stored_warns_and_finds_nothing(
+        self, world, caplog
+    ) -> None:
+        from dataclasses import replace
+
+        settings = replace(
+            world.settings,
+            sources=(
+                *world.settings.sources,
+                "swe/new=svn+https://svn.example.invalid/hwe/fw=7",
+            ),
+        )
+        with (
+            caplog.at_level("WARNING"),
+            Ish(world.base / "swe", settings=settings) as ish,
+        ):
+            assert self.found(ish) == set()
+        assert "No source in" in caplog.text
+
+
+class TestATreeOnAServer:
+    """Verify a session reads a tree on a server as it reads the disk."""
+
+    @pytest.fixture()
+    def world(self, tmp_path: Path, monkeypatch):
+        from tests.unit.interfaces.tree_world import make_world
+
+        return make_world(tmp_path, monkeypatch)
+
+    def test_a_session_in_the_tree_asks_no_server(self, world) -> None:
+        listed = world.source.listed
+        with Ish(world.root / "docs", settings=world.settings) as ish:
+            assert ish.index() == ish.held()
+            found = {c.path.name for c, _score in ish.search("watchdog")}
+        assert world.source.listed == listed
+        assert found == {"spec.py", "guide.md"}
+
+    def test_a_scan_of_the_tree_reads_the_index_and_asks_no_server(self, world) -> None:
+        listed = world.source.listed
+        with Ish(world.root, settings=world.settings) as ish:
+            found = {c.path.name for c in ish.scan()}
+            python = {c.path.name for c in ish.scan(lang=["python"])}
+        assert world.source.listed == listed
+        assert found == {"spec.py", "guide.md"}
+        assert python == {"spec.py"}
+
+    def test_a_session_in_the_tree_asks_git_nothing(self, world, monkeypatch):
+        def refused(root):
+            raise AssertionError(f"git asked about {root}")
+
+        monkeypatch.setattr(bootstrap, "repository_identity", refused)
+        with Ish(world.root / "docs", settings=world.settings) as ish:
+            assert ish.identity == (None, None)
+
+    @pytest.mark.parametrize(
+        ("inside", "ref"),
+        [
+            (False, "specs/docs/spec.py:1"),
+            (True, "docs/spec.py:1"),
+        ],
+    )
+    def test_a_citation_of_the_tree_reads_its_lines(self, world, inside, ref) -> None:
+        path = world.root if inside else world.project
+        with Ish(path, settings=world.settings) as ish:
+            found = ish.cited_lines(ref)
+        assert found is not None
+        assert found[1] == "def watchdog():\n"
+        assert found[0].path == world.root / "docs" / "spec.py"
+
+    @pytest.mark.parametrize("federate", [True, False])
+    def test_the_status_names_the_trees_the_search_reads(self, world, federate):
+        """A status that names a tree the search leaves out reads as more."""
+        from dataclasses import replace
+
+        settings = replace(world.settings, federate=federate)
+        with Ish(world.project, settings=settings) as ish:
+            indexes = ish.status()["indexes"]
+            assert isinstance(indexes, list)
+            named = world.root in indexes
+            found = {c.path.name for c, _score in ish.search("watchdog")}
+        assert named == federate
+        assert ("spec.py" in found) == federate
+
+    def test_a_citation_of_no_tree_reads_nothing(self, world) -> None:
+        with Ish(world.project, settings=world.settings) as ish:
+            assert ish.cited_lines("other/docs/spec.py:1") is None
+
+    def test_a_commit_before_the_refresh_leaves_the_text_as_indexed(
+        self, world, caplog
+    ) -> None:
+        """The text read for a chunk is the text the chunk was made from.
+
+        A server that lost that version gives the newest, with a warning.
+        """
+        from tests.unit.interfaces.tree_world import WATCHDOG
+
+        world.source.put("docs/spec.py", b"# a new first line\n" + WATCHDOG)
+        with Ish(world.project, settings=world.settings) as ish:
+            spec = next(c for c in ish.chunks() if c.path.name == "spec.py")
+            assert ish.text_of(spec) == WATCHDOG.decode()
+            cited = ish.cited_lines("specs/docs/spec.py:1")
+            assert cited is not None
+            assert cited[1] == "def watchdog():\n"
+        world.source.forget()
+        with Ish(world.project, settings=world.settings) as ish:
+            cited = ish.cited_lines("specs/docs/spec.py:1")
+        assert cited is not None
+        assert cited[1] == "# a new first line\n"
+        assert "as the index holds it" in caplog.text
+
+    def test_the_status_names_the_index_of_the_tree(self, world) -> None:
+        with Ish(world.project, settings=world.settings) as ish:
+            ish.index()
+            assert world.root in ish.status()["indexes"]
+        with Ish(world.root, settings=world.settings) as ish:
+            assert ish.status()["indexes"] == [world.root]
+
+    def test_a_chunk_of_the_tree_links_to_its_page(self, world) -> None:
+        with Ish(world.project, settings=world.settings) as ish:
+            spec = next(
+                c for c, _ in ish.search("watchdog") if c.path.name == "spec.py"
+            )
+            assert ish.link(spec) == (
+                "https://svn.example.invalid/hw/trunk/docs/spec.py?p=7"
+            )

@@ -2,6 +2,7 @@
 
 import math
 import sqlite3
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -294,8 +295,10 @@ class TestSchemaVersion:
         store.set_file(Path("a.py"), STAMP, [(make_chunk("f"), "h")])
         store.close()
 
+        # A build that old recorded no version of its vectors.
         db = sqlite3.connect(db_path)
         db.execute("UPDATE meta SET value='0' WHERE key='schema_version'")
+        db.execute("DELETE FROM meta WHERE key='vectors_version'")
         db.commit()
         db.close()
 
@@ -323,6 +326,146 @@ class TestSchemaVersion:
         row = db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
         db.close()
         assert row[0] == SCHEMA_VERSION
+
+
+class TestASchemaChangeKeepsTheVectors:
+    """Verify a new schema builds the rows again and keeps every vector.
+
+    A schema change dropped the vectors of an index with no shared
+    store. A tree on a server holds its vectors in its index, so an
+    upgrade embedded the whole tree again, hours on a server with no
+    GPU, while search found only what the run had reached.
+    """
+
+    def _old(self, db_path: Path, shared: Path | None = None, **edits: str) -> None:
+        store = SqliteVectorStore(db_path, model_id="m", shared=shared)
+        store.add_vectors({"h": [1.0, 0.0]})
+        store.set_file(Path("a.py"), STAMP, [(make_chunk("f"), "h")])
+        store.close()
+        db = sqlite3.connect(db_path)
+        for statement in edits.values():
+            db.execute(statement)
+        db.commit()
+        db.close()
+
+    def _reopened(self, db_path, monkeypatch, shared=None, vectors="1"):
+        from ish.adapters.vector_store.sqlite import store as module
+
+        monkeypatch.setattr(module, "SCHEMA_VERSION", "6")
+        monkeypatch.setattr(module, "VECTORS_VERSION", vectors)
+        return SqliteVectorStore(db_path, model_id="m", shared=shared)
+
+    def _meta(self, db_path: Path, key: str) -> str | None:
+        db = sqlite3.connect(db_path)
+        row = db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+        db.close()
+        return None if row is None else row[0]
+
+    def test_a_new_schema_keeps_the_vectors(self, db_path, monkeypatch) -> None:
+        self._old(db_path)
+        rebuilt = self._reopened(db_path, monkeypatch)
+        try:
+            assert rebuilt.file_stamps() == {}
+            assert rebuilt.missing_vectors(["h"]) == set()
+        finally:
+            rebuilt.close()
+        assert self._meta(db_path, "schema_version") == "6"
+        assert self._meta(db_path, "vectors_version") == "1"
+
+    def test_an_index_of_schema_5_that_names_no_version_keeps_them(
+        self, db_path, monkeypatch
+    ) -> None:
+        self._old(db_path, unnamed="DELETE FROM meta WHERE key='vectors_version'")
+        rebuilt = self._reopened(db_path, monkeypatch)
+        try:
+            assert rebuilt.missing_vectors(["h"]) == set()
+        finally:
+            rebuilt.close()
+
+    def test_vectors_of_another_version_are_dropped(self, db_path, monkeypatch) -> None:
+        self._old(db_path)
+        rebuilt = self._reopened(db_path, monkeypatch, vectors="2")
+        try:
+            assert rebuilt.missing_vectors(["h"]) == {"h"}
+        finally:
+            rebuilt.close()
+
+    def test_a_table_the_copy_cannot_read_is_embedded_again(
+        self, db_path, monkeypatch, caplog
+    ) -> None:
+        self._old(db_path, renamed="ALTER TABLE vectors RENAME COLUMN dim TO width")
+        rebuilt = self._reopened(db_path, monkeypatch)
+        try:
+            assert rebuilt.missing_vectors(["h"]) == {"h"}
+        finally:
+            rebuilt.close()
+        assert "Cannot keep the vectors" in caplog.text
+        db = sqlite3.connect(db_path)
+        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master")}
+        db.close()
+        assert "kept_vectors" not in tables
+
+    def test_a_shared_store_keeps_its_vectors(
+        self, db_path, tmp_path, monkeypatch
+    ) -> None:
+        shared = tmp_path / "shared.db"
+        self._old(db_path, shared)
+        rebuilt = self._reopened(db_path, monkeypatch, shared)
+        try:
+            assert rebuilt.file_stamps() == {}
+            assert rebuilt.missing_vectors(["h"]) == set()
+        finally:
+            rebuilt.close()
+
+    def test_the_generation_counts_on(self, db_path, monkeypatch) -> None:
+        """A matrix file of the old index must not match the new one."""
+        self._old(db_path)
+        before = int(self._meta(db_path, "generation") or 0)
+        self._reopened(db_path, monkeypatch).close()
+        assert int(self._meta(db_path, "generation") or 0) == before + 1
+
+
+class TestAFileKeepsTheVersionItsServerReadsItBy:
+    """Verify the index keeps the name a server reads a version of a file by.
+
+    A reader of a tree on a server reads each file at the version the
+    index holds. A git blob id has 160 bits, more than the two integers
+    of a stamp hold.
+    """
+
+    BLOB = "0123456789abcdef0123456789abcdef01234567"
+
+    def test_a_version_comes_back(self, db_path: Path) -> None:
+        stamp = FileStamp(1, 2, self.BLOB)
+        with SqliteVectorStore(db_path, model_id="m") as store:
+            store.set_file(Path("/t/a.py"), stamp, [])
+            store.set_file(Path("/t/b.py"), STAMP, [])
+            assert store.file_stamps()[Path("/t/a.py")] == stamp
+            assert store.file_stamps()[Path("/t/b.py")] == STAMP
+        assert SqliteVectorStore.read_stamp(db_path, Path("/t/a.py")) == stamp
+        assert SqliteVectorStore.read_stamp(db_path, Path("/t/b.py")) == STAMP
+        assert SqliteVectorStore.read_stamp(db_path, Path("/t/c.py")) is None
+
+    def test_an_index_made_before_the_column_gets_it(self, db_path: Path) -> None:
+        with SqliteVectorStore(db_path, model_id="m") as store:
+            store.set_file(Path("/t/a.py"), STAMP, [])
+        db = sqlite3.connect(db_path)
+        db.execute("ALTER TABLE files DROP COLUMN version")
+        db.commit()
+        db.close()
+        assert SqliteVectorStore.read_stamp(db_path, Path("/t/a.py")) == STAMP
+
+        with SqliteVectorStore(db_path, model_id="m") as store:
+            assert store.file_stamps() == {Path("/t/a.py"): STAMP}
+            store.set_file(Path("/t/a.py"), FileStamp(1, 2, self.BLOB), [])
+            assert store.file_stamps()[Path("/t/a.py")].version == self.BLOB
+
+    def test_no_index_holds_no_stamp(self, tmp_path: Path) -> None:
+        assert SqliteVectorStore.read_stamp(tmp_path / "no.db", Path("a")) is None
+        (tmp_path / "dir.db").mkdir()
+        assert SqliteVectorStore.read_stamp(tmp_path / "dir.db", Path("a")) is None
+        (tmp_path / "junk.db").write_bytes(b"not a database" * 100)
+        assert SqliteVectorStore.read_stamp(tmp_path / "junk.db", Path("a")) is None
 
 
 class TestOpeningWritesNothing:
@@ -1140,3 +1283,71 @@ class TestVectorsByHash:
             first.add_vectors({"a": [1.0, 0.0]})
         with SqliteVectorStore(db_path, model_id="model-b") as second:
             assert second.vectors(["a"]) == {}
+
+
+class TestPlaces:
+    """Verify a chunk of a file with no lines keeps its place, such as a slide."""
+
+    @staticmethod
+    def _slide(name: str, number: int) -> Chunk:
+        from ish.domain.location import SlideRange
+
+        return Chunk(
+            path=Path("deck.pptx"),
+            text=f"{name} of the deck",
+            kind="slide",
+            language="pptx",
+            symbol=name,
+            start_line=number * 10,
+            end_line=number * 10 + 3,
+            place=SlideRange(number, number),
+        )
+
+    def _seed(self, store: SqliteVectorStore) -> None:
+        store.add_vectors({"s3": [1.0, 0.0], "f": [0.0, 1.0]})
+        store.set_file(
+            Path("deck.pptx"), STAMP, [(self._slide("Watchdog_Timer", 3), "s3")]
+        )
+        store.set_file(Path("a.py"), STAMP, [(make_chunk("f"), "f")])
+
+    def test_the_listing_keeps_the_place(self, store: SqliteVectorStore) -> None:
+        self._seed(store)
+        by_symbol = {c.symbol: c for c in store.chunks()}
+        assert by_symbol["Watchdog_Timer"].location.render() == "#slide=3"
+        assert (by_symbol["Watchdog_Timer"].start_line, by_symbol["f"].place) == (
+            30,
+            None,
+        )
+
+    def test_a_search_keeps_the_place(self, store: SqliteVectorStore) -> None:
+        self._seed(store)
+        ((chunk, _score),) = store.search([1.0, 0.0], limit=1)
+        assert chunk == replace(self._slide("Watchdog_Timer", 3), text="")
+
+    def test_the_lexical_half_keeps_the_place(self, store: SqliteVectorStore) -> None:
+        """Every vector points away, so only the lexical half finds the slide."""
+        self._seed(store)
+        results = store.search([0.0, 1.0], "Watchdog_Timer", limit=1)
+        assert results[0][0].location.to_dict() == {
+            "kind": "slide",
+            "start": 3,
+            "end": 3,
+        }
+
+    def test_an_index_from_before_the_column_gets_it(self, db_path: Path) -> None:
+        store = SqliteVectorStore(db_path, model_id="m")
+        store.set_file(Path("a.py"), STAMP, [(make_chunk("f"), "h")])
+        store.close()
+        db = sqlite3.connect(db_path)
+        db.execute("ALTER TABLE chunks DROP COLUMN place")
+        db.commit()
+        db.close()
+
+        again = SqliteVectorStore(db_path, model_id="m")
+        try:
+            (chunk,) = again.chunks()
+            assert (chunk.symbol, chunk.place) == ("f", None)
+            again.set_file(Path("deck.pptx"), STAMP, [(self._slide("s", 2), "h")])
+            assert {c.location.kind for c in again.chunks()} == {"lines", "slide"}
+        finally:
+            again.close()

@@ -334,7 +334,10 @@ class IshApp(App[Match | None]):
         option_list.clear_options()
 
         for chunk, score in results:
-            locator = f"{format_selection(chunk)}  {symbol_of(chunk)}"
+            locator = (
+                f"{format_selection(chunk, self.session.files, openable=False)}  "
+                f"{symbol_of(chunk)}"
+            )
             label = f"[{score:.2f}] {locator}" if show_scores else locator
             option_list.add_option(Option(label))
 
@@ -354,7 +357,12 @@ class IshApp(App[Match | None]):
             return
 
         chunk, _ = self._current_results[index]
-        code = load_text(chunk)
+        # A chunk with a place, such as a slide, has no lines of its file
+        # to show. The session parses the file again for its text.
+        parsed = self.session.text_of(chunk) if chunk.place is not None else None
+        code = parsed or load_text(
+            chunk, self.session.settings.encodings, self.session.files
+        )
         # Highlight with the chunk's own language so every parser renders right.
         syntax = Syntax(
             code,

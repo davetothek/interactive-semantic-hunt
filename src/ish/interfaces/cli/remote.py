@@ -59,6 +59,7 @@ OPTIONS = (
     "lang",
     "under",
     "type",
+    "label",
     "format",
     "color",
     "render",
@@ -202,13 +203,13 @@ def _bare_problem(args: argparse.Namespace) -> str:
         return f"ish remote {command} takes no query."
     if args.brief:
         return "--brief is an option of ish remote ask."
-    if args.lang or args.under or args.type:
+    if args.lang or args.under or args.type or args.label:
         if command == MCP:
             return (
-                "ish remote mcp takes no --lang, --under, or --type. "
+                "ish remote mcp takes no --lang, --under, --type, or --label. "
                 "Each call of a tool brings its own."
             )
-        return f"ish remote {command} takes no --lang, --under, or --type."
+        return f"ish remote {command} takes no --lang, --under, --type, or --label."
     if command != LOGIN and (args.method or args.user):
         return "--method and --user are options of ish remote login."
     if command != CHAT and args.full:
@@ -223,6 +224,7 @@ def search(
     lang: Sequence[str] = (),
     under: str = "",
     type: Sequence[str] = (),
+    label: Sequence[str] = (),
 ) -> int:
     """Print the results of the server for *query*. Return an exit code.
 
@@ -231,7 +233,7 @@ def search(
     """
     try:
         remote = RemoteIsh(settings)
-        lines = remote.search(query, lang=lang, under=under, type=type)
+        lines = remote.search(query, lang=lang, under=under, type=type, label=label)
     except Exception as exc:
         return _failed(exc)
     if lines:
@@ -254,6 +256,7 @@ def ask(
     lang: Sequence[str] = (),
     under: str = "",
     type: Sequence[str] = (),
+    label: Sequence[str] = (),
 ) -> int:
     """Answer *question* from the chunks of the server. Return an exit code.
 
@@ -272,6 +275,7 @@ def ask(
             lang=lang,
             under=under,
             type=type,
+            label=label,
             on_step=lambda step: report_step(ticker, step),
             brief=brief,
             **({"on_block": stream.block} if stream else {}),
@@ -493,6 +497,7 @@ def main(argv: list[str] | None = None) -> int:
         "lang": tuple(args.lang or ()),
         "under": args.under or "",
         "type": tuple(args.type or ()),
+        "label": tuple(args.label or ()),
     }
     if args.command == MCP:
         return mcp(settings)

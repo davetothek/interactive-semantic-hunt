@@ -52,11 +52,19 @@ class SizeLimited:
         self._limit = limit
         self.language = inner.language
         self.suffixes = inner.suffixes
+        self.binary = getattr(inner, "binary", False)
 
     def parse(self, path: Path, source: str) -> Sequence[Chunk]:
         """Parse, then divide whatever came back too large to read."""
+        return self._fit(path, self._inner.parse(path, source))
+
+    def parse_bytes(self, path: Path, data: bytes) -> Sequence[Chunk]:
+        """Parse a binary file, then divide whatever came back too large."""
+        return self._fit(path, self._inner.parse_bytes(path, data))
+
+    def _fit(self, path: Path, chunks: Sequence[Chunk]) -> list[Chunk]:
         out: list[Chunk] = []
-        for chunk in self._inner.parse(path, source):
+        for chunk in chunks:
             if len(chunk.text) <= self._limit:
                 out.append(chunk)
                 continue
@@ -94,7 +102,10 @@ class SizeLimited:
 
     @staticmethod
     def _piece(chunk: Chunk, lines: list[str], start: int) -> Chunk:
-        """Build one piece covering *lines*, beginning at *start*."""
+        """Build one piece covering *lines*, beginning at *start*.
+
+        Keep the place of the chunk. A piece of a slide is on that slide.
+        """
         return Chunk(
             path=chunk.path,
             text="".join(lines),
@@ -103,6 +114,7 @@ class SizeLimited:
             symbol=chunk.symbol,
             start_line=start,
             end_line=start + len(lines) - 1,
+            place=chunk.place,
         )
 
 
@@ -140,10 +152,23 @@ class CountLimited:
         self._head = head
         self.language = inner.language
         self.suffixes = inner.suffixes
+        self.binary = getattr(inner, "binary", False)
 
     def parse(self, path: Path, source: str) -> Sequence[Chunk]:
         """Parse, and collapse a file that yields more than the limit."""
-        chunks = self._inner.parse(path, source)
+        return self._collapse(path, self._inner.parse(path, source), source)
+
+    def parse_bytes(self, path: Path, data: bytes) -> Sequence[Chunk]:
+        """Parse a binary file, and collapse it when it yields more than the limit.
+
+        The head of a binary file is the head of the text its chunks hold.
+        """
+        chunks = self._inner.parse_bytes(path, data)
+        return self._collapse(path, chunks, "".join(c.text for c in chunks))
+
+    def _collapse(
+        self, path: Path, chunks: Sequence[Chunk], source: str
+    ) -> Sequence[Chunk]:
         own = sum(1 for chunk in chunks if chunk.kind != INCLUDED_KIND)
         if own <= self._limit:
             return chunks

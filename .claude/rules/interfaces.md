@@ -15,14 +15,27 @@ finishes a filter word. Nothing else is added.
   `bootstrap.build_search()`. Do not construct an adapter in an interface.
 - Call `parse_query()` on the text you were given, so `lang:cpp type:doc`
   works the same everywhere.
-- Accept only query-scope options per call: `lang`, `under`, `type`, `limit`,
-  `no_hybrid`, `ask_turns`. `TestOnlyQueryScopeIsOverridable` derives the forbidden set
+- Accept only query-scope options per call: `lang`, `under`, `type`, `label`,
+  `limit`, `no_hybrid`, `ask_turns`. `TestOnlyQueryScopeIsOverridable` derives the forbidden set
   from the settings metadata. The CLI is the exception, because a CLI call is
   the configuration for that run.
 - Apply `build_result_filter()` to every listing as well as every search.
 - Call `Search.close()`.
 - Report indexing progress through the `Progress` callback. A run of minutes
   with a fixed message cannot be told from a hang.
+- A file of a tree on a server reads like a file on the disk. Pass the
+  `files` of the session to every function of `interfaces/format.py` that
+  writes a path or reads a text, so a path shows as `NAME/path` and a
+  text comes from the server. Read a path argument through
+  `bootstrap.locate()`, so `NAME/path` names a place in a source, and a
+  folder of names names every source in it.
+- A file of a named directory on the disk shows as `NAME/path` only
+  where a person reads it: the line and text shapes of the CLI, the
+  picker list, an answer, and a chat. Pass `openable=False` there. The
+  grep shape, a selection, and every MCP reply keep the path an editor
+  opens, and a JSON entry adds its `name`.
+- `Ish.index()` refreshes no tree on a server. Only `refresh_all()` and
+  `ish-serve` ask a server.
 
 ## CLI
 
@@ -110,6 +123,9 @@ finishes a filter word. Nothing else is added.
   allowed model reads no text of the server.
 - Send a filter only when the call gives it. A filter from the
   configuration of this machine is for a tree of this machine.
+- Refuse a filter that the server cannot apply. A server ignores an
+  argument it does not know. Check a newer argument with
+  `RemoteClient.require()` before the call that sends it.
 - A line without the word `remote` reads no server. `--remote URL` with
   `--ask` or `--brief` is the one exception, and it warns.
 - `ish remote mcp` offers every tool that reads the server, with the

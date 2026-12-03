@@ -112,6 +112,7 @@ class _Loop:
         *,
         color: bool,
         render: bool,
+        draw: bool,
         theme: str,
     ) -> None:
         self.session = session
@@ -119,6 +120,7 @@ class _Loop:
         self.ticker = ticker
         self.color = color
         self.render = render
+        self.draw = draw
         self.theme = theme
         # The sources of the last reply, in the order of their numbers.
         self.cited: list[Chunk] = []
@@ -164,8 +166,9 @@ class _Loop:
                 self.session.link,
                 brief=turn.brief,
                 kind_of=self.session.kind_of,
+                files=self.session.files,
             )
-        if self.render:
+        if self.draw:
             text = self._drawn(text)
         sys.stdout.write(f"{text}\n\n")
         sys.stdout.flush()
@@ -183,8 +186,9 @@ class _Loop:
             question,
             self.session.link,
             write=self.ticker[0].above,
-            render=self._drawn,
+            render=self._drawn if self.draw else None,
             footnotes=False,
+            files=self.session.files,
         )
 
     def sources(self) -> None:
@@ -197,7 +201,8 @@ class _Loop:
             sys.stderr.write("The last answer read no chunk.\n")
             return
         for n, chunk in enumerate(turn.answer.sources, 1):
-            where = f"{display_path(chunk.path)}:{chunk.start_line}-{chunk.end_line}"
+            path = display_path(chunk.path, files=self.session.files, openable=False)
+            where = f"{path}{chunk.location.render()}"
             sys.stdout.write(f"{n}. {where}  {chunk.kind}  {chunk.symbol}\n")
 
     def open(self, words: list[str]) -> None:
@@ -205,7 +210,9 @@ class _Loop:
 
         A source on this machine opens at its first line in ``$VISUAL`` or
         ``$EDITOR``. With neither, or for a source of a server, which has
-        no file here, show where it is instead.
+        no file here, show where it is instead. A source with no link,
+        such as a file of a tree on a host ish does not know, shows its
+        path.
         """
         if not self.cited:
             sys.stderr.write("The last reply names no source.\n")
@@ -218,6 +225,10 @@ class _Loop:
             return
         chunk = self.cited[int(words[1]) - 1]
         url = self.session.link(chunk)
+        if not url:
+            path = display_path(chunk.path, files=self.session.files)
+            sys.stdout.write(f"{path}{chunk.location.render()}\n")
+            return
         parts = urlsplit(url)
         editor = os.environ.get("VISUAL") or os.environ.get("EDITOR")
         if parts.scheme != "file" or not editor:
@@ -269,8 +280,9 @@ def converse(
     a reply through *report*. Read each line with *read_line*, or with
     ``input`` as it is when the chat starts. On a *terminal*, stdin by
     default, finish commands with Tab, and with *color* grey a sent
-    question. With *render*, show each reply rendered, its sources in
-    grey with *color*.
+    question. With *render*, stdout faces a person: show a full reply as
+    the model writes it, and draw each reply, its sources in grey with
+    *color*. The ``render`` setting off leaves the Markdown as it is.
     """
     read = read_line or input
     terminal = sys.stdin.isatty() if terminal is None else terminal
@@ -300,7 +312,13 @@ def converse(
         query_tokens=settings.chat_query_tokens,
     )
     loop = _Loop(
-        session, chat, ticker, color=color, render=render, theme=settings.render_theme
+        session,
+        chat,
+        ticker,
+        color=color,
+        render=render,
+        draw=render and settings.render,
+        theme=settings.render_theme,
     )
     if terminal:
         _use_readline()

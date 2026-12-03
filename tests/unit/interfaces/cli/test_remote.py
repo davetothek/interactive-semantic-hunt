@@ -231,17 +231,22 @@ class TestMcp:
             (["--brief"], "--brief is an option of ish remote ask."),
             (
                 ["--under", "docs"],
-                "ish remote mcp takes no --lang, --under, or --type. "
+                "ish remote mcp takes no --lang, --under, --type, or --label. "
                 "Each call of a tool brings its own.",
             ),
             (
                 ["--lang", "markdown"],
-                "ish remote mcp takes no --lang, --under, or --type. "
+                "ish remote mcp takes no --lang, --under, --type, or --label. "
                 "Each call of a tool brings its own.",
             ),
             (
                 ["--type", "doc"],
-                "ish remote mcp takes no --lang, --under, or --type. "
+                "ish remote mcp takes no --lang, --under, --type, or --label. "
+                "Each call of a tool brings its own.",
+            ),
+            (
+                ["--label", "hwe"],
+                "ish remote mcp takes no --lang, --under, --type, or --label. "
                 "Each call of a tool brings its own.",
             ),
         ],
@@ -513,7 +518,7 @@ class TestTheLineOfLoginAndLogout:
             (["logout", "x"], "ish remote logout takes no query."),
             (
                 ["login", "--under", "docs"],
-                "ish remote login takes no --lang, --under, or --type.",
+                "ish remote login takes no --lang, --under, --type, or --label.",
             ),
             (["logout", "--brief"], "--brief is an option of ish remote ask."),
             (
@@ -552,7 +557,7 @@ class TestTheLineOfChat:
             (["chat", "why"], "ish remote chat takes no query."),
             (
                 ["chat", "--under", "docs"],
-                "ish remote chat takes no --lang, --under, or --type.",
+                "ish remote chat takes no --lang, --under, --type, or --label.",
             ),
             (
                 ["search", "watchdog", "--full"],

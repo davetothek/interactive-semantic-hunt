@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from ish.application.answer import SEARCHING, Answer, AnswerPart, AnswerStep
+from ish.application.files import Files
 from ish.application.ports.language_model import LanguageModelError
 from ish.domain.chunk import Chunk
 from ish.interfaces.cli.chat import HELP, PROMPT, converse
@@ -25,6 +26,7 @@ class Session:
         self.queried: list[tuple[str, str]] = []
         self.query_failure: Exception | None = None
         self.settings = Settings()
+        self.files = Files()
 
     def prepare(self, brief: bool = False) -> None:
         if self.no_model:
@@ -433,6 +435,11 @@ class TestOpen:
             "https://docs.example.invalid/tree/docs/boot.md#L1-3\n\n"
         )
 
+    def test_a_source_with_no_link_shows_its_place(self, monkeypatch, capsys) -> None:
+        monkeypatch.setenv("EDITOR", "vi")
+        assert self._open(monkeypatch, "why", "/open 1", link="") == []
+        assert capsys.readouterr().out.endswith("docs/boot.md:1-3\n\n")
+
     def test_no_editor_shows_the_link(self, monkeypatch, capsys) -> None:
         monkeypatch.delenv("EDITOR", raising=False)
         monkeypatch.delenv("VISUAL", raising=False)
@@ -586,6 +593,35 @@ class TestTheChatTakesItsSettings:
         session.settings = Settings(chat_history_tokens=500, chat_query_tokens=50)
         _chat(session)
         assert (given[0]["budget_tokens"], given[0]["query_tokens"]) == (500, 50)
+
+    def test_render_off_streams_the_markdown_as_it_is(self, capsys) -> None:
+        """A terminal still sees a full reply as it is written, undrawn."""
+        session = StreamingSession()
+        session.settings = Settings(render=False)
+        converse(
+            session,
+            brief=False,
+            report=lambda t, s: None,
+            read_line=_lines("why"),
+            render=True,
+            terminal=False,
+        )
+        out = capsys.readouterr().out
+        assert session.streamed is True
+        assert "](" in out and "\x1b" not in out
+
+    def test_a_pipe_gets_the_markdown_whatever_the_setting(self, capsys) -> None:
+        session = StreamingSession()
+        converse(
+            session,
+            brief=False,
+            report=lambda t, s: None,
+            read_line=_lines("why"),
+            render=False,
+            terminal=False,
+        )
+        assert session.streamed is False
+        assert "](" in capsys.readouterr().out
 
     def test_a_chat_has_a_cache_of_its_own(self) -> None:
         from ish.interfaces.cli.chat import for_chat

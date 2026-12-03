@@ -124,4 +124,6 @@ yielded nothing, so a tree of such files is not mistaken for an index.
 The index records where each chunk is — its path, line range, kind, and name —
 together with the embedding vector. It does not store the source, so it is not a
 second readable copy of your code. Previews are read from the file, which also
-means they always show the current content.
+means they always show the current content. A chunk of an Office file also
+records its place: a section, a slide, or a range of cells. Its preview parses
+the file again.

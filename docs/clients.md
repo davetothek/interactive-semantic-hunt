@@ -151,7 +151,7 @@ with Ish("src/") as ish:
 
 `Ish` holds the index open, so a second query costs a search rather than a
 process start. It offers `search()`, `chunks()`, `index()`, `refresh_all()`,
-and `status()`, and reads `lang:`, `type:`, and `under:` out of the query
+and `status()`, and reads `lang:`, `type:`, `label:`, and `under:` out of the query
 exactly as the other interfaces do.
 
 ## Use from an agent
@@ -189,7 +189,7 @@ editor knows the moment a file is saved, so the Neovim and VS Code clients
 call `refresh_index` then, and an edit is searchable moments later. A client
 of your own should do the same.
 
-A call may narrow one search with `lang`, `under`, `type`, and `limit`, or
+A call may narrow one search with `lang`, `under`, `type`, `label`, and `limit`, or
 write the same filters into the query text. It cannot change
 what is indexed — those settings come from the config file only, so no single
 call can shrink an index that another call depends on.
@@ -222,7 +222,9 @@ ask". `sources` takes a `query`, and
 returns JSON: `sources` holds the ranked chunks, each with its `path`,
 `type`, `location`, `kind`, `symbol`, `language`, `score`, `url`, and
 `text`, and `terms` holds the meaning of each acronym the texts use, with
-the chunk that spells it out. The tool runs no language
+the chunk that spells it out. A chunk of an Office file has a `location` of
+another kind, such as `{"kind": "slide", "start": 4, "end": 4}`, and also
+`lines`, which tell two chunks of one file apart. The tool runs no language
 model. A client reads it to write an answer with a model of its own. One
 call returns at most 200 chunks.
 

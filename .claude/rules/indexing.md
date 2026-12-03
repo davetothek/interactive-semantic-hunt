@@ -40,6 +40,9 @@ paths:
 - A permission error means "cannot tell" and keeps the entry. Only
   `FileNotFoundError` means gone.
 - Prune orphans within the scanned tree only.
+- Prune after the new rows are written, never before. A moved file keeps
+  its old place until its new place is written, and a refresh that stops
+  leaves a stale entry, not a hole.
 - `remove_files` and `clear` keep vectors. `prune_vectors` sweeps them on
   demand.
 
@@ -53,9 +56,13 @@ paths:
 - Vectors are keyed by `(content_hash, model_id)`, not by path.
 - The store records the chunking stamp its files were read under.
   `bootstrap.chunking_stamp()` composes it from `CHUNKING_VERSION` and the
-  caps. A refresh that finds another stamp clears the files, keeps the
-  vectors, and reads every file again. Raise `CHUNKING_VERSION` when a
-  parser changes where a file divides.
+  caps. A refresh that finds another stamp reads every file again and
+  keeps the vectors. Raise `CHUNKING_VERSION` when a parser changes where
+  a file divides.
+- A pass that reads every file again, for a new stamp or `--reindex`,
+  never clears the store. Each file keeps its rows until `set_file`
+  replaces them. Record the new stamp only after the pass has read every
+  file, so a pass that stops or meets an unreadable file runs again.
 
 ## The SQLite store
 
@@ -63,8 +70,12 @@ paths:
   only a different one.
 - Persist vectors every 64 chunks, and write the rows of every file whose
   vectors are all stored right after. A reader sees the run as it goes.
-- A schema change bumps `SCHEMA_VERSION` and vacuums. Dropping a table
+- A change to the tables bumps `SCHEMA_VERSION`. The rebuild keeps the
+  vectors while `VECTORS_VERSION` stays, and vacuums. Dropping a table
   without a vacuum leaves its pages readable on disk.
+- A change to what a vector means bumps `VECTORS_VERSION`. An index then
+  drops its vectors, and the shared store takes a new name through
+  `shared_name()`. Never mix vectors of two versions.
 - The index stores where a chunk is, never what it says: vectors, paths,
   line ranges, kinds, symbols. A preview reads the file.
 - Open with `check_same_thread=False` and guard every statement with one
@@ -104,3 +115,37 @@ paths:
 - `prune_vectors()` on a shared store asks every sibling index before it
   deletes, siblings whose tree is gone included. A sibling that cannot be
   read keeps everything.
+
+## Trees on a server
+
+- The tree of a source of the `sources` option has a root beside the indexes,
+  `index_dir/trees/NAME`. The directory stays empty. Never write the text
+  of a file of the tree to disk.
+- Read every file through `Files`. A path under the root of a tree reads
+  from its `FileSource`. Every other path reads from the disk.
+- A session reads a file of a tree at the version its index holds,
+  through `build_files(settings, indexed=True)`, so a chunk and its text
+  agree until the next refresh. A refresh never reads that way. A server
+  that lost the version gives the newest text, with a warning.
+- A stamp of a file of a server names what reads that version again:
+  the revision that last changed it for svn, the blob id in `version`
+  for git.
+- A listing is complete or it raises `FileSourceError`. Only then is a
+  file it leaves out gone. A source error is an `OSError` and keeps the
+  file. A missing `svn` or `git` is a source error, never
+  `FileNotFoundError`.
+- Every search reads the index of each source beside its own, through
+  `sources_beside()`, except a named directory that holds the path the
+  search asked about. A search never asks a server. `refresh_indexes()`
+  visits the named directories next and the trees on a server last. A
+  tree whose server fails, or a directory that is gone, stops alone.
+- A folder of names, such as `hwe`, is a directory under the trees base
+  that holds no index of its own. A search of it reads each source and
+  named directory whose name starts with it.
+- A file in a tree cannot set `sources`, because the option chooses where
+  the credentials of the user go.
+- ish keeps no credential of a server. Ask `svn` or `git credential
+  fill` for the one the user saved, and never prompt.
+- A listing fetches no file content. A git source asks for the trees of
+  one commit with `filter blob:none`, and a file only when a scan reads it.
+

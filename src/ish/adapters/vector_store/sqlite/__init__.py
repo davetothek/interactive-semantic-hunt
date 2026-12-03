@@ -9,6 +9,7 @@ from ish.adapters.vector_store.sqlite._schema import (
     MIGRATES_FROM,
     SCHEMA_VERSION,
     SHARED_PREFIX,
+    shared_name,
 )
 from ish.adapters.vector_store.sqlite.store import SqliteVectorStore
 
@@ -19,4 +20,5 @@ __all__ = [
     "SCHEMA_VERSION",
     "SHARED_PREFIX",
     "SqliteVectorStore",
+    "shared_name",
 ]

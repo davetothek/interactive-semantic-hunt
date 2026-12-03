@@ -180,6 +180,38 @@ class TestSources:
             "under": ".",
         }
 
+    def test_a_server_that_reads_no_label_gets_no_call(self) -> None:
+        """A server of 0.14.1 ignores a label and returns results it did not narrow."""
+        for tool in ("search_code", "sources", "list_chunks"):
+            running = _serving(tool, lambda arguments: "a.md:1-2  section  A")
+            try:
+                source = _source(running)
+                with pytest.raises(ChunkSourceError, match=f"filter {tool} by label"):
+                    if tool == "search_code":
+                        source.search("x", 5, "plain", label=["hwe"])
+                    elif tool == "sources":
+                        source.sources("x", 5, label=["hwe"])
+                    else:
+                        source.read(tool, {"label": ["hwe"]})
+                methods = [json.loads(line)["method"] for line in running.calls]
+            finally:
+                running.close()
+            assert "tools/call" not in methods
+
+    def test_no_label_asks_for_no_tool_list(self, served: Running) -> None:
+        _source(served).search("exposure", 5, "plain", type=["doc"])
+        assert json.loads(served.calls[-1])["method"] == "tools/call"
+        methods = [json.loads(line)["method"] for line in served.calls[-3:]]
+        assert "tools/list" not in methods
+
+    def test_the_labels_travel(self, served: Running) -> None:
+        _source(served).sources("exposure", 7, label=["hwe,sys", "specs"])
+        assert _arguments(served) == {
+            "query": "exposure",
+            "limit": 7,
+            "label": ["hwe,sys", "specs"],
+        }
+
     def test_a_chunk_with_no_symbol_keeps_none(self) -> None:
         reply = {
             "sources": [
@@ -201,6 +233,34 @@ class TestSources:
         try:
             (entry,) = _source(running).sources("key", 5).chunks
             assert entry.chunk.symbol is None
+        finally:
+            running.close()
+
+    def test_a_slide_keeps_its_place_and_its_lines(self) -> None:
+        from ish.domain.location import SlideRange
+
+        reply = {
+            "sources": [
+                {
+                    "path": "deck.pptx",
+                    "type": "doc",
+                    "location": {"kind": "slide", "start": 2, "end": 2},
+                    "lines": [7, 9],
+                    "kind": "slide",
+                    "symbol": "Clock",
+                    "language": "pptx",
+                    "url": "",
+                    "score": 0.5,
+                    "text": "Clock tree",
+                }
+            ],
+            "terms": [],
+        }
+        running = _serving("sources", lambda arguments: json.dumps(reply))
+        try:
+            (entry,) = _source(running).sources("clock", 5).chunks
+            assert entry.chunk.location == SlideRange(2, 2)
+            assert (entry.chunk.start_line, entry.chunk.end_line) == (7, 9)
         finally:
             running.close()
 

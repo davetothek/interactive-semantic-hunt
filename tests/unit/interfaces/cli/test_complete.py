@@ -42,7 +42,7 @@ class TestKeys:
         assert grow("state machine ty", project) == "state machine type:"
 
     def test_every_key_is_offered(self) -> None:
-        assert set(KEYS) == {"lang:", "type:", "under:"}
+        assert set(KEYS) == {"lang:", "type:", "label:", "under:"}
 
 
 class TestTypeValues:
@@ -74,6 +74,21 @@ class TestLanguageValues:
         assert grow("lang:cp", project) == "lang:cpp "
 
 
+class TestLabelValues:
+    def test_each_label_of_the_sources_is_offered(self, project: Path) -> None:
+        settings = Settings(
+            sources=(
+                "fw:hwe,specs=https://git.example.invalid/fw.git",
+                "sys:sys,specs=https://git.example.invalid/sys.git",
+            ),
+        )
+        assert candidates("label:", settings, project) == ["hwe", "specs", "sys"]
+        assert complete("label:h", settings, project) == "label:hwe "
+
+    def test_no_source_offers_no_label(self, project: Path) -> None:
+        assert grow("label:", project) == "label:"
+
+
 class TestPathValues:
     def test_a_subtree_is_offered_in_the_written_form(self, project: Path) -> None:
         assert grow("under:/s", project) == "under:/src/"
@@ -83,6 +98,46 @@ class TestPathValues:
 
     def test_a_hidden_directory_is_not_offered(self, project: Path) -> None:
         assert grow("under:/.h", project) == "under:/.h"
+
+    def test_a_tree_on_a_server_is_offered_by_its_name(
+        self, project: Path, tmp_path_factory
+    ) -> None:
+        settings = Settings(
+            cache_dir=str(tmp_path_factory.mktemp("idx")),
+            sources=("specs=https://git.example.invalid/specs.git",),
+        )
+        assert complete("under:/sp", settings, project) == "under:/specs/ "
+        assert "/specs/" in candidates("under:/s", settings, project)
+
+    def test_a_folder_of_trees_is_offered_with_each_tree(
+        self, project: Path, tmp_path_factory
+    ) -> None:
+        settings = Settings(
+            cache_dir=str(tmp_path_factory.mktemp("idx")),
+            sources=(
+                "hwe/fw=https://git.example.invalid/fw.git",
+                "hwe/specs=https://git.example.invalid/specs.git",
+            ),
+        )
+        assert complete("under:/hw", settings, project) == "under:/hwe/"
+        assert candidates("under:/hwe/", settings, project) == [
+            "/hwe/",
+            "/hwe/fw/",
+            "/hwe/specs/",
+        ]
+
+    def test_a_place_is_offered_by_its_name(
+        self, project: Path, tmp_path_factory
+    ) -> None:
+        place = tmp_path_factory.mktemp("local")
+        settings = Settings(
+            cache_dir=str(tmp_path_factory.mktemp("idx")),
+            sources=(f"hwe/local={place}",),
+        )
+        assert candidates("under:/hwe/", settings, project) == [
+            "/hwe/",
+            "/hwe/local/",
+        ]
 
     def test_an_unreadable_directory_is_skipped(self, project: Path) -> None:
         locked = project / "locked"

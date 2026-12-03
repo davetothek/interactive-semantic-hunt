@@ -21,6 +21,14 @@ def ish(tmp_path: Path):
         yield session
 
 
+def test_cited_lines_read_the_configured_encodings(tmp_path: Path) -> None:
+    (tmp_path / "legacy.py").write_bytes("# café\nx = 1\n".encode("cp1252"))
+    settings = Settings(no_cache=True, git=False, encodings=("cp1252",))
+    with Ish(tmp_path, settings=settings) as session:
+        found = session.cited_lines("legacy.py:1")
+    assert found is not None and found[1] == "# café\n"
+
+
 class TestCitedLines:
     def test_a_range_gives_those_lines_as_a_chunk(self, ish: Ish) -> None:
         found = ish.cited_lines("docs/clock.adoc:3-4")

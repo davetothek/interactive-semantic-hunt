@@ -22,6 +22,7 @@ from typing import Any
 from ish import bootstrap
 from ish.application.answer import Answer
 from ish.application.categories import TYPES
+from ish.application.files import Files
 from ish.application.grepable import listing, parse_grepable
 from ish.application.progress import Progress
 from ish.domain.chunk import Chunk
@@ -141,6 +142,15 @@ _QUERY_PROPERTIES: dict[str, dict[str, Any]] = {
             "for tests and fixtures, config for YAML and JSON settings."
         ),
     },
+    "label": {
+        "type": "array",
+        "items": {"type": "string"},
+        "description": (
+            "Return results only from sources with these labels. An item "
+            "such as hwe,specs takes either label, and each item must "
+            "match. A directory with no source entry has no label."
+        ),
+    },
     "format": {
         "type": "string",
         "enum": list(choices_of("format")),
@@ -193,12 +203,16 @@ class IshTools:
         self._by_root.clear()
 
     def _resolve(self, raw: Any) -> Path:
-        """Turn a tool argument into a path that exists."""
-        path = Path(str(raw)).expanduser() if raw else self._root
-        path = path.resolve()
-        if not path.exists():
-            raise ValueError(f"Path does not exist: {path}")
-        return path
+        """Turn a tool argument into a path that exists.
+
+        Read a path on the disk first, and then a place in a tree on a
+        server, such as ``specs/docs``.
+        """
+        given = Path(str(raw)).expanduser() if raw else self._root
+        located = bootstrap.locate(self._settings, given)
+        if located is None:
+            raise ValueError(f"Path does not exist: {given.resolve()}")
+        return located.resolve()
 
     def _keep_current(self, root: Path, session: Ish) -> None:
         """Keep the index for *root* current behind the questions.
@@ -372,7 +386,15 @@ class IshTools:
                 session.excerpt(chunk, query) if shape == "text" else (None, False)
             )
             lines.append(
-                render(chunk, shape, score, base=root, text=text, matched=matched)
+                render(
+                    chunk,
+                    shape,
+                    score,
+                    base=root,
+                    files=session.files,
+                    text=text,
+                    matched=matched,
+                )
             )
         return "\n".join(lines)
 
@@ -398,7 +420,13 @@ class IshTools:
             **narrowing_of(arguments),
         )
         reply = answer_data(
-            answer, question, brief, session.link, session.kind_of, base=root
+            answer,
+            question,
+            brief,
+            session.link,
+            session.kind_of,
+            base=root,
+            files=session.files,
         )
         return json.dumps(reply, ensure_ascii=False)
 
@@ -420,8 +448,9 @@ class IshTools:
         found = session.sources(query, limit, **narrowing_of(arguments))
 
         def described(chunk: Chunk) -> dict[str, Any]:
-            return {
-                "path": str(display_path(chunk.path, root)),
+            entry: dict[str, Any] = {
+                "path": str(display_path(chunk.path, root, session.files)),
+                "name": session.files.name_of(chunk.path),
                 "type": session.kind_of(chunk),
                 "location": chunk.location.to_dict(),
                 "kind": chunk.kind,
@@ -429,6 +458,11 @@ class IshTools:
                 "language": chunk.language,
                 "url": session.link(chunk),
             }
+            # The lines tell the chunks of a file apart. A slide or a sheet
+            # has none of its own, so send them beside its place.
+            if chunk.place is not None:
+                entry["lines"] = [chunk.start_line, chunk.end_line]
+            return entry
 
         return json.dumps(
             {
@@ -464,11 +498,14 @@ class IshTools:
     def list_chunks(self, arguments: Mapping[str, Any]) -> str:
         """List every chunk the parsers find under a path."""
         root = self._resolve(arguments.get("path"))
-        chunks = self._session_for(root).scan(**narrowing_of(arguments))
+        session = self._session_for(root)
+        chunks = session.scan(**narrowing_of(arguments))
         if not chunks:
             return f"No source files found under {root}."
         shape = str(arguments.get("format") or self._settings.format)
-        return "\n".join(render(chunk, shape, base=root) for chunk in chunks)
+        return "\n".join(
+            render(chunk, shape, base=root, files=session.files) for chunk in chunks
+        )
 
     def index_status(self, arguments: Mapping[str, Any]) -> str:
         """Report what the stored index holds for a path.
@@ -610,6 +647,7 @@ class IshTools:
                             "lang": _QUERY_PROPERTIES["lang"],
                             "under": _QUERY_PROPERTIES["under"],
                             "type": _QUERY_PROPERTIES["type"],
+                            "label": _QUERY_PROPERTIES["label"],
                         },
                         "required": ["query"],
                     },
@@ -701,6 +739,7 @@ def ask_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
                 "lang": _QUERY_PROPERTIES["lang"],
                 "under": _QUERY_PROPERTIES["under"],
                 "type": _QUERY_PROPERTIES["type"],
+                "label": _QUERY_PROPERTIES["label"],
             },
             "required": ["question"],
         },
@@ -724,6 +763,7 @@ def list_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
                 "lang": _QUERY_PROPERTIES["lang"],
                 "under": _QUERY_PROPERTIES["under"],
                 "type": _QUERY_PROPERTIES["type"],
+                "label": _QUERY_PROPERTIES["label"],
                 "format": _QUERY_PROPERTIES["format"],
             },
         },
@@ -799,6 +839,7 @@ def narrowing_of(arguments: Mapping[str, Any]) -> dict[str, Any]:
         "lang": tuple(str(item) for item in arguments.get("lang") or ()),
         "under": str(arguments.get("under") or ""),
         "type": tuple(str(item) for item in arguments.get("type") or ()),
+        "label": tuple(str(item) for item in arguments.get("label") or ()),
     }
 
 
@@ -810,19 +851,22 @@ def answer_data(
     kind_of: Callable[[Chunk], str],
     *,
     base: Path | None = None,
+    files: Files | None = None,
 ) -> dict[str, Any]:
     """Return the reply of ``ask`` for *answer*, as data for JSON.
 
     Give the answer with numbered citations, and for each citation the
-    path from *base*, the location as data, and a link. A question the
-    documents do not cover gets the closest sources in place of an
-    answer.
+    path from *base*, or from the name of its tree through *files*, the
+    name of a file of a source or a place, the location as data, and a
+    link. A question the documents do not cover
+    gets the closest sources in place of an answer.
     """
 
     def described(chunk: Chunk, number: int | None = None) -> dict[str, Any]:
         entry: dict[str, Any] = {} if number is None else {"n": number}
         entry |= {
-            "path": str(display_path(chunk.path, base)),
+            "path": str(display_path(chunk.path, base, files)),
+            "name": None if files is None else files.name_of(chunk.path),
             "type": kind_of(chunk),
             "location": chunk.location.to_dict(),
             "kind": chunk.kind,
@@ -869,7 +913,7 @@ def answer_data(
     # The text `ish --ask` prints, so a client in a terminal shows
     # the answer the way a local run does.
     reply["markdown"] = format_answer(
-        answer, question, link, base=base, kind_of=kind_of
+        answer, question, link, base=base, kind_of=kind_of, files=files
     )
     return reply
 

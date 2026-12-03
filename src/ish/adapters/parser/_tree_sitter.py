@@ -13,10 +13,19 @@ A language may name a fallback grammar for a suffix. A file with that
 suffix whose tree holds an error is parsed again with the fallback, and
 the second reading wins when it holds fewer errors and loses no chunk.
 A file the main grammar reads cleanly is never parsed twice.
+
+A language may rewrite the source before the grammar reads it, to
+expand a macro the grammar would misread. A rewrite keeps every line
+break, so the lines of the tree are the lines of the file, and the text
+of a chunk is always the text of the file.
+
+A language may also name a kind for a file that holds code but no
+definition, such as a Verilog header of parameters. Such a file is one
+chunk of that kind, named after the file.
 """
 
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -63,6 +72,11 @@ class TreeSitterParser:
         member_kinds: Mapping[str, str] | None = None,
         separator: str = "::",
         fallbacks: Mapping[str, Any] | None = None,
+        namer: Callable[[Any, bytes], str] | None = None,
+        comments: frozenset[str] = frozenset({"comment"}),
+        wrappers: frozenset[str] = frozenset(),
+        whole_file: str = "",
+        rewrite: Callable[[str], str] | None = None,
     ) -> None:
         self.language = language
         self.suffixes = suffixes
@@ -78,6 +92,21 @@ class TreeSitterParser:
         # grammar leaves an error in its tree.
         self._fallbacks = dict(fallbacks or {})
         self._fallback_parsers: dict[str, Any] = {}
+        # A grammar that keeps the name of a definition somewhere other
+        # than the name and declarator fields gives a function that
+        # finds it. It returns an empty string for a node with no name.
+        self._namer = namer
+        # The node types of the comments a definition keeps above it.
+        self._comments = comments
+        # Node types that hold a definition with its qualifiers. The
+        # comments above a definition are siblings of its outermost
+        # wrapper, so the search for them starts there.
+        self._wrappers = wrappers
+        # The kind of the one chunk of a file that holds code and no
+        # definition. Empty when such a file gives no chunk.
+        self._whole_file = whole_file
+        # The source as the grammar reads it, with the same line breaks.
+        self._rewrite = rewrite
 
     def _ensure_parser(self) -> Any:
         """Build the underlying parser on first use."""
@@ -93,7 +122,8 @@ class TreeSitterParser:
 
     def parse(self, path: Path, source: str) -> Sequence[Chunk]:
         """Return a chunk for every recognized definition."""
-        data = source.encode("utf-8")
+        read = self._rewrite(source) if self._rewrite is not None else source
+        data = read.encode("utf-8")
         lines = source.splitlines(keepends=True)
         tree, chunks = self._read(self._ensure_parser(), path, lines, data)
 
@@ -105,9 +135,28 @@ class TreeSitterParser:
             ) >= len(chunks):
                 tree, chunks = other
 
+        if not chunks and self._whole_file and self._holds_code(tree.root_node):
+            return [
+                Chunk(
+                    path=path,
+                    text=source,
+                    kind=self._whole_file,
+                    language=self.language,
+                    symbol=path.stem,
+                    start_line=1,
+                    end_line=max(1, len(lines)),
+                )
+            ]
         if not chunks and tree.root_node.has_error:
             raise ParseError(f"No definition could be read from {path}")
         return chunks
+
+    def _holds_code(self, root: Any) -> bool:
+        """Return True when the grammar read a node of *root* that is not a comment."""
+        return any(
+            child.is_named and not child.is_error and child.type not in self._comments
+            for child in root.children
+        )
 
     def _read(
         self, parser: Any, path: Path, lines: list[str], data: bytes
@@ -177,16 +226,17 @@ class TreeSitterParser:
                 deeper = [*trail, name] if name else list(trail)
                 self._visit(child, path, lines, data, deeper, chunks)
 
-    @staticmethod
-    def _start_line(node: Any) -> int:
+    def _start_line(self, node: Any) -> int:
         """Return the first line of *node*, an attached comment included.
 
         A doc comment names what the code does, which is exactly the
         context a search needs, so keep it with the definition.
         """
+        while node.parent is not None and node.parent.type in self._wrappers:
+            node = node.parent
         start = node.start_point[0] + 1
         sibling = node.prev_sibling
-        while sibling is not None and sibling.type == "comment":
+        while sibling is not None and sibling.type in self._comments:
             if sibling.end_point[0] + 1 != start - 1:
                 break
             start = sibling.start_point[0] + 1
@@ -195,6 +245,8 @@ class TreeSitterParser:
 
     def _name_of(self, node: Any, data: bytes) -> str:
         """Find the identifier that names *node*."""
+        if self._namer is not None:
+            return self._namer(node, data)
         found = self._descend(node)
         if found is None:
             return ""

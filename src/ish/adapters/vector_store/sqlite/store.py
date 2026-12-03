@@ -30,6 +30,7 @@ single connection safe to share.
 """
 
 import array
+import json
 import logging
 import math
 import re
@@ -46,16 +47,21 @@ from ish.adapters.vector_store.sqlite._matrix import (
     joined,
 )
 from ish.adapters.vector_store.sqlite._schema import (
+    FILE_VERSIONS_SCHEMA,
     MIGRATES_FROM,
+    PLACES_SCHEMA,
     SCHEMA,
     SCHEMA_VERSION,
     SHARED_META_SCHEMA,
+    VECTORS_NAMED_FROM,
     VECTORS_SCHEMA,
+    VECTORS_VERSION,
     WINDOWS_SCHEMA,
 )
 from ish.application.ports.vector_store import FileStamp, StoreBusy
 from ish.application.ranking import ResultFilter, rank, split_identifier
 from ish.domain.chunk import Chunk
+from ish.domain.location import location_from_dict
 from ish.domain.match import Match
 
 log = logging.getLogger(__name__)
@@ -156,6 +162,13 @@ def _best_of_each(identifiers: Sequence[int], scores: Any) -> tuple[Any, Any]:
     best = numpy.full(len(unique), -numpy.inf, dtype=numpy.float32)
     numpy.maximum.at(best, inverse, scores)
     return unique.tolist(), best
+
+
+def _place_of(chunk: Chunk) -> str | None:
+    """Return the place of *chunk* as the JSON the place column holds."""
+    if chunk.place is None:
+        return None
+    return json.dumps(chunk.place.to_dict(), sort_keys=True)
 
 
 def _busy(path: Path, exc: sqlite3.OperationalError) -> Exception:
@@ -263,16 +276,22 @@ class SqliteVectorStore:
 
         version = meta.get("schema_version")
         if found and version == SCHEMA_VERSION:
+            self._ensure_places()
+            self._ensure_file_versions()
             self._ensure_windows()
             self._record_identity()
             return
         if found and version == MIGRATES_FROM:
             self._migrate_vectors()
+            self._ensure_places()
+            self._ensure_file_versions()
             self._ensure_windows()
             self._record_identity()
             return
+        kept = False
         if found:
             log.info("Index schema changed. Rebuilding %s", self._path)
+            kept = self._set_vectors_aside(meta)
             for trigger in ("chunks_fts_insert", "chunks_fts_delete"):
                 self._db.execute(f"DROP TRIGGER IF EXISTS main.{trigger}")
             for table in (
@@ -293,14 +312,88 @@ class SqliteVectorStore:
         self._db.executescript(SCHEMA)
         if self._shared is None:
             self._db.executescript(VECTORS_SCHEMA.format(schema="main"))
-        self._db.execute(
-            "INSERT INTO main.meta (key, value) VALUES ('schema_version', ?)",
-            (SCHEMA_VERSION,),
-        )
+        rows = [
+            ("schema_version", SCHEMA_VERSION),
+            ("vectors_version", VECTORS_VERSION),
+        ]
+        if "generation" in meta:
+            # Count on from the old generation, so a matrix file of the
+            # old index never matches the stamp of the new one.
+            rows.append(("generation", str(int(meta["generation"]) + 1)))
+        self._db.executemany("INSERT INTO main.meta (key, value) VALUES (?, ?)", rows)
         self._record_shared()
         self._db.commit()
+        if kept:
+            self._restore_vectors()
         self._ensure_windows()
         self._record_identity()
+
+    def _set_vectors_aside(self, meta: Mapping[str, str]) -> bool:
+        """Keep the vectors of an index of another schema, when they still apply.
+
+        Rename the table, so the rebuild does not drop it. Return True
+        when there was a table to keep. A rebuild then parses every file
+        again and embeds nothing it already had. A tree on a server
+        holds its vectors in its index, and embedding them again takes
+        hours.
+        """
+        schema = meta.get("schema_version", "")
+        version = meta.get("vectors_version")
+        if version is None and schema.isdigit():
+            version = "1" if int(schema) >= int(VECTORS_NAMED_FROM) else None
+        if version != VECTORS_VERSION:
+            return False
+        held = self._db.execute(
+            "SELECT name FROM main.sqlite_master WHERE type='table' AND name='vectors'"
+        ).fetchone()
+        if held is None:
+            return False
+        self._db.execute("DROP TABLE IF EXISTS main.kept_vectors")
+        self._db.execute("ALTER TABLE main.vectors RENAME TO kept_vectors")
+        return True
+
+    def _restore_vectors(self) -> None:
+        """Copy the vectors set aside into the table of this schema.
+
+        A table that the copy cannot read is dropped, and its vectors
+        are embedded again. The vacuum gives back the pages it held.
+        """
+        try:
+            moved = self._db.execute(
+                f"INSERT OR IGNORE INTO {self._vectors} "
+                "(content_hash, model_id, dim, data) "
+                "SELECT content_hash, model_id, dim, data FROM main.kept_vectors"
+            ).rowcount
+            log.info("Kept %d vectors of %s", moved, self._path)
+        except sqlite3.Error as exc:
+            log.warning(
+                "Cannot keep the vectors of %s: %s. They are embedded again.",
+                self._path,
+                exc,
+            )
+        self._db.execute("DROP TABLE main.kept_vectors")
+        self._db.commit()
+        self._db.execute("VACUUM main")
+
+    def _ensure_places(self) -> None:
+        """Add the place column to an index made before it existed.
+
+        Write nothing when it is there, so opening an index stays free.
+        """
+        columns = self._db.execute("PRAGMA main.table_info(chunks)").fetchall()
+        if all(column[1] != "place" for column in columns):
+            self._db.execute(PLACES_SCHEMA)
+            self._db.commit()
+
+    def _ensure_file_versions(self) -> None:
+        """Add the version column of a file to an index made before it existed.
+
+        Write nothing when it is there, so opening an index stays free.
+        """
+        columns = self._db.execute("PRAGMA main.table_info(files)").fetchall()
+        if all(column[1] != "version" for column in columns):
+            self._db.execute(FILE_VERSIONS_SCHEMA)
+            self._db.commit()
 
     def _ensure_windows(self) -> None:
         """Add the table of windows to an index made before it existed.
@@ -440,6 +533,33 @@ class SqliteVectorStore:
         return {str(key): Path(str(value)) for key, value in rows}
 
     @staticmethod
+    def read_stamp(db_path: Path, path: Path) -> FileStamp | None:
+        """Return the stamp an index holds for *path*, without opening it fully.
+
+        Return None for an index that is not there, or that holds no
+        such file.
+        """
+        if not db_path.exists():
+            return None
+        try:
+            db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        except sqlite3.Error:
+            return None
+        try:
+            db.row_factory = sqlite3.Row
+            row = db.execute(
+                "SELECT * FROM files WHERE path = ?", (str(path),)
+            ).fetchone()
+        except sqlite3.Error:
+            return None
+        finally:
+            db.close()
+        if row is None:
+            return None
+        found = dict(row)
+        return FileStamp(found["mtime_ns"], found["size"], found.get("version") or "")
+
+    @staticmethod
     def read_root(db_path: Path) -> Path | None:
         """Return the tree an index was built from, without opening it fully."""
         return SqliteVectorStore.read_identity(db_path).get("root")
@@ -497,10 +617,12 @@ class SqliteVectorStore:
     def file_stamps(self) -> Mapping[Path, FileStamp]:
         """Return the stamp held for every indexed file."""
         with self._lock:
-            rows = self._db.execute("SELECT path, mtime_ns, size FROM files").fetchall()
+            rows = self._db.execute(
+                "SELECT path, mtime_ns, size, version FROM files"
+            ).fetchall()
         return {
-            Path(path): FileStamp(mtime_ns=mtime_ns, size=size)
-            for path, mtime_ns, size in rows
+            Path(path): FileStamp(mtime_ns, size, version or "")
+            for path, mtime_ns, size, version in rows
         }
 
     def missing_vectors(self, hashes: Collection[str]) -> set[str]:
@@ -570,14 +692,15 @@ class SqliteVectorStore:
             self._mark_written()
             self._db.execute("DELETE FROM chunks WHERE path = ?", (text,))
             self._db.execute(
-                "INSERT OR REPLACE INTO files (path, mtime_ns, size) VALUES (?, ?, ?)",
-                (text, stamp.mtime_ns, stamp.size),
+                "INSERT OR REPLACE INTO files (path, mtime_ns, size, version) "
+                "VALUES (?, ?, ?, ?)",
+                (text, stamp.mtime_ns, stamp.size, stamp.version or None),
             )
             self._db.executemany(
                 "INSERT INTO chunks "
                 "(path, content_hash, kind, language, symbol, terms, "
-                "start_line, end_line) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "start_line, end_line, place) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 [
                     (
                         text,
@@ -588,6 +711,7 @@ class SqliteVectorStore:
                         split_identifier(chunk.symbol or ""),
                         chunk.start_line,
                         chunk.end_line,
+                        _place_of(chunk),
                     )
                     for chunk, digest in chunks
                 ],
@@ -681,7 +805,7 @@ class SqliteVectorStore:
         """Return every chunk the store holds, ordered by path then line."""
         with self._lock:
             rows = self._db.execute(
-                "SELECT path, kind, language, symbol, start_line, end_line "
+                "SELECT path, kind, language, symbol, start_line, end_line, place "
                 "FROM chunks ORDER BY path, start_line"
             ).fetchall()
         return [self._to_chunk(row) for row in rows]
@@ -704,7 +828,7 @@ class SqliteVectorStore:
         Leave the text empty. The index holds no source, so a caller
         that needs it reads the file.
         """
-        path, kind, language, symbol, start, end = row[:6]
+        path, kind, language, symbol, start, end, place = row[:7]
         name = str(path)
         found = self._paths.get(name)
         if found is None:
@@ -717,6 +841,7 @@ class SqliteVectorStore:
             symbol=None if symbol is None else str(symbol),
             start_line=int(start),
             end_line=int(end),
+            place=None if place is None else location_from_dict(json.loads(place)),
         )
 
     def search(
@@ -749,7 +874,7 @@ class SqliteVectorStore:
             with self._lock:
                 cursor = self._db.execute(
                     "SELECT c.path, c.kind, c.language, c.symbol, "
-                    "       c.start_line, c.end_line "
+                    "       c.start_line, c.end_line, c.place "
                     "FROM chunks_fts f JOIN chunks c ON c.id = f.rowid "
                     "WHERE chunks_fts MATCH ? "
                     "ORDER BY bm25(chunks_fts, 2.0, 1.0)",
@@ -933,8 +1058,8 @@ class SqliteVectorStore:
         marks = ",".join("?" * len(order))
         with self._lock:
             rows = self._db.execute(
-                "SELECT id, path, kind, language, symbol, start_line, end_line "
-                f"FROM chunks WHERE id IN ({marks})",  # noqa: S608
+                "SELECT id, path, kind, language, symbol, start_line, end_line, "
+                f"place FROM chunks WHERE id IN ({marks})",  # noqa: S608
                 order,
             ).fetchall()
 

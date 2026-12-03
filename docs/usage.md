@@ -56,6 +56,7 @@ lang:cpp state machine transitions     the implementation
 lang:yaml under:/system/ state      the tests that cover it
 type:doc how do I configure this       the prose, not the code
 type:test,doc retry backoff            the tests and what they document
+label:hwe,sys watchdog                 the sources with either label
 ```
 
 Press Tab to finish a filter word, in the picker and in Neovim alike. `ty`
@@ -69,14 +70,16 @@ The shell finishes the same words on the command line. Source
 directory on zsh's `$fpath`, and `ish lang:cp<Tab>` becomes `ish lang:cpp`.
 Both call `ish-complete`, so the shell learns nothing about the languages.
 
-`lang:`, `under:`, and `type:` work in the query line of every interface —
+`lang:`, `under:`, `type:`, and `label:` work in the query line of every interface —
 the command line, the picker, Neovim, and MCP. The words are taken out
 before the query is embedded, so the model sees the question rather than
 how it was narrowed.
 
 A language may be named however it comes to mind. `c`, `c++`, `cxx`, `h`, and
-`hpp` all mean `cpp`, because one parser reads them all; `adoc` means
+`hpp` all mean `cpp`, because one parser reads them all. `verilog`, `v`, `vh`,
+`sv`, and `svh` all mean `systemverilog` for the same reason. `adoc` means
 `asciidoc`, `md` means `markdown`, `py` means `python`, and `yml` means `yaml`.
+`word`, `powerpoint`, and `excel` mean `docx`, `pptx`, and `xlsx`.
 
 `type:` sorts every chunk into exactly one kind. A path decides before a
 language does, so a YAML fixture counts as a test rather than as config:
@@ -84,9 +87,9 @@ language does, so a YAML fixture counts as a test rather than as config:
 | kind | what it holds |
 |---|---|
 | `code` | Python, C, C++, and anything a plugin parser adds |
-| `doc` | Markdown and AsciiDoc |
+| `doc` | Markdown, AsciiDoc, Word, and PowerPoint |
 | `test` | anything under `tests/`, `spec/`, `fixtures/`, plus `test_*` and `conftest.py` |
-| `config` | YAML, JSON, and TOML outside a test path |
+| `config` | YAML, JSON, TOML, and Excel outside a test path |
 
 A repository that names its trees its own way can say so, in
 `.ish/config.toml`:
@@ -221,17 +224,16 @@ out is left out. A server parses its whole tree when it starts, so its
 glossary covers the tree. A local answer knows the acronyms that the
 chunks it read define.
 
-The answer is Markdown, on a terminal as in a pipe or a file, so text
-copied from the terminal is the text of the answer.
-
-With `--render`, a terminal shows the answer rendered: a table with its
+The answer is Markdown. A terminal shows it rendered: a table with its
 columns in line, lists, quotes, and each source as a link that opens with
 a click. Each citation is the number of its source, and it opens that
-source. A pipe or a file still gets the Markdown, and `--brief` stays
-plain text. Set `render = true` in the configuration to render every
-answer, and `--no-render` turns it off for one question. With
-`--color never`, or `NO_COLOR=1`, a rendered answer keeps its layout,
-takes no style, and prints each URL beside its label.
+source. A pipe or a file always gets the Markdown, and `--brief` stays
+plain text. `--no-render` shows the Markdown on a terminal too, so text
+copied from the terminal is the text of the answer. Set `render = false`
+in the configuration to show the Markdown every time, and `--render`
+turns rendering on for one question. With `--color never`, or
+`NO_COLOR=1`, a rendered answer keeps its layout, takes no style, and
+prints each URL beside its label.
 
 `render_theme`, in the config file or as `--render-theme NAME`, sets the
 styles of a rendered answer:
@@ -300,6 +302,7 @@ ish> and its reset value?
 A reply is short, with its `[n]` markers and one numbered line for each
 source. `ish chat --full` replies with the full answer. A reply is
 Markdown. A terminal shows it rendered, and a pipe gets the Markdown.
+`--no-render`, or `render = false`, shows the Markdown on a terminal too.
 A full reply shows on a terminal as the model writes it, as an answer
 of `ish ask` does.
 With color, a question turns grey once it is sent, and so do the
@@ -398,7 +401,7 @@ no model. Choose the model on this machine, as for a local answer. With
 `--ask-turns N`, the model can search the server again before it answers.
 
 The filter words in the query travel to the server, and so do the `--lang`,
-`--under`, and `--type` flags of the line. A filter from the environment or
+`--under`, `--type`, and `--label` flags of the line. A filter from the environment or
 from a config file of this machine stays here, and so does a path: the
 server searches its own tree, and `ish remote` takes no path. The exit
 codes are the same as for a local answer.
@@ -438,7 +441,7 @@ builds a language model and sends no text anywhere.
 | `--embedder {llama.cpp,ollama,st}` | Select the embedding backend (default: ollama) |
 | `-v`, `-vv` | Increase log detail |
 | `--color WHEN` | Color the logs, the timing table, and a rendered answer: `auto` (a terminal, unless `NO_COLOR` is set), `always`, or `never` |
-| `--render`, `--no-render` | Render the answer of `ish ask` on a terminal. A pipe still gets the Markdown |
+| `--render`, `--no-render` | Render an answer of `ish ask` or `ish chat` on a terminal (default: on). A pipe always gets the Markdown |
 | `--render-theme NAME` | Theme of a rendered answer: `quiet`, `accent`, `glow`, or `rich` (default: `quiet`) |
 | `--limit N` | Maximum search results |
 | `--ignore DIR ...` | Directory names to skip (default `.git .venv venv __pycache__`) |
@@ -446,17 +449,20 @@ builds a language model and sends no text anywhere.
 | `--exclude REGEX ...` | Never index paths matching these patterns |
 | `--git`, `--no-git` | Skip files git ignores (default: on) |
 | `--unignore REGEX ...` | Index these paths although git ignores them, anchored at the tree root |
+| `--sources NAME[:LABELS]=URL[=REV[=LINK]]\|NAME[:LABELS]=PATH ...` | Name the places every search reads: a tree on a Subversion or git server, with no checkout or clone, or a directory here |
 | `--grepable REGEX=HOLDS ...` | Keep these paths out of the index, and tell the answering model and an agent what they hold, so each can grep them |
 | `--lang LANG ...` | Show results only from these languages |
 | `--under REGEX` | Show results only from matching paths |
 | `--type TYPE ...` | Show results only of these kinds: `code`, `doc`, `test`, `config` |
+| `--label LABEL[,LABEL] ...` | Show results only from sources with these labels. `A,B` takes either, two values take both |
 | `--type-patterns TYPE:REGEX ...` | Say what a path holds, overriding the built-in reading |
+| `--encodings ENCODING ...` | Encodings to try, in order, for a source file that is not UTF-8, such as `cp1252 shift_jis` |
 | `--max-chunks N` | Index a file that yields more chunks than this as one chunk (default 1000) |
 | `--context-tokens N` | How many tokens the model reads of each chunk (default 2048) |
 | `--model NAME` | Override the backend model |
 | `--ollama-pull`, `--no-ollama-pull` | Pull the embedding model when the Ollama daemon does not have it (default: on) |
-| `--refresh` | Bring every stored index at or below the path up to date first |
-| `--reindex` | Discard the stored index and build it again |
+| `--refresh` | Bring every stored index at or below the path, and each of the trees, up to date first |
+| `--reindex` | Read every file again. A search finds the stored index until then |
 | `--forget` | Remove the stored index of every tree at or under the path, and stop. The vectors stay |
 | `--sweep` | Delete the vectors no index of the path's repository references, and stop |
 | `--no-cache` | Index in memory only, leaving nothing on disk |

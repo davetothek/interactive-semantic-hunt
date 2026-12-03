@@ -1,0 +1,211 @@
+"""Test one request of the git protocol over HTTP, and the credential git keeps."""
+
+import base64
+import io
+import subprocess
+import urllib.error
+import urllib.request
+from email.message import Message
+from pathlib import Path
+
+import pytest
+
+from ish.adapters.file_source.git import _transport as transport
+from ish.adapters.file_source.git._transport import HttpGit, git_credentials
+from ish.application.ports.file_source import FileSourceError
+
+URL = "https://git.example.invalid/hw/specs.git"
+
+
+def refusal(code: int, reason: str = "No") -> urllib.error.HTTPError:
+    return urllib.error.HTTPError(URL, code, reason, Message(), io.BytesIO())
+
+
+class Server:
+    """Answer each request with the next of *answers*, and record the request."""
+
+    def __init__(self, *answers: bytes | Exception) -> None:
+        self.answers = list(answers)
+        self.requests: list[urllib.request.Request] = []
+
+    def __call__(self, request: urllib.request.Request, timeout: float) -> bytes:
+        self.requests.append(request)
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+def basic(user: str, password: str) -> str:
+    return "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
+
+
+class TestRequests:
+    """Verify a request names version 2, and a POST names its body type."""
+
+    def test_a_get_asks_for_version_2(self) -> None:
+        server = Server(b"advertised")
+        assert HttpGit(URL + "/", opener=server)("info/refs", None) == b"advertised"
+        sent = server.requests[0]
+        assert sent.full_url == URL + "/info/refs"
+        assert sent.get_method() == "GET"
+        assert sent.get_header("Git-protocol") == "version=2"
+        assert sent.get_header("User-agent") == transport.AGENT
+        assert sent.get_header("Authorization") is None
+
+    def test_a_post_names_its_body(self) -> None:
+        server = Server(b"answer")
+        HttpGit(URL, opener=server)("git-upload-pack", b"body")
+        sent = server.requests[0]
+        assert sent.get_method() == "POST"
+        assert sent.data == b"body"
+        assert sent.get_header("Content-type") == (
+            "application/x-git-upload-pack-request"
+        )
+        assert sent.get_header("Accept") == "application/x-git-upload-pack-result"
+
+    def test_the_opener_reads_a_url(self, tmp_path: Path) -> None:
+        page = tmp_path / "page"
+        page.write_bytes(b"content")
+        request = urllib.request.Request(page.as_uri())
+        assert transport._open(request, 5) == b"content"
+
+
+class TestSignIn:
+    """Verify a server that asks for a sign-in gets the credential git keeps."""
+
+    def test_a_401_is_asked_again_with_the_credential(self) -> None:
+        server = Server(refusal(401), b"answer", b"next")
+        asked: list[str] = []
+
+        def keeps(url: str) -> tuple[str, str]:
+            asked.append(url)
+            return "user", "secret"
+
+        made = HttpGit(URL, credentials=keeps, opener=server)
+        assert made("info/refs", None) == b"answer"
+        assert made("git-upload-pack", b"body") == b"next"
+        assert asked == [URL]
+        assert [r.get_header("Authorization") for r in server.requests] == [
+            None,
+            basic("user", "secret"),
+            basic("user", "secret"),
+        ]
+
+    def test_no_credential_fails_at_once(self) -> None:
+        made = HttpGit(URL, credentials=lambda url: None, opener=Server(refusal(401)))
+        with pytest.raises(FileSourceError, match="git keeps no credential"):
+            made("info/refs", None)
+
+    def test_a_refused_credential_fails(self) -> None:
+        server = Server(refusal(401), refusal(401))
+        made = HttpGit(URL, credentials=lambda url: ("u", "p"), opener=server)
+        with pytest.raises(FileSourceError, match="refused the credential"):
+            made("info/refs", None)
+
+    def test_a_credential_refused_later_is_not_asked_for_again(self) -> None:
+        server = Server(refusal(401), b"answer", refusal(401))
+        asked: list[str] = []
+
+        def keeps(url: str) -> tuple[str, str]:
+            asked.append(url)
+            return "u", "p"
+
+        made = HttpGit(URL, credentials=keeps, opener=server)
+        made("info/refs", None)
+        with pytest.raises(FileSourceError, match="refused the credential"):
+            made("git-upload-pack", b"body")
+        assert len(asked) == 1
+
+
+class TestFailures:
+    """Verify each way a request fails names the repository."""
+
+    @pytest.mark.parametrize(
+        ("failure", "words"),
+        [
+            (refusal(404), "is not a git repository"),
+            (refusal(302, "Found"), "moved to another address"),
+            (refusal(500, "Server Error"), "info/refs answered 500 Server Error"),
+            (urllib.error.URLError("refused"), "Cannot reach"),
+            (TimeoutError("timed out"), "Cannot reach"),
+            (ValueError("bad URL"), "Cannot reach"),
+        ],
+    )
+    def test_the_request_fails(self, failure, words) -> None:
+        with pytest.raises(FileSourceError, match=words):
+            HttpGit(URL, opener=Server(failure))("info/refs", None)
+
+
+class TestARedirectKeepsTheCredential:
+    """A redirect never sends the credential to an address the server chose."""
+
+    def test_the_request_stops_at_a_redirect(self) -> None:
+        import threading
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+
+        reached: list[str | None] = []
+
+        class Elsewhere(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                reached.append(self.headers.get("Authorization"))
+                self.send_response(200)
+                self.end_headers()
+
+        other = HTTPServer(("127.0.0.1", 0), Elsewhere)
+        target = f"http://127.0.0.1:{other.server_address[1]}/repo.git/info/refs"
+
+        class Moved(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                self.send_response(302)
+                self.send_header("Location", target)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+        moved = HTTPServer(("127.0.0.1", 0), Moved)
+        servers = (other, moved)
+        for server in servers:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{moved.server_address[1]}/repo.git"
+        signed = HttpGit(url, credentials=lambda _url: ("user", "secret"))
+        signed._authorization = "Basic dXNlcjpzZWNyZXQ="
+        try:
+            with pytest.raises(FileSourceError, match=f"moved to {target}"):
+                signed("info/refs")
+        finally:
+            for server in servers:
+                server.shutdown()
+                server.server_close()
+        assert reached == []
+
+
+class TestGitCredentials:
+    """Verify ish asks git for the credential it keeps, and never prompts."""
+
+    @pytest.fixture(autouse=True)
+    def no_user_config(self, monkeypatch, tmp_path: Path) -> None:
+        monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "none"))
+        monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+        for name in ("GIT_ASKPASS", "SSH_ASKPASS", "GIT_CONFIG_COUNT"):
+            monkeypatch.delenv(name, raising=False)
+
+    def test_a_helper_gives_the_credential(self, monkeypatch) -> None:
+        helper = "!f() { cat >/dev/null; echo username=user; echo password=s=cret; }; f"
+        monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+        monkeypatch.setenv("GIT_CONFIG_KEY_0", "credential.helper")
+        monkeypatch.setenv("GIT_CONFIG_VALUE_0", helper)
+        assert git_credentials(URL) == ("user", "s=cret")
+
+    def test_no_helper_gives_none(self) -> None:
+        assert git_credentials(URL) is None
+
+    def test_no_git_gives_none(self, monkeypatch) -> None:
+        monkeypatch.setenv("PATH", "")
+        assert git_credentials(URL) is None
+
+    def test_a_helper_that_hangs_gives_none(self, monkeypatch) -> None:
+        def hangs(*args, **kwargs):
+            raise subprocess.TimeoutExpired("git", 60)
+
+        monkeypatch.setattr(transport.subprocess, "run", hangs)
+        assert git_credentials(URL) is None
