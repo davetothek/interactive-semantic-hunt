@@ -284,6 +284,59 @@ class TestCache:
         assert expander.expand(doc, lines) == ["new\n"]
 
 
+class MemoryReader:
+    """Hold files in memory, as a tree from a source is held."""
+
+    def __init__(self, files: dict[Path, bytes], known: bool = True) -> None:
+        self.files = files
+        self.known = known
+        self.reads: list[Path] = []
+
+    def read_bytes(self, path: Path) -> bytes:
+        self.reads.append(path)
+        if path not in self.files:
+            raise FileNotFoundError(path)
+        return self.files[path]
+
+    def version(self, path: Path) -> object:
+        if path not in self.files:
+            raise FileNotFoundError(path)
+        return len(self.files[path]) if self.known else None
+
+
+class TestAReader:
+    """An include is read through the reader the parser is given."""
+
+    ROOT = Path("/data/ish/sources/specs")
+
+    def test_an_include_is_read_from_the_reader(self) -> None:
+        reader = MemoryReader({self.ROOT / "regs.adoc": b"| CTRL | 0x0\n"})
+        parser = AsciiDocParser()
+        parser.files = reader
+        assert parser.files is reader
+        doc = self.ROOT / "spec.adoc"
+        (chunk,) = parser.parse(doc, "= Spec\n\ninclude::regs.adoc[]\n")
+        assert "| CTRL | 0x0" in chunk.text
+        assert reader.reads == [self.ROOT / "regs.adoc"]
+
+    def test_a_file_of_unknown_version_keeps_its_first_copy(self) -> None:
+        part = self.ROOT / "p.adoc"
+        reader = MemoryReader({part: b"old\n"}, known=False)
+        expander = Expander()
+        expander.reader = reader
+        doc = self.ROOT / "d.adoc"
+        assert expander.expand(doc, ["include::p.adoc[]\n"]) == ["old\n"]
+        reader.files[part] = b"new\n"
+        assert expander.expand(doc, ["include::p.adoc[]\n"]) == ["old\n"]
+        assert reader.reads == [part]
+
+    def test_a_file_the_reader_lacks_leaves_the_include(self) -> None:
+        expander = Expander()
+        expander.reader = MemoryReader({})
+        doc = self.ROOT / "d.adoc"
+        assert expander.expand(doc, ["include::p.adoc[]\n"]) == ["include::p.adoc[]\n"]
+
+
 class TestParser:
     """The AsciiDoc parser embeds resolved text, on the lines of the file."""
 

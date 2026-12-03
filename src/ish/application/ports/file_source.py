@@ -1,0 +1,62 @@
+"""File source protocol definition.
+
+Satisfied by adapters that give the files of a tree that is not on this
+disk, such as a Subversion repository or a git repository on a server.
+The index stores where a chunk is, never what it says, so a tree read
+from a source leaves nothing of its text on this machine: a scan reads
+each file into memory, and a preview reads it again from the source.
+
+A source follows a branch or stays at one revision. A listing settles
+the revision, and the reads after it use that revision.
+"""
+
+from collections.abc import Mapping, Sequence
+from typing import Protocol, runtime_checkable
+
+from ish.application.ports.vector_store import FileStamp
+
+
+class FileSourceError(OSError):
+    """Report a source that cannot be reached, refuses a request, or answers badly.
+
+    The error is an ``OSError``, so each reader that keeps going past a
+    file it cannot read keeps going past a source that fails too.
+    """
+
+
+@runtime_checkable
+class FileSource(Protocol):
+    """Contract for listing and reading the files of a tree on a server."""
+
+    @property
+    def url(self) -> str:
+        """Address of the tree, for a message that names it."""
+        ...
+
+    def listing(self) -> Mapping[str, FileStamp]:
+        """Return each file of the tree with its stamp, by its POSIX path in the tree.
+
+        Settle the revision first, so a source that follows a branch
+        lists its newest commit. A stamp changes when the content of its
+        file changes. Raise ``FileSourceError`` when the source cannot
+        give the whole listing, because a partial one would prune the
+        files it leaves out.
+        """
+        ...
+
+    def read(self, path: str) -> bytes:
+        """Return the content of the file at *path*, at the revision of the listing.
+
+        Read at the configured revision when no listing was made. Raise
+        ``FileNotFoundError`` for a file the tree does not hold, and
+        ``FileSourceError`` when the source fails.
+        """
+        ...
+
+    def prepare(self, paths: Sequence[str]) -> None:
+        """Note the files that the next reads ask for, in their order.
+
+        A source that can fetch several files in one request fetches
+        them together. A source that cannot does nothing.
+        """
+        ...

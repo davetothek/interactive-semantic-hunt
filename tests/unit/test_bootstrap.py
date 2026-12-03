@@ -41,6 +41,15 @@ def test_build_scan_reads_the_configured_encodings(tmp_path) -> None:
     assert [c.symbol for c in scan.run(tmp_path)] == ["café"]
 
 
+def test_build_parsers_gives_asciidoc_the_files_of_the_session() -> None:
+    from ish.application.files import Files
+
+    files = Files()
+    built = bootstrap.build_parsers(Settings(), files=files)
+    asciidoc = next(p for p in built if p.language == "asciidoc")
+    assert asciidoc._inner._inner.files is files
+
+
 def test_build_parsers_gives_asciidoc_the_configured_encodings() -> None:
     built = bootstrap.build_parsers(Settings(encodings=("cp1252", "shift_jis")))
     asciidoc = next(p for p in built if p.language == "asciidoc")
@@ -1600,7 +1609,9 @@ class TestReader:
 
         deck = tmp_path / "deck.pptx"
         deck.write_bytes(b"\xffslide one")
-        monkeypatch.setattr(bootstrap, "build_parsers", lambda settings: [Deck()])
+        monkeypatch.setattr(
+            bootstrap, "build_parsers", lambda settings, files=None: [Deck()]
+        )
         read = bootstrap.build_reader(Settings())
         assert read(self._chunk(deck, 1, 1, "pptx")) == "\xffslide one"
 

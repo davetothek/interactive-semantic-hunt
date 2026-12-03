@@ -156,3 +156,18 @@ class TestAFileThatIsNotText:
             f"{slide.path}#slide=2 is in a file that is not text, "
             "and its text could not be read again."
         )
+
+
+class TestATreeFromASource:
+    """Verify a preview reads a file of a source from the source."""
+
+    def test_both_readers_read_through_the_files_given(self) -> None:
+        from ish.application.files import Files
+        from ish.application.preview import load_text, read_lines
+        from tests.unit.application.fake_source import FakeSource
+
+        root = Path("/data/ish/sources/specs")
+        files = Files({root: FakeSource({"a.md": b"one\ntwo\nthree\n"})})
+        chunk = Chunk(root / "a.md", "", "section", "markdown", "A", 2, 3)
+        assert read_lines(chunk, files=files) == "two\nthree\n"
+        assert load_text(chunk, files=files) == "two\nthree\n"

@@ -1,0 +1,99 @@
+"""Test that a file is read from the disk, or from the source that holds it."""
+
+from pathlib import Path
+
+import pytest
+
+from ish.application.files import Files
+from ish.application.ports.file_source import FileSource
+from ish.application.ports.vector_store import FileStamp
+from tests.unit.application.fake_source import FakeSource
+
+ROOT = Path("/data/ish/sources/specs")
+
+
+@pytest.fixture()
+def source() -> FakeSource:
+    return FakeSource({"docs/a.adoc": b"= A\n", "b.md": b"# B\n"})
+
+
+@pytest.fixture()
+def files(source: FakeSource) -> Files:
+    return Files({ROOT: source})
+
+
+class TestTheDisk:
+    """Verify a path under no source is read from the disk."""
+
+    def test_a_file_is_read_and_stamped_from_the_disk(self, tmp_path: Path) -> None:
+        path = tmp_path / "a.py"
+        path.write_bytes(b"x = 1\n")
+        files = Files()
+        info = path.stat()
+        assert files.read_bytes(path) == b"x = 1\n"
+        assert files.stamp(path) == FileStamp(info.st_mtime_ns, info.st_size)
+        assert files.version(path) == files.stamp(path)
+        assert files.mount_of(path) is None
+        assert files.roots == ()
+
+    def test_a_missing_file_is_gone(self, tmp_path: Path) -> None:
+        assert not Files().exists(tmp_path / "gone.py")
+        with pytest.raises(FileNotFoundError):
+            Files().read_bytes(tmp_path / "gone.py")
+
+    def test_a_file_that_cannot_be_stamped_is_kept(self, monkeypatch, tmp_path) -> None:
+        def refusing(self, **_kwargs):
+            raise PermissionError("denied")
+
+        monkeypatch.setattr(Path, "stat", refusing)
+        assert Files().exists(tmp_path / "locked.py")
+
+
+class TestASource:
+    """Verify a path under the root of a source is read from the source."""
+
+    def test_the_fake_satisfies_the_port(self, source: FakeSource) -> None:
+        assert isinstance(source, FileSource)
+
+    def test_a_file_is_read_from_the_source(self, files, source) -> None:
+        assert files.read_bytes(ROOT / "docs/a.adoc") == b"= A\n"
+        assert source.reads == ["docs/a.adoc"]
+        assert files.mount_of(ROOT / "docs/a.adoc") == ROOT
+        assert files.mount_of(ROOT) == ROOT
+        assert files.roots == (ROOT,)
+        assert files.url_of(ROOT) == source.url
+
+    def test_the_root_itself_is_not_a_file(self, files) -> None:
+        with pytest.raises(IsADirectoryError):
+            files.read_bytes(ROOT)
+
+    def test_the_listing_names_each_file_by_its_full_path(self, files) -> None:
+        assert set(files.listing(ROOT)) == {ROOT / "docs/a.adoc", ROOT / "b.md"}
+
+    def test_a_stamp_lists_the_source_once(self, files, source) -> None:
+        assert files.stamp(ROOT / "b.md") == FileStamp(1, 4)
+        assert files.stamp(ROOT / "docs/a.adoc") == FileStamp(1, 4)
+        assert source.listed == 1
+
+    def test_a_version_costs_no_listing(self, files, source) -> None:
+        assert files.version(ROOT / "b.md") is None
+        assert source.listed == 0
+        files.listing(ROOT)
+        assert files.version(ROOT / "b.md") == FileStamp(1, 4)
+
+    def test_a_file_the_listing_lacks_is_gone(self, files) -> None:
+        with pytest.raises(FileNotFoundError, match="is not in the source"):
+            files.stamp(ROOT / "gone.md")
+        assert not files.exists(ROOT / "gone.md")
+        assert files.exists(ROOT / "b.md")
+
+    def test_a_source_that_is_down_keeps_its_files(self, files, source) -> None:
+        source.down = True
+        assert files.exists(ROOT / "b.md")
+
+    def test_each_source_hears_of_its_own_files(self, source) -> None:
+        other = FakeSource()
+        files = Files({ROOT: source, Path("/data/other"): other})
+        files.prepare([ROOT / "b.md", Path("/home/a.py"), ROOT, ROOT / "docs/a.adoc"])
+        assert source.prepared == [["b.md", "docs/a.adoc"]]
+        assert other.prepared == []
