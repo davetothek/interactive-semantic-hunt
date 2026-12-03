@@ -328,7 +328,14 @@ something broke. This is that record, so a rule is never argued from taste.
   856 chunks at 0.3 a second. `doc_windows` then started the index
   again: 41,156 new vectors, nearly all windows, at 1.5 to 1.7 a second,
   about 7 hours. Search returned nothing at the start of each run and
-  then only the files the run had reached. No rule follows from it yet.
+  then only the files the run had reached.
+- A pass that read every file again cleared the store first. On the 386
+  files of the asciidoctor tree, 1,017 chunks, with a stub embedder of
+  2 ms a text, a process that counted the chunks every 10 ms during a
+  new chunk cap saw part of the index in 223 of 360 counts, and none of
+  it in 25, three runs alike. With each file kept until its new rows
+  replace it: 0 of 360, and the pass took 2.48 s against 2.49 s. Hence
+  a full pass that never clears the store.
 
 ### Trees on a server
 

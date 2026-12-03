@@ -110,9 +110,8 @@ class Index:
         self._scanner = scan
         self._embedder = embedder
         self._store = vector_store
-        # Discard the stored files before the first refresh, so every
-        # file is parsed again. Vectors stay, keyed by content, so a
-        # rebuild costs parsing rather than embedding.
+        # Read every file again on the first refresh. Vectors stay, keyed
+        # by content, so a rebuild costs parsing rather than embedding.
         self._rebuild = rebuild
         # How the parsers divide a file today. A store read under another
         # stamp is read again in full, the same way. Empty means the
@@ -134,19 +133,23 @@ class Index:
         Report progress as it goes. A first index of a large tree runs
         for minutes, and an interface with nothing to show cannot be
         told apart from one that has hung.
+
+        A rebuild, or a new chunking stamp, reads every file again. Each
+        file keeps its rows until its new rows are ready, so a search
+        during the pass finds every file, in the old division or the
+        new. Record the stamp only when every file was read, so a pass
+        that stops starts again on the next refresh.
         """
         self._report = on_progress or (lambda _step: None)
-        if self._rebuild:
-            log.info("Discarding the stored index for %s", root)
-            self._store.clear()
-            self._rebuild = False
-        self._rechunk_if_needed(root)
+        every = self._rebuild or self._rechunks(root)
         self._report(Progress(DISCOVER))
         found = self._scanner.stamps(self._scanner.discover(root))
         stored = self._store.file_stamps()
 
         removed = self._prune(found, stored, root)
-        stale = [path for path, stamp in found.items() if stored.get(path) != stamp]
+        stale = [
+            path for path, stamp in found.items() if every or stored.get(path) != stamp
+        ]
 
         log.info(
             "Index: %d files found, %d stale, %d removed",
@@ -156,9 +159,11 @@ class Index:
         )
         if not stale:
             self._report(Progress(READY, total=len(found)))
+            self._finish_pass(every)
             return IndexStats(files_seen=len(found), files_removed=removed)
 
         parsed, embedded = self._reindex(stale, found)
+        self._finish_pass(every and len(parsed) == len(stale))
         return IndexStats(
             files_seen=len(found),
             files_parsed=len(parsed),
@@ -171,31 +176,41 @@ class Index:
     # Internal helpers
     # ------------------------------------------------------------------
 
-    def _rechunk_if_needed(self, root: Path) -> None:
-        """Read every file again when the chunking has changed.
+    def _rechunks(self, root: Path) -> bool:
+        """Return True when the chunking has changed, so every file is read again.
 
         A cap or a parser that divides files differently leaves the
         stored chunks describing the old division, and staleness is per
         file, so an unchanged file would keep them for ever. Applying the
         size cap of 0.1.0 to an existing index meant `--reindex`, 5,632
-        new chunks on one tree. Clearing the files keeps every vector,
-        so the pass costs parsing, which is seconds, and not embedding.
+        new chunks on one tree. The pass reuses every vector, so it costs
+        parsing, which is seconds, and the embedding of new texts only.
+        A store with no stamp holds nothing to read again.
         """
         if not self._chunking:
-            return
+            return False
         stored = self._store.chunking()
         if stored == self._chunking:
+            return False
+        if not stored:
+            self._store.set_chunking(self._chunking)
+            return False
+        log.info(
+            "The chunking changed from %s to %s. Reading every file under %s "
+            "again. Vectors are reused.",
+            stored,
+            self._chunking,
+            root,
+        )
+        return True
+
+    def _finish_pass(self, done: bool) -> None:
+        """Record that every file was read again, when *done*."""
+        if not done:
             return
-        if stored:
-            log.info(
-                "The chunking changed from %s to %s. Reading every file under %s "
-                "again. Vectors are reused.",
-                stored,
-                self._chunking,
-                root,
-            )
-            self._store.clear()
-        self._store.set_chunking(self._chunking)
+        self._rebuild = False
+        if self._chunking:
+            self._store.set_chunking(self._chunking)
 
     def _prune(
         self,
