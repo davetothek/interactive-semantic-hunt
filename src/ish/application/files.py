@@ -3,10 +3,12 @@
 A tree on a server has a root on this machine, an empty directory that
 names it. A path under that root names a file of the source, and every
 other path names a file on the disk. The roots sit under one base, and
-the path of a root under the base is the name of its tree. A directory
-between the base and a root is a folder that holds trees. Each reader
-of a file asks here, so a scan, a preview, and a parser that reads
-other files all reach a source the same way.
+the path of a root under the base is the name of its source. A
+directory on the disk can have a name too, a place. A folder of names
+is a directory under the base, and it holds the sources of both kinds
+whose names start with it. Each reader of a file asks here, so a scan,
+a preview, and a parser that reads other files all reach a source the
+same way.
 
 A source changes while its index waits for the next refresh. Files that
 read for a search, and not for a refresh, read each file of a source at
@@ -35,6 +37,7 @@ class Files:
         mounts: Mapping[Path, FileSource] | None = None,
         indexed: Indexed | None = None,
         base: Path | None = None,
+        places: Mapping[Path, str] | None = None,
     ) -> None:
         """Read each source of *mounts* under its root.
 
@@ -42,7 +45,8 @@ class Files:
         stamp in the index names. Never give it to Files that refresh an
         index, because the refresh must read the newest version. *base*
         is the directory that holds every root. With none, it is the
-        directory that holds the parent of each root.
+        directory that holds the parent of each root. *places* names
+        each directory on the disk that has a name.
         """
         self._mounts = dict(mounts or {})
         self._indexed = indexed
@@ -50,6 +54,11 @@ class Files:
             base = Path(os.path.commonpath([root.parent for root in self._mounts]))
         # With no source, no path is under the base.
         self._base = base or Path()
+        self._places = dict(places or {})
+        names = {root: root.relative_to(self._base).as_posix() for root in self._mounts}
+        self._names = names | self._places
+        # Where each name would sit under the base, and the root it names.
+        self._spots = {self._base / name: root for root, name in self._names.items()}
         # The last listing of each source, by its root. A run lists a
         # source once and stamps every file from that listing.
         self._listings: dict[Path, dict[Path, FileStamp]] = {}
@@ -59,6 +68,16 @@ class Files:
         """Return the root of each source, in the order the sources were given."""
         return tuple(self._mounts)
 
+    @property
+    def places(self) -> tuple[Path, ...]:
+        """Return each directory on the disk that has a name."""
+        return tuple(self._places)
+
+    @property
+    def named(self) -> tuple[Path, ...]:
+        """Return the root of each source and each place: every root with a name."""
+        return tuple(self._names)
+
     def mount_of(self, path: Path) -> Path | None:
         """Return the root of the source that holds *path*, or None for the disk."""
         for root in self._mounts:
@@ -66,50 +85,69 @@ class Files:
                 return root
         return None
 
-    def on_a_server(self, path: Path) -> bool:
-        """Return True for a path in a tree, or for a folder that holds trees.
+    def virtual(self, path: Path) -> bool:
+        """Return True for a path in a tree on a server, or for a folder of names.
 
-        No repository of this machine holds such a path, and only a
-        refresh of its trees asks a server about it.
+        No directory of this machine holds such a path, so no
+        repository does, and only a refresh of its sources asks a
+        server about it.
         """
         if self.mount_of(path) is not None:
             return True
         base = self._base
-        if not (path == base or base in path.parents):
-            return False
-        return any(path in root.parents for root in self._mounts)
+        return (path == base or base in path.parents) and bool(self.held_by(path))
+
+    def held_by(self, folder: Path) -> list[Path]:
+        """Return the root of each source and place whose name is in *folder*.
+
+        *folder* is a directory under the base, such as the one
+        ``locate()`` gives for ``hwe``.
+        """
+        return [
+            root
+            for spot, root in self._spots.items()
+            if spot == folder or folder in spot.parents
+        ]
 
     def name_of(self, path: Path) -> str | None:
-        """Return *path* as a person names it, or None for a path on the disk.
+        """Return *path* as a person names it, or None for a path with no name.
 
-        Name a path of a source from the name of its tree, such as
-        ``specs/docs/a.adoc`` or ``hwe/specs/docs/a.adoc``.
+        Name a path from the name of the source or the place that holds
+        it, such as ``specs/docs/a.adoc`` or ``hwe/specs/docs/a.adoc``.
+        A place inside another place gives the name of the inner one.
         """
-        root = self.mount_of(path)
+        root = self.mount_of(path) or self._place_of(path)
         if root is None:
             return None
-        return (Path(self._name(root)) / path.relative_to(root)).as_posix()
+        return (Path(self._names[root]) / path.relative_to(root)).as_posix()
 
     def locate(self, named: Path) -> Path | None:
-        """Return the path in a source that *named* gives, or None for no source.
+        """Return the path that *named* gives, or None for a path with no name.
 
-        Read an absolute path in a tree, or of a folder of trees, as it
-        is. Read a relative path from the base, as ``name_of()`` writes
-        it, so ``hwe/specs/docs`` names a place in a tree and ``hwe``
-        names the folder that holds every tree of that name. A path on
-        the disk comes first, so the caller asks here only for a path
-        the disk does not hold.
+        Read an absolute path in a tree on a server, or of a folder of
+        names, as it is. Read a relative path as ``name_of()`` writes
+        it: ``hwe/specs/docs`` names a directory of a source or a place,
+        and ``hwe`` names the folder that holds every source and place
+        whose name starts with it. A path on the disk comes first, so
+        the caller asks here only for a path the disk does not hold.
         """
         if named.is_absolute():
-            return named if self.on_a_server(named) else None
+            return named if self.virtual(named) else None
         if not named.parts:
             return None
-        place = self._base.joinpath(*named.parts)
-        return place if self.on_a_server(place) else None
+        for root, name in self._places.items():
+            parts = Path(name).parts
+            if named.parts[: len(parts)] == parts:
+                return root.joinpath(*named.parts[len(parts) :])
+        spot = self._base.joinpath(*named.parts)
+        return spot if self.virtual(spot) else None
 
-    def _name(self, root: Path) -> str:
-        """Return the name of the tree at *root*: its path under the base."""
-        return root.relative_to(self._base).as_posix()
+    def _place_of(self, path: Path) -> Path | None:
+        """Return the innermost place on the disk that holds *path*, or None."""
+        holding = [r for r in self._places if path == r or r in path.parents]
+        if not holding:
+            return None
+        return max(holding, key=lambda root: len(root.parts))
 
     def listing(self, root: Path) -> dict[Path, FileStamp]:
         """List the source at *root* again, and return each file by its full path.

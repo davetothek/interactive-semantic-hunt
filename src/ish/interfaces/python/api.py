@@ -193,7 +193,7 @@ class Ish:
         this tree. A tree on a server is in no repository of this
         machine, so git is not asked about it.
         """
-        if self._identity is None and self.files.on_a_server(self.path):
+        if self._identity is None and self.files.virtual(self.path):
             self._identity = (None, None)
         if self._identity is None:
             self._identity = bootstrap.repository_identity(self.path)
@@ -251,7 +251,7 @@ class Ish:
         on a server as it is stored: only ``refresh_all()`` and
         `ish-serve` ask a server.
         """
-        on_a_server = self.files.on_a_server(self.path)
+        on_a_server = self.files.virtual(self.path)
         kept = None if on_a_server else self.kept_by()
         if on_a_server:
             held = self.held()
@@ -671,7 +671,7 @@ class Ish:
         on a server as it is stored, because only a refresh asks the
         server.
         """
-        if self.files.on_a_server(self.path):
+        if self.files.virtual(self.path):
             return self.chunks(lang=lang, under=under, type=type, stored=True)
         keep = bootstrap.build_result_filter(
             self.settings,
@@ -756,7 +756,7 @@ class Ish:
             for entry in bootstrap.indexes_for(known, self.path, identity=self.identity)
         }
         found.update(
-            bootstrap.trees_beside(
+            bootstrap.sources_beside(
                 self.settings, self.path, self.files, known.entries()
             )
         )

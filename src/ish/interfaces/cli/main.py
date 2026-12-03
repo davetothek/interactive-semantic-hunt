@@ -58,7 +58,13 @@ def _run_query(args: CliArgs) -> int:
                 ish.excerpt(chunk, args.query) if shape == "text" else (None, False)
             )
             line = render(
-                chunk, shape, score, files=ish.files, text=text, matched=matched
+                chunk,
+                shape,
+                score,
+                files=ish.files,
+                text=text,
+                matched=matched,
+                openable=False,
             )
             sys.stdout.write(f"{line}\n")
     return 0
@@ -309,7 +315,8 @@ def _run_scan(args: CliArgs) -> int:
     """Scan the path and list every chunk in the plain output format."""
     ish = Ish(args.path, settings=args.settings)
     for chunk in ish.scan():
-        sys.stdout.write(f"{render(chunk, args.settings.format, files=ish.files)}\n")
+        shown = render(chunk, args.settings.format, files=ish.files, openable=False)
+        sys.stdout.write(f"{shown}\n")
     return 0
 
 

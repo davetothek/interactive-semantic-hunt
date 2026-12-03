@@ -10,6 +10,13 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- A `[[sources]]` entry with `path` in place of `url` names a directory
+  on the disk. Every search reads it, `ish --refresh` and `ish-serve`
+  keep it current, and a folder of names, such as `hwe/`, holds sources
+  on the disk and on a server alike. The line and text output name a
+  file of it as `NAME/path`. The grep output and MCP keep the path an
+  editor opens and add a `name`.
+
 - A source name may hold a folder, such as `hwe/fw-specs`. `ish "q" hwe/`
   searches every source in the folder, and `under:^/(hwe|sys)/` keeps two
   folders.
@@ -105,6 +112,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   embeds only the chunks that changed.
 
 ### Fixed
+
+- `ish specs/docs`, a lone name of a place in a tree on a server, lists
+  that place. It searched every tree for the words.
 
 - `under:` matches a file of a tree on a server by the path a result
   shows, `/NAME/path`, and no longer by its root on this machine.

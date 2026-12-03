@@ -284,18 +284,20 @@ class Settings:
         metadata=_opt(
             INDEXED,
             "Name the places every search reads: a tree on a Subversion or "
-            "git server, indexed with no checkout. Each is NAME=URL, "
-            "NAME=URL=REVISION, or NAME=URL=REVISION=LINK. A / in NAME puts "
+            "git server, indexed with no checkout, or a directory here. Each "
+            "is NAME=URL, NAME=URL=REVISION, NAME=URL=REVISION=LINK, or "
+            "NAME=PATH. A / in NAME puts "
             "the source in a folder, such as hwe/specs. svn:// and svn+ "
             "URLs name Subversion, and "
             "other URLs name git. With no revision, follow the newest commit. "
-            "A file takes a [[sources]] table with name, url, revision, and link, "
+            "A file takes a [[sources]] table with name, url or path, "
+            "revision, and link, "
             "a template of the web page of a file with {path}, {start}, and "
             "{end}.",
-            table=("name", "url", "revision", "link"),
+            table=("name", "url|path", "revision", "link"),
             split="\n",
             nargs="+",
-            metavar="NAME=URL[=REV[=LINK]]",
+            metavar="NAME=URL[=REV[=LINK]]|NAME=PATH",
         ),
     )
     context_tokens: int = field(
@@ -1025,22 +1027,32 @@ def _coerce(
 def _item(item: Any, table: tuple[str, ...]) -> str:
     """Return one list item as a string, joining the values of a table.
 
+    A place of *table* written as ``url|path`` takes one of its keys.
     Raise ``TypeError`` for a table that the option does not take, or
-    that lacks its first key, holds another key, or would not split
-    back into the same values.
+    that lacks its first key, holds another key, gives two keys of one
+    place, or would not split back into the same values.
     """
     if not isinstance(item, Mapping):
         return str(item)
     if not table:
         raise TypeError("expected a list of strings, not a table")
-    unknown = sorted(set(item) - set(table))
+    places = [place.split("|") for place in table]
+    keys = [key for place in places for key in place]
+    unknown = sorted(set(item) - set(keys))
     if unknown:
-        raise TypeError(f"a table takes only {', '.join(table)}, not {unknown[0]!r}")
+        raise TypeError(f"a table takes only {', '.join(keys)}, not {unknown[0]!r}")
     if table[0] not in item:
         raise TypeError(f"a table needs {table[0]!r}")
+    for place in places:
+        given = [key for key in place if key in item]
+        if len(given) > 1:
+            raise TypeError(f"a table takes one of {' and '.join(given)}, not both")
     # A key left out keeps its place, so each value after it splits back
     # into its own key.
-    values = [str(item.get(key, "")).strip() for key in table]
+    values = [
+        str(next((item[key] for key in place if key in item), "")).strip()
+        for place in places
+    ]
     if any("=" in v for v in values[:-1]):
         raise TypeError(f"a table value before the last cannot hold '=': {values}")
     while len(values) > 1 and not values[-1]:

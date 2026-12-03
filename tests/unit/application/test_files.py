@@ -146,25 +146,70 @@ class TestFolders:
     def test_a_folder_is_a_place_on_a_server(self, files, named) -> None:
         folder = files.locate(Path(named))
         assert folder == self.BASE / "hwe"
-        assert files.on_a_server(folder)
+        assert files.virtual(folder)
         assert files.mount_of(folder) is None
 
     @pytest.mark.parametrize(
         "path", ["/data/ish", "/data", "/", "/data/ish/trees/swe", "/home/a.py"]
     )
     def test_a_path_above_the_base_or_beside_the_trees_is_not(self, files, path):
-        assert not files.on_a_server(Path(path))
+        assert not files.virtual(Path(path))
 
     def test_the_base_holds_every_tree(self, files) -> None:
-        assert files.on_a_server(self.BASE)
+        assert files.virtual(self.BASE)
 
     def test_a_folder_of_no_tree_gives_none(self, files) -> None:
         assert files.locate(Path("swe")) is None
         assert files.locate(Path("/data/ish/trees/swe")) is None
 
     def test_with_no_source_nothing_is_on_a_server(self) -> None:
-        assert not Files().on_a_server(Path("hwe"))
+        assert not Files().virtual(Path("hwe"))
         assert Files().locate(Path("hwe")) is None
+
+
+class TestPlaces:
+    """Verify a directory on the disk with a name, beside sources on a server."""
+
+    BASE = Path("/data/ish/trees")
+    OUTER = Path("/srv/hw")
+    INNER = Path("/srv/hw/fw")
+
+    @pytest.fixture()
+    def files(self, source: FakeSource) -> Files:
+        places = {self.OUTER: "hwe/hw", self.INNER: "sys/fw"}
+        return Files({self.BASE / "hwe/specs": source}, base=self.BASE, places=places)
+
+    def test_a_file_of_a_place_reads_by_its_name(self, files) -> None:
+        assert files.name_of(self.OUTER / "a.c") == "hwe/hw/a.c"
+        assert files.mount_of(self.OUTER / "a.c") is None
+
+    def test_the_inner_place_gives_the_name(self, files) -> None:
+        assert files.name_of(self.INNER / "main.c") == "sys/fw/main.c"
+
+    def test_a_path_in_no_place_has_no_name(self, files) -> None:
+        assert files.name_of(Path("/srv/other/a.c")) is None
+
+    def test_a_name_gives_the_directory_back(self, files) -> None:
+        assert files.locate(Path("hwe/hw/src")) == self.OUTER / "src"
+        assert files.locate(Path("sys/fw")) == self.INNER
+
+    def test_a_folder_holds_both_kinds(self, files) -> None:
+        folder = files.locate(Path("hwe"))
+        assert folder == self.BASE / "hwe"
+        assert files.virtual(folder)
+        assert sorted(files.held_by(folder)) == [self.BASE / "hwe/specs", self.OUTER]
+
+    def test_a_folder_of_places_alone_is_a_folder(self, files) -> None:
+        folder = files.locate(Path("sys"))
+        assert folder == self.BASE / "sys"
+        assert files.held_by(folder) == [self.INNER]
+
+    def test_a_place_is_no_virtual_path(self, files) -> None:
+        assert not files.virtual(self.OUTER)
+
+    def test_every_root_with_a_name_is_listed(self, files) -> None:
+        assert files.places == (self.OUTER, self.INNER)
+        assert set(files.named) == {self.BASE / "hwe/specs", self.OUTER, self.INNER}
 
 
 class TestAReadAtTheIndexedVersion:

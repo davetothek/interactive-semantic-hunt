@@ -1150,6 +1150,7 @@ class TestSources:
         assert source.pop("url").startswith("file://")
         assert source == {
             "path": "app.py",
+            "name": None,
             "type": "code",
             "location": {"kind": "lines", "start": 1, "end": 2},
             "kind": "function",

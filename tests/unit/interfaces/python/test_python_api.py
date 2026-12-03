@@ -992,6 +992,104 @@ class TestFoldersOfTrees:
             assert ish.files.name_of(spec.path) == "sys/specs/sys_spec.md"
 
 
+class TestPlaces:
+    """Verify a directory with a name reads as a source of the folder it names."""
+
+    @pytest.fixture()
+    def world(self, tmp_path: Path, monkeypatch):
+        from tests.unit.interfaces.tree_world import make_folders
+
+        return make_folders(tmp_path, monkeypatch, place=True)
+
+    @staticmethod
+    def found(ish: Ish, **filters) -> set[str]:
+        hits = ish.search("watchdog", limit=100, **filters)
+        return {c.path.name for c, _score in hits}
+
+    def test_a_search_of_any_tree_reads_the_place(self, world) -> None:
+        with Ish(world.project, settings=world.settings) as ish:
+            assert {"local.py", "one.py", "fw.py"} <= self.found(ish)
+            assert world.place in ish.status()["indexes"]
+
+    def test_a_folder_holds_the_place_and_the_trees_on_a_server(self, world):
+        folder = bootstrap.locate(world.settings, Path("hwe/"))
+        assert folder is not None
+        with Ish(folder, settings=world.settings) as ish:
+            assert self.found(ish) == {"fw.py", "hwe_spec.md", "local.py", "top.py"}
+
+    def test_under_matches_the_name_of_the_place(self, world) -> None:
+        with Ish(world.project, settings=world.settings) as ish:
+            assert self.found(ish, under="^/hwe/local/src/") == {"local.py"}
+            assert self.found(ish, under="^/hwe/") == {
+                "fw.py",
+                "hwe_spec.md",
+                "local.py",
+                "top.py",
+            }
+
+    def test_a_name_in_the_place_is_its_directory(self, world) -> None:
+        located = bootstrap.locate(world.settings, Path("hwe/local/src"))
+        assert located == world.place / "src"
+
+    def test_a_search_of_a_part_of_the_place_stays_in_that_part(self, world):
+        """The place holds the path asked about, so it does not join whole."""
+        with Ish(world.place / "src", settings=world.settings) as ish:
+            found = self.found(ish)
+        assert "local.py" in found
+        assert "top.py" not in found
+        assert "fw.py" in found
+
+    def test_a_file_of_the_place_shows_its_name(self, world) -> None:
+        with Ish(world.project, settings=world.settings) as ish:
+            chunk = next(c for c in ish.chunks() if c.path.name == "local.py")
+            assert ish.files.name_of(chunk.path) == "hwe/local/src/local.py"
+            assert chunk.path == world.place / "src" / "local.py"
+
+    def test_a_refresh_visits_the_place_after_the_tree(self, world) -> None:
+        refreshed = bootstrap.refresh_indexes(world.settings, world.project)
+        assert refreshed[:2] == [world.project.resolve(), world.place]
+        assert set(refreshed[2:]) == {
+            world.base / n for n in ("hwe/fw", "hwe/specs", "sys/specs")
+        }
+
+    def test_a_refresh_of_a_folder_visits_its_sources_alone(self, world) -> None:
+        refreshed = bootstrap.refresh_indexes(world.settings, world.base / "hwe")
+        assert sorted(refreshed) == sorted(
+            [world.base / "hwe/fw", world.base / "hwe/specs", world.place]
+        )
+
+    def test_a_place_that_is_gone_is_left_out_with_a_warning(
+        self, world, caplog
+    ) -> None:
+        import shutil
+
+        assert world.place is not None
+        shutil.rmtree(world.place)
+        with caplog.at_level("WARNING"):
+            refreshed = bootstrap.refresh_indexes(world.settings, world.project)
+        assert world.place not in refreshed
+        assert f"Cannot refresh {world.place}: it is not a directory." in caplog.text
+
+    def test_a_folder_with_nothing_stored_warns_and_finds_nothing(
+        self, world, caplog
+    ) -> None:
+        from dataclasses import replace
+
+        settings = replace(
+            world.settings,
+            sources=(
+                *world.settings.sources,
+                "swe/new=svn+https://svn.example.invalid/hwe/fw=7",
+            ),
+        )
+        with (
+            caplog.at_level("WARNING"),
+            Ish(world.base / "swe", settings=settings) as ish,
+        ):
+            assert self.found(ish) == set()
+        assert "No source in" in caplog.text
+
+
 class TestATreeOnAServer:
     """Verify a session reads a tree on a server as it reads the disk."""
 

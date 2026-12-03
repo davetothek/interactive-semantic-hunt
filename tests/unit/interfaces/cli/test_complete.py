@@ -111,6 +111,19 @@ class TestPathValues:
             "/hwe/specs/",
         ]
 
+    def test_a_place_is_offered_by_its_name(
+        self, project: Path, tmp_path_factory
+    ) -> None:
+        place = tmp_path_factory.mktemp("local")
+        settings = Settings(
+            cache_dir=str(tmp_path_factory.mktemp("idx")),
+            sources=(f"hwe/local={place}",),
+        )
+        assert candidates("under:/hwe/", settings, project) == [
+            "/hwe/",
+            "/hwe/local/",
+        ]
+
     def test_an_unreadable_directory_is_skipped(self, project: Path) -> None:
         locked = project / "locked"
         locked.mkdir()

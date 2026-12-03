@@ -93,3 +93,31 @@ class TestKind:
     def test_the_scheme_decides(self, url: str, kind: str, address: str) -> None:
         tree = NamedSource("t", url)
         assert (tree.kind, tree.address) == (kind, address)
+
+
+class TestAPath:
+    """Verify an entry that gives a directory in place of a URL."""
+
+    def test_a_whole_path_is_a_place(self) -> None:
+        (source,) = parse_sources(["hwe/local=/srv/hw/local"])
+        assert source == NamedSource("hwe/local", path="/srv/hw/local")
+        assert not source.url
+
+    def test_a_home_path_is_expanded(self, monkeypatch, tmp_path) -> None:
+        monkeypatch.setenv("HOME", str(tmp_path))
+        (source,) = parse_sources(["notes=~/notes"])
+        assert source.path == str(tmp_path / "notes")
+
+    @pytest.mark.parametrize("where", ["relative/dir", "", "./here"])
+    def test_a_value_that_is_no_url_and_no_whole_path_fails(self, where) -> None:
+        with pytest.raises(ValueError, match="no whole path"):
+            parse_sources([f"x={where}"])
+
+    @pytest.mark.parametrize("entry", ["x=/srv/a=7", "x=/srv/a==https://web/{path}"])
+    def test_a_path_takes_no_revision_and_no_link(self, entry) -> None:
+        with pytest.raises(ValueError, match="Only a source with a URL"):
+            parse_sources([entry])
+
+    def test_a_path_cannot_sit_inside_a_name_of_a_url(self) -> None:
+        with pytest.raises(ValueError, match="inside the source 'hwe'"):
+            parse_sources(["hwe=https://x/a.git", "hwe/local=/srv/a"])

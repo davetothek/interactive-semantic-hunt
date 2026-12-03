@@ -143,11 +143,34 @@ revision = "main"
 - The tree has a root beside the indexes, such as
   `~/.local/share/ish/trees/specs`. The directory stays empty.
 
+### A directory on the disk
+
+An entry with `path` in place of `url` names a directory on this
+machine. ish indexes it where it is, as any tree on the disk, with the
+same git rules and worktrees:
+
+```toml
+[[sources]]
+name = "hwe/board"
+path = "~/work/board"
+```
+
+- Write the whole path, from `/` or `~`. An entry with `path` takes no
+  `revision` and no `link`.
+- Every search reads its index beside its own, as it reads a tree on a
+  server. A search of a directory inside it reads only that part.
+- `ish --refresh` and `ish-serve` bring it up to date, after the trees
+  of this machine and before the trees on a server. A directory that is
+  gone is left out with a warning.
+- The line and text output name a file of it as `hwe/board/src/a.c`.
+  The grep output, a selection in the picker, and every MCP reply keep
+  the path an editor opens, and a JSON entry adds the `name`.
+
 ### Folders of sources
 
 A `/` in a name puts the source in a folder. Use a folder to sort
 sources into groups, as directories such as `hwe/`, `swe/`, and `sys/` sort a
-checkout:
+checkout. A folder can hold sources of both kinds:
 
 ```toml
 [[sources]]
@@ -156,7 +179,7 @@ url = "https://git.example.com/hw/fw-specs.git"
 
 [[sources]]
 name = "hwe/board"
-url = "svn+https://svn.example.com/hw/board/trunk"
+path = "~/work/board"
 
 [[sources]]
 name = "sys/specs"
@@ -166,14 +189,16 @@ url = "https://git.example.com/sys/specs.git"
 - A result names the file with the folder, such as
   `hwe/fw-specs/docs/timer.adoc:40-52`.
 - `ish "watchdog" hwe/fw-specs` searches one source, and
-  `ish "watchdog" hwe/` searches every source in the folder.
-- `under:` matches a file of a tree by the path a result shows, with a
-  `/` before it. `under:^/hwe/fw-specs/` keeps one source, `under:^/hwe/`
-  keeps one folder, and `under:^/(hwe|sys)/` keeps two. The root of the
-  tree on this machine matches nothing. A file on the disk matches by
-  its whole path.
+  `ish "watchdog" hwe/` searches every source in the folder, on the
+  disk and on a server alike. `ish --refresh hwe/` refreshes them.
+- `under:` matches a file of a source by the path a result shows, with
+  a `/` before it. `under:^/hwe/fw-specs/` keeps one source,
+  `under:^/hwe/` keeps one folder, and `under:^/(hwe|sys)/` keeps two.
+  The root of a tree on this machine matches nothing. A file of a
+  directory with no name matches by its whole path.
 - A source cannot sit inside another source, so `hwe` and
-  `hwe/fw-specs` cannot both name a source.
+  `hwe/fw-specs` cannot both name a source. A directory inside another
+  named directory gives its files its own name.
 
 ### Links to a file of a tree
 
@@ -231,7 +256,8 @@ that does not allow one gives an error that says so.
 A file in a tree cannot set `sources`, because a tree that names a server
 chooses where the credentials of the user go. Name trees in the user
 file, in a file named with `--config`, or on the command line, as
-`--sources NAME=URL`, `NAME=URL=REVISION`, or `NAME=URL=REVISION=LINK`.
+`--sources NAME=URL`, `NAME=URL=REVISION`, `NAME=URL=REVISION=LINK`, or
+`NAME=PATH`.
 
 ## Leave tables out, and let the model grep them
 

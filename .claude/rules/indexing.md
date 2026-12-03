@@ -134,9 +134,14 @@ paths:
   file it leaves out gone. A source error is an `OSError` and keeps the
   file. A missing `svn` or `git` is a source error, never
   `FileNotFoundError`.
-- Every search reads the index of each tree beside its own. A search
-  never asks a server. `refresh_indexes()` visits the trees last, and a
-  tree whose server fails stops alone.
+- Every search reads the index of each source beside its own, through
+  `sources_beside()`, except a named directory that holds the path the
+  search asked about. A search never asks a server. `refresh_indexes()`
+  visits the named directories next and the trees on a server last. A
+  tree whose server fails, or a directory that is gone, stops alone.
+- A folder of names, such as `hwe`, is a directory under the trees base
+  that holds no index of its own. A search of it reads each source and
+  named directory whose name starts with it.
 - A file in a tree cannot set `sources`, because the option chooses where
   the credentials of the user go.
 - ish keeps no credential of a server. Ask `svn` or `git credential

@@ -1,8 +1,9 @@
 """Read the ``sources`` option: the places a search reads by name.
 
-Each entry names a source, gives the URL of its repository, and may
-name a revision and the page that shows a file of it. ish indexes the
-tree of the URL with no checkout. The scheme of the URL says
+Each entry names a source and gives either the URL of a repository or
+a directory on this machine. ish indexes the tree of a URL with no
+checkout, and an entry with a URL may name a revision and the page that
+shows a file of it. ish indexes a directory where it is. The scheme of the URL says
 which server holds it: ``svn://``, ``svn+ssh://``, and ``svn+`` before
 another scheme name Subversion, and any other URL names git. A tree with
 no revision follows the newest commit, and a tree with one stays at it.
@@ -11,6 +12,7 @@ no revision follows the newest commit, and a tree with one stays at it.
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
+from pathlib import Path
 
 OPTION = "sources"
 SEPARATOR = "="
@@ -24,16 +26,18 @@ _SCHEME = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*)://")
 
 @dataclass(frozen=True, slots=True)
 class NamedSource:
-    """One source on a server: its name, its URL, the revision, and its page.
+    """One source: its name, and its URL with the revision and the page, or its path.
 
     *link* is a template of the web page of a file, with ``{path}``,
-    ``{start}``, and ``{end}``, or "" to let ish work it out.
+    ``{start}``, and ``{end}``, or "" to let ish work it out. *path* is
+    a directory on this machine, for a source with no URL.
     """
 
     name: str
-    url: str
+    url: str = ""
     revision: str = ""
     link: str = ""
+    path: str = ""
 
     @property
     def kind(self) -> str:
@@ -62,29 +66,34 @@ def _scheme(url: str) -> str:
 
 
 def parse_sources(entries: Sequence[str]) -> tuple[NamedSource, ...]:
-    """Return one source for each ``NAME=URL[=REVISION[=LINK]]`` of *entries*.
+    """Return one source for each ``NAME=URL[=REVISION[=LINK]]`` or ``NAME=PATH``.
 
     The link comes last, so it may hold the separator, as a query of a
-    URL does. A name may put the source in a folder, as ``hwe/fw-specs``
-    does. Raise ``ValueError`` that names the option for an entry with
-    no name, a name that cannot name a directory, a name used twice, a
-    source inside another source, or a URL with no scheme.
+    URL does. A value with a scheme is a URL, and one that starts with
+    ``/`` or ``~`` is a directory. A name may put the source in a
+    folder, as ``hwe/fw-specs`` does. Raise ``ValueError`` that names
+    the option for an entry with no name, a name that cannot name a
+    directory, a name used twice, a source inside another source, a
+    value that is neither a URL nor a whole path, or a path with a
+    revision or a link.
     """
     parsed: list[NamedSource] = []
     for entry in entries:
         fields = [part.strip() for part in entry.split(SEPARATOR, 3)]
-        name, url, revision, link = [*fields, "", "", ""][:4]
+        name, where, revision, link = [*fields, "", "", ""][:4]
         if not _NAME.fullmatch(name):
             raise ValueError(
                 f"The {OPTION!r} option has an entry with no usable name: {entry!r}. "
                 f"A name holds letters, digits, '_', '.', and '-', and '/' puts "
-                f"the source in a folder. Write it as "
-                f"'NAME{SEPARATOR}URL' or 'NAME{SEPARATOR}URL{SEPARATOR}REVISION'."
+                f"the source in a folder. Write it as 'NAME{SEPARATOR}URL', "
+                f"'NAME{SEPARATOR}URL{SEPARATOR}REVISION', or 'NAME{SEPARATOR}PATH'."
             )
-        if not _scheme(url):
+        url = where if _scheme(where) else ""
+        path = "" if url else _directory(name, where)
+        if path and (revision or link):
             raise ValueError(
-                f"The {OPTION!r} option entry {name!r} has no URL with a scheme, "
-                f"such as https:// or svn://: {url!r}."
+                f"The {OPTION!r} option entry {name!r} gives a revision or a "
+                f"link to a path. Only a source with a URL takes them."
             )
         if any(tree.name == name for tree in parsed):
             raise ValueError(f"The {OPTION!r} option names {name!r} twice.")
@@ -97,5 +106,21 @@ def parse_sources(entries: Sequence[str]) -> tuple[NamedSource, ...]:
                     f"The {OPTION!r} option puts the source {inner!r} inside "
                     f"the source {outer!r}. Give one of them another name."
                 )
-        parsed.append(NamedSource(name, url, revision, link))
+        parsed.append(NamedSource(name, url, revision, link, path))
     return tuple(parsed)
+
+
+def _directory(name: str, where: str) -> str:
+    """Return *where* as the whole path of a directory, with ``~`` expanded.
+
+    Raise ``ValueError`` for a value that is neither a URL nor a whole
+    path. A relative path would name a place that moves with the
+    directory each command starts in.
+    """
+    if where.startswith(("/", "~")):
+        return str(Path(where).expanduser())
+    raise ValueError(
+        f"The {OPTION!r} option entry {name!r} has no URL with a scheme, "
+        f"such as https:// or svn://, and no whole path that starts with "
+        f"'/' or '~': {where!r}."
+    )

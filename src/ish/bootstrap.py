@@ -608,7 +608,23 @@ def source_roots(settings: Settings) -> dict[Path, NamedSource]:
     if settings.no_cache or not settings.sources:
         return {}
     base = tree_base(settings)
-    return {base / tree.name: tree for tree in parse_sources(settings.sources)}
+    return {
+        base / source.name: source
+        for source in parse_sources(settings.sources)
+        if source.url
+    }
+
+
+def source_places(settings: Settings) -> dict[Path, str]:
+    """Return the name of each directory of the ``sources`` option, by its path.
+
+    ish indexes such a directory where it is, as any tree on the disk.
+    """
+    return {
+        Path(source.path).resolve(): source.name
+        for source in parse_sources(settings.sources)
+        if source.path
+    }
 
 
 def tree_base(settings: Settings) -> Path:
@@ -621,11 +637,12 @@ def tree_base(settings: Settings) -> Path:
 
 
 def locate(settings: Settings, path: Path) -> Path | None:
-    """Return the path a person gave, on the disk or in a tree on a server.
+    """Return the path a person gave, on the disk or by the name of a source.
 
     A path on the disk comes first. A relative path that starts with the
-    name of a tree names a place in that tree, such as ``specs/docs``.
-    Return None for a path that is in neither.
+    name of a source names a place in it, such as ``specs/docs``, and a
+    folder of names, such as ``hwe``, names every source in it. Return
+    None for a path that is neither.
     """
     if path.exists():
         return path
@@ -640,19 +657,21 @@ def build_files(settings: Settings, *, indexed: bool = False) -> Files:
     *indexed*, read a file of a tree at the version its index holds, so
     a preview and an answer read the text the chunks were made from. A
     refresh must read the newest version, so it never asks for that.
+    Name each directory of the ``sources`` option too.
     """
     roots = source_roots(settings)
+    places = source_places(settings)
+    base = tree_base(settings)
     if not roots:
-        return Files()
+        return Files(base=base, places=places) if places else Files()
     from ish.adapters.file_source import FILE_SOURCES
 
     sources = {
         root: FILE_SOURCES[tree.kind](tree.address, tree.revision)
         for root, tree in roots.items()
     }
-    base = tree_base(settings)
     if not indexed:
-        return Files(sources, base=base)
+        return Files(sources, base=base, places=places)
     from ish.adapters.vector_store.sqlite import SqliteVectorStore
 
     indexes = {root: catalog(settings).path_for(root) for root in sources}
@@ -662,7 +681,7 @@ def build_files(settings: Settings, *, indexed: bool = False) -> Files:
         root = next(root for root in indexes if root in path.parents)
         return SqliteVectorStore.read_stamp(indexes[root], path)
 
-    return Files(sources, stamp_in_index, base=base)
+    return Files(sources, stamp_in_index, base=base, places=places)
 
 
 def build_stores(
@@ -710,13 +729,13 @@ def build_stores(
     recorded = {entry.tree: entry for entry in known}
     beside = {
         tree: path
-        for tree, path in trees_beside(settings, resolved, files, known).items()
+        for tree, path in sources_beside(settings, resolved, files, known).items()
         if tree not in existing
     }
     # A tree on a server belongs to no repository of this machine, so
     # git is never asked about its root.
     scopes: dict[Path, tuple[Path | None, Path | None]] = dict.fromkeys(
-        [t for t in [resolved, *beside, *existing] if files.on_a_server(t)],
+        [t for t in [resolved, *beside, *existing] if files.mount_of(t)],
         (None, None),
     )
 
@@ -766,9 +785,19 @@ def build_stores(
 
     # Write to the index of the named tree. Build one only when nothing
     # below already covers the search, so asking about a parent of
-    # several indexes reads them rather than starting a new one.
+    # several indexes reads them rather than starting a new one. A
+    # folder of names is no tree, so it has no index of its own.
     primary = None
-    if resolved in existing or not existing:
+    folder = files.virtual(resolved) and files.mount_of(resolved) is None
+    if folder and not existing and not beside:
+        # Nothing in the folder holds an index yet. Say so, as an
+        # empty answer otherwise reads as a search that found nothing.
+        log.warning(
+            "No source in %s has an index yet. Run ish --refresh first.",
+            resolved,
+        )
+        return None, _joined([], scopes, federated=True)
+    if not folder and (resolved in existing or not existing):
         covering = None if existing else indexes.covering(resolved, checkout)
         if covering is not None:
             tree, db_path = covering
@@ -780,6 +809,7 @@ def build_stores(
         primary = open_index(indexes.path_for(resolved), resolved)
 
     others = opened({t: db for t, db in existing.items() if t != resolved})
+    others += opened(beside) if folder else []
     if primary is None and not others:
         # Every index this search was going to read is held.
         raise StoreBusy(f"Another process holds every index under {resolved}.")
@@ -796,7 +826,7 @@ def build_stores(
             resolved,
         )
     mine = [] if primary is None else [(resolved, primary)]
-    readers = [*mine, *others, *opened(beside)]
+    readers = [*mine, *others, *([] if folder else opened(beside))]
     if others:
         log.info("Searching %d indexes under %s", len(readers), resolved)
     # A search of the indexes below a tree always reads them as one, so
@@ -804,25 +834,34 @@ def build_stores(
     return primary, _joined(readers, scopes, federated=bool(others))
 
 
-def trees_beside(
+def sources_beside(
     settings: Settings,
     resolved: Path,
     files: Files,
     known: Sequence[IndexEntry],
 ) -> dict[Path, Path]:
-    """Return the index of each tree on a server that a search of *resolved* adds.
+    """Return the index of each named source that a search of *resolved* adds.
 
-    Map each tree to its index file. A search of the disk reads each
-    tree of *files* that has an index, beside its own. A search inside
-    a tree, or of a folder of trees, reads the indexes below it alone,
-    and a search with federation off reads no index but its own. The
-    search, its status, and its filter all ask here, so they name the
-    same indexes.
+    Map the tree of each source to its index file. A search of the disk
+    reads each source and place of *files* that has an index, beside
+    its own, except a place that holds *resolved*: the search asked for
+    a part of it. A search of a folder of names reads each source and
+    place in the folder. A search inside a tree on a server reads that
+    tree alone, and a search with federation off reads no index but its
+    own. The search, its status, and its filter all ask here, so they
+    name the same indexes.
     """
-    if not settings.federate or files.on_a_server(resolved):
+    if not settings.federate or files.mount_of(resolved) is not None:
         return {}
-    trees = files.roots
-    return {e.tree: e.path for e in known if e.present and e.tree in trees}
+    if files.virtual(resolved):
+        wanted = set(files.held_by(resolved))
+    else:
+        wanted = {
+            root
+            for root in files.named
+            if not (root == resolved or root in resolved.parents)
+        }
+    return {e.tree: e.path for e in known if e.present and e.tree in wanted}
 
 
 def _joined(
@@ -1066,13 +1105,14 @@ def build_search(
     that a search reads beside its own.
 
     A search of a path in a tree on a server reads that tree alone,
-    narrowed to the path.
+    narrowed to the path. A search of a folder of names reads each
+    source and place in it.
     """
     embedder = build_embedder(settings)
     resolved = root.resolve()
     files = files if files is not None else build_files(settings)
-    in_a_tree = files.on_a_server(resolved)
-    if in_a_tree:
+    virtual = files.virtual(resolved)
+    if virtual:
         identity = (None, None)
     elif identity is None:
         identity = repository_identity(resolved)
@@ -1080,13 +1120,12 @@ def build_search(
     keep = build_result_filter(settings, settings_filters(settings), files=files)
 
     # An index that belongs to a tree above this one holds more than was
-    # asked for, so keep the answers inside the path.
-    if in_a_tree:
-        keep = _inside(resolved, keep)
-    elif not settings.no_cache:
+    # asked for, so keep the answers inside the path, or in a source
+    # the search reads beside it.
+    if not settings.no_cache:
         indexes = catalog(settings)
-        if indexes.covering(resolved, checkout) is not None:
-            beside = trees_beside(settings, resolved, files, indexes.entries())
+        if virtual or indexes.covering(resolved, checkout) is not None:
+            beside = sources_beside(settings, resolved, files, indexes.entries())
             keep = _inside(resolved, keep, list(beside))
 
     primary, reader = build_stores(
@@ -1148,32 +1187,45 @@ def refresh_indexes(
     repository *root* belongs to as well, wherever on disk they are. One
     server then keeps a repository current, its worktrees included.
 
-    Visit the tree of each source of the ``sources`` option last, because a search reads
-    each of them beside its own. Leave out of the result a tree whose
-    server could not be reached.
+    Visit each place of the ``sources`` option next, and the tree of each
+    source on a server last, because a search reads each of them beside
+    its own. A folder of names visits the sources and places in it
+    alone. Leave out of the result a tree whose server could not be
+    reached, and a place that is not there.
     """
     from dataclasses import replace
 
     from ish.settings import load_settings
 
     resolved = root.resolve()
-    indexes = catalog(settings)
-    known = indexes.entries()
-    identity = repository_identity(resolved)
-    entries = indexes_for(indexes, resolved, known, identity=identity)
-    if checkouts and identity[0] is not None:
-        visited = {e.tree for e in entries}
-        entries += [
-            e
-            for e in known
-            if e.present and e.repository == identity[0] and e.tree not in visited
-        ]
-    identities = {e.tree: (e.repository, e.checkout) for e in entries}
     files = build_files(settings)
-    local = sorted(t for t in identities if files.mount_of(t) is None) or [resolved]
-    trees = [*local, *(t for t in files.roots if t not in local)]
+    identities: dict[Path, Identity] = {}
+    if files.virtual(resolved) and files.mount_of(resolved) is None:
+        trees = files.held_by(resolved)
+    else:
+        indexes = catalog(settings)
+        known = indexes.entries()
+        identity = repository_identity(resolved)
+        entries = indexes_for(indexes, resolved, known, identity=identity)
+        if checkouts and identity[0] is not None:
+            visited = {e.tree for e in entries}
+            entries += [
+                e
+                for e in known
+                if e.present and e.repository == identity[0] and e.tree not in visited
+            ]
+        identities = {e.tree: (e.repository, e.checkout) for e in entries}
+        local = sorted(t for t in identities if files.mount_of(t) is None) or [resolved]
+        trees = [
+            *local,
+            *(t for t in files.places if t not in local),
+            *(t for t in files.roots if t not in local),
+        ]
     refreshed: list[Path] = []
     for number, tree in enumerate(trees, start=1):
+        if tree in files.places and not tree.is_dir():
+            log.warning("Cannot refresh %s: it is not a directory.", tree)
+            continue
         log.info("Refreshing the index for %s", tree)
         within = None
         if on_progress is not None:
