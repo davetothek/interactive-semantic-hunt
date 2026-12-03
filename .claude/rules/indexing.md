@@ -53,9 +53,13 @@ paths:
 - Vectors are keyed by `(content_hash, model_id)`, not by path.
 - The store records the chunking stamp its files were read under.
   `bootstrap.chunking_stamp()` composes it from `CHUNKING_VERSION` and the
-  caps. A refresh that finds another stamp clears the files, keeps the
-  vectors, and reads every file again. Raise `CHUNKING_VERSION` when a
-  parser changes where a file divides.
+  caps. A refresh that finds another stamp reads every file again and
+  keeps the vectors. Raise `CHUNKING_VERSION` when a parser changes where
+  a file divides.
+- A pass that reads every file again, for a new stamp or `--reindex`,
+  never clears the store. Each file keeps its rows until `set_file`
+  replaces them. Record the new stamp only after the pass has read every
+  file, so a pass that stops or meets an unreadable file runs again.
 
 ## The SQLite store
 

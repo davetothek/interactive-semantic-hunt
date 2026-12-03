@@ -932,3 +932,126 @@ class TestATreeFromASource:
         with pytest.raises(FileSourceError, match="Cannot reach"):
             index.refresh(SOURCE_ROOT)
         assert len(store.chunks()) == 1
+
+
+class UpperParser(LineParser):
+    """Divide as LineParser does, into texts the store has never embedded."""
+
+    def parse(self, path: Path, source: str) -> Sequence[Chunk]:
+        return [
+            Chunk(
+                c.path,
+                c.text.upper(),
+                c.kind,
+                c.language,
+                c.symbol,
+                c.start_line,
+                c.end_line,
+            )
+            for c in super().parse(path, source)
+        ]
+
+
+class WatchedStore(PurePythonVectorStore):
+    """Record how many chunks a reader could find before each write."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.seen: list[int] = []
+
+    def add_vectors(self, vectors):
+        self.seen.append(len(self.chunks()))
+        super().add_vectors(vectors)
+
+    def set_file(self, path, stamp, chunks, windows=None):
+        self.seen.append(len(self.chunks()))
+        super().set_file(path, stamp, chunks, windows)
+
+
+class TestAnIndexStaysWholeWhileItReadsEveryFile:
+    """Verify a pass over every file keeps each old chunk until its file is read.
+
+    A new chunking stamp, or a rebuild, cleared the index first. A server
+    whose model embedded 41,156 new windows at 1.5 a second served an
+    index that held nothing at the start of the run, and only the files
+    the run had reached for about 7 hours after.
+    """
+
+    @pytest.fixture()
+    def tree(self, tmp_path: Path) -> Path:
+        for n in range(4):
+            (tmp_path / f"f{n}.py").write_text(f"alpha{n}\nbeta{n}\n")
+        return tmp_path
+
+    def _index(self, embedder, store, stamp: str, parser=None, **options) -> Index:
+        return Index(
+            scan=Scan(parsers=[parser or LineParser()]),
+            embedder=embedder,
+            vector_store=store,
+            chunking=stamp,
+            **options,
+        )
+
+    @pytest.mark.parametrize(
+        ("stamp", "options"), [("2", {}), ("1", {"rebuild": True})]
+    )
+    def test_a_reader_finds_every_file_through_the_pass(
+        self, embedder, tree: Path, monkeypatch, stamp, options
+    ) -> None:
+        from ish.application import index as module
+
+        monkeypatch.setattr(module, "EMBED_BATCH", 2)
+        store = WatchedStore()
+        self._index(embedder, store, "1").refresh(tree)
+        store.seen.clear()
+
+        stats = self._index(embedder, store, stamp, UpperParser(), **options).refresh(
+            tree
+        )
+
+        assert stats.files_parsed == 4
+        assert stats.vectors_embedded == 8
+        assert min(store.seen) == 8
+        assert {c.text for c in store.chunks()} == {
+            f"{word}{n}".upper() for word in ("alpha", "beta") for n in range(4)
+        }
+        assert store.chunking() == stamp
+
+    def test_a_pass_that_stops_reads_every_file_again_next_time(
+        self, embedder, tree: Path, monkeypatch
+    ) -> None:
+        store = PurePythonVectorStore()
+        self._index(embedder, store, "1").refresh(tree)
+
+        def down(texts):
+            raise ConnectionError("the daemon stopped")
+
+        monkeypatch.setattr(embedder, "embed_documents", down)
+        with pytest.raises(ConnectionError):
+            self._index(embedder, store, "2", UpperParser()).refresh(tree)
+        assert store.chunking() == "1"
+        assert len(store.chunks()) == 8
+
+        monkeypatch.undo()
+        stats = self._index(embedder, store, "2", UpperParser()).refresh(tree)
+        assert stats.files_parsed == 4
+        assert store.chunking() == "2"
+
+    def test_a_file_nobody_could_read_keeps_the_pass_open(
+        self, embedder, tree: Path, monkeypatch
+    ) -> None:
+        store = PurePythonVectorStore()
+        self._index(embedder, store, "1").refresh(tree)
+        index = self._index(embedder, store, "2", UpperParser())
+        real = index._scanner.parse_file
+        monkeypatch.setattr(
+            index._scanner,
+            "parse_file",
+            lambda path: None if path.name == "f0.py" else real(path),
+        )
+        index.refresh(tree)
+        assert store.chunking() == "1"
+        assert {c.symbol for c in store.chunks() if c.path.name == "f0.py"} == {
+            "alpha0",
+            "beta0",
+        }

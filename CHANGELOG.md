@@ -63,6 +63,13 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- A search finds the whole index while a refresh reads every file again,
+  after `--reindex` or after an upgrade that divides files in a new way.
+  Each file keeps its stored chunks until its new chunks replace them.
+  Before, the refresh emptied the index first, and a search found only
+  the files the refresh had reached. A refresh that stops before the end
+  reads every file again the next time.
+
 - A terminal shows an answer rendered by default: tables, lists, and
   links in place of the Markdown. A pipe or a file still gets the
   Markdown. `--no-render`, or `render = false` in the configuration,

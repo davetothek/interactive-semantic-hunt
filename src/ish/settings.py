@@ -848,7 +848,7 @@ class Settings:
         default=False,
         metadata=_opt(
             MAINTENANCE,
-            "Discard the stored index and build it again.",
+            "Read every file again. A search finds the stored index until then.",
             action="store_true",
         ),
     )

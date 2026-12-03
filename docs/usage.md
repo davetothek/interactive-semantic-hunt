@@ -460,7 +460,7 @@ builds a language model and sends no text anywhere.
 | `--model NAME` | Override the backend model |
 | `--ollama-pull`, `--no-ollama-pull` | Pull the embedding model when the Ollama daemon does not have it (default: on) |
 | `--refresh` | Bring every stored index at or below the path, and each of the trees, up to date first |
-| `--reindex` | Discard the stored index and build it again |
+| `--reindex` | Read every file again. A search finds the stored index until then |
 | `--forget` | Remove the stored index of every tree at or under the path, and stop. The vectors stay |
 | `--sweep` | Delete the vectors no index of the path's repository references, and stop |
 | `--no-cache` | Index in memory only, leaving nothing on disk |
