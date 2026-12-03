@@ -24,6 +24,14 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   `m::p_count`, or by its keyword, `m::always_ff`. A header of parameters
   and macros is one chunk named after the file. `lang:verilog` and
   `lang:sv` select it.
+- Word, PowerPoint, and Excel files, under the languages `docx`, `pptx`,
+  and `xlsx`. A Word chunk is a section, `report.docx#section=2.3`. A
+  PowerPoint chunk is a slide with its tables, SmartArt, and notes,
+  `deck.pptx#slide=4`. An Excel chunk is a block of rows of a sheet under
+  its first row, `regs.xlsx#'Budget'!A2:F40`. A large Word table is a
+  chunk of its own. Word and PowerPoint are `type:doc`, and Excel is
+  `type:config`. `lang:word`, `lang:powerpoint`, and `lang:excel` select
+  them. A preview reads the file again with its parser.
 
 ### Changed
 

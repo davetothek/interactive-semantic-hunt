@@ -78,6 +78,7 @@ A language may be named however it comes to mind. `c`, `c++`, `cxx`, `h`, and
 `hpp` all mean `cpp`, because one parser reads them all. `verilog`, `v`, `vh`,
 `sv`, and `svh` all mean `systemverilog` for the same reason. `adoc` means
 `asciidoc`, `md` means `markdown`, `py` means `python`, and `yml` means `yaml`.
+`word`, `powerpoint`, and `excel` mean `docx`, `pptx`, and `xlsx`.
 
 `type:` sorts every chunk into exactly one kind. A path decides before a
 language does, so a YAML fixture counts as a test rather than as config:
@@ -85,9 +86,9 @@ language does, so a YAML fixture counts as a test rather than as config:
 | kind | what it holds |
 |---|---|
 | `code` | Python, C, C++, and anything a plugin parser adds |
-| `doc` | Markdown and AsciiDoc |
+| `doc` | Markdown, AsciiDoc, Word, and PowerPoint |
 | `test` | anything under `tests/`, `spec/`, `fixtures/`, plus `test_*` and `conftest.py` |
-| `config` | YAML, JSON, and TOML outside a test path |
+| `config` | YAML, JSON, TOML, and Excel outside a test path |
 
 A repository that names its trees its own way can say so, in
 `.ish/config.toml`:

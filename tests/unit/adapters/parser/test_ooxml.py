@@ -1,0 +1,167 @@
+"""Test the reader of Office Open XML packages that the Office parsers share."""
+
+import io
+import zipfile
+from pathlib import Path
+
+import pytest
+
+from ish.adapters.parser import _ooxml
+from ish.adapters.parser._ooxml import (
+    Rendering,
+    iter_part,
+    main_part,
+    open_package,
+    parse_part,
+    read_file,
+    read_part,
+    relationships,
+    row_line,
+    row_pieces,
+)
+from ish.application.ports.parser import ParseError
+from ish.domain.location import Section
+from tests.unit.adapters.parser.ooxml_files import main_rels, package, rels
+
+
+def opened(parts: dict[str, str | bytes]) -> zipfile.ZipFile:
+    return open_package(package(parts))
+
+
+class TestThePackage:
+    """Verify a package opens, and a file that is not one fails."""
+
+    def test_a_file_that_is_not_a_zip_fails(self) -> None:
+        """An encrypted Office file is an OLE file, not a zip."""
+        with pytest.raises(ParseError, match="not an Office Open XML package"):
+            open_package(b"\xd0\xcf\x11\xe0 encrypted")
+
+    def test_the_main_part_is_named_by_the_package_relationships(self) -> None:
+        assert main_part(opened({"_rels/.rels": main_rels("word/doc.xml")})) == (
+            "word/doc.xml"
+        )
+
+    def test_a_package_with_no_main_part_fails(self) -> None:
+        with pytest.raises(ParseError, match="names no main document"):
+            main_part(opened({"other.xml": "<a/>"}))
+
+    def test_a_file_that_cannot_be_read_fails(self, tmp_path: Path) -> None:
+        with pytest.raises(ParseError, match="Cannot read"):
+            read_file(tmp_path / "gone.docx")
+
+
+class TestReadingAPart:
+    """Verify a part is read within its limits."""
+
+    def test_a_part_the_package_lacks_is_none(self) -> None:
+        assert read_part(opened({"a.xml": "<a/>"}), "b.xml") is None
+        assert parse_part(opened({"a.xml": "<a/>"}), "b.xml") is None
+
+    def test_an_entry_named_with_backslashes_and_capitals_is_found(self) -> None:
+        """One writer names its entries ``xl\\SharedStrings.xml``."""
+        found = opened({"xl\\SharedStrings.xml": "<sst/>"})
+        assert read_part(found, "xl/sharedstrings.xml") == b"<sst/>"
+
+    def test_a_part_larger_than_the_limit_fails(self, monkeypatch) -> None:
+        """A zip entry can declare a false size, so the read itself stops."""
+        monkeypatch.setattr(_ooxml, "MAX_PART_BYTES", 8)
+        with pytest.raises(ParseError, match="holds more than"):
+            read_part(opened({"a.xml": "<a>123456789</a>"}), "a.xml")
+
+    def test_a_part_that_declares_a_document_type_fails(self) -> None:
+        """Entities of a document type are how a small file expands."""
+        bomb = '<!DOCTYPE a [<!ENTITY x "xxxx">]><a>&x;&x;</a>'
+        with pytest.raises(ParseError, match="declares a document type"):
+            parse_part(opened({"a.xml": bomb}), "a.xml")
+
+    def test_a_part_that_is_not_xml_fails(self) -> None:
+        with pytest.raises(ParseError, match="is not XML"):
+            parse_part(opened({"a.xml": "<a>"}), "a.xml")
+
+    def test_a_damaged_entry_fails(self) -> None:
+        data = bytearray(package({"a.xml": "<a>" + "x" * 64 + "</a>"}))
+        # The data of the first entry starts after its header and its name.
+        data[30 + len("a.xml") + 2] ^= 0xFF
+        damaged = zipfile.ZipFile(io.BytesIO(bytes(data)))
+        with pytest.raises(ParseError, match="Cannot read the part a.xml"):
+            read_part(damaged, "a.xml")
+
+
+class TestIteratingAPart:
+    """Verify a large part is read one element at a time."""
+
+    def test_each_element_of_the_tag_is_yielded(self) -> None:
+        found = opened({"s.xml": "<s><row>1</row><other/><row>2</row></s>"})
+        assert [row.text for row in iter_part(found, "s.xml", "row")] == ["1", "2"]
+
+    def test_a_missing_part_yields_nothing(self) -> None:
+        assert list(iter_part(opened({}), "s.xml", "row")) == []
+
+    def test_a_part_that_is_not_xml_fails(self) -> None:
+        with pytest.raises(ParseError, match="is not XML"):
+            list(iter_part(opened({"s.xml": "<s><row>"}), "s.xml", "row"))
+
+
+class TestRelationships:
+    """Verify a relationship names the part it points at."""
+
+    def test_targets_resolve_against_the_folder_of_the_part(self) -> None:
+        found = opened(
+            {
+                "ppt/slides/_rels/slide1.xml.rels": rels(
+                    ("rN", "notesSlide", "../notesSlides/notesSlide1.xml"),
+                    ("rA", "image", "/ppt/media/image1.png"),
+                )
+            }
+        )
+        assert relationships(found, "ppt/slides/slide1.xml") == {
+            "rN": (f"{_RELS}/notesSlide", "ppt/notesSlides/notesSlide1.xml"),
+            "rA": (f"{_RELS}/image", "ppt/media/image1.png"),
+        }
+
+    def test_an_external_target_is_left_out(self) -> None:
+        external = (
+            f'<Relationships xmlns="{_PACKAGE}">'
+            '<Relationship Id="rL" Type="t" Target="https://example.invalid" '
+            'TargetMode="External"/></Relationships>'
+        )
+        found = opened({"word/_rels/document.xml.rels": external})
+        assert relationships(found, "word/document.xml") == {}
+
+    def test_a_part_with_no_relationships_has_none(self) -> None:
+        assert relationships(opened({}), "word/document.xml") == {}
+
+
+_RELS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+_PACKAGE = "http://schemas.openxmlformats.org/package/2006/relationships"
+
+
+class TestRows:
+    """Verify a table row is one line, and rows divide under a limit."""
+
+    def test_a_row_is_one_line(self) -> None:
+        assert row_line(["a", "two\nlines", ""]) == "| a | two lines |  |"
+
+    def test_rows_divide_under_the_limit_with_the_head_counted(self) -> None:
+        rows = ["x" * 9] * 5
+        assert row_pieces("h" * 9, rows, 30) == [range(0, 2), range(2, 4), range(4, 5)]
+
+    def test_a_row_longer_than_the_limit_stands_alone(self) -> None:
+        assert row_pieces("h", ["x" * 50, "y"], 10) == [range(0, 1), range(1, 2)]
+
+    def test_no_rows_give_no_piece(self) -> None:
+        assert row_pieces("h", [], 10) == []
+
+
+class TestRendering:
+    """Verify each chunk takes the next lines of the text a parser writes."""
+
+    def test_lines_follow_on_and_white_space_gives_no_chunk(self) -> None:
+        rendering = Rendering(Path("a.docx"), "docx")
+        rendering.add("one\ntwo", "section", "A", Section("1", "A"))
+        rendering.add(" \n", "section", "B", Section("2", "B"))
+        rendering.add("three\n", "section", "C", Section("3", "C"))
+        first, second = rendering.chunks
+        assert (first.start_line, first.end_line, first.text) == (1, 2, "one\ntwo\n")
+        assert (second.start_line, second.end_line) == (3, 3)
+        assert (second.language, second.location) == ("docx", Section("3", "C"))
