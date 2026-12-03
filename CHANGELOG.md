@@ -83,6 +83,15 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The first refresh after the upgrade can take hours. It reads every
+  file of every index again, because the C++ parser divides a file with
+  SystemC macros in a new way. It keeps every vector, so a file whose
+  chunks did not change embeds nothing. A tree with Verilog, Word,
+  PowerPoint, or Excel files embeds those files for the first time, at
+  about one chunk a second on a machine with no GPU. Search works
+  through the whole refresh. To keep a language out, exclude its files
+  before the upgrade, such as `exclude = ['\.(docx|pptx|xlsx)$']`.
+
 - A search finds the whole index while a refresh reads every file again,
   after `--reindex` or after an upgrade that divides files in a new way.
   Each file keeps its stored chunks until its new chunks replace them.
