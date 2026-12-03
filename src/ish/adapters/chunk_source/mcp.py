@@ -67,11 +67,12 @@ class McpChunkSource:
         lang: Sequence[str] = (),
         under: str = "",
         type: Sequence[str] = (),
+        label: Sequence[str] = (),
     ) -> str:
         """Return the lines ``search_code`` answers with, or an empty text."""
         arguments = {"query": query, "limit": limit, "format": shape}
         text = self._client.call(
-            "search_code", arguments | _narrowing(lang, under, type)
+            "search_code", arguments | _narrowing(lang, under, type, label)
         )
         nothing = f"{NO_RESULTS} {query.strip()!r} under "
         return "" if text.startswith(nothing) else text
@@ -90,6 +91,7 @@ class McpChunkSource:
         lang: Sequence[str] = (),
         under: str = "",
         type: Sequence[str] = (),
+        label: Sequence[str] = (),
     ) -> Sources:
         """Return what the ``sources`` tool answers with, as chunks and terms.
 
@@ -99,7 +101,7 @@ class McpChunkSource:
         arguments = {"query": query, "limit": limit}
         try:
             text = self._client.call(
-                "sources", arguments | _narrowing(lang, under, type)
+                "sources", arguments | _narrowing(lang, under, type, label)
             )
         except ChunkSourceError as exc:
             if str(exc).startswith(UNKNOWN_TOOL):
@@ -163,7 +165,9 @@ class McpChunkSource:
         return chunk
 
 
-def _narrowing(lang: Sequence[str], under: str, type: Sequence[str]) -> dict[str, Any]:
+def _narrowing(
+    lang: Sequence[str], under: str, type: Sequence[str], label: Sequence[str]
+) -> dict[str, Any]:
     """Return the filters that are set, as tool arguments."""
     filters: dict[str, Any] = {}
     if lang:
@@ -172,4 +176,6 @@ def _narrowing(lang: Sequence[str], under: str, type: Sequence[str]) -> dict[str
         filters["under"] = under
     if type:
         filters["type"] = list(type)
+    if label:
+        filters["label"] = list(label)
     return filters

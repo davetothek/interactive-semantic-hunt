@@ -142,6 +142,15 @@ _QUERY_PROPERTIES: dict[str, dict[str, Any]] = {
             "for tests and fixtures, config for YAML and JSON settings."
         ),
     },
+    "label": {
+        "type": "array",
+        "items": {"type": "string"},
+        "description": (
+            "Return results only from sources with these labels. An item "
+            "such as hwe,specs takes either label, and each item must "
+            "match. A directory with no source entry has no label."
+        ),
+    },
     "format": {
         "type": "string",
         "enum": list(choices_of("format")),
@@ -638,6 +647,7 @@ class IshTools:
                             "lang": _QUERY_PROPERTIES["lang"],
                             "under": _QUERY_PROPERTIES["under"],
                             "type": _QUERY_PROPERTIES["type"],
+                            "label": _QUERY_PROPERTIES["label"],
                         },
                         "required": ["query"],
                     },
@@ -729,6 +739,7 @@ def ask_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
                 "lang": _QUERY_PROPERTIES["lang"],
                 "under": _QUERY_PROPERTIES["under"],
                 "type": _QUERY_PROPERTIES["type"],
+                "label": _QUERY_PROPERTIES["label"],
             },
             "required": ["question"],
         },
@@ -752,6 +763,7 @@ def list_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
                 "lang": _QUERY_PROPERTIES["lang"],
                 "under": _QUERY_PROPERTIES["under"],
                 "type": _QUERY_PROPERTIES["type"],
+                "label": _QUERY_PROPERTIES["label"],
                 "format": _QUERY_PROPERTIES["format"],
             },
         },
@@ -827,6 +839,7 @@ def narrowing_of(arguments: Mapping[str, Any]) -> dict[str, Any]:
         "lang": tuple(str(item) for item in arguments.get("lang") or ()),
         "under": str(arguments.get("under") or ""),
         "type": tuple(str(item) for item in arguments.get("type") or ()),
+        "label": tuple(str(item) for item in arguments.get("label") or ()),
     }
 
 

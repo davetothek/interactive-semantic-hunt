@@ -189,7 +189,7 @@ The exact match moves from third place to first.
 
 ## Filters
 
-`lang:`, `type:`, and `under:` filter inside both halves, before the top
+`lang:`, `type:`, `label:`, and `under:` filter inside both halves, before the top
 slice. A filter applied after the slice starved a narrow filter: `--type
 code` once returned nothing at a limit of 20.
 

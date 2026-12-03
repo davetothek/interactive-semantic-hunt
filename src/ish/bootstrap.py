@@ -627,6 +627,18 @@ def source_places(settings: Settings) -> dict[Path, str]:
     }
 
 
+def source_labels(settings: Settings) -> dict[Path, tuple[str, ...]]:
+    """Return the labels of each source with labels, by its root on this machine."""
+    base = tree_base(settings)
+    return {
+        Path(source.path).resolve() if source.path else base / source.name: (
+            source.labels
+        )
+        for source in parse_sources(settings.sources)
+        if source.labels
+    }
+
+
 def tree_base(settings: Settings) -> Path:
     """Return the directory that holds the root of each tree on a server.
 
@@ -662,8 +674,9 @@ def build_files(settings: Settings, *, indexed: bool = False) -> Files:
     roots = source_roots(settings)
     places = source_places(settings)
     base = tree_base(settings)
+    labels = source_labels(settings)
     if not roots:
-        return Files(base=base, places=places) if places else Files()
+        return Files(base=base, places=places, labels=labels) if places else Files()
     from ish.adapters.file_source import FILE_SOURCES
 
     sources = {
@@ -671,7 +684,7 @@ def build_files(settings: Settings, *, indexed: bool = False) -> Files:
         for root, tree in roots.items()
     }
     if not indexed:
-        return Files(sources, base=base, places=places)
+        return Files(sources, base=base, places=places, labels=labels)
     from ish.adapters.vector_store.sqlite import SqliteVectorStore
 
     indexes = {root: catalog(settings).path_for(root) for root in sources}
@@ -681,7 +694,7 @@ def build_files(settings: Settings, *, indexed: bool = False) -> Files:
         root = next(root for root in indexes if root in path.parents)
         return SqliteVectorStore.read_stamp(indexes[root], path)
 
-    return Files(sources, stamp_in_index, base=base, places=places)
+    return Files(sources, stamp_in_index, base=base, places=places, labels=labels)
 
 
 def build_stores(
@@ -1289,10 +1302,14 @@ def build_result_filter(
     keystroke does not read the registry again. *files* names the trees
     on a server, so ``under`` matches a file of a tree by the path a
     person sees, ``/NAME/path``, and never by its root on this machine.
+    It also gives the labels ``label`` matches.
     """
     known = vocabulary or build_vocabulary(settings)
     shown = None if files is None else _shown_by(files)
-    return make_result_filter(filters, known.categorize, known.resolve, shown)
+    labels_of = None if files is None else files.labels_of
+    return make_result_filter(
+        filters, known.categorize, known.resolve, shown, labels_of
+    )
 
 
 def _shown_by(files: Files) -> Callable[[Path], str]:
@@ -1307,4 +1324,4 @@ def _shown_by(files: Files) -> Callable[[Path], str]:
 
 def settings_filters(settings: Settings) -> Filters:
     """Return the result filters the configuration asks for."""
-    return Filters(settings.lang, settings.under, settings.type)
+    return Filters(settings.lang, settings.under, settings.type, settings.label)

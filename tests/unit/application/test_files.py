@@ -212,6 +212,19 @@ class TestPlaces:
         assert set(files.named) == {self.BASE / "hwe/specs", self.OUTER, self.INNER}
 
 
+class TestLabels:
+    """Verify the labels of a path come from every root that holds it."""
+
+    def test_nested_places_stack_their_labels(self) -> None:
+        files = Files(
+            places={Path("/srv/hw"): "hw", Path("/srv/hw/fw"): "fw"},
+            labels={Path("/srv/hw"): ("hwe",), Path("/srv/hw/fw"): ("specs",)},
+        )
+        assert files.labels_of(Path("/srv/hw/fw/a.c")) == {"hwe", "specs"}
+        assert files.labels_of(Path("/srv/hw/b.c")) == {"hwe"}
+        assert files.labels_of(Path("/home/c.c")) == frozenset()
+
+
 class TestAReadAtTheIndexedVersion:
     """Verify Files for a search read a file of a source as the index holds it.
 

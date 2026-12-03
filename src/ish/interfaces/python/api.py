@@ -321,6 +321,7 @@ class Ish:
         lang: Sequence[str] = (),
         under: str = "",
         type: Sequence[str] = (),
+        label: Sequence[str] = (),
     ) -> Filters:
         """Return the filters a question will run under.
 
@@ -329,7 +330,7 @@ class Ish:
         resolves them here, so they all rank the three the same way.
         """
         _text, typed = parse_query(query)
-        asked = Filters(tuple(lang), under, tuple(type))
+        asked = Filters(tuple(lang), under, tuple(type), tuple(label))
         return typed.or_else(asked.or_else(bootstrap.settings_filters(self.settings)))
 
     def search(
@@ -340,6 +341,7 @@ class Ish:
         lang: Sequence[str] = (),
         under: str = "",
         type: Sequence[str] = (),
+        label: Sequence[str] = (),
         hybrid: bool | None = None,
         stored: bool = False,
     ) -> list[Match]:
@@ -359,7 +361,7 @@ class Ish:
             raise ValueError("The query holds only filters. Add words to search for.")
         keep = bootstrap.build_result_filter(
             self.settings,
-            self.filters_of(query, lang=lang, under=under, type=type),
+            self.filters_of(query, lang=lang, under=under, type=type, label=label),
             self._words,
             self.files,
         )
@@ -381,6 +383,7 @@ class Ish:
         lang: Sequence[str] = (),
         under: str = "",
         type: Sequence[str] = (),
+        label: Sequence[str] = (),
         on_step: AnswerCallback | None = None,
         brief: bool = False,
         turns: int | None = None,
@@ -415,7 +418,9 @@ class Ish:
         limit = self.settings.rerank_candidates if wide else self.settings.ask_chunks
 
         def narrowed(text: str, kinds: Sequence[str], count: int) -> list[Match]:
-            return self.search(text, count, lang=lang, under=under, type=kinds or type)
+            return self.search(
+                text, count, lang=lang, under=under, type=kinds or type, label=label
+            )
 
         def search(text: str) -> list[Match]:
             # A wide search keeps the best of each type for the rerank. A
@@ -535,6 +540,7 @@ class Ish:
         lang: Sequence[str] = (),
         under: str = "",
         type: Sequence[str] = (),
+        label: Sequence[str] = (),
     ) -> Sources:
         """Return what a search of *query* finds, with the text of each chunk.
 
@@ -544,7 +550,9 @@ class Ish:
         model of its own writes an answer from the result, so no model is
         built here.
         """
-        matches = self.search(query, limit, lang=lang, under=under, type=type)
+        matches = self.search(
+            query, limit, lang=lang, under=under, type=type, label=label
+        )
         return read_sources(matches, self._reader_for_answers(), self._glossary)
 
     def text_of(self, chunk: Chunk) -> str | None:
@@ -639,6 +647,7 @@ class Ish:
         lang: Sequence[str] = (),
         under: str = "",
         type: Sequence[str] = (),
+        label: Sequence[str] = (),
         stored: bool = False,
     ) -> list[Chunk]:
         """Return every indexed chunk the filters allow, unranked.
@@ -649,7 +658,7 @@ class Ish:
         """
         keep = bootstrap.build_result_filter(
             self.settings,
-            self.filters_of(query, lang=lang, under=under, type=type),
+            self.filters_of(query, lang=lang, under=under, type=type, label=label),
             self._words,
             self.files,
         )
@@ -663,6 +672,7 @@ class Ish:
         lang: Sequence[str] = (),
         under: str = "",
         type: Sequence[str] = (),
+        label: Sequence[str] = (),
     ) -> list[Chunk]:
         """Return every chunk the parsers find on disk right now, unranked.
 
@@ -672,10 +682,12 @@ class Ish:
         server.
         """
         if self.files.virtual(self.path):
-            return self.chunks(lang=lang, under=under, type=type, stored=True)
+            return self.chunks(
+                lang=lang, under=under, type=type, label=label, stored=True
+            )
         keep = bootstrap.build_result_filter(
             self.settings,
-            self.filters_of(lang=lang, under=under, type=type),
+            self.filters_of(lang=lang, under=under, type=type, label=label),
             self._words,
             self.files,
         )

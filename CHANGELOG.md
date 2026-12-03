@@ -10,6 +10,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- A `[[sources]]` entry takes `labels`, such as `labels = ["hwe",
+  "specs"]`. The filter word `label:` keeps the results of the sources
+  with a label. `label:hwe,sys` takes either label, and two `label:`
+  words take both. A label is read at query time, so a change of a
+  label needs no new index. A directory with no entry has no label.
+
 - A `[[sources]]` entry with `path` in place of `url` names a directory
   on the disk. Every search reads it, `ish --refresh` and `ish-serve`
   keep it current, and a folder of names, such as `hwe/`, holds sources

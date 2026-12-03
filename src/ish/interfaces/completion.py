@@ -2,8 +2,9 @@
 
 The filters are worth little if their values have to be remembered, and
 the names a repository uses are not guessable: `lang:` takes a parser
-name or one of its aliases, `type:` takes one of four words, and
-`under:` takes an expression matched against a path.
+name or one of its aliases, `type:` takes one of four words, `label:`
+takes a label of a source, and `under:` takes an expression matched
+against a path.
 
 Complete the way a shell does. One candidate finishes the word and adds
 a space; several finish as far as they agree, so pressing again after
@@ -19,7 +20,7 @@ from ish.application.named_sources import parse_sources
 from ish.settings import Settings
 
 # The filters a query may carry. `parse_query()` reads these same words.
-KEYS = ("lang:", "type:", "under:")
+KEYS = ("lang:", "type:", "label:", "under:")
 
 # How many directories deep to offer for `under:`. A path filter is
 # usually a subtree of the project, not a leaf.
@@ -67,6 +68,9 @@ def _values_for(key: str, settings: Settings, root: Path) -> Sequence[str]:
     """Return what may follow *key*."""
     if key == "type:":
         return sorted(TYPES)
+    if key == "label:":
+        labels = {label for s in parse_sources(settings.sources) for label in s.labels}
+        return sorted(labels)
     if key == "lang:":
         return bootstrap.build_vocabulary(settings).spellings
     # Each source joins every search, and `under` matches a file of one

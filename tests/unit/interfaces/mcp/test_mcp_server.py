@@ -1264,6 +1264,7 @@ class TestSources:
             "lang",
             "under",
             "type",
+            "label",
         }
         assert sources.schema["properties"]["limit"]["maximum"] == MAX_SOURCES
         assert len(sources.description) > 40

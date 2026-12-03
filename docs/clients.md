@@ -151,7 +151,7 @@ with Ish("src/") as ish:
 
 `Ish` holds the index open, so a second query costs a search rather than a
 process start. It offers `search()`, `chunks()`, `index()`, `refresh_all()`,
-and `status()`, and reads `lang:`, `type:`, and `under:` out of the query
+and `status()`, and reads `lang:`, `type:`, `label:`, and `under:` out of the query
 exactly as the other interfaces do.
 
 ## Use from an agent
@@ -189,7 +189,7 @@ editor knows the moment a file is saved, so the Neovim and VS Code clients
 call `refresh_index` then, and an edit is searchable moments later. A client
 of your own should do the same.
 
-A call may narrow one search with `lang`, `under`, `type`, and `limit`, or
+A call may narrow one search with `lang`, `under`, `type`, `label`, and `limit`, or
 write the same filters into the query text. It cannot change
 what is indexed — those settings come from the config file only, so no single
 call can shrink an index that another call depends on.

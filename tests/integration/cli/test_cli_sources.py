@@ -150,3 +150,15 @@ class TestAPlace:
             "hwe/local/top.py",
             "hwe/specs/hwe_spec.md",
         ]
+
+    def test_label_narrows_to_the_sources_with_it(self, world, capsys) -> None:
+        sources = [
+            entry.replace("=", ":disk=", 1) if entry.startswith("hwe/local=") else entry
+            for entry in world.settings.sources
+        ]
+        words = ["watchdog", ".", "--no-git", "--limit", "50", "--label", "disk"]
+        assert main([*words, "--sources", *sources]) == 0
+        lines = capsys.readouterr().out.splitlines()
+        assert len(lines) == 2
+        assert any("hwe/local/src/local.py:1-2" in line for line in lines)
+        assert any("hwe/local/top.py:1-2" in line for line in lines)

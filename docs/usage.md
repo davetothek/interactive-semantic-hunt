@@ -56,6 +56,7 @@ lang:cpp state machine transitions     the implementation
 lang:yaml under:/system/ state      the tests that cover it
 type:doc how do I configure this       the prose, not the code
 type:test,doc retry backoff            the tests and what they document
+label:hwe,sys watchdog                 the sources with either label
 ```
 
 Press Tab to finish a filter word, in the picker and in Neovim alike. `ty`
@@ -69,7 +70,7 @@ The shell finishes the same words on the command line. Source
 directory on zsh's `$fpath`, and `ish lang:cp<Tab>` becomes `ish lang:cpp`.
 Both call `ish-complete`, so the shell learns nothing about the languages.
 
-`lang:`, `under:`, and `type:` work in the query line of every interface —
+`lang:`, `under:`, `type:`, and `label:` work in the query line of every interface —
 the command line, the picker, Neovim, and MCP. The words are taken out
 before the query is embedded, so the model sees the question rather than
 how it was narrowed.
@@ -400,7 +401,7 @@ no model. Choose the model on this machine, as for a local answer. With
 `--ask-turns N`, the model can search the server again before it answers.
 
 The filter words in the query travel to the server, and so do the `--lang`,
-`--under`, and `--type` flags of the line. A filter from the environment or
+`--under`, `--type`, and `--label` flags of the line. A filter from the environment or
 from a config file of this machine stays here, and so does a path: the
 server searches its own tree, and `ish remote` takes no path. The exit
 codes are the same as for a local answer.
@@ -448,11 +449,12 @@ builds a language model and sends no text anywhere.
 | `--exclude REGEX ...` | Never index paths matching these patterns |
 | `--git`, `--no-git` | Skip files git ignores (default: on) |
 | `--unignore REGEX ...` | Index these paths although git ignores them, anchored at the tree root |
-| `--sources NAME=URL[=REV[=LINK]]\|NAME=PATH ...` | Name the places every search reads: a tree on a Subversion or git server, with no checkout or clone, or a directory here |
+| `--sources NAME[:LABELS]=URL[=REV[=LINK]]\|NAME[:LABELS]=PATH ...` | Name the places every search reads: a tree on a Subversion or git server, with no checkout or clone, or a directory here |
 | `--grepable REGEX=HOLDS ...` | Keep these paths out of the index, and tell the answering model and an agent what they hold, so each can grep them |
 | `--lang LANG ...` | Show results only from these languages |
 | `--under REGEX` | Show results only from matching paths |
 | `--type TYPE ...` | Show results only of these kinds: `code`, `doc`, `test`, `config` |
+| `--label LABEL[,LABEL] ...` | Show results only from sources with these labels. `A,B` takes either, two values take both |
 | `--type-patterns TYPE:REGEX ...` | Say what a path holds, overriding the built-in reading |
 | `--encodings ENCODING ...` | Encodings to try, in order, for a source file that is not UTF-8, such as `cp1252 shift_jis` |
 | `--max-chunks N` | Index a file that yields more chunks than this as one chunk (default 1000) |

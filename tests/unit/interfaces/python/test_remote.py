@@ -56,13 +56,17 @@ class Server:
         self.searches: list[tuple] = []
         self.calls: list[tuple] = []
         self.reads: list[tuple] = []
+        # The labels of each search and each sources call, in order.
+        self.labels: list[tuple[str, ...]] = []
 
-    def search(self, query, limit, shape, *, lang=(), under="", type=()):
+    def search(self, query, limit, shape, *, lang=(), under="", type=(), label=()):
         self.searches.append((query, limit, shape, tuple(lang), under, tuple(type)))
+        self.labels.append(tuple(label))
         return self.lines
 
-    def sources(self, query, limit, *, lang=(), under="", type=()):
+    def sources(self, query, limit, *, lang=(), under="", type=(), label=()):
         self.calls.append((query, limit, tuple(lang), under, tuple(type)))
+        self.labels.append(tuple(label))
         return self.found.get(query, Sources((), ()))
 
     def read(self, tool, arguments):

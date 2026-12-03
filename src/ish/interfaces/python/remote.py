@@ -82,6 +82,7 @@ class RemoteIsh:
         lang: Sequence[str] = (),
         under: str = "",
         type: Sequence[str] = (),
+        label: Sequence[str] = (),
         shape: str = "",
     ) -> str:
         """Return the results of the server as lines, best first.
@@ -98,6 +99,7 @@ class RemoteIsh:
             lang=lang,
             under=under,
             type=type,
+            label=label,
         )
 
     def ask(
@@ -107,6 +109,7 @@ class RemoteIsh:
         lang: Sequence[str] = (),
         under: str = "",
         type: Sequence[str] = (),
+        label: Sequence[str] = (),
         on_step: AnswerCallback | None = None,
         brief: bool = False,
         turns: int | None = None,
@@ -132,7 +135,7 @@ class RemoteIsh:
 
         def narrowed(text: str, kinds: Sequence[str], count: int) -> list[Match]:
             found = self._source.sources(
-                text, count, lang=lang, under=under, type=kinds or type
+                text, count, lang=lang, under=under, type=kinds or type, label=label
             )
             for entry in found.chunks:
                 self._texts[entry.chunk] = entry.text
