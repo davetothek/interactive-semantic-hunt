@@ -70,6 +70,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   the files the refresh had reached. A refresh that stops before the end
   reads every file again the next time.
 
+- A search finds a file that moved at its old place until a refresh has
+  written its new place. Before, a refresh dropped the files that were
+  gone first, so a moved folder was in no place while the refresh read
+  the rest.
+
 - A terminal shows an answer rendered by default: tables, lists, and
   links in place of the Markdown. A pipe or a file still gets the
   Markdown. `--no-render`, or `render = false` in the configuration,

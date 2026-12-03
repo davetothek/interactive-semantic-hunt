@@ -1055,3 +1055,51 @@ class TestAnIndexStaysWholeWhileItReadsEveryFile:
             "alpha0",
             "beta0",
         }
+
+
+class TestAMovedFileIsFoundThroughTheRefresh:
+    """Verify a file that moved keeps its old place until its new one is written.
+
+    A refresh dropped the files that were gone before it wrote the new
+    ones, so the text of a moved file was in no place while the new
+    place waited for its turn. A refresh that also embeds new texts
+    keeps that gap open for as long as the embedding takes.
+    """
+
+    def test_a_reader_finds_the_text_at_one_place_at_least(
+        self, embedder, tmp_path: Path
+    ) -> None:
+        (tmp_path / "old.py").write_text("alpha\nbeta\n")
+        store = WatchedStore()
+        build(embedder, store).refresh(tmp_path)
+        (tmp_path / "old.py").rename(tmp_path / "new.py")
+        store.seen.clear()
+
+        stats = build(embedder, store).refresh(tmp_path)
+
+        assert stats.files_removed == 1
+        assert min(store.seen) == 2
+        assert set(store.file_stamps()) == {tmp_path / "new.py"}
+
+    def test_a_refresh_that_stops_keeps_the_file_that_is_gone(
+        self, embedder, tmp_path: Path, monkeypatch
+    ) -> None:
+        """A stale entry beats a hole. The next refresh drops it."""
+        (tmp_path / "old.py").write_text("alpha\n")
+        store = PurePythonVectorStore()
+        build(embedder, store).refresh(tmp_path)
+        (tmp_path / "old.py").unlink()
+        (tmp_path / "other.py").write_text("gamma\n")
+
+        def down(texts):
+            raise ConnectionError("the model is down")
+
+        monkeypatch.setattr(embedder, "embed_documents", down)
+        with pytest.raises(ConnectionError):
+            build(embedder, store).refresh(tmp_path)
+        assert set(store.file_stamps()) == {tmp_path / "old.py"}
+
+        monkeypatch.undo()
+        stats = build(embedder, store).refresh(tmp_path)
+        assert stats.files_removed == 1
+        assert set(store.file_stamps()) == {tmp_path / "other.py"}
