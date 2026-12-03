@@ -121,3 +121,30 @@ class TestAPath:
     def test_a_path_cannot_sit_inside_a_name_of_a_url(self) -> None:
         with pytest.raises(ValueError, match="inside the source 'hwe'"):
             parse_sources(["hwe=https://x/a.git", "hwe/local=/srv/a"])
+
+
+class TestLabels:
+    """Verify the labels an entry gives after its name."""
+
+    def test_labels_follow_the_name(self) -> None:
+        (source,) = parse_sources(["hwe/fw:hwe,specs=https://x/fw.git=main"])
+        assert source.name == "hwe/fw"
+        assert source.labels == ("hwe", "specs")
+        assert source.revision == "main"
+
+    def test_a_place_takes_labels(self) -> None:
+        (source,) = parse_sources(["local:hwe=/srv/local"])
+        assert source == NamedSource("local", path="/srv/local", labels=("hwe",))
+
+    def test_each_label_is_kept_once(self) -> None:
+        (source,) = parse_sources(["fw:a, b,a,=https://x/fw.git"])
+        assert source.labels == ("a", "b")
+
+    def test_no_labels_is_none(self) -> None:
+        (source,) = parse_sources(["fw=https://x/fw.git"])
+        assert source.labels == ()
+
+    @pytest.mark.parametrize("label", ["two words", ".hidden", "a/b"])
+    def test_a_label_that_is_not_one_word_fails(self, label: str) -> None:
+        with pytest.raises(ValueError, match="not one word"):
+            parse_sources([f"fw:{label}=https://x/fw.git"])

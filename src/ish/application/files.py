@@ -38,6 +38,7 @@ class Files:
         indexed: Indexed | None = None,
         base: Path | None = None,
         places: Mapping[Path, str] | None = None,
+        labels: Mapping[Path, Sequence[str]] | None = None,
     ) -> None:
         """Read each source of *mounts* under its root.
 
@@ -46,7 +47,8 @@ class Files:
         index, because the refresh must read the newest version. *base*
         is the directory that holds every root. With none, it is the
         directory that holds the parent of each root. *places* names
-        each directory on the disk that has a name.
+        each directory on the disk that has a name. *labels* gives the
+        labels of a root of a source or of a place.
         """
         self._mounts = dict(mounts or {})
         self._indexed = indexed
@@ -55,6 +57,9 @@ class Files:
         # With no source, no path is under the base.
         self._base = base or Path()
         self._places = dict(places or {})
+        self._labels = {
+            root: frozenset(given) for root, given in (labels or {}).items()
+        }
         names = {root: root.relative_to(self._base).as_posix() for root in self._mounts}
         self._names = names | self._places
         # Where each name would sit under the base, and the root it names.
@@ -141,6 +146,17 @@ class Files:
                 return root.joinpath(*named.parts[len(parts) :])
         spot = self._base.joinpath(*named.parts)
         return spot if self.virtual(spot) else None
+
+    def labels_of(self, path: Path) -> frozenset[str]:
+        """Return the labels of *path*: those of every root that holds it.
+
+        A place inside another place has the labels of both.
+        """
+        found: frozenset[str] = frozenset()
+        for root, labels in self._labels.items():
+            if path == root or root in path.parents:
+                found |= labels
+        return found
 
     def _place_of(self, path: Path) -> Path | None:
         """Return the innermost place on the disk that holds *path*, or None."""

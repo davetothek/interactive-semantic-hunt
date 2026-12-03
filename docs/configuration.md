@@ -200,6 +200,38 @@ url = "https://git.example.com/sys/specs.git"
   `hwe/fw-specs` cannot both name a source. A directory inside another
   named directory gives its files its own name.
 
+### Labels
+
+A label sorts sources across folders. Give an entry a list of
+`labels`, and a search keeps the sources with a label through `label:`:
+
+```toml
+[[sources]]
+name = "hwe/fw-specs"
+url = "https://git.example.com/hw/fw-specs.git"
+labels = ["hwe", "specs"]
+
+[[sources]]
+name = "sys/specs"
+url = "https://git.example.com/sys/specs.git"
+labels = ["sys", "specs"]
+```
+
+- `label:specs watchdog` keeps both sources. `label:hwe,sys` keeps a
+  source with either label, and `label:hwe label:specs` keeps a source
+  with both. `--label` on the line and `ISH_LABEL` in the environment
+  work the same way.
+- A label narrows the results of a search and nothing else. It does
+  not decide what ish indexes, so a change of a label needs no new
+  index.
+- A label applies to the whole source. A directory inside a named
+  directory has the labels of both entries, and the name of the inner
+  one.
+- A directory with no entry has no label, so `label:` leaves it out.
+- A label is one word of letters, digits, `.`, `_`, and `-`, that starts
+  with a letter, a digit, or `_`. In the string form of the option,
+  write the labels after the name and a colon: `--sources hwe/board:hwe,disk=~/work/board`.
+
 ### Links to a file of a tree
 
 A link in an answer, or the `url` of an MCP result, opens the web page of

@@ -3,7 +3,9 @@
 Each entry names a source and gives either the URL of a repository or
 a directory on this machine. ish indexes the tree of a URL with no
 checkout, and an entry with a URL may name a revision and the page that
-shows a file of it. ish indexes a directory where it is. The scheme of the URL says
+shows a file of it. ish indexes a directory where it is. An entry may
+give labels, which a search filters on and which never change what is
+indexed. The scheme of the URL says
 which server holds it: ``svn://``, ``svn+ssh://``, and ``svn+`` before
 another scheme name Subversion, and any other URL names git. A tree with
 no revision follows the newest commit, and a tree with one stays at it.
@@ -21,6 +23,9 @@ SEPARATOR = "="
 # folder, such as "hwe/fw-specs", and no part starts with a dot.
 _PART = r"[A-Za-z0-9_][A-Za-z0-9_.-]*"
 _NAME = re.compile(rf"{_PART}(/{_PART})*")
+# Labels follow the name after a colon, such as "hwe/fw:hwe,specs".
+LABELS = ":"
+_LABEL = re.compile(_PART)
 _SCHEME = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*)://")
 
 
@@ -30,7 +35,8 @@ class NamedSource:
 
     *link* is a template of the web page of a file, with ``{path}``,
     ``{start}``, and ``{end}``, or "" to let ish work it out. *path* is
-    a directory on this machine, for a source with no URL.
+    a directory on this machine, for a source with no URL. *labels*
+    name what the source holds, for the ``label:`` filter.
     """
 
     name: str
@@ -38,6 +44,7 @@ class NamedSource:
     revision: str = ""
     link: str = ""
     path: str = ""
+    labels: tuple[str, ...] = ()
 
     @property
     def kind(self) -> str:
@@ -68,19 +75,22 @@ def _scheme(url: str) -> str:
 def parse_sources(entries: Sequence[str]) -> tuple[NamedSource, ...]:
     """Return one source for each ``NAME=URL[=REVISION[=LINK]]`` or ``NAME=PATH``.
 
-    The link comes last, so it may hold the separator, as a query of a
+    ``NAME:LABEL,LABEL`` in place of the name gives the labels. The link
+    comes last, so it may hold the separator, as a query of a
     URL does. A value with a scheme is a URL, and one that starts with
     ``/`` or ``~`` is a directory. A name may put the source in a
     folder, as ``hwe/fw-specs`` does. Raise ``ValueError`` that names
     the option for an entry with no name, a name that cannot name a
     directory, a name used twice, a source inside another source, a
-    value that is neither a URL nor a whole path, or a path with a
-    revision or a link.
+    value that is neither a URL nor a whole path, a path with a
+    revision or a link, or a label that is not one word.
     """
     parsed: list[NamedSource] = []
     for entry in entries:
         fields = [part.strip() for part in entry.split(SEPARATOR, 3)]
-        name, where, revision, link = [*fields, "", "", ""][:4]
+        named, where, revision, link = [*fields, "", "", ""][:4]
+        name, _colon, listed = named.partition(LABELS)
+        labels = _labels(name, listed)
         if not _NAME.fullmatch(name):
             raise ValueError(
                 f"The {OPTION!r} option has an entry with no usable name: {entry!r}. "
@@ -106,8 +116,24 @@ def parse_sources(entries: Sequence[str]) -> tuple[NamedSource, ...]:
                     f"The {OPTION!r} option puts the source {inner!r} inside "
                     f"the source {outer!r}. Give one of them another name."
                 )
-        parsed.append(NamedSource(name, url, revision, link, path))
+        parsed.append(NamedSource(name, url, revision, link, path, labels))
     return tuple(parsed)
+
+
+def _labels(name: str, listed: str) -> tuple[str, ...]:
+    """Return each label of *listed*, a list joined by commas, once.
+
+    Raise ``ValueError`` for a label that is not one word.
+    """
+    labels = [label.strip() for label in listed.split(",") if label.strip()]
+    for label in labels:
+        if not _LABEL.fullmatch(label):
+            raise ValueError(
+                f"The {OPTION!r} option entry {name!r} has a label that is not "
+                f"one word: {label!r}. A label holds letters, digits, '_', "
+                f"'.', and '-'."
+            )
+    return tuple(dict.fromkeys(labels))
 
 
 def _directory(name: str, where: str) -> str:

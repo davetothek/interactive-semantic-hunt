@@ -231,6 +231,19 @@ class Settings:
             metavar="TYPE",
         ),
     )
+    label: tuple[str, ...] = field(
+        default=(),
+        metadata=_opt(
+            SEARCH,
+            "Return results only from sources with these labels. A,B "
+            "takes a source with either label, and two values take one "
+            "with both. A directory with no [[sources]] entry has no label.",
+            scope="query",
+            split=" ",
+            nargs="+",
+            metavar="LABEL[,LABEL]",
+        ),
+    )
     federate: bool = field(
         default=True,
         metadata=_opt(
@@ -290,14 +303,15 @@ class Settings:
             "the source in a folder, such as hwe/specs. svn:// and svn+ "
             "URLs name Subversion, and "
             "other URLs name git. With no revision, follow the newest commit. "
+            "NAME:LABEL,LABEL gives labels for label:. "
             "A file takes a [[sources]] table with name, url or path, "
-            "revision, and link, "
+            "revision, link, and labels, "
             "a template of the web page of a file with {path}, {start}, and "
             "{end}.",
-            table=("name", "url|path", "revision", "link"),
+            table=("name:labels", "url|path", "revision", "link"),
             split="\n",
             nargs="+",
-            metavar="NAME=URL[=REV[=LINK]]|NAME=PATH",
+            metavar="NAME[:LABELS]=URL[=REV[=LINK]]|NAME[:LABELS]=PATH",
         ),
     )
     context_tokens: int = field(
@@ -1027,7 +1041,9 @@ def _coerce(
 def _item(item: Any, table: tuple[str, ...]) -> str:
     """Return one list item as a string, joining the values of a table.
 
-    A place of *table* written as ``url|path`` takes one of its keys.
+    A place of *table* written as ``url|path`` takes one of its keys. A
+    place written as ``name:labels`` takes ``name``, then a colon and
+    the list of ``labels`` joined by commas, when the table gives one.
     Raise ``TypeError`` for a table that the option does not take, or
     that lacks its first key, holds another key, gives two keys of one
     place, or would not split back into the same values.
@@ -1036,8 +1052,10 @@ def _item(item: Any, table: tuple[str, ...]) -> str:
         return str(item)
     if not table:
         raise TypeError("expected a list of strings, not a table")
+    first, _colon, listed = table[0].partition(":")
+    table = (first, *table[1:])
     places = [place.split("|") for place in table]
-    keys = [key for place in places for key in place]
+    keys = [key for place in places for key in place] + ([listed] if listed else [])
     unknown = sorted(set(item) - set(keys))
     if unknown:
         raise TypeError(f"a table takes only {', '.join(keys)}, not {unknown[0]!r}")
@@ -1055,9 +1073,24 @@ def _item(item: Any, table: tuple[str, ...]) -> str:
     ]
     if any("=" in v for v in values[:-1]):
         raise TypeError(f"a table value before the last cannot hold '=': {values}")
+    if listed and listed in item:
+        values[0] += ":" + _joined_list(listed, item[listed])
     while len(values) > 1 and not values[-1]:
         values.pop()
     return "=".join(values)
+
+
+def _joined_list(key: str, value: Any) -> str:
+    """Return a list of words of a table as one text, joined by commas.
+
+    Raise ``TypeError`` for a value that is not a list of words.
+    """
+    if not isinstance(value, Sequence) or isinstance(value, str | bytes):
+        raise TypeError(f"{key!r} takes a list of words")
+    words = [str(word).strip() for word in value]
+    if any(not word or set(word) & set(",:= ") for word in words):
+        raise TypeError(f"{key!r} takes words with no ',', ':', '=', or space")
+    return ",".join(words)
 
 
 def _accept(source: str, raw: Mapping[str, Any]) -> dict[str, Any]:

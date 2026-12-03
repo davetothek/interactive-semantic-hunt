@@ -86,7 +86,7 @@ class RemoteTools:
     def list_chunks(self, arguments: Mapping[str, Any]) -> str:
         """Return the definitions the server lists, as lines."""
         _no_path(arguments)
-        names = ("lang", "under", "type", "format")
+        names = ("lang", "under", "type", "label", "format")
         return self._remote.read(
             "list_chunks",
             {name: arguments[name] for name in names if arguments.get(name)},

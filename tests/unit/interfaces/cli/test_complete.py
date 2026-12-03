@@ -42,7 +42,7 @@ class TestKeys:
         assert grow("state machine ty", project) == "state machine type:"
 
     def test_every_key_is_offered(self) -> None:
-        assert set(KEYS) == {"lang:", "type:", "under:"}
+        assert set(KEYS) == {"lang:", "type:", "label:", "under:"}
 
 
 class TestTypeValues:
@@ -72,6 +72,21 @@ class TestLanguageValues:
 
     def test_one_more_character_makes_progress(self, project: Path) -> None:
         assert grow("lang:cp", project) == "lang:cpp "
+
+
+class TestLabelValues:
+    def test_each_label_of_the_sources_is_offered(self, project: Path) -> None:
+        settings = Settings(
+            sources=(
+                "fw:hwe,specs=https://git.example.invalid/fw.git",
+                "sys:sys,specs=https://git.example.invalid/sys.git",
+            ),
+        )
+        assert candidates("label:", settings, project) == ["hwe", "specs", "sys"]
+        assert complete("label:h", settings, project) == "label:hwe "
+
+    def test_no_source_offers_no_label(self, project: Path) -> None:
+        assert grow("label:", project) == "label:"
 
 
 class TestPathValues:

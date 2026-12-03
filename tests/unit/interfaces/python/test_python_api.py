@@ -992,6 +992,69 @@ class TestFoldersOfTrees:
             assert ish.files.name_of(spec.path) == "sys/specs/sys_spec.md"
 
 
+class TestLabels:
+    """Verify `label` narrows a search to the sources with those labels."""
+
+    @pytest.fixture()
+    def world(self, tmp_path: Path, monkeypatch):
+        from tests.unit.interfaces.tree_world import make_folders
+
+        world = make_folders(tmp_path, monkeypatch, place=True)
+        labels = {
+            "hwe/fw": "hwe,code",
+            "hwe/specs": "hwe,specs",
+            "sys/specs": "sys,specs",
+            "hwe/local": "hwe,disk",
+        }
+        # Label the sources only after they are indexed. A label is read at
+        # query time, so a search needs no new index for it.
+        entries = tuple(
+            entry.replace("=", f":{labels[entry.split('=')[0]]}=", 1)
+            for entry in world.settings.sources
+        )
+        inner = f"inner:nested={world.place / 'src'}"
+        world.settings = Settings(git=False, sources=(*entries, inner))
+        return world
+
+    @staticmethod
+    def found(ish: Ish, *label: str) -> set[str]:
+        hits = ish.search("watchdog", limit=100, label=label)
+        return {c.path.name for c, _score in hits}
+
+    def test_one_label(self, world) -> None:
+        with Ish(world.project, settings=world.settings) as ish:
+            assert self.found(ish, "specs") == {"hwe_spec.md", "sys_spec.md"}
+
+    def test_a_comma_takes_either_label(self, world) -> None:
+        with Ish(world.project, settings=world.settings) as ish:
+            assert self.found(ish, "code,sys") == {"fw.py", "sys_spec.md"}
+
+    def test_two_labels_take_a_source_with_both(self, world) -> None:
+        with Ish(world.project, settings=world.settings) as ish:
+            assert self.found(ish, "hwe", "specs") == {"hwe_spec.md"}
+
+    def test_a_label_takes_a_directory_on_the_disk(self, world) -> None:
+        with Ish(world.project, settings=world.settings) as ish:
+            assert self.found(ish, "disk") == {"local.py", "top.py"}
+
+    def test_the_labels_of_nested_sources_stack(self, world) -> None:
+        with Ish(world.project, settings=world.settings) as ish:
+            assert self.found(ish, "nested", "disk") == {"local.py"}
+            local = world.place / "src" / "local.py"
+            assert ish.files.name_of(local) == "inner/local.py"
+
+    def test_a_directory_with_no_entry_has_no_label(self, world) -> None:
+        with Ish(world.project, settings=world.settings) as ish:
+            assert "one.py" in self.found(ish)
+            labels = "hwe,sys,specs,code,disk,nested"
+            assert "one.py" not in self.found(ish, labels)
+
+    def test_a_label_in_the_query_narrows(self, world) -> None:
+        with Ish(world.project, settings=world.settings) as ish:
+            hits = ish.search("label:sys watchdog", limit=100)
+            assert {c.path.name for c, _score in hits} == {"sys_spec.md"}
+
+
 class TestPlaces:
     """Verify a directory with a name reads as a source of the folder it names."""
 

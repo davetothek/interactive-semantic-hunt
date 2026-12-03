@@ -180,6 +180,14 @@ class TestSources:
             "under": ".",
         }
 
+    def test_the_labels_travel(self, served: Running) -> None:
+        _source(served).sources("exposure", 7, label=["hwe,sys", "specs"])
+        assert _arguments(served) == {
+            "query": "exposure",
+            "limit": 7,
+            "label": ["hwe,sys", "specs"],
+        }
+
     def test_a_chunk_with_no_symbol_keeps_none(self) -> None:
         reply = {
             "sources": [
