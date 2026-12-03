@@ -14,6 +14,11 @@ suffix whose tree holds an error is parsed again with the fallback, and
 the second reading wins when it holds fewer errors and loses no chunk.
 A file the main grammar reads cleanly is never parsed twice.
 
+A language may rewrite the source before the grammar reads it, to
+expand a macro the grammar would misread. A rewrite keeps every line
+break, so the lines of the tree are the lines of the file, and the text
+of a chunk is always the text of the file.
+
 A language may also name a kind for a file that holds code but no
 definition, such as a Verilog header of parameters. Such a file is one
 chunk of that kind, named after the file.
@@ -71,6 +76,7 @@ class TreeSitterParser:
         comments: frozenset[str] = frozenset({"comment"}),
         wrappers: frozenset[str] = frozenset(),
         whole_file: str = "",
+        rewrite: Callable[[str], str] | None = None,
     ) -> None:
         self.language = language
         self.suffixes = suffixes
@@ -99,6 +105,8 @@ class TreeSitterParser:
         # The kind of the one chunk of a file that holds code and no
         # definition. Empty when such a file gives no chunk.
         self._whole_file = whole_file
+        # The source as the grammar reads it, with the same line breaks.
+        self._rewrite = rewrite
 
     def _ensure_parser(self) -> Any:
         """Build the underlying parser on first use."""
@@ -114,7 +122,8 @@ class TreeSitterParser:
 
     def parse(self, path: Path, source: str) -> Sequence[Chunk]:
         """Return a chunk for every recognized definition."""
-        data = source.encode("utf-8")
+        read = self._rewrite(source) if self._rewrite is not None else source
+        data = read.encode("utf-8")
         lines = source.splitlines(keepends=True)
         tree, chunks = self._read(self._ensure_parser(), path, lines, data)
 

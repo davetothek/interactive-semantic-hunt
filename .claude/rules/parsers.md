@@ -78,6 +78,10 @@ The `add-language` skill walks through it.
   lost, so a clean file is parsed once. A
   type is a definition only when it has a body. A declaration is a chunk only
   when it declares a function, and is dropped when the same file defines it.
+  `systemc()` writes `SC_MODULE`, `SC_CTOR`, and `SC_HAS_PROCESS` as the
+  C++ they stand for before the grammar reads a file. A rewrite passed to
+  the walk keeps every line break, because the walk takes the lines of a
+  chunk from the tree and its text from the file.
 - `systemverilog.py` configures the walk for Verilog and SystemVerilog as
   one parser, `systemverilog`, with the SystemVerilog grammar alone. It
   passes a namer, because the grammar keeps a name in a header or a block

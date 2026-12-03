@@ -327,3 +327,89 @@ class TestKAndRDefinitions:
         fresh._read = lambda *args: next(readings)
         assert fresh.parse(C_FILE, "") == list(main_chunks)
         assert _tree_sitter._errors(Node(False)) == 0
+
+
+class TestSystemC:
+    """Verify a SystemC module reads as the struct its macro declares."""
+
+    def listed(self, parser, source: str) -> list[tuple[str, str | None]]:
+        return [(c.kind, c.symbol) for c in parser.parse(SRC, source)]
+
+    def test_a_module_is_a_struct_named_by_its_macro(self, parser) -> None:
+        """The grammar reads `SC_MODULE(stimulus) {` as a function named SC_MODULE."""
+        source = (
+            "SC_MODULE(stimulus) {\n"
+            "  sc_in<bool> clk;\n"
+            "  SC_CTOR(stimulus) {\n"
+            "    SC_METHOD(entry);\n"
+            "  }\n"
+            "  void entry() {}\n"
+            "};\n"
+        )
+        assert self.listed(parser, source) == [
+            ("struct", "stimulus"),
+            ("method", "stimulus::stimulus"),
+            ("method", "stimulus::entry"),
+        ]
+
+    def test_the_text_of_a_chunk_is_the_text_of_the_file(self, parser) -> None:
+        source = "// Drive the filter.\nSC_MODULE( fir )\n{\n};\n"
+        (chunk,) = parser.parse(SRC, source)
+        assert chunk.text == source
+        assert (chunk.start_line, chunk.end_line) == (1, 4)
+
+    def test_a_constructor_in_a_plain_class(self, parser) -> None:
+        source = (
+            'class top : public sc_core::sc_module {\n  SC_CTOR(top) : p("p") {}\n};\n'
+        )
+        assert self.listed(parser, source) == [("class", "top"), ("method", "top::top")]
+
+    def test_a_constructor_with_parameters(self, parser) -> None:
+        """IEEE 1666-2023 adds the parameters of the constructor after the name."""
+        source = "SC_MODULE(m) {\n  SC_CTOR(m, int a, int b) {}\n};\n"
+        assert self.listed(parser, source) == [("struct", "m"), ("method", "m::m")]
+
+    def test_has_process_is_not_a_declaration(self, parser) -> None:
+        source = (
+            "struct producer : sc_module {\n"
+            "  SC_HAS_PROCESS(producer);\n"
+            "  producer(sc_module_name n) : sc_module(n) {}\n"
+            "};\n"
+        )
+        assert self.listed(parser, source) == [
+            ("struct", "producer"),
+            ("method", "producer::producer"),
+        ]
+
+
+class TestSystemCRewrite:
+    """Verify the rewrite keeps every line and leaves the rest of the file alone."""
+
+    def test_a_file_with_no_macro_is_unchanged(self) -> None:
+        from ish.adapters.parser.cpp import systemc
+
+        source = "int SC_X(void);\n"
+        assert systemc(source) == source
+        assert systemc("int f();\n") == "int f();\n"
+
+    def test_each_macro_is_written_as_cpp(self) -> None:
+        from ish.adapters.parser.cpp import systemc
+
+        assert systemc(
+            "SC_MODULE( m ) {\n  SC_CTOR(m) {}\n  SC_HAS_PROCESS(m);\n};\n"
+        ) == ("struct m {\n  m() {}\n  \n};\n")
+
+    def test_a_directive_stays_as_it_is(self) -> None:
+        from ish.adapters.parser.cpp import systemc
+
+        source = "#define SC_MODULE(n) struct n : sc_module\nSC_MODULE(x) {};\n"
+        assert (
+            systemc(source)
+            == "#define SC_MODULE(n) struct n : sc_module\nstruct x {};\n"
+        )
+
+    def test_a_macro_split_over_lines_keeps_its_lines(self) -> None:
+        from ish.adapters.parser.cpp import systemc
+
+        source = "SC_MODULE(\n  m\n) {};\n"
+        assert systemc(source) == source

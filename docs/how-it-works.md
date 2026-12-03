@@ -39,7 +39,7 @@ reads the file again.
 | Language | Parser | One chunk is |
 |---|---|---|
 | Python | `ast` | a function, a class, a method |
-| C, C++ | tree-sitter | a function, a struct, a declaration |
+| C, C++ | tree-sitter | a function, a struct, a declaration, a SystemC module |
 | Verilog, SystemVerilog | tree-sitter | a module, a class, a function, a task, an `always` block, a typedef, or a whole header of parameters |
 | Markdown, AsciiDoc | heading scan | a section |
 | YAML, JSON | document walk | one item of the first list in the document |

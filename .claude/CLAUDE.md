@@ -214,6 +214,14 @@ something broke. This is that record, so a rule is never argued from taste.
   macros, and the C grammar read each with more errors, so the C++ reading
   stayed. Hence the rule that a fallback wins only with fewer errors.
 
+- The C++ grammar read `SC_MODULE(stimulus) {` as a function named
+  `SC_MODULE`. In the SystemC reference tree, 1,243 chunks were named
+  after a macro, and a constructor or a process inside a module had no
+  chunk. With each macro written as the C++ it stands for before the
+  parse, 978 files of 2,866 changed: 1,215 functions became 1,186 structs
+  and 1,919 methods, 0 chunks are named after a macro, and 13 files give
+  an error before and after. Every file that changed uses a macro.
+
 - Two grammars read Verilog. Over 815 files of three public cores, Ibex,
   PicoRV32, and ZipCPU, tree-sitter-systemverilog left fewer errors than
   tree-sitter-verilog in 539 files, as many in 271, and more in 5. On the

@@ -25,6 +25,14 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   and macros is one chunk named after the file. `lang:verilog` and
   `lang:sv` select it.
 
+### Changed
+
+- The C++ parser reads a SystemC module. `SC_MODULE(fir)` is a struct
+  named `fir`, `SC_CTOR(fir)` is its constructor `fir::fir`, and its
+  processes are its methods. Each module was a function named
+  `SC_MODULE`. The next refresh reads every C and C++ file again, and
+  embeds only the chunks that changed.
+
 ## 0.14.1 - 2026-11-24
 
 ### Changed
