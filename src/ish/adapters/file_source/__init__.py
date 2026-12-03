@@ -20,9 +20,11 @@ To add a server to ish:
 
 from collections.abc import Callable
 
+from ish.adapters.file_source.git import GitSource
 from ish.adapters.file_source.svn import SvnSource
 from ish.application.ports.file_source import FileSource
 
 FILE_SOURCES: dict[str, Callable[[str, str], FileSource]] = {
     "svn": SvnSource,
+    "git": GitSource,
 }

@@ -138,6 +138,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Adapter | `src/ish/adapters/vector_store/_catalog.py` | Which index file describes which tree |
 | Adapter | `src/ish/adapters/file_source/__init__.py` | `FILE_SOURCES` — every server a tree is read from, and the recipe for adding one |
 | Adapter | `src/ish/adapters/file_source/svn.py` | A tree of a Subversion repository, through `svn list` and `svn cat` |
+| Adapter | `src/ish/adapters/file_source/git/` | A tree of a git repository over HTTP, as a partial clone in memory: `source.py`, the protocol in `_protocol.py`, packs in `_pack.py`, requests and credentials in `_transport.py` |
 | Adapter | `src/ish/adapters/vcs/git.py` | Ask git what it ignores |
 | Interface | `src/ish/interfaces/python/api.py` | `Ish`, the session every interface shares |
 | Interface | `src/ish/interfaces/python/remote.py` | `RemoteIsh`, the session for the tree of a server |
@@ -161,7 +162,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/mcp/server.py` | MCP tools (`ish-mcp`) |
 | Interface | `src/ish/interfaces/mcp/remote.py` | The tools that read a server, on stdio (`ish remote mcp`) |
 
-Servers of a tree: `svn`.
+Servers of a tree: `svn`, `git`.
 Languages: `python`, `markdown`, `asciidoc`, `cpp`, `systemverilog`, `yaml`, `json`, `docx`, `pptx`, `xlsx`. Backends: `ollama` (default), `llama.cpp`, `st`.
 Language models: `anthropic`, `ollama`, `claude-cli`, none by default.
 
@@ -340,6 +341,13 @@ something broke. This is that record, so a rule is never argued from taste.
   empty. The disk scan had 16 chunks more, from a symbolic link to a
   file of the tree. `svn cat` gives a link as `link TARGET`, hence the
   listing leaves a link out.
+- The same tree over HTTP from GitHub, at one commit, with the same stub:
+  the first refresh sent 1 GET and 4 fetches, one of trees and three of
+  files in batches of 64, in 1.39 s. A second refresh sent 1 GET and 1
+  fetch of trees, 0.31 s. Its 1,001 chunks had the same text as a clone,
+  and the directory of the tree stayed empty. The listing of 357 files
+  took 0.58 s, and 175 files read in 0.42 s. git gives a link as a blob
+  of its target name, hence the walk keeps only the modes of a file.
 
 ### Answering
 

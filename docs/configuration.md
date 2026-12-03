@@ -91,8 +91,9 @@ directory than to name each suffix.
 
 ## Index a tree on a server
 
-ish can index a tree of a Subversion repository with no checkout. Name
-each tree in `trees`, in the user file `~/.config/ish/config.toml`:
+ish can index a tree of a Subversion or a git repository with no
+checkout and no clone. Name each tree in `trees`, in the user file
+`~/.config/ish/config.toml`:
 
 ```toml
 [[trees]]
@@ -103,33 +104,63 @@ url = "svn+https://svn.example.com/hw/trunk/docs"
 name = "release"
 url = "svn://svn.example.com/hw/tags/2.1/docs"
 revision = "48211"
+
+[[trees]]
+name = "firmware"
+url = "https://git.example.com/hw/firmware.git"
+revision = "main"
 ```
 
 - `svn://`, `svn+ssh://`, and `svn+` before another scheme name
   Subversion. ish removes `svn+` before it calls `svn`, but keeps
-  `svn+ssh`.
+  `svn+ssh`. Every other URL names a git repository over HTTP. ish
+  removes `git+` before it, so `git+https://` also names git.
 - With no `revision`, a tree follows the newest commit. With one, it
-  stays at that revision. A revision is a number, `HEAD`, or a date in
-  braces, as `svn` reads it.
+  stays at that revision. For Subversion, a revision is a number,
+  `HEAD`, or a date in braces, as `svn` reads it. For git, it is a
+  branch, a tag, a full ref such as `refs/heads/main`, or a commit id of
+  40 hex digits. With none, a git tree follows the branch the server
+  names as `HEAD`.
 - Every search reads the index of each tree beside its own, and filters
   its results the same way.
 - `ish --refresh` and `ish-serve` bring each tree up to date after the
   trees of this machine. A server that cannot be reached stops its own
   tree, and the run goes on. A search never asks a server.
-- ish lists the tree with `svn list` and reads each file with `svn cat`,
-  into memory. Nothing of the text is written to disk. The index holds
-  where each chunk is, as for any tree. A preview and an answer read the
-  file from the server again.
+- ish reads each file into memory. Nothing of the text is written to
+  disk. The index holds where each chunk is, as for any tree. A preview
+  and an answer read the file from the server again.
 - A refresh lists the tree again, and reads only the files whose last
-  revision moved.
-- ish runs `svn` with `--non-interactive`. Save the credentials of the
-  server with `svn` first. ish keeps none.
+  revision moved, or, in git, whose content moved.
 - `include`, `exclude`, and `ignore` judge a path from the root of the
-  tree. git ignores nothing in it. A symbolic link is left
-  out. Its target is indexed when it is in the tree.
+  tree. git ignores nothing in it. A symbolic link is left out. Its
+  target is indexed when it is in the tree. A git submodule is left out.
 - The tree has a root beside the indexes, such as
   `~/.local/share/ish/trees/specs`. The directory stays empty. A result
   names a file under it.
+
+### Subversion
+
+ish lists the tree with `svn list` and reads each file with `svn cat`.
+It runs `svn` with `--non-interactive`. Save the credentials of the
+server with `svn` first. ish keeps none.
+
+### git
+
+ish speaks version 2 of the git protocol over HTTP, as `git` does. It
+asks for the trees of one commit with no file in them, and then for
+each file it reads. That is the partial clone of git, done in memory.
+So it serves GitHub, GitLab, Bitbucket, Gerrit, and any other host
+that allows a partial clone, with no knowledge of the host. A server
+that does not allow one gives an error that says so.
+
+- Write the URL that `git clone` takes over HTTP, such as
+  `https://github.com/asciidoctor/asciidoctor.git`. ish does not speak
+  SSH to a git server.
+- When the server asks for a sign-in, ish asks `git credential fill`
+  for the credential git keeps for the URL. A credential helper, a
+  store, or a keychain that `git` already uses serves ish too. ish runs
+  it with no prompt, so a missing credential fails at once. Save one
+  with `git` first, such as with a clone over HTTP.
 
 A file in a tree cannot set `trees`, because a tree that names a server
 chooses where the credentials of the user go. Name trees in the user

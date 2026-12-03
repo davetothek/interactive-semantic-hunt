@@ -121,4 +121,8 @@ paths:
   tree whose server fails stops alone.
 - A file in a tree cannot set `trees`, because the option chooses where
   the credentials of the user go.
+- ish keeps no credential of a server. Ask `svn` or `git credential
+  fill` for the one the user saved, and never prompt.
+- A listing fetches no file content. A git source asks for the trees of
+  one commit with `filter blob:none`, and a file only when a scan reads it.
 

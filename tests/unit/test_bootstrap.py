@@ -2054,6 +2054,26 @@ class TestTreesOnAServer:
         assert files.roots == (root,)
         assert server.made == [("https://svn.example.invalid/hw", "7")]
 
+    def test_a_tree_of_another_scheme_reads_from_git(self, project, monkeypatch):
+        from ish.adapters import file_source
+        from ish.adapters.file_source.git import GitSource
+        from tests.unit.application.fake_source import FakeSource
+
+        assert file_source.FILE_SOURCES["git"] is GitSource
+        made: list[tuple[str, str]] = []
+
+        def build(url: str, revision: str) -> FakeSource:
+            made.append((url, revision))
+            return FakeSource()
+
+        monkeypatch.setitem(file_source.FILE_SOURCES, "git", build)
+        settings = Settings(
+            git=False, trees=("lib=git+https://git.example.invalid/hw/lib.git=v1",)
+        )
+        (root,) = bootstrap.build_files(settings).roots
+        assert root.name == "lib"
+        assert made == [("https://git.example.invalid/hw/lib.git", "v1")]
+
     def test_a_refresh_reads_the_tree_last_and_a_search_finds_it(
         self, project, server, offline
     ) -> None:

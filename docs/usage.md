@@ -448,7 +448,7 @@ builds a language model and sends no text anywhere.
 | `--exclude REGEX ...` | Never index paths matching these patterns |
 | `--git`, `--no-git` | Skip files git ignores (default: on) |
 | `--unignore REGEX ...` | Index these paths although git ignores them, anchored at the tree root |
-| `--trees NAME=URL[=REV] ...` | Index trees on a Subversion server, with no checkout, and search them beside every tree |
+| `--trees NAME=URL[=REV] ...` | Index trees on a Subversion or git server, with no checkout or clone, and search them beside every tree |
 | `--grepable REGEX=HOLDS ...` | Keep these paths out of the index, and tell the answering model and an agent what they hold, so each can grep them |
 | `--lang LANG ...` | Show results only from these languages |
 | `--under REGEX` | Show results only from matching paths |
