@@ -125,6 +125,7 @@ class TestFailures:
         ("failure", "words"),
         [
             (refusal(404), "is not a git repository"),
+            (refusal(302, "Found"), "moved to another address"),
             (refusal(500, "Server Error"), "info/refs answered 500 Server Error"),
             (urllib.error.URLError("refused"), "Cannot reach"),
             (TimeoutError("timed out"), "Cannot reach"),
@@ -134,6 +135,48 @@ class TestFailures:
     def test_the_request_fails(self, failure, words) -> None:
         with pytest.raises(FileSourceError, match=words):
             HttpGit(URL, opener=Server(failure))("info/refs", None)
+
+
+class TestARedirectKeepsTheCredential:
+    """A redirect never sends the credential to an address the server chose."""
+
+    def test_the_request_stops_at_a_redirect(self) -> None:
+        import threading
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+
+        reached: list[str | None] = []
+
+        class Elsewhere(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                reached.append(self.headers.get("Authorization"))
+                self.send_response(200)
+                self.end_headers()
+
+        other = HTTPServer(("127.0.0.1", 0), Elsewhere)
+        target = f"http://127.0.0.1:{other.server_address[1]}/repo.git/info/refs"
+
+        class Moved(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                self.send_response(302)
+                self.send_header("Location", target)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+        moved = HTTPServer(("127.0.0.1", 0), Moved)
+        servers = (other, moved)
+        for server in servers:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{moved.server_address[1]}/repo.git"
+        signed = HttpGit(url, credentials=lambda _url: ("user", "secret"))
+        signed._authorization = "Basic dXNlcjpzZWNyZXQ="
+        try:
+            with pytest.raises(FileSourceError, match=f"moved to {target}"):
+                signed("info/refs")
+        finally:
+            for server in servers:
+                server.shutdown()
+                server.server_close()
+        assert reached == []
 
 
 class TestGitCredentials:

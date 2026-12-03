@@ -5,6 +5,9 @@ through ``git credential fill``. ish asks git, so a credential helper,
 a store, or a keychain that git already uses serves ish too, and ish
 keeps no credential of its own. git runs with no prompt, so a missing
 credential fails at once.
+
+A request follows no redirect. A redirect would send the credential
+again, to an address the server chose.
 """
 
 import base64
@@ -15,6 +18,7 @@ import urllib.request
 from collections.abc import Callable
 from urllib.parse import urlsplit
 
+from ish.adapters._http import REDIRECTS, open_without_redirects
 from ish.application.ports.file_source import FileSourceError
 
 # How long one request may take. A pack of every tree of a large
@@ -27,7 +31,7 @@ Opener = Callable[[urllib.request.Request, float], bytes]
 
 
 def _open(request: urllib.request.Request, timeout: float) -> bytes:
-    with urllib.request.urlopen(request, timeout=timeout) as answer:
+    with open_without_redirects(request, timeout) as answer:
         return answer.read()
 
 
@@ -117,4 +121,10 @@ class HttpGit:
             return FileSourceError(f"{self._url} refused the credential git keeps")
         if exc.code == 404:
             return FileSourceError(f"{self._url} is not a git repository")
+        if exc.code in REDIRECTS:
+            moved = exc.headers.get("Location", "another address")
+            return FileSourceError(
+                f"{self._url} moved to {moved}. Name that address in the url of "
+                f"the tree."
+            )
         return FileSourceError(f"{self._url}/{path} answered {exc.code} {exc.reason}")

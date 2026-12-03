@@ -220,6 +220,26 @@ class TestServers:
         with pytest.raises(FileSourceError, match="sent no tree"):
             made.listing()
 
+    @pytest.mark.parametrize(
+        "entry",
+        [b"100644", b"100644 a.md", b"100644 a.md\0" + b"c" * 19],
+    )
+    def test_a_damaged_tree_fails_as_the_server(self, repository, entry) -> None:
+        """A tree that cannot be read raises the error of a server, not ValueError.
+
+        A refresh catches the error of a server and goes on with the
+        other trees.
+        """
+        from ish.adapters.file_source.git._pack import GitObject, object_id
+
+        tree = GitObject(2, entry)
+        commit = b"tree " + object_id(tree).encode() + b"\n\nmessage\n"
+        pack = pack_of_objects([(1, commit), (2, entry)])
+        oid = object_id(GitObject(1, commit))
+        made = GitSource(URL, oid, request=_answers(repository, pack))
+        with pytest.raises(FileSourceError, match="sent a damaged tree"):
+            made.listing()
+
     def test_a_fetch_that_brings_no_blob_fails(self, repository) -> None:
         server = LocalServer(repository)
         made = GitSource(URL, request=server)
