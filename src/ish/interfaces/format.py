@@ -408,7 +408,7 @@ def format_chat(
     if cited:
         lines.append("")
         for n, c in enumerate(cited, 1):
-            place = f"{display_path(c.path)}:{c.start_line}-{c.end_line}"
+            place = f"{display_path(c.path)}{c.location.render()}"
             lines.append(f"{n}. [{place}]({link(c)})")
     return "\n".join(lines), cited
 

@@ -921,3 +921,36 @@ class TestGrepable:
     def test_an_invalid_expression_names_the_option(self) -> None:
         with pytest.raises(ValueError, match="'grepable'"):
             Scan(parsers=[FakeParser()], grepable=["(unclosed"])
+
+
+class TestAFileThatIsNotText:
+    """Verify a binary parser gets the bytes of a file, never decoded."""
+
+    class Bytes(FakeParser):
+        language = "pptx"
+        suffixes = frozenset({".pptx"})
+        binary = True
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.data: list[bytes] = []
+
+        def parse_bytes(self, path: Path, data: bytes) -> Sequence[Chunk]:
+            if data.startswith(b"bad"):
+                raise ParseError("not a zip file")
+            self.data.append(data)
+            return self.parse(path, "slide one\n")
+
+    def test_the_parser_reads_bytes_that_are_not_utf8(self, tmp_path: Path) -> None:
+        (tmp_path / "deck.pptx").write_bytes(b"PK\x03\x04\xff\xfe")
+        parser = self.Bytes()
+        chunks = Scan(parsers=[parser]).run(tmp_path)
+        assert parser.data == [b"PK\x03\x04\xff\xfe"]
+        assert [c.text for c in chunks] == ["slide one\n"]
+
+    def test_a_file_the_parser_refuses_counts_as_unparsed(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        (tmp_path / "broken.pptx").write_bytes(b"bad")
+        assert Scan(parsers=[self.Bytes()]).run(tmp_path) == []
+        assert "could not be parsed" in capsys.readouterr().err

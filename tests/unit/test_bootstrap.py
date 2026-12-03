@@ -1579,6 +1579,31 @@ class TestReader:
         read = bootstrap.build_reader(Settings())
         assert read(self._chunk(tmp_path / "gone.adoc", 1, 2)) is None
 
+    def test_a_binary_parser_reads_the_bytes_again(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """A slide has no lines in its file. Only its parser gives its text."""
+        from ish.domain.chunk import Chunk
+        from ish.domain.location import SlideRange
+
+        class Deck:
+            language = "pptx"
+            suffixes = frozenset({".pptx"})
+            binary = True
+
+            def parse(self, path, source):
+                raise AssertionError("a binary parser reads bytes")
+
+            def parse_bytes(self, path, data):
+                text = data.decode("latin-1")
+                return [Chunk(path, text, "slide", "pptx", "s", 1, 1, SlideRange(1, 1))]
+
+        deck = tmp_path / "deck.pptx"
+        deck.write_bytes(b"\xffslide one")
+        monkeypatch.setattr(bootstrap, "build_parsers", lambda settings: [Deck()])
+        read = bootstrap.build_reader(Settings())
+        assert read(self._chunk(deck, 1, 1, "pptx")) == "\xffslide one"
+
     def test_a_file_that_fails_to_parse_reads_its_lines(self, tmp_path: Path) -> None:
         bad = tmp_path / "bad.py"
         bad.write_text("def broken(:\n")

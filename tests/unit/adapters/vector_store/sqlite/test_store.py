@@ -2,6 +2,7 @@
 
 import math
 import sqlite3
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -1140,3 +1141,71 @@ class TestVectorsByHash:
             first.add_vectors({"a": [1.0, 0.0]})
         with SqliteVectorStore(db_path, model_id="model-b") as second:
             assert second.vectors(["a"]) == {}
+
+
+class TestPlaces:
+    """Verify a chunk of a file with no lines keeps its place, such as a slide."""
+
+    @staticmethod
+    def _slide(name: str, number: int) -> Chunk:
+        from ish.domain.location import SlideRange
+
+        return Chunk(
+            path=Path("deck.pptx"),
+            text=f"{name} of the deck",
+            kind="slide",
+            language="pptx",
+            symbol=name,
+            start_line=number * 10,
+            end_line=number * 10 + 3,
+            place=SlideRange(number, number),
+        )
+
+    def _seed(self, store: SqliteVectorStore) -> None:
+        store.add_vectors({"s3": [1.0, 0.0], "f": [0.0, 1.0]})
+        store.set_file(
+            Path("deck.pptx"), STAMP, [(self._slide("Watchdog_Timer", 3), "s3")]
+        )
+        store.set_file(Path("a.py"), STAMP, [(make_chunk("f"), "f")])
+
+    def test_the_listing_keeps_the_place(self, store: SqliteVectorStore) -> None:
+        self._seed(store)
+        by_symbol = {c.symbol: c for c in store.chunks()}
+        assert by_symbol["Watchdog_Timer"].location.render() == "#slide=3"
+        assert (by_symbol["Watchdog_Timer"].start_line, by_symbol["f"].place) == (
+            30,
+            None,
+        )
+
+    def test_a_search_keeps_the_place(self, store: SqliteVectorStore) -> None:
+        self._seed(store)
+        ((chunk, _score),) = store.search([1.0, 0.0], limit=1)
+        assert chunk == replace(self._slide("Watchdog_Timer", 3), text="")
+
+    def test_the_lexical_half_keeps_the_place(self, store: SqliteVectorStore) -> None:
+        """Every vector points away, so only the lexical half finds the slide."""
+        self._seed(store)
+        results = store.search([0.0, 1.0], "Watchdog_Timer", limit=1)
+        assert results[0][0].location.to_dict() == {
+            "kind": "slide",
+            "start": 3,
+            "end": 3,
+        }
+
+    def test_an_index_from_before_the_column_gets_it(self, db_path: Path) -> None:
+        store = SqliteVectorStore(db_path, model_id="m")
+        store.set_file(Path("a.py"), STAMP, [(make_chunk("f"), "h")])
+        store.close()
+        db = sqlite3.connect(db_path)
+        db.execute("ALTER TABLE chunks DROP COLUMN place")
+        db.commit()
+        db.close()
+
+        again = SqliteVectorStore(db_path, model_id="m")
+        try:
+            (chunk,) = again.chunks()
+            assert (chunk.symbol, chunk.place) == ("f", None)
+            again.set_file(Path("deck.pptx"), STAMP, [(self._slide("s", 2), "h")])
+            assert {c.location.kind for c in again.chunks()} == {"lines", "slide"}
+        finally:
+            again.close()

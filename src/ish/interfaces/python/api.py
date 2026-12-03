@@ -520,6 +520,14 @@ class Ish:
         matches = self.search(query, limit, lang=lang, under=under, type=type)
         return read_sources(matches, self._reader_for_answers(), self._glossary)
 
+    def text_of(self, chunk: Chunk) -> str | None:
+        """Return the text of *chunk* as the index parsed it, or None.
+
+        A chunk of a file with no lines, such as a slide, has no lines to
+        read. Its parser reads the file again and gives the text.
+        """
+        return self._reader_for_answers()(chunk)
+
     def excerpt(self, chunk: Chunk, query: str = "") -> tuple[str | None, bool]:
         """Return the text of a result, and whether it is the part that matched.
 

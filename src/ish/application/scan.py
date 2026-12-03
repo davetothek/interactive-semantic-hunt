@@ -4,8 +4,9 @@ import logging
 import re
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import cast
 
-from ish.application.ports.parser import ParseError, Parser
+from ish.application.ports.parser import BinaryParser, ParseError, Parser, is_binary
 from ish.domain.chunk import Chunk
 from ish.domain.text import check_encodings, decode
 
@@ -208,15 +209,20 @@ class Scan:
         Report the reason for either, and continue.
         """
         log.debug("Parsing %s", path)
+        parser = self._by_suffix[path.suffix]
+        binary = is_binary(parser)
         try:
-            source = decode(path.read_bytes(), self._encodings)
+            raw = path.read_bytes()
+            source = "" if binary else decode(raw, self._encodings)
         except (OSError, UnicodeDecodeError) as exc:
             self._unreadable.append(path)
             log.info("Cannot read %s: %s", path, exc)
             return None
 
         try:
-            return self._by_suffix[path.suffix].parse(path, source)
+            if binary:
+                return cast(BinaryParser, parser).parse_bytes(path, raw)
+            return parser.parse(path, source)
         except ParseError as exc:
             self._unparsed.append(path)
             log.info("Cannot parse %s: %s", path, exc)

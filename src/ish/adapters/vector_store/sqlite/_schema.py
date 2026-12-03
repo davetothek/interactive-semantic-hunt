@@ -33,7 +33,8 @@ CREATE TABLE chunks (
     symbol       TEXT,
     terms        TEXT NOT NULL,
     start_line   INTEGER NOT NULL,
-    end_line     INTEGER NOT NULL
+    end_line     INTEGER NOT NULL,
+    place        TEXT
 );
 
 CREATE INDEX chunks_by_path ON chunks(path);
@@ -64,6 +65,12 @@ CREATE TRIGGER chunks_fts_delete AFTER DELETE ON chunks BEGIN
 END;
 
 """
+
+# Where a chunk of a file with no lines sits, such as a slide, as JSON.
+# NULL for a file that is read in lines. An index made before the column
+# existed gets it when it opens. It held no such chunk, so NULL is right
+# for every row it has.
+PLACES_SCHEMA = "ALTER TABLE main.chunks ADD COLUMN place TEXT"
 
 # The windows of a chunk: more vectors of it, one for each few lines of a
 # long section of a document. An index made before the table existed

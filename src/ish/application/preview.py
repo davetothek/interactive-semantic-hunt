@@ -26,6 +26,10 @@ def read_lines(chunk: Chunk, encodings: Sequence[str] = ()) -> str | None:
     """
     if chunk.text:
         return chunk.text
+    # A chunk with a place, such as a slide, is in a file with no lines.
+    # Only its parser can give its text again.
+    if chunk.place is not None:
+        return None
     try:
         lines = decode(chunk.path.read_bytes(), encodings).splitlines(keepends=True)
     except (OSError, UnicodeDecodeError):
@@ -46,6 +50,11 @@ def load_text(chunk: Chunk, encodings: Sequence[str] = ()) -> str:
     """
     if chunk.text:
         return chunk.text
+    if chunk.place is not None:
+        return (
+            f"{chunk.path}{chunk.location.render()} is in a file that is not "
+            f"text, and its text could not be read again."
+        )
 
     try:
         lines = decode(chunk.path.read_bytes(), encodings).splitlines(keepends=True)

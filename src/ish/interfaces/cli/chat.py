@@ -197,7 +197,7 @@ class _Loop:
             sys.stderr.write("The last answer read no chunk.\n")
             return
         for n, chunk in enumerate(turn.answer.sources, 1):
-            where = f"{display_path(chunk.path)}:{chunk.start_line}-{chunk.end_line}"
+            where = f"{display_path(chunk.path)}{chunk.location.render()}"
             sys.stdout.write(f"{n}. {where}  {chunk.kind}  {chunk.symbol}\n")
 
     def open(self, words: list[str]) -> None:
