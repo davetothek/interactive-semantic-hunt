@@ -20,6 +20,15 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   tree up to date and read only the files whose revision moved. A file in
   a tree cannot set `trees`.
 
+- The `trees` option also indexes a tree of a git repository over HTTP,
+  with no clone, such as `url = "https://git.example.com/hw/fw.git"`.
+  ish speaks version 2 of the git protocol and asks for the trees of one
+  commit with no file in them, then for each file it reads. Any host
+  that allows a partial clone serves it, GitHub, GitLab, Bitbucket, and
+  Gerrit among them. A `revision` names a branch, a tag, a full ref, or a
+  commit id. ish asks `git credential fill` for the credential git keeps
+  for the server, and never prompts.
+
 - The `encodings` option names the encodings to try for a source file
   that is not UTF-8, in order, such as `encodings = ["shift_jis",
   "cp1252"]`. ish indexed no such file before. It said only that the file
