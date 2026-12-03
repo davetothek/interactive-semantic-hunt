@@ -14,7 +14,14 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 
 from ish.adapters.file_source.git import _protocol as protocol
-from ish.adapters.file_source.git._pack import BLOB, COMMIT, TAG, TREE, read_pack
+from ish.adapters.file_source.git._pack import (
+    BLOB,
+    COMMIT,
+    TAG,
+    TREE,
+    GitObject,
+    read_pack,
+)
 from ish.adapters.file_source.git._transport import HttpGit
 from ish.application.ports.file_source import FileSourceError
 from ish.application.ports.vector_store import FileStamp
@@ -201,15 +208,27 @@ class GitSource:
         self._walk(objects, tree, "", files)
         return files
 
-    def _walk(self, objects, tree: str, prefix: str, files: dict[str, str]) -> None:
-        """Add each file under *tree* to *files*, by its path from the top."""
+    def _walk(
+        self,
+        objects: Mapping[str, GitObject],
+        tree: str,
+        prefix: str,
+        files: dict[str, str],
+    ) -> None:
+        """Add each file under *tree* to *files*, by its path from the top.
+
+        A damaged tree fails as the server, so a refresh of the other
+        trees goes on.
+        """
         found = objects.get(tree)
         if found is None or found.kind != TREE:
             raise FileSourceError(f"{self._url} sent no tree {tree}")
         data, offset = found.data, 0
         while offset < len(data):
-            space = data.index(b" ", offset)
-            nul = data.index(b"\0", space)
+            space = data.find(b" ", offset)
+            nul = data.find(b"\0", space + 1)
+            if space < 0 or nul < 0 or nul + 21 > len(data):
+                raise FileSourceError(f"{self._url} sent a damaged tree {tree}")
             mode = data[offset:space]
             name = data[space + 1 : nul].decode("utf-8", "surrogateescape")
             oid = data[nul + 1 : nul + 21].hex()
