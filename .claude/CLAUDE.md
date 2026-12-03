@@ -101,6 +101,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Adapter | `src/ish/adapters/parser/markdown.py` | Markdown sections |
 | Adapter | `src/ish/adapters/parser/asciidoc/` | AsciiDoc sections, with includes, tables, and figures |
 | Adapter | `src/ish/adapters/parser/cpp.py` | C and C++ through Tree-sitter |
+| Adapter | `src/ish/adapters/parser/systemverilog.py` | Verilog and SystemVerilog through Tree-sitter |
 | Adapter | `src/ish/adapters/parser/yaml.py`, `json.py` | YAML and JSON documents |
 | Adapter | `src/ish/adapters/parser/_sections.py` | The section walk Markdown and AsciiDoc share |
 | Adapter | `src/ish/adapters/parser/_structured.py` | The entry splitter YAML and JSON share |
@@ -153,7 +154,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/mcp/server.py` | MCP tools (`ish-mcp`) |
 | Interface | `src/ish/interfaces/mcp/remote.py` | The tools that read a server, on stdio (`ish remote mcp`) |
 
-Languages: `python`, `markdown`, `asciidoc`, `cpp`, `yaml`, `json`. Backends: `ollama` (default), `llama.cpp`, `st`.
+Languages: `python`, `markdown`, `asciidoc`, `cpp`, `systemverilog`, `yaml`, `json`. Backends: `ollama` (default), `llama.cpp`, `st`.
 Language models: `anthropic`, `ollama`, `claude-cli`, none by default.
 
 ## Tooling
@@ -212,6 +213,17 @@ something broke. This is that record, so a rule is never argued from taste.
   grammars read differently held no K&R definition. They were dense with
   macros, and the C grammar read each with more errors, so the C++ reading
   stayed. Hence the rule that a fallback wins only with fewer errors.
+
+- Two grammars read Verilog. Over 815 files of three public cores, Ibex,
+  PicoRV32, and ZipCPU, tree-sitter-systemverilog left fewer errors than
+  tree-sitter-verilog in 539 files, as many in 271, and more in 5. On the
+  81 files of ZipCPU, 80 of them Verilog, it left an error in 35 against
+  76. The Verilog grammar names no node, so a fallback to it needs rules
+  of its own for 5 files. Hence one grammar.
+- With a chunk only for each definition, 81 of the 815 files gave none:
+  headers of `localparam` and `` `define ``, and settings files. With such a
+  file as one `file` chunk, 1 file gives an error and 2 files of comments
+  give nothing. 8,613 chunks in 1.9 s.
 
 ### Indexing
 

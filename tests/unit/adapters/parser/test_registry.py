@@ -73,6 +73,12 @@ class TestSpellings:
         for spelling in ("c", "c++", "cc", "cxx", "h", "hpp", "cpp"):
             assert names[spelling] == "cpp", spelling
 
+    def test_one_parser_owns_verilog_and_systemverilog(self) -> None:
+        """SystemVerilog is a superset of Verilog, so every spelling names it."""
+        names = spellings(PARSERS)
+        for spelling in ("systemverilog", "sv", "svh", "verilog", "v", "vh"):
+            assert names[spelling] == "systemverilog", spelling
+
     def test_nothing_else_is_offered(self) -> None:
         """A name no entry declares is not a name a reader may type."""
         assert "rust" not in spellings(PARSERS)
@@ -95,3 +101,4 @@ class TestCategories:
         holds = categories(PARSERS)
         assert holds["python"] == "code"
         assert holds["cpp"] == "code"
+        assert holds["systemverilog"] == "code"
