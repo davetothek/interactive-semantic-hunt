@@ -40,6 +40,9 @@ paths:
 - A permission error means "cannot tell" and keeps the entry. Only
   `FileNotFoundError` means gone.
 - Prune orphans within the scanned tree only.
+- Prune after the new rows are written, never before. A moved file keeps
+  its old place until its new place is written, and a refresh that stops
+  leaves a stale entry, not a hole.
 - `remove_files` and `clear` keep vectors. `prune_vectors` sweeps them on
   demand.
 

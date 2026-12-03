@@ -139,6 +139,10 @@ class Index:
         during the pass finds every file, in the old division or the
         new. Record the stamp only when every file was read, so a pass
         that stops starts again on the next refresh.
+
+        Drop the files that are gone only after the new rows are written.
+        A moved file then stays at its old place until its new place is
+        ready, and a refresh that stops leaves a stale entry, not a hole.
         """
         self._report = on_progress or (lambda _step: None)
         every = self._rebuild or self._rechunks(root)
@@ -146,23 +150,19 @@ class Index:
         found = self._scanner.stamps(self._scanner.discover(root))
         stored = self._store.file_stamps()
 
-        removed = self._prune(found, stored, root)
         stale = [
             path for path, stamp in found.items() if every or stored.get(path) != stamp
         ]
 
-        log.info(
-            "Index: %d files found, %d stale, %d removed",
-            len(found),
-            len(stale),
-            removed,
-        )
+        log.info("Index: %d files found, %d stale", len(found), len(stale))
         if not stale:
+            removed = self._prune(found, stored, root)
             self._report(Progress(READY, total=len(found)))
             self._finish_pass(every)
             return IndexStats(files_seen=len(found), files_removed=removed)
 
         parsed, embedded = self._reindex(stale, found)
+        removed = self._prune(found, stored, root)
         self._finish_pass(every and len(parsed) == len(stale))
         return IndexStats(
             files_seen=len(found),

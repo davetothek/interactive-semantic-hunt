@@ -336,6 +336,12 @@ something broke. This is that record, so a rule is never argued from taste.
   it in 25, three runs alike. With each file kept until its new rows
   replace it: 0 of 360, and the pass took 2.48 s against 2.49 s. Hence
   a full pass that never clears the store.
+- A refresh dropped the files that were gone before it wrote the new
+  ones. On the same tree, with `docs/` moved to `manual/` and 76 other
+  files edited, a process that counted the 491 chunks of the folder found
+  none of them in 175 to 189 counts of about 690, three runs. With the
+  drop after the writes: all 491 in every count, 0.31 s a refresh either
+  way. Hence a prune after the writes.
 
 ### Trees on a server
 
