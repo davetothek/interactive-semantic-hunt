@@ -34,3 +34,10 @@ test("a key candidate replaces the word and takes no space", () => {
   assert.equal(takeCandidate("state ty", "type:"), "state type:");
   assert.equal(takeCandidate("ty", "type:"), "type:");
 });
+
+test("label: is a filter word, as the server reads it", () => {
+  assert.equal(isFilterWord("watchdog la"), true);
+  assert.equal(isFilterWord("label:hw"), true);
+  assert.equal(takeCandidate("watchdog label:hw", "hwe"), "watchdog label:hwe ");
+  assert.equal(takeCandidate("watchdog la", "label:"), "watchdog label:");
+});
