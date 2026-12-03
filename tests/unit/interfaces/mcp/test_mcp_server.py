@@ -280,10 +280,10 @@ class TestCompleteFilter:
         assert self._ask(tools, "lang:j")["text"] == "lang:json "
 
     def test_an_alias_grows_beside_its_language(self, tools: IshTools) -> None:
-        """`py` and `python` share an opening, so the word grows to it."""
-        answer = self._ask(tools, "lang:p")
-        assert answer["text"] == "lang:py"
-        assert answer["candidates"] == ["py", "python", "python3"]
+        """`python` and `python3` share an opening, so the word grows to it."""
+        answer = self._ask(tools, "lang:pyt")
+        assert answer["text"] == "lang:python"
+        assert answer["candidates"] == ["python", "python3"]
 
     def test_a_word_that_fits_nothing_is_left_alone(self, tools: IshTools) -> None:
         answer = self._ask(tools, "exposure")

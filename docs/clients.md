@@ -222,7 +222,9 @@ ask". `sources` takes a `query`, and
 returns JSON: `sources` holds the ranked chunks, each with its `path`,
 `type`, `location`, `kind`, `symbol`, `language`, `score`, `url`, and
 `text`, and `terms` holds the meaning of each acronym the texts use, with
-the chunk that spells it out. The tool runs no language
+the chunk that spells it out. A chunk of an Office file has a `location` of
+another kind, such as `{"kind": "slide", "start": 4, "end": 4}`, and also
+`lines`, which tell two chunks of one file apart. The tool runs no language
 model. A client reads it to write an answer with a model of its own. One
 call returns at most 200 chunks.
 

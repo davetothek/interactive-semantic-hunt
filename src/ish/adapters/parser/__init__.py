@@ -45,10 +45,13 @@ from dataclasses import dataclass, field
 
 from ish.adapters.parser.asciidoc import AsciiDocParser
 from ish.adapters.parser.cpp import cpp_parser
+from ish.adapters.parser.docx import DocxParser
 from ish.adapters.parser.json import json_parser
 from ish.adapters.parser.markdown import markdown_parser
+from ish.adapters.parser.pptx import PptxParser
 from ish.adapters.parser.python import PythonParser
 from ish.adapters.parser.systemverilog import systemverilog_parser
+from ish.adapters.parser.xlsx import XlsxParser
 from ish.adapters.parser.yaml import yaml_parser
 from ish.application.ports.parser import Parser
 
@@ -94,6 +97,10 @@ PARSERS: dict[str, Language] = {
     ),
     "markdown": Language(markdown_parser, frozenset({"md", "mdown"}), DOC),
     "asciidoc": Language(AsciiDocParser, frozenset({"adoc", "asc"}), DOC),
+    # An Office file is a zip of XML. Each parser reads its bytes.
+    "docx": Language(DocxParser, frozenset({"word"}), DOC),
+    "pptx": Language(PptxParser, frozenset({"powerpoint"}), DOC),
+    "xlsx": Language(XlsxParser, frozenset({"excel"}), CONFIG),
     "yaml": Language(yaml_parser, frozenset({"yml"}), CONFIG),
     "json": Language(json_parser, category=CONFIG),
 }

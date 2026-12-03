@@ -5,8 +5,9 @@ each source file into named chunks, embeds them with a local model, and ranks th
 against your query. Everything runs on your machine.
 
 Languages: Python, C and C++, Verilog and SystemVerilog, Markdown, AsciiDoc,
-YAML, and JSON. Documentation and configuration are indexed beside the code
-they describe, so one query searches all of it.
+YAML, and JSON. Office files: Word, PowerPoint, and Excel. Documentation and
+configuration are indexed beside the code they describe, so one query searches
+all of it.
 
 ## Install
 

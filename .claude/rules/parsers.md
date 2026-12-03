@@ -11,6 +11,8 @@ paths:
    needs a second file is a subpackage, `<language>/`. The layout follows
    `architecture.md`. The parser declares `language`, `suffixes` with the leading dot, and
    `parse(path, source) -> Sequence[Chunk]`. That is the whole `Parser` port.
+   A parser of a file that is not text also sets `binary = True` and
+   defines `parse_bytes(path, data)`, the `BinaryParser` port.
 2. Add one `PARSERS` entry in `__init__.py`. The entry carries the aliases a
    reader may type and the category the language holds: `code`, `doc`, or
    `config`.
@@ -89,5 +91,22 @@ The `add-language` skill walks through it.
   definition. A procedural block is named by its label, or by its keyword.
   A file of parameters and macros and no definition is one `file` chunk,
   named after the file.
+- `_ooxml.py` reads an Office package for `docx.py`, `pptx.py`, and
+  `xlsx.py`, with the standard library. Read each part through
+  `read_part()`, which stops at `MAX_PART_BYTES` and refuses a document
+  type. A chunk of an Office file sets `place`. `Rendering` gives it the
+  next lines of the text its parser writes, so its lines are unique in
+  the file and match its text.
+- `docx.py` divides at each heading, by the outline level of the style or
+  of the paragraph, and numbers each section by its place in the outline.
+  It reads a text box once and leaves out deleted text. A table larger
+  than `TABLE_CHARS` is a `table` chunk of its own, and each piece of it
+  repeats the first row.
+- `pptx.py` makes one chunk for each slide: the title, the shapes, the
+  tables, the SmartArt, then the notes. It leaves out the slide number,
+  the date, and the footer.
+- `xlsx.py` divides each sheet into blocks of rows under `limit`, each
+  under the name of the sheet and its first row. It shows the value Excel
+  stored. A workbook may show no more text than one part may hold.
 - `_plugins.py` loads a parser from `~/.config/ish/parsers/`. Only that
   directory, because a parser is code and code in a checkout was not chosen.

@@ -22,6 +22,11 @@ configuration. File discovery, the `--languages` and `--lang` choices, the
 chunk size cap and the registry tests all follow from it. Nothing else needs
 editing.
 
+A parser of a file that is not text, such as an Office file, sets
+`binary = True` and defines `parse_bytes(path, data)`. The scan then gives it
+the bytes of the file. Its chunks set `place` to the location a reader
+knows, such as a slide, and the line ranges only tell the chunks apart.
+
 A parser that belongs to one project rather than to ish goes in
 `~/.config/ish/parsers/` as a module with a `parser()` function. It joins the
 same table at run time, may declare `aliases` and a `category` of its own, and

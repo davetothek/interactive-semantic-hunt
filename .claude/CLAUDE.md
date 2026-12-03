@@ -102,9 +102,11 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Adapter | `src/ish/adapters/parser/asciidoc/` | AsciiDoc sections, with includes, tables, and figures |
 | Adapter | `src/ish/adapters/parser/cpp.py` | C and C++ through Tree-sitter |
 | Adapter | `src/ish/adapters/parser/systemverilog.py` | Verilog and SystemVerilog through Tree-sitter |
+| Adapter | `src/ish/adapters/parser/docx.py`, `pptx.py`, `xlsx.py` | Word sections, PowerPoint slides, and Excel blocks of rows |
 | Adapter | `src/ish/adapters/parser/yaml.py`, `json.py` | YAML and JSON documents |
 | Adapter | `src/ish/adapters/parser/_sections.py` | The section walk Markdown and AsciiDoc share |
 | Adapter | `src/ish/adapters/parser/_structured.py` | The entry splitter YAML and JSON share |
+| Adapter | `src/ish/adapters/parser/_ooxml.py` | The parts of an Office package, read within limits, and the lines of a file with none |
 | Adapter | `src/ish/adapters/parser/_tree_sitter.py` | The Tree-sitter walk, for any grammar |
 | Adapter | `src/ish/adapters/parser/_limits.py` | `SizeLimited` and `CountLimited`, the chunk size and count caps |
 | Adapter | `src/ish/adapters/parser/_plugins.py` | Parsers a user wrote |
@@ -154,7 +156,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/mcp/server.py` | MCP tools (`ish-mcp`) |
 | Interface | `src/ish/interfaces/mcp/remote.py` | The tools that read a server, on stdio (`ish remote mcp`) |
 
-Languages: `python`, `markdown`, `asciidoc`, `cpp`, `systemverilog`, `yaml`, `json`. Backends: `ollama` (default), `llama.cpp`, `st`.
+Languages: `python`, `markdown`, `asciidoc`, `cpp`, `systemverilog`, `yaml`, `json`, `docx`, `pptx`, `xlsx`. Backends: `ollama` (default), `llama.cpp`, `st`.
 Language models: `anthropic`, `ollama`, `claude-cli`, none by default.
 
 ## Tooling
@@ -232,6 +234,21 @@ something broke. This is that record, so a rule is never argued from taste.
   headers of `localparam` and `` `define ``, and settings files. With such a
   file as one `file` chunk, 1 file gives an error and 2 files of comments
   give nothing. 8,613 chunks in 1.9 s.
+
+- The Office parsers ran over the 596 Word, PowerPoint, and Excel files of
+  the Apache POI test data, many of them written to break a reader. 3,161
+  chunks in 6.3 s, a peak of 168 MB, and no crash. 53 files fail: 43 are
+  not a zip, as an encrypted Office file is not, 5 declare a document type,
+  4 are damaged, and 1 is the file below.
+- One test workbook shares one string of 1 MB among 8,100 cells. Each part
+  is small, but the sheet shows about 8 GB of text. Read as it shows, it
+  took 2.9 GB before the interpreter stopped it. Hence a workbook may show
+  no more text than one part may hold, and it fails in 0.02 s.
+- One workbook names its entries `xl\sharedstrings.xml` and `_rels\.rels`.
+  Hence a part is also found by its name with forward slashes in lower case.
+- SmartArt keeps its text in a part of its own. Five POI decks hold real
+  text there, Euclid's five postulates among it, and the slide read
+  without it holds a title alone.
 
 ### Indexing
 
