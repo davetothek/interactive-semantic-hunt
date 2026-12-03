@@ -946,6 +946,42 @@ class TestATreeOnAServer:
         assert world.source.listed == listed
         assert found == {"spec.py", "guide.md"}
 
+    def test_a_scan_of_the_tree_reads_the_index_and_asks_no_server(self, world) -> None:
+        listed = world.source.listed
+        with Ish(world.root, settings=world.settings) as ish:
+            found = {c.path.name for c in ish.scan()}
+            python = {c.path.name for c in ish.scan(lang=["python"])}
+        assert world.source.listed == listed
+        assert found == {"spec.py", "guide.md"}
+        assert python == {"spec.py"}
+
+    def test_a_session_in_the_tree_asks_git_nothing(self, world, monkeypatch):
+        def refused(root):
+            raise AssertionError(f"git asked about {root}")
+
+        monkeypatch.setattr(bootstrap, "repository_identity", refused)
+        with Ish(world.root / "docs", settings=world.settings) as ish:
+            assert ish.identity == (None, None)
+
+    @pytest.mark.parametrize(
+        ("inside", "ref"),
+        [
+            (False, "specs/docs/spec.py:1"),
+            (True, "docs/spec.py:1"),
+        ],
+    )
+    def test_a_citation_of_the_tree_reads_its_lines(self, world, inside, ref) -> None:
+        path = world.root if inside else world.project
+        with Ish(path, settings=world.settings) as ish:
+            found = ish.cited_lines(ref)
+        assert found is not None
+        assert found[1] == "def watchdog():\n"
+        assert found[0].path == world.root / "docs" / "spec.py"
+
+    def test_a_citation_of_no_tree_reads_nothing(self, world) -> None:
+        with Ish(world.project, settings=world.settings) as ish:
+            assert ish.cited_lines("other/docs/spec.py:1") is None
+
     def test_the_status_names_the_index_of_the_tree(self, world) -> None:
         with Ish(world.project, settings=world.settings) as ish:
             ish.index()

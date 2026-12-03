@@ -190,8 +190,11 @@ class Ish:
 
         Asking git costs a process start, and the answer decides which
         indexes a search reads and whether a server's refresh reaches
-        this tree.
+        this tree. A tree on a server is in no repository of this
+        machine, so git is not asked about it.
         """
+        if self._identity is None and self.files.mount_of(self.path) is not None:
+            self._identity = (None, None)
         if self._identity is None:
             self._identity = bootstrap.repository_identity(self.path)
         return self._identity
@@ -448,9 +451,10 @@ class Ish:
     def cited_lines(self, ref: str) -> tuple[Chunk, str] | None:
         """Return the lines that a citation such as ``docs/a.adoc:40-52`` names.
 
-        Read them from the file, inside this tree only. Return None for a
-        citation of another form, of a path outside the tree, of a file
-        that cannot be read, or of more than ``MAX_CITED_LINES`` lines.
+        Read them from the file, inside this tree or a tree on a server,
+        which ``NAME/path`` names. Return None for a citation of another
+        form, of a path outside them, of a file that cannot be read, or
+        of more than ``MAX_CITED_LINES`` lines.
         """
         match = _CITED.fullmatch(ref.strip())
         if match is None:
@@ -459,12 +463,15 @@ class Ish:
         last = int(match["last"] or first)
         if first < 1 or last < first or last - first >= MAX_CITED_LINES:
             return None
-        root = self.path.resolve()
-        path = (root / match["path"]).resolve()
-        if root not in path.parents:
+        named = Path(match["path"])
+        path = (self.path / named).resolve()
+        inside = self.path in path.parents
+        if not inside or not (path.exists() or self.files.mount_of(path)):
+            path = self.files.locate(named)
+        if path is None:
             return None
         try:
-            raw = path.read_bytes()
+            raw = self.files.read_bytes(path)
             lines = decode(raw, self.settings.encodings).splitlines(keepends=True)
         except (OSError, UnicodeDecodeError):
             return None
@@ -658,8 +665,12 @@ class Ish:
         """Return every chunk the parsers find on disk right now, unranked.
 
         Read the tree rather than the index, so the answer needs no
-        embedding backend and shows the files as they are.
+        embedding backend and shows the files as they are. Read a tree
+        on a server as it is stored, because only a refresh asks the
+        server.
         """
+        if self.files.mount_of(self.path) is not None:
+            return self.chunks(lang=lang, under=under, type=type, stored=True)
         keep = bootstrap.build_result_filter(
             self.settings,
             self.filters_of(lang=lang, under=under, type=type),
