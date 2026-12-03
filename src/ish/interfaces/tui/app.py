@@ -334,7 +334,9 @@ class IshApp(App[Match | None]):
         option_list.clear_options()
 
         for chunk, score in results:
-            locator = f"{format_selection(chunk)}  {symbol_of(chunk)}"
+            locator = (
+                f"{format_selection(chunk, self.session.files)}  {symbol_of(chunk)}"
+            )
             label = f"[{score:.2f}] {locator}" if show_scores else locator
             option_list.add_option(Option(label))
 

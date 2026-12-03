@@ -68,7 +68,10 @@ def _values_for(key: str, settings: Settings, root: Path) -> Sequence[str]:
         return sorted(TYPES)
     if key == "lang:":
         return bootstrap.build_vocabulary(settings).spellings
-    return _directories(root)
+    # Each tree on a server joins every search, and its directory here
+    # is empty, so offer it by its name.
+    trees = [f"/{place.name}/" for place in bootstrap.tree_roots(settings)]
+    return [*_directories(root), *trees]
 
 
 def _directories(root: Path) -> list[str]:

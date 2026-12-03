@@ -29,6 +29,15 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   commit id. ish asks `git credential fill` for the credential git keeps
   for the server, and never prompts.
 
+- A file of a tree on a server reads like a file on the disk in every
+  interface. A result names it by the tree and its path, such as
+  `specs/docs/spec.adoc:40-52`, and that path searches one place of the
+  tree: `ish "watchdog" specs/docs`, or the `path` of an MCP tool. A text
+  excerpt reads the server. A link opens the web page of the file on
+  GitHub, GitLab, Bitbucket, Gerrit, Gitea, or Subversion over HTTP, or
+  the page that the `link` of a `[[trees]]` entry gives. `under:`
+  completes the name of a tree, and `index_status` counts the trees.
+
 - The `encodings` option names the encodings to try for a source file
   that is not UTF-8, in order, such as `encodings = ["shift_jis",
   "cp1252"]`. ish indexed no such file before. It said only that the file

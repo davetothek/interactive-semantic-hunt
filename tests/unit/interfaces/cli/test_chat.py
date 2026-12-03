@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from ish.application.answer import SEARCHING, Answer, AnswerPart, AnswerStep
+from ish.application.files import Files
 from ish.application.ports.language_model import LanguageModelError
 from ish.domain.chunk import Chunk
 from ish.interfaces.cli.chat import HELP, PROMPT, converse
@@ -25,6 +26,7 @@ class Session:
         self.queried: list[tuple[str, str]] = []
         self.query_failure: Exception | None = None
         self.settings = Settings()
+        self.files = Files()
 
     def prepare(self, brief: bool = False) -> None:
         if self.no_model:
@@ -432,6 +434,11 @@ class TestOpen:
         assert capsys.readouterr().out.endswith(
             "https://docs.example.invalid/tree/docs/boot.md#L1-3\n\n"
         )
+
+    def test_a_source_with_no_link_shows_its_place(self, monkeypatch, capsys) -> None:
+        monkeypatch.setenv("EDITOR", "vi")
+        assert self._open(monkeypatch, "why", "/open 1", link="") == []
+        assert capsys.readouterr().out.endswith("docs/boot.md:1-3\n\n")
 
     def test_no_editor_shows_the_link(self, monkeypatch, capsys) -> None:
         monkeypatch.delenv("EDITOR", raising=False)

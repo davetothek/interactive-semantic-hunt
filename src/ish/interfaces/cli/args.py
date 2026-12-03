@@ -327,6 +327,18 @@ class CliArgs:
         # resolves its settings from the same file the caller named.
         overrides[CONFIG_OPTION] = args.config
         path = Path(path_val).resolve()
+        settings = load_settings(overrides, start=_search_root(path))
+
+        # A place in a tree on a server, such as `specs/docs`, is not on
+        # the disk. Read it as a path once the settings name the trees. A
+        # lone word moves to the path, as above, only when written as one.
+        moves = bool(not command and query_val and path_val == ".")
+        typed = query_val if moves else path_val
+        if not path.exists() and (_is_path_syntax(typed) or not moves):
+            located = _in_a_tree(settings, Path(typed))
+            if located is not None:
+                path = located
+                query_val = "" if moves else query_val
 
         brief = getattr(args, "brief", False)
         return cls(
@@ -337,9 +349,16 @@ class CliArgs:
             ask=command == ASK or brief or getattr(args, "ask", False),
             brief=brief,
             command=command,
-            settings=load_settings(overrides, start=_search_root(path)),
+            settings=settings,
             overrides=overrides,
         )
+
+
+def _in_a_tree(settings: Settings, typed: Path) -> Path | None:
+    """Return the place in a tree on a server that *typed* names, or None."""
+    from ish import bootstrap
+
+    return bootstrap.locate(settings, typed)
 
 
 def _search_root(path: Path) -> Path:

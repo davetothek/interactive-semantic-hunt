@@ -927,3 +927,37 @@ class TestFiles:
         assert ish.files is files
         assert files.roots == ((tmp_path / "ix").resolve() / "trees" / "specs",)
         assert files.url_of(files.roots[0]) == "svn://svn.example.invalid/hw"
+
+
+class TestATreeOnAServer:
+    """Verify a session reads a tree on a server as it reads the disk."""
+
+    @pytest.fixture()
+    def world(self, tmp_path: Path, monkeypatch):
+        from tests.unit.interfaces.tree_world import make_world
+
+        return make_world(tmp_path, monkeypatch)
+
+    def test_a_session_in_the_tree_asks_no_server(self, world) -> None:
+        listed = world.source.listed
+        with Ish(world.root / "docs", settings=world.settings) as ish:
+            assert ish.index() == ish.held()
+            found = {c.path.name for c, _score in ish.search("watchdog")}
+        assert world.source.listed == listed
+        assert found == {"spec.py", "guide.md"}
+
+    def test_the_status_names_the_index_of_the_tree(self, world) -> None:
+        with Ish(world.project, settings=world.settings) as ish:
+            ish.index()
+            assert world.root in ish.status()["indexes"]
+        with Ish(world.root, settings=world.settings) as ish:
+            assert ish.status()["indexes"] == [world.root]
+
+    def test_a_chunk_of_the_tree_links_to_its_page(self, world) -> None:
+        with Ish(world.project, settings=world.settings) as ish:
+            spec = next(
+                c for c, _ in ish.search("watchdog") if c.path.name == "spec.py"
+            )
+            assert ish.link(spec) == (
+                "https://svn.example.invalid/hw/trunk/docs/spec.py?p=7"
+            )

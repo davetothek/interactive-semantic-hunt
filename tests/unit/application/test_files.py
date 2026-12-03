@@ -97,3 +97,25 @@ class TestASource:
         files.prepare([ROOT / "b.md", Path("/home/a.py"), ROOT, ROOT / "docs/a.adoc"])
         assert source.prepared == [["b.md", "docs/a.adoc"]]
         assert other.prepared == []
+
+
+class TestNames:
+    """Verify a path of a source reads as the name of its tree, and back."""
+
+    def test_a_path_of_a_source_starts_with_the_name_of_its_tree(self, files) -> None:
+        assert files.name_of(ROOT / "docs/a.adoc") == "specs/docs/a.adoc"
+        assert files.name_of(ROOT) == "specs"
+
+    def test_a_path_on_the_disk_has_no_name(self, files) -> None:
+        assert files.name_of(Path("/home/a.py")) is None
+
+    def test_a_name_gives_the_path_back(self, files) -> None:
+        assert files.locate(Path("specs/docs")) == ROOT / "docs"
+        assert files.locate(Path("specs")) == ROOT
+
+    def test_a_path_under_a_root_stays_as_it_is(self, files) -> None:
+        assert files.locate(ROOT / "docs") == ROOT / "docs"
+
+    @pytest.mark.parametrize("named", ["other/docs", "/specs/docs", ""])
+    def test_a_name_of_no_tree_gives_none(self, files, named) -> None:
+        assert files.locate(Path(named)) is None

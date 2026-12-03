@@ -284,14 +284,17 @@ class Settings:
         metadata=_opt(
             INDEXED,
             "Index trees on a Subversion or git server, with no checkout, and "
-            "search them beside every tree. Each is NAME=URL or "
-            "NAME=URL=REVISION. svn:// and svn+ URLs name Subversion, and "
+            "search them beside every tree. Each is NAME=URL, "
+            "NAME=URL=REVISION, or NAME=URL=REVISION=LINK. svn:// and svn+ "
+            "URLs name Subversion, and "
             "other URLs name git. With no revision, follow the newest commit. "
-            "A file takes a [[trees]] table with name, url, and revision.",
-            table=("name", "url", "revision"),
+            "A file takes a [[trees]] table with name, url, revision, and link, "
+            "a template of the web page of a file with {path}, {start}, and "
+            "{end}.",
+            table=("name", "url", "revision", "link"),
             split="\n",
             nargs="+",
-            metavar="NAME=URL[=REV]",
+            metavar="NAME=URL[=REV[=LINK]]",
         ),
     )
     context_tokens: int = field(
@@ -1034,7 +1037,9 @@ def _item(item: Any, table: tuple[str, ...]) -> str:
         raise TypeError(f"a table takes only {', '.join(table)}, not {unknown[0]!r}")
     if table[0] not in item:
         raise TypeError(f"a table needs {table[0]!r}")
-    values = [str(item[key]).strip() for key in table if key in item]
+    # A key left out keeps its place, so each value after it splits back
+    # into its own key.
+    values = [str(item.get(key, "")).strip() for key in table]
     if any("=" in v for v in values[:-1]):
         raise TypeError(f"a table value before the last cannot hold '=': {values}")
     while len(values) > 1 and not values[-1]:

@@ -1,0 +1,101 @@
+"""Link a chunk of a tree on a server to the web page that shows its file.
+
+A tree on a server has a root on this machine that stays empty, so a
+link to a file under it opens nothing. Link to the page of the file on
+the host instead. A ``[[trees]]`` entry can give the page as a template,
+and ``page_template()`` writes one for the hosts it knows from the URL.
+A template holds ``{path}``, and may hold ``{start}`` and ``{end}``, the
+first and last line of the chunk.
+"""
+
+import re
+import urllib.parse
+from collections.abc import Mapping
+from pathlib import Path
+
+from ish.application.ports.link import LinkResolver
+from ish.domain.chunk import Chunk
+
+_COMMIT_ID = re.compile(r"[0-9a-f]{40}")
+
+
+def page_template(url: str, kind: str, revision: str = "") -> str:
+    """Return the template of the page of a file of the tree at *url*, or "".
+
+    *kind* is ``svn`` or ``git``. Subversion over HTTP shows a file at
+    its own URL. For git, know GitHub, GitLab, Bitbucket, Gerrit with
+    Gitiles, and Gitea or Forgejo, by the name of the host. Return ""
+    for a host this function does not know, and for a Gitea or Forgejo
+    tree with no revision, whose default branch a URL cannot name.
+    """
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme not in ("http", "https"):
+        return ""
+    if kind == "svn":
+        peg = f"?p={revision}" if revision.isdigit() else ""
+        return f"{url.rstrip('/')}/{{path}}{peg}"
+    host = parts.netloc.rpartition("@")[2]
+    name = host.lower()
+    repository = parts.path.rstrip("/").removesuffix(".git")
+    site = f"{parts.scheme}://{host}"
+    ref = urllib.parse.quote(revision or "HEAD", safe="/")
+    if "github" in name:
+        return f"{site}{repository}/blob/{ref}/{{path}}#L{{start}}-L{{end}}"
+    if "gitlab" in name:
+        return f"{site}{repository}/-/blob/{ref}/{{path}}#L{{start}}-{{end}}"
+    if name == "bitbucket.org":
+        return f"{site}{repository}/src/{ref}/{{path}}#lines-{{start}}:{{end}}"
+    if "bitbucket" in name and "/scm/" in repository:
+        context, _, rest = repository.partition("/scm/")
+        project, _, repo = rest.partition("/")
+        at = f"?at={urllib.parse.quote(revision, safe='')}" if revision else ""
+        return (
+            f"{site}{context}/projects/{project}/repos/{repo}/browse/{{path}}"
+            f"{at}#{{start}}-{{end}}"
+        )
+    if name.endswith("googlesource.com"):
+        return f"{site}{repository}/+/{ref}/{{path}}#{{start}}"
+    if "gerrit" in name:
+        repo = repository.removeprefix("/a")
+        return f"{site}/plugins/gitiles{repo}/+/{ref}/{{path}}#{{start}}"
+    if "gitea" in name or "forgejo" in name or name == "codeberg.org":
+        if not revision:
+            return ""
+        place = "commit" if _COMMIT_ID.fullmatch(revision) else "branch"
+        return f"{site}{repository}/src/{place}/{ref}/{{path}}#L{{start}}-L{{end}}"
+    return ""
+
+
+class TreePage:
+    """Link a chunk under the root of a tree to its page, and others as before."""
+
+    def __init__(self, templates: Mapping[Path, str], other: LinkResolver) -> None:
+        """Link a chunk under each root to the page its template gives.
+
+        A root with an empty template has no page, and its chunks get no
+        link. Link every other chunk through *other*.
+        """
+        self._templates = dict(templates)
+        self._other = other
+
+    def link(self, chunk: Chunk) -> str:
+        for root, template in self._templates.items():
+            if root in chunk.path.parents:
+                return _filled(template, chunk.path.relative_to(root), chunk)
+        return self._other.link(chunk)
+
+
+def _filled(template: str, relative: Path, chunk: Chunk) -> str:
+    """Return *template* with the path and the lines of *chunk*.
+
+    A chunk that is not a range of lines, such as a slide, links to the
+    page alone, because a line anchor would point at the wrong place.
+    """
+    place = chunk.location.to_dict()
+    if place.get("kind") != "lines":
+        template = template.partition("#")[0]
+    return (
+        template.replace("{path}", urllib.parse.quote(relative.as_posix()))
+        .replace("{start}", str(place.get("start", "")))
+        .replace("{end}", str(place.get("end", "")))
+    )
