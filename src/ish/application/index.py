@@ -37,21 +37,6 @@ log = logging.getLogger(__name__)
 EMBED_BATCH = 64
 
 
-def _still_on_disk(path: Path) -> bool:
-    """Return True unless the file is known to be gone.
-
-    Treat a permission error as "cannot tell" and keep the entry, so a
-    directory that turns unreadable does not empty the index.
-    """
-    try:
-        path.stat()
-    except FileNotFoundError:
-        return False
-    except OSError:
-        return True
-    return True
-
-
 def embed_text(chunk: Chunk) -> str:
     """Render a chunk as the text to embed.
 
@@ -157,7 +142,7 @@ class Index:
             self._rebuild = False
         self._rechunk_if_needed(root)
         self._report(Progress(DISCOVER))
-        found = self._stamp_all(self._scanner.discover(root))
+        found = self._scanner.stamps(self._scanner.discover(root))
         stored = self._store.file_stamps()
 
         removed = self._prune(found, stored, root)
@@ -212,18 +197,6 @@ class Index:
             self._store.clear()
         self._store.set_chunking(self._chunking)
 
-    def _stamp_all(self, paths: Sequence[Path]) -> dict[Path, FileStamp]:
-        """Stat every discovered file. Skip any that vanished mid-scan."""
-        stamps: dict[Path, FileStamp] = {}
-        for path in paths:
-            try:
-                info = path.stat()
-            except OSError as exc:
-                log.warning("Cannot stat %s: %s", path, exc)
-                continue
-            stamps[path] = FileStamp(mtime_ns=info.st_mtime_ns, size=info.st_size)
-        return stamps
-
     def _prune(
         self,
         found: Mapping[Path, FileStamp],
@@ -245,7 +218,7 @@ class Index:
             for path in stored
             if path not in found
             and self._within(path, root)
-            and (not _still_on_disk(path) or not self._scanner.accepts(path))
+            and (not self._scanner.present(path) or not self._scanner.accepts(path))
         ]
         if orphans:
             log.info("Removing %d files from the index", len(orphans))
@@ -270,6 +243,7 @@ class Index:
         parsed: dict[Path, list[tuple[Chunk, str]]] = {}
         texts: dict[str, str] = {}
         self._windows = {}
+        self._scanner.prepare(stale)
 
         for number, path in enumerate(stale, 1):
             if number % 25 == 0 or number == len(stale):

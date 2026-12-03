@@ -691,8 +691,8 @@ class TestWarmReader:
         seen: list[str] = []
         real = bootstrap.build_parsers
 
-        def counting(settings):
-            parsers = real(settings)
+        def counting(settings, files=None):
+            parsers = real(settings, files)
             for parser in parsers:
                 parse = parser.parse
 

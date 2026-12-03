@@ -26,6 +26,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ish.application.ports.parser import FileReader
 from ish.domain.text import decode
 
 log = logging.getLogger(__name__)
@@ -41,6 +42,16 @@ _TAG = re.compile(r"(?:tag|end)::([^\[]+)\[\]")
 # One option of an include: a name, =, and a value, quoted or bare. A
 # quoted value may hold a comma, as in lines="1,3..5".
 _OPTION = re.compile(r'\s*([\w-]+)\s*=\s*("[^"]*"|[^,]*)')
+
+
+class _Disk:
+    """Read a file from the disk, for an expander that is given no reader."""
+
+    def read_bytes(self, path: Path) -> bytes:
+        return path.read_bytes()
+
+    def version(self, path: Path) -> object:
+        return path.stat().st_mtime_ns
 
 
 @dataclass(frozen=True)
@@ -69,14 +80,17 @@ class Expander:
 
     One expander serves a whole index run. An attribute file of 64,000
     lines is included by every specification of a tree, so read each file
-    once and keep its lines while its modification time stands.
+    once and keep its lines while its version stands.
     """
 
     def __init__(self) -> None:
         # The encodings to try for an included file that is not UTF-8.
         # The parser sets them, so an include reads as the scan reads.
         self.encodings: tuple[str, ...] = ()
-        self._files: dict[Path, tuple[float, list[str]]] = {}
+        # Where an included file is read from. The parser sets it, so a
+        # tree from a source reads its includes from the source.
+        self.reader: FileReader = _Disk()
+        self._files: dict[Path, tuple[object, list[str]]] = {}
         # A file of definitions alone, and the attributes it reads that it
         # does not define itself. None for a file that shows text.
         self._pure: dict[Path, frozenset[str] | None] = {}
@@ -188,17 +202,20 @@ class Expander:
         )
 
     def _read(self, file: Path, context: _Context) -> list[str] | None:
-        """Return the lines of *file*, from the cache while it has not changed."""
+        """Return the lines of *file*, from the cache while it has not changed.
+
+        A file whose version is unknown keeps the lines read first.
+        """
         try:
-            stamp = file.stat().st_mtime
+            stamp = self.reader.version(file)
         except OSError:
             context.missing.add(file)
             return None
         cached = self._files.get(file)
-        if cached and cached[0] == stamp:
+        if cached and (stamp is None or cached[0] == stamp):
             return cached[1]
         try:
-            raw = file.read_bytes()
+            raw = self.reader.read_bytes(file)
             lines = decode(raw, self.encodings).splitlines(keepends=True)
         except (OSError, UnicodeDecodeError):
             context.missing.add(file)

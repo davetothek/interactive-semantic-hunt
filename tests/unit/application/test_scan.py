@@ -954,3 +954,57 @@ class TestAFileThatIsNotText:
         (tmp_path / "broken.pptx").write_bytes(b"bad")
         assert Scan(parsers=[self.Bytes()]).run(tmp_path) == []
         assert "could not be parsed" in capsys.readouterr().err
+
+
+class TestATreeFromASource:
+    """Verify a tree from a source is listed rather than walked."""
+
+    ROOT = Path("/data/ish/sources/specs")
+
+    def scan(self, fake_parser, source, **options) -> Scan:
+        from ish.application.files import Files
+
+        files = Files({self.ROOT: source})
+        return Scan(parsers=[fake_parser], files=files, root=self.ROOT, **options)
+
+    def test_discovery_keeps_the_accepted_files_in_order(self, fake_parser) -> None:
+        from tests.unit.application.fake_source import FakeSource
+
+        source = FakeSource(
+            {"z.py": b"", "a/b.py": b"", "notes.txt": b"", ".venv/x.py": b""}
+        )
+        found = self.scan(fake_parser, source).discover(self.ROOT)
+        assert found == [self.ROOT / "a/b.py", self.ROOT / "z.py"]
+
+    def test_discovery_of_a_folder_keeps_the_files_inside_it(self, fake_parser) -> None:
+        from tests.unit.application.fake_source import FakeSource
+
+        source = FakeSource({"z.py": b"", "a/b.py": b""})
+        scan = self.scan(fake_parser, source)
+        assert scan.discover(self.ROOT / "a") == [self.ROOT / "a/b.py"]
+
+    def test_a_file_is_read_from_the_source(self, fake_parser) -> None:
+        from tests.unit.application.fake_source import FakeSource
+
+        source = FakeSource({"a.py": b"x = 1\n"})
+        (chunk,) = self.scan(fake_parser, source).run(self.ROOT)
+        assert (chunk.path, chunk.text) == (self.ROOT / "a.py", "x = 1\n")
+
+    def test_a_file_the_source_cannot_give_is_unread(self, fake_parser) -> None:
+        from tests.unit.application.fake_source import FakeSource
+
+        source = FakeSource({"a.py": b"x = 1\n"})
+        scan = self.scan(fake_parser, source)
+        scan.discover(self.ROOT)
+        source.down = True
+        assert scan.parse_file(self.ROOT / "a.py") is None
+
+    def test_stamps_leave_out_a_file_that_is_gone(self, fake_parser) -> None:
+        from tests.unit.application.fake_source import FakeSource
+
+        source = FakeSource({"a.py": b"x"})
+        scan = self.scan(fake_parser, source)
+        stamps = scan.stamps([self.ROOT / "a.py", self.ROOT / "gone.py"])
+        assert list(stamps) == [self.ROOT / "a.py"]
+        assert scan.present(self.ROOT / "a.py")
+        assert not scan.present(self.ROOT / "gone.py")

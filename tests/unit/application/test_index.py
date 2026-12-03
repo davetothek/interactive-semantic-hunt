@@ -863,3 +863,72 @@ class TestChunkingStamp:
         store.set_chunking("kept")
         build(embedder, store).refresh(tmp_path)
         assert store.chunking() == "kept"
+
+
+SOURCE_ROOT = Path("/data/ish/sources/specs")
+
+
+class TestATreeFromASource:
+    """Verify a tree from a source is listed, stamped, and read from the source."""
+
+    def index(self, embedder, store, source) -> Index:
+        from ish.application.files import Files
+
+        files = Files({SOURCE_ROOT: source})
+        return build(embedder, store, files=files, root=SOURCE_ROOT)
+
+    def test_the_first_refresh_reads_every_file_in_one_batch(
+        self, embedder, store
+    ) -> None:
+        from tests.unit.application.fake_source import FakeSource
+
+        source = FakeSource({"a.py": b"alpha\n", "lib/b.py": b"beta\n", "c.txt": b""})
+        stats = self.index(embedder, store, source).refresh(SOURCE_ROOT)
+        assert (stats.files_seen, stats.files_parsed, stats.chunks_indexed) == (
+            2,
+            2,
+            2,
+        )
+        assert source.prepared == [["a.py", "lib/b.py"]]
+        assert sorted(source.reads) == ["a.py", "lib/b.py"]
+        assert {c.path for c in store.chunks()} == {
+            SOURCE_ROOT / "a.py",
+            SOURCE_ROOT / "lib/b.py",
+        }
+
+    def test_only_a_file_whose_stamp_moved_is_read_again(self, embedder, store) -> None:
+        from tests.unit.application.fake_source import FakeSource
+
+        source = FakeSource({"a.py": b"alpha\n", "b.py": b"beta\n"})
+        index = self.index(embedder, store, source)
+        index.refresh(SOURCE_ROOT)
+        source.reads.clear()
+        source.put("b.py", b"gamma\n")
+        stats = index.refresh(SOURCE_ROOT)
+        assert stats.files_parsed == 1
+        assert source.reads == ["b.py"]
+
+    def test_a_file_the_listing_drops_leaves_the_index(self, embedder, store) -> None:
+        from tests.unit.application.fake_source import FakeSource
+
+        source = FakeSource({"a.py": b"alpha\n", "b.py": b"beta\n"})
+        index = self.index(embedder, store, source)
+        index.refresh(SOURCE_ROOT)
+        del source.files["b.py"]
+        stats = index.refresh(SOURCE_ROOT)
+        assert stats.files_removed == 1
+        assert {c.path.name for c in store.chunks()} == {"a.py"}
+
+    def test_a_source_that_is_down_stops_the_refresh_and_keeps_the_index(
+        self, embedder, store
+    ) -> None:
+        from ish.application.ports.file_source import FileSourceError
+        from tests.unit.application.fake_source import FakeSource
+
+        source = FakeSource({"a.py": b"alpha\n"})
+        index = self.index(embedder, store, source)
+        index.refresh(SOURCE_ROOT)
+        source.down = True
+        with pytest.raises(FileSourceError, match="Cannot reach"):
+            index.refresh(SOURCE_ROOT)
+        assert len(store.chunks()) == 1

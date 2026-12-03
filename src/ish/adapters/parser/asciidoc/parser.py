@@ -19,6 +19,7 @@ from ish.adapters.parser.asciidoc._tables import (
     INLINE_CHARS,
     _tables,
 )
+from ish.application.ports.parser import FileReader
 from ish.domain.chunk import Chunk
 
 log = logging.getLogger(__name__)
@@ -55,6 +56,16 @@ class AsciiDocParser(SectionParser):
     def encodings(self, names: tuple[str, ...]) -> None:
         # build_parsers() sets the encodings of the settings here.
         self._expander.encodings = tuple(names)
+
+    @property
+    def files(self) -> FileReader:
+        """Return where an included file is read from."""
+        return self._expander.reader
+
+    @files.setter
+    def files(self, reader: FileReader) -> None:
+        # build_parsers() sets the reader of the session here.
+        self._expander.reader = reader
 
     def _blocks(
         self, lines: list[str], expanded: list[str], start: int, end: int

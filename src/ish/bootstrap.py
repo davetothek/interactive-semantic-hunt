@@ -33,6 +33,7 @@ from ish.adapters.parser import (
 )
 from ish.adapters.vector_store._catalog import IndexCatalog, IndexEntry
 from ish.application.categories import DOC, Categorizer, compile_categories
+from ish.application.files import Files
 from ish.application.filters import Filters
 from ish.application.filters import build_result_filter as make_result_filter
 from ish.application.grepable import listing, parse_grepable
@@ -108,11 +109,13 @@ def build_vocabulary(settings: Settings) -> Vocabulary:
     )
 
 
-def build_parsers(settings: Settings) -> list[Parser]:
+def build_parsers(settings: Settings, files: Files | None = None) -> list[Parser]:
     """Return the enabled source parsers.
 
     Build every registered parser when the ``languages`` option is empty.
-    Otherwise build only the languages it names, in that order.
+    Otherwise build only the languages it names, in that order. A parser
+    that reads other files reads them through *files*, so a tree from a
+    source reads its includes from there.
     """
     available = all_parsers(settings)
     # Accept the same spellings the query line accepts, so `--languages c`
@@ -144,6 +147,8 @@ def build_parsers(settings: Settings) -> list[Parser]:
         # AsciiDoc, reads them in the encodings the scan uses.
         if hasattr(built, "encodings"):
             cast(Any, built).encodings = settings.encodings
+        if files is not None and hasattr(built, "files"):
+            cast(Any, built).files = files
         parsers.append(
             CountLimited(
                 SizeLimited(built, limit=cap), limit=settings.max_chunks, head=cap
@@ -152,7 +157,9 @@ def build_parsers(settings: Settings) -> list[Parser]:
     return parsers
 
 
-def build_reader(settings: Settings) -> Callable[[Chunk], str | None]:
+def build_reader(
+    settings: Settings, files: Files | None = None
+) -> Callable[[Chunk], str | None]:
     """Return a function that reads the text of a chunk as it was indexed.
 
     A parser may give a chunk text that the file does not hold line for
@@ -167,6 +174,7 @@ def build_reader(settings: Settings) -> Callable[[Chunk], str | None]:
     five more. A server keeps more, because an AsciiDoc file with large
     includes takes seconds to parse. One lock serializes the reads, so a
     warm-up on one thread and a question on another share the cache.
+    Read through *files*, so a tree from a source reads from there.
     """
     import threading
     from collections import OrderedDict
@@ -175,8 +183,11 @@ def build_reader(settings: Settings) -> Callable[[Chunk], str | None]:
     from ish.application.preview import read_lines
     from ish.domain.text import decode
 
-    parsers = {parser.language: parser for parser in build_parsers(settings)}
-    parsed: OrderedDict[tuple[Path, float], dict[tuple[int, int], str]] = OrderedDict()
+    reader = files or Files()
+    parsers = {
+        parser.language: parser for parser in build_parsers(settings, files=reader)
+    }
+    parsed: OrderedDict[tuple[Path, object], dict[tuple[int, int], str]] = OrderedDict()
     keep = max(1, settings.ask_files)
     lock = threading.Lock()
 
@@ -187,14 +198,14 @@ def build_reader(settings: Settings) -> Callable[[Chunk], str | None]:
     def _read(chunk: Chunk) -> str | None:
         parser = parsers.get(chunk.language)
         try:
-            stamp = chunk.path.stat().st_mtime
+            stamp = reader.version(chunk.path)
         except OSError:
             return None
         key = (chunk.path, stamp)
         texts = parsed.get(key)
         if texts is None and parser is not None:
             try:
-                raw = chunk.path.read_bytes()
+                raw = reader.read_bytes(chunk.path)
                 found = (
                     cast(Any, parser).parse_bytes(chunk.path, raw)
                     if is_binary(parser)
@@ -208,7 +219,9 @@ def build_reader(settings: Settings) -> Callable[[Chunk], str | None]:
             if len(parsed) > keep:
                 parsed.popitem(last=False)
         text = (texts or {}).get((chunk.start_line, chunk.end_line))
-        return text if text is not None else read_lines(chunk, settings.encodings)
+        if text is not None:
+            return text
+        return read_lines(chunk, settings.encodings, reader)
 
     return read
 

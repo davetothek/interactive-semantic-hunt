@@ -60,6 +60,26 @@ class BinaryParser(Parser, Protocol):
         ...
 
 
+@runtime_checkable
+class FileReader(Protocol):
+    """Read a file other than the one being parsed, such as an AsciiDoc include.
+
+    A parser that reads other files takes a reader in a ``files``
+    attribute, so a tree from a source reads its includes from there.
+    """
+
+    def read_bytes(self, path: Path) -> bytes:
+        """Return the content of *path*. Raise ``OSError`` when it cannot."""
+        ...
+
+    def version(self, path: Path) -> object:
+        """Return a value that changes when *path* changes, or None when unknown.
+
+        Raise ``OSError`` when the file is not there.
+        """
+        ...
+
+
 def is_binary(parser: Parser) -> bool:
     """Return True when *parser* reads the bytes of a file, not its text."""
     return bool(getattr(parser, "binary", False))

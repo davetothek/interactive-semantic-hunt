@@ -6,7 +6,9 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import cast
 
+from ish.application.files import Files
 from ish.application.ports.parser import BinaryParser, ParseError, Parser, is_binary
+from ish.application.ports.vector_store import FileStamp
 from ish.domain.chunk import Chunk
 from ish.domain.text import check_encodings, decode
 
@@ -52,7 +54,11 @@ class Scan:
         root: Path | None = None,
         anchor: Path | None = None,
         encodings: Sequence[str] = (),
+        files: Files | None = None,
     ) -> None:
+        # Where each file is read from: the disk, or the source a tree
+        # comes from.
+        self._files = files or Files()
         # The encodings to try for a file that is not UTF-8. Check the
         # names here, so a misspelled one stops the run before the walk.
         check_encodings(encodings)
@@ -212,7 +218,7 @@ class Scan:
         parser = self._by_suffix[path.suffix]
         binary = is_binary(parser)
         try:
-            raw = path.read_bytes()
+            raw = self._files.read_bytes(path)
             source = "" if binary else decode(raw, self._encodings)
         except (OSError, UnicodeDecodeError) as exc:
             self._unreadable.append(path)
@@ -231,8 +237,17 @@ class Scan:
     def discover(self, root: Path) -> list[Path]:
         """Recursively find parseable files, skipping ignored directories.
 
-        Return the discovered paths sorted, so results stay stable.
+        Return the discovered paths sorted, so results stay stable. List
+        a tree that comes from a source, and walk any other tree.
         """
+        mount = self._files.mount_of(root)
+        if mount is not None:
+            listed = self._files.listing(mount)
+            return sorted(
+                path
+                for path in listed
+                if (path == root or root in path.parents) and self.accepts(path)
+            )
         if root.is_file():
             return [root] if self.accepts(root) else []
 
@@ -242,6 +257,28 @@ class Scan:
         self._report_hidden()
         result.sort()
         return result
+
+    def stamps(self, paths: Sequence[Path]) -> dict[Path, FileStamp]:
+        """Return the stamp of each of *paths*. Leave out a file that vanished."""
+        stamps: dict[Path, FileStamp] = {}
+        for path in paths:
+            try:
+                stamps[path] = self._files.stamp(path)
+            except OSError as exc:
+                log.warning("Cannot stat %s: %s", path, exc)
+        return stamps
+
+    def present(self, path: Path) -> bool:
+        """Return True unless *path* is known to be gone.
+
+        A permission error, or a source that is down, means "cannot
+        tell" and keeps the file.
+        """
+        return self._files.exists(path)
+
+    def prepare(self, paths: Sequence[Path]) -> None:
+        """Note the files the next calls of ``parse_file()`` read, in order."""
+        self._files.prepare(paths)
 
     def _walk(self, directory: Path, result: list[Path]) -> None:
         """Depth-first walk, pruning ignored and excluded directories.

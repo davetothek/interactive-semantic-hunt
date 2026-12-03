@@ -1,0 +1,50 @@
+"""A file source held in memory, for the tests of what reads through one."""
+
+from collections.abc import Mapping, Sequence
+
+from ish.application.ports.file_source import FileSourceError
+from ish.application.ports.vector_store import FileStamp
+
+
+class FakeSource:
+    """Hold files by their POSIX path, and record what each call asked for.
+
+    A file's stamp is its version and its size. ``down`` makes every
+    call fail as a server that cannot be reached does.
+    """
+
+    def __init__(self, files: Mapping[str, bytes] | None = None) -> None:
+        self.url = "svn+https://svn.example.invalid/repo/trunk"
+        self.files: dict[str, bytes] = dict(files or {})
+        self.versions: dict[str, int] = dict.fromkeys(self.files, 1)
+        self.down = False
+        self.listed = 0
+        self.reads: list[str] = []
+        self.prepared: list[list[str]] = []
+
+    def put(self, name: str, data: bytes) -> None:
+        """Write *name*, and give it a new version."""
+        self.files[name] = data
+        self.versions[name] = self.versions.get(name, 0) + 1
+
+    def listing(self) -> Mapping[str, FileStamp]:
+        self._check()
+        self.listed += 1
+        return {
+            name: FileStamp(mtime_ns=self.versions[name], size=len(data))
+            for name, data in self.files.items()
+        }
+
+    def read(self, path: str) -> bytes:
+        self._check()
+        self.reads.append(path)
+        if path not in self.files:
+            raise FileNotFoundError(path)
+        return self.files[path]
+
+    def prepare(self, paths: Sequence[str]) -> None:
+        self.prepared.append(list(paths))
+
+    def _check(self) -> None:
+        if self.down:
+            raise FileSourceError(f"Cannot reach {self.url}")
