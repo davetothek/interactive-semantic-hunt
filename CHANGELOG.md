@@ -8,6 +8,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.15.0 - 2026-12-03
+
 ### Added
 
 - A `[[sources]]` entry takes `labels`, such as `labels = ["hwe",
