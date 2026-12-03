@@ -67,3 +67,43 @@ def make_world(
     settings = Settings(git=False, trees=(entry,))
     bootstrap.refresh_indexes(settings, project)
     return World(project, settings, source)
+
+
+@dataclass
+class Folders:
+    """A project and three trees, in the folders ``hwe`` and ``sys``."""
+
+    project: Path
+    settings: Settings
+
+    @property
+    def base(self) -> Path:
+        return bootstrap.tree_base(self.settings)
+
+
+# Each tree holds one file of its own name, so a result names its tree.
+FOLDERS = {
+    "hwe/fw": {"fw.py": b"def watchdog_fw():\n    return 1\n"},
+    "hwe/specs": {"hwe_spec.md": b"# Watchdog\n\nThe hwe watchdog.\n"},
+    "sys/specs": {"sys_spec.md": b"# Watchdog\n\nThe sys watchdog.\n"},
+}
+
+
+def make_folders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Folders:
+    """Return a project and the trees of ``FOLDERS``, all indexed."""
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setattr(bootstrap, "build_embedder", lambda settings: _Embedder())
+    sources = {
+        f"https://svn.example.invalid/{name}": FakeSource(content)
+        for name, content in FOLDERS.items()
+    }
+    monkeypatch.setitem(file_source.FILE_SOURCES, "svn", lambda url, rev: sources[url])
+    project = tmp_path / "proj"
+    (project / "a").mkdir(parents=True)
+    (project / "a" / "one.py").write_text("def one():\n    pass\n")
+    entries = tuple(
+        f"{name}=svn+https://svn.example.invalid/{name}=7" for name in FOLDERS
+    )
+    settings = Settings(git=False, trees=entries)
+    bootstrap.refresh_indexes(settings, project)
+    return Folders(project, settings)

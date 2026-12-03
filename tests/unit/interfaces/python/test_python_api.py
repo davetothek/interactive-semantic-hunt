@@ -929,6 +929,69 @@ class TestFiles:
         assert files.url_of(files.roots[0]) == "svn://svn.example.invalid/hw"
 
 
+class TestFoldersOfTrees:
+    """Verify a folder of tree names narrows a search, as a directory does."""
+
+    @pytest.fixture()
+    def world(self, tmp_path: Path, monkeypatch):
+        from tests.unit.interfaces.tree_world import make_folders
+
+        return make_folders(tmp_path, monkeypatch)
+
+    @staticmethod
+    def found(ish: Ish, **filters) -> set[str]:
+        return {c.path.name for c, _score in ish.search("watchdog", **filters)}
+
+    def test_a_search_of_the_disk_reads_every_tree(self, world) -> None:
+        with Ish(world.project, settings=world.settings) as ish:
+            assert {"fw.py", "hwe_spec.md", "sys_spec.md"} <= self.found(ish)
+
+    def test_a_search_of_a_folder_reads_its_trees_alone(self, world) -> None:
+        folder = bootstrap.locate(world.settings, Path("hwe"))
+        assert folder == world.base / "hwe"
+        with Ish(folder, settings=world.settings) as ish:
+            assert self.found(ish) == {"fw.py", "hwe_spec.md"}
+            indexes = ish.status()["indexes"]
+        assert indexes == [world.base / "hwe/fw", world.base / "hwe/specs"]
+
+    def test_a_search_of_a_folder_asks_git_nothing(self, world, monkeypatch):
+        def refused(root):
+            raise AssertionError(f"git asked about {root}")
+
+        monkeypatch.setattr(bootstrap, "repository_identity", refused)
+        with Ish(world.base / "hwe", settings=world.settings) as ish:
+            assert ish.identity == (None, None)
+            assert ish.index() == ish.held()
+
+    def test_a_scan_of_a_folder_reads_the_indexes(self, world) -> None:
+        with Ish(world.base / "sys", settings=world.settings) as ish:
+            assert {c.path.name for c in ish.scan()} == {"sys_spec.md"}
+
+    @pytest.mark.parametrize(
+        ("under", "names"),
+        [
+            ("^/hwe/", {"fw.py", "hwe_spec.md"}),
+            ("^/hwe/fw/", {"fw.py"}),
+            ("^/(hwe|sys)/specs/", {"hwe_spec.md", "sys_spec.md"}),
+            ("/specs/", {"hwe_spec.md", "sys_spec.md"}),
+        ],
+    )
+    def test_under_matches_the_path_a_person_sees(self, world, under, names):
+        with Ish(world.project, settings=world.settings) as ish:
+            assert self.found(ish, under=under) == names
+
+    def test_under_never_matches_the_root_on_this_machine(self, world) -> None:
+        hidden = world.base.as_posix()
+        with Ish(world.project, settings=world.settings) as ish:
+            assert not self.found(ish, under=hidden)
+            assert {c.path.name for c in ish.chunks(under=hidden)} == set()
+
+    def test_a_path_shows_the_folder(self, world) -> None:
+        with Ish(world.project, settings=world.settings) as ish:
+            spec = next(c for c in ish.chunks() if c.path.name == "sys_spec.md")
+            assert ish.files.name_of(spec.path) == "sys/specs/sys_spec.md"
+
+
 class TestATreeOnAServer:
     """Verify a session reads a tree on a server as it reads the disk."""
 

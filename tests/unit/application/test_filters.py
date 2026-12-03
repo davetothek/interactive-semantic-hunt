@@ -133,3 +133,44 @@ class TestTypeFilter:
 
     def test_no_type_keeps_everything(self) -> None:
         assert build_result_filter(Filters()) is None
+
+
+class TestUnderTheShownPath:
+    """Verify `under` matches the path a person sees, when the caller gives one."""
+
+    @staticmethod
+    def shown(path: Path) -> str:
+        hidden = Path("/data/ish/trees")
+        if hidden in path.parents:
+            return "/" + path.relative_to(hidden).as_posix()
+        return path.as_posix()
+
+    def test_a_file_of_a_tree_matches_by_its_name(self) -> None:
+        keep = build_result_filter(Filters(under="^/hwe/"), shown=self.shown)
+        assert keep is not None
+        assert keep(make_chunk("/data/ish/trees/hwe/fw/a.py", "python"))
+        assert not keep(make_chunk("/data/ish/trees/sys/fw/a.py", "python"))
+
+    def test_the_hidden_root_matches_nothing(self) -> None:
+        keep = build_result_filter(Filters(under="/data/ish/"), shown=self.shown)
+        assert keep is not None
+        assert not keep(make_chunk("/data/ish/trees/hwe/fw/a.py", "python"))
+
+    def test_one_pattern_names_several_folders(self) -> None:
+        keep = build_result_filter(Filters(under="^/(hwe|sys)/"), shown=self.shown)
+        assert keep is not None
+        kept = [
+            path
+            for path in [
+                "/data/ish/trees/hwe/fw/a.py",
+                "/data/ish/trees/sys/fw/a.py",
+                "/data/ish/trees/swe/fw/a.py",
+            ]
+            if keep(make_chunk(path, "python"))
+        ]
+        assert kept == ["/data/ish/trees/hwe/fw/a.py", "/data/ish/trees/sys/fw/a.py"]
+
+    def test_a_file_on_the_disk_matches_its_whole_path(self) -> None:
+        keep = build_result_filter(Filters(under="/p/src/"), shown=self.shown)
+        assert keep is not None
+        assert keep(make_chunk("/p/src/a.py", "python"))

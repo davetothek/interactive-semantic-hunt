@@ -285,7 +285,8 @@ class Settings:
             INDEXED,
             "Index trees on a Subversion or git server, with no checkout, and "
             "search them beside every tree. Each is NAME=URL, "
-            "NAME=URL=REVISION, or NAME=URL=REVISION=LINK. svn:// and svn+ "
+            "NAME=URL=REVISION, or NAME=URL=REVISION=LINK. A / in NAME puts "
+            "the tree in a folder, such as hwe/specs. svn:// and svn+ "
             "URLs name Subversion, and "
             "other URLs name git. With no revision, follow the newest commit. "
             "A file takes a [[trees]] table with name, url, revision, and link, "

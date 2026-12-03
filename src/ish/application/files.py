@@ -2,9 +2,11 @@
 
 A tree on a server has a root on this machine, an empty directory that
 names it. A path under that root names a file of the source, and every
-other path names a file on the disk. Each reader of a file asks here, so
-a scan, a preview, and a parser that reads other files all reach a
-source the same way.
+other path names a file on the disk. The roots sit under one base, and
+the path of a root under the base is the name of its tree. A directory
+between the base and a root is a folder that holds trees. Each reader
+of a file asks here, so a scan, a preview, and a parser that reads
+other files all reach a source the same way.
 
 A source changes while its index waits for the next refresh. Files that
 read for a search, and not for a refresh, read each file of a source at
@@ -12,6 +14,7 @@ the version the index holds, so a chunk and the text read for it agree.
 """
 
 import logging
+import os
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
@@ -31,15 +34,22 @@ class Files:
         self,
         mounts: Mapping[Path, FileSource] | None = None,
         indexed: Indexed | None = None,
+        base: Path | None = None,
     ) -> None:
         """Read each source of *mounts* under its root.
 
         With *indexed*, read a file of a source at the version its
         stamp in the index names. Never give it to Files that refresh an
-        index, because the refresh must read the newest version.
+        index, because the refresh must read the newest version. *base*
+        is the directory that holds every root. With none, it is the
+        directory that holds the parent of each root.
         """
         self._mounts = dict(mounts or {})
         self._indexed = indexed
+        if base is None and self._mounts:
+            base = Path(os.path.commonpath([root.parent for root in self._mounts]))
+        # With no source, no path is under the base.
+        self._base = base or Path()
         # The last listing of each source, by its root. A run lists a
         # source once and stamps every file from that listing.
         self._listings: dict[Path, dict[Path, FileStamp]] = {}
@@ -56,34 +66,50 @@ class Files:
                 return root
         return None
 
+    def on_a_server(self, path: Path) -> bool:
+        """Return True for a path in a tree, or for a folder that holds trees.
+
+        No repository of this machine holds such a path, and only a
+        refresh of its trees asks a server about it.
+        """
+        if self.mount_of(path) is not None:
+            return True
+        base = self._base
+        if not (path == base or base in path.parents):
+            return False
+        return any(path in root.parents for root in self._mounts)
+
     def name_of(self, path: Path) -> str | None:
         """Return *path* as a person names it, or None for a path on the disk.
 
-        Name a path of a source from the name of its tree, the last part
-        of its root, such as ``specs/docs/a.adoc``.
+        Name a path of a source from the name of its tree, such as
+        ``specs/docs/a.adoc`` or ``hwe/specs/docs/a.adoc``.
         """
         root = self.mount_of(path)
         if root is None:
             return None
-        return (Path(root.name) / path.relative_to(root)).as_posix()
+        return (Path(self._name(root)) / path.relative_to(root)).as_posix()
 
     def locate(self, named: Path) -> Path | None:
         """Return the path in a source that *named* gives, or None for no source.
 
-        Read an absolute path under the root of a source as it is, and a
-        relative path whose first part names a tree, as ``name_of()``
-        writes it. A path on the disk comes first, so the caller asks
-        here only for a path the disk does not hold.
+        Read an absolute path in a tree, or of a folder of trees, as it
+        is. Read a relative path from the base, as ``name_of()`` writes
+        it, so ``hwe/specs/docs`` names a place in a tree and ``hwe``
+        names the folder that holds every tree of that name. A path on
+        the disk comes first, so the caller asks here only for a path
+        the disk does not hold.
         """
         if named.is_absolute():
-            return named if self.mount_of(named) is not None else None
+            return named if self.on_a_server(named) else None
         if not named.parts:
             return None
-        first, *rest = named.parts
-        for root in self._mounts:
-            if root.name == first:
-                return root.joinpath(*rest)
-        return None
+        place = self._base.joinpath(*named.parts)
+        return place if self.on_a_server(place) else None
+
+    def _name(self, root: Path) -> str:
+        """Return the name of the tree at *root*: its path under the base."""
+        return root.relative_to(self._base).as_posix()
 
     def listing(self, root: Path) -> dict[Path, FileStamp]:
         """List the source at *root* again, and return each file by its full path.

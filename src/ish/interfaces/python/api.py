@@ -193,7 +193,7 @@ class Ish:
         this tree. A tree on a server is in no repository of this
         machine, so git is not asked about it.
         """
-        if self._identity is None and self.files.mount_of(self.path) is not None:
+        if self._identity is None and self.files.on_a_server(self.path):
             self._identity = (None, None)
         if self._identity is None:
             self._identity = bootstrap.repository_identity(self.path)
@@ -251,7 +251,7 @@ class Ish:
         on a server as it is stored: only ``refresh_all()`` and
         `ish-serve` ask a server.
         """
-        on_a_server = self.files.mount_of(self.path) is not None
+        on_a_server = self.files.on_a_server(self.path)
         kept = None if on_a_server else self.kept_by()
         if on_a_server:
             held = self.held()
@@ -361,6 +361,7 @@ class Ish:
             self.settings,
             self.filters_of(query, lang=lang, under=under, type=type),
             self._words,
+            self.files,
         )
         if not stored:
             self._ensure_indexed()
@@ -650,6 +651,7 @@ class Ish:
             self.settings,
             self.filters_of(query, lang=lang, under=under, type=type),
             self._words,
+            self.files,
         )
         if not stored:
             self._ensure_indexed()
@@ -669,12 +671,13 @@ class Ish:
         on a server as it is stored, because only a refresh asks the
         server.
         """
-        if self.files.mount_of(self.path) is not None:
+        if self.files.on_a_server(self.path):
             return self.chunks(lang=lang, under=under, type=type, stored=True)
         keep = bootstrap.build_result_filter(
             self.settings,
             self.filters_of(lang=lang, under=under, type=type),
             self._words,
+            self.files,
         )
         found = bootstrap.build_scan(
             self.settings, self.path, identity=self.identity
@@ -754,7 +757,7 @@ class Ish:
         }
         found.update(
             bootstrap.trees_beside(
-                self.settings, self.path, self.files.roots, known.entries()
+                self.settings, self.path, self.files, known.entries()
             )
         )
         return sorted(found)

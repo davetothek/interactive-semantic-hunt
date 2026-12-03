@@ -10,6 +10,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- A tree name may hold a folder, such as `hwe/fw-specs`. `ish "q" hwe/`
+  searches every tree in the folder, and `under:^/(hwe|sys)/` keeps two
+  folders.
+
 - The `trees` option indexes a tree of a Subversion repository with no
   checkout, and every search reads it beside its own tree. An entry is a
   `[[trees]]` table with `name`, `url`, and an optional `revision`, such
@@ -101,6 +105,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   embeds only the chunks that changed.
 
 ### Fixed
+
+- `under:` matches a file of a tree on a server by the path a result
+  shows, `/NAME/path`, and no longer by its root on this machine.
 
 - `index_status` with `--no-federate` no longer names a tree on a server.
   The search leaves that tree out, and the status now agrees.
