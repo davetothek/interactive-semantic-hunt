@@ -30,6 +30,7 @@ single connection safe to share.
 """
 
 import array
+import json
 import logging
 import math
 import re
@@ -47,6 +48,7 @@ from ish.adapters.vector_store.sqlite._matrix import (
 )
 from ish.adapters.vector_store.sqlite._schema import (
     MIGRATES_FROM,
+    PLACES_SCHEMA,
     SCHEMA,
     SCHEMA_VERSION,
     SHARED_META_SCHEMA,
@@ -56,6 +58,7 @@ from ish.adapters.vector_store.sqlite._schema import (
 from ish.application.ports.vector_store import FileStamp, StoreBusy
 from ish.application.ranking import ResultFilter, rank, split_identifier
 from ish.domain.chunk import Chunk
+from ish.domain.location import location_from_dict
 from ish.domain.match import Match
 
 log = logging.getLogger(__name__)
@@ -156,6 +159,13 @@ def _best_of_each(identifiers: Sequence[int], scores: Any) -> tuple[Any, Any]:
     best = numpy.full(len(unique), -numpy.inf, dtype=numpy.float32)
     numpy.maximum.at(best, inverse, scores)
     return unique.tolist(), best
+
+
+def _place_of(chunk: Chunk) -> str | None:
+    """Return the place of *chunk* as the JSON the place column holds."""
+    if chunk.place is None:
+        return None
+    return json.dumps(chunk.place.to_dict(), sort_keys=True)
 
 
 def _busy(path: Path, exc: sqlite3.OperationalError) -> Exception:
@@ -263,11 +273,13 @@ class SqliteVectorStore:
 
         version = meta.get("schema_version")
         if found and version == SCHEMA_VERSION:
+            self._ensure_places()
             self._ensure_windows()
             self._record_identity()
             return
         if found and version == MIGRATES_FROM:
             self._migrate_vectors()
+            self._ensure_places()
             self._ensure_windows()
             self._record_identity()
             return
@@ -301,6 +313,16 @@ class SqliteVectorStore:
         self._db.commit()
         self._ensure_windows()
         self._record_identity()
+
+    def _ensure_places(self) -> None:
+        """Add the place column to an index made before it existed.
+
+        Write nothing when it is there, so opening an index stays free.
+        """
+        columns = self._db.execute("PRAGMA main.table_info(chunks)").fetchall()
+        if all(column[1] != "place" for column in columns):
+            self._db.execute(PLACES_SCHEMA)
+            self._db.commit()
 
     def _ensure_windows(self) -> None:
         """Add the table of windows to an index made before it existed.
@@ -576,8 +598,8 @@ class SqliteVectorStore:
             self._db.executemany(
                 "INSERT INTO chunks "
                 "(path, content_hash, kind, language, symbol, terms, "
-                "start_line, end_line) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "start_line, end_line, place) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 [
                     (
                         text,
@@ -588,6 +610,7 @@ class SqliteVectorStore:
                         split_identifier(chunk.symbol or ""),
                         chunk.start_line,
                         chunk.end_line,
+                        _place_of(chunk),
                     )
                     for chunk, digest in chunks
                 ],
@@ -681,7 +704,7 @@ class SqliteVectorStore:
         """Return every chunk the store holds, ordered by path then line."""
         with self._lock:
             rows = self._db.execute(
-                "SELECT path, kind, language, symbol, start_line, end_line "
+                "SELECT path, kind, language, symbol, start_line, end_line, place "
                 "FROM chunks ORDER BY path, start_line"
             ).fetchall()
         return [self._to_chunk(row) for row in rows]
@@ -704,7 +727,7 @@ class SqliteVectorStore:
         Leave the text empty. The index holds no source, so a caller
         that needs it reads the file.
         """
-        path, kind, language, symbol, start, end = row[:6]
+        path, kind, language, symbol, start, end, place = row[:7]
         name = str(path)
         found = self._paths.get(name)
         if found is None:
@@ -717,6 +740,7 @@ class SqliteVectorStore:
             symbol=None if symbol is None else str(symbol),
             start_line=int(start),
             end_line=int(end),
+            place=None if place is None else location_from_dict(json.loads(place)),
         )
 
     def search(
@@ -749,7 +773,7 @@ class SqliteVectorStore:
             with self._lock:
                 cursor = self._db.execute(
                     "SELECT c.path, c.kind, c.language, c.symbol, "
-                    "       c.start_line, c.end_line "
+                    "       c.start_line, c.end_line, c.place "
                     "FROM chunks_fts f JOIN chunks c ON c.id = f.rowid "
                     "WHERE chunks_fts MATCH ? "
                     "ORDER BY bm25(chunks_fts, 2.0, 1.0)",
@@ -933,8 +957,8 @@ class SqliteVectorStore:
         marks = ",".join("?" * len(order))
         with self._lock:
             rows = self._db.execute(
-                "SELECT id, path, kind, language, symbol, start_line, end_line "
-                f"FROM chunks WHERE id IN ({marks})",  # noqa: S608
+                "SELECT id, path, kind, language, symbol, start_line, end_line, "
+                f"place FROM chunks WHERE id IN ({marks})",  # noqa: S608
                 order,
             ).fetchall()
 

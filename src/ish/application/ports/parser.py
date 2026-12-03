@@ -37,3 +37,29 @@ class Parser(Protocol):
         Raise ``ParseError`` when *source* cannot be parsed.
         """
         ...
+
+
+@runtime_checkable
+class BinaryParser(Parser, Protocol):
+    """Accept the bytes of a file that is not text, such as a Word document.
+
+    A binary parser sets ``binary`` to True. A reader that has the bytes,
+    such as the scan, calls ``parse_bytes()``. ``parse()`` reads the file
+    at *path* itself and ignores *source*, for a caller that has only the
+    path.
+    """
+
+    binary: bool
+    """True for a parser that reads the bytes of a file."""
+
+    def parse_bytes(self, path: Path, data: bytes) -> Sequence[Chunk]:
+        """Parse *data*, the bytes of *path*, and return the extracted chunks.
+
+        Raise ``ParseError`` when *data* cannot be parsed.
+        """
+        ...
+
+
+def is_binary(parser: Parser) -> bool:
+    """Return True when *parser* reads the bytes of a file, not its text."""
+    return bool(getattr(parser, "binary", False))

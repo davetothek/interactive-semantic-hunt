@@ -12,6 +12,7 @@ from ish.domain.location import (
     PageRange,
     Section,
     SlideRange,
+    location_from_dict,
 )
 
 
@@ -69,8 +70,32 @@ def test_each_kind(location, rendered, fragment, data) -> None:
     assert location.render() == rendered
     assert location.fragment() == fragment
     assert location.to_dict() == data
+    assert location_from_dict(data) == location
 
 
 def test_a_chunk_is_located_by_its_lines() -> None:
     chunk = Chunk(Path("/a.py"), "x", "function", "python", "f", 3, 9)
     assert chunk.location == LineRange(3, 9)
+
+
+def test_a_chunk_with_a_place_is_located_by_it() -> None:
+    """A slide has no lines of its own, so the chunk names the slide."""
+    chunk = Chunk(
+        Path("/deck.pptx"), "x", "slide", "pptx", "s", 3, 9, place=SlideRange(2, 2)
+    )
+    assert chunk.location == SlideRange(2, 2)
+    assert (chunk.start_line, chunk.end_line) == (3, 9)
+
+
+@pytest.mark.parametrize(
+    ("data", "message"),
+    [
+        ({"kind": "chapter", "start": 1}, "No location has the kind 'chapter'"),
+        ({"start": 1, "end": 2}, "No location has the kind None"),
+        ({"kind": "slide", "start": 1}, "A slide location cannot hold"),
+        ({"kind": "page", "start": 1, "end": 2, "sheet": "x"}, "cannot hold"),
+    ],
+)
+def test_a_dict_no_location_wrote_is_refused(data, message) -> None:
+    with pytest.raises(ValueError, match=message):
+        location_from_dict(data)

@@ -420,7 +420,7 @@ class IshTools:
         found = session.sources(query, limit, **narrowing_of(arguments))
 
         def described(chunk: Chunk) -> dict[str, Any]:
-            return {
+            entry: dict[str, Any] = {
                 "path": str(display_path(chunk.path, root)),
                 "type": session.kind_of(chunk),
                 "location": chunk.location.to_dict(),
@@ -429,6 +429,11 @@ class IshTools:
                 "language": chunk.language,
                 "url": session.link(chunk),
             }
+            # The lines tell the chunks of a file apart. A slide or a sheet
+            # has none of its own, so send them beside its place.
+            if chunk.place is not None:
+                entry["lines"] = [chunk.start_line, chunk.end_line]
+            return entry
 
         return json.dumps(
             {

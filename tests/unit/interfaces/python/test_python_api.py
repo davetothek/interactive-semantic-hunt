@@ -888,3 +888,25 @@ class TestEachQuestionIsAConversation:
             ish.ask("function")
             ish.ask("function")
         assert len(named) == 2 and all(named) and named[0] != named[1]
+
+
+class TestTextOf:
+    """Verify the session gives the text of a chunk as the index parsed it."""
+
+    def test_the_text_comes_from_the_reader_answers_share(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        from ish.domain.chunk import Chunk
+
+        asked: list[Chunk] = []
+
+        def reader(chunk: Chunk) -> str:
+            asked.append(chunk)
+            return "slide one"
+
+        monkeypatch.setattr(bootstrap, "build_reader", lambda settings: reader)
+        slide = Chunk(tmp_path / "deck.pptx", "", "slide", "pptx", "s", 1, 1)
+        with Ish(tmp_path, settings=Settings(no_cache=True, git=False)) as session:
+            assert session.text_of(slide) == "slide one"
+            assert session.text_of(slide) == "slide one"
+        assert asked == [slide, slide]

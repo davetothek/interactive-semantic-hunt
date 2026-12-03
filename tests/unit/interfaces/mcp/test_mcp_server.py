@@ -1191,6 +1191,23 @@ class TestSources:
         with pytest.raises(ValueError, match="query"):
             tools.sources({"query": "  "})
 
+    def test_a_slide_carries_its_place_and_its_lines(
+        self, tools: IshTools, project: Path, stub_backend, monkeypatch
+    ) -> None:
+        """The lines tell two slides of one deck apart for the client."""
+        from ish.application.sources import ChunkText, Sources
+        from ish.domain.chunk import Chunk
+        from ish.domain.location import SlideRange
+
+        slide = Chunk(
+            project / "deck.pptx", "", "slide", "pptx", "Clock", 7, 9, SlideRange(2, 2)
+        )
+        found = Sources((ChunkText(slide, 0.5, "Clock tree"),), ())
+        monkeypatch.setattr(api.Ish, "sources", lambda self, *a, **k: found)
+        (source,) = self._sources(tools, query="clock")["sources"]
+        assert source["location"] == {"kind": "slide", "start": 2, "end": 2}
+        assert source["lines"] == [7, 9]
+
     @pytest.mark.parametrize("limit", [0, -1, 201, "3", 2.5, True])
     def test_a_limit_out_of_bounds_fails_the_call(
         self, tools: IshTools, stub_backend, limit

@@ -67,6 +67,7 @@ class FakeSession:
         self._fail = fail
         self._configured = filters or Filters()
         self.queries: list[str] = []
+        self.parsed: dict[str, str] = {}
 
     def index(self, on_progress=None) -> int:
         if on_progress is not None:
@@ -106,6 +107,9 @@ class FakeSession:
 
     def warm(self) -> None:
         return None
+
+    def text_of(self, chunk: Chunk) -> str | None:
+        return self.parsed.get(chunk.symbol or "")
 
     def close(self) -> None:
         return None
@@ -304,6 +308,41 @@ class TestPreview:
                 await _ready(app, pilot)
                 app._update_preview(99)
                 app._update_preview(-1)
+
+        run(body())
+
+    def test_a_slide_previews_the_text_its_parser_gives(self) -> None:
+        """A slide has no lines of its file to show."""
+        from ish.domain.location import SlideRange
+
+        slide = Chunk(
+            Path("deck.pptx"), "", "slide", "pptx", "s", 1, 1, SlideRange(1, 1)
+        )
+        session = FakeSession(chunks=[slide])
+        session.parsed["s"] = "Watchdog timer\n"
+        app = IshApp(session, Path("."))
+
+        async def body():
+            async with app.run_test() as pilot:
+                await _ready(app, pilot)
+                assert preview_content(app).code == "Watchdog timer\n"
+
+        run(body())
+
+    def test_a_slide_its_parser_cannot_read_says_why(self) -> None:
+        from ish.domain.location import SlideRange
+
+        slide = Chunk(
+            Path("deck.pptx"), "", "slide", "pptx", "s", 1, 1, SlideRange(1, 1)
+        )
+        app = IshApp(FakeSession(chunks=[slide]), Path("."))
+
+        async def body():
+            async with app.run_test() as pilot:
+                await _ready(app, pilot)
+                assert "deck.pptx#slide=1 is in a file that is not text" in (
+                    preview_content(app).code
+                )
 
         run(body())
 

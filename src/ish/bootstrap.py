@@ -171,6 +171,7 @@ def build_reader(settings: Settings) -> Callable[[Chunk], str | None]:
     import threading
     from collections import OrderedDict
 
+    from ish.application.ports.parser import is_binary
     from ish.application.preview import read_lines
     from ish.domain.text import decode
 
@@ -193,11 +194,13 @@ def build_reader(settings: Settings) -> Callable[[Chunk], str | None]:
         texts = parsed.get(key)
         if texts is None and parser is not None:
             try:
-                source = decode(chunk.path.read_bytes(), settings.encodings)
-                texts = {
-                    (c.start_line, c.end_line): c.text
-                    for c in parser.parse(chunk.path, source)
-                }
+                raw = chunk.path.read_bytes()
+                found = (
+                    cast(Any, parser).parse_bytes(chunk.path, raw)
+                    if is_binary(parser)
+                    else parser.parse(chunk.path, decode(raw, settings.encodings))
+                )
+                texts = {(c.start_line, c.end_line): c.text for c in found}
             except Exception:
                 log.debug("Could not parse %s again", chunk.path, exc_info=True)
                 texts = {}

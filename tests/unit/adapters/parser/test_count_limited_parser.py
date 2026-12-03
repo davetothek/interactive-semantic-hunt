@@ -143,3 +143,30 @@ class TestIncludedTablesDoNotCount:
         doc.write_text("= Doc\n\nProse.\n\n|===\ninclude::rows.adoc[]\n|===\n")
         kinds = {c.kind for c in AsciiDocParser().parse(doc, doc.read_text())}
         assert INCLUDED_KIND in kinds
+
+
+class Binary(Fake):
+    """Read the bytes of a file, as an Office parser does."""
+
+    binary = True
+
+    def parse_bytes(self, path, data):
+        return self.parse(path, data.decode())
+
+
+class TestAFileThatIsNotText:
+    """Verify a binary file of too many chunks is also read as one."""
+
+    def test_the_wrapper_reads_bytes_when_its_parser_does(self) -> None:
+        assert CountLimited(Binary()).binary is True
+        assert CountLimited(Fake()).binary is False
+
+    def test_a_binary_file_within_the_limit_is_untouched(self) -> None:
+        data = b"line 1\nline 2\n"
+        chunks = CountLimited(Binary(), limit=10).parse_bytes(PATH, data)
+        assert [c.symbol for c in chunks] == ["reg1", "reg2"]
+
+    def test_a_binary_file_over_the_limit_is_its_head(self) -> None:
+        data = "".join(f"line {n}\n" for n in range(1, 21)).encode()
+        (chunk,) = CountLimited(Binary(), limit=10, head=20).parse_bytes(PATH, data)
+        assert chunk.text == "line 1line 2line 3li"

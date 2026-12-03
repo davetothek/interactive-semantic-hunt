@@ -131,3 +131,28 @@ class TestReadLines:
         assert read_lines(self._chunk(tmp_path / "gone", 1, 1)) is None
         assert read_lines(self._chunk(f, 5, 9)) is None
         assert read_lines(self._chunk(binary, 1, 1)) is None
+
+
+class TestAFileThatIsNotText:
+    """Verify a slide is never read as lines of the file that holds it."""
+
+    def _slide(self, tmp_path: Path) -> Chunk:
+        from dataclasses import replace
+
+        from ish.domain.location import SlideRange
+
+        deck = tmp_path / "deck.pptx"
+        deck.write_bytes(b"PK\x03\x04 binary\n")
+        return replace(chunk(deck, 1, 1), place=SlideRange(2, 2))
+
+    def test_read_lines_gives_nothing(self, tmp_path: Path) -> None:
+        from ish.application.preview import read_lines
+
+        assert read_lines(self._slide(tmp_path)) is None
+
+    def test_load_text_names_the_place(self, tmp_path: Path) -> None:
+        slide = self._slide(tmp_path)
+        assert load_text(slide) == (
+            f"{slide.path}#slide=2 is in a file that is not text, "
+            "and its text could not be read again."
+        )

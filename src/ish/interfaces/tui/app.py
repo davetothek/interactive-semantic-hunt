@@ -354,7 +354,10 @@ class IshApp(App[Match | None]):
             return
 
         chunk, _ = self._current_results[index]
-        code = load_text(chunk, self.session.settings.encodings)
+        # A chunk with a place, such as a slide, has no lines of its file
+        # to show. The session parses the file again for its text.
+        parsed = self.session.text_of(chunk) if chunk.place is not None else None
+        code = parsed or load_text(chunk, self.session.settings.encodings)
         # Highlight with the chunk's own language so every parser renders right.
         syntax = Syntax(
             code,

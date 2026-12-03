@@ -204,6 +204,34 @@ class TestSources:
         finally:
             running.close()
 
+    def test_a_slide_keeps_its_place_and_its_lines(self) -> None:
+        from ish.domain.location import SlideRange
+
+        reply = {
+            "sources": [
+                {
+                    "path": "deck.pptx",
+                    "type": "doc",
+                    "location": {"kind": "slide", "start": 2, "end": 2},
+                    "lines": [7, 9],
+                    "kind": "slide",
+                    "symbol": "Clock",
+                    "language": "pptx",
+                    "url": "",
+                    "score": 0.5,
+                    "text": "Clock tree",
+                }
+            ],
+            "terms": [],
+        }
+        running = _serving("sources", lambda arguments: json.dumps(reply))
+        try:
+            (entry,) = _source(running).sources("clock", 5).chunks
+            assert entry.chunk.location == SlideRange(2, 2)
+            assert (entry.chunk.start_line, entry.chunk.end_line) == (7, 9)
+        finally:
+            running.close()
+
 
 class TestServerWithoutTheTool:
     """An older server has no sources tool, and the client says what to do."""

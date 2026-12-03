@@ -6,6 +6,7 @@ pages move with the fonts and the printer. Each kind renders itself, so
 nothing that prints or links a chunk needs to know the kind.
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import ClassVar, Protocol, runtime_checkable
 
@@ -128,3 +129,29 @@ class Section:
 
     def to_dict(self) -> dict[str, object]:
         return {"kind": self.kind, "number": self.number, "title": self.title}
+
+
+_KINDS: dict[str, type] = {
+    "lines": LineRange,
+    "page": PageRange,
+    "slide": SlideRange,
+    "cells": CellRange,
+    "section": Section,
+}
+
+
+def location_from_dict(data: Mapping[str, object]) -> Location:
+    """Return the location that ``to_dict()`` wrote as *data*.
+
+    Raise ``ValueError`` for a kind no location has, or for fields that
+    kind does not take.
+    """
+    fields = dict(data)
+    kind = fields.pop("kind", None)
+    made = _KINDS.get(str(kind))
+    if made is None:
+        raise ValueError(f"No location has the kind {kind!r}.")
+    try:
+        return made(**fields)
+    except TypeError as exc:
+        raise ValueError(f"A {kind} location cannot hold {sorted(fields)}.") from exc

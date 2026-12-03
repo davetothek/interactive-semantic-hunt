@@ -20,6 +20,7 @@ from ish.application.glossary import Definition
 from ish.application.ports.chunk_source import READ_TOOLS, ChunkSourceError
 from ish.application.sources import ChunkText, Sources
 from ish.domain.chunk import Chunk
+from ish.domain.location import location_from_dict
 
 # How `search_code` starts its answer when nothing matches.
 NO_RESULTS = "No results for"
@@ -137,10 +138,16 @@ class McpChunkSource:
         """Return the chunk *entry* describes, and keep its link and type.
 
         The text stays empty. A chunk is the place of a text, and the
-        text travels beside it.
+        text travels beside it. Keep a place that is not lines, such as
+        a slide. Its lines then come from the lines of the entry.
         """
         location = entry["location"]
         symbol = entry["symbol"]
+        place = None
+        if location.get("kind", "lines") != "lines":
+            place = location_from_dict(location)
+            start, end = entry["lines"]
+            location = {"start": start, "end": end}
         chunk = Chunk(
             path=Path(str(entry["path"])),
             text="",
@@ -149,6 +156,7 @@ class McpChunkSource:
             symbol=None if symbol is None else str(symbol),
             start_line=int(location["start"]),
             end_line=int(location["end"]),
+            place=place,
         )
         self._links[chunk] = str(entry["url"])
         self._types[chunk] = str(entry["type"])
