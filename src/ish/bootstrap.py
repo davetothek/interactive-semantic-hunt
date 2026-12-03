@@ -46,6 +46,7 @@ from ish.application.ports.language_model import LanguageModel, LanguageModelErr
 from ish.application.ports.link import LinkResolver
 from ish.application.ports.parser import Parser
 from ish.application.ports.vector_store import (
+    FileStamp,
     StoreBusy,
     VectorReader,
     VectorStore,
@@ -622,23 +623,36 @@ def locate(settings: Settings, path: Path) -> Path | None:
     return build_files(settings).locate(path)
 
 
-def build_files(settings: Settings) -> Files:
+def build_files(settings: Settings, *, indexed: bool = False) -> Files:
     """Return what reads the files of a session: the disk, and each tree on a server.
 
     Build each file source from the registry by the kind of its URL. A
-    source reaches its server only when it lists or reads.
+    source reaches its server only when it lists or reads. With
+    *indexed*, read a file of a tree at the version its index holds, so
+    a preview and an answer read the text the chunks were made from. A
+    refresh must read the newest version, so it never asks for that.
     """
     roots = tree_roots(settings)
     if not roots:
         return Files()
     from ish.adapters.file_source import FILE_SOURCES
 
-    return Files(
-        {
-            root: FILE_SOURCES[tree.kind](tree.address, tree.revision)
-            for root, tree in roots.items()
-        }
-    )
+    sources = {
+        root: FILE_SOURCES[tree.kind](tree.address, tree.revision)
+        for root, tree in roots.items()
+    }
+    if not indexed:
+        return Files(sources)
+    from ish.adapters.vector_store.sqlite import SqliteVectorStore
+
+    indexes = {root: catalog(settings).path_for(root) for root in sources}
+
+    def stamp_in_index(path: Path) -> FileStamp | None:
+        # Files ask only about a file under the root of a tree.
+        root = next(root for root in indexes if root in path.parents)
+        return SqliteVectorStore.read_stamp(indexes[root], path)
+
+    return Files(sources, stamp_in_index)
 
 
 def build_stores(

@@ -129,6 +129,11 @@ class TestRead:
         made.read("a.md")
         assert fake.calls[-1][-1] == f"{URL}/a.md@HEAD"
 
+    def test_a_stamp_reads_the_revision_that_last_changed_the_file(self) -> None:
+        made, fake = source(cat=(0, b"x", b""))
+        made.read("a.md", FileStamp(mtime_ns=17, size=1))
+        assert fake.calls[-1][2:] == ["cat", "-r", "17", f"{URL}/a.md@HEAD"]
+
     def test_a_path_the_revision_lacks_is_not_found(self) -> None:
         missing = b"svn: warning: W160013: '/trunk/a.md' path not found\n"
         made, _fake = source(cat=(1, b"", missing))
@@ -192,5 +197,12 @@ class TestARealRepository:
         pinned = SvnSource(url + "/trunk", "1")
         pinned.listing()
         assert pinned.read("b @x.md") == b"# B\n"
+
+        # A reader that never listed reads the version a stamp names,
+        # in a tree that a copy made after that version as well.
+        assert SvnSource(url + "/trunk").read("b @x.md", first["b @x.md"]) == b"# B\n"
+        svn("svn", "copy", "-q", "-m", "branch", f"{url}/trunk", f"{url}/branch")
+        branch = SvnSource(url + "/branch")
+        assert branch.read("b @x.md", first["b @x.md"]) == b"# B\n"
         with pytest.raises(FileNotFoundError):
             pinned.read("gone.md")

@@ -9,14 +9,18 @@ from ish.application.ports.vector_store import FileStamp
 class FakeSource:
     """Hold files by their POSIX path, and record what each call asked for.
 
-    A file's stamp is its version and its size. ``down`` makes every
-    call fail as a server that cannot be reached does.
+    A file's stamp is its version and its size, and every version of a
+    file stays readable by its stamp until ``forget()``. ``down`` makes
+    every call fail as a server that cannot be reached does.
     """
 
     def __init__(self, files: Mapping[str, bytes] | None = None) -> None:
         self.url = "svn+https://svn.example.invalid/repo/trunk"
         self.files: dict[str, bytes] = dict(files or {})
         self.versions: dict[str, int] = dict.fromkeys(self.files, 1)
+        self.history: dict[tuple[str, int], bytes] = {
+            (name, 1): data for name, data in self.files.items()
+        }
         self.down = False
         self.listed = 0
         self.reads: list[str] = []
@@ -26,6 +30,13 @@ class FakeSource:
         """Write *name*, and give it a new version."""
         self.files[name] = data
         self.versions[name] = self.versions.get(name, 0) + 1
+        self.history[(name, self.versions[name])] = data
+
+    def forget(self) -> None:
+        """Keep only the newest version of each file, as after a deleted branch."""
+        self.history = {
+            (name, self.versions[name]): data for name, data in self.files.items()
+        }
 
     def listing(self) -> Mapping[str, FileStamp]:
         self._check()
@@ -35,9 +46,13 @@ class FakeSource:
             for name, data in self.files.items()
         }
 
-    def read(self, path: str) -> bytes:
+    def read(self, path: str, stamp: FileStamp | None = None) -> bytes:
         self._check()
         self.reads.append(path)
+        if stamp is not None:
+            if (path, stamp.mtime_ns) not in self.history:
+                raise FileNotFoundError(f"{path} at version {stamp.mtime_ns}")
+            return self.history[(path, stamp.mtime_ns)]
         if path not in self.files:
             raise FileNotFoundError(path)
         return self.files[path]

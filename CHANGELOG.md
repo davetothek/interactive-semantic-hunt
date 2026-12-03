@@ -70,6 +70,14 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   the files the refresh had reached. A refresh that stops before the end
   reads every file again the next time.
 
+- A preview, an answer, and a citation read a file of a tree on a server
+  at the version the index holds. Before, they read the newest version,
+  so between a commit and the next refresh a chunk could show the wrong
+  lines. A server that no longer has the version, such as after a
+  branch was deleted, gives the newest text, with a warning. The index
+  of a git tree reads each file once more on its first refresh, to keep
+  the whole id of each version.
+
 - An upgrade of ish that changes the tables of the index keeps every
   vector, and reads the files again. Before, an index with no shared
   store of vectors, such as a tree on a server, embedded every chunk

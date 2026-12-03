@@ -44,9 +44,11 @@ class FileSource(Protocol):
         """
         ...
 
-    def read(self, path: str) -> bytes:
+    def read(self, path: str, stamp: FileStamp | None = None) -> bytes:
         """Return the content of the file at *path*, at the revision of the listing.
 
+        Read the version *stamp* names when it is given, as a listing
+        gave it, so a reader gets the text an index was built from.
         Read at the configured revision when no listing was made. Raise
         ``FileNotFoundError`` for a file the tree does not hold, and
         ``FileSourceError`` when the source fails.

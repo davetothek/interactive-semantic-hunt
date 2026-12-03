@@ -982,6 +982,29 @@ class TestATreeOnAServer:
         with Ish(world.project, settings=world.settings) as ish:
             assert ish.cited_lines("other/docs/spec.py:1") is None
 
+    def test_a_commit_before_the_refresh_leaves_the_text_as_indexed(
+        self, world, caplog
+    ) -> None:
+        """The text read for a chunk is the text the chunk was made from.
+
+        A server that lost that version gives the newest, with a warning.
+        """
+        from tests.unit.interfaces.tree_world import WATCHDOG
+
+        world.source.put("docs/spec.py", b"# a new first line\n" + WATCHDOG)
+        with Ish(world.project, settings=world.settings) as ish:
+            spec = next(c for c in ish.chunks() if c.path.name == "spec.py")
+            assert ish.text_of(spec) == WATCHDOG.decode()
+            cited = ish.cited_lines("specs/docs/spec.py:1")
+            assert cited is not None
+            assert cited[1] == "def watchdog():\n"
+        world.source.forget()
+        with Ish(world.project, settings=world.settings) as ish:
+            cited = ish.cited_lines("specs/docs/spec.py:1")
+        assert cited is not None
+        assert cited[1] == "# a new first line\n"
+        assert "as the index holds it" in caplog.text
+
     def test_the_status_names_the_index_of_the_tree(self, world) -> None:
         with Ish(world.project, settings=world.settings) as ish:
             ish.index()

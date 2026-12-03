@@ -5,20 +5,41 @@ names it. A path under that root names a file of the source, and every
 other path names a file on the disk. Each reader of a file asks here, so
 a scan, a preview, and a parser that reads other files all reach a
 source the same way.
+
+A source changes while its index waits for the next refresh. Files that
+read for a search, and not for a refresh, read each file of a source at
+the version the index holds, so a chunk and the text read for it agree.
 """
 
-from collections.abc import Mapping, Sequence
+import logging
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 from ish.application.ports.file_source import FileSource
 from ish.application.ports.vector_store import FileStamp
 
+log = logging.getLogger(__name__)
+
+# The stamp an index holds for a file of a source, or None for none.
+Indexed = Callable[[Path], FileStamp | None]
+
 
 class Files:
     """Read a file from the disk, or from the source whose root holds it."""
 
-    def __init__(self, mounts: Mapping[Path, FileSource] | None = None) -> None:
+    def __init__(
+        self,
+        mounts: Mapping[Path, FileSource] | None = None,
+        indexed: Indexed | None = None,
+    ) -> None:
+        """Read each source of *mounts* under its root.
+
+        With *indexed*, read a file of a source at the version its
+        stamp in the index names. Never give it to Files that refresh an
+        index, because the refresh must read the newest version.
+        """
         self._mounts = dict(mounts or {})
+        self._indexed = indexed
         # The last listing of each source, by its root. A run lists a
         # source once and stamps every file from that listing.
         self._listings: dict[Path, dict[Path, FileStamp]] = {}
@@ -79,14 +100,33 @@ class Files:
         """Return the content of *path*.
 
         Raise ``OSError`` when the file cannot be read, and
-        ``FileNotFoundError`` when it is not there.
+        ``FileNotFoundError`` when it is not there. Read a file of a
+        source at the version its index holds, when Files read that way.
+        A server that no longer has that version gives the newest, with
+        a warning.
         """
         root = self.mount_of(path)
         if root is None:
             return path.read_bytes()
         if path == root:
             raise IsADirectoryError(f"{path} is the root of a source, not a file")
-        return self._mounts[root].read(path.relative_to(root).as_posix())
+        source = self._mounts[root]
+        name = path.relative_to(root).as_posix()
+        stamp = self._indexed(path) if self._indexed is not None else None
+        if stamp is None:
+            return source.read(name)
+        try:
+            return source.read(name, stamp)
+        except OSError as exc:
+            # Newer text beats none, and the next refresh brings the
+            # index to it.
+            log.warning(
+                "Cannot read %s as the index holds it: %s. Reading the newest "
+                "version, whose lines can differ.",
+                self.name_of(path),
+                exc,
+            )
+            return source.read(name)
 
     def stamp(self, path: Path) -> FileStamp:
         """Return the stamp of *path*, which changes when its content changes.
@@ -111,11 +151,17 @@ class Files:
         """Return the stamp of *path* for a cache, or None when it costs a listing.
 
         A reader that keeps the text of a file asks this before it uses
-        the copy it holds. A file of a source with no listing yet has no
-        stamp to give without one, and a listing of a large tree takes
-        seconds. Raise ``OSError`` as ``stamp()`` does.
+        the copy it holds. Give the stamp the index holds for a file of a
+        source, when Files read that way. Otherwise a file of a source
+        with no listing yet has no stamp to give without one, and a
+        listing of a large tree takes seconds. Raise ``OSError`` as
+        ``stamp()`` does.
         """
         root = self.mount_of(path)
+        if root is not None and self._indexed is not None:
+            held = self._indexed(path)
+            if held is not None:
+                return held
         if root is not None and root not in self._listings:
             return None
         return self.stamp(path)

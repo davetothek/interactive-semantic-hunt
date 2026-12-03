@@ -123,6 +123,13 @@ paths:
   of a file of the tree to disk.
 - Read every file through `Files`. A path under the root of a tree reads
   from its `FileSource`. Every other path reads from the disk.
+- A session reads a file of a tree at the version its index holds,
+  through `build_files(settings, indexed=True)`, so a chunk and its text
+  agree until the next refresh. A refresh never reads that way. A server
+  that lost the version gives the newest text, with a warning.
+- A stamp of a file of a server names what reads that version again:
+  the revision that last changed it for svn, the blob id in `version`
+  for git.
 - A listing is complete or it raises `FileSourceError`. Only then is a
   file it leaves out gone. A source error is an `OSError` and keeps the
   file. A missing `svn` or `git` is a source error, never

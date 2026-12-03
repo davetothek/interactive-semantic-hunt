@@ -425,6 +425,49 @@ class TestASchemaChangeKeepsTheVectors:
         assert int(self._meta(db_path, "generation") or 0) == before + 1
 
 
+class TestAFileKeepsTheVersionItsServerReadsItBy:
+    """Verify the index keeps the name a server reads a version of a file by.
+
+    A reader of a tree on a server reads each file at the version the
+    index holds. A git blob id has 160 bits, more than the two integers
+    of a stamp hold.
+    """
+
+    BLOB = "0123456789abcdef0123456789abcdef01234567"
+
+    def test_a_version_comes_back(self, db_path: Path) -> None:
+        stamp = FileStamp(1, 2, self.BLOB)
+        with SqliteVectorStore(db_path, model_id="m") as store:
+            store.set_file(Path("/t/a.py"), stamp, [])
+            store.set_file(Path("/t/b.py"), STAMP, [])
+            assert store.file_stamps()[Path("/t/a.py")] == stamp
+            assert store.file_stamps()[Path("/t/b.py")] == STAMP
+        assert SqliteVectorStore.read_stamp(db_path, Path("/t/a.py")) == stamp
+        assert SqliteVectorStore.read_stamp(db_path, Path("/t/b.py")) == STAMP
+        assert SqliteVectorStore.read_stamp(db_path, Path("/t/c.py")) is None
+
+    def test_an_index_made_before_the_column_gets_it(self, db_path: Path) -> None:
+        with SqliteVectorStore(db_path, model_id="m") as store:
+            store.set_file(Path("/t/a.py"), STAMP, [])
+        db = sqlite3.connect(db_path)
+        db.execute("ALTER TABLE files DROP COLUMN version")
+        db.commit()
+        db.close()
+        assert SqliteVectorStore.read_stamp(db_path, Path("/t/a.py")) == STAMP
+
+        with SqliteVectorStore(db_path, model_id="m") as store:
+            assert store.file_stamps() == {Path("/t/a.py"): STAMP}
+            store.set_file(Path("/t/a.py"), FileStamp(1, 2, self.BLOB), [])
+            assert store.file_stamps()[Path("/t/a.py")].version == self.BLOB
+
+    def test_no_index_holds_no_stamp(self, tmp_path: Path) -> None:
+        assert SqliteVectorStore.read_stamp(tmp_path / "no.db", Path("a")) is None
+        (tmp_path / "dir.db").mkdir()
+        assert SqliteVectorStore.read_stamp(tmp_path / "dir.db", Path("a")) is None
+        (tmp_path / "junk.db").write_bytes(b"not a database" * 100)
+        assert SqliteVectorStore.read_stamp(tmp_path / "junk.db", Path("a")) is None
+
+
 class TestOpeningWritesNothing:
     """Verify that opening an unchanged index leaves it alone.
 
