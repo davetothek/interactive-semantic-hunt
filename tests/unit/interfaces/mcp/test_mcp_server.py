@@ -1412,3 +1412,44 @@ class TestIndexExists:
         tools, _cache = stored
         assert "index_exists" in [t.name for t in tools.tools()]
         assert "index_exists" not in [t.name for t in tools.tools(over_http=True)]
+
+
+class TestATreeOnAServer:
+    """Verify a tool names a file of a tree on a server by the tree, and finds it."""
+
+    @pytest.fixture()
+    def world(self, tmp_path: Path, monkeypatch):
+        from dataclasses import replace
+
+        from tests.unit.interfaces.tree_world import make_world
+
+        made = make_world(tmp_path, monkeypatch)
+        made.settings = replace(made.settings, refresh_seconds=0)
+        return made
+
+    @pytest.fixture()
+    def tree_tools(self, world):
+        made = IshTools(world.settings, world.project)
+        yield made
+        made.close()
+
+    def test_a_search_of_the_project_names_the_tree(self, tree_tools, world) -> None:
+        out = tree_tools.search({"query": "watchdog", "path": str(world.project)})
+        assert "specs/docs/spec.py:1-2  function  watchdog" in out
+
+    def test_a_place_in_the_tree_is_a_path(self, tree_tools, world, monkeypatch):
+        monkeypatch.chdir(world.project)
+        out = tree_tools.search(
+            {"query": "watchdog", "path": "specs/docs", "format": "text"}
+        )
+        assert "    return 'reset'" in out
+        assert "a/one.py" not in out
+        assert "specs/docs/guide.md" in tree_tools.list_chunks({"path": "specs"})
+
+    def test_a_source_names_the_tree_and_links_to_its_page(self, tree_tools, world):
+        found = json.loads(
+            tree_tools.sources({"query": "watchdog", "path": str(world.project)})
+        )
+        spec = next(e for e in found["sources"] if e["symbol"] == "watchdog")
+        assert spec["path"] == "specs/docs/spec.py"
+        assert spec["url"] == "https://svn.example.invalid/hw/trunk/docs/spec.py?p=7"

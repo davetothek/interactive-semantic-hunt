@@ -166,6 +166,7 @@ class _Loop:
                 self.session.link,
                 brief=turn.brief,
                 kind_of=self.session.kind_of,
+                files=self.session.files,
             )
         if self.draw:
             text = self._drawn(text)
@@ -187,6 +188,7 @@ class _Loop:
             write=self.ticker[0].above,
             render=self._drawn if self.draw else None,
             footnotes=False,
+            files=self.session.files,
         )
 
     def sources(self) -> None:
@@ -199,7 +201,8 @@ class _Loop:
             sys.stderr.write("The last answer read no chunk.\n")
             return
         for n, chunk in enumerate(turn.answer.sources, 1):
-            where = f"{display_path(chunk.path)}{chunk.location.render()}"
+            path = display_path(chunk.path, files=self.session.files)
+            where = f"{path}{chunk.location.render()}"
             sys.stdout.write(f"{n}. {where}  {chunk.kind}  {chunk.symbol}\n")
 
     def open(self, words: list[str]) -> None:
@@ -207,7 +210,9 @@ class _Loop:
 
         A source on this machine opens at its first line in ``$VISUAL`` or
         ``$EDITOR``. With neither, or for a source of a server, which has
-        no file here, show where it is instead.
+        no file here, show where it is instead. A source with no link,
+        such as a file of a tree on a host ish does not know, shows its
+        path.
         """
         if not self.cited:
             sys.stderr.write("The last reply names no source.\n")
@@ -220,6 +225,10 @@ class _Loop:
             return
         chunk = self.cited[int(words[1]) - 1]
         url = self.session.link(chunk)
+        if not url:
+            path = display_path(chunk.path, files=self.session.files)
+            sys.stdout.write(f"{path}{chunk.location.render()}\n")
+            return
         parts = urlsplit(url)
         editor = os.environ.get("VISUAL") or os.environ.get("EDITOR")
         if parts.scheme != "file" or not editor:

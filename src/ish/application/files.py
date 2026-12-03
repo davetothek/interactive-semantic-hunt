@@ -35,6 +35,35 @@ class Files:
                 return root
         return None
 
+    def name_of(self, path: Path) -> str | None:
+        """Return *path* as a person names it, or None for a path on the disk.
+
+        Name a path of a source from the name of its tree, the last part
+        of its root, such as ``specs/docs/a.adoc``.
+        """
+        root = self.mount_of(path)
+        if root is None:
+            return None
+        return (Path(root.name) / path.relative_to(root)).as_posix()
+
+    def locate(self, named: Path) -> Path | None:
+        """Return the path in a source that *named* gives, or None for no source.
+
+        Read an absolute path under the root of a source as it is, and a
+        relative path whose first part names a tree, as ``name_of()``
+        writes it. A path on the disk comes first, so the caller asks
+        here only for a path the disk does not hold.
+        """
+        if named.is_absolute():
+            return named if self.mount_of(named) is not None else None
+        if not named.parts:
+            return None
+        first, *rest = named.parts
+        for root in self._mounts:
+            if root.name == first:
+                return root.joinpath(*rest)
+        return None
+
     def listing(self, root: Path) -> dict[Path, FileStamp]:
         """List the source at *root* again, and return each file by its full path.
 

@@ -22,6 +22,7 @@ from typing import Any
 from ish import bootstrap
 from ish.application.answer import Answer
 from ish.application.categories import TYPES
+from ish.application.files import Files
 from ish.application.grepable import listing, parse_grepable
 from ish.application.progress import Progress
 from ish.domain.chunk import Chunk
@@ -193,12 +194,16 @@ class IshTools:
         self._by_root.clear()
 
     def _resolve(self, raw: Any) -> Path:
-        """Turn a tool argument into a path that exists."""
-        path = Path(str(raw)).expanduser() if raw else self._root
-        path = path.resolve()
-        if not path.exists():
-            raise ValueError(f"Path does not exist: {path}")
-        return path
+        """Turn a tool argument into a path that exists.
+
+        Read a path on the disk first, and then a place in a tree on a
+        server, such as ``specs/docs``.
+        """
+        given = Path(str(raw)).expanduser() if raw else self._root
+        located = bootstrap.locate(self._settings, given)
+        if located is None:
+            raise ValueError(f"Path does not exist: {given.resolve()}")
+        return located.resolve()
 
     def _keep_current(self, root: Path, session: Ish) -> None:
         """Keep the index for *root* current behind the questions.
@@ -372,7 +377,15 @@ class IshTools:
                 session.excerpt(chunk, query) if shape == "text" else (None, False)
             )
             lines.append(
-                render(chunk, shape, score, base=root, text=text, matched=matched)
+                render(
+                    chunk,
+                    shape,
+                    score,
+                    base=root,
+                    files=session.files,
+                    text=text,
+                    matched=matched,
+                )
             )
         return "\n".join(lines)
 
@@ -398,7 +411,13 @@ class IshTools:
             **narrowing_of(arguments),
         )
         reply = answer_data(
-            answer, question, brief, session.link, session.kind_of, base=root
+            answer,
+            question,
+            brief,
+            session.link,
+            session.kind_of,
+            base=root,
+            files=session.files,
         )
         return json.dumps(reply, ensure_ascii=False)
 
@@ -421,7 +440,7 @@ class IshTools:
 
         def described(chunk: Chunk) -> dict[str, Any]:
             entry: dict[str, Any] = {
-                "path": str(display_path(chunk.path, root)),
+                "path": str(display_path(chunk.path, root, session.files)),
                 "type": session.kind_of(chunk),
                 "location": chunk.location.to_dict(),
                 "kind": chunk.kind,
@@ -469,11 +488,14 @@ class IshTools:
     def list_chunks(self, arguments: Mapping[str, Any]) -> str:
         """List every chunk the parsers find under a path."""
         root = self._resolve(arguments.get("path"))
-        chunks = self._session_for(root).scan(**narrowing_of(arguments))
+        session = self._session_for(root)
+        chunks = session.scan(**narrowing_of(arguments))
         if not chunks:
             return f"No source files found under {root}."
         shape = str(arguments.get("format") or self._settings.format)
-        return "\n".join(render(chunk, shape, base=root) for chunk in chunks)
+        return "\n".join(
+            render(chunk, shape, base=root, files=session.files) for chunk in chunks
+        )
 
     def index_status(self, arguments: Mapping[str, Any]) -> str:
         """Report what the stored index holds for a path.
@@ -815,19 +837,20 @@ def answer_data(
     kind_of: Callable[[Chunk], str],
     *,
     base: Path | None = None,
+    files: Files | None = None,
 ) -> dict[str, Any]:
     """Return the reply of ``ask`` for *answer*, as data for JSON.
 
     Give the answer with numbered citations, and for each citation the
-    path from *base*, the location as data, and a link. A question the
-    documents do not cover gets the closest sources in place of an
-    answer.
+    path from *base*, or from the name of its tree through *files*, the
+    location as data, and a link. A question the documents do not cover
+    gets the closest sources in place of an answer.
     """
 
     def described(chunk: Chunk, number: int | None = None) -> dict[str, Any]:
         entry: dict[str, Any] = {} if number is None else {"n": number}
         entry |= {
-            "path": str(display_path(chunk.path, base)),
+            "path": str(display_path(chunk.path, base, files)),
             "type": kind_of(chunk),
             "location": chunk.location.to_dict(),
             "kind": chunk.kind,
@@ -874,7 +897,7 @@ def answer_data(
     # The text `ish --ask` prints, so a client in a terminal shows
     # the answer the way a local run does.
     reply["markdown"] = format_answer(
-        answer, question, link, base=base, kind_of=kind_of
+        answer, question, link, base=base, kind_of=kind_of, files=files
     )
     return reply
 

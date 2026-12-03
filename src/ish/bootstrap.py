@@ -24,6 +24,7 @@ from ish.adapters.language_model._prompts import Prompts
 from ish.adapters.language_model._prompts import load as load_prompts
 from ish.adapters.link.base_url import BaseUrl
 from ish.adapters.link.file_uri import FileUri
+from ish.adapters.link.tree_page import TreePage, page_template
 from ish.adapters.parser import (
     CHUNKING_VERSION,
     Language,
@@ -545,10 +546,23 @@ def build_login(settings: Settings) -> "Login":
 
 
 def build_link_resolver(settings: Settings, root: Path) -> LinkResolver:
-    """Link chunks under *root* to ``link_base``, or to their files on disk."""
-    if settings.link_base:
-        return BaseUrl(settings.link_base, root)
-    return FileUri()
+    """Link chunks under *root* to ``link_base``, or to their files on disk.
+
+    Link a chunk of a tree on a server to the web page of its file: the
+    ``link`` of its entry, or the page of a host that ``page_template()``
+    knows. A tree with neither gives its chunks no link.
+    """
+    links: LinkResolver = (
+        BaseUrl(settings.link_base, root) if settings.link_base else FileUri()
+    )
+    trees = tree_roots(settings)
+    if not trees:
+        return links
+    templates = {
+        place: tree.link or page_template(tree.address, tree.kind, tree.revision)
+        for place, tree in trees.items()
+    }
+    return TreePage(templates, links)
 
 
 def model_id(settings: Settings, embedder: Embedder) -> str:
@@ -594,6 +608,18 @@ def tree_roots(settings: Settings) -> dict[Path, Tree]:
         return {}
     base = index_dir(settings).resolve() / "trees"
     return {base / tree.name: tree for tree in parse_trees(settings.trees)}
+
+
+def locate(settings: Settings, path: Path) -> Path | None:
+    """Return the path a person gave, on the disk or in a tree on a server.
+
+    A path on the disk comes first. A relative path that starts with the
+    name of a tree names a place in that tree, such as ``specs/docs``.
+    Return None for a path that is in neither.
+    """
+    if path.exists():
+        return path
+    return build_files(settings).locate(path)
 
 
 def build_files(settings: Settings) -> Files:
@@ -1019,11 +1045,15 @@ def build_search(
     to the stores. *kept* says another process keeps the indexes
     current. *files* reads each file, and names the trees on a server
     that a search reads beside its own.
+
+    A search of a path in a tree on a server reads that tree alone,
+    narrowed to the path.
     """
     embedder = build_embedder(settings)
     resolved = root.resolve()
     files = files if files is not None else build_files(settings)
-    if files.mount_of(resolved) is not None:
+    in_a_tree = files.mount_of(resolved) is not None
+    if in_a_tree:
         identity = (None, None)
     elif identity is None:
         identity = repository_identity(resolved)
@@ -1032,7 +1062,9 @@ def build_search(
 
     # An index that belongs to a tree above this one holds more than was
     # asked for, so keep the answers inside the path.
-    if (
+    if in_a_tree:
+        keep = _inside(resolved, keep)
+    elif (
         not settings.no_cache
         and catalog(settings).covering(resolved, checkout) is not None
     ):

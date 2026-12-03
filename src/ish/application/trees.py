@@ -1,10 +1,10 @@
 """Read the ``trees`` option: trees on a server that ish indexes without a checkout.
 
 Each entry names a tree, gives the URL of its repository, and may name a
-revision. The scheme of the URL says which server holds it: ``svn://``,
-``svn+ssh://``, and ``svn+`` before another scheme name Subversion, and
-any other URL names git. A tree with no revision follows the newest
-commit, and a tree with one stays at it.
+revision and the page that shows a file of it. The scheme of the URL says
+which server holds it: ``svn://``, ``svn+ssh://``, and ``svn+`` before
+another scheme name Subversion, and any other URL names git. A tree with
+no revision follows the newest commit, and a tree with one stays at it.
 """
 
 import re
@@ -22,11 +22,16 @@ _SCHEME = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*)://")
 
 @dataclass(frozen=True, slots=True)
 class Tree:
-    """One tree on a server: its name, its URL, and the revision to read."""
+    """One tree on a server: its name, its URL, the revision, and its page.
+
+    *link* is a template of the web page of a file, with ``{path}``,
+    ``{start}``, and ``{end}``, or "" to let ish work it out.
+    """
 
     name: str
     url: str
     revision: str = ""
+    link: str = ""
 
     @property
     def kind(self) -> str:
@@ -55,17 +60,17 @@ def _scheme(url: str) -> str:
 
 
 def parse_trees(entries: Sequence[str]) -> tuple[Tree, ...]:
-    """Return one tree for each ``NAME=URL`` or ``NAME=URL=REVISION`` of *entries*.
+    """Return one tree for each ``NAME=URL[=REVISION[=LINK]]`` of *entries*.
 
-    Raise ``ValueError`` that names the option for an entry with no
-    name, a name that cannot name a directory, a name used twice, or a
-    URL with no scheme.
+    The link comes last, so it may hold the separator, as a query of a
+    URL does. Raise ``ValueError`` that names the option for an entry
+    with no name, a name that cannot name a directory, a name used
+    twice, or a URL with no scheme.
     """
     parsed: list[Tree] = []
     for entry in entries:
-        name, _, rest = entry.partition(SEPARATOR)
-        url, _, revision = rest.partition(SEPARATOR)
-        name, url, revision = name.strip(), url.strip(), revision.strip()
+        fields = [part.strip() for part in entry.split(SEPARATOR, 3)]
+        name, url, revision, link = [*fields, "", "", ""][:4]
         if not _NAME.fullmatch(name):
             raise ValueError(
                 f"The {OPTION!r} option has an entry with no usable name: {entry!r}. "
@@ -79,5 +84,5 @@ def parse_trees(entries: Sequence[str]) -> tuple[Tree, ...]:
             )
         if any(tree.name == name for tree in parsed):
             raise ValueError(f"The {OPTION!r} option names {name!r} twice.")
-        parsed.append(Tree(name, url, revision))
+        parsed.append(Tree(name, url, revision, link))
     return tuple(parsed)

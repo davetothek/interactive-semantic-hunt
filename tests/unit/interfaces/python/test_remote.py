@@ -161,6 +161,11 @@ class TestServer:
         assert remote.link(GAIN) == "https://docs.example.invalid/tree/gain.md"
         assert remote.kind_of(GAIN) == "doc"
 
+    def test_a_chunk_of_the_server_keeps_the_path_it_gave(self, server) -> None:
+        remote = RemoteIsh(_settings())
+        assert remote.files.roots == ()
+        assert remote.files.name_of(GAIN.path) is None
+
 
 class TestSearch:
     def test_the_lines_of_the_server_come_back(self, server: Server) -> None:

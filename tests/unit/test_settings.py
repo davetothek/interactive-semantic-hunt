@@ -703,6 +703,18 @@ class TestTrees:
             "fw=https://git.example.invalid/fw.git",
         )
 
+    def test_a_link_with_no_revision_keeps_its_place(self, tmp_path) -> None:
+        _write(
+            user_config_path(),
+            "[[trees]]\n"
+            "name = 'fw'\n"
+            "url = 'https://git.example.invalid/fw.git'\n"
+            "link = 'https://web/{path}?at=main'\n",
+        )
+        assert load_settings(start=tmp_path, environ={}).trees == (
+            "fw=https://git.example.invalid/fw.git==https://web/{path}?at=main",
+        )
+
     def test_a_file_in_a_tree_does_not_set_them(self, tmp_path) -> None:
         """A tree that names a server chooses where the credentials of the user go."""
         _write(tmp_path / CONFIG_FILENAME, "limit = 9\n" + self.TABLE)

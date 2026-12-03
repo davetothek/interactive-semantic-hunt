@@ -24,6 +24,7 @@ from ish.application.answer import (
     AnswerQuestion,
 )
 from ish.application.candidates import candidates
+from ish.application.files import Files
 from ish.application.glossary import Glossary
 from ish.application.ports.language_model import LanguageModel
 from ish.domain.chunk import Chunk
@@ -214,6 +215,15 @@ class RemoteIsh:
         server.
         """
         return self._source.read(tool, arguments)
+
+    @property
+    def files(self) -> Files:
+        """Return what names the files of this session: the disk alone.
+
+        A chunk of a server holds the path the server gave, already
+        named for a person to read.
+        """
+        return Files()
 
     def link(self, chunk: Chunk) -> str:
         """Return the URL the server gave for *chunk*."""

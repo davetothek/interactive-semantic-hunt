@@ -19,6 +19,18 @@ class TestParse:
             Tree("fw", "https://x/fw.git"),
         )
 
+    def test_a_link_comes_last_and_may_hold_the_separator(self) -> None:
+        assert parse_trees(
+            ["fw=https://x/fw.git=main=https://web/browse/{path}?at=main#{start}"]
+        ) == (
+            Tree(
+                "fw",
+                "https://x/fw.git",
+                "main",
+                "https://web/browse/{path}?at=main#{start}",
+            ),
+        )
+
     @pytest.mark.parametrize(
         "entry", ["=https://x", "../up=https://x", ".hidden=https://x"]
     )

@@ -244,10 +244,15 @@ class Ish:
 
         Report progress through *on_progress*, since a first index of a
         large tree runs for minutes. Leave the work to `ish-serve` when
-        one keeps the tree current, and read what it wrote.
+        one keeps the tree current, and read what it wrote. Read a tree
+        on a server as it is stored: only ``refresh_all()`` and
+        `ish-serve` ask a server.
         """
-        kept = self.kept_by()
-        if kept is None:
+        on_a_server = self.files.mount_of(self.path) is not None
+        kept = None if on_a_server else self.kept_by()
+        if on_a_server:
+            held = self.held()
+        elif kept is None:
             held = self._use_case.build_index(self.path, on_progress)
         else:
             if not self._indexed:
@@ -714,12 +719,7 @@ class Ish:
             "chunks": len(chunks),
             "files": len(with_chunks),
             "empty_files": len(read - with_chunks),
-            "indexes": sorted(
-                entry.tree
-                for entry in bootstrap.indexes_for(
-                    bootstrap.catalog(self.settings), self.path, identity=self.identity
-                )
-            ),
+            "indexes": self._indexes(),
             "languages": dict(sorted(languages.items())),
             "types": dict(sorted(kinds.items())),
             # The files the index leaves out for a model to grep. No
@@ -729,6 +729,23 @@ class Ish:
                 for entry in parse_grepable(self.settings.grepable)
             ],
         }
+
+    def _indexes(self) -> list[Path]:
+        """Return the tree of each index a search here reads.
+
+        A tree on a server joins every search of the disk, so name each
+        one that has an index. A search inside a tree reads that tree alone.
+        """
+        known = bootstrap.catalog(self.settings)
+        found = {
+            entry.tree
+            for entry in bootstrap.indexes_for(known, self.path, identity=self.identity)
+        }
+        if self.files.mount_of(self.path) is None:
+            found.update(
+                root for root in self.files.roots if known.path_for(root).exists()
+            )
+        return sorted(found)
 
     def __repr__(self) -> str:
         return f"Ish({str(self.path)!r})"

@@ -23,6 +23,13 @@ finishes a filter word. Nothing else is added.
 - Call `Search.close()`.
 - Report indexing progress through the `Progress` callback. A run of minutes
   with a fixed message cannot be told from a hang.
+- A file of a tree on a server reads like a file on the disk. Pass the
+  `files` of the session to every function of `interfaces/format.py` that
+  writes a path or reads a text, so a path shows as `NAME/path` and a
+  text comes from the server. Read a path argument through
+  `bootstrap.locate()`, so `NAME/path` names a place in a tree.
+- `Ish.index()` refreshes no tree on a server. Only `refresh_all()` and
+  `ish-serve` ask a server.
 
 ## CLI
 

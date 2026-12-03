@@ -134,9 +134,43 @@ revision = "main"
 - `include`, `exclude`, and `ignore` judge a path from the root of the
   tree. git ignores nothing in it. A symbolic link is left out. Its
   target is indexed when it is in the tree. A git submodule is left out.
+- A result names a file of a tree by the name of the tree and its path,
+  such as `specs/docs/spec.adoc:40-52`, in every interface. Give that
+  path to search one place of a tree, as `ish "watchdog" specs/docs`, or
+  as the `path` of an MCP tool. A directory on the disk of the same name
+  comes first. `under:/specs/` keeps the results of one tree.
+- A search of a place in a tree reads that tree alone.
 - The tree has a root beside the indexes, such as
-  `~/.local/share/ish/trees/specs`. The directory stays empty. A result
-  names a file under it.
+  `~/.local/share/ish/trees/specs`. The directory stays empty.
+
+### Links to a file of a tree
+
+A link in an answer, or the `url` of an MCP result, opens the web page of
+the file. ish works out the page for these hosts:
+
+| URL | page |
+|---|---|
+| Subversion over `http://` or `https://` | the file at its own URL, at the `revision` when it is a number |
+| a host with `github` in its name | `/blob/REV/PATH#L40-L52` |
+| a host with `gitlab` in its name | `/-/blob/REV/PATH#L40-52` |
+| `bitbucket.org` | `/src/REV/PATH#lines-40:52` |
+| a host with `bitbucket` in its name and `/scm/` in its path | `/projects/P/repos/R/browse/PATH#40-52` |
+| a host with `gerrit` in its name, or `googlesource.com` | Gitiles: `/+/REV/PATH#40` |
+| a host with `gitea` or `forgejo` in its name, or `codeberg.org` | `/src/branch/REV/PATH#L40-L52`, only with a `revision` |
+
+REV is the `revision`, or `HEAD` without one. Give any other host a
+`link`, a template with `{path}`, `{start}`, and `{end}`:
+
+```toml
+[[trees]]
+name = "firmware"
+url = "https://git.example.com/hw/firmware.git"
+link = "https://git.example.com/hw/firmware/view/main/{path}#L{start}"
+```
+
+A tree on a host ish does not know, and with no `link`, has no link. Its
+results show the path alone. A file that has no lines, such as a slide,
+links to the page with no line in it.
 
 ### Subversion
 
@@ -165,7 +199,7 @@ that does not allow one gives an error that says so.
 A file in a tree cannot set `trees`, because a tree that names a server
 chooses where the credentials of the user go. Name trees in the user
 file, in a file named with `--config`, or on the command line, as
-`--trees NAME=URL` or `NAME=URL=REVISION`.
+`--trees NAME=URL`, `NAME=URL=REVISION`, or `NAME=URL=REVISION=LINK`.
 
 ## Leave tables out, and let the model grep them
 

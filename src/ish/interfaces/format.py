@@ -4,6 +4,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 from ish.application.answer import Answer, AnswerBlock, AnswerPart, AnswerTerm
+from ish.application.files import Files
 from ish.application.ports.language_model import IMPLIED
 from ish.application.preview import read_lines
 from ish.domain.chunk import Chunk
@@ -33,24 +34,35 @@ UNCONFIRMED_HEADING = (
 )
 
 
-def display_path(path: Path, base: Path | None = None) -> Path:
+def display_path(
+    path: Path, base: Path | None = None, files: Files | None = None
+) -> Path:
     """Return *path* relative to *base*, or to the working directory, when possible.
 
     A server that answers for several callers names the directory each
     one asked about, because its own working directory means nothing to
     them. A caller that resolves the answer against that directory, as
     an editor does, then opens the right file.
+
+    Name a file of a tree on a server from the name of the tree, as
+    *files* knows it, such as ``specs/docs/a.adoc``. Its root on this
+    machine is an empty directory, which tells a reader nothing.
     """
+    named = files.name_of(path) if files is not None else None
+    if named is not None:
+        return Path(named)
     try:
         return path.relative_to(base if base is not None else Path.cwd())
     except ValueError:
         return path
 
 
-def format_chunk_line(chunk: Chunk, base: Path | None = None) -> str:
+def format_chunk_line(
+    chunk: Chunk, base: Path | None = None, files: Files | None = None
+) -> str:
     """Format one chunk in the plain scan output format."""
     return (
-        f"{display_path(chunk.path, base)}{chunk.location.render()}  "
+        f"{display_path(chunk.path, base, files)}{chunk.location.render()}  "
         f"{chunk.kind}  {symbol_of(chunk)}"
     )
 
@@ -60,13 +72,18 @@ def symbol_of(chunk: Chunk) -> str:
     return chunk.symbol or "<anonymous>"
 
 
-def format_result_line(chunk: Chunk, score: float, base: Path | None = None) -> str:
+def format_result_line(
+    chunk: Chunk, score: float, base: Path | None = None, files: Files | None = None
+) -> str:
     """Format one ranked search result."""
-    return f"[{score:.2f}] {format_chunk_line(chunk, base)}"
+    return f"[{score:.2f}] {format_chunk_line(chunk, base, files)}"
 
 
 def format_grep_line(
-    chunk: Chunk, score: float | None = None, base: Path | None = None
+    chunk: Chunk,
+    score: float | None = None,
+    base: Path | None = None,
+    files: Files | None = None,
 ) -> str:
     """Format a result the way a grep-driven editor expects.
 
@@ -76,7 +93,7 @@ def format_grep_line(
     """
     prefix = f"[{score:.2f}] " if score is not None else ""
     return (
-        f"{display_path(chunk.path, base)}:{chunk.start_line}:1:"
+        f"{display_path(chunk.path, base, files)}:{chunk.start_line}:1:"
         f"{prefix}{chunk.kind}  {symbol_of(chunk)}"
     )
 
@@ -87,6 +104,7 @@ def render(
     score: float | None = None,
     *,
     base: Path | None = None,
+    files: Files | None = None,
     text: str | None = None,
     matched: bool = False,
 ) -> str:
@@ -97,21 +115,27 @@ def render(
     path from *base* when one is given, and from the working directory
     otherwise. The text shape shows *text* when it is given, the text of
     the file otherwise. With *matched*, *text* is the part of the chunk
-    that matched the query, and the excerpt says so.
+    that matched the query, and the excerpt says so. Name a file of a
+    tree on a server, and read it, through *files*.
     """
     if shape == "grep":
-        return format_grep_line(chunk, score, base)
+        return format_grep_line(chunk, score, base, files)
     line = (
-        format_chunk_line(chunk, base)
+        format_chunk_line(chunk, base, files)
         if score is None
-        else format_result_line(chunk, score, base)
+        else format_result_line(chunk, score, base, files)
     )
     if shape == "text":
-        return f"{line}\n{format_excerpt(chunk, text, matched)}"
+        return f"{line}\n{format_excerpt(chunk, text, matched, files)}"
     return line
 
 
-def format_excerpt(chunk: Chunk, text: str | None = None, matched: bool = False) -> str:
+def format_excerpt(
+    chunk: Chunk,
+    text: str | None = None,
+    matched: bool = False,
+    files: Files | None = None,
+) -> str:
     """Return the start of the text of *chunk*, indented under its result line.
 
     A heading or a name tells where a chunk is, not what it says. The
@@ -121,7 +145,7 @@ def format_excerpt(chunk: Chunk, text: str | None = None, matched: bool = False)
     cannot be read, so that a reader never takes a part for the whole.
     """
     if text is None:
-        text = read_lines(chunk)
+        text = read_lines(chunk, files=files)
     if text is None:
         return f"{EXCERPT_INDENT}(The text of this chunk cannot be read.)"
     lines = text.strip("\n").splitlines()
@@ -145,9 +169,9 @@ def format_excerpt(chunk: Chunk, text: str | None = None, matched: bool = False)
     return excerpt
 
 
-def format_selection(chunk: Chunk) -> str:
+def format_selection(chunk: Chunk, files: Files | None = None) -> str:
     """Format a selected chunk as an editor-friendly ``path:line`` locator."""
-    return f"{display_path(chunk.path)}:{chunk.start_line}"
+    return f"{display_path(chunk.path, files=files)}:{chunk.start_line}"
 
 
 NOT_COVERED_TEXT = "The documents do not answer this. The closest sources:"
@@ -230,13 +254,14 @@ def format_answer(
     link: Callable[[Chunk], str],
     base: Path | None = None,
     kind_of: Callable[[Chunk], str] | None = None,
+    files: Files | None = None,
 ) -> str:
     """Format an answer as Markdown that a person reads from the top down.
 
     See ``answer_text``, which also returns the sources in the order of
     their numbers.
     """
-    return answer_text(answer, question, link, base, kind_of)[0]
+    return answer_text(answer, question, link, base, kind_of, files=files)[0]
 
 
 def answer_text(
@@ -247,6 +272,7 @@ def answer_text(
     kind_of: Callable[[Chunk], str] | None = None,
     *,
     footnotes: bool = True,
+    files: Files | None = None,
 ) -> tuple[str, list[Chunk]]:
     """Return an answer as Markdown, and its sources in the order of their numbers.
 
@@ -274,7 +300,9 @@ def answer_text(
             if paragraph.strip():
                 lines += [_fill(paragraph), ""]
     lines += unconfirmed_lines(answer)
-    tail, cited = answer_tail(answer, numbers, link, base, kind_of, footnotes=footnotes)
+    tail, cited = answer_tail(
+        answer, numbers, link, base, kind_of, footnotes=footnotes, files=files
+    )
     return "\n".join(lines + tail), cited
 
 
@@ -319,6 +347,7 @@ def answer_tail(
     kind_of: Callable[[Chunk], str] | None = None,
     *,
     footnotes: bool = True,
+    files: Files | None = None,
 ) -> tuple[list[str], list[Chunk]]:
     """Return the lines after the text of an answer, and its sources by number.
 
@@ -342,7 +371,7 @@ def answer_tail(
     for n, chunk in enumerate(cited, 1):
         marker = f"[^{n}]: " if defined else f"{n}. "
         place = f"{chunk.path.name}{chunk.location.render()}"
-        lines.append(f"{marker}[{place}]({link(chunk)})")
+        lines.append(f"{marker}{_linked(place, link(chunk))}")
         # A footnote continues on lines indented by four spaces.
         indent = "    " if defined else " " * len(marker)
         about = [kind_of(chunk)] if kind_of else []
@@ -353,7 +382,8 @@ def answer_tail(
         lines.append(_fill(" · ".join([*about, heading]), indent))
         # A directory does not wrap: a path broken over two lines no longer
         # pastes into a shell.
-        lines.append(f"{indent}{display_path(chunk.path.parent, base).as_posix()}/")
+        directory = display_path(chunk.path.parent, base, files).as_posix()
+        lines.append(f"{indent}{directory}/")
     if answer.searches:
         lines += ["", "## Follow-up searches", ""]
         lines += [_fill(query, "- ", "  ") for query in answer.searches]
@@ -385,6 +415,7 @@ def format_chat(
     *,
     brief: bool,
     kind_of: Callable[[Chunk], str] | None = None,
+    files: Files | None = None,
 ) -> tuple[str, list[Chunk]]:
     """Return one reply of a chat as Markdown, and its sources by number.
 
@@ -398,7 +429,9 @@ def format_chat(
         lines = [NOT_COVERED_TEXT.split(".")[0] + ".", "", *unconfirmed_lines(answer)]
         return "\n".join(lines).rstrip(), []
     if not brief:
-        return answer_text(answer, question, link, kind_of=kind_of, footnotes=False)
+        return answer_text(
+            answer, question, link, kind_of=kind_of, footnotes=False, files=files
+        )
     summary = next((b for b in answer.blocks if b.kind == "summary"), None)
     parts = summary.parts if summary else answer.parts
     text, cited = number_citations(
@@ -408,8 +441,8 @@ def format_chat(
     if cited:
         lines.append("")
         for n, c in enumerate(cited, 1):
-            place = f"{display_path(c.path)}{c.location.render()}"
-            lines.append(f"{n}. [{place}]({link(c)})")
+            place = f"{display_path(c.path, files=files)}{c.location.render()}"
+            lines.append(f"{n}. {_linked(place, link(c))}")
     return "\n".join(lines), cited
 
 
@@ -710,6 +743,11 @@ def quotes_by_chunk(answer: Answer) -> dict[Chunk, list[str]]:
         if text not in kept:
             kept.append(text)
     return found
+
+
+def _linked(place: str, url: str) -> str:
+    """Return *place* as a Markdown link to *url*, or alone when it has no link."""
+    return f"[{place}]({url})" if url else place
 
 
 def _cell(text: str) -> str:

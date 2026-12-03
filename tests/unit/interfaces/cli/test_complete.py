@@ -84,6 +84,16 @@ class TestPathValues:
     def test_a_hidden_directory_is_not_offered(self, project: Path) -> None:
         assert grow("under:/.h", project) == "under:/.h"
 
+    def test_a_tree_on_a_server_is_offered_by_its_name(
+        self, project: Path, tmp_path_factory
+    ) -> None:
+        settings = Settings(
+            cache_dir=str(tmp_path_factory.mktemp("idx")),
+            trees=("specs=https://git.example.invalid/specs.git",),
+        )
+        assert complete("under:/sp", settings, project) == "under:/specs/ "
+        assert "/specs/" in candidates("under:/s", settings, project)
+
     def test_an_unreadable_directory_is_skipped(self, project: Path) -> None:
         locked = project / "locked"
         locked.mkdir()

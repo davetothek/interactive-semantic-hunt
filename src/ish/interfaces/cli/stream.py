@@ -11,6 +11,7 @@ reads the same. A pipe gets the whole answer at its end, as before.
 from collections.abc import Callable
 
 from ish.application.answer import Answer, AnswerBlock
+from ish.application.files import Files
 from ish.domain.chunk import Chunk
 from ish.interfaces.format import (
     answer_head,
@@ -40,17 +41,19 @@ class StreamedAnswer:
         write: Callable[[str], None],
         render: Callable[[str], str] | None = None,
         footnotes: bool = True,
+        files: Files | None = None,
     ) -> None:
         """Write each block through *write*, drawn by *render* when it is given.
 
         Mark citations as footnotes, or with *footnotes* False as ``[n]``,
-        as a chat does.
+        as a chat does. Name a file of a tree on a server through *files*.
         """
         self._question = question
         self._link = link
         self._write = write
         self._render = render
         self._footnotes = footnotes
+        self._files = files
         self._mark = footnote if footnotes else spaced
         self._numbers: dict[Chunk, int] = {}
         self._shown: list[AnswerBlock] = []
@@ -93,6 +96,7 @@ class StreamedAnswer:
             self._link,
             kind_of=kind_of,
             footnotes=self._footnotes,
+            files=self._files,
         )
         return "\n".join(lines + tail)
 
@@ -103,6 +107,7 @@ class StreamedAnswer:
             self._link,
             kind_of=kind_of,
             footnotes=self._footnotes,
+            files=self._files,
         )
         return text
 

@@ -10,6 +10,7 @@ import os
 import shutil
 import sys
 from collections.abc import Callable
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from ish import bootstrap
@@ -30,6 +31,7 @@ from ish.interfaces.python.api import Ish
 from ish.settings import Settings
 
 if TYPE_CHECKING:
+    from ish.application.files import Files
     from ish.interfaces.cli.stream import StreamedAnswer
 
 log = logging.getLogger("ish.cli")
@@ -55,7 +57,9 @@ def _run_query(args: CliArgs) -> int:
             text, matched = (
                 ish.excerpt(chunk, args.query) if shape == "text" else (None, False)
             )
-            line = render(chunk, shape, score, text=text, matched=matched)
+            line = render(
+                chunk, shape, score, files=ish.files, text=text, matched=matched
+            )
             sys.stdout.write(f"{line}\n")
     return 0
 
@@ -89,7 +93,14 @@ def _run_ask(args: CliArgs) -> int:
     line = ProgressLine()
     ticker = Ticker()
     with Ish(args.path, settings=args.settings) as ish:
-        stream = streamed(args.settings, args.query, ish.link, ticker, brief=args.brief)
+        stream = streamed(
+            args.settings,
+            args.query,
+            ish.link,
+            ticker,
+            brief=args.brief,
+            files=ish.files,
+        )
         try:
             ish.index(on_progress=line.show)
             line.clear()
@@ -113,7 +124,9 @@ def _run_ask(args: CliArgs) -> int:
         elif args.brief:
             text = format_brief(answer)
         else:
-            text = format_answer(answer, args.query, ish.link, kind_of=ish.kind_of)
+            text = format_answer(
+                answer, args.query, ish.link, kind_of=ish.kind_of, files=ish.files
+            )
         usage = format_usage(answer_usage(answer), versions=versions())
         show_answer(args.settings, text, usage, brief=args.brief)
     return 0 if answer.covered else 2
@@ -139,12 +152,14 @@ def streamed(
     ticker: Ticker,
     *,
     brief: bool,
+    files: "Files | None" = None,
 ) -> "StreamedAnswer | None":
     """Return what shows a full answer on a terminal as it is written, or None.
 
     A pipe and a brief answer get the whole text at its end, as before.
     Write each block above the busy line, and draw it as ``show_answer``
-    draws the rest of the answer.
+    draws the rest of the answer. Name a file of a tree on a server
+    through *files*.
     """
     if brief or not sys.stdout.isatty():
         return None
@@ -159,7 +174,9 @@ def streamed(
             width = min(shutil.get_terminal_size().columns, MAX_WIDTH)
             return rendered(text, width=width, color=color, theme=settings.render_theme)
 
-    return StreamedAnswer(question, link, write=ticker.above, render=render)
+    return StreamedAnswer(
+        question, link, write=ticker.above, render=render, files=files
+    )
 
 
 def show_answer(settings: Settings, answer: str, usage: str, *, brief: bool) -> None:
@@ -238,7 +255,7 @@ def _run_tui(args: CliArgs) -> int:
 
     if selected:
         chunk, _score = selected
-        sys.stdout.write(f"{format_selection(chunk)}\n")
+        sys.stdout.write(f"{format_selection(chunk, ish.files)}\n")
     return 0
 
 
@@ -290,8 +307,9 @@ def _run_chat(args: CliArgs) -> int:
 
 def _run_scan(args: CliArgs) -> int:
     """Scan the path and list every chunk in the plain output format."""
-    for chunk in Ish(args.path, settings=args.settings).scan():
-        sys.stdout.write(f"{render(chunk, args.settings.format)}\n")
+    ish = Ish(args.path, settings=args.settings)
+    for chunk in ish.scan():
+        sys.stdout.write(f"{render(chunk, args.settings.format, files=ish.files)}\n")
     return 0
 
 
@@ -387,9 +405,11 @@ def main(argv: list[str] | None = None) -> int:
         return _run_forget(args)
     if args.settings.sweep:
         return _run_sweep(args)
-    if not args.path.exists():
+    located = bootstrap.locate(args.settings, args.path)
+    if located is None:
         log.error("Path does not exist: %s", args.path)
         return 1
+    args = replace(args, path=located)
 
     try:
         if args.settings.refresh:

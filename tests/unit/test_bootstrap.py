@@ -2109,6 +2109,48 @@ class TestTreesOnAServer:
         search.close()
         assert paths == {self.root() / "docs/spec.py"}
 
+    def test_a_search_of_a_place_in_the_tree_reads_that_place_alone(
+        self, project, server, offline
+    ) -> None:
+        server.put("top.md", b"# Top\n\nThe watchdog.\n")
+        settings = self.settings()
+        bootstrap.refresh_indexes(settings, project)
+        search = bootstrap.build_search(settings, self.root() / "docs")
+        paths = {m.chunk.path for m in search.search("watchdog", limit=10)}
+        search.close()
+        assert paths == {self.root() / "docs/spec.py"}
+
+    def test_a_place_is_found_on_the_disk_first_then_in_a_tree(
+        self, project, monkeypatch
+    ) -> None:
+        settings = self.settings()
+        monkeypatch.chdir(project)
+        assert bootstrap.locate(settings, Path("a")) == Path("a")
+        assert bootstrap.locate(settings, Path("specs/docs")) == self.root() / "docs"
+        assert bootstrap.locate(settings, Path("other/docs")) is None
+        (project / "specs").mkdir()
+        assert bootstrap.locate(settings, Path("specs")) == Path("specs")
+
+    def test_a_chunk_of_a_tree_links_to_its_page(self, project) -> None:
+        from ish.domain.chunk import Chunk
+
+        def page(entry: str, path: Path) -> str:
+            settings = Settings(git=False, trees=(entry,))
+            found = Chunk(path, "", "function", "python", "f", 3, 4)
+            return bootstrap.build_link_resolver(settings, project).link(found)
+
+        named = self.root() / "docs/spec.py"
+        assert page("specs=https://github.com/acme/hw", named) == (
+            "https://github.com/acme/hw/blob/HEAD/docs/spec.py#L3-L4"
+        )
+        assert page(
+            "specs=https://git.example.invalid/hw==https://w/{path}", named
+        ) == ("https://w/docs/spec.py")
+        assert page("specs=https://git.example.invalid/hw", named) == ""
+        assert page("specs=https://git.example.invalid/hw", project / "a.py") == (
+            f"{(project / 'a.py').as_uri()}#L3-4"
+        )
+
     def test_a_server_that_is_down_skips_its_tree(
         self, project, server, offline, caplog
     ) -> None:
