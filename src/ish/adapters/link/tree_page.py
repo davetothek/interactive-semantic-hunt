@@ -2,7 +2,7 @@
 
 A tree on a server has a root on this machine that stays empty, so a
 link to a file under it opens nothing. Link to the page of the file on
-the host instead. A ``[[trees]]`` entry can give the page as a template,
+the host instead. A ``[[sources]]`` entry can give the page as a template,
 and ``page_template()`` writes one for the hosts it knows from the URL.
 A template holds ``{path}``, and may hold ``{start}`` and ``{end}``, the
 first and last line of the chunk.

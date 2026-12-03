@@ -81,7 +81,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Port | `src/ish/application/ports/login_store.py` | `LoginStore` Protocol and `Login`, the hash of a login token as a server keeps it |
 | Port | `src/ish/application/ports/login.py` | `Login` Protocol, `SignedIn`, and `LoginError`: sign this machine in to a server |
 | Application | `src/ish/application/files.py` | `Files`: read a file from the disk, or from the source whose root holds it |
-| Application | `src/ish/application/trees.py` | `Tree`, `parse_trees()`: the trees on a server of the `trees` option |
+| Application | `src/ish/application/named_sources.py` | `NamedSource`, `parse_sources()`: the places of the `sources` option |
 | Application | `src/ish/application/scan.py` | Scan use case: discover, accept, parse |
 | Application | `src/ish/application/index.py` | Index use case: staleness, orphans, embedding |
 | Application | `src/ish/application/search.py` | Search use case: refresh once, then query |

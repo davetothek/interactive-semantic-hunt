@@ -20,7 +20,7 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
 
 
 def _run(world: World, *words: str) -> int:
-    return main([*words, "--no-git", "--trees", world.entry])
+    return main([*words, "--no-git", "--sources", world.entry])
 
 
 def test_a_result_names_the_tree(world: World, capsys) -> None:
@@ -79,7 +79,7 @@ class TestFolders:
 
     @staticmethod
     def _shown(folders, capsys, *words: str) -> list[str]:
-        trees = ["--trees", *folders.settings.trees]
+        trees = ["--sources", *folders.settings.sources]
         assert main([*words, "--no-git", "--format", "grep", *trees]) == 0
         return sorted(
             line.split(":")[0] for line in capsys.readouterr().out.splitlines()

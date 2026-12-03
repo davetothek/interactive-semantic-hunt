@@ -39,8 +39,8 @@ class World:
 
     @property
     def entry(self) -> str:
-        """Return the entry of the ``trees`` option that names the tree."""
-        return self.settings.trees[0]
+        """Return the entry of the ``sources`` option that names the tree."""
+        return self.settings.sources[0]
 
     @property
     def root(self) -> Path:
@@ -64,7 +64,7 @@ def make_world(
     entry = f"{TREE}=svn+https://svn.example.invalid/hw/trunk=7"
     if link:
         entry += f"={link}"
-    settings = Settings(git=False, trees=(entry,))
+    settings = Settings(git=False, sources=(entry,))
     bootstrap.refresh_indexes(settings, project)
     return World(project, settings, source)
 
@@ -104,6 +104,6 @@ def make_folders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Folders:
     entries = tuple(
         f"{name}=svn+https://svn.example.invalid/{name}=7" for name in FOLDERS
     )
-    settings = Settings(git=False, trees=entries)
+    settings = Settings(git=False, sources=entries)
     bootstrap.refresh_indexes(settings, project)
     return Folders(project, settings)

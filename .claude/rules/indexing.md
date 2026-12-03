@@ -118,7 +118,7 @@ paths:
 
 ## Trees on a server
 
-- A tree of the `trees` option has a root beside the indexes,
+- The tree of a source of the `sources` option has a root beside the indexes,
   `index_dir/trees/NAME`. The directory stays empty. Never write the text
   of a file of the tree to disk.
 - Read every file through `Files`. A path under the root of a tree reads
@@ -137,7 +137,7 @@ paths:
 - Every search reads the index of each tree beside its own. A search
   never asks a server. `refresh_indexes()` visits the trees last, and a
   tree whose server fails stops alone.
-- A file in a tree cannot set `trees`, because the option chooses where
+- A file in a tree cannot set `sources`, because the option chooses where
   the credentials of the user go.
 - ish keeps no credential of a server. Ask `svn` or `git credential
   fill` for the one the user saved, and never prompt.

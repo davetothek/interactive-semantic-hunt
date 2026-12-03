@@ -2036,19 +2036,19 @@ class TestTreesOnAServer:
 
     def settings(self) -> Settings:
         return Settings(
-            git=False, trees=("specs=svn+https://svn.example.invalid/hw=7",)
+            git=False, sources=("specs=svn+https://svn.example.invalid/hw=7",)
         )
 
     def root(self) -> Path:
         return bootstrap.index_dir(self.settings()).resolve() / "trees" / "specs"
 
     def test_no_option_and_no_store_give_no_tree(self) -> None:
-        assert bootstrap.tree_roots(Settings()) == {}
-        assert bootstrap.tree_roots(replace(self.settings(), no_cache=True)) == {}
+        assert bootstrap.source_roots(Settings()) == {}
+        assert bootstrap.source_roots(replace(self.settings(), no_cache=True)) == {}
         assert bootstrap.build_files(Settings()).roots == ()
 
     def test_each_tree_has_a_root_beside_the_indexes(self, project, server) -> None:
-        (root,) = bootstrap.tree_roots(self.settings())
+        (root,) = bootstrap.source_roots(self.settings())
         assert root == self.root()
         files = bootstrap.build_files(self.settings())
         assert files.roots == (root,)
@@ -2068,7 +2068,7 @@ class TestTreesOnAServer:
 
         monkeypatch.setitem(file_source.FILE_SOURCES, "git", build)
         settings = Settings(
-            git=False, trees=("lib=git+https://git.example.invalid/hw/lib.git=v1",)
+            git=False, sources=("lib=git+https://git.example.invalid/hw/lib.git=v1",)
         )
         (root,) = bootstrap.build_files(settings).roots
         assert root.name == "lib"
@@ -2135,7 +2135,7 @@ class TestTreesOnAServer:
         from ish.domain.chunk import Chunk
 
         def page(entry: str, path: Path) -> str:
-            settings = Settings(git=False, trees=(entry,))
+            settings = Settings(git=False, sources=(entry,))
             found = Chunk(path, "", "function", "python", "f", 3, 4)
             return bootstrap.build_link_resolver(settings, project).link(found)
 

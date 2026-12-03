@@ -40,6 +40,7 @@ from ish.application.filters import build_result_filter as make_result_filter
 from ish.application.grepable import listing, parse_grepable
 from ish.application.index import Index
 from ish.application.languages import LanguageResolver, resolve_with
+from ish.application.named_sources import NamedSource, parse_sources
 from ish.application.ports.chunk_source import ChunkSource
 from ish.application.ports.embedder import Embedder
 from ish.application.ports.language_model import LanguageModel, LanguageModelError
@@ -55,7 +56,6 @@ from ish.application.progress import REFRESH, Progress, ProgressCallback
 from ish.application.ranking import ResultFilter
 from ish.application.scan import Scan
 from ish.application.search import Search
-from ish.application.trees import Tree, parse_trees
 from ish.domain.chunk import Chunk
 from ish.settings import (
     LDAP_PASSWORD_ENV_VAR,
@@ -556,7 +556,7 @@ def build_link_resolver(settings: Settings, root: Path) -> LinkResolver:
     links: LinkResolver = (
         BaseUrl(settings.link_base, root) if settings.link_base else FileUri()
     )
-    trees = tree_roots(settings)
+    trees = source_roots(settings)
     if not trees:
         return links
     templates = {
@@ -598,17 +598,17 @@ def catalog(settings: Settings) -> IndexCatalog:
     return IndexCatalog(index_dir(settings))
 
 
-def tree_roots(settings: Settings) -> dict[Path, Tree]:
-    """Return each tree of the ``trees`` option by its root on this machine.
+def source_roots(settings: Settings) -> dict[Path, NamedSource]:
+    """Return each source of the ``sources`` option by the root of its tree here.
 
     The root is a directory beside the indexes, named after the tree. It
     stays empty: it gives each file of the tree a path, and the index a
     tree to describe. A run that leaves no index reads no tree.
     """
-    if settings.no_cache or not settings.trees:
+    if settings.no_cache or not settings.sources:
         return {}
     base = tree_base(settings)
-    return {base / tree.name: tree for tree in parse_trees(settings.trees)}
+    return {base / tree.name: tree for tree in parse_sources(settings.sources)}
 
 
 def tree_base(settings: Settings) -> Path:
@@ -641,7 +641,7 @@ def build_files(settings: Settings, *, indexed: bool = False) -> Files:
     a preview and an answer read the text the chunks were made from. A
     refresh must read the newest version, so it never asks for that.
     """
-    roots = tree_roots(settings)
+    roots = source_roots(settings)
     if not roots:
         return Files()
     from ish.adapters.file_source import FILE_SOURCES
@@ -1148,7 +1148,7 @@ def refresh_indexes(
     repository *root* belongs to as well, wherever on disk they are. One
     server then keeps a repository current, its worktrees included.
 
-    Visit each tree of the ``trees`` option last, because a search reads
+    Visit the tree of each source of the ``sources`` option last, because a search reads
     each of them beside its own. Leave out of the result a tree whose
     server could not be reached.
     """

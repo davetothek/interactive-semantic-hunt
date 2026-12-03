@@ -2,7 +2,7 @@
 
 A file source lists the files of a tree with a stamp for each, and reads
 one file, the ``FileSource`` port. Write a class whose constructor takes
-the URL and the revision of the ``trees`` entry:
+the URL and the revision of the ``sources`` entry:
 
     class MySource:
         def __init__(self, url: str, revision: str = "") -> None: ...
@@ -15,7 +15,7 @@ To add a server to ish:
 
 1. Write the class in a new module in this package, beside the others.
 2. Add one line to ``FILE_SOURCES`` below, keyed by the kind that
-   ``Tree.kind`` gives for its URLs.
+   ``NamedSource.kind`` gives for its URLs.
 """
 
 from collections.abc import Callable

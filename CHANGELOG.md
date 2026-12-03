@@ -10,21 +10,21 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- A tree name may hold a folder, such as `hwe/fw-specs`. `ish "q" hwe/`
-  searches every tree in the folder, and `under:^/(hwe|sys)/` keeps two
+- A source name may hold a folder, such as `hwe/fw-specs`. `ish "q" hwe/`
+  searches every source in the folder, and `under:^/(hwe|sys)/` keeps two
   folders.
 
-- The `trees` option indexes a tree of a Subversion repository with no
+- The `sources` option indexes a tree of a Subversion repository with no
   checkout, and every search reads it beside its own tree. An entry is a
-  `[[trees]]` table with `name`, `url`, and an optional `revision`, such
+  `[[sources]]` table with `name`, `url`, and an optional `revision`, such
   as `url = "svn+https://svn.example.com/hw/trunk/docs"`. ish lists the
   tree with `svn list` and reads each file with `svn cat`, into memory,
   so no text of it is written to disk. A preview and an answer read the
   file from the server again. `ish --refresh` and `ish-serve` bring each
   tree up to date and read only the files whose revision moved. A file in
-  a tree cannot set `trees`.
+  a tree cannot set `sources`.
 
-- The `trees` option also indexes a tree of a git repository over HTTP,
+- The `sources` option also indexes a tree of a git repository over HTTP,
   with no clone, such as `url = "https://git.example.com/hw/fw.git"`.
   ish speaks version 2 of the git protocol and asks for the trees of one
   commit with no file in them, then for each file it reads. Any host
@@ -39,7 +39,7 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   tree: `ish "watchdog" specs/docs`, or the `path` of an MCP tool. A text
   excerpt reads the server. A link opens the web page of the file on
   GitHub, GitLab, Bitbucket, Gerrit, Gitea, or Subversion over HTTP, or
-  the page that the `link` of a `[[trees]]` entry gives. `under:`
+  the page that the `link` of a `[[sources]]` entry gives. `under:`
   completes the name of a tree, and `index_status` counts the trees.
 
 - The `encodings` option names the encodings to try for a source file

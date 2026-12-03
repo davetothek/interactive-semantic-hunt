@@ -683,22 +683,22 @@ class TestTheLdapPasswordIsNoOption:
         )
 
 
-class TestTrees:
-    """A tree on a server is a table in the user file. A tree's file cannot add one."""
+class TestSources:
+    """A source is a table in the user file. A tree's file cannot add one."""
 
     TABLE = (
-        "[[trees]]\n"
+        "[[sources]]\n"
         "name = 'specs'\n"
         "url = 'svn+https://svn.example.invalid/hw/trunk'\n"
         "revision = '48211'\n"
-        "[[trees]]\n"
+        "[[sources]]\n"
         "name = 'fw'\n"
         "url = 'https://git.example.invalid/fw.git'\n"
     )
 
     def test_a_table_in_the_user_file(self, tmp_path) -> None:
         _write(user_config_path(), self.TABLE)
-        assert load_settings(start=tmp_path, environ={}).trees == (
+        assert load_settings(start=tmp_path, environ={}).sources == (
             "specs=svn+https://svn.example.invalid/hw/trunk=48211",
             "fw=https://git.example.invalid/fw.git",
         )
@@ -706,12 +706,12 @@ class TestTrees:
     def test_a_link_with_no_revision_keeps_its_place(self, tmp_path) -> None:
         _write(
             user_config_path(),
-            "[[trees]]\n"
+            "[[sources]]\n"
             "name = 'fw'\n"
             "url = 'https://git.example.invalid/fw.git'\n"
             "link = 'https://web/{path}?at=main'\n",
         )
-        assert load_settings(start=tmp_path, environ={}).trees == (
+        assert load_settings(start=tmp_path, environ={}).sources == (
             "fw=https://git.example.invalid/fw.git==https://web/{path}?at=main",
         )
 
@@ -719,7 +719,7 @@ class TestTrees:
         """A tree that names a server chooses where the credentials of the user go."""
         _write(tmp_path / CONFIG_FILENAME, "limit = 9\n" + self.TABLE)
         settings = load_settings(start=tmp_path, environ={})
-        assert settings.trees == ()
+        assert settings.sources == ()
         assert settings.limit == 9
 
 
