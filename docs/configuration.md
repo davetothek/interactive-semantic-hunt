@@ -92,20 +92,20 @@ directory than to name each suffix.
 ## Index a tree on a server
 
 ish can index a tree of a Subversion or a git repository with no
-checkout and no clone. Name each tree in `trees`, in the user file
+checkout and no clone. Name each tree in `sources`, in the user file
 `~/.config/ish/config.toml`:
 
 ```toml
-[[trees]]
+[[sources]]
 name = "specs"
 url = "svn+https://svn.example.com/hw/trunk/docs"
 
-[[trees]]
+[[sources]]
 name = "release"
 url = "svn://svn.example.com/hw/tags/2.1/docs"
 revision = "48211"
 
-[[trees]]
+[[sources]]
 name = "firmware"
 url = "https://git.example.com/hw/firmware.git"
 revision = "main"
@@ -143,37 +143,37 @@ revision = "main"
 - The tree has a root beside the indexes, such as
   `~/.local/share/ish/trees/specs`. The directory stays empty.
 
-### Folders of trees
+### Folders of sources
 
-A `/` in a name puts the tree in a folder. Use a folder to sort trees
-into groups, as directories such as `hwe/`, `swe/`, and `sys/` sort a
+A `/` in a name puts the source in a folder. Use a folder to sort
+sources into groups, as directories such as `hwe/`, `swe/`, and `sys/` sort a
 checkout:
 
 ```toml
-[[trees]]
+[[sources]]
 name = "hwe/fw-specs"
 url = "https://git.example.com/hw/fw-specs.git"
 
-[[trees]]
+[[sources]]
 name = "hwe/board"
 url = "svn+https://svn.example.com/hw/board/trunk"
 
-[[trees]]
+[[sources]]
 name = "sys/specs"
 url = "https://git.example.com/sys/specs.git"
 ```
 
 - A result names the file with the folder, such as
   `hwe/fw-specs/docs/timer.adoc:40-52`.
-- `ish "watchdog" hwe/fw-specs` searches one tree, and
-  `ish "watchdog" hwe/` searches every tree in the folder.
+- `ish "watchdog" hwe/fw-specs` searches one source, and
+  `ish "watchdog" hwe/` searches every source in the folder.
 - `under:` matches a file of a tree by the path a result shows, with a
-  `/` before it. `under:^/hwe/fw-specs/` keeps one tree, `under:^/hwe/`
+  `/` before it. `under:^/hwe/fw-specs/` keeps one source, `under:^/hwe/`
   keeps one folder, and `under:^/(hwe|sys)/` keeps two. The root of the
   tree on this machine matches nothing. A file on the disk matches by
   its whole path.
-- A tree cannot sit inside another tree, so `hwe` and `hwe/fw-specs`
-  cannot both name a tree.
+- A source cannot sit inside another source, so `hwe` and
+  `hwe/fw-specs` cannot both name a source.
 
 ### Links to a file of a tree
 
@@ -194,7 +194,7 @@ REV is the `revision`, or `HEAD` without one. Give any other host a
 `link`, a template with `{path}`, `{start}`, and `{end}`:
 
 ```toml
-[[trees]]
+[[sources]]
 name = "firmware"
 url = "https://git.example.com/hw/firmware.git"
 link = "https://git.example.com/hw/firmware/view/main/{path}#L{start}"
@@ -228,10 +228,10 @@ that does not allow one gives an error that says so.
   it with no prompt, so a missing credential fails at once. Save one
   with `git` first, such as with a clone over HTTP.
 
-A file in a tree cannot set `trees`, because a tree that names a server
+A file in a tree cannot set `sources`, because a tree that names a server
 chooses where the credentials of the user go. Name trees in the user
 file, in a file named with `--config`, or on the command line, as
-`--trees NAME=URL`, `NAME=URL=REVISION`, or `NAME=URL=REVISION=LINK`.
+`--sources NAME=URL`, `NAME=URL=REVISION`, or `NAME=URL=REVISION=LINK`.
 
 ## Leave tables out, and let the model grep them
 

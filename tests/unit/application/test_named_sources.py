@@ -1,29 +1,29 @@
-"""Test the reading of the trees option."""
+"""Test the reading of the sources option."""
 
 import pytest
 
-from ish.application.trees import Tree, parse_trees
+from ish.application.named_sources import NamedSource, parse_sources
 
 
 class TestParse:
     """Verify each entry gives a name, a URL, and a revision."""
 
     def test_an_entry_with_and_without_a_revision(self) -> None:
-        assert parse_trees(
+        assert parse_sources(
             [
                 "specs=svn+https://svn.example.invalid/hw/trunk=48211",
                 " fw = https://x/fw.git ",
             ]
         ) == (
-            Tree("specs", "svn+https://svn.example.invalid/hw/trunk", "48211"),
-            Tree("fw", "https://x/fw.git"),
+            NamedSource("specs", "svn+https://svn.example.invalid/hw/trunk", "48211"),
+            NamedSource("fw", "https://x/fw.git"),
         )
 
     def test_a_link_comes_last_and_may_hold_the_separator(self) -> None:
-        assert parse_trees(
+        assert parse_sources(
             ["fw=https://x/fw.git=main=https://web/browse/{path}?at=main#{start}"]
         ) == (
-            Tree(
+            NamedSource(
                 "fw",
                 "https://x/fw.git",
                 "main",
@@ -45,18 +45,18 @@ class TestParse:
     )
     def test_a_name_that_cannot_name_a_directory_fails(self, entry: str) -> None:
         with pytest.raises(ValueError, match="no usable name"):
-            parse_trees([entry])
+            parse_sources([entry])
 
     def test_a_url_with_no_scheme_fails(self) -> None:
         with pytest.raises(ValueError, match="no URL with a scheme"):
-            parse_trees(["specs=svn.example.invalid/hw"])
+            parse_sources(["specs=svn.example.invalid/hw"])
 
     def test_a_name_used_twice_fails(self) -> None:
         with pytest.raises(ValueError, match="names 'a' twice"):
-            parse_trees(["a=https://x/one.git", "a=https://x/two.git"])
+            parse_sources(["a=https://x/one.git", "a=https://x/two.git"])
 
     def test_a_name_puts_a_tree_in_a_folder(self) -> None:
-        trees = parse_trees(["hwe/fw=https://x/fw.git", "hwe/specs=svn://x/hw"])
+        trees = parse_sources(["hwe/fw=https://x/fw.git", "hwe/specs=svn://x/hw"])
         assert [tree.name for tree in trees] == ["hwe/fw", "hwe/specs"]
 
     @pytest.mark.parametrize(
@@ -67,11 +67,11 @@ class TestParse:
         ],
     )
     def test_a_tree_inside_another_tree_fails(self, entries) -> None:
-        with pytest.raises(ValueError, match="'hwe/fw' inside the tree 'hwe'"):
-            parse_trees(entries)
+        with pytest.raises(ValueError, match="'hwe/fw' inside the source 'hwe'"):
+            parse_sources(entries)
 
     def test_a_name_that_only_starts_alike_is_another_tree(self) -> None:
-        trees = parse_trees(["hwe=https://x/a.git", "hwe-fw=https://x/b.git"])
+        trees = parse_sources(["hwe=https://x/a.git", "hwe-fw=https://x/b.git"])
         assert len(trees) == 2
 
 
@@ -91,5 +91,5 @@ class TestKind:
         ],
     )
     def test_the_scheme_decides(self, url: str, kind: str, address: str) -> None:
-        tree = Tree("t", url)
+        tree = NamedSource("t", url)
         assert (tree.kind, tree.address) == (kind, address)

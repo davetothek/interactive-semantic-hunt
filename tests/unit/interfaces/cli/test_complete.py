@@ -89,7 +89,7 @@ class TestPathValues:
     ) -> None:
         settings = Settings(
             cache_dir=str(tmp_path_factory.mktemp("idx")),
-            trees=("specs=https://git.example.invalid/specs.git",),
+            sources=("specs=https://git.example.invalid/specs.git",),
         )
         assert complete("under:/sp", settings, project) == "under:/specs/ "
         assert "/specs/" in candidates("under:/s", settings, project)
@@ -99,7 +99,7 @@ class TestPathValues:
     ) -> None:
         settings = Settings(
             cache_dir=str(tmp_path_factory.mktemp("idx")),
-            trees=(
+            sources=(
                 "hwe/fw=https://git.example.invalid/fw.git",
                 "hwe/specs=https://git.example.invalid/specs.git",
             ),

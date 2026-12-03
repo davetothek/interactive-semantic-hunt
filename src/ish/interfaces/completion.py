@@ -76,7 +76,7 @@ def _values_for(key: str, settings: Settings, root: Path) -> Sequence[str]:
 def _trees(settings: Settings) -> list[str]:
     """Return each tree on a server, and each folder above one, as ``/NAME/``."""
     found: dict[str, None] = {}
-    for tree in bootstrap.tree_roots(settings).values():
+    for tree in bootstrap.source_roots(settings).values():
         parts = tree.name.split("/")
         for end in range(1, len(parts) + 1):
             found["/" + "/".join(parts[:end]) + "/"] = None

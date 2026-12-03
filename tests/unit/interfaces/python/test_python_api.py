@@ -919,7 +919,7 @@ class TestFiles:
 
     def test_the_files_are_built_once_from_the_trees_option(self, tmp_path) -> None:
         settings = Settings(
-            trees=("specs=svn://svn.example.invalid/hw",),
+            sources=("specs=svn://svn.example.invalid/hw",),
             cache_dir=str(tmp_path / "ix"),
         )
         ish = Ish(tmp_path, settings=settings)
