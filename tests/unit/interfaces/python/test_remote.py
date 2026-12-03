@@ -198,6 +198,22 @@ class TestSearch:
         RemoteIsh(settings).search("exposure")
         assert server.searches[0][3:] == ((), "", ())
 
+    def test_a_label_of_the_call_travels(self, server: Server) -> None:
+        RemoteIsh(_settings()).search("exposure", label=["hwe,sys", "specs"])
+        assert server.labels == [("hwe,sys", "specs")]
+
+    def test_a_label_in_the_query_travels_as_the_argument(self, server: Server) -> None:
+        """The check that the server reads a label sees one typed in the query."""
+        RemoteIsh(_settings()).search("label:hwe exposure", label=["sys"])
+        assert server.searches[0][0] == "label:hwe exposure"
+        assert server.labels == [("hwe",)]
+
+    def test_a_label_of_the_settings_stays_on_this_machine(
+        self, server: Server
+    ) -> None:
+        RemoteIsh(_settings(label=("hwe",))).search("exposure")
+        assert server.labels == [()]
+
 
 class TestAsk:
     def test_the_model_reads_the_text_the_server_sent(
@@ -230,6 +246,12 @@ class TestAsk:
         remote = RemoteIsh(_settings(lang=("python",)))
         remote.ask(QUESTION, lang=["markdown"], under="docs", type=["doc"])
         assert server.calls[0][2:] == (("markdown",), "docs", ("doc",))
+
+    def test_a_label_in_the_question_travels_as_the_argument(
+        self, server: Server, model: Model
+    ) -> None:
+        RemoteIsh(_settings()).ask(f"label:hwe {QUESTION}")
+        assert server.labels[0] == ("hwe",)
 
     def test_a_search_that_finds_nothing_asks_no_model(
         self, server: Server, monkeypatch

@@ -25,6 +25,7 @@ from ish.application.answer import (
 )
 from ish.application.candidates import candidates
 from ish.application.files import Files
+from ish.application.filters import parse_query
 from ish.application.glossary import Glossary
 from ish.application.ports.language_model import LanguageModel
 from ish.domain.chunk import Chunk
@@ -87,8 +88,8 @@ class RemoteIsh:
     ) -> str:
         """Return the results of the server as lines, best first.
 
-        The server reads ``lang:``, ``under:``, and ``type:`` out of
-        *query*, and writes each path from the top of its tree. Write
+        The server reads ``lang:``, ``under:``, ``type:``, and ``label:``
+        out of *query*, and writes each path from the top of its tree. Write
         each line in *shape*, or in ``format`` when no shape is given.
         Return an empty text when nothing matches.
         """
@@ -99,7 +100,7 @@ class RemoteIsh:
             lang=lang,
             under=under,
             type=type,
-            label=label,
+            label=_labels(query, label),
         )
 
     def ask(
@@ -127,6 +128,7 @@ class RemoteIsh:
         *on_block*, as for ``Ish.ask``.
         """
         self.prepare(brief)
+        label = _labels(question, label)
         limit = (
             self.settings.rerank_candidates
             if self._reranker
@@ -235,3 +237,14 @@ class RemoteIsh:
     def kind_of(self, chunk: Chunk) -> str:
         """Return the type the server gave for *chunk*."""
         return self._source.kind_of(chunk)
+
+
+def _labels(query: str, label: Sequence[str]) -> tuple[str, ...]:
+    """Return the labels a call asks for: those of *query*, else *label*.
+
+    A server reads ``label:`` out of the query, and a word of the query
+    wins over the argument, as it does in a local search. Send the
+    labels as the argument too, so the chunk source can check that the
+    server reads them. A server of an older release ignores both.
+    """
+    return parse_query(query)[1].label or tuple(label)

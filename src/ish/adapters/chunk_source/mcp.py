@@ -71,7 +71,7 @@ class McpChunkSource:
     ) -> str:
         """Return the lines ``search_code`` answers with, or an empty text."""
         arguments = {"query": query, "limit": limit, "format": shape}
-        text = self._client.call(
+        text = self._call(
             "search_code", arguments | _narrowing(lang, under, type, label)
         )
         nothing = f"{NO_RESULTS} {query.strip()!r} under "
@@ -81,7 +81,7 @@ class McpChunkSource:
         """Return the text that the read-only *tool* of the server answers with."""
         if tool not in READ_TOOLS:
             raise ChunkSourceError(f"{tool!r} is not a tool that reads the server.")
-        return self._client.call(tool, dict(arguments))
+        return self._call(tool, dict(arguments))
 
     def sources(
         self,
@@ -100,7 +100,7 @@ class McpChunkSource:
         """
         arguments = {"query": query, "limit": limit}
         try:
-            text = self._client.call(
+            text = self._call(
                 "sources", arguments | _narrowing(lang, under, type, label)
             )
         except ChunkSourceError as exc:
@@ -127,6 +127,12 @@ class McpChunkSource:
                 "cannot read. Install the same ish release on both machines."
             ) from exc
         return Sources(chunks, terms)
+
+    def _call(self, tool: str, arguments: dict[str, Any]) -> str:
+        """Call *tool*, after a check that the server reads a label it gets."""
+        if arguments.get("label"):
+            self._client.require(tool, "label")
+        return self._client.call(tool, arguments)
 
     def link(self, chunk: Chunk) -> str:
         """Return the URL the server gave for *chunk*, or an empty text."""

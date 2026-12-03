@@ -180,6 +180,30 @@ class TestSources:
             "under": ".",
         }
 
+    def test_a_server_that_reads_no_label_gets_no_call(self) -> None:
+        """A server of 0.14.1 ignores a label and returns results it did not narrow."""
+        for tool in ("search_code", "sources", "list_chunks"):
+            running = _serving(tool, lambda arguments: "a.md:1-2  section  A")
+            try:
+                source = _source(running)
+                with pytest.raises(ChunkSourceError, match=f"filter {tool} by label"):
+                    if tool == "search_code":
+                        source.search("x", 5, "plain", label=["hwe"])
+                    elif tool == "sources":
+                        source.sources("x", 5, label=["hwe"])
+                    else:
+                        source.read(tool, {"label": ["hwe"]})
+                methods = [json.loads(line)["method"] for line in running.calls]
+            finally:
+                running.close()
+            assert "tools/call" not in methods
+
+    def test_no_label_asks_for_no_tool_list(self, served: Running) -> None:
+        _source(served).search("exposure", 5, "plain", type=["doc"])
+        assert json.loads(served.calls[-1])["method"] == "tools/call"
+        methods = [json.loads(line)["method"] for line in served.calls[-3:]]
+        assert "tools/list" not in methods
+
     def test_the_labels_travel(self, served: Running) -> None:
         _source(served).sources("exposure", 7, label=["hwe,sys", "specs"])
         assert _arguments(served) == {

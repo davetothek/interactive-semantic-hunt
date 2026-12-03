@@ -15,6 +15,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   with a label. `label:hwe,sys` takes either label, and two `label:`
   words take both. A label is read at query time, so a change of a
   label needs no new index. A directory with no entry has no label.
+  `ish remote` with a label stops with an error when the server runs a
+  release that cannot filter by label, so it never shows results that
+  the server did not narrow.
 
 - A `[[sources]]` entry with `path` in place of `url` names a directory
   on the disk. Every search reads it, `ish --refresh` and `ish-serve`
