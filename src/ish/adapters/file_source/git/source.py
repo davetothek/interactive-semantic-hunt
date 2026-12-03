@@ -35,7 +35,8 @@ BATCH = 64
 # server again, so a server that answers previews follows the branch.
 SETTLE_SECONDS = 300
 
-_COMMIT_ID = re.compile(r"[0-9a-f]{40}")
+# The id of a git object, such as a commit or a blob.
+_OBJECT_ID = re.compile(r"[0-9a-f]{40}")
 _FILE_MODES = (b"100644", b"100755", b"100664")
 
 Request = Callable[[str, bytes | None], bytes]
@@ -44,10 +45,11 @@ Request = Callable[[str, bytes | None], bytes]
 def stamp_of(oid: str) -> FileStamp:
     """Return a stamp for the file whose blob has the id *oid*.
 
-    A blob id changes when the content changes, and a stamp holds two
-    integers. Each takes 15 hex digits of the id, 120 bits of its 160.
+    A blob id changes when the content changes. Each integer of the
+    stamp takes 15 hex digits of the id, and the version holds all of
+    it, so a reader can fetch that blob again.
     """
-    return FileStamp(mtime_ns=int(oid[:15], 16), size=int(oid[15:30], 16))
+    return FileStamp(int(oid[:15], 16), int(oid[15:30], 16), oid)
 
 
 class GitSource:
@@ -89,8 +91,19 @@ class GitSource:
         log.info("Listed %d files of %s at %s", len(files), self._url, commit[:12])
         return {path: stamp_of(oid) for path, oid in files.items()}
 
-    def read(self, path: str) -> bytes:
-        """Return the content of *path* at the commit of the listing."""
+    def read(self, path: str, stamp: FileStamp | None = None) -> bytes:
+        """Return the content of *path* at the commit of the listing.
+
+        Fetch the blob *stamp* names when it names one, with no listing,
+        so a reader gets the text the index was built from.
+        """
+        if stamp is not None and _OBJECT_ID.fullmatch(stamp.version):
+            if stamp.version not in self._blobs:
+                self._fetch_ids([stamp.version])
+            found = self._blobs.get(stamp.version)
+            if found is None:
+                raise FileSourceError(f"{self._url} sent no content for {path}")
+            return found
         files = self._current()
         oid = files.get(path)
         if oid is None:
@@ -118,7 +131,7 @@ class GitSource:
         settled = self._settled
         if settled is not None and (
             self._listed
-            or _COMMIT_ID.fullmatch(self._revision)
+            or _OBJECT_ID.fullmatch(self._revision)
             or self._clock() - settled[2] < SETTLE_SECONDS
         ):
             return settled[1]
@@ -141,6 +154,10 @@ class GitSource:
                 wanted.append(oid)
             if len(wanted) >= BATCH:
                 break
+        self._fetch_ids(wanted)
+
+    def _fetch_ids(self, wanted: Sequence[str]) -> None:
+        """Fetch the blobs *wanted* names, and keep them in place of the last batch."""
         objects = read_pack(self._fetch([f"want {oid}" for oid in wanted]))
         # Keep one batch at a time, so a run of a large tree holds a
         # batch of files in memory and not the tree.
@@ -164,7 +181,7 @@ class GitSource:
     def _resolve(self) -> str:
         """Return the id of the commit the revision names now."""
         self._offers()
-        if _COMMIT_ID.fullmatch(self._revision):
+        if _OBJECT_ID.fullmatch(self._revision):
             return self._revision
         arguments = ["peel", "symrefs"]
         if self._revision:

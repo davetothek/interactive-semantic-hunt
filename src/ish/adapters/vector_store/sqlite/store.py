@@ -47,6 +47,7 @@ from ish.adapters.vector_store.sqlite._matrix import (
     joined,
 )
 from ish.adapters.vector_store.sqlite._schema import (
+    FILE_VERSIONS_SCHEMA,
     MIGRATES_FROM,
     PLACES_SCHEMA,
     SCHEMA,
@@ -276,12 +277,14 @@ class SqliteVectorStore:
         version = meta.get("schema_version")
         if found and version == SCHEMA_VERSION:
             self._ensure_places()
+            self._ensure_file_versions()
             self._ensure_windows()
             self._record_identity()
             return
         if found and version == MIGRATES_FROM:
             self._migrate_vectors()
             self._ensure_places()
+            self._ensure_file_versions()
             self._ensure_windows()
             self._record_identity()
             return
@@ -380,6 +383,16 @@ class SqliteVectorStore:
         columns = self._db.execute("PRAGMA main.table_info(chunks)").fetchall()
         if all(column[1] != "place" for column in columns):
             self._db.execute(PLACES_SCHEMA)
+            self._db.commit()
+
+    def _ensure_file_versions(self) -> None:
+        """Add the version column of a file to an index made before it existed.
+
+        Write nothing when it is there, so opening an index stays free.
+        """
+        columns = self._db.execute("PRAGMA main.table_info(files)").fetchall()
+        if all(column[1] != "version" for column in columns):
+            self._db.execute(FILE_VERSIONS_SCHEMA)
             self._db.commit()
 
     def _ensure_windows(self) -> None:
@@ -520,6 +533,33 @@ class SqliteVectorStore:
         return {str(key): Path(str(value)) for key, value in rows}
 
     @staticmethod
+    def read_stamp(db_path: Path, path: Path) -> FileStamp | None:
+        """Return the stamp an index holds for *path*, without opening it fully.
+
+        Return None for an index that is not there, or that holds no
+        such file.
+        """
+        if not db_path.exists():
+            return None
+        try:
+            db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        except sqlite3.Error:
+            return None
+        try:
+            db.row_factory = sqlite3.Row
+            row = db.execute(
+                "SELECT * FROM files WHERE path = ?", (str(path),)
+            ).fetchone()
+        except sqlite3.Error:
+            return None
+        finally:
+            db.close()
+        if row is None:
+            return None
+        found = dict(row)
+        return FileStamp(found["mtime_ns"], found["size"], found.get("version") or "")
+
+    @staticmethod
     def read_root(db_path: Path) -> Path | None:
         """Return the tree an index was built from, without opening it fully."""
         return SqliteVectorStore.read_identity(db_path).get("root")
@@ -577,10 +617,12 @@ class SqliteVectorStore:
     def file_stamps(self) -> Mapping[Path, FileStamp]:
         """Return the stamp held for every indexed file."""
         with self._lock:
-            rows = self._db.execute("SELECT path, mtime_ns, size FROM files").fetchall()
+            rows = self._db.execute(
+                "SELECT path, mtime_ns, size, version FROM files"
+            ).fetchall()
         return {
-            Path(path): FileStamp(mtime_ns=mtime_ns, size=size)
-            for path, mtime_ns, size in rows
+            Path(path): FileStamp(mtime_ns, size, version or "")
+            for path, mtime_ns, size, version in rows
         }
 
     def missing_vectors(self, hashes: Collection[str]) -> set[str]:
@@ -650,8 +692,9 @@ class SqliteVectorStore:
             self._mark_written()
             self._db.execute("DELETE FROM chunks WHERE path = ?", (text,))
             self._db.execute(
-                "INSERT OR REPLACE INTO files (path, mtime_ns, size) VALUES (?, ?, ?)",
-                (text, stamp.mtime_ns, stamp.size),
+                "INSERT OR REPLACE INTO files (path, mtime_ns, size, version) "
+                "VALUES (?, ?, ?, ?)",
+                (text, stamp.mtime_ns, stamp.size, stamp.version or None),
             )
             self._db.executemany(
                 "INSERT INTO chunks "

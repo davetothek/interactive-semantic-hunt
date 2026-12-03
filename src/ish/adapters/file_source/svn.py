@@ -80,11 +80,18 @@ class SvnSource:
         log.info("Listed %d files of %s at r%s", len(found), self._url, revision)
         return found
 
-    def read(self, path: str) -> bytes:
-        """Return the content of *path* at the settled revision."""
+    def read(self, path: str, stamp: FileStamp | None = None) -> bytes:
+        """Return the content of *path* at the settled revision.
+
+        Read the revision that last changed the file, as *stamp* holds
+        it, when *stamp* is given. Name the file at the settled revision
+        and go back from there, so a file that a copy brought into the
+        tree is found as well.
+        """
         revision = self._settled or self._revision
         target = f"{self._url}/{quote(path)}@{revision}"
-        done = self._svn("cat", target, timeout=READ_SECONDS)
+        back = ["-r", str(stamp.mtime_ns)] if stamp is not None else []
+        done = self._svn("cat", *back, target, timeout=READ_SECONDS)
         if done.returncode != 0:
             error = done.stderr.decode("utf-8", "replace").strip()
             if any(code in error for code in _NOT_FOUND):

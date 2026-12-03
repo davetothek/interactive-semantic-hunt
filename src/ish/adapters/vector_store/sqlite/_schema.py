@@ -45,7 +45,8 @@ CREATE TABLE meta (
 CREATE TABLE files (
     path     TEXT PRIMARY KEY,
     mtime_ns INTEGER NOT NULL,
-    size     INTEGER NOT NULL
+    size     INTEGER NOT NULL,
+    version  TEXT
 );
 
 CREATE TABLE chunks (
@@ -95,6 +96,12 @@ END;
 # existed gets it when it opens. It held no such chunk, so NULL is right
 # for every row it has.
 PLACES_SCHEMA = "ALTER TABLE main.chunks ADD COLUMN place TEXT"
+
+# The name a server reads the version of a file by, such as a git blob
+# id. NULL for a file on the disk. An index made before the column
+# existed gets it when it opens, and fills it as a refresh reads each
+# file of a server again.
+FILE_VERSIONS_SCHEMA = "ALTER TABLE main.files ADD COLUMN version TEXT"
 
 # The windows of a chunk: more vectors of it, one for each few lines of a
 # long section of a document. An index made before the table existed

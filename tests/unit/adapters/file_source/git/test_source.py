@@ -8,6 +8,7 @@ from ish.adapters.file_source.git import GitSource
 from ish.adapters.file_source.git import source as source_module
 from ish.adapters.file_source.git._protocol import pkt
 from ish.application.ports.file_source import FileSource, FileSourceError
+from ish.application.ports.vector_store import FileStamp
 from tests.unit.adapters.file_source.git.local_server import LocalServer, Repository
 from tests.unit.adapters.file_source.git.test_pack import pack_of_objects
 
@@ -156,6 +157,41 @@ class TestRead:
         made.listing()
         with pytest.raises(FileNotFoundError):
             made.read("gone.md")
+
+
+class TestAReadOfTheIndexedVersion:
+    """Verify a reader gets the blob its stamp names, after a newer commit too.
+
+    A search reads the text of a chunk from the server, and a commit
+    lands before the next refresh. Read at the newest commit, the lines
+    of the chunk point into another text.
+    """
+
+    def test_the_stamp_holds_the_whole_blob_id(self, repository) -> None:
+        stamp = opened(repository).listing()["b.md"]
+        assert len(stamp.version) == 40
+        assert stamp == source_module.stamp_of(stamp.version)
+
+    def test_a_reader_gets_the_indexed_text_and_lists_nothing(self, repository) -> None:
+        stamp = opened(repository).listing()["b.md"]
+        repository.write("b.md", "# B, again\n")
+        repository.commit("two")
+        server = LocalServer(repository)
+        reader = GitSource(URL, request=server)
+
+        assert reader.read("b.md", stamp) == b"# B\n"
+        assert server.requests == ["fetch"]
+        assert reader.read("b.md") == b"# B, again\n"
+
+    def test_a_blob_the_server_does_not_send_fails(self, repository) -> None:
+        stamp = opened(repository).listing()["b.md"]
+        made = GitSource(URL, request=_answers(repository, pack_of_objects([])))
+        with pytest.raises(FileSourceError, match="sent no content for b.md"):
+            made.read("b.md", stamp)
+
+    def test_a_stamp_with_no_version_reads_the_newest(self, repository) -> None:
+        made = opened(repository)
+        assert made.read("b.md", FileStamp(1, 2)) == b"# B\n"
 
 
 class TestSettling:

@@ -207,7 +207,7 @@ class Ish:
         a tree on a server reads from that server.
         """
         if self._files is None:
-            self._files = bootstrap.build_files(self.settings)
+            self._files = bootstrap.build_files(self.settings, indexed=True)
         return self._files
 
     @property

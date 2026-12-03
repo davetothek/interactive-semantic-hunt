@@ -119,3 +119,44 @@ class TestNames:
     @pytest.mark.parametrize("named", ["other/docs", "/specs/docs", ""])
     def test_a_name_of_no_tree_gives_none(self, files, named) -> None:
         assert files.locate(Path(named)) is None
+
+
+class TestAReadAtTheIndexedVersion:
+    """Verify Files for a search read a file of a source as the index holds it.
+
+    A commit lands on the server before the next refresh. Read at the
+    newest version, the lines of a chunk point into another text.
+    """
+
+    def _indexed(self, source: FakeSource, held: dict[Path, FileStamp]) -> Files:
+        return Files({ROOT: source}, held.get)
+
+    def test_a_read_gets_the_version_the_index_holds(self, source) -> None:
+        held = {ROOT / "docs/a.adoc": FileStamp(1, 4)}
+        source.put("docs/a.adoc", b"= A, again\n")
+        indexed = self._indexed(source, held)
+        assert indexed.read_bytes(ROOT / "docs/a.adoc") == b"= A\n"
+        assert indexed.version(ROOT / "docs/a.adoc") == FileStamp(1, 4)
+        assert source.listed == 0
+
+    def test_a_file_the_index_lacks_reads_the_newest(self, source) -> None:
+        source.put("docs/a.adoc", b"= A, again\n")
+        indexed = self._indexed(source, {})
+        assert indexed.read_bytes(ROOT / "docs/a.adoc") == b"= A, again\n"
+        assert indexed.version(ROOT / "docs/a.adoc") is None
+
+    def test_a_version_the_server_lost_reads_the_newest_with_a_warning(
+        self, source, caplog
+    ) -> None:
+        held = {ROOT / "docs/a.adoc": FileStamp(1, 4)}
+        source.put("docs/a.adoc", b"= A, again\n")
+        source.forget()
+        indexed = self._indexed(source, held)
+        assert indexed.read_bytes(ROOT / "docs/a.adoc") == b"= A, again\n"
+        assert "Cannot read specs/docs/a.adoc as the index holds it" in caplog.text
+
+    def test_a_file_on_the_disk_reads_as_it_is(self, source, tmp_path) -> None:
+        on_disk = tmp_path / "a.txt"
+        on_disk.write_bytes(b"disk")
+        indexed = self._indexed(source, {on_disk: FileStamp(1, 1)})
+        assert indexed.read_bytes(on_disk) == b"disk"
