@@ -70,8 +70,12 @@ paths:
   only a different one.
 - Persist vectors every 64 chunks, and write the rows of every file whose
   vectors are all stored right after. A reader sees the run as it goes.
-- A schema change bumps `SCHEMA_VERSION` and vacuums. Dropping a table
+- A change to the tables bumps `SCHEMA_VERSION`. The rebuild keeps the
+  vectors while `VECTORS_VERSION` stays, and vacuums. Dropping a table
   without a vacuum leaves its pages readable on disk.
+- A change to what a vector means bumps `VECTORS_VERSION`. An index then
+  drops its vectors, and the shared store takes a new name through
+  `shared_name()`. Never mix vectors of two versions.
 - The index stores where a chunk is, never what it says: vectors, paths,
   line ranges, kinds, symbols. A preview reads the file.
 - Open with `check_same_thread=False` and guard every statement with one

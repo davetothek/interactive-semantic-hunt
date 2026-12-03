@@ -342,6 +342,13 @@ something broke. This is that record, so a rule is never argued from taste.
   none of them in 175 to 189 counts of about 690, three runs. With the
   drop after the writes: all 491 in every count, 0.31 s a refresh either
   way. Hence a prune after the writes.
+- A schema change dropped the vectors of an index with no shared store,
+  which is every tree on a server. The same tree outside a repository,
+  opened under a new schema: 996 texts embedded again in 2.2 s with a
+  stub of 2 ms a text, three runs alike. With the vectors set aside and
+  copied into the new tables: 0 embedded, 0.2 s. At the 1.5 a second of
+  the server above, 41,156 vectors are 7.6 hours. Hence
+  `VECTORS_VERSION` apart from `SCHEMA_VERSION`.
 
 ### Trees on a server
 

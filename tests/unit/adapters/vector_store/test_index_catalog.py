@@ -223,3 +223,18 @@ class TestSharedStore:
         ).close()
         assert shared.exists()
         assert [entry.tree for entry in catalog.entries()] == [tmp_path / "one"]
+
+
+class TestTheNameOfASharedStore:
+    """Verify vectors of a new version never share a store with the old ones."""
+
+    def test_version_1_keeps_the_name_it_has(self) -> None:
+        from ish.adapters.vector_store.sqlite import shared_name
+
+        assert shared_name("abc") == "vectors-abc.db"
+        assert shared_name("abc", "1") == "vectors-abc.db"
+
+    def test_a_later_version_names_itself(self) -> None:
+        from ish.adapters.vector_store.sqlite import shared_name
+
+        assert shared_name("abc", "2") == "vectors-v2-abc.db"

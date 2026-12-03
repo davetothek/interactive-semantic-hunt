@@ -1,16 +1,40 @@
 """The tables of an index and of the shared vector store of a repository."""
 
-# Bump when the schema changes, and also when anything changes the meaning
-# of a stored vector, such as the task prefixes the embedder applies. An
-# index built by an older version is discarded rather than mixed, except
-# one at MIGRATES_FROM, which keeps its vectors and moves them into the
-# shared store of its repository.
+# Bump when the tables change. An index of another schema is built again
+# from its files, and keeps its vectors while VECTORS_VERSION stays, so
+# the rebuild costs parsing and not embedding. An index at MIGRATES_FROM
+# keeps its rows as well, and moves its vectors into the shared store of
+# its repository.
 SCHEMA_VERSION = "5"
 MIGRATES_FROM = "4"
 
+# Bump when anything changes the meaning of a stored vector, such as the
+# task prefixes the embedder applies. A vector of another version is
+# never mixed with one of this version: an index drops them, and the
+# shared store of a repository takes a new name.
+VECTORS_VERSION = "1"
+
+# The first schema whose index holds vectors of a known version. An index
+# of this schema that records no version holds vectors of version 1. An
+# older index holds vectors that no version names, and drops them.
+VECTORS_NAMED_FROM = "5"
+
 # The shared store of a repository, named in the index directory after a
-# digest of the repository's common directory.
+# digest of the repository's common directory. A store of vectors after
+# version 1 carries the version in its name as well.
 SHARED_PREFIX = "vectors-"
+
+
+def shared_name(digest: str, version: str = "") -> str:
+    """Return the file name of the shared store of the repository *digest* names.
+
+    Name the store of vectors of *version*, or of VECTORS_VERSION.
+    """
+    version = version or VECTORS_VERSION
+    if version == "1":
+        return f"{SHARED_PREFIX}{digest}.db"
+    return f"{SHARED_PREFIX}v{version}-{digest}.db"
+
 
 SCHEMA = """
 CREATE TABLE meta (
