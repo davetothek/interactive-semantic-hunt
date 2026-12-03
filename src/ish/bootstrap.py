@@ -607,8 +607,17 @@ def tree_roots(settings: Settings) -> dict[Path, Tree]:
     """
     if settings.no_cache or not settings.trees:
         return {}
-    base = index_dir(settings).resolve() / "trees"
+    base = tree_base(settings)
     return {base / tree.name: tree for tree in parse_trees(settings.trees)}
+
+
+def tree_base(settings: Settings) -> Path:
+    """Return the directory that holds the root of each tree on a server.
+
+    The path of a root under it is the name of the tree, so a folder
+    of the name is a directory here.
+    """
+    return index_dir(settings).resolve() / "trees"
 
 
 def locate(settings: Settings, path: Path) -> Path | None:
@@ -641,8 +650,9 @@ def build_files(settings: Settings, *, indexed: bool = False) -> Files:
         root: FILE_SOURCES[tree.kind](tree.address, tree.revision)
         for root, tree in roots.items()
     }
+    base = tree_base(settings)
     if not indexed:
-        return Files(sources)
+        return Files(sources, base=base)
     from ish.adapters.vector_store.sqlite import SqliteVectorStore
 
     indexes = {root: catalog(settings).path_for(root) for root in sources}
@@ -652,7 +662,7 @@ def build_files(settings: Settings, *, indexed: bool = False) -> Files:
         root = next(root for root in indexes if root in path.parents)
         return SqliteVectorStore.read_stamp(indexes[root], path)
 
-    return Files(sources, stamp_in_index)
+    return Files(sources, stamp_in_index, base=base)
 
 
 def build_stores(
@@ -661,7 +671,7 @@ def build_stores(
     embedder: Embedder,
     identity: Identity | None = None,
     kept: bool = False,
-    trees: Sequence[Path] = (),
+    files: Files | None = None,
 ) -> tuple[VectorStore | None, VectorReader]:
     """Build what a search of *root* reads, and what a refresh of it writes.
 
@@ -674,8 +684,8 @@ def build_stores(
     *identity* is the repository and the checkout *root* belongs to,
     when the caller knows them. They are asked of git otherwise. *kept*
     says another process keeps the indexes current, so a read of
-    several needs no warning. *trees* are the roots of the trees on a
-    server. A search reads the stored index of each beside its own.
+    several needs no warning. *files* names the trees on a server. A
+    search of the disk reads the stored index of each beside its own.
     """
     if settings.no_cache:
         from ish.adapters.vector_store.pure_python import PurePythonVectorStore
@@ -685,6 +695,7 @@ def build_stores(
 
     from ish.adapters.vector_store.sqlite import SqliteVectorStore
 
+    files = files if files is not None else Files()
     model = model_id(settings, embedder)
     resolved = root.resolve()
     indexes = catalog(settings)
@@ -699,13 +710,14 @@ def build_stores(
     recorded = {entry.tree: entry for entry in known}
     beside = {
         tree: path
-        for tree, path in trees_beside(settings, resolved, trees, known).items()
+        for tree, path in trees_beside(settings, resolved, files, known).items()
         if tree not in existing
     }
     # A tree on a server belongs to no repository of this machine, so
     # git is never asked about its root.
     scopes: dict[Path, tuple[Path | None, Path | None]] = dict.fromkeys(
-        [*beside, *(t for t in trees if t == resolved)], (None, None)
+        [t for t in [resolved, *beside, *existing] if files.on_a_server(t)],
+        (None, None),
     )
 
     def identity_of(tree: Path) -> tuple[Path | None, Path | None]:
@@ -795,21 +807,21 @@ def build_stores(
 def trees_beside(
     settings: Settings,
     resolved: Path,
-    trees: Sequence[Path],
+    files: Files,
     known: Sequence[IndexEntry],
 ) -> dict[Path, Path]:
     """Return the index of each tree on a server that a search of *resolved* adds.
 
     Map each tree to its index file. A search of the disk reads each
-    tree of *trees* that has an index, beside its own. A search inside
-    a tree reads that tree alone, and a search with federation off
-    reads no index but its own. The search, its status, and its filter
-    all ask here, so they name the same indexes.
+    tree of *files* that has an index, beside its own. A search inside
+    a tree, or of a folder of trees, reads the indexes below it alone,
+    and a search with federation off reads no index but its own. The
+    search, its status, and its filter all ask here, so they name the
+    same indexes.
     """
-    if not settings.federate:
+    if not settings.federate or files.on_a_server(resolved):
         return {}
-    if any(resolved == tree or tree in resolved.parents for tree in trees):
-        return {}
+    trees = files.roots
     return {e.tree: e.path for e in known if e.present and e.tree in trees}
 
 
@@ -1059,13 +1071,13 @@ def build_search(
     embedder = build_embedder(settings)
     resolved = root.resolve()
     files = files if files is not None else build_files(settings)
-    in_a_tree = files.mount_of(resolved) is not None
+    in_a_tree = files.on_a_server(resolved)
     if in_a_tree:
         identity = (None, None)
     elif identity is None:
         identity = repository_identity(resolved)
     _repository, checkout = identity
-    keep = build_result_filter(settings, settings_filters(settings))
+    keep = build_result_filter(settings, settings_filters(settings), files=files)
 
     # An index that belongs to a tree above this one holds more than was
     # asked for, so keep the answers inside the path.
@@ -1074,11 +1086,11 @@ def build_search(
     elif not settings.no_cache:
         indexes = catalog(settings)
         if indexes.covering(resolved, checkout) is not None:
-            beside = trees_beside(settings, resolved, files.roots, indexes.entries())
+            beside = trees_beside(settings, resolved, files, indexes.entries())
             keep = _inside(resolved, keep, list(beside))
 
     primary, reader = build_stores(
-        settings, root, embedder, identity=identity, kept=kept, trees=files.roots
+        settings, root, embedder, identity=identity, kept=kept, files=files
     )
     index = None
     if primary is not None:
@@ -1214,15 +1226,31 @@ def _placed(
 
 
 def build_result_filter(
-    settings: Settings, filters: Filters, vocabulary: Vocabulary | None = None
+    settings: Settings,
+    filters: Filters,
+    vocabulary: Vocabulary | None = None,
+    files: Files | None = None,
 ) -> ResultFilter:
     """Build the result filter from the registry and the configured types.
 
     Take a *vocabulary* that was read once, so a session narrowing every
-    keystroke does not read the registry again.
+    keystroke does not read the registry again. *files* names the trees
+    on a server, so ``under`` matches a file of a tree by the path a
+    person sees, ``/NAME/path``, and never by its root on this machine.
     """
     known = vocabulary or build_vocabulary(settings)
-    return make_result_filter(filters, known.categorize, known.resolve)
+    shown = None if files is None else _shown_by(files)
+    return make_result_filter(filters, known.categorize, known.resolve, shown)
+
+
+def _shown_by(files: Files) -> Callable[[Path], str]:
+    """Return the path a person sees for a file: ``/NAME/path`` in a tree."""
+
+    def shown(path: Path) -> str:
+        name = files.name_of(path)
+        return path.as_posix() if name is None else f"/{name}"
+
+    return shown
 
 
 def settings_filters(settings: Settings) -> Filters:

@@ -32,7 +32,16 @@ class TestParse:
         )
 
     @pytest.mark.parametrize(
-        "entry", ["=https://x", "../up=https://x", ".hidden=https://x"]
+        "entry",
+        [
+            "=https://x",
+            "../up=https://x",
+            ".hidden=https://x",
+            "hwe/.hidden=https://x",
+            "hwe//specs=https://x",
+            "/hwe=https://x",
+            "hwe/=https://x",
+        ],
     )
     def test_a_name_that_cannot_name_a_directory_fails(self, entry: str) -> None:
         with pytest.raises(ValueError, match="no usable name"):
@@ -45,6 +54,25 @@ class TestParse:
     def test_a_name_used_twice_fails(self) -> None:
         with pytest.raises(ValueError, match="names 'a' twice"):
             parse_trees(["a=https://x/one.git", "a=https://x/two.git"])
+
+    def test_a_name_puts_a_tree_in_a_folder(self) -> None:
+        trees = parse_trees(["hwe/fw=https://x/fw.git", "hwe/specs=svn://x/hw"])
+        assert [tree.name for tree in trees] == ["hwe/fw", "hwe/specs"]
+
+    @pytest.mark.parametrize(
+        "entries",
+        [
+            ["hwe=https://x/a.git", "hwe/fw=https://x/b.git"],
+            ["hwe/fw=https://x/b.git", "hwe=https://x/a.git"],
+        ],
+    )
+    def test_a_tree_inside_another_tree_fails(self, entries) -> None:
+        with pytest.raises(ValueError, match="'hwe/fw' inside the tree 'hwe'"):
+            parse_trees(entries)
+
+    def test_a_name_that_only_starts_alike_is_another_tree(self) -> None:
+        trees = parse_trees(["hwe=https://x/a.git", "hwe-fw=https://x/b.git"])
+        assert len(trees) == 2
 
 
 class TestKind:

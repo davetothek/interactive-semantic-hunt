@@ -138,10 +138,42 @@ revision = "main"
   such as `specs/docs/spec.adoc:40-52`, in every interface. Give that
   path to search one place of a tree, as `ish "watchdog" specs/docs`, or
   as the `path` of an MCP tool. A directory on the disk of the same name
-  comes first. `under:/specs/` keeps the results of one tree.
+  comes first. `under:^/specs/` keeps the results of one tree.
 - A search of a place in a tree reads that tree alone.
 - The tree has a root beside the indexes, such as
   `~/.local/share/ish/trees/specs`. The directory stays empty.
+
+### Folders of trees
+
+A `/` in a name puts the tree in a folder. Use a folder to sort trees
+into groups, as directories such as `hwe/`, `swe/`, and `sys/` sort a
+checkout:
+
+```toml
+[[trees]]
+name = "hwe/fw-specs"
+url = "https://git.example.com/hw/fw-specs.git"
+
+[[trees]]
+name = "hwe/board"
+url = "svn+https://svn.example.com/hw/board/trunk"
+
+[[trees]]
+name = "sys/specs"
+url = "https://git.example.com/sys/specs.git"
+```
+
+- A result names the file with the folder, such as
+  `hwe/fw-specs/docs/timer.adoc:40-52`.
+- `ish "watchdog" hwe/fw-specs` searches one tree, and
+  `ish "watchdog" hwe/` searches every tree in the folder.
+- `under:` matches a file of a tree by the path a result shows, with a
+  `/` before it. `under:^/hwe/fw-specs/` keeps one tree, `under:^/hwe/`
+  keeps one folder, and `under:^/(hwe|sys)/` keeps two. The root of the
+  tree on this machine matches nothing. A file on the disk matches by
+  its whole path.
+- A tree cannot sit inside another tree, so `hwe` and `hwe/fw-specs`
+  cannot both name a tree.
 
 ### Links to a file of a tree
 

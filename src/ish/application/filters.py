@@ -8,7 +8,9 @@ filtered search still returns a full page.
 """
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 
 from ish.application.categories import Categorizer, category_of
 from ish.application.languages import LanguageResolver, as_typed, unique
@@ -98,6 +100,7 @@ def build_result_filter(
     filters: Filters,
     categorize: Categorizer | None = None,
     resolve: LanguageResolver | None = None,
+    shown: Callable[[Path], str] | None = None,
 ) -> ResultFilter:
     """Build the result filter, or None when nothing narrows the view.
 
@@ -108,10 +111,15 @@ def build_result_filter(
     Resolve each language name with *resolve*, so ``lang:c`` matches the
     chunks the C++ parser stamped. Without it a spelling stands for
     itself, which is all a caller with no registry can know.
+
+    Match ``under`` against the path *shown* gives for a chunk, so a
+    pattern names a file of a tree on a server as a person sees it.
+    Without it, match the path as it is.
     """
     languages = frozenset((resolve or as_typed)(name) for name in filters.lang)
     types = frozenset(filters.type)
     sort_into = categorize or category_of
+    path_of = shown or Path.as_posix
     try:
         pattern = re.compile(filters.under) if filters.under else None
     except re.error as exc:
@@ -128,6 +136,6 @@ def build_result_filter(
             return False
         if types and sort_into(chunk) not in types:
             return False
-        return pattern is None or bool(pattern.search(chunk.path.as_posix()))
+        return pattern is None or bool(pattern.search(path_of(chunk.path)))
 
     return keep

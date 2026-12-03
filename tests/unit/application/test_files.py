@@ -121,6 +121,52 @@ class TestNames:
         assert files.locate(Path(named)) is None
 
 
+class TestFolders:
+    """Verify a tree name with a folder, and a folder that holds several trees."""
+
+    BASE = Path("/data/ish/trees")
+
+    @pytest.fixture()
+    def files(self, source: FakeSource) -> Files:
+        mounts = {
+            self.BASE / "hwe/fw": source,
+            self.BASE / "hwe/specs": FakeSource({"a.md": b"# A\n"}),
+            self.BASE / "sys": FakeSource({"b.md": b"# B\n"}),
+        }
+        return Files(mounts, base=self.BASE)
+
+    def test_a_name_holds_the_folder(self, files) -> None:
+        assert files.name_of(self.BASE / "hwe/fw/docs/a.adoc") == "hwe/fw/docs/a.adoc"
+        assert files.name_of(self.BASE / "sys/b.md") == "sys/b.md"
+
+    def test_a_name_with_a_folder_gives_the_path_back(self, files) -> None:
+        assert files.locate(Path("hwe/fw/docs")) == self.BASE / "hwe/fw/docs"
+
+    @pytest.mark.parametrize("named", ["hwe", "hwe/"])
+    def test_a_folder_is_a_place_on_a_server(self, files, named) -> None:
+        folder = files.locate(Path(named))
+        assert folder == self.BASE / "hwe"
+        assert files.on_a_server(folder)
+        assert files.mount_of(folder) is None
+
+    @pytest.mark.parametrize(
+        "path", ["/data/ish", "/data", "/", "/data/ish/trees/swe", "/home/a.py"]
+    )
+    def test_a_path_above_the_base_or_beside_the_trees_is_not(self, files, path):
+        assert not files.on_a_server(Path(path))
+
+    def test_the_base_holds_every_tree(self, files) -> None:
+        assert files.on_a_server(self.BASE)
+
+    def test_a_folder_of_no_tree_gives_none(self, files) -> None:
+        assert files.locate(Path("swe")) is None
+        assert files.locate(Path("/data/ish/trees/swe")) is None
+
+    def test_with_no_source_nothing_is_on_a_server(self) -> None:
+        assert not Files().on_a_server(Path("hwe"))
+        assert Files().locate(Path("hwe")) is None
+
+
 class TestAReadAtTheIndexedVersion:
     """Verify Files for a search read a file of a source as the index holds it.
 

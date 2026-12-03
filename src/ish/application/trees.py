@@ -14,9 +14,10 @@ from dataclasses import dataclass
 OPTION = "trees"
 SEPARATOR = "="
 
-# A name is the last part of a path on this machine, so it holds no
-# separator and starts with no dot.
-_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
+# A name is a relative path on this machine. A "/" puts a tree in a
+# folder, such as "hwe/fw-specs", and no part starts with a dot.
+_PART = r"[A-Za-z0-9_][A-Za-z0-9_.-]*"
+_NAME = re.compile(rf"{_PART}(/{_PART})*")
 _SCHEME = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*)://")
 
 
@@ -63,9 +64,10 @@ def parse_trees(entries: Sequence[str]) -> tuple[Tree, ...]:
     """Return one tree for each ``NAME=URL[=REVISION[=LINK]]`` of *entries*.
 
     The link comes last, so it may hold the separator, as a query of a
-    URL does. Raise ``ValueError`` that names the option for an entry
-    with no name, a name that cannot name a directory, a name used
-    twice, or a URL with no scheme.
+    URL does. A name may put the tree in a folder, as ``hwe/fw-specs``
+    does. Raise ``ValueError`` that names the option for an entry with
+    no name, a name that cannot name a directory, a name used twice, a
+    tree inside another tree, or a URL with no scheme.
     """
     parsed: list[Tree] = []
     for entry in entries:
@@ -74,7 +76,8 @@ def parse_trees(entries: Sequence[str]) -> tuple[Tree, ...]:
         if not _NAME.fullmatch(name):
             raise ValueError(
                 f"The {OPTION!r} option has an entry with no usable name: {entry!r}. "
-                f"A name holds letters, digits, '_', '.', and '-'. Write it as "
+                f"A name holds letters, digits, '_', '.', and '-', and '/' puts "
+                f"the tree in a folder. Write it as "
                 f"'NAME{SEPARATOR}URL' or 'NAME{SEPARATOR}URL{SEPARATOR}REVISION'."
             )
         if not _scheme(url):
@@ -84,5 +87,14 @@ def parse_trees(entries: Sequence[str]) -> tuple[Tree, ...]:
             )
         if any(tree.name == name for tree in parsed):
             raise ValueError(f"The {OPTION!r} option names {name!r} twice.")
+        # A folder holds trees, and a tree holds files. One path cannot
+        # be both, or a file would belong to two trees.
+        for tree in parsed:
+            outer, inner = sorted((tree.name, name), key=len)
+            if inner.startswith(outer + "/"):
+                raise ValueError(
+                    f"The {OPTION!r} option puts the tree {inner!r} inside "
+                    f"the tree {outer!r}. Give one of them another name."
+                )
         parsed.append(Tree(name, url, revision, link))
     return tuple(parsed)

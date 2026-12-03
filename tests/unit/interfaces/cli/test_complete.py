@@ -94,6 +94,23 @@ class TestPathValues:
         assert complete("under:/sp", settings, project) == "under:/specs/ "
         assert "/specs/" in candidates("under:/s", settings, project)
 
+    def test_a_folder_of_trees_is_offered_with_each_tree(
+        self, project: Path, tmp_path_factory
+    ) -> None:
+        settings = Settings(
+            cache_dir=str(tmp_path_factory.mktemp("idx")),
+            trees=(
+                "hwe/fw=https://git.example.invalid/fw.git",
+                "hwe/specs=https://git.example.invalid/specs.git",
+            ),
+        )
+        assert complete("under:/hw", settings, project) == "under:/hwe/"
+        assert candidates("under:/hwe/", settings, project) == [
+            "/hwe/",
+            "/hwe/fw/",
+            "/hwe/specs/",
+        ]
+
     def test_an_unreadable_directory_is_skipped(self, project: Path) -> None:
         locked = project / "locked"
         locked.mkdir()

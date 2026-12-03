@@ -64,3 +64,35 @@ def test_a_place_in_no_tree_does_not_exist(world: World, caplog) -> None:
     assert _run(world, "watchdog", "other/docs") == 1
     assert "Path does not exist:" in caplog.text
     assert caplog.text.rstrip().endswith("other/docs")
+
+
+class TestFolders:
+    """Run the CLI on trees whose names put them in folders."""
+
+    @pytest.fixture()
+    def folders(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        from tests.unit.interfaces.tree_world import make_folders
+
+        made = make_folders(tmp_path, monkeypatch)
+        monkeypatch.chdir(made.project)
+        return made
+
+    @staticmethod
+    def _shown(folders, capsys, *words: str) -> list[str]:
+        trees = ["--trees", *folders.settings.trees]
+        assert main([*words, "--no-git", "--format", "grep", *trees]) == 0
+        return sorted(
+            line.split(":")[0] for line in capsys.readouterr().out.splitlines()
+        )
+
+    def test_a_folder_searches_every_tree_in_it(self, folders, capsys) -> None:
+        assert self._shown(folders, capsys, "watchdog", "hwe/") == [
+            "hwe/fw/fw.py",
+            "hwe/specs/hwe_spec.md",
+        ]
+
+    def test_under_names_several_folders(self, folders, capsys) -> None:
+        found = self._shown(
+            folders, capsys, "watchdog", ".", "--under", "^/(hwe|sys)/specs/"
+        )
+        assert found == ["hwe/specs/hwe_spec.md", "sys/specs/sys_spec.md"]
