@@ -350,11 +350,12 @@ class Settings:
         ),
     )
     render: bool = field(
-        default=False,
+        default=True,
         metadata=_opt(
             OUTPUT,
-            "Render the answer of --ask on a terminal: tables, lists, and "
-            "links in place of the Markdown. A pipe still gets the Markdown.",
+            "Render an answer on a terminal: tables, lists, and links in "
+            "place of the Markdown. A pipe always gets the Markdown. "
+            "--no-render shows the Markdown on a terminal too.",
             action="boolean_optional",
         ),
     )

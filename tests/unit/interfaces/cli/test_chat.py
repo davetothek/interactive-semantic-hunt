@@ -587,6 +587,35 @@ class TestTheChatTakesItsSettings:
         _chat(session)
         assert (given[0]["budget_tokens"], given[0]["query_tokens"]) == (500, 50)
 
+    def test_render_off_streams_the_markdown_as_it_is(self, capsys) -> None:
+        """A terminal still sees a full reply as it is written, undrawn."""
+        session = StreamingSession()
+        session.settings = Settings(render=False)
+        converse(
+            session,
+            brief=False,
+            report=lambda t, s: None,
+            read_line=_lines("why"),
+            render=True,
+            terminal=False,
+        )
+        out = capsys.readouterr().out
+        assert session.streamed is True
+        assert "](" in out and "\x1b" not in out
+
+    def test_a_pipe_gets_the_markdown_whatever_the_setting(self, capsys) -> None:
+        session = StreamingSession()
+        converse(
+            session,
+            brief=False,
+            report=lambda t, s: None,
+            read_line=_lines("why"),
+            render=False,
+            terminal=False,
+        )
+        assert session.streamed is False
+        assert "](" in capsys.readouterr().out
+
     def test_a_chat_has_a_cache_of_its_own(self) -> None:
         from ish.interfaces.cli.chat import for_chat
 

@@ -223,17 +223,16 @@ out is left out. A server parses its whole tree when it starts, so its
 glossary covers the tree. A local answer knows the acronyms that the
 chunks it read define.
 
-The answer is Markdown, on a terminal as in a pipe or a file, so text
-copied from the terminal is the text of the answer.
-
-With `--render`, a terminal shows the answer rendered: a table with its
+The answer is Markdown. A terminal shows it rendered: a table with its
 columns in line, lists, quotes, and each source as a link that opens with
 a click. Each citation is the number of its source, and it opens that
-source. A pipe or a file still gets the Markdown, and `--brief` stays
-plain text. Set `render = true` in the configuration to render every
-answer, and `--no-render` turns it off for one question. With
-`--color never`, or `NO_COLOR=1`, a rendered answer keeps its layout,
-takes no style, and prints each URL beside its label.
+source. A pipe or a file always gets the Markdown, and `--brief` stays
+plain text. `--no-render` shows the Markdown on a terminal too, so text
+copied from the terminal is the text of the answer. Set `render = false`
+in the configuration to show the Markdown every time, and `--render`
+turns rendering on for one question. With `--color never`, or
+`NO_COLOR=1`, a rendered answer keeps its layout, takes no style, and
+prints each URL beside its label.
 
 `render_theme`, in the config file or as `--render-theme NAME`, sets the
 styles of a rendered answer:
@@ -302,6 +301,7 @@ ish> and its reset value?
 A reply is short, with its `[n]` markers and one numbered line for each
 source. `ish chat --full` replies with the full answer. A reply is
 Markdown. A terminal shows it rendered, and a pipe gets the Markdown.
+`--no-render`, or `render = false`, shows the Markdown on a terminal too.
 A full reply shows on a terminal as the model writes it, as an answer
 of `ish ask` does.
 With color, a question turns grey once it is sent, and so do the
@@ -440,7 +440,7 @@ builds a language model and sends no text anywhere.
 | `--embedder {llama.cpp,ollama,st}` | Select the embedding backend (default: ollama) |
 | `-v`, `-vv` | Increase log detail |
 | `--color WHEN` | Color the logs, the timing table, and a rendered answer: `auto` (a terminal, unless `NO_COLOR` is set), `always`, or `never` |
-| `--render`, `--no-render` | Render the answer of `ish ask` on a terminal. A pipe still gets the Markdown |
+| `--render`, `--no-render` | Render an answer of `ish ask` or `ish chat` on a terminal (default: on). A pipe always gets the Markdown |
 | `--render-theme NAME` | Theme of a rendered answer: `quiet`, `accent`, `glow`, or `rich` (default: `quiet`) |
 | `--limit N` | Maximum search results |
 | `--ignore DIR ...` | Directory names to skip (default `.git .venv venv __pycache__`) |
