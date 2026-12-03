@@ -48,6 +48,7 @@ state machine transitions              every language
 lang:cpp state machine transitions     the implementation
 type:doc how do I configure this       the prose, not the code
 under:/src/ retry backoff              one subtree
+label:hwe,sys watchdog                 the sources with either label
 ```
 
 Press Tab to finish a filter word. `ty` becomes `type:`, `lang:cp`
