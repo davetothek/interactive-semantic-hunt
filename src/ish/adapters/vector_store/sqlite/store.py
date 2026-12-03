@@ -52,7 +52,9 @@ from ish.adapters.vector_store.sqlite._schema import (
     SCHEMA,
     SCHEMA_VERSION,
     SHARED_META_SCHEMA,
+    VECTORS_NAMED_FROM,
     VECTORS_SCHEMA,
+    VECTORS_VERSION,
     WINDOWS_SCHEMA,
 )
 from ish.application.ports.vector_store import FileStamp, StoreBusy
@@ -283,8 +285,10 @@ class SqliteVectorStore:
             self._ensure_windows()
             self._record_identity()
             return
+        kept = False
         if found:
             log.info("Index schema changed. Rebuilding %s", self._path)
+            kept = self._set_vectors_aside(meta)
             for trigger in ("chunks_fts_insert", "chunks_fts_delete"):
                 self._db.execute(f"DROP TRIGGER IF EXISTS main.{trigger}")
             for table in (
@@ -305,14 +309,68 @@ class SqliteVectorStore:
         self._db.executescript(SCHEMA)
         if self._shared is None:
             self._db.executescript(VECTORS_SCHEMA.format(schema="main"))
-        self._db.execute(
-            "INSERT INTO main.meta (key, value) VALUES ('schema_version', ?)",
-            (SCHEMA_VERSION,),
-        )
+        rows = [
+            ("schema_version", SCHEMA_VERSION),
+            ("vectors_version", VECTORS_VERSION),
+        ]
+        if "generation" in meta:
+            # Count on from the old generation, so a matrix file of the
+            # old index never matches the stamp of the new one.
+            rows.append(("generation", str(int(meta["generation"]) + 1)))
+        self._db.executemany("INSERT INTO main.meta (key, value) VALUES (?, ?)", rows)
         self._record_shared()
         self._db.commit()
+        if kept:
+            self._restore_vectors()
         self._ensure_windows()
         self._record_identity()
+
+    def _set_vectors_aside(self, meta: Mapping[str, str]) -> bool:
+        """Keep the vectors of an index of another schema, when they still apply.
+
+        Rename the table, so the rebuild does not drop it. Return True
+        when there was a table to keep. A rebuild then parses every file
+        again and embeds nothing it already had. A tree on a server
+        holds its vectors in its index, and embedding them again takes
+        hours.
+        """
+        schema = meta.get("schema_version", "")
+        version = meta.get("vectors_version")
+        if version is None and schema.isdigit():
+            version = "1" if int(schema) >= int(VECTORS_NAMED_FROM) else None
+        if version != VECTORS_VERSION:
+            return False
+        held = self._db.execute(
+            "SELECT name FROM main.sqlite_master WHERE type='table' AND name='vectors'"
+        ).fetchone()
+        if held is None:
+            return False
+        self._db.execute("DROP TABLE IF EXISTS main.kept_vectors")
+        self._db.execute("ALTER TABLE main.vectors RENAME TO kept_vectors")
+        return True
+
+    def _restore_vectors(self) -> None:
+        """Copy the vectors set aside into the table of this schema.
+
+        A table that the copy cannot read is dropped, and its vectors
+        are embedded again. The vacuum gives back the pages it held.
+        """
+        try:
+            moved = self._db.execute(
+                f"INSERT OR IGNORE INTO {self._vectors} "
+                "(content_hash, model_id, dim, data) "
+                "SELECT content_hash, model_id, dim, data FROM main.kept_vectors"
+            ).rowcount
+            log.info("Kept %d vectors of %s", moved, self._path)
+        except sqlite3.Error as exc:
+            log.warning(
+                "Cannot keep the vectors of %s: %s. They are embedded again.",
+                self._path,
+                exc,
+            )
+        self._db.execute("DROP TABLE main.kept_vectors")
+        self._db.commit()
+        self._db.execute("VACUUM main")
 
     def _ensure_places(self) -> None:
         """Add the place column to an index made before it existed.

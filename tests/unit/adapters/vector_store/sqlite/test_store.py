@@ -295,8 +295,10 @@ class TestSchemaVersion:
         store.set_file(Path("a.py"), STAMP, [(make_chunk("f"), "h")])
         store.close()
 
+        # A build that old recorded no version of its vectors.
         db = sqlite3.connect(db_path)
         db.execute("UPDATE meta SET value='0' WHERE key='schema_version'")
+        db.execute("DELETE FROM meta WHERE key='vectors_version'")
         db.commit()
         db.close()
 
@@ -324,6 +326,103 @@ class TestSchemaVersion:
         row = db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
         db.close()
         assert row[0] == SCHEMA_VERSION
+
+
+class TestASchemaChangeKeepsTheVectors:
+    """Verify a new schema builds the rows again and keeps every vector.
+
+    A schema change dropped the vectors of an index with no shared
+    store. A tree on a server holds its vectors in its index, so an
+    upgrade embedded the whole tree again, hours on a server with no
+    GPU, while search found only what the run had reached.
+    """
+
+    def _old(self, db_path: Path, shared: Path | None = None, **edits: str) -> None:
+        store = SqliteVectorStore(db_path, model_id="m", shared=shared)
+        store.add_vectors({"h": [1.0, 0.0]})
+        store.set_file(Path("a.py"), STAMP, [(make_chunk("f"), "h")])
+        store.close()
+        db = sqlite3.connect(db_path)
+        for statement in edits.values():
+            db.execute(statement)
+        db.commit()
+        db.close()
+
+    def _reopened(self, db_path, monkeypatch, shared=None, vectors="1"):
+        from ish.adapters.vector_store.sqlite import store as module
+
+        monkeypatch.setattr(module, "SCHEMA_VERSION", "6")
+        monkeypatch.setattr(module, "VECTORS_VERSION", vectors)
+        return SqliteVectorStore(db_path, model_id="m", shared=shared)
+
+    def _meta(self, db_path: Path, key: str) -> str | None:
+        db = sqlite3.connect(db_path)
+        row = db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+        db.close()
+        return None if row is None else row[0]
+
+    def test_a_new_schema_keeps_the_vectors(self, db_path, monkeypatch) -> None:
+        self._old(db_path)
+        rebuilt = self._reopened(db_path, monkeypatch)
+        try:
+            assert rebuilt.file_stamps() == {}
+            assert rebuilt.missing_vectors(["h"]) == set()
+        finally:
+            rebuilt.close()
+        assert self._meta(db_path, "schema_version") == "6"
+        assert self._meta(db_path, "vectors_version") == "1"
+
+    def test_an_index_of_schema_5_that_names_no_version_keeps_them(
+        self, db_path, monkeypatch
+    ) -> None:
+        self._old(db_path, unnamed="DELETE FROM meta WHERE key='vectors_version'")
+        rebuilt = self._reopened(db_path, monkeypatch)
+        try:
+            assert rebuilt.missing_vectors(["h"]) == set()
+        finally:
+            rebuilt.close()
+
+    def test_vectors_of_another_version_are_dropped(self, db_path, monkeypatch) -> None:
+        self._old(db_path)
+        rebuilt = self._reopened(db_path, monkeypatch, vectors="2")
+        try:
+            assert rebuilt.missing_vectors(["h"]) == {"h"}
+        finally:
+            rebuilt.close()
+
+    def test_a_table_the_copy_cannot_read_is_embedded_again(
+        self, db_path, monkeypatch, caplog
+    ) -> None:
+        self._old(db_path, renamed="ALTER TABLE vectors RENAME COLUMN dim TO width")
+        rebuilt = self._reopened(db_path, monkeypatch)
+        try:
+            assert rebuilt.missing_vectors(["h"]) == {"h"}
+        finally:
+            rebuilt.close()
+        assert "Cannot keep the vectors" in caplog.text
+        db = sqlite3.connect(db_path)
+        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master")}
+        db.close()
+        assert "kept_vectors" not in tables
+
+    def test_a_shared_store_keeps_its_vectors(
+        self, db_path, tmp_path, monkeypatch
+    ) -> None:
+        shared = tmp_path / "shared.db"
+        self._old(db_path, shared)
+        rebuilt = self._reopened(db_path, monkeypatch, shared)
+        try:
+            assert rebuilt.file_stamps() == {}
+            assert rebuilt.missing_vectors(["h"]) == set()
+        finally:
+            rebuilt.close()
+
+    def test_the_generation_counts_on(self, db_path, monkeypatch) -> None:
+        """A matrix file of the old index must not match the new one."""
+        self._old(db_path)
+        before = int(self._meta(db_path, "generation") or 0)
+        self._reopened(db_path, monkeypatch).close()
+        assert int(self._meta(db_path, "generation") or 0) == before + 1
 
 
 class TestOpeningWritesNothing:

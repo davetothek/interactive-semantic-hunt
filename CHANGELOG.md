@@ -70,6 +70,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   the files the refresh had reached. A refresh that stops before the end
   reads every file again the next time.
 
+- An upgrade of ish that changes the tables of the index keeps every
+  vector, and reads the files again. Before, an index with no shared
+  store of vectors, such as a tree on a server, embedded every chunk
+  again, which takes hours on a server with no GPU.
+
 - A search finds a file that moved at its old place until a refresh has
   written its new place. Before, a refresh dropped the files that were
   gone first, so a moved folder was in no place while the refresh read

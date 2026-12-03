@@ -28,6 +28,7 @@ def call(prompt: str = "Fix the thing.", **fields) -> dict:
             "protected: application/ports",
         ),
         (call("Bump SCHEMA_VERSION"), OPUS, "protected: SCHEMA_VERSION"),
+        (call("Bump VECTORS_VERSION"), OPUS, "protected: VECTORS_VERSION"),
         (call("Tune SEMANTIC_WEIGHT"), OPUS, "protected: SEMANTIC_WEIGHT"),
         (call("Edit the task prefixes table"), OPUS, "protected: prefixes"),
         (call("Refactor the scan"), OPUS, "design word: refactor"),
