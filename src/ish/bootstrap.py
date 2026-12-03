@@ -683,7 +683,6 @@ def build_stores(
         store = PurePythonVectorStore()
         return store, store
 
-    from ish.adapters.vector_store.federated import FederatedReader
     from ish.adapters.vector_store.sqlite import SqliteVectorStore
 
     model = model_id(settings, embedder)
@@ -698,20 +697,16 @@ def build_stores(
     )
     existing = {entry.tree: entry.path for entry in entries}
     recorded = {entry.tree: entry for entry in known}
-    scopes: dict[Path, tuple[Path | None, Path | None]] = {}
+    beside = {
+        tree: path
+        for tree, path in trees_beside(settings, resolved, trees, known).items()
+        if tree not in existing
+    }
     # A tree on a server belongs to no repository of this machine, so
     # git is never asked about its root.
-    beside = {
-        entry.tree: entry.path
-        for entry in known
-        if settings.federate
-        and entry.present
-        and entry.tree in trees
-        and entry.tree != resolved
-        and entry.tree not in existing
-    }
-    for tree in [*beside, *(t for t in trees if t == resolved)]:
-        scopes[tree] = (None, None)
+    scopes: dict[Path, tuple[Path | None, Path | None]] = dict.fromkeys(
+        [*beside, *(t for t in trees if t == resolved)], (None, None)
+    )
 
     def identity_of(tree: Path) -> tuple[Path | None, Path | None]:
         # An index records the repository and the checkout it belongs
@@ -745,6 +740,18 @@ def build_stores(
             siblings=siblings,
         )
 
+    def opened(places: Mapping[Path, Path]) -> list[tuple[Path, VectorReader]]:
+        # One index under a writer must not stop a search of the others.
+        # Name it: fewer results otherwise read as an index that holds
+        # less than it does.
+        found = []
+        for tree, db in places.items():
+            try:
+                found.append((tree, open_index(db, tree)))
+            except StoreBusy as exc:
+                log.warning("%s Leaving it out of this search.", exc)
+        return found
+
     # Write to the index of the named tree. Build one only when nothing
     # below already covers the search, so asking about a parent of
     # several indexes reads them rather than starting a new one.
@@ -757,29 +764,13 @@ def build_stores(
                 "Reading the index for %s, which already covers %s", tree, resolved
             )
             store = open_index(db_path, tree)
-            return store, _beside(store, tree, beside, open_index, scopes)
+            return store, _joined([(tree, store), *opened(beside)], scopes)
         primary = open_index(indexes.path_for(resolved), resolved)
 
-    others = []
-    for tree, db in existing.items():
-        if tree == resolved:
-            continue
-        try:
-            others.append(open_index(db, tree))
-        except StoreBusy as exc:
-            # One index under a writer must not stop a search of the
-            # tree above it. Name it: fewer results otherwise read as
-            # an index that holds less than it does.
-            log.warning("%s Leaving it out of this search.", exc)
-
-    if not others:
-        if primary is None:
-            # Every index this search was going to read is held.
-            raise StoreBusy(f"Another process holds every index under {resolved}.")
-        # Nothing below, so the named tree's own index is the whole search,
-        # with the trees on a server beside it.
-        return primary, _beside(primary, resolved, beside, open_index, scopes)
-
+    others = opened({t: db for t, db in existing.items() if t != resolved})
+    if primary is None and not others:
+        # Every index this search was going to read is held.
+        raise StoreBusy(f"Another process holds every index under {resolved}.")
     if primary is None and not settings.refresh and not kept:
         # Nothing here may be written, so a search reads whatever the
         # indexes below already hold. Say so: a stale answer and a fresh
@@ -792,53 +783,55 @@ def build_stores(
             len(others),
             resolved,
         )
-    readers: list[VectorReader] = [*others]
-    read = [tree for tree in existing if tree != resolved]
-    if primary is not None:
-        readers.insert(0, primary)
-        read.insert(0, resolved)
-    for tree, store in _open_beside(beside, open_index):
-        readers.append(store)
-        read.append(tree)
-    log.info("Searching %d indexes under %s", len(readers), resolved)
-    return primary, FederatedReader(
-        readers,
-        disjoint=not _nests(read),
-        scopes=[scopes[tree] for tree in read],
-    )
+    mine = [] if primary is None else [(resolved, primary)]
+    readers = [*mine, *others, *opened(beside)]
+    if others:
+        log.info("Searching %d indexes under %s", len(readers), resolved)
+    # A search of the indexes below a tree always reads them as one, so
+    # it keeps the scope of each even when only one index is left.
+    return primary, _joined(readers, scopes, federated=bool(others))
 
 
-def _open_beside(
-    beside: Mapping[Path, Path], open_index: Callable[[Path, Path], VectorReader]
-) -> list[tuple[Path, VectorReader]]:
-    """Open the index of each tree on a server. Leave out one another process holds."""
-    opened = []
-    for tree, db in beside.items():
-        try:
-            opened.append((tree, open_index(db, tree)))
-        except StoreBusy as exc:
-            log.warning("%s Leaving it out of this search.", exc)
-    return opened
+def trees_beside(
+    settings: Settings,
+    resolved: Path,
+    trees: Sequence[Path],
+    known: Sequence[IndexEntry],
+) -> dict[Path, Path]:
+    """Return the index of each tree on a server that a search of *resolved* adds.
+
+    Map each tree to its index file. A search of the disk reads each
+    tree of *trees* that has an index, beside its own. A search inside
+    a tree reads that tree alone, and a search with federation off
+    reads no index but its own. The search, its status, and its filter
+    all ask here, so they name the same indexes.
+    """
+    if not settings.federate:
+        return {}
+    if any(resolved == tree or tree in resolved.parents for tree in trees):
+        return {}
+    return {e.tree: e.path for e in known if e.present and e.tree in trees}
 
 
-def _beside(
-    store: VectorReader,
-    tree: Path,
-    beside: Mapping[Path, Path],
-    open_index: Callable[[Path, Path], VectorReader],
+def _joined(
+    readers: Sequence[tuple[Path, VectorReader]],
     scopes: Mapping[Path, tuple[Path | None, Path | None]],
+    *,
+    federated: bool = False,
 ) -> VectorReader:
-    """Return *store*, read with the index of each tree on a server, if any."""
+    """Return the one reader of *readers*, or a reader of them all as one.
+
+    With *federated*, return a reader of them all even for one reader.
+    """
     from ish.adapters.vector_store.federated import FederatedReader
 
-    opened = _open_beside(beside, open_index)
-    if not opened:
-        return store
-    read = [tree, *(t for t, _store in opened)]
+    if len(readers) == 1 and not federated:
+        return readers[0][1]
+    read = [tree for tree, _store in readers]
     return FederatedReader(
-        [store, *(s for _t, s in opened)],
+        [store for _tree, store in readers],
         disjoint=not _nests(read),
-        scopes=[scopes.get(t, (None, None)) for t in read],
+        scopes=[scopes.get(tree, (None, None)) for tree in read],
     )
 
 
@@ -1078,11 +1071,11 @@ def build_search(
     # asked for, so keep the answers inside the path.
     if in_a_tree:
         keep = _inside(resolved, keep)
-    elif (
-        not settings.no_cache
-        and catalog(settings).covering(resolved, checkout) is not None
-    ):
-        keep = _inside(resolved, keep, files.roots)
+    elif not settings.no_cache:
+        indexes = catalog(settings)
+        if indexes.covering(resolved, checkout) is not None:
+            beside = trees_beside(settings, resolved, files.roots, indexes.entries())
+            keep = _inside(resolved, keep, list(beside))
 
     primary, reader = build_stores(
         settings, root, embedder, identity=identity, kept=kept, trees=files.roots

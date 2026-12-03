@@ -100,6 +100,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   `SC_MODULE`. The next refresh reads every C and C++ file again, and
   embeds only the chunks that changed.
 
+### Fixed
+
+- `index_status` with `--no-federate` no longer names a tree on a server.
+  The search leaves that tree out, and the status now agrees.
+
 ## 0.14.1 - 2026-11-24
 
 ### Changed

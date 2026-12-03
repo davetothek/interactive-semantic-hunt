@@ -978,6 +978,20 @@ class TestATreeOnAServer:
         assert found[1] == "def watchdog():\n"
         assert found[0].path == world.root / "docs" / "spec.py"
 
+    @pytest.mark.parametrize("federate", [True, False])
+    def test_the_status_names_the_trees_the_search_reads(self, world, federate):
+        """A status that names a tree the search leaves out reads as more."""
+        from dataclasses import replace
+
+        settings = replace(world.settings, federate=federate)
+        with Ish(world.project, settings=settings) as ish:
+            indexes = ish.status()["indexes"]
+            assert isinstance(indexes, list)
+            named = world.root in indexes
+            found = {c.path.name for c, _score in ish.search("watchdog")}
+        assert named == federate
+        assert ("spec.py" in found) == federate
+
     def test_a_citation_of_no_tree_reads_nothing(self, world) -> None:
         with Ish(world.project, settings=world.settings) as ish:
             assert ish.cited_lines("other/docs/spec.py:1") is None
