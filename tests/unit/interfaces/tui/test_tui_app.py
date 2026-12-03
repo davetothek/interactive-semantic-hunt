@@ -17,6 +17,7 @@ from textual.filter import Monochrome, NoColor
 from textual.widgets import Input, OptionList, Static
 
 from ish.application.categories import by_language
+from ish.application.files import Files
 from ish.application.filters import Filters, build_result_filter, parse_query
 from ish.application.progress import EMBED, Progress
 from ish.domain.chunk import Chunk
@@ -68,6 +69,7 @@ class FakeSession:
         self._configured = filters or Filters()
         self.queries: list[str] = []
         self.parsed: dict[str, str] = {}
+        self.files = Files()
 
     def index(self, on_progress=None) -> int:
         if on_progress is not None:
@@ -899,6 +901,7 @@ class TestStaleWorkIsDropped:
         def __init__(self, delay: float = 0.25) -> None:
             self.delay = delay
             self.settings = Settings()
+            self.files = Files()
             self.begun: list[str] = []
             self._chunks = [chunk(f"sym{i}") for i in range(5)]
 
@@ -1074,6 +1077,7 @@ class TestTypingBeforeTheIndexOpens:
         def __init__(self, delay: float = 0.4) -> None:
             self.delay = delay
             self.settings = Settings()
+            self.files = Files()
             self.queries: list[str] = []
             self._chunks = [chunk("alpha"), chunk("beta", line=5)]
 
@@ -1496,6 +1500,7 @@ class TestPaintBeforeTheScan:
         def __init__(self, delay: float = 1.5) -> None:
             self.delay = delay
             self.settings = Settings()
+            self.files = Files()
             self.queries: list[tuple[str, bool]] = []
             self._held = [chunk("alpha"), chunk("beta", line=5)]
             self._fresh = [*self._held, chunk("gamma", line=9)]

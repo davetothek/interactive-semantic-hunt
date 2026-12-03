@@ -279,6 +279,21 @@ class Settings:
             metavar="REGEX=HOLDS",
         ),
     )
+    trees: tuple[str, ...] = field(
+        default=(),
+        metadata=_opt(
+            INDEXED,
+            "Index trees on a Subversion or git server, with no checkout, and "
+            "search them beside every tree. Each is NAME=URL or "
+            "NAME=URL=REVISION. svn:// and svn+ URLs name Subversion, and "
+            "other URLs name git. With no revision, follow the newest commit. "
+            "A file takes a [[trees]] table with name, url, and revision.",
+            table=("name", "url", "revision"),
+            split="\n",
+            nargs="+",
+            metavar="NAME=URL[=REV]",
+        ),
+    )
     context_tokens: int = field(
         default=2048,
         metadata=_opt(
@@ -821,7 +836,8 @@ class Settings:
         default=False,
         metadata=_opt(
             MAINTENANCE,
-            "Bring every stored index at or below the path up to date first.",
+            "Bring every stored index at or below the path, and each of the trees, "
+            "up to date first.",
             action="store_true",
         ),
     )
@@ -1109,8 +1125,11 @@ def _file_options(path: Path) -> Mapping[str, Any]:
 # model is told can tell it to answer from outside the sources. A tree
 # that names a trusted proxy lets a password come from the network. A
 # tree that sets the trace chooses where the text of each prompt goes. A
-# tree that names the command of claude-cli chooses a program to run.
+# tree that names the command of claude-cli chooses a program to run. A
+# tree that names trees on a server chooses where the credentials of the
+# user go.
 NOT_FROM_A_TREE = (
+    "trees",
     "trusted_proxy",
     "prompt_dir",
     "ask_trace",

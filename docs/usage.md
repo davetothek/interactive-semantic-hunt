@@ -448,6 +448,7 @@ builds a language model and sends no text anywhere.
 | `--exclude REGEX ...` | Never index paths matching these patterns |
 | `--git`, `--no-git` | Skip files git ignores (default: on) |
 | `--unignore REGEX ...` | Index these paths although git ignores them, anchored at the tree root |
+| `--trees NAME=URL[=REV] ...` | Index trees on a Subversion server, with no checkout, and search them beside every tree |
 | `--grepable REGEX=HOLDS ...` | Keep these paths out of the index, and tell the answering model and an agent what they hold, so each can grep them |
 | `--lang LANG ...` | Show results only from these languages |
 | `--under REGEX` | Show results only from matching paths |
@@ -458,7 +459,7 @@ builds a language model and sends no text anywhere.
 | `--context-tokens N` | How many tokens the model reads of each chunk (default 2048) |
 | `--model NAME` | Override the backend model |
 | `--ollama-pull`, `--no-ollama-pull` | Pull the embedding model when the Ollama daemon does not have it (default: on) |
-| `--refresh` | Bring every stored index at or below the path up to date first |
+| `--refresh` | Bring every stored index at or below the path, and each of the trees, up to date first |
 | `--reindex` | Discard the stored index and build it again |
 | `--forget` | Remove the stored index of every tree at or under the path, and stop. The vectors stay |
 | `--sweep` | Delete the vectors no index of the path's repository references, and stop |

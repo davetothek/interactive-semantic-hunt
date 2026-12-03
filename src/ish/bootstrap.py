@@ -53,6 +53,7 @@ from ish.application.progress import REFRESH, Progress, ProgressCallback
 from ish.application.ranking import ResultFilter
 from ish.application.scan import Scan
 from ish.application.search import Search
+from ish.application.trees import Tree, parse_trees
 from ish.domain.chunk import Chunk
 from ish.settings import (
     LDAP_PASSWORD_ENV_VAR,
@@ -582,12 +583,45 @@ def catalog(settings: Settings) -> IndexCatalog:
     return IndexCatalog(index_dir(settings))
 
 
+def tree_roots(settings: Settings) -> dict[Path, Tree]:
+    """Return each tree of the ``trees`` option by its root on this machine.
+
+    The root is a directory beside the indexes, named after the tree. It
+    stays empty: it gives each file of the tree a path, and the index a
+    tree to describe. A run that leaves no index reads no tree.
+    """
+    if settings.no_cache or not settings.trees:
+        return {}
+    base = index_dir(settings).resolve() / "trees"
+    return {base / tree.name: tree for tree in parse_trees(settings.trees)}
+
+
+def build_files(settings: Settings) -> Files:
+    """Return what reads the files of a session: the disk, and each tree on a server.
+
+    Build each file source from the registry by the kind of its URL. A
+    source reaches its server only when it lists or reads.
+    """
+    roots = tree_roots(settings)
+    if not roots:
+        return Files()
+    from ish.adapters.file_source import FILE_SOURCES
+
+    return Files(
+        {
+            root: FILE_SOURCES[tree.kind](tree.address, tree.revision)
+            for root, tree in roots.items()
+        }
+    )
+
+
 def build_stores(
     settings: Settings,
     root: Path,
     embedder: Embedder,
     identity: Identity | None = None,
     kept: bool = False,
+    trees: Sequence[Path] = (),
 ) -> tuple[VectorStore | None, VectorReader]:
     """Build what a search of *root* reads, and what a refresh of it writes.
 
@@ -600,7 +634,8 @@ def build_stores(
     *identity* is the repository and the checkout *root* belongs to,
     when the caller knows them. They are asked of git otherwise. *kept*
     says another process keeps the indexes current, so a read of
-    several needs no warning.
+    several needs no warning. *trees* are the roots of the trees on a
+    server. A search reads the stored index of each beside its own.
     """
     if settings.no_cache:
         from ish.adapters.vector_store.pure_python import PurePythonVectorStore
@@ -624,6 +659,19 @@ def build_stores(
     existing = {entry.tree: entry.path for entry in entries}
     recorded = {entry.tree: entry for entry in known}
     scopes: dict[Path, tuple[Path | None, Path | None]] = {}
+    # A tree on a server belongs to no repository of this machine, so
+    # git is never asked about its root.
+    beside = {
+        entry.tree: entry.path
+        for entry in known
+        if settings.federate
+        and entry.present
+        and entry.tree in trees
+        and entry.tree != resolved
+        and entry.tree not in existing
+    }
+    for tree in [*beside, *(t for t in trees if t == resolved)]:
+        scopes[tree] = (None, None)
 
     def identity_of(tree: Path) -> tuple[Path | None, Path | None]:
         # An index records the repository and the checkout it belongs
@@ -637,7 +685,9 @@ def build_stores(
         # The vectors of a repository live in one shared store, which
         # every index of the repository attaches, and a sweep of that
         # store asks every sibling index before it deletes anything.
-        repository, checkout = scopes.setdefault(tree, identity_of(tree))
+        if tree not in scopes:
+            scopes[tree] = identity_of(tree)
+        repository, checkout = scopes[tree]
         shared = None
         siblings: list[Path] = []
         if repository is not None:
@@ -667,7 +717,7 @@ def build_stores(
                 "Reading the index for %s, which already covers %s", tree, resolved
             )
             store = open_index(db_path, tree)
-            return store, store
+            return store, _beside(store, tree, beside, open_index, scopes)
         primary = open_index(indexes.path_for(resolved), resolved)
 
     others = []
@@ -686,8 +736,9 @@ def build_stores(
         if primary is None:
             # Every index this search was going to read is held.
             raise StoreBusy(f"Another process holds every index under {resolved}.")
-        # Nothing below, so the named tree's own index is the whole search.
-        return primary, primary
+        # Nothing below, so the named tree's own index is the whole search,
+        # with the trees on a server beside it.
+        return primary, _beside(primary, resolved, beside, open_index, scopes)
 
     if primary is None and not settings.refresh and not kept:
         # Nothing here may be written, so a search reads whatever the
@@ -702,15 +753,52 @@ def build_stores(
             resolved,
         )
     readers: list[VectorReader] = [*others]
-    trees = [tree for tree in existing if tree != resolved]
+    read = [tree for tree in existing if tree != resolved]
     if primary is not None:
         readers.insert(0, primary)
-        trees.insert(0, resolved)
+        read.insert(0, resolved)
+    for tree, store in _open_beside(beside, open_index):
+        readers.append(store)
+        read.append(tree)
     log.info("Searching %d indexes under %s", len(readers), resolved)
     return primary, FederatedReader(
         readers,
-        disjoint=not _nests(trees),
-        scopes=[scopes[tree] for tree in trees],
+        disjoint=not _nests(read),
+        scopes=[scopes[tree] for tree in read],
+    )
+
+
+def _open_beside(
+    beside: Mapping[Path, Path], open_index: Callable[[Path, Path], VectorReader]
+) -> list[tuple[Path, VectorReader]]:
+    """Open the index of each tree on a server. Leave out one another process holds."""
+    opened = []
+    for tree, db in beside.items():
+        try:
+            opened.append((tree, open_index(db, tree)))
+        except StoreBusy as exc:
+            log.warning("%s Leaving it out of this search.", exc)
+    return opened
+
+
+def _beside(
+    store: VectorReader,
+    tree: Path,
+    beside: Mapping[Path, Path],
+    open_index: Callable[[Path, Path], VectorReader],
+    scopes: Mapping[Path, tuple[Path | None, Path | None]],
+) -> VectorReader:
+    """Return *store*, read with the index of each tree on a server, if any."""
+    from ish.adapters.vector_store.federated import FederatedReader
+
+    opened = _open_beside(beside, open_index)
+    if not opened:
+        return store
+    read = [tree, *(t for t, _store in opened)]
+    return FederatedReader(
+        [store, *(s for _t, s in opened)],
+        disjoint=not _nests(read),
+        scopes=[scopes.get(t, (None, None)) for t in read],
     )
 
 
@@ -878,7 +966,10 @@ def build_ignored_by(settings: Settings, root: Path, checkout: Path | None = Non
 
 
 def build_scan(
-    settings: Settings, root: Path, identity: Identity | None = None
+    settings: Settings,
+    root: Path,
+    identity: Identity | None = None,
+    files: Files | None = None,
 ) -> Scan:
     """Wire the scan use case.
 
@@ -887,21 +978,30 @@ def build_scan(
     where it sits. *identity* is the repository and the checkout, when
     the caller knows them. They are asked of git otherwise, and a pair
     of None means a tree outside any repository.
+
+    *files* reads each file. A tree on a server is judged from its root,
+    and git is not asked about it, because it lists only what its
+    repository holds.
     """
-    if identity is None:
+    files = files if files is not None else build_files(settings)
+    mount = files.mount_of(root.resolve())
+    if mount is not None:
+        identity = (None, mount)
+    elif identity is None:
         identity = repository_identity(root)
     _repository, checkout = identity
     return Scan(
-        parsers=build_parsers(settings),
+        parsers=build_parsers(settings, files=files),
         ignored_dirs=settings.ignore,
         include=settings.include,
         exclude=settings.exclude,
-        ignored_by=build_ignored_by(settings, root, checkout),
+        ignored_by=None if mount else build_ignored_by(settings, root, checkout),
         unignore=settings.unignore,
         grepable=[entry.path for entry in parse_grepable(settings.grepable)],
         root=root,
         anchor=checkout,
         encodings=settings.encodings,
+        files=files,
     )
 
 
@@ -910,17 +1010,22 @@ def build_search(
     root: Path,
     identity: Identity | None = None,
     kept: bool = False,
+    files: Files | None = None,
 ) -> Search:
     """Wire the full search use case for one scanned tree.
 
     Ask git once for the repository and the checkout *root* belongs to,
     unless the caller names them, and hand the answer to the scan and
     to the stores. *kept* says another process keeps the indexes
-    current.
+    current. *files* reads each file, and names the trees on a server
+    that a search reads beside its own.
     """
     embedder = build_embedder(settings)
     resolved = root.resolve()
-    if identity is None:
+    files = files if files is not None else build_files(settings)
+    if files.mount_of(resolved) is not None:
+        identity = (None, None)
+    elif identity is None:
         identity = repository_identity(resolved)
     _repository, checkout = identity
     keep = build_result_filter(settings, settings_filters(settings))
@@ -931,15 +1036,15 @@ def build_search(
         not settings.no_cache
         and catalog(settings).covering(resolved, checkout) is not None
     ):
-        keep = _inside(resolved, keep)
+        keep = _inside(resolved, keep, files.roots)
 
     primary, reader = build_stores(
-        settings, root, embedder, identity=identity, kept=kept
+        settings, root, embedder, identity=identity, kept=kept, trees=files.roots
     )
     index = None
     if primary is not None:
         index = Index(
-            scan=build_scan(settings, root, identity=identity),
+            scan=build_scan(settings, root, identity=identity, files=files),
             embedder=embedder,
             vector_store=primary,
             rebuild=settings.reindex,
@@ -955,12 +1060,14 @@ def build_search(
     )
 
 
-def _inside(root: Path, keep: ResultFilter) -> ResultFilter:
-    """Return a filter that also requires a chunk to sit under *root*."""
+def _inside(root: Path, keep: ResultFilter, trees: Sequence[Path] = ()) -> ResultFilter:
+    """Return a filter that also requires a chunk to sit under *root* or a tree."""
+    places = (root, *trees)
 
     def within(chunk: Chunk) -> bool:
         path = chunk.path
-        return (path == root or root in path.parents) and (keep is None or keep(chunk))
+        inside = any(path == place or place in path.parents for place in places)
+        return inside and (keep is None or keep(chunk))
 
     return within
 
@@ -989,6 +1096,10 @@ def refresh_indexes(
     With *checkouts*, visit the indexes of every other checkout of the
     repository *root* belongs to as well, wherever on disk they are. One
     server then keeps a repository current, its worktrees included.
+
+    Visit each tree of the ``trees`` option last, because a search reads
+    each of them beside its own. Leave out of the result a tree whose
+    server could not be reached.
     """
     from dataclasses import replace
 
@@ -1007,7 +1118,10 @@ def refresh_indexes(
             if e.present and e.repository == identity[0] and e.tree not in visited
         ]
     identities = {e.tree: (e.repository, e.checkout) for e in entries}
-    trees = sorted(identities) or [resolved]
+    files = build_files(settings)
+    local = sorted(t for t in identities if files.mount_of(t) is None) or [resolved]
+    trees = [*local, *(t for t in files.roots if t not in local)]
+    refreshed: list[Path] = []
     for number, tree in enumerate(trees, start=1):
         log.info("Refreshing the index for %s", tree)
         within = None
@@ -1020,12 +1134,29 @@ def refresh_indexes(
             federate=False,
             refresh=False,
         )
-        search = build_search(per_tree, tree, identity=identities.get(tree))
+        if files.mount_of(tree) is None:
+            search = build_search(per_tree, tree, identity=identities.get(tree))
+        else:
+            # A server that is down, or an index another process
+            # fills, stops this tree alone. The trees of this machine
+            # and the other servers still come up to date.
+            tree.mkdir(parents=True, exist_ok=True)
+            try:
+                search = build_search(per_tree, tree, files=files)
+            except StoreBusy as exc:
+                log.warning("Cannot refresh %s: %s", files.url_of(tree), exc)
+                continue
         try:
             search.build_index(tree, within)
+        except OSError as exc:
+            if files.mount_of(tree) is None:
+                raise
+            log.warning("Cannot refresh %s: %s", files.url_of(tree), exc)
+            continue
         finally:
             search.close()
-    return trees
+        refreshed.append(tree)
+    return refreshed
 
 
 def _placed(

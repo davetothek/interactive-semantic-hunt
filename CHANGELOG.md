@@ -10,6 +10,16 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- The `trees` option indexes a tree of a Subversion repository with no
+  checkout, and every search reads it beside its own tree. An entry is a
+  `[[trees]]` table with `name`, `url`, and an optional `revision`, such
+  as `url = "svn+https://svn.example.com/hw/trunk/docs"`. ish lists the
+  tree with `svn list` and reads each file with `svn cat`, into memory,
+  so no text of it is written to disk. A preview and an answer read the
+  file from the server again. `ish --refresh` and `ish-serve` bring each
+  tree up to date and read only the files whose revision moved. A file in
+  a tree cannot set `trees`.
+
 - The `encodings` option names the encodings to try for a source file
   that is not UTF-8, in order, such as `encodings = ["shift_jis",
   "cp1252"]`. ish indexed no such file before. It said only that the file

@@ -14,6 +14,7 @@ import pytest
 
 from ish.adapters.authenticator import AUTHENTICATORS
 from ish.adapters.embedder import EMBEDDERS
+from ish.adapters.file_source import FILE_SOURCES
 from ish.adapters.language_model import LANGUAGE_MODELS
 from ish.adapters.parser import PARSERS
 
@@ -22,6 +23,7 @@ REGISTRIES: dict[str, Iterable[Callable]] = {
     "ish.adapters.embedder": EMBEDDERS.values(),
     "ish.adapters.language_model": LANGUAGE_MODELS.values(),
     "ish.adapters.authenticator": AUTHENTICATORS.values(),
+    "ish.adapters.file_source": FILE_SOURCES.values(),
 }
 
 
