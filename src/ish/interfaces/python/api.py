@@ -744,18 +744,19 @@ class Ish:
     def _indexes(self) -> list[Path]:
         """Return the tree of each index a search here reads.
 
-        A tree on a server joins every search of the disk, so name each
-        one that has an index. A search inside a tree reads that tree alone.
+        Name each tree on a server that the search reads beside its own,
+        as the search itself decides.
         """
         known = bootstrap.catalog(self.settings)
         found = {
             entry.tree
             for entry in bootstrap.indexes_for(known, self.path, identity=self.identity)
         }
-        if self.files.mount_of(self.path) is None:
-            found.update(
-                root for root in self.files.roots if known.path_for(root).exists()
+        found.update(
+            bootstrap.trees_beside(
+                self.settings, self.path, self.files.roots, known.entries()
             )
+        )
         return sorted(found)
 
     def __repr__(self) -> str:
