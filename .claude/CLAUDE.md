@@ -642,6 +642,10 @@ Profiled against a real 7,834-chunk index across three federated indexes:
 - The Python that uv installs builds readline on libedit, which ignores
   the GNU binding "tab: complete". In a pseudo-terminal, "/mo" and Tab
   gave the line '/mo\t', and with "bind ^I rl_complete", '/more'.
+- A server ignores a tool argument it does not know. A server of 0.14.1
+  read `label` as nothing and searched its whole tree, with no warning.
+  Hence `RemoteClient.require()`, which reads the tool list of the
+  server once, and only for a call with a label.
 - A thread pool held the process open for as long as an index took, because
   it joins its threads at exit. Hence daemon threads the TUI owns.
 - A schema rebuild once left the picker at "Loading index..." with 274

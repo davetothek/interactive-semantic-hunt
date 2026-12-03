@@ -64,6 +64,39 @@ class TestCall:
             _client(running).call("nope", {})
 
 
+class TestRequire:
+    """A server ignores an argument it does not know, so the client asks first."""
+
+    LABELED = {"type": "object", "properties": {"label": {"type": "array"}}}
+
+    def test_a_tool_that_takes_the_argument_passes(self) -> None:
+        made = Running([Tool("echo", "Return.", self.LABELED, _echo)])
+        try:
+            client = _client(made)
+            client.require("echo", "label")
+            client.require("echo", "label")
+            methods = [json.loads(line)["method"] for line in made.calls]
+        finally:
+            made.close()
+        assert methods.count("tools/list") == 1
+
+    def test_a_tool_that_lacks_it_is_refused_with_the_release(
+        self, running: Running
+    ) -> None:
+        client = _client(running)
+        with pytest.raises(ChunkSourceError) as refused:
+            client.require("echo", "label")
+        assert client.server_version
+        assert str(refused.value) == (
+            f"{client.host} runs ish {client.server_version}, which cannot "
+            "filter echo by label. Update ish on the server."
+        )
+
+    def test_a_tool_the_server_lacks_is_refused(self, running: Running) -> None:
+        with pytest.raises(ChunkSourceError, match="cannot filter nope by label"):
+            _client(running).require("nope", "label")
+
+
 class TestRefusal:
     @pytest.mark.parametrize(
         "url", ["ish.example.com/mcp", "ftp://host/mcp", "http://"]
@@ -188,6 +221,15 @@ class TestBadReplies:
     def test_an_empty_reply_to_a_request(self, monkeypatch) -> None:
         with pytest.raises(ChunkSourceError, match="no reply to initialize"):
             self._replying(monkeypatch, b"").call("echo", {})
+
+    def test_a_server_with_no_version_and_a_strange_tool_list(
+        self, monkeypatch
+    ) -> None:
+        tools = ["junk", {"name": "echo", "inputSchema": {"properties": {}}}]
+        body = json.dumps({"jsonrpc": "2.0", "id": 1, "result": {"tools": tools}})
+        client = self._replying(monkeypatch, body.encode())
+        with pytest.raises(ChunkSourceError, match="runs ish an older release,"):
+            client.require("echo", "label")
 
     def test_a_json_rpc_error(self, monkeypatch) -> None:
         body = json.dumps({"jsonrpc": "2.0", "id": 1, "error": {"message": "bad"}})

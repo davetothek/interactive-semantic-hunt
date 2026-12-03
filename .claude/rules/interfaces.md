@@ -123,6 +123,9 @@ finishes a filter word. Nothing else is added.
   allowed model reads no text of the server.
 - Send a filter only when the call gives it. A filter from the
   configuration of this machine is for a tree of this machine.
+- Refuse a filter that the server cannot apply. A server ignores an
+  argument it does not know. Check a newer argument with
+  `RemoteClient.require()` before the call that sends it.
 - A line without the word `remote` reads no server. `--remote URL` with
   `--ask` or `--brief` is the one exception, and it warns.
 - `ish remote mcp` offers every tool that reads the server, with the
