@@ -112,6 +112,7 @@ class _Loop:
         *,
         color: bool,
         render: bool,
+        draw: bool,
         theme: str,
     ) -> None:
         self.session = session
@@ -119,6 +120,7 @@ class _Loop:
         self.ticker = ticker
         self.color = color
         self.render = render
+        self.draw = draw
         self.theme = theme
         # The sources of the last reply, in the order of their numbers.
         self.cited: list[Chunk] = []
@@ -165,7 +167,7 @@ class _Loop:
                 brief=turn.brief,
                 kind_of=self.session.kind_of,
             )
-        if self.render:
+        if self.draw:
             text = self._drawn(text)
         sys.stdout.write(f"{text}\n\n")
         sys.stdout.flush()
@@ -183,7 +185,7 @@ class _Loop:
             question,
             self.session.link,
             write=self.ticker[0].above,
-            render=self._drawn,
+            render=self._drawn if self.draw else None,
             footnotes=False,
         )
 
@@ -269,8 +271,9 @@ def converse(
     a reply through *report*. Read each line with *read_line*, or with
     ``input`` as it is when the chat starts. On a *terminal*, stdin by
     default, finish commands with Tab, and with *color* grey a sent
-    question. With *render*, show each reply rendered, its sources in
-    grey with *color*.
+    question. With *render*, stdout faces a person: show a full reply as
+    the model writes it, and draw each reply, its sources in grey with
+    *color*. The ``render`` setting off leaves the Markdown as it is.
     """
     read = read_line or input
     terminal = sys.stdin.isatty() if terminal is None else terminal
@@ -300,7 +303,13 @@ def converse(
         query_tokens=settings.chat_query_tokens,
     )
     loop = _Loop(
-        session, chat, ticker, color=color, render=render, theme=settings.render_theme
+        session,
+        chat,
+        ticker,
+        color=color,
+        render=render,
+        draw=render and settings.render,
+        theme=settings.render_theme,
     )
     if terminal:
         _use_readline()

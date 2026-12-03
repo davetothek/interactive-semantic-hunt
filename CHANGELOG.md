@@ -35,6 +35,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- A terminal shows an answer rendered by default: tables, lists, and
+  links in place of the Markdown. A pipe or a file still gets the
+  Markdown. `--no-render`, or `render = false` in the configuration,
+  shows the Markdown on a terminal. `ish chat` and `ish remote chat`
+  now follow the same option. They rendered on a terminal whatever it
+  said.
 - The C++ parser reads a SystemC module. `SC_MODULE(fir)` is a struct
   named `fir`, `SC_CTOR(fir)` is its constructor `fir::fir`, and its
   processes are its methods. Each module was a function named
