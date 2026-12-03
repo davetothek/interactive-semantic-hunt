@@ -20,6 +20,7 @@ from ish.application.glossary import Definition
 from ish.application.ports.chunk_source import READ_TOOLS, ChunkSourceError
 from ish.application.sources import ChunkText, Sources
 from ish.domain.chunk import Chunk
+from ish.domain.location import location_from_dict
 
 # How `search_code` starts its answer when nothing matches.
 NO_RESULTS = "No results for"
@@ -66,11 +67,12 @@ class McpChunkSource:
         lang: Sequence[str] = (),
         under: str = "",
         type: Sequence[str] = (),
+        label: Sequence[str] = (),
     ) -> str:
         """Return the lines ``search_code`` answers with, or an empty text."""
         arguments = {"query": query, "limit": limit, "format": shape}
-        text = self._client.call(
-            "search_code", arguments | _narrowing(lang, under, type)
+        text = self._call(
+            "search_code", arguments | _narrowing(lang, under, type, label)
         )
         nothing = f"{NO_RESULTS} {query.strip()!r} under "
         return "" if text.startswith(nothing) else text
@@ -79,7 +81,7 @@ class McpChunkSource:
         """Return the text that the read-only *tool* of the server answers with."""
         if tool not in READ_TOOLS:
             raise ChunkSourceError(f"{tool!r} is not a tool that reads the server.")
-        return self._client.call(tool, dict(arguments))
+        return self._call(tool, dict(arguments))
 
     def sources(
         self,
@@ -89,6 +91,7 @@ class McpChunkSource:
         lang: Sequence[str] = (),
         under: str = "",
         type: Sequence[str] = (),
+        label: Sequence[str] = (),
     ) -> Sources:
         """Return what the ``sources`` tool answers with, as chunks and terms.
 
@@ -97,8 +100,8 @@ class McpChunkSource:
         """
         arguments = {"query": query, "limit": limit}
         try:
-            text = self._client.call(
-                "sources", arguments | _narrowing(lang, under, type)
+            text = self._call(
+                "sources", arguments | _narrowing(lang, under, type, label)
             )
         except ChunkSourceError as exc:
             if str(exc).startswith(UNKNOWN_TOOL):
@@ -125,6 +128,12 @@ class McpChunkSource:
             ) from exc
         return Sources(chunks, terms)
 
+    def _call(self, tool: str, arguments: dict[str, Any]) -> str:
+        """Call *tool*, after a check that the server reads a label it gets."""
+        if arguments.get("label"):
+            self._client.require(tool, "label")
+        return self._client.call(tool, arguments)
+
     def link(self, chunk: Chunk) -> str:
         """Return the URL the server gave for *chunk*, or an empty text."""
         return self._links.get(chunk, "")
@@ -137,10 +146,16 @@ class McpChunkSource:
         """Return the chunk *entry* describes, and keep its link and type.
 
         The text stays empty. A chunk is the place of a text, and the
-        text travels beside it.
+        text travels beside it. Keep a place that is not lines, such as
+        a slide. Its lines then come from the lines of the entry.
         """
         location = entry["location"]
         symbol = entry["symbol"]
+        place = None
+        if location.get("kind", "lines") != "lines":
+            place = location_from_dict(location)
+            start, end = entry["lines"]
+            location = {"start": start, "end": end}
         chunk = Chunk(
             path=Path(str(entry["path"])),
             text="",
@@ -149,13 +164,16 @@ class McpChunkSource:
             symbol=None if symbol is None else str(symbol),
             start_line=int(location["start"]),
             end_line=int(location["end"]),
+            place=place,
         )
         self._links[chunk] = str(entry["url"])
         self._types[chunk] = str(entry["type"])
         return chunk
 
 
-def _narrowing(lang: Sequence[str], under: str, type: Sequence[str]) -> dict[str, Any]:
+def _narrowing(
+    lang: Sequence[str], under: str, type: Sequence[str], label: Sequence[str]
+) -> dict[str, Any]:
     """Return the filters that are set, as tool arguments."""
     filters: dict[str, Any] = {}
     if lang:
@@ -164,4 +182,6 @@ def _narrowing(lang: Sequence[str], under: str, type: Sequence[str]) -> dict[str
         filters["under"] = under
     if type:
         filters["type"] = list(type)
+    if label:
+        filters["label"] = list(label)
     return filters

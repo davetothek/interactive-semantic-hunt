@@ -66,7 +66,8 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Domain | `src/ish/domain/chunk.py` | `Chunk`, one named region of a file |
 | Domain | `src/ish/domain/match.py` | `Match`, a chunk with its score |
 | Domain | `src/ish/domain/location.py` | `Location`, where a chunk sits: lines, pages, slides, cells, sections |
-| Composition | `src/ish/bootstrap.py` | Composition root — wiring, selects from the four registries |
+| Domain | `src/ish/domain/text.py` | `decode()`, the text of a source file: a byte order mark, UTF-8, then the `encodings` option |
+| Composition | `src/ish/bootstrap.py` | Composition root — wiring, selects from the five registries |
 | Composition | `src/ish/settings.py` | Option set — one source of truth for CLI flags and TOML keys |
 | Composition | `src/ish/runtime.py` | The directory where the processes of one user share files while they run |
 | Port | `src/ish/application/ports/parser.py` | `Parser` Protocol and `ParseError` |
@@ -74,10 +75,13 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Port | `src/ish/application/ports/vector_store.py` | `VectorReader` and `VectorStore` Protocols |
 | Port | `src/ish/application/ports/language_model.py` | `LanguageModel` Protocol, `Source`, `Reply` |
 | Port | `src/ish/application/ports/link.py` | `LinkResolver` Protocol |
+| Port | `src/ish/application/ports/file_source.py` | `FileSource` Protocol and `FileSourceError`: the files of a tree on a server |
 | Port | `src/ish/application/ports/chunk_source.py` | `ChunkSource` Protocol and `ChunkSourceError` |
 | Port | `src/ish/application/ports/authenticator.py` | `Authenticator` and `SignIn` Protocols, `Identity`, and the two refusals of a sign-in |
 | Port | `src/ish/application/ports/login_store.py` | `LoginStore` Protocol and `Login`, the hash of a login token as a server keeps it |
 | Port | `src/ish/application/ports/login.py` | `Login` Protocol, `SignedIn`, and `LoginError`: sign this machine in to a server |
+| Application | `src/ish/application/files.py` | `Files`: read a file from the disk, or from the source whose root holds it, and name each source, place, and folder |
+| Application | `src/ish/application/named_sources.py` | `NamedSource`, `parse_sources()`: the places of the `sources` option |
 | Application | `src/ish/application/scan.py` | Scan use case: discover, accept, parse |
 | Application | `src/ish/application/index.py` | Index use case: staleness, orphans, embedding |
 | Application | `src/ish/application/search.py` | Search use case: refresh once, then query |
@@ -100,9 +104,12 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Adapter | `src/ish/adapters/parser/markdown.py` | Markdown sections |
 | Adapter | `src/ish/adapters/parser/asciidoc/` | AsciiDoc sections, with includes, tables, and figures |
 | Adapter | `src/ish/adapters/parser/cpp.py` | C and C++ through Tree-sitter |
+| Adapter | `src/ish/adapters/parser/systemverilog.py` | Verilog and SystemVerilog through Tree-sitter |
+| Adapter | `src/ish/adapters/parser/docx.py`, `pptx.py`, `xlsx.py` | Word sections, PowerPoint slides, and Excel blocks of rows |
 | Adapter | `src/ish/adapters/parser/yaml.py`, `json.py` | YAML and JSON documents |
 | Adapter | `src/ish/adapters/parser/_sections.py` | The section walk Markdown and AsciiDoc share |
 | Adapter | `src/ish/adapters/parser/_structured.py` | The entry splitter YAML and JSON share |
+| Adapter | `src/ish/adapters/parser/_ooxml.py` | The parts of an Office package, read within limits, and the lines of a file with none |
 | Adapter | `src/ish/adapters/parser/_tree_sitter.py` | The Tree-sitter walk, for any grammar |
 | Adapter | `src/ish/adapters/parser/_limits.py` | `SizeLimited` and `CountLimited`, the chunk size and count caps |
 | Adapter | `src/ish/adapters/parser/_plugins.py` | Parsers a user wrote |
@@ -116,7 +123,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Adapter | `src/ish/adapters/language_model/_grounded.py` | Schema and parser for a backend without citations, and `BlockStream` |
 | Adapter | `src/ish/adapters/language_model/_json_stream.py` | Each JSON object of a streamed reply, once it is whole |
 | Adapter | `src/ish/adapters/language_model/_prompts.py`, `prompts/*.md` | The instructions a model receives, as files `prompt_dir` replaces |
-| Adapter | `src/ish/adapters/link/file_uri.py`, `base_url.py` | Link a chunk to its file, or to a published tree |
+| Adapter | `src/ish/adapters/link/file_uri.py`, `base_url.py`, `tree_page.py` | Link a chunk to its file, to a published tree, or to the web page of a file of a tree on a server |
 | Adapter | `src/ish/adapters/authenticator/__init__.py` | `AUTHENTICATORS` — every way a server admits a request, and the recipe for adding one |
 | Adapter | `src/ish/adapters/authenticator/token.py` | The static token of the operator |
 | Adapter | `src/ish/adapters/authenticator/ldap.py` | A bind to an LDAP directory, by a name made from the user name or found by a service account, with python-ldap of the `ldap` extra |
@@ -129,6 +136,9 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Adapter | `src/ish/adapters/vector_store/pure_python.py` | In-memory vector store (`--no-cache`, tests) |
 | Adapter | `src/ish/adapters/vector_store/federated.py` | Read several indexes as one |
 | Adapter | `src/ish/adapters/vector_store/_catalog.py` | Which index file describes which tree |
+| Adapter | `src/ish/adapters/file_source/__init__.py` | `FILE_SOURCES` — every server a tree is read from, and the recipe for adding one |
+| Adapter | `src/ish/adapters/file_source/svn.py` | A tree of a Subversion repository, through `svn list` and `svn cat` |
+| Adapter | `src/ish/adapters/file_source/git/` | A tree of a git repository over HTTP, as a partial clone in memory: `source.py`, the protocol in `_protocol.py`, packs in `_pack.py`, requests and credentials in `_transport.py` |
 | Adapter | `src/ish/adapters/vcs/git.py` | Ask git what it ignores |
 | Interface | `src/ish/interfaces/python/api.py` | `Ish`, the session every interface shares |
 | Interface | `src/ish/interfaces/python/remote.py` | `RemoteIsh`, the session for the tree of a server |
@@ -152,7 +162,8 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/mcp/server.py` | MCP tools (`ish-mcp`) |
 | Interface | `src/ish/interfaces/mcp/remote.py` | The tools that read a server, on stdio (`ish remote mcp`) |
 
-Languages: `python`, `markdown`, `asciidoc`, `cpp`, `yaml`, `json`. Backends: `ollama` (default), `llama.cpp`, `st`.
+Servers of a tree: `svn`, `git`.
+Languages: `python`, `markdown`, `asciidoc`, `cpp`, `systemverilog`, `yaml`, `json`, `docx`, `pptx`, `xlsx`. Backends: `ollama` (default), `llama.cpp`, `st`.
 Language models: `anthropic`, `ollama`, `claude-cli`, none by default.
 
 ## Tooling
@@ -211,6 +222,40 @@ something broke. This is that record, so a rule is never argued from taste.
   grammars read differently held no K&R definition. They were dense with
   macros, and the C grammar read each with more errors, so the C++ reading
   stayed. Hence the rule that a fallback wins only with fewer errors.
+
+- The C++ grammar read `SC_MODULE(stimulus) {` as a function named
+  `SC_MODULE`. In the SystemC reference tree, 1,243 chunks were named
+  after a macro, and a constructor or a process inside a module had no
+  chunk. With each macro written as the C++ it stands for before the
+  parse, 978 files of 2,866 changed: 1,215 functions became 1,186 structs
+  and 1,919 methods, 0 chunks are named after a macro, and 13 files give
+  an error before and after. Every file that changed uses a macro.
+
+- Two grammars read Verilog. Over 815 files of three public cores, Ibex,
+  PicoRV32, and ZipCPU, tree-sitter-systemverilog left fewer errors than
+  tree-sitter-verilog in 539 files, as many in 271, and more in 5. On the
+  81 files of ZipCPU, 80 of them Verilog, it left an error in 35 against
+  76. The Verilog grammar names no node, so a fallback to it needs rules
+  of its own for 5 files. Hence one grammar.
+- With a chunk only for each definition, 81 of the 815 files gave none:
+  headers of `localparam` and `` `define ``, and settings files. With such a
+  file as one `file` chunk, 1 file gives an error and 2 files of comments
+  give nothing. 8,613 chunks in 1.9 s.
+
+- The Office parsers ran over the 596 Word, PowerPoint, and Excel files of
+  the Apache POI test data, many of them written to break a reader. 3,161
+  chunks in 6.3 s, a peak of 168 MB, and no crash. 53 files fail: 43 are
+  not a zip, as an encrypted Office file is not, 5 declare a document type,
+  4 are damaged, and 1 is the file below.
+- One test workbook shares one string of 1 MB among 8,100 cells. Each part
+  is small, but the sheet shows about 8 GB of text. Read as it shows, it
+  took 2.9 GB before the interpreter stopped it. Hence a workbook may show
+  no more text than one part may hold, and it fails in 0.02 s.
+- One workbook names its entries `xl\sharedstrings.xml` and `_rels\.rels`.
+  Hence a part is also found by its name with forward slashes in lower case.
+- SmartArt keeps its text in a part of its own. Five POI decks hold real
+  text there, Euclid's five postulates among it, and the slide read
+  without it holds a title alone.
 
 ### Indexing
 
@@ -283,7 +328,46 @@ something broke. This is that record, so a rule is never argued from taste.
   856 chunks at 0.3 a second. `doc_windows` then started the index
   again: 41,156 new vectors, nearly all windows, at 1.5 to 1.7 a second,
   about 7 hours. Search returned nothing at the start of each run and
-  then only the files the run had reached. No rule follows from it yet.
+  then only the files the run had reached.
+- A pass that read every file again cleared the store first. On the 386
+  files of the asciidoctor tree, 1,017 chunks, with a stub embedder of
+  2 ms a text, a process that counted the chunks every 10 ms during a
+  new chunk cap saw part of the index in 223 of 360 counts, and none of
+  it in 25, three runs alike. With each file kept until its new rows
+  replace it: 0 of 360, and the pass took 2.48 s against 2.49 s. Hence
+  a full pass that never clears the store.
+- A refresh dropped the files that were gone before it wrote the new
+  ones. On the same tree, with `docs/` moved to `manual/` and 76 other
+  files edited, a process that counted the 491 chunks of the folder found
+  none of them in 175 to 189 counts of about 690, three runs. With the
+  drop after the writes: all 491 in every count, 0.31 s a refresh either
+  way. Hence a prune after the writes.
+- A schema change dropped the vectors of an index with no shared store,
+  which is every tree on a server. The same tree outside a repository,
+  opened under a new schema: 996 texts embedded again in 2.2 s with a
+  stub of 2 ms a text, three runs alike. With the vectors set aside and
+  copied into the new tables: 0 embedded, 0.2 s. At the 1.5 a second of
+  the server above, 41,156 vectors are 7.6 hours. Hence
+  `VECTORS_VERSION` apart from `SCHEMA_VERSION`.
+
+### Trees on a server
+
+- The asciidoctor tree in a Subversion repository on `file://`, 386
+  files, read as a tree with a stub embedder: the first refresh ran 1
+  `svn info`, 1 `svn propget`, 1 `svn list`, and 193 `svn cat`, the
+  includes among them, in 1.49 s. A second refresh with no commit ran the
+  first three and no `svn cat`, 0.09 s. Its 1,001 chunks had the same
+  text as the same files on disk, and the directory of the tree stayed
+  empty. The disk scan had 16 chunks more, from a symbolic link to a
+  file of the tree. `svn cat` gives a link as `link TARGET`, hence the
+  listing leaves a link out.
+- The same tree over HTTP from GitHub, at one commit, with the same stub:
+  the first refresh sent 1 GET and 4 fetches, one of trees and three of
+  files in batches of 64, in 1.39 s. A second refresh sent 1 GET and 1
+  fetch of trees, 0.31 s. Its 1,001 chunks had the same text as a clone,
+  and the directory of the tree stayed empty. The listing of 357 files
+  took 0.58 s, and 175 files read in 0.42 s. git gives a link as a blob
+  of its target name, hence the walk keeps only the modes of a file.
 
 ### Answering
 
@@ -558,6 +642,10 @@ Profiled against a real 7,834-chunk index across three federated indexes:
 - The Python that uv installs builds readline on libedit, which ignores
   the GNU binding "tab: complete". In a pseudo-terminal, "/mo" and Tab
   gave the line '/mo\t', and with "bind ^I rl_complete", '/more'.
+- A server ignores a tool argument it does not know. A server of 0.14.1
+  read `label` as nothing and searched its whole tree, with no warning.
+  Hence `RemoteClient.require()`, which reads the tool list of the
+  server once, and only for a call with a label.
 - A thread pool held the process open for as long as an index took, because
   it joins its threads at exit. Hence daemon threads the TUI owns.
 - A schema rebuild once left the picker at "Loading index..." with 274

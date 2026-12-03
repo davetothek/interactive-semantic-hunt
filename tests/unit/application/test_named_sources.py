@@ -1,0 +1,150 @@
+"""Test the reading of the sources option."""
+
+import pytest
+
+from ish.application.named_sources import NamedSource, parse_sources
+
+
+class TestParse:
+    """Verify each entry gives a name, a URL, and a revision."""
+
+    def test_an_entry_with_and_without_a_revision(self) -> None:
+        assert parse_sources(
+            [
+                "specs=svn+https://svn.example.invalid/hw/trunk=48211",
+                " fw = https://x/fw.git ",
+            ]
+        ) == (
+            NamedSource("specs", "svn+https://svn.example.invalid/hw/trunk", "48211"),
+            NamedSource("fw", "https://x/fw.git"),
+        )
+
+    def test_a_link_comes_last_and_may_hold_the_separator(self) -> None:
+        assert parse_sources(
+            ["fw=https://x/fw.git=main=https://web/browse/{path}?at=main#{start}"]
+        ) == (
+            NamedSource(
+                "fw",
+                "https://x/fw.git",
+                "main",
+                "https://web/browse/{path}?at=main#{start}",
+            ),
+        )
+
+    @pytest.mark.parametrize(
+        "entry",
+        [
+            "=https://x",
+            "../up=https://x",
+            ".hidden=https://x",
+            "hwe/.hidden=https://x",
+            "hwe//specs=https://x",
+            "/hwe=https://x",
+            "hwe/=https://x",
+        ],
+    )
+    def test_a_name_that_cannot_name_a_directory_fails(self, entry: str) -> None:
+        with pytest.raises(ValueError, match="no usable name"):
+            parse_sources([entry])
+
+    def test_a_url_with_no_scheme_fails(self) -> None:
+        with pytest.raises(ValueError, match="no URL with a scheme"):
+            parse_sources(["specs=svn.example.invalid/hw"])
+
+    def test_a_name_used_twice_fails(self) -> None:
+        with pytest.raises(ValueError, match="names 'a' twice"):
+            parse_sources(["a=https://x/one.git", "a=https://x/two.git"])
+
+    def test_a_name_puts_a_tree_in_a_folder(self) -> None:
+        trees = parse_sources(["hwe/fw=https://x/fw.git", "hwe/specs=svn://x/hw"])
+        assert [tree.name for tree in trees] == ["hwe/fw", "hwe/specs"]
+
+    @pytest.mark.parametrize(
+        "entries",
+        [
+            ["hwe=https://x/a.git", "hwe/fw=https://x/b.git"],
+            ["hwe/fw=https://x/b.git", "hwe=https://x/a.git"],
+        ],
+    )
+    def test_a_tree_inside_another_tree_fails(self, entries) -> None:
+        with pytest.raises(ValueError, match="'hwe/fw' inside the source 'hwe'"):
+            parse_sources(entries)
+
+    def test_a_name_that_only_starts_alike_is_another_tree(self) -> None:
+        trees = parse_sources(["hwe=https://x/a.git", "hwe-fw=https://x/b.git"])
+        assert len(trees) == 2
+
+
+class TestKind:
+    """Verify the scheme of a URL names the server and the address its client reads."""
+
+    @pytest.mark.parametrize(
+        ("url", "kind", "address"),
+        [
+            ("svn://svn.example.invalid/hw", "svn", "svn://svn.example.invalid/hw"),
+            ("svn+ssh://host/hw", "svn", "svn+ssh://host/hw"),
+            ("svn+https://host/hw", "svn", "https://host/hw"),
+            ("SVN+file:///srv/repo", "svn", "file:///srv/repo"),
+            ("https://host/fw.git", "git", "https://host/fw.git"),
+            ("git+https://host/fw", "git", "https://host/fw"),
+            ("git+ssh://host/fw", "git", "git+ssh://host/fw"),
+        ],
+    )
+    def test_the_scheme_decides(self, url: str, kind: str, address: str) -> None:
+        tree = NamedSource("t", url)
+        assert (tree.kind, tree.address) == (kind, address)
+
+
+class TestAPath:
+    """Verify an entry that gives a directory in place of a URL."""
+
+    def test_a_whole_path_is_a_place(self) -> None:
+        (source,) = parse_sources(["hwe/local=/srv/hw/local"])
+        assert source == NamedSource("hwe/local", path="/srv/hw/local")
+        assert not source.url
+
+    def test_a_home_path_is_expanded(self, monkeypatch, tmp_path) -> None:
+        monkeypatch.setenv("HOME", str(tmp_path))
+        (source,) = parse_sources(["notes=~/notes"])
+        assert source.path == str(tmp_path / "notes")
+
+    @pytest.mark.parametrize("where", ["relative/dir", "", "./here"])
+    def test_a_value_that_is_no_url_and_no_whole_path_fails(self, where) -> None:
+        with pytest.raises(ValueError, match="no whole path"):
+            parse_sources([f"x={where}"])
+
+    @pytest.mark.parametrize("entry", ["x=/srv/a=7", "x=/srv/a==https://web/{path}"])
+    def test_a_path_takes_no_revision_and_no_link(self, entry) -> None:
+        with pytest.raises(ValueError, match="Only a source with a URL"):
+            parse_sources([entry])
+
+    def test_a_path_cannot_sit_inside_a_name_of_a_url(self) -> None:
+        with pytest.raises(ValueError, match="inside the source 'hwe'"):
+            parse_sources(["hwe=https://x/a.git", "hwe/local=/srv/a"])
+
+
+class TestLabels:
+    """Verify the labels an entry gives after its name."""
+
+    def test_labels_follow_the_name(self) -> None:
+        (source,) = parse_sources(["hwe/fw:hwe,specs=https://x/fw.git=main"])
+        assert source.name == "hwe/fw"
+        assert source.labels == ("hwe", "specs")
+        assert source.revision == "main"
+
+    def test_a_place_takes_labels(self) -> None:
+        (source,) = parse_sources(["local:hwe=/srv/local"])
+        assert source == NamedSource("local", path="/srv/local", labels=("hwe",))
+
+    def test_each_label_is_kept_once(self) -> None:
+        (source,) = parse_sources(["fw:a, b,a,=https://x/fw.git"])
+        assert source.labels == ("a", "b")
+
+    def test_no_labels_is_none(self) -> None:
+        (source,) = parse_sources(["fw=https://x/fw.git"])
+        assert source.labels == ()
+
+    @pytest.mark.parametrize("label", ["two words", ".hidden", "a/b"])
+    def test_a_label_that_is_not_one_word_fails(self, label: str) -> None:
+        with pytest.raises(ValueError, match="not one word"):
+            parse_sources([f"fw:{label}=https://x/fw.git"])

@@ -31,7 +31,7 @@ with task prefixes. The `add-embedder` skill walks through it.
 - Task prefixes are keyed by model name in `_prefixes.py`, because the
   convention belongs to the model, not to the backend serving it.
 - Anything that changes what a stored vector means, the prefixes or the text
-  handed to `_embed`, bumps `SCHEMA_VERSION` in the SQLite adapter. A
+  handed to `_embed`, bumps `VECTORS_VERSION` in the SQLite adapter. A
   change to how many texts a request carries does not, because each text is
   embedded on its own.
 - `embed_documents` and `embed_query` stay separate. A stored text and a

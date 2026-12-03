@@ -280,10 +280,10 @@ class TestCompleteFilter:
         assert self._ask(tools, "lang:j")["text"] == "lang:json "
 
     def test_an_alias_grows_beside_its_language(self, tools: IshTools) -> None:
-        """`py` and `python` share an opening, so the word grows to it."""
-        answer = self._ask(tools, "lang:p")
-        assert answer["text"] == "lang:py"
-        assert answer["candidates"] == ["py", "python", "python3"]
+        """`python` and `python3` share an opening, so the word grows to it."""
+        answer = self._ask(tools, "lang:pyt")
+        assert answer["text"] == "lang:python"
+        assert answer["candidates"] == ["python", "python3"]
 
     def test_a_word_that_fits_nothing_is_left_alone(self, tools: IshTools) -> None:
         answer = self._ask(tools, "exposure")
@@ -1150,6 +1150,7 @@ class TestSources:
         assert source.pop("url").startswith("file://")
         assert source == {
             "path": "app.py",
+            "name": None,
             "type": "code",
             "location": {"kind": "lines", "start": 1, "end": 2},
             "kind": "function",
@@ -1190,6 +1191,23 @@ class TestSources:
     def test_a_query_is_required(self, tools: IshTools) -> None:
         with pytest.raises(ValueError, match="query"):
             tools.sources({"query": "  "})
+
+    def test_a_slide_carries_its_place_and_its_lines(
+        self, tools: IshTools, project: Path, stub_backend, monkeypatch
+    ) -> None:
+        """The lines tell two slides of one deck apart for the client."""
+        from ish.application.sources import ChunkText, Sources
+        from ish.domain.chunk import Chunk
+        from ish.domain.location import SlideRange
+
+        slide = Chunk(
+            project / "deck.pptx", "", "slide", "pptx", "Clock", 7, 9, SlideRange(2, 2)
+        )
+        found = Sources((ChunkText(slide, 0.5, "Clock tree"),), ())
+        monkeypatch.setattr(api.Ish, "sources", lambda self, *a, **k: found)
+        (source,) = self._sources(tools, query="clock")["sources"]
+        assert source["location"] == {"kind": "slide", "start": 2, "end": 2}
+        assert source["lines"] == [7, 9]
 
     @pytest.mark.parametrize("limit", [0, -1, 201, "3", 2.5, True])
     def test_a_limit_out_of_bounds_fails_the_call(
@@ -1246,6 +1264,7 @@ class TestSources:
             "lang",
             "under",
             "type",
+            "label",
         }
         assert sources.schema["properties"]["limit"]["maximum"] == MAX_SOURCES
         assert len(sources.description) > 40
@@ -1395,3 +1414,44 @@ class TestIndexExists:
         tools, _cache = stored
         assert "index_exists" in [t.name for t in tools.tools()]
         assert "index_exists" not in [t.name for t in tools.tools(over_http=True)]
+
+
+class TestATreeOnAServer:
+    """Verify a tool names a file of a tree on a server by the tree, and finds it."""
+
+    @pytest.fixture()
+    def world(self, tmp_path: Path, monkeypatch):
+        from dataclasses import replace
+
+        from tests.unit.interfaces.tree_world import make_world
+
+        made = make_world(tmp_path, monkeypatch)
+        made.settings = replace(made.settings, refresh_seconds=0)
+        return made
+
+    @pytest.fixture()
+    def tree_tools(self, world):
+        made = IshTools(world.settings, world.project)
+        yield made
+        made.close()
+
+    def test_a_search_of_the_project_names_the_tree(self, tree_tools, world) -> None:
+        out = tree_tools.search({"query": "watchdog", "path": str(world.project)})
+        assert "specs/docs/spec.py:1-2  function  watchdog" in out
+
+    def test_a_place_in_the_tree_is_a_path(self, tree_tools, world, monkeypatch):
+        monkeypatch.chdir(world.project)
+        out = tree_tools.search(
+            {"query": "watchdog", "path": "specs/docs", "format": "text"}
+        )
+        assert "    return 'reset'" in out
+        assert "a/one.py" not in out
+        assert "specs/docs/guide.md" in tree_tools.list_chunks({"path": "specs"})
+
+    def test_a_source_names_the_tree_and_links_to_its_page(self, tree_tools, world):
+        found = json.loads(
+            tree_tools.sources({"query": "watchdog", "path": str(world.project)})
+        )
+        spec = next(e for e in found["sources"] if e["symbol"] == "watchdog")
+        assert spec["path"] == "specs/docs/spec.py"
+        assert spec["url"] == "https://svn.example.invalid/hw/trunk/docs/spec.py?p=7"

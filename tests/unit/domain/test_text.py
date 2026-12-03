@@ -1,0 +1,86 @@
+"""Test the decoding of a source file."""
+
+import codecs
+
+import pytest
+
+from ish.domain.text import check_encodings, decode
+
+
+class TestUtf8:
+    """Verify that a UTF-8 file reads as it did with a text-mode read."""
+
+    def test_reads_utf8(self) -> None:
+        assert decode("# blåbær\n".encode()) == "# blåbær\n"
+
+    def test_keeps_the_utf8_byte_order_mark(self) -> None:
+        """A text-mode read keeps it, so a chunk of such a file stays the same."""
+        assert decode(codecs.BOM_UTF8 + b"x = 1\n") == "﻿x = 1\n"
+
+    def test_translates_crlf_and_cr(self) -> None:
+        assert decode(b"a\r\nb\rc\n") == "a\nb\nc\n"
+
+    def test_matches_a_text_mode_read(self, tmp_path) -> None:
+        raw = "æ\r\nø\rå\n\x0cend".encode()
+        path = tmp_path / "f.py"
+        path.write_bytes(raw)
+        assert decode(raw) == path.read_text(encoding="utf-8")
+
+    def test_tries_no_other_encoding_for_utf8(self) -> None:
+        """cp1252 would read these bytes too, as other characters."""
+        assert decode("€".encode(), ["cp1252"]) == "€"
+
+
+class TestByteOrderMark:
+    """Verify that a UTF-16 or UTF-32 file reads in the encoding its mark names."""
+
+    @pytest.mark.parametrize(
+        "name", ["utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be"]
+    )
+    def test_reads_each_mark(self, name: str) -> None:
+        mark = {
+            "utf-16-le": codecs.BOM_UTF16_LE,
+            "utf-16-be": codecs.BOM_UTF16_BE,
+            "utf-32-le": codecs.BOM_UTF32_LE,
+            "utf-32-be": codecs.BOM_UTF32_BE,
+        }[name]
+        raw = mark + "x = 'ø'\r\ny = 2\n".encode(name)
+        assert decode(raw) == "x = 'ø'\ny = 2\n"
+
+    def test_utf32_le_is_not_read_as_utf16(self) -> None:
+        """The UTF-32 LE mark starts with the UTF-16 LE mark."""
+        raw = codecs.BOM_UTF32_LE + "ab".encode("utf-32-le")
+        assert decode(raw) == "ab"
+
+
+class TestOtherEncodings:
+    """Verify that a file that is not UTF-8 reads in the first encoding that fits."""
+
+    def test_refuses_without_encodings(self) -> None:
+        with pytest.raises(UnicodeDecodeError):
+            decode(b"# caf\xe9\n")
+
+    def test_reads_with_the_first_that_fits(self) -> None:
+        raw = "# ウォッチドッグ\n".encode("shift_jis")
+        assert decode(raw, ["shift_jis", "cp1252"]) == "# ウォッチドッグ\n"
+
+    def test_skips_an_encoding_that_refuses(self) -> None:
+        raw = "# café\n".encode("cp1252")
+        assert decode(raw, ["shift_jis", "cp1252"]) == "# café\n"
+
+    def test_raises_the_utf8_error_when_none_fits(self) -> None:
+        raw = "# café\n".encode("cp1252")
+        with pytest.raises(UnicodeDecodeError) as caught:
+            decode(raw, ["shift_jis"])
+        assert caught.value.encoding == "utf-8"
+
+
+class TestCheckEncodings:
+    """Verify that a misspelled encoding is named before any file is read."""
+
+    def test_accepts_known_names(self) -> None:
+        check_encodings(["cp1252", "shift_jis", "latin-1"])
+
+    def test_names_an_unknown_encoding(self) -> None:
+        with pytest.raises(ValueError, match="'shift-jiss'"):
+            check_encodings(["cp1252", "shift-jiss"])

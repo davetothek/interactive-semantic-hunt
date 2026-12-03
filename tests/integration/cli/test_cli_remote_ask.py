@@ -141,7 +141,7 @@ class TestRemoteFailures:
 
 
 class TestStreamedRemoteAnswer:
-    def test_a_terminal_gets_what_a_pipe_gets(
+    def test_with_no_render_a_terminal_gets_what_a_pipe_gets(
         self, flagged: Served, monkeypatch, capsys
     ) -> None:
         import sys
@@ -155,7 +155,7 @@ class TestStreamedRemoteAnswer:
         assert main(args) == 0
         piped = capsys.readouterr().out
         monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
-        assert main(args) == 0
+        assert main([*args, "--no-render"]) == 0
         assert model.streamed is True
         assert capsys.readouterr().out == piped
         assert "It resets the board." in piped

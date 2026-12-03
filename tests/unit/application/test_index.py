@@ -863,3 +863,243 @@ class TestChunkingStamp:
         store.set_chunking("kept")
         build(embedder, store).refresh(tmp_path)
         assert store.chunking() == "kept"
+
+
+SOURCE_ROOT = Path("/data/ish/sources/specs")
+
+
+class TestATreeFromASource:
+    """Verify a tree from a source is listed, stamped, and read from the source."""
+
+    def index(self, embedder, store, source) -> Index:
+        from ish.application.files import Files
+
+        files = Files({SOURCE_ROOT: source})
+        return build(embedder, store, files=files, root=SOURCE_ROOT)
+
+    def test_the_first_refresh_reads_every_file_in_one_batch(
+        self, embedder, store
+    ) -> None:
+        from tests.unit.application.fake_source import FakeSource
+
+        source = FakeSource({"a.py": b"alpha\n", "lib/b.py": b"beta\n", "c.txt": b""})
+        stats = self.index(embedder, store, source).refresh(SOURCE_ROOT)
+        assert (stats.files_seen, stats.files_parsed, stats.chunks_indexed) == (
+            2,
+            2,
+            2,
+        )
+        assert source.prepared == [["a.py", "lib/b.py"]]
+        assert sorted(source.reads) == ["a.py", "lib/b.py"]
+        assert {c.path for c in store.chunks()} == {
+            SOURCE_ROOT / "a.py",
+            SOURCE_ROOT / "lib/b.py",
+        }
+
+    def test_only_a_file_whose_stamp_moved_is_read_again(self, embedder, store) -> None:
+        from tests.unit.application.fake_source import FakeSource
+
+        source = FakeSource({"a.py": b"alpha\n", "b.py": b"beta\n"})
+        index = self.index(embedder, store, source)
+        index.refresh(SOURCE_ROOT)
+        source.reads.clear()
+        source.put("b.py", b"gamma\n")
+        stats = index.refresh(SOURCE_ROOT)
+        assert stats.files_parsed == 1
+        assert source.reads == ["b.py"]
+
+    def test_a_file_the_listing_drops_leaves_the_index(self, embedder, store) -> None:
+        from tests.unit.application.fake_source import FakeSource
+
+        source = FakeSource({"a.py": b"alpha\n", "b.py": b"beta\n"})
+        index = self.index(embedder, store, source)
+        index.refresh(SOURCE_ROOT)
+        del source.files["b.py"]
+        stats = index.refresh(SOURCE_ROOT)
+        assert stats.files_removed == 1
+        assert {c.path.name for c in store.chunks()} == {"a.py"}
+
+    def test_a_source_that_is_down_stops_the_refresh_and_keeps_the_index(
+        self, embedder, store
+    ) -> None:
+        from ish.application.ports.file_source import FileSourceError
+        from tests.unit.application.fake_source import FakeSource
+
+        source = FakeSource({"a.py": b"alpha\n"})
+        index = self.index(embedder, store, source)
+        index.refresh(SOURCE_ROOT)
+        source.down = True
+        with pytest.raises(FileSourceError, match="Cannot reach"):
+            index.refresh(SOURCE_ROOT)
+        assert len(store.chunks()) == 1
+
+
+class UpperParser(LineParser):
+    """Divide as LineParser does, into texts the store has never embedded."""
+
+    def parse(self, path: Path, source: str) -> Sequence[Chunk]:
+        return [
+            Chunk(
+                c.path,
+                c.text.upper(),
+                c.kind,
+                c.language,
+                c.symbol,
+                c.start_line,
+                c.end_line,
+            )
+            for c in super().parse(path, source)
+        ]
+
+
+class WatchedStore(PurePythonVectorStore):
+    """Record how many chunks a reader could find before each write."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.seen: list[int] = []
+
+    def add_vectors(self, vectors):
+        self.seen.append(len(self.chunks()))
+        super().add_vectors(vectors)
+
+    def set_file(self, path, stamp, chunks, windows=None):
+        self.seen.append(len(self.chunks()))
+        super().set_file(path, stamp, chunks, windows)
+
+
+class TestAnIndexStaysWholeWhileItReadsEveryFile:
+    """Verify a pass over every file keeps each old chunk until its file is read.
+
+    A new chunking stamp, or a rebuild, cleared the index first. A server
+    whose model embedded 41,156 new windows at 1.5 a second served an
+    index that held nothing at the start of the run, and only the files
+    the run had reached for about 7 hours after.
+    """
+
+    @pytest.fixture()
+    def tree(self, tmp_path: Path) -> Path:
+        for n in range(4):
+            (tmp_path / f"f{n}.py").write_text(f"alpha{n}\nbeta{n}\n")
+        return tmp_path
+
+    def _index(self, embedder, store, stamp: str, parser=None, **options) -> Index:
+        return Index(
+            scan=Scan(parsers=[parser or LineParser()]),
+            embedder=embedder,
+            vector_store=store,
+            chunking=stamp,
+            **options,
+        )
+
+    @pytest.mark.parametrize(
+        ("stamp", "options"), [("2", {}), ("1", {"rebuild": True})]
+    )
+    def test_a_reader_finds_every_file_through_the_pass(
+        self, embedder, tree: Path, monkeypatch, stamp, options
+    ) -> None:
+        from ish.application import index as module
+
+        monkeypatch.setattr(module, "EMBED_BATCH", 2)
+        store = WatchedStore()
+        self._index(embedder, store, "1").refresh(tree)
+        store.seen.clear()
+
+        stats = self._index(embedder, store, stamp, UpperParser(), **options).refresh(
+            tree
+        )
+
+        assert stats.files_parsed == 4
+        assert stats.vectors_embedded == 8
+        assert min(store.seen) == 8
+        assert {c.text for c in store.chunks()} == {
+            f"{word}{n}".upper() for word in ("alpha", "beta") for n in range(4)
+        }
+        assert store.chunking() == stamp
+
+    def test_a_pass_that_stops_reads_every_file_again_next_time(
+        self, embedder, tree: Path, monkeypatch
+    ) -> None:
+        store = PurePythonVectorStore()
+        self._index(embedder, store, "1").refresh(tree)
+
+        def down(texts):
+            raise ConnectionError("the daemon stopped")
+
+        monkeypatch.setattr(embedder, "embed_documents", down)
+        with pytest.raises(ConnectionError):
+            self._index(embedder, store, "2", UpperParser()).refresh(tree)
+        assert store.chunking() == "1"
+        assert len(store.chunks()) == 8
+
+        monkeypatch.undo()
+        stats = self._index(embedder, store, "2", UpperParser()).refresh(tree)
+        assert stats.files_parsed == 4
+        assert store.chunking() == "2"
+
+    def test_a_file_nobody_could_read_keeps_the_pass_open(
+        self, embedder, tree: Path, monkeypatch
+    ) -> None:
+        store = PurePythonVectorStore()
+        self._index(embedder, store, "1").refresh(tree)
+        index = self._index(embedder, store, "2", UpperParser())
+        real = index._scanner.parse_file
+        monkeypatch.setattr(
+            index._scanner,
+            "parse_file",
+            lambda path: None if path.name == "f0.py" else real(path),
+        )
+        index.refresh(tree)
+        assert store.chunking() == "1"
+        assert {c.symbol for c in store.chunks() if c.path.name == "f0.py"} == {
+            "alpha0",
+            "beta0",
+        }
+
+
+class TestAMovedFileIsFoundThroughTheRefresh:
+    """Verify a file that moved keeps its old place until its new one is written.
+
+    A refresh dropped the files that were gone before it wrote the new
+    ones, so the text of a moved file was in no place while the new
+    place waited for its turn. A refresh that also embeds new texts
+    keeps that gap open for as long as the embedding takes.
+    """
+
+    def test_a_reader_finds_the_text_at_one_place_at_least(
+        self, embedder, tmp_path: Path
+    ) -> None:
+        (tmp_path / "old.py").write_text("alpha\nbeta\n")
+        store = WatchedStore()
+        build(embedder, store).refresh(tmp_path)
+        (tmp_path / "old.py").rename(tmp_path / "new.py")
+        store.seen.clear()
+
+        stats = build(embedder, store).refresh(tmp_path)
+
+        assert stats.files_removed == 1
+        assert min(store.seen) == 2
+        assert set(store.file_stamps()) == {tmp_path / "new.py"}
+
+    def test_a_refresh_that_stops_keeps_the_file_that_is_gone(
+        self, embedder, tmp_path: Path, monkeypatch
+    ) -> None:
+        """A stale entry beats a hole. The next refresh drops it."""
+        (tmp_path / "old.py").write_text("alpha\n")
+        store = PurePythonVectorStore()
+        build(embedder, store).refresh(tmp_path)
+        (tmp_path / "old.py").unlink()
+        (tmp_path / "other.py").write_text("gamma\n")
+
+        def down(texts):
+            raise ConnectionError("the model is down")
+
+        monkeypatch.setattr(embedder, "embed_documents", down)
+        with pytest.raises(ConnectionError):
+            build(embedder, store).refresh(tmp_path)
+        assert set(store.file_stamps()) == {tmp_path / "old.py"}
+
+        monkeypatch.undo()
+        stats = build(embedder, store).refresh(tmp_path)
+        assert stats.files_removed == 1
+        assert set(store.file_stamps()) == {tmp_path / "other.py"}

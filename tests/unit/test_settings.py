@@ -683,6 +683,89 @@ class TestTheLdapPasswordIsNoOption:
         )
 
 
+class TestSources:
+    """A source is a table in the user file. A tree's file cannot add one."""
+
+    TABLE = (
+        "[[sources]]\n"
+        "name = 'specs'\n"
+        "url = 'svn+https://svn.example.invalid/hw/trunk'\n"
+        "revision = '48211'\n"
+        "[[sources]]\n"
+        "name = 'fw'\n"
+        "url = 'https://git.example.invalid/fw.git'\n"
+    )
+
+    def test_a_table_in_the_user_file(self, tmp_path) -> None:
+        _write(user_config_path(), self.TABLE)
+        assert load_settings(start=tmp_path, environ={}).sources == (
+            "specs=svn+https://svn.example.invalid/hw/trunk=48211",
+            "fw=https://git.example.invalid/fw.git",
+        )
+
+    def test_a_link_with_no_revision_keeps_its_place(self, tmp_path) -> None:
+        _write(
+            user_config_path(),
+            "[[sources]]\n"
+            "name = 'fw'\n"
+            "url = 'https://git.example.invalid/fw.git'\n"
+            "link = 'https://web/{path}?at=main'\n",
+        )
+        assert load_settings(start=tmp_path, environ={}).sources == (
+            "fw=https://git.example.invalid/fw.git==https://web/{path}?at=main",
+        )
+
+    def test_a_table_with_a_path(self, tmp_path) -> None:
+        _write(
+            user_config_path(),
+            "[[sources]]\nname = 'hwe/local'\npath = '/srv/hw/local'\n",
+        )
+        assert load_settings(start=tmp_path, environ={}).sources == (
+            "hwe/local=/srv/hw/local",
+        )
+
+    def test_a_table_with_a_url_and_a_path_fails(self, tmp_path) -> None:
+        _write(
+            user_config_path(),
+            "[[sources]]\nname = 'x'\nurl = 'https://x/a.git'\npath = '/srv/a'\n",
+        )
+        with pytest.raises(ConfigError, match="one of url and path, not both"):
+            load_settings(start=tmp_path, environ={})
+
+    def test_a_table_with_labels(self, tmp_path) -> None:
+        _write(
+            user_config_path(),
+            "[[sources]]\nname = 'fw'\nurl = 'https://x/fw.git'\n"
+            "labels = ['hwe', 'specs']\n",
+        )
+        assert load_settings(start=tmp_path, environ={}).sources == (
+            "fw:hwe,specs=https://x/fw.git",
+        )
+
+    @pytest.mark.parametrize("labels", ["'hwe'", "['a,b']", "['a b']", "['']"])
+    def test_labels_that_are_not_a_list_of_words_fail(self, tmp_path, labels):
+        _write(
+            user_config_path(),
+            f"[[sources]]\nname = 'fw'\nurl = 'https://x/fw.git'\nlabels = {labels}\n",
+        )
+        with pytest.raises(ConfigError, match="'labels' takes"):
+            load_settings(start=tmp_path, environ={})
+
+    def test_the_label_filter_of_the_environment_splits_at_spaces(
+        self, tmp_path
+    ) -> None:
+        """A comma joins labels of one group, so it cannot split the groups."""
+        settings = load_settings(start=tmp_path, environ={"ISH_LABEL": "a,b c"})
+        assert settings.label == ("a,b", "c")
+
+    def test_a_file_in_a_tree_does_not_set_them(self, tmp_path) -> None:
+        """A tree that names a server chooses where the credentials of the user go."""
+        _write(tmp_path / CONFIG_FILENAME, "limit = 9\n" + self.TABLE)
+        settings = load_settings(start=tmp_path, environ={})
+        assert settings.sources == ()
+        assert settings.limit == 9
+
+
 class TestGrepable:
     """A grepable entry is a table in a file and one string elsewhere."""
 

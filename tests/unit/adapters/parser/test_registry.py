@@ -73,6 +73,20 @@ class TestSpellings:
         for spelling in ("c", "c++", "cc", "cxx", "h", "hpp", "cpp"):
             assert names[spelling] == "cpp", spelling
 
+    def test_one_parser_owns_verilog_and_systemverilog(self) -> None:
+        """SystemVerilog is a superset of Verilog, so every spelling names it."""
+        names = spellings(PARSERS)
+        for spelling in ("systemverilog", "sv", "svh", "verilog", "v", "vh"):
+            assert names[spelling] == "systemverilog", spelling
+
+    def test_an_office_format_answers_to_its_program(self) -> None:
+        names = spellings(PARSERS)
+        assert (names["word"], names["powerpoint"], names["excel"]) == (
+            "docx",
+            "pptx",
+            "xlsx",
+        )
+
     def test_nothing_else_is_offered(self) -> None:
         """A name no entry declares is not a name a reader may type."""
         assert "rust" not in spellings(PARSERS)
@@ -91,7 +105,13 @@ class TestCategories:
         assert holds["yaml"] == "config"
         assert holds["json"] == "config"
 
+    def test_a_document_and_a_deck_are_prose_and_a_workbook_is_data(self) -> None:
+        """A workbook holds tables of values, as YAML and JSON do."""
+        holds = categories(PARSERS)
+        assert (holds["docx"], holds["pptx"], holds["xlsx"]) == ("doc", "doc", "config")
+
     def test_a_programming_language_holds_code(self) -> None:
         holds = categories(PARSERS)
         assert holds["python"] == "code"
         assert holds["cpp"] == "code"
+        assert holds["systemverilog"] == "code"

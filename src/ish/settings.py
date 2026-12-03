@@ -231,6 +231,19 @@ class Settings:
             metavar="TYPE",
         ),
     )
+    label: tuple[str, ...] = field(
+        default=(),
+        metadata=_opt(
+            SEARCH,
+            "Return results only from sources with these labels. A,B "
+            "takes a source with either label, and two values take one "
+            "with both. A directory with no [[sources]] entry has no label.",
+            scope="query",
+            split=" ",
+            nargs="+",
+            metavar="LABEL[,LABEL]",
+        ),
+    )
     federate: bool = field(
         default=True,
         metadata=_opt(
@@ -279,6 +292,28 @@ class Settings:
             metavar="REGEX=HOLDS",
         ),
     )
+    sources: tuple[str, ...] = field(
+        default=(),
+        metadata=_opt(
+            INDEXED,
+            "Name the places every search reads: a tree on a Subversion or "
+            "git server, indexed with no checkout, or a directory here. Each "
+            "is NAME=URL, NAME=URL=REVISION, NAME=URL=REVISION=LINK, or "
+            "NAME=PATH. A / in NAME puts "
+            "the source in a folder, such as hwe/specs. svn:// and svn+ "
+            "URLs name Subversion, and "
+            "other URLs name git. With no revision, follow the newest commit. "
+            "NAME:LABEL,LABEL gives labels for label:. "
+            "A file takes a [[sources]] table with name, url or path, "
+            "revision, link, and labels, "
+            "a template of the web page of a file with {path}, {start}, and "
+            "{end}.",
+            table=("name:labels", "url|path", "revision", "link"),
+            split="\n",
+            nargs="+",
+            metavar="NAME[:LABELS]=URL[=REV[=LINK]]|NAME[:LABELS]=PATH",
+        ),
+    )
     context_tokens: int = field(
         default=2048,
         metadata=_opt(
@@ -318,6 +353,17 @@ class Settings:
             metavar="LANG",
         ),
     )
+    encodings: tuple[str, ...] = field(
+        default=(),
+        metadata=_opt(
+            INDEXED,
+            "Encodings to try, in order, for a source file that is not UTF-8 "
+            "and has no byte order mark, such as cp1252 or shift_jis. Put an "
+            "encoding that reads every byte, such as latin-1, last.",
+            nargs="+",
+            metavar="ENCODING",
+        ),
+    )
     format: str = field(
         default="plain",
         metadata=_opt(
@@ -339,11 +385,12 @@ class Settings:
         ),
     )
     render: bool = field(
-        default=False,
+        default=True,
         metadata=_opt(
             OUTPUT,
-            "Render the answer of --ask on a terminal: tables, lists, and "
-            "links in place of the Markdown. A pipe still gets the Markdown.",
+            "Render an answer on a terminal: tables, lists, and links in "
+            "place of the Markdown. A pipe always gets the Markdown. "
+            "--no-render shows the Markdown on a terminal too.",
             action="boolean_optional",
         ),
     )
@@ -809,7 +856,8 @@ class Settings:
         default=False,
         metadata=_opt(
             MAINTENANCE,
-            "Bring every stored index at or below the path up to date first.",
+            "Bring every stored index at or below the path, and each of the trees, "
+            "up to date first.",
             action="store_true",
         ),
     )
@@ -817,7 +865,7 @@ class Settings:
         default=False,
         metadata=_opt(
             MAINTENANCE,
-            "Discard the stored index and build it again.",
+            "Read every file again. A search finds the stored index until then.",
             action="store_true",
         ),
     )
@@ -993,25 +1041,56 @@ def _coerce(
 def _item(item: Any, table: tuple[str, ...]) -> str:
     """Return one list item as a string, joining the values of a table.
 
+    A place of *table* written as ``url|path`` takes one of its keys. A
+    place written as ``name:labels`` takes ``name``, then a colon and
+    the list of ``labels`` joined by commas, when the table gives one.
     Raise ``TypeError`` for a table that the option does not take, or
-    that lacks its first key, holds another key, or would not split
-    back into the same values.
+    that lacks its first key, holds another key, gives two keys of one
+    place, or would not split back into the same values.
     """
     if not isinstance(item, Mapping):
         return str(item)
     if not table:
         raise TypeError("expected a list of strings, not a table")
-    unknown = sorted(set(item) - set(table))
+    first, _colon, listed = table[0].partition(":")
+    table = (first, *table[1:])
+    places = [place.split("|") for place in table]
+    keys = [key for place in places for key in place] + ([listed] if listed else [])
+    unknown = sorted(set(item) - set(keys))
     if unknown:
-        raise TypeError(f"a table takes only {', '.join(table)}, not {unknown[0]!r}")
+        raise TypeError(f"a table takes only {', '.join(keys)}, not {unknown[0]!r}")
     if table[0] not in item:
         raise TypeError(f"a table needs {table[0]!r}")
-    values = [str(item[key]).strip() for key in table if key in item]
+    for place in places:
+        given = [key for key in place if key in item]
+        if len(given) > 1:
+            raise TypeError(f"a table takes one of {' and '.join(given)}, not both")
+    # A key left out keeps its place, so each value after it splits back
+    # into its own key.
+    values = [
+        str(next((item[key] for key in place if key in item), "")).strip()
+        for place in places
+    ]
     if any("=" in v for v in values[:-1]):
         raise TypeError(f"a table value before the last cannot hold '=': {values}")
+    if listed and listed in item:
+        values[0] += ":" + _joined_list(listed, item[listed])
     while len(values) > 1 and not values[-1]:
         values.pop()
     return "=".join(values)
+
+
+def _joined_list(key: str, value: Any) -> str:
+    """Return a list of words of a table as one text, joined by commas.
+
+    Raise ``TypeError`` for a value that is not a list of words.
+    """
+    if not isinstance(value, Sequence) or isinstance(value, str | bytes):
+        raise TypeError(f"{key!r} takes a list of words")
+    words = [str(word).strip() for word in value]
+    if any(not word or set(word) & set(",:= ") for word in words):
+        raise TypeError(f"{key!r} takes words with no ',', ':', '=', or space")
+    return ",".join(words)
 
 
 def _accept(source: str, raw: Mapping[str, Any]) -> dict[str, Any]:
@@ -1097,8 +1176,11 @@ def _file_options(path: Path) -> Mapping[str, Any]:
 # model is told can tell it to answer from outside the sources. A tree
 # that names a trusted proxy lets a password come from the network. A
 # tree that sets the trace chooses where the text of each prompt goes. A
-# tree that names the command of claude-cli chooses a program to run.
+# tree that names the command of claude-cli chooses a program to run. A
+# tree that names a source on a server chooses where the credentials of
+# the user go.
 NOT_FROM_A_TREE = (
+    "sources",
     "trusted_proxy",
     "prompt_dir",
     "ask_trace",

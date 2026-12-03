@@ -158,6 +158,39 @@ class TestAsk:
         assert " 1 boot.md:1-3" in out and "(file://" in out
         assert "#" not in out.replace("#L1-3", "") and "[^1]" not in out
 
+    def test_a_terminal_gets_the_answer_rendered_by_default(
+        self, project: Path, monkeypatch, capsys
+    ) -> None:
+        _model(monkeypatch, FakeModel())
+        monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
+        args = ["--ask", "what does the watchdog do", str(project), *FLAGS]
+        assert main([*args, "--color", "never"]) == 0
+        out = capsys.readouterr().out
+        assert "The watchdog resets the board [1]." in out
+        assert "[^1]" not in out
+
+    def test_no_render_shows_a_terminal_the_markdown(
+        self, project: Path, monkeypatch, capsys
+    ) -> None:
+        _model(monkeypatch, FakeModel())
+        monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
+        args = ["--ask", "what does the watchdog do", str(project), *FLAGS]
+        assert main([*args, "--no-render"]) == 0
+        assert "[^1]" in capsys.readouterr().out
+
+    def test_render_false_in_the_config_shows_a_terminal_the_markdown(
+        self, project: Path, monkeypatch, capsys
+    ) -> None:
+        (project / "ish.toml").write_text("render = false\n")
+        _model(monkeypatch, FakeModel())
+        monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
+        args = ["--ask", "what does the watchdog do", str(project), *FLAGS]
+        assert main(args) == 0
+        assert "[^1]" in capsys.readouterr().out
+        _model(monkeypatch, FakeModel())
+        assert main([*args, "--render", "--color", "never"]) == 0
+        assert "[^1]" not in capsys.readouterr().out
+
     def test_render_theme_draws_the_answer_in_the_named_theme(
         self, project: Path, monkeypatch, capsys
     ) -> None:
@@ -489,13 +522,13 @@ class TestStreamedAnswer:
         model = StreamingModel()
         _model(monkeypatch, model)
         monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
-        argv = ["--ask", "what does the watchdog do", "--check-claims"]
+        argv = ["--ask", "what does the watchdog do", "--check-claims", "--no-render"]
         assert main([*argv, str(project), *FLAGS]) == 0
         assert model.streamed is False
         assert model.checked == ["It resets the board.", "At boot."]
         assert "**Short answer:** It resets the board. [^1]" in capsys.readouterr().out
 
-    def test_a_terminal_gets_what_a_pipe_gets(
+    def test_with_no_render_a_terminal_gets_what_a_pipe_gets(
         self, project: Path, monkeypatch, capsys
     ) -> None:
         model = StreamingModel()
@@ -504,7 +537,7 @@ class TestStreamedAnswer:
         piped = capsys.readouterr().out
         assert model.streamed is False
         monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
-        assert main([*self.ARGS, str(project), *FLAGS]) == 0
+        assert main([*self.ARGS, str(project), *FLAGS, "--no-render"]) == 0
         assert model.streamed is True
         assert capsys.readouterr().out == piped
         assert "**Short answer:** It resets the board. [^1]" in piped

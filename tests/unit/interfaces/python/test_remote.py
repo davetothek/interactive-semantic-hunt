@@ -56,13 +56,17 @@ class Server:
         self.searches: list[tuple] = []
         self.calls: list[tuple] = []
         self.reads: list[tuple] = []
+        # The labels of each search and each sources call, in order.
+        self.labels: list[tuple[str, ...]] = []
 
-    def search(self, query, limit, shape, *, lang=(), under="", type=()):
+    def search(self, query, limit, shape, *, lang=(), under="", type=(), label=()):
         self.searches.append((query, limit, shape, tuple(lang), under, tuple(type)))
+        self.labels.append(tuple(label))
         return self.lines
 
-    def sources(self, query, limit, *, lang=(), under="", type=()):
+    def sources(self, query, limit, *, lang=(), under="", type=(), label=()):
         self.calls.append((query, limit, tuple(lang), under, tuple(type)))
+        self.labels.append(tuple(label))
         return self.found.get(query, Sources((), ()))
 
     def read(self, tool, arguments):
@@ -161,6 +165,11 @@ class TestServer:
         assert remote.link(GAIN) == "https://docs.example.invalid/tree/gain.md"
         assert remote.kind_of(GAIN) == "doc"
 
+    def test_a_chunk_of_the_server_keeps_the_path_it_gave(self, server) -> None:
+        remote = RemoteIsh(_settings())
+        assert remote.files.roots == ()
+        assert remote.files.name_of(GAIN.path) is None
+
 
 class TestSearch:
     def test_the_lines_of_the_server_come_back(self, server: Server) -> None:
@@ -188,6 +197,22 @@ class TestSearch:
         settings = _settings(lang=("python",), under="src", type=("code",))
         RemoteIsh(settings).search("exposure")
         assert server.searches[0][3:] == ((), "", ())
+
+    def test_a_label_of_the_call_travels(self, server: Server) -> None:
+        RemoteIsh(_settings()).search("exposure", label=["hwe,sys", "specs"])
+        assert server.labels == [("hwe,sys", "specs")]
+
+    def test_a_label_in_the_query_travels_as_the_argument(self, server: Server) -> None:
+        """The check that the server reads a label sees one typed in the query."""
+        RemoteIsh(_settings()).search("label:hwe exposure", label=["sys"])
+        assert server.searches[0][0] == "label:hwe exposure"
+        assert server.labels == [("hwe",)]
+
+    def test_a_label_of_the_settings_stays_on_this_machine(
+        self, server: Server
+    ) -> None:
+        RemoteIsh(_settings(label=("hwe",))).search("exposure")
+        assert server.labels == [()]
 
 
 class TestAsk:
@@ -221,6 +246,12 @@ class TestAsk:
         remote = RemoteIsh(_settings(lang=("python",)))
         remote.ask(QUESTION, lang=["markdown"], under="docs", type=["doc"])
         assert server.calls[0][2:] == (("markdown",), "docs", ("doc",))
+
+    def test_a_label_in_the_question_travels_as_the_argument(
+        self, server: Server, model: Model
+    ) -> None:
+        RemoteIsh(_settings()).ask(f"label:hwe {QUESTION}")
+        assert server.labels[0] == ("hwe",)
 
     def test_a_search_that_finds_nothing_asks_no_model(
         self, server: Server, monkeypatch

@@ -8,6 +8,138 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+
+- A `[[sources]]` entry takes `labels`, such as `labels = ["hwe",
+  "specs"]`. The filter word `label:` keeps the results of the sources
+  with a label. `label:hwe,sys` takes either label, and two `label:`
+  words take both. A label is read at query time, so a change of a
+  label needs no new index. A directory with no entry has no label.
+  `ish remote` with a label stops with an error when the server runs a
+  release that cannot filter by label, so it never shows results that
+  the server did not narrow.
+
+- A `[[sources]]` entry with `path` in place of `url` names a directory
+  on the disk. Every search reads it, `ish --refresh` and `ish-serve`
+  keep it current, and a folder of names, such as `hwe/`, holds sources
+  on the disk and on a server alike. The line and text output name a
+  file of it as `NAME/path`. The grep output and MCP keep the path an
+  editor opens and add a `name`.
+
+- A source name may hold a folder, such as `hwe/fw-specs`. `ish "q" hwe/`
+  searches every source in the folder, and `under:^/(hwe|sys)/` keeps two
+  folders.
+
+- The `sources` option indexes a tree of a Subversion repository with no
+  checkout, and every search reads it beside its own tree. An entry is a
+  `[[sources]]` table with `name`, `url`, and an optional `revision`, such
+  as `url = "svn+https://svn.example.com/hw/trunk/docs"`. ish lists the
+  tree with `svn list` and reads each file with `svn cat`, into memory,
+  so no text of it is written to disk. A preview and an answer read the
+  file from the server again. `ish --refresh` and `ish-serve` bring each
+  tree up to date and read only the files whose revision moved. A file in
+  a tree cannot set `sources`.
+
+- The `sources` option also indexes a tree of a git repository over HTTP,
+  with no clone, such as `url = "https://git.example.com/hw/fw.git"`.
+  ish speaks version 2 of the git protocol and asks for the trees of one
+  commit with no file in them, then for each file it reads. Any host
+  that allows a partial clone serves it, GitHub, GitLab, Bitbucket, and
+  Gerrit among them. A `revision` names a branch, a tag, a full ref, or a
+  commit id. ish asks `git credential fill` for the credential git keeps
+  for the server, and never prompts.
+
+- A file of a tree on a server reads like a file on the disk in every
+  interface. A result names it by the tree and its path, such as
+  `specs/docs/spec.adoc:40-52`, and that path searches one place of the
+  tree: `ish "watchdog" specs/docs`, or the `path` of an MCP tool. A text
+  excerpt reads the server. A link opens the web page of the file on
+  GitHub, GitLab, Bitbucket, Gerrit, Gitea, or Subversion over HTTP, or
+  the page that the `link` of a `[[sources]]` entry gives. `under:`
+  completes the name of a tree, and `index_status` counts the trees.
+
+- The `encodings` option names the encodings to try for a source file
+  that is not UTF-8, in order, such as `encodings = ["shift_jis",
+  "cp1252"]`. ish indexed no such file before. It said only that the file
+  could not be read. The scan, the preview, and the reader of an answer
+  all use the same encodings, so line numbers agree.
+- A file that starts with a UTF-16 or UTF-32 byte order mark is read in
+  that encoding.
+- Verilog and SystemVerilog: `.v`, `.vh`, `.sv`, and `.svh`, under the
+  language `systemverilog`. A chunk is a module, an interface, a package,
+  a class, a function, a task, an `always` or `initial` block, a typedef,
+  a covergroup, a property, or a sequence. A block is named by its label,
+  `m::p_count`, or by its keyword, `m::always_ff`. A header of parameters
+  and macros is one chunk named after the file. `lang:verilog` and
+  `lang:sv` select it.
+- Word, PowerPoint, and Excel files, under the languages `docx`, `pptx`,
+  and `xlsx`. A Word chunk is a section, `report.docx#section=2.3`. A
+  PowerPoint chunk is a slide with its tables, SmartArt, and notes,
+  `deck.pptx#slide=4`. An Excel chunk is a block of rows of a sheet under
+  its first row, `regs.xlsx#'Budget'!A2:F40`. A large Word table is a
+  chunk of its own. Word and PowerPoint are `type:doc`, and Excel is
+  `type:config`. `lang:word`, `lang:powerpoint`, and `lang:excel` select
+  them. A preview reads the file again with its parser.
+
+### Changed
+
+- The first refresh after the upgrade can take hours. It reads every
+  file of every index again, because the C++ parser divides a file with
+  SystemC macros in a new way. It keeps every vector, so a file whose
+  chunks did not change embeds nothing. A tree with Verilog, Word,
+  PowerPoint, or Excel files embeds those files for the first time, at
+  about one chunk a second on a machine with no GPU. Search works
+  through the whole refresh. To keep a language out, exclude its files
+  before the upgrade, such as `exclude = ['\.(docx|pptx|xlsx)$']`.
+
+- A search finds the whole index while a refresh reads every file again,
+  after `--reindex` or after an upgrade that divides files in a new way.
+  Each file keeps its stored chunks until its new chunks replace them.
+  Before, the refresh emptied the index first, and a search found only
+  the files the refresh had reached. A refresh that stops before the end
+  reads every file again the next time.
+
+- A preview, an answer, and a citation read a file of a tree on a server
+  at the version the index holds. Before, they read the newest version,
+  so between a commit and the next refresh a chunk could show the wrong
+  lines. A server that no longer has the version, such as after a
+  branch was deleted, gives the newest text, with a warning. The index
+  of a git tree reads each file once more on its first refresh, to keep
+  the whole id of each version.
+
+- An upgrade of ish that changes the tables of the index keeps every
+  vector, and reads the files again. Before, an index with no shared
+  store of vectors, such as a tree on a server, embedded every chunk
+  again, which takes hours on a server with no GPU.
+
+- A search finds a file that moved at its old place until a refresh has
+  written its new place. Before, a refresh dropped the files that were
+  gone first, so a moved folder was in no place while the refresh read
+  the rest.
+
+- A terminal shows an answer rendered by default: tables, lists, and
+  links in place of the Markdown. A pipe or a file still gets the
+  Markdown. `--no-render`, or `render = false` in the configuration,
+  shows the Markdown on a terminal. `ish chat` and `ish remote chat`
+  now follow the same option. They rendered on a terminal whatever it
+  said.
+- The C++ parser reads a SystemC module. `SC_MODULE(fir)` is a struct
+  named `fir`, `SC_CTOR(fir)` is its constructor `fir::fir`, and its
+  processes are its methods. Each module was a function named
+  `SC_MODULE`. The next refresh reads every C and C++ file again, and
+  embeds only the chunks that changed.
+
+### Fixed
+
+- `ish specs/docs`, a lone name of a place in a tree on a server, lists
+  that place. It searched every tree for the words.
+
+- `under:` matches a file of a tree on a server by the path a result
+  shows, `/NAME/path`, and no longer by its root on this machine.
+
+- `index_status` with `--no-federate` no longer names a tree on a server.
+  The search leaves that tree out, and the status now agrees.
+
 ## 0.14.1 - 2026-11-24
 
 ### Changed

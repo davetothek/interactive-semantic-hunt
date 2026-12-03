@@ -37,21 +37,6 @@ log = logging.getLogger(__name__)
 EMBED_BATCH = 64
 
 
-def _still_on_disk(path: Path) -> bool:
-    """Return True unless the file is known to be gone.
-
-    Treat a permission error as "cannot tell" and keep the entry, so a
-    directory that turns unreadable does not empty the index.
-    """
-    try:
-        path.stat()
-    except FileNotFoundError:
-        return False
-    except OSError:
-        return True
-    return True
-
-
 def embed_text(chunk: Chunk) -> str:
     """Render a chunk as the text to embed.
 
@@ -125,9 +110,8 @@ class Index:
         self._scanner = scan
         self._embedder = embedder
         self._store = vector_store
-        # Discard the stored files before the first refresh, so every
-        # file is parsed again. Vectors stay, keyed by content, so a
-        # rebuild costs parsing rather than embedding.
+        # Read every file again on the first refresh. Vectors stay, keyed
+        # by content, so a rebuild costs parsing rather than embedding.
         self._rebuild = rebuild
         # How the parsers divide a file today. A store read under another
         # stamp is read again in full, the same way. Empty means the
@@ -149,31 +133,37 @@ class Index:
         Report progress as it goes. A first index of a large tree runs
         for minutes, and an interface with nothing to show cannot be
         told apart from one that has hung.
+
+        A rebuild, or a new chunking stamp, reads every file again. Each
+        file keeps its rows until its new rows are ready, so a search
+        during the pass finds every file, in the old division or the
+        new. Record the stamp only when every file was read, so a pass
+        that stops starts again on the next refresh.
+
+        Drop the files that are gone only after the new rows are written.
+        A moved file then stays at its old place until its new place is
+        ready, and a refresh that stops leaves a stale entry, not a hole.
         """
         self._report = on_progress or (lambda _step: None)
-        if self._rebuild:
-            log.info("Discarding the stored index for %s", root)
-            self._store.clear()
-            self._rebuild = False
-        self._rechunk_if_needed(root)
+        every = self._rebuild or self._rechunks(root)
         self._report(Progress(DISCOVER))
-        found = self._stamp_all(self._scanner.discover(root))
+        found = self._scanner.stamps(self._scanner.discover(root))
         stored = self._store.file_stamps()
 
-        removed = self._prune(found, stored, root)
-        stale = [path for path, stamp in found.items() if stored.get(path) != stamp]
+        stale = [
+            path for path, stamp in found.items() if every or stored.get(path) != stamp
+        ]
 
-        log.info(
-            "Index: %d files found, %d stale, %d removed",
-            len(found),
-            len(stale),
-            removed,
-        )
+        log.info("Index: %d files found, %d stale", len(found), len(stale))
         if not stale:
+            removed = self._prune(found, stored, root)
             self._report(Progress(READY, total=len(found)))
+            self._finish_pass(every)
             return IndexStats(files_seen=len(found), files_removed=removed)
 
         parsed, embedded = self._reindex(stale, found)
+        removed = self._prune(found, stored, root)
+        self._finish_pass(every and len(parsed) == len(stale))
         return IndexStats(
             files_seen=len(found),
             files_parsed=len(parsed),
@@ -186,43 +176,41 @@ class Index:
     # Internal helpers
     # ------------------------------------------------------------------
 
-    def _rechunk_if_needed(self, root: Path) -> None:
-        """Read every file again when the chunking has changed.
+    def _rechunks(self, root: Path) -> bool:
+        """Return True when the chunking has changed, so every file is read again.
 
         A cap or a parser that divides files differently leaves the
         stored chunks describing the old division, and staleness is per
         file, so an unchanged file would keep them for ever. Applying the
         size cap of 0.1.0 to an existing index meant `--reindex`, 5,632
-        new chunks on one tree. Clearing the files keeps every vector,
-        so the pass costs parsing, which is seconds, and not embedding.
+        new chunks on one tree. The pass reuses every vector, so it costs
+        parsing, which is seconds, and the embedding of new texts only.
+        A store with no stamp holds nothing to read again.
         """
         if not self._chunking:
-            return
+            return False
         stored = self._store.chunking()
         if stored == self._chunking:
-            return
-        if stored:
-            log.info(
-                "The chunking changed from %s to %s. Reading every file under %s "
-                "again. Vectors are reused.",
-                stored,
-                self._chunking,
-                root,
-            )
-            self._store.clear()
-        self._store.set_chunking(self._chunking)
+            return False
+        if not stored:
+            self._store.set_chunking(self._chunking)
+            return False
+        log.info(
+            "The chunking changed from %s to %s. Reading every file under %s "
+            "again. Vectors are reused.",
+            stored,
+            self._chunking,
+            root,
+        )
+        return True
 
-    def _stamp_all(self, paths: Sequence[Path]) -> dict[Path, FileStamp]:
-        """Stat every discovered file. Skip any that vanished mid-scan."""
-        stamps: dict[Path, FileStamp] = {}
-        for path in paths:
-            try:
-                info = path.stat()
-            except OSError as exc:
-                log.warning("Cannot stat %s: %s", path, exc)
-                continue
-            stamps[path] = FileStamp(mtime_ns=info.st_mtime_ns, size=info.st_size)
-        return stamps
+    def _finish_pass(self, done: bool) -> None:
+        """Record that every file was read again, when *done*."""
+        if not done:
+            return
+        self._rebuild = False
+        if self._chunking:
+            self._store.set_chunking(self._chunking)
 
     def _prune(
         self,
@@ -245,7 +233,7 @@ class Index:
             for path in stored
             if path not in found
             and self._within(path, root)
-            and (not _still_on_disk(path) or not self._scanner.accepts(path))
+            and (not self._scanner.present(path) or not self._scanner.accepts(path))
         ]
         if orphans:
             log.info("Removing %d files from the index", len(orphans))
@@ -270,6 +258,7 @@ class Index:
         parsed: dict[Path, list[tuple[Chunk, str]]] = {}
         texts: dict[str, str] = {}
         self._windows = {}
+        self._scanner.prepare(stale)
 
         for number, path in enumerate(stale, 1):
             if number % 25 == 0 or number == len(stale):

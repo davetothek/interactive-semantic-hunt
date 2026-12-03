@@ -16,8 +16,8 @@ from pathlib import Path
 
 from ish.adapters.vector_store.sqlite import (
     MATRIX_SUFFIX,
-    SHARED_PREFIX,
     SqliteVectorStore,
+    shared_name,
 )
 
 log = logging.getLogger(__name__)
@@ -80,7 +80,7 @@ class IndexCatalog:
         Name it after the repository's common directory, which every
         worktree reports alike, so every checkout reaches the same file.
         """
-        return self.directory / f"{SHARED_PREFIX}{_digest(repository.resolve())}.db"
+        return self.directory / shared_name(_digest(repository.resolve()))
 
     def below(self, path: Path) -> dict[Path, Path]:
         """Return every stored index whose tree sits at or below *path*.

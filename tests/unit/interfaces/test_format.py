@@ -973,3 +973,54 @@ class TestCheckedClaims:
 
         answer = replace(self._answer(), model="m", turns=2, reads=7)
         assert "m, 2 turns, 7 rounds of reading" in format_usage(answer_usage(answer))
+
+
+class TestATreeOnAServer:
+    """Verify a file of a tree on a server reads as its tree name and path.
+
+    Its root on this machine is an empty directory, so a path from it
+    would tell a reader nothing, and its text comes from the server.
+    """
+
+    ROOT = Path("/data/ish/trees/specs")
+
+    @pytest.fixture()
+    def files(self):
+        from ish.application.files import Files
+        from tests.unit.application.fake_source import FakeSource
+
+        return Files({self.ROOT: FakeSource({"docs/a.adoc": b"= A\n\nWatchdog.\n"})})
+
+    def tree_chunk(self) -> Chunk:
+        return Chunk(self.ROOT / "docs/a.adoc", "", "section", "asciidoc", "A", 1, 3)
+
+    def test_every_line_names_the_tree(self, files) -> None:
+        from ish.interfaces.format import format_selection
+
+        found = self.tree_chunk()
+        assert display_path(found.path, Path("/proj"), files) == Path(
+            "specs/docs/a.adoc"
+        )
+        assert format_chunk_line(found, files=files).startswith("specs/docs/a.adoc:1-3")
+        assert format_selection(found, files) == "specs/docs/a.adoc:1"
+        assert render(found, "grep", 0.5, files=files).startswith(
+            "specs/docs/a.adoc:1:1:"
+        )
+
+    def test_an_excerpt_reads_the_server(self, files) -> None:
+        shown = render(self.tree_chunk(), "text", 0.5, files=files)
+        assert "    Watchdog." in shown
+
+    def test_an_answer_names_the_tree_and_a_source_with_no_link(self, files) -> None:
+        from ish.application.answer import Answer, AnswerPart
+        from ish.interfaces.format import format_answer, format_chat
+
+        found = self.tree_chunk()
+        answer = Answer(
+            parts=(AnswerPart("Yes.", (found,)),), covered=True, sources=(found,)
+        )
+        whole = format_answer(answer, "q", lambda c: "", files=files)
+        assert "[^1]: a.adoc:1-3\n" in whole
+        assert whole.endswith("\n    specs/docs/")
+        brief, _ = format_chat(answer, "q", lambda c: "", brief=True, files=files)
+        assert brief.endswith("1. specs/docs/a.adoc:1-3")

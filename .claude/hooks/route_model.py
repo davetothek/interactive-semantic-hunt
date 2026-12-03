@@ -42,6 +42,7 @@ PROTECTED = (
     "ranking.py",
     "vector_store/sqlite.py",
     "SCHEMA_VERSION",
+    "VECTORS_VERSION",
     "SEMANTIC_WEIGHT",
     "is_code_like",
     "prefixes",

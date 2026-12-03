@@ -89,6 +89,208 @@ ish "" . --no-cache --exclude '/generated/' | wc -l  # what the pattern leaves
 If most of a tree is generated, it is usually less work to exclude the
 directory than to name each suffix.
 
+## Index a tree on a server
+
+ish can index a tree of a Subversion or a git repository with no
+checkout and no clone. Name each tree in `sources`, in the user file
+`~/.config/ish/config.toml`:
+
+```toml
+[[sources]]
+name = "specs"
+url = "svn+https://svn.example.com/hw/trunk/docs"
+
+[[sources]]
+name = "release"
+url = "svn://svn.example.com/hw/tags/2.1/docs"
+revision = "48211"
+
+[[sources]]
+name = "firmware"
+url = "https://git.example.com/hw/firmware.git"
+revision = "main"
+```
+
+- `svn://`, `svn+ssh://`, and `svn+` before another scheme name
+  Subversion. ish removes `svn+` before it calls `svn`, but keeps
+  `svn+ssh`. Every other URL names a git repository over HTTP. ish
+  removes `git+` before it, so `git+https://` also names git.
+- With no `revision`, a tree follows the newest commit. With one, it
+  stays at that revision. For Subversion, a revision is a number,
+  `HEAD`, or a date in braces, as `svn` reads it. For git, it is a
+  branch, a tag, a full ref such as `refs/heads/main`, or a commit id of
+  40 hex digits. With none, a git tree follows the branch the server
+  names as `HEAD`.
+- Every search reads the index of each tree beside its own, and filters
+  its results the same way.
+- `ish --refresh` and `ish-serve` bring each tree up to date after the
+  trees of this machine. A server that cannot be reached stops its own
+  tree, and the run goes on. A search never asks a server.
+- ish reads each file into memory. Nothing of the text is written to
+  disk. The index holds where each chunk is, as for any tree. A preview
+  and an answer read the file from the server again.
+- A refresh lists the tree again, and reads only the files whose last
+  revision moved, or, in git, whose content moved.
+- `include`, `exclude`, and `ignore` judge a path from the root of the
+  tree. git ignores nothing in it. A symbolic link is left out. Its
+  target is indexed when it is in the tree. A git submodule is left out.
+- A result names a file of a tree by the name of the tree and its path,
+  such as `specs/docs/spec.adoc:40-52`, in every interface. Give that
+  path to search one place of a tree, as `ish "watchdog" specs/docs`, or
+  as the `path` of an MCP tool. A directory on the disk of the same name
+  comes first. `under:^/specs/` keeps the results of one tree.
+- A search of a place in a tree reads that tree alone.
+- The tree has a root beside the indexes, such as
+  `~/.local/share/ish/trees/specs`. The directory stays empty.
+
+### A directory on the disk
+
+An entry with `path` in place of `url` names a directory on this
+machine. ish indexes it where it is, as any tree on the disk, with the
+same git rules and worktrees:
+
+```toml
+[[sources]]
+name = "hwe/board"
+path = "~/work/board"
+```
+
+- Write the whole path, from `/` or `~`. An entry with `path` takes no
+  `revision` and no `link`.
+- Every search reads its index beside its own, as it reads a tree on a
+  server. A search of a directory inside it reads only that part.
+- `ish --refresh` and `ish-serve` bring it up to date, after the trees
+  of this machine and before the trees on a server. A directory that is
+  gone is left out with a warning.
+- The line and text output name a file of it as `hwe/board/src/a.c`.
+  The grep output, a selection in the picker, and every MCP reply keep
+  the path an editor opens, and a JSON entry adds the `name`.
+
+### Folders of sources
+
+A `/` in a name puts the source in a folder. Use a folder to sort
+sources into groups, as directories such as `hwe/`, `swe/`, and `sys/` sort a
+checkout. A folder can hold sources of both kinds:
+
+```toml
+[[sources]]
+name = "hwe/fw-specs"
+url = "https://git.example.com/hw/fw-specs.git"
+
+[[sources]]
+name = "hwe/board"
+path = "~/work/board"
+
+[[sources]]
+name = "sys/specs"
+url = "https://git.example.com/sys/specs.git"
+```
+
+- A result names the file with the folder, such as
+  `hwe/fw-specs/docs/timer.adoc:40-52`.
+- `ish "watchdog" hwe/fw-specs` searches one source, and
+  `ish "watchdog" hwe/` searches every source in the folder, on the
+  disk and on a server alike. `ish --refresh hwe/` refreshes them.
+- `under:` matches a file of a source by the path a result shows, with
+  a `/` before it. `under:^/hwe/fw-specs/` keeps one source,
+  `under:^/hwe/` keeps one folder, and `under:^/(hwe|sys)/` keeps two.
+  The root of a tree on this machine matches nothing. A file of a
+  directory with no name matches by its whole path.
+- A source cannot sit inside another source, so `hwe` and
+  `hwe/fw-specs` cannot both name a source. A directory inside another
+  named directory gives its files its own name.
+
+### Labels
+
+A label sorts sources across folders. Give an entry a list of
+`labels`, and a search keeps the sources with a label through `label:`:
+
+```toml
+[[sources]]
+name = "hwe/fw-specs"
+url = "https://git.example.com/hw/fw-specs.git"
+labels = ["hwe", "specs"]
+
+[[sources]]
+name = "sys/specs"
+url = "https://git.example.com/sys/specs.git"
+labels = ["sys", "specs"]
+```
+
+- `label:specs watchdog` keeps both sources. `label:hwe,sys` keeps a
+  source with either label, and `label:hwe label:specs` keeps a source
+  with both. `--label` on the line and `ISH_LABEL` in the environment
+  work the same way.
+- A label narrows the results of a search and nothing else. It does
+  not decide what ish indexes, so a change of a label needs no new
+  index.
+- A label applies to the whole source. A directory inside a named
+  directory has the labels of both entries, and the name of the inner
+  one.
+- A directory with no entry has no label, so `label:` leaves it out.
+- A label is one word of letters, digits, `.`, `_`, and `-`, that starts
+  with a letter, a digit, or `_`. In the string form of the option,
+  write the labels after the name and a colon: `--sources hwe/board:hwe,disk=~/work/board`.
+
+### Links to a file of a tree
+
+A link in an answer, or the `url` of an MCP result, opens the web page of
+the file. ish works out the page for these hosts:
+
+| URL | page |
+|---|---|
+| Subversion over `http://` or `https://` | the file at its own URL, at the `revision` when it is a number |
+| a host with `github` in its name | `/blob/REV/PATH#L40-L52` |
+| a host with `gitlab` in its name | `/-/blob/REV/PATH#L40-52` |
+| `bitbucket.org` | `/src/REV/PATH#lines-40:52` |
+| a host with `bitbucket` in its name and `/scm/` in its path | `/projects/P/repos/R/browse/PATH#40-52` |
+| a host with `gerrit` in its name, or `googlesource.com` | Gitiles: `/+/REV/PATH#40` |
+| a host with `gitea` or `forgejo` in its name, or `codeberg.org` | `/src/branch/REV/PATH#L40-L52`, only with a `revision` |
+
+REV is the `revision`, or `HEAD` without one. Give any other host a
+`link`, a template with `{path}`, `{start}`, and `{end}`:
+
+```toml
+[[sources]]
+name = "firmware"
+url = "https://git.example.com/hw/firmware.git"
+link = "https://git.example.com/hw/firmware/view/main/{path}#L{start}"
+```
+
+A tree on a host ish does not know, and with no `link`, has no link. Its
+results show the path alone. A file that has no lines, such as a slide,
+links to the page with no line in it.
+
+### Subversion
+
+ish lists the tree with `svn list` and reads each file with `svn cat`.
+It runs `svn` with `--non-interactive`. Save the credentials of the
+server with `svn` first. ish keeps none.
+
+### git
+
+ish speaks version 2 of the git protocol over HTTP, as `git` does. It
+asks for the trees of one commit with no file in them, and then for
+each file it reads. That is the partial clone of git, done in memory.
+So it serves GitHub, GitLab, Bitbucket, Gerrit, and any other host
+that allows a partial clone, with no knowledge of the host. A server
+that does not allow one gives an error that says so.
+
+- Write the URL that `git clone` takes over HTTP, such as
+  `https://github.com/asciidoctor/asciidoctor.git`. ish does not speak
+  SSH to a git server.
+- When the server asks for a sign-in, ish asks `git credential fill`
+  for the credential git keeps for the URL. A credential helper, a
+  store, or a keychain that `git` already uses serves ish too. ish runs
+  it with no prompt, so a missing credential fails at once. Save one
+  with `git` first, such as with a clone over HTTP.
+
+A file in a tree cannot set `sources`, because a tree that names a server
+chooses where the credentials of the user go. Name trees in the user
+file, in a file named with `--config`, or on the command line, as
+`--sources NAME=URL`, `NAME=URL=REVISION`, `NAME=URL=REVISION=LINK`, or
+`NAME=PATH`.
+
 ## Leave tables out, and let the model grep them
 
 Some generated files hold facts that a question needs, such as one table
@@ -129,6 +331,22 @@ that yields more than `max_chunks` of them, 1000 by default, is indexed as
 one chunk under its own name, and the run says so once. A file that large is
 generated: the largest hand-written file measured split into 374 pieces, the
 register map into 32,768. Raise the limit for a tree that is different.
+
+ish reads a source file as UTF-8. A file that starts with a UTF-16 or
+UTF-32 byte order mark is read in that encoding. A file of another
+encoding is skipped, and the run says so, until `encodings` names it.
+ish tries each name in order and uses the first that reads the whole file:
+
+```toml
+encodings = ["shift_jis", "cp1252"]
+```
+
+Put the more strict encoding first. cp1252 reads nearly every byte, so
+with cp1252 first a Shift_JIS file reads as wrong characters. `shift_jis`
+refuses a line such as `# café`, but reads `# Øl og æbler` as half-width
+katakana, so a tree that holds both is safest with a config file for each
+subtree. An encoding such as `latin-1` reads every byte, so ish never
+tries a name after it.
 
 `--lang` and `--under` narrow what a search *returns*. They never change what is
 indexed, so a narrowed query cannot shrink the index:

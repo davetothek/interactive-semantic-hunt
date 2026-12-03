@@ -36,6 +36,7 @@ from ish.application.answer import (
     AnswerQuestion,
 )
 from ish.application.candidates import candidates
+from ish.application.files import Files
 from ish.application.filters import Filters, parse_query
 from ish.application.glossary import Glossary
 from ish.application.grepable import parse_grepable
@@ -46,6 +47,7 @@ from ish.application.search import Search
 from ish.application.sources import Sources, read_sources
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
+from ish.domain.text import decode
 from ish.interfaces import completion, heartbeat
 from ish.settings import Settings, load_settings
 
@@ -147,6 +149,7 @@ class Ish:
         # What the acronyms of the tree stand for, from every text read.
         self._glossary = Glossary()
         self._links: LinkResolver | None = None
+        self._files: Files | None = None
 
     # ------------------------------------------------------------------
     # Lifetime
@@ -187,11 +190,25 @@ class Ish:
 
         Asking git costs a process start, and the answer decides which
         indexes a search reads and whether a server's refresh reaches
-        this tree.
+        this tree. A tree on a server is in no repository of this
+        machine, so git is not asked about it.
         """
+        if self._identity is None and self.files.virtual(self.path):
+            self._identity = (None, None)
         if self._identity is None:
             self._identity = bootstrap.repository_identity(self.path)
         return self._identity
+
+    @property
+    def files(self) -> Files:
+        """Return what reads the files of this session: the disk and each tree.
+
+        Every reader of a file in the session shares it, so a preview of
+        a tree on a server reads from that server.
+        """
+        if self._files is None:
+            self._files = bootstrap.build_files(self.settings, indexed=True)
+        return self._files
 
     @property
     def _use_case(self) -> Search:
@@ -202,6 +219,7 @@ class Ish:
                 self.path,
                 identity=self.identity,
                 kept=self.kept_by() is not None,
+                files=self.files,
             )
         return self._search
 
@@ -229,10 +247,15 @@ class Ish:
 
         Report progress through *on_progress*, since a first index of a
         large tree runs for minutes. Leave the work to `ish-serve` when
-        one keeps the tree current, and read what it wrote.
+        one keeps the tree current, and read what it wrote. Read a tree
+        on a server as it is stored: only ``refresh_all()`` and
+        `ish-serve` ask a server.
         """
-        kept = self.kept_by()
-        if kept is None:
+        on_a_server = self.files.virtual(self.path)
+        kept = None if on_a_server else self.kept_by()
+        if on_a_server:
+            held = self.held()
+        elif kept is None:
             held = self._use_case.build_index(self.path, on_progress)
         else:
             if not self._indexed:
@@ -298,6 +321,7 @@ class Ish:
         lang: Sequence[str] = (),
         under: str = "",
         type: Sequence[str] = (),
+        label: Sequence[str] = (),
     ) -> Filters:
         """Return the filters a question will run under.
 
@@ -306,7 +330,7 @@ class Ish:
         resolves them here, so they all rank the three the same way.
         """
         _text, typed = parse_query(query)
-        asked = Filters(tuple(lang), under, tuple(type))
+        asked = Filters(tuple(lang), under, tuple(type), tuple(label))
         return typed.or_else(asked.or_else(bootstrap.settings_filters(self.settings)))
 
     def search(
@@ -317,6 +341,7 @@ class Ish:
         lang: Sequence[str] = (),
         under: str = "",
         type: Sequence[str] = (),
+        label: Sequence[str] = (),
         hybrid: bool | None = None,
         stored: bool = False,
     ) -> list[Match]:
@@ -336,8 +361,9 @@ class Ish:
             raise ValueError("The query holds only filters. Add words to search for.")
         keep = bootstrap.build_result_filter(
             self.settings,
-            self.filters_of(query, lang=lang, under=under, type=type),
+            self.filters_of(query, lang=lang, under=under, type=type, label=label),
             self._words,
+            self.files,
         )
         if not stored:
             self._ensure_indexed()
@@ -357,6 +383,7 @@ class Ish:
         lang: Sequence[str] = (),
         under: str = "",
         type: Sequence[str] = (),
+        label: Sequence[str] = (),
         on_step: AnswerCallback | None = None,
         brief: bool = False,
         turns: int | None = None,
@@ -391,7 +418,9 @@ class Ish:
         limit = self.settings.rerank_candidates if wide else self.settings.ask_chunks
 
         def narrowed(text: str, kinds: Sequence[str], count: int) -> list[Match]:
-            return self.search(text, count, lang=lang, under=under, type=kinds or type)
+            return self.search(
+                text, count, lang=lang, under=under, type=kinds or type, label=label
+            )
 
         def search(text: str) -> list[Match]:
             # A wide search keeps the best of each type for the rerank. A
@@ -428,9 +457,10 @@ class Ish:
     def cited_lines(self, ref: str) -> tuple[Chunk, str] | None:
         """Return the lines that a citation such as ``docs/a.adoc:40-52`` names.
 
-        Read them from the file, inside this tree only. Return None for a
-        citation of another form, of a path outside the tree, of a file
-        that cannot be read, or of more than ``MAX_CITED_LINES`` lines.
+        Read them from the file, inside this tree or a tree on a server,
+        which ``NAME/path`` names. Return None for a citation of another
+        form, of a path outside them, of a file that cannot be read, or
+        of more than ``MAX_CITED_LINES`` lines.
         """
         match = _CITED.fullmatch(ref.strip())
         if match is None:
@@ -439,12 +469,16 @@ class Ish:
         last = int(match["last"] or first)
         if first < 1 or last < first or last - first >= MAX_CITED_LINES:
             return None
-        root = self.path.resolve()
-        path = (root / match["path"]).resolve()
-        if root not in path.parents:
+        named = Path(match["path"])
+        path = (self.path / named).resolve()
+        inside = self.path in path.parents
+        if not inside or not (path.exists() or self.files.mount_of(path)):
+            path = self.files.locate(named)
+        if path is None:
             return None
         try:
-            lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+            raw = self.files.read_bytes(path)
+            lines = decode(raw, self.settings.encodings).splitlines(keepends=True)
         except (OSError, UnicodeDecodeError):
             return None
         if first > len(lines):
@@ -506,6 +540,7 @@ class Ish:
         lang: Sequence[str] = (),
         under: str = "",
         type: Sequence[str] = (),
+        label: Sequence[str] = (),
     ) -> Sources:
         """Return what a search of *query* finds, with the text of each chunk.
 
@@ -515,8 +550,18 @@ class Ish:
         model of its own writes an answer from the result, so no model is
         built here.
         """
-        matches = self.search(query, limit, lang=lang, under=under, type=type)
+        matches = self.search(
+            query, limit, lang=lang, under=under, type=type, label=label
+        )
         return read_sources(matches, self._reader_for_answers(), self._glossary)
+
+    def text_of(self, chunk: Chunk) -> str | None:
+        """Return the text of *chunk* as the index parsed it, or None.
+
+        A chunk of a file with no lines, such as a slide, has no lines to
+        read. Its parser reads the file again and gives the text.
+        """
+        return self._reader_for_answers()(chunk)
 
     def excerpt(self, chunk: Chunk, query: str = "") -> tuple[str | None, bool]:
         """Return the text of a result, and whether it is the part that matched.
@@ -542,7 +587,7 @@ class Ish:
         a file parsed for one is parsed for the next.
         """
         if self._reader is None:
-            self._reader = bootstrap.build_reader(self.settings)
+            self._reader = bootstrap.build_reader(self.settings, self.files)
         return self._reader
 
     def warm_reader_plan(self) -> list[Chunk]:
@@ -602,6 +647,7 @@ class Ish:
         lang: Sequence[str] = (),
         under: str = "",
         type: Sequence[str] = (),
+        label: Sequence[str] = (),
         stored: bool = False,
     ) -> list[Chunk]:
         """Return every indexed chunk the filters allow, unranked.
@@ -612,8 +658,9 @@ class Ish:
         """
         keep = bootstrap.build_result_filter(
             self.settings,
-            self.filters_of(query, lang=lang, under=under, type=type),
+            self.filters_of(query, lang=lang, under=under, type=type, label=label),
             self._words,
+            self.files,
         )
         if not stored:
             self._ensure_indexed()
@@ -625,16 +672,24 @@ class Ish:
         lang: Sequence[str] = (),
         under: str = "",
         type: Sequence[str] = (),
+        label: Sequence[str] = (),
     ) -> list[Chunk]:
         """Return every chunk the parsers find on disk right now, unranked.
 
         Read the tree rather than the index, so the answer needs no
-        embedding backend and shows the files as they are.
+        embedding backend and shows the files as they are. Read a tree
+        on a server as it is stored, because only a refresh asks the
+        server.
         """
+        if self.files.virtual(self.path):
+            return self.chunks(
+                lang=lang, under=under, type=type, label=label, stored=True
+            )
         keep = bootstrap.build_result_filter(
             self.settings,
-            self.filters_of(lang=lang, under=under, type=type),
+            self.filters_of(lang=lang, under=under, type=type, label=label),
             self._words,
+            self.files,
         )
         found = bootstrap.build_scan(
             self.settings, self.path, identity=self.identity
@@ -690,12 +745,7 @@ class Ish:
             "chunks": len(chunks),
             "files": len(with_chunks),
             "empty_files": len(read - with_chunks),
-            "indexes": sorted(
-                entry.tree
-                for entry in bootstrap.indexes_for(
-                    bootstrap.catalog(self.settings), self.path, identity=self.identity
-                )
-            ),
+            "indexes": self._indexes(),
             "languages": dict(sorted(languages.items())),
             "types": dict(sorted(kinds.items())),
             # The files the index leaves out for a model to grep. No
@@ -705,6 +755,24 @@ class Ish:
                 for entry in parse_grepable(self.settings.grepable)
             ],
         }
+
+    def _indexes(self) -> list[Path]:
+        """Return the tree of each index a search here reads.
+
+        Name each tree on a server that the search reads beside its own,
+        as the search itself decides.
+        """
+        known = bootstrap.catalog(self.settings)
+        found = {
+            entry.tree
+            for entry in bootstrap.indexes_for(known, self.path, identity=self.identity)
+        }
+        found.update(
+            bootstrap.sources_beside(
+                self.settings, self.path, self.files, known.entries()
+            )
+        )
+        return sorted(found)
 
     def __repr__(self) -> str:
         return f"Ish({str(self.path)!r})"

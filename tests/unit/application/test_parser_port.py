@@ -52,3 +52,24 @@ class TestParserProtocol:
         source = "def f(): pass"
         chunks = parser.parse(Path("f.py"), source)
         assert chunks[0].text == source
+
+
+class TestBinaryParser:
+    """Verify a parser declares whether it reads bytes."""
+
+    class Bytes(FakeParser):
+        binary = True
+
+        def parse_bytes(self, path: Path, data: bytes) -> Sequence[Chunk]:
+            return self.parse(path, data.decode())
+
+    def test_a_parser_that_reads_bytes_satisfies_the_port(self) -> None:
+        from ish.application.ports.parser import BinaryParser, is_binary
+
+        assert isinstance(self.Bytes(), BinaryParser)
+        assert is_binary(self.Bytes())
+
+    def test_a_text_parser_is_not_binary(self) -> None:
+        from ish.application.ports.parser import is_binary
+
+        assert not is_binary(FakeParser())

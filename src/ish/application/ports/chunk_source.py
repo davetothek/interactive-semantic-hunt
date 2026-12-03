@@ -46,6 +46,7 @@ class ChunkSource(Protocol):
         lang: Sequence[str] = (),
         under: str = "",
         type: Sequence[str] = (),
+        label: Sequence[str] = (),
     ) -> str:
         """Return the ranked results of *query* as lines in *shape*.
 
@@ -62,6 +63,7 @@ class ChunkSource(Protocol):
         lang: Sequence[str] = (),
         under: str = "",
         type: Sequence[str] = (),
+        label: Sequence[str] = (),
     ) -> Sources:
         """Return the ranked chunks of *query* with the text of each.
 

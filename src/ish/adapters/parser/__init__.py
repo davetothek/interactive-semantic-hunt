@@ -45,9 +45,13 @@ from dataclasses import dataclass, field
 
 from ish.adapters.parser.asciidoc import AsciiDocParser
 from ish.adapters.parser.cpp import cpp_parser
+from ish.adapters.parser.docx import DocxParser
 from ish.adapters.parser.json import json_parser
 from ish.adapters.parser.markdown import markdown_parser
+from ish.adapters.parser.pptx import PptxParser
 from ish.adapters.parser.python import PythonParser
+from ish.adapters.parser.systemverilog import systemverilog_parser
+from ish.adapters.parser.xlsx import XlsxParser
 from ish.adapters.parser.yaml import yaml_parser
 from ish.application.ports.parser import Parser
 
@@ -56,7 +60,7 @@ DOC = "doc"
 CONFIG = "config"
 """What a language holds. A chunk under a test path is a test whatever it holds."""
 
-CHUNKING_VERSION = "7"
+CHUNKING_VERSION = "8"
 """How the parsers divide a file into chunks, as a version.
 
 Raise it when a parser, or a cap that wraps one, changes where a file
@@ -87,8 +91,16 @@ PARSERS: dict[str, Language] = {
     "python": Language(PythonParser, frozenset({"py", "python3"})),
     # One parser owns C and C++, so every spelling of either names it.
     "cpp": Language(cpp_parser, frozenset({"c", "c++", "cc", "cxx", "h", "hpp"})),
+    # One parser owns Verilog and SystemVerilog, so either name selects it.
+    "systemverilog": Language(
+        systemverilog_parser, frozenset({"sv", "svh", "verilog", "v", "vh"})
+    ),
     "markdown": Language(markdown_parser, frozenset({"md", "mdown"}), DOC),
     "asciidoc": Language(AsciiDocParser, frozenset({"adoc", "asc"}), DOC),
+    # An Office file is a zip of XML. Each parser reads its bytes.
+    "docx": Language(DocxParser, frozenset({"word"}), DOC),
+    "pptx": Language(PptxParser, frozenset({"powerpoint"}), DOC),
+    "xlsx": Language(XlsxParser, frozenset({"excel"}), CONFIG),
     "yaml": Language(yaml_parser, frozenset({"yml"}), CONFIG),
     "json": Language(json_parser, category=CONFIG),
 }

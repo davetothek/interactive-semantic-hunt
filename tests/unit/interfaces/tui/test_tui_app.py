@@ -17,6 +17,7 @@ from textual.filter import Monochrome, NoColor
 from textual.widgets import Input, OptionList, Static
 
 from ish.application.categories import by_language
+from ish.application.files import Files
 from ish.application.filters import Filters, build_result_filter, parse_query
 from ish.application.progress import EMBED, Progress
 from ish.domain.chunk import Chunk
@@ -58,13 +59,17 @@ class FakeSession:
         chunks: Sequence[Chunk] | None = None,
         fail: str = "",
         filters: Filters | None = None,
+        settings: Settings | None = None,
     ) -> None:
+        self.settings = settings or Settings()
         if chunks is None:
             chunks = [chunk("alpha"), chunk("beta", line=5)]
         self._chunks = list(chunks)
         self._fail = fail
         self._configured = filters or Filters()
         self.queries: list[str] = []
+        self.parsed: dict[str, str] = {}
+        self.files = Files()
 
     def index(self, on_progress=None) -> int:
         if on_progress is not None:
@@ -104,6 +109,9 @@ class FakeSession:
 
     def warm(self) -> None:
         return None
+
+    def text_of(self, chunk: Chunk) -> str | None:
+        return self.parsed.get(chunk.symbol or "")
 
     def close(self) -> None:
         return None
@@ -278,6 +286,22 @@ class TestPreview:
 
         run(body())
 
+    def test_preview_reads_a_file_in_the_configured_encoding(
+        self, tmp_path: Path
+    ) -> None:
+        source = tmp_path / "legacy.py"
+        source.write_bytes("# blåbær\nx = 1\n".encode("cp1252"))
+        held = Chunk(source, "", "function", "python", "x", 1, 2)
+        session = FakeSession(chunks=[held], settings=Settings(encodings=("cp1252",)))
+        app = IshApp(session, Path("."))
+
+        async def body():
+            async with app.run_test() as pilot:
+                await _ready(app, pilot)
+                assert preview_content(app).code == "# blåbær\nx = 1\n"
+
+        run(body())
+
     def test_out_of_range_index_is_ignored(self) -> None:
         app = IshApp(FakeSession(), Path("."))
 
@@ -286,6 +310,41 @@ class TestPreview:
                 await _ready(app, pilot)
                 app._update_preview(99)
                 app._update_preview(-1)
+
+        run(body())
+
+    def test_a_slide_previews_the_text_its_parser_gives(self) -> None:
+        """A slide has no lines of its file to show."""
+        from ish.domain.location import SlideRange
+
+        slide = Chunk(
+            Path("deck.pptx"), "", "slide", "pptx", "s", 1, 1, SlideRange(1, 1)
+        )
+        session = FakeSession(chunks=[slide])
+        session.parsed["s"] = "Watchdog timer\n"
+        app = IshApp(session, Path("."))
+
+        async def body():
+            async with app.run_test() as pilot:
+                await _ready(app, pilot)
+                assert preview_content(app).code == "Watchdog timer\n"
+
+        run(body())
+
+    def test_a_slide_its_parser_cannot_read_says_why(self) -> None:
+        from ish.domain.location import SlideRange
+
+        slide = Chunk(
+            Path("deck.pptx"), "", "slide", "pptx", "s", 1, 1, SlideRange(1, 1)
+        )
+        app = IshApp(FakeSession(chunks=[slide]), Path("."))
+
+        async def body():
+            async with app.run_test() as pilot:
+                await _ready(app, pilot)
+                assert "deck.pptx#slide=1 is in a file that is not text" in (
+                    preview_content(app).code
+                )
 
         run(body())
 
@@ -841,6 +900,8 @@ class TestStaleWorkIsDropped:
 
         def __init__(self, delay: float = 0.25) -> None:
             self.delay = delay
+            self.settings = Settings()
+            self.files = Files()
             self.begun: list[str] = []
             self._chunks = [chunk(f"sym{i}") for i in range(5)]
 
@@ -1015,6 +1076,8 @@ class TestTypingBeforeTheIndexOpens:
 
         def __init__(self, delay: float = 0.4) -> None:
             self.delay = delay
+            self.settings = Settings()
+            self.files = Files()
             self.queries: list[str] = []
             self._chunks = [chunk("alpha"), chunk("beta", line=5)]
 
@@ -1436,6 +1499,8 @@ class TestPaintBeforeTheScan:
 
         def __init__(self, delay: float = 1.5) -> None:
             self.delay = delay
+            self.settings = Settings()
+            self.files = Files()
             self.queries: list[tuple[str, bool]] = []
             self._held = [chunk("alpha"), chunk("beta", line=5)]
             self._fresh = [*self._held, chunk("gamma", line=9)]

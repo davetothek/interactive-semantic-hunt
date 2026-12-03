@@ -81,6 +81,28 @@ class TestFailures:
         assert "Cannot read" in load_text(chunk(target, 1, 1))
 
 
+class TestEncodings:
+    """Verify that a preview reads a file in the configured encodings."""
+
+    def test_load_text_reads_the_configured_encoding(self, tmp_path: Path) -> None:
+        target = tmp_path / "a.py"
+        target.write_bytes("one\r\nblåbær\r\n".encode("cp1252"))
+        assert load_text(chunk(target, 2, 2), ("cp1252",)) == "blåbær\n"
+
+    def test_load_text_explains_a_file_no_encoding_reads(self, tmp_path: Path) -> None:
+        target = tmp_path / "a.py"
+        target.write_bytes("blåbær\n".encode("cp1252"))
+        assert load_text(chunk(target, 1, 1)).startswith(f"Cannot read {target}")
+
+    def test_read_lines_reads_the_configured_encoding(self, tmp_path: Path) -> None:
+        from ish.application.preview import read_lines
+
+        target = tmp_path / "a.py"
+        target.write_bytes("# ウォッチドッグ\n".encode("shift_jis"))
+        assert read_lines(chunk(target, 1, 1), ("shift_jis",)) == "# ウォッチドッグ\n"
+        assert read_lines(chunk(target, 1, 1)) is None
+
+
 class TestReadLines:
     """read_lines gives the real text or nothing, never an explanation."""
 
@@ -109,3 +131,43 @@ class TestReadLines:
         assert read_lines(self._chunk(tmp_path / "gone", 1, 1)) is None
         assert read_lines(self._chunk(f, 5, 9)) is None
         assert read_lines(self._chunk(binary, 1, 1)) is None
+
+
+class TestAFileThatIsNotText:
+    """Verify a slide is never read as lines of the file that holds it."""
+
+    def _slide(self, tmp_path: Path) -> Chunk:
+        from dataclasses import replace
+
+        from ish.domain.location import SlideRange
+
+        deck = tmp_path / "deck.pptx"
+        deck.write_bytes(b"PK\x03\x04 binary\n")
+        return replace(chunk(deck, 1, 1), place=SlideRange(2, 2))
+
+    def test_read_lines_gives_nothing(self, tmp_path: Path) -> None:
+        from ish.application.preview import read_lines
+
+        assert read_lines(self._slide(tmp_path)) is None
+
+    def test_load_text_names_the_place(self, tmp_path: Path) -> None:
+        slide = self._slide(tmp_path)
+        assert load_text(slide) == (
+            f"{slide.path}#slide=2 is in a file that is not text, "
+            "and its text could not be read again."
+        )
+
+
+class TestATreeFromASource:
+    """Verify a preview reads a file of a source from the source."""
+
+    def test_both_readers_read_through_the_files_given(self) -> None:
+        from ish.application.files import Files
+        from ish.application.preview import load_text, read_lines
+        from tests.unit.application.fake_source import FakeSource
+
+        root = Path("/data/ish/sources/specs")
+        files = Files({root: FakeSource({"a.md": b"one\ntwo\nthree\n"})})
+        chunk = Chunk(root / "a.md", "", "section", "markdown", "A", 2, 3)
+        assert read_lines(chunk, files=files) == "two\nthree\n"
+        assert load_text(chunk, files=files) == "two\nthree\n"

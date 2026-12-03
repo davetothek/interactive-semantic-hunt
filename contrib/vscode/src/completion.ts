@@ -1,12 +1,12 @@
 // Decide when a query is worth completing, and put a choice into it.
 //
 // The server finishes the word and names the candidates. This module
-// only knows the three keys, so it can tell a filter word in progress
+// only knows the four keys, so it can tell a filter word in progress
 // from an ordinary word without a round trip, and can write a chosen
 // candidate back into the query.
 
 /** The filters a query may carry. The server reads these same words. */
-export const KEYS = ["lang:", "type:", "under:"] as const;
+export const KEYS = ["lang:", "type:", "label:", "under:"] as const;
 
 /** The last word of *text*, which is what completion works on. */
 export function lastWord(text: string): string {

@@ -133,3 +133,107 @@ class TestTypeFilter:
 
     def test_no_type_keeps_everything(self) -> None:
         assert build_result_filter(Filters()) is None
+
+
+class TestUnderTheShownPath:
+    """Verify `under` matches the path a person sees, when the caller gives one."""
+
+    @staticmethod
+    def shown(path: Path) -> str:
+        hidden = Path("/data/ish/trees")
+        if hidden in path.parents:
+            return "/" + path.relative_to(hidden).as_posix()
+        return path.as_posix()
+
+    def test_a_file_of_a_tree_matches_by_its_name(self) -> None:
+        keep = build_result_filter(Filters(under="^/hwe/"), shown=self.shown)
+        assert keep is not None
+        assert keep(make_chunk("/data/ish/trees/hwe/fw/a.py", "python"))
+        assert not keep(make_chunk("/data/ish/trees/sys/fw/a.py", "python"))
+
+    def test_the_hidden_root_matches_nothing(self) -> None:
+        keep = build_result_filter(Filters(under="/data/ish/"), shown=self.shown)
+        assert keep is not None
+        assert not keep(make_chunk("/data/ish/trees/hwe/fw/a.py", "python"))
+
+    def test_one_pattern_names_several_folders(self) -> None:
+        keep = build_result_filter(Filters(under="^/(hwe|sys)/"), shown=self.shown)
+        assert keep is not None
+        kept = [
+            path
+            for path in [
+                "/data/ish/trees/hwe/fw/a.py",
+                "/data/ish/trees/sys/fw/a.py",
+                "/data/ish/trees/swe/fw/a.py",
+            ]
+            if keep(make_chunk(path, "python"))
+        ]
+        assert kept == ["/data/ish/trees/hwe/fw/a.py", "/data/ish/trees/sys/fw/a.py"]
+
+    def test_a_file_on_the_disk_matches_its_whole_path(self) -> None:
+        keep = build_result_filter(Filters(under="/p/src/"), shown=self.shown)
+        assert keep is not None
+        assert keep(make_chunk("/p/src/a.py", "python"))
+
+
+class TestLabels:
+    """Verify `label:` keeps a chunk of a source with the labels asked for."""
+
+    LABELS = {
+        "/s/fw": frozenset({"hwe", "specs"}),
+        "/s/board": frozenset({"hwe"}),
+        "/s/sys": frozenset({"sys", "specs"}),
+    }
+
+    def labels_of(self, path: Path) -> frozenset[str]:
+        return next(
+            (v for root, v in self.LABELS.items() if Path(root) in path.parents),
+            frozenset(),
+        )
+
+    def kept(self, *groups: str) -> list[str]:
+        keep = build_result_filter(Filters(label=groups), labels_of=self.labels_of)
+        assert keep is not None
+        paths = ["/s/fw/a.py", "/s/board/b.py", "/s/sys/c.py", "/home/d.py"]
+        return [p for p in paths if keep(make_chunk(p))]
+
+    def test_one_label(self) -> None:
+        assert self.kept("hwe") == ["/s/fw/a.py", "/s/board/b.py"]
+
+    def test_a_comma_takes_either_label(self) -> None:
+        assert self.kept("hwe,sys") == ["/s/fw/a.py", "/s/board/b.py", "/s/sys/c.py"]
+
+    def test_two_groups_take_both(self) -> None:
+        assert self.kept("hwe", "specs") == ["/s/fw/a.py"]
+
+    def test_a_file_with_no_source_has_no_label(self) -> None:
+        assert "/home/d.py" not in self.kept("hwe,sys,specs")
+
+    def test_without_labels_nothing_has_a_label(self) -> None:
+        keep = build_result_filter(Filters(label=("hwe",)))
+        assert keep is not None
+        assert not keep(make_chunk("/s/fw/a.py"))
+
+
+class TestLabelWords:
+    """Verify the words of `label:` in a query and their tidy form."""
+
+    def test_each_word_is_one_group(self) -> None:
+        text, filters = parse_query("label:hwe,sys label:specs watchdog")
+        assert text == "watchdog"
+        assert filters == Filters(label=("hwe,sys", "specs"))
+
+    def test_a_group_is_tidied(self) -> None:
+        assert Filters(label=(" a, ,b,a ", "", "a,b")).label == ("a,b",)
+
+    def test_a_label_narrows(self) -> None:
+        assert Filters(label=("a",))
+        assert not Filters(label=("",))
+
+    def test_the_query_wins_over_the_configuration(self) -> None:
+        merged = Filters(label=("a",)).or_else(Filters(label=("b",), type=("doc",)))
+        assert merged.label == ("a",)
+        assert Filters().or_else(Filters(label=("b",))).label == ("b",)
+
+    def test_the_groups_are_described(self) -> None:
+        assert Filters(label=("a,b", "c")).describe() == "label: a,b and c"

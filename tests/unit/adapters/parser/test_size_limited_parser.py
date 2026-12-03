@@ -1,5 +1,6 @@
 """Test the wrapper that keeps a chunk inside the embedding window."""
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -126,3 +127,31 @@ class TestTheWindowScalesTheCap:
         from ish.settings import Settings
 
         assert Settings().context_tokens == DEFAULT_CONTEXT_TOKENS
+
+
+class Binary(Fake):
+    """Read the bytes of a file, as an Office parser does."""
+
+    binary = True
+
+    def parse_bytes(self, path, data):
+        self.data = data
+        return self._chunks
+
+
+class TestAFileThatIsNotText:
+    """Verify a binary parser keeps its bytes and its places through the cap."""
+
+    def test_the_wrapper_reads_bytes_when_its_parser_does(self) -> None:
+        assert SizeLimited(Binary([])).binary is True
+        assert SizeLimited(Fake([])).binary is False
+
+    def test_the_bytes_reach_the_parser_and_a_large_chunk_divides(self) -> None:
+        from ish.domain.location import SlideRange
+
+        big = replace(chunk("line\n" * 50), place=SlideRange(4, 4))
+        inner = Binary([big])
+        pieces = SizeLimited(inner, limit=100).parse_bytes(Path("/p/a.pptx"), b"PK")
+        assert inner.data == b"PK"
+        assert len(pieces) > 1
+        assert {piece.place for piece in pieces} == {SlideRange(4, 4)}
