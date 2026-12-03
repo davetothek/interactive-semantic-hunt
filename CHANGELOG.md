@@ -17,6 +17,13 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   all use the same encodings, so line numbers agree.
 - A file that starts with a UTF-16 or UTF-32 byte order mark is read in
   that encoding.
+- Verilog and SystemVerilog: `.v`, `.vh`, `.sv`, and `.svh`, under the
+  language `systemverilog`. A chunk is a module, an interface, a package,
+  a class, a function, a task, an `always` or `initial` block, a typedef,
+  a covergroup, a property, or a sequence. A block is named by its label,
+  `m::p_count`, or by its keyword, `m::always_ff`. A header of parameters
+  and macros is one chunk named after the file. `lang:verilog` and
+  `lang:sv` select it.
 
 ## 0.14.1 - 2026-11-24
 

@@ -78,5 +78,12 @@ The `add-language` skill walks through it.
   lost, so a clean file is parsed once. A
   type is a definition only when it has a body. A declaration is a chunk only
   when it declares a function, and is dropped when the same file defines it.
+- `systemverilog.py` configures the walk for Verilog and SystemVerilog as
+  one parser, `systemverilog`, with the SystemVerilog grammar alone. It
+  passes a namer, because the grammar keeps a name in a header or a block
+  label. It passes the wrappers whose siblings hold the comments of a
+  definition. A procedural block is named by its label, or by its keyword.
+  A file of parameters and macros and no definition is one `file` chunk,
+  named after the file.
 - `_plugins.py` loads a parser from `~/.config/ish/parsers/`. Only that
   directory, because a parser is code and code in a checkout was not chosen.

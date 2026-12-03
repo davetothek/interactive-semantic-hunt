@@ -4,9 +4,9 @@ Semantic search for code, inspired by `fzf`. Point `ish` at a directory. It pars
 each source file into named chunks, embeds them with a local model, and ranks them
 against your query. Everything runs on your machine.
 
-Languages: Python, C and C++, Markdown, AsciiDoc, YAML, and JSON. Documentation
-and configuration are indexed beside the code they describe, so one query
-searches all of it.
+Languages: Python, C and C++, Verilog and SystemVerilog, Markdown, AsciiDoc,
+YAML, and JSON. Documentation and configuration are indexed beside the code
+they describe, so one query searches all of it.
 
 ## Install
 

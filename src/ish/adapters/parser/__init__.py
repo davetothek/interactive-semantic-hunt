@@ -48,6 +48,7 @@ from ish.adapters.parser.cpp import cpp_parser
 from ish.adapters.parser.json import json_parser
 from ish.adapters.parser.markdown import markdown_parser
 from ish.adapters.parser.python import PythonParser
+from ish.adapters.parser.systemverilog import systemverilog_parser
 from ish.adapters.parser.yaml import yaml_parser
 from ish.application.ports.parser import Parser
 
@@ -87,6 +88,10 @@ PARSERS: dict[str, Language] = {
     "python": Language(PythonParser, frozenset({"py", "python3"})),
     # One parser owns C and C++, so every spelling of either names it.
     "cpp": Language(cpp_parser, frozenset({"c", "c++", "cc", "cxx", "h", "hpp"})),
+    # One parser owns Verilog and SystemVerilog, so either name selects it.
+    "systemverilog": Language(
+        systemverilog_parser, frozenset({"sv", "svh", "verilog", "v", "vh"})
+    ),
     "markdown": Language(markdown_parser, frozenset({"md", "mdown"}), DOC),
     "asciidoc": Language(AsciiDocParser, frozenset({"adoc", "asc"}), DOC),
     "yaml": Language(yaml_parser, frozenset({"yml"}), CONFIG),
