@@ -124,6 +124,21 @@ class TestEntries:
         assert [entry.tree for entry in found] == [tmp_path / "p" / "q"]
 
 
+class TestStamp:
+    """Verify the stamp names the index files, so a new one changes it."""
+
+    def test_a_new_index_changes_the_stamp(self, tmp_path: Path) -> None:
+        catalog = IndexCatalog(tmp_path)
+        _index(tmp_path, "one", tmp_path / "a")
+        before = catalog.stamp()
+        assert before == {"one.db"}
+        _index(tmp_path, "two", tmp_path / "b")
+        assert catalog.stamp() == {"one.db", "two.db"}
+
+    def test_no_directory_is_an_empty_stamp(self, tmp_path: Path) -> None:
+        assert IndexCatalog(tmp_path / "missing").stamp() == frozenset()
+
+
 class TestGoneTrees:
     """Verify an index whose tree is gone is left out, and said so once."""
 
