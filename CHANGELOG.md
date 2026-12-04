@@ -8,6 +8,13 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Fixed
+
+- A server, a picker, or an `ish mcp` that stays open now reads the
+  index of a source that `ish-serve` or `ish --refresh` creates after
+  the first search. Before, a search with the label of that source
+  found nothing until a restart.
+
 ## 0.15.0 - 2026-12-03
 
 ### Added

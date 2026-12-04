@@ -127,6 +127,17 @@ class IndexCatalog:
                 best = entry
         return None if best is None else (best.tree, best.path)
 
+    def stamp(self) -> frozenset[str]:
+        """Return the names of the index files, without opening one.
+
+        The names change when an index appears or goes. A session asks
+        before each use, so the stamp lists the directory and reads no
+        file.
+        """
+        if not self.directory.is_dir():
+            return frozenset()
+        return frozenset(path.name for path in self.directory.glob("*.db"))
+
     def entries(self) -> list[IndexEntry]:
         """Return every index file that records its tree, with what it records.
 

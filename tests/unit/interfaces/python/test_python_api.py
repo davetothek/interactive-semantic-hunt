@@ -1055,6 +1055,62 @@ class TestLabels:
             assert {c.path.name for c, _score in hits} == {"sys_spec.md"}
 
 
+class TestASourceIndexedAfterTheFirstSearch:
+    """Verify a session reads an index another process made after it opened.
+
+    A server that answered before a new source had an index searched
+    without it until a restart.
+    """
+
+    NEW = "swe/new"
+
+    @pytest.fixture()
+    def world(self, tmp_path: Path, monkeypatch):
+        from ish.adapters import file_source
+        from tests.unit.application.fake_source import FakeSource
+        from tests.unit.interfaces.tree_world import make_folders
+
+        world = make_folders(tmp_path, monkeypatch)
+        known = file_source.FILE_SOURCES["svn"]
+        new = FakeSource({"swe_spec.md": b"# Watchdog\n\nThe swe watchdog.\n"})
+        url = f"https://svn.example.invalid/{self.NEW}"
+        monkeypatch.setitem(
+            file_source.FILE_SOURCES,
+            "svn",
+            lambda u, rev: new if u == url else known(u, rev),
+        )
+        world.settings = Settings(
+            git=False, sources=(*world.settings.sources, f"{self.NEW}=svn+{url}=7")
+        )
+        return world
+
+    @staticmethod
+    def found(ish: Ish) -> set[str]:
+        return {c.path.name for c, _score in ish.search("watchdog", limit=100)}
+
+    def test_a_new_index_joins_the_next_search(self, world) -> None:
+        with Ish(world.project, settings=world.settings) as ish:
+            assert "swe_spec.md" not in self.found(ish)
+            bootstrap.refresh_indexes(world.settings, world.project)
+            assert "swe_spec.md" in self.found(ish)
+            assert world.base / self.NEW in ish.status()["indexes"]
+
+    def test_a_search_in_flight_keeps_its_indexes_open(self, world) -> None:
+        with Ish(world.project, settings=world.settings) as ish:
+            before = ish._use_case
+            bootstrap.refresh_indexes(world.settings, world.project)
+            assert ish._use_case is not before
+            # Another thread may still search with the one it started on.
+            assert before.held() > 0
+        with pytest.raises(Exception):  # noqa: B017, PT011 - any closed store
+            before.held()
+
+    def test_no_new_index_keeps_the_search(self, world) -> None:
+        with Ish(world.project, settings=world.settings) as ish:
+            before = ish._use_case
+            assert ish._use_case is before
+
+
 class TestPlaces:
     """Verify a directory with a name reads as a source of the folder it names."""
 
