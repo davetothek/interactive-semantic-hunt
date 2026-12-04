@@ -54,3 +54,24 @@ class TestJsonValues:
 
     def test_a_closing_bracket_with_nothing_open_is_left(self) -> None:
         assert list(JsonValues().feed("] }")) == []
+
+
+class TestAValueThatIsNotJsonIsLeftOut:
+    """A part of a streamed reply that did not parse stopped the whole answer.
+
+    The chat printed every block and then ``Expecting value: line 1
+    column 30``, and the turn was lost. The stream is a preview: the
+    reply that claude checks against the schema is what the answer reads.
+    """
+
+    def test_a_value_that_does_not_parse_is_left_out(self, caplog) -> None:
+        text = '{"ids": [0x3], "gaps": ["none"]}'
+        logger = "ish.adapters.language_model._json_stream"
+        with caplog.at_level("DEBUG", logger=logger):
+            found = _values(text, [5, 12, 20])
+        assert found == [(("gaps",), ["none"])]
+        assert "[0x3]" in caplog.text
+
+    def test_a_key_that_does_not_parse_is_left_out(self) -> None:
+        found = _values('{"\\x": 1, "b": ["ok"]}', [])
+        assert (("b",), ["ok"]) in found
