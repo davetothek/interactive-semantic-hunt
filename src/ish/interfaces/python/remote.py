@@ -221,6 +221,10 @@ class RemoteIsh:
         """
         return self._source.read(tool, arguments)
 
+    def text_of(self, chunk: Chunk) -> str | None:
+        """Return the text of *chunk* the server sent for the last answer, or None."""
+        return self._texts.get(chunk)
+
     @property
     def files(self) -> Files:
         """Return what names the files of this session: the disk alone.

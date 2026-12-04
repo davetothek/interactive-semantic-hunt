@@ -8,6 +8,13 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Changed
+
+- `/open N` in `ish remote chat` opens a source of the server in
+  `$VISUAL` or `$EDITOR`. ish writes the text the answer read to a
+  file only you can read, in the run-time directory, named after the
+  source and its lines. Without an editor, it shows the link as before.
+
 ### Fixed
 
 - A server, a picker, or an `ish mcp` that stays open now reads the
@@ -19,6 +26,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   and keeps the files it read, within 512 MB. One specification of 26
   files cost 176 s, one fetch at a time, and a question waited behind
   the warm-up of the tree for hours.
+
+- A chat no longer loses a reply when a part of the streamed reply is
+  not JSON. The chat showed the whole answer, then `Expecting value`,
+  and no sources.
 
 ## 0.15.0 - 2026-12-03
 
