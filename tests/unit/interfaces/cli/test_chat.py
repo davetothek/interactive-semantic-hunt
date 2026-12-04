@@ -27,6 +27,8 @@ class Session:
         self.query_failure: Exception | None = None
         self.settings = Settings()
         self.files = Files()
+        # The text of each chunk the session holds, as a server sent it.
+        self.texts: dict[Chunk, str] = {}
 
     def prepare(self, brief: bool = False) -> None:
         if self.no_model:
@@ -61,6 +63,9 @@ class Session:
 
     def kind_of(self, chunk: Chunk) -> str:
         return "doc"
+
+    def text_of(self, chunk: Chunk) -> str | None:
+        return self.texts.get(chunk)
 
 
 def _lines(*typed: str | BaseException):
@@ -434,6 +439,39 @@ class TestOpen:
         assert capsys.readouterr().out.endswith(
             "https://docs.example.invalid/tree/docs/boot.md#L1-3\n\n"
         )
+
+    def test_a_source_of_a_server_opens_its_text_in_the_editor(
+        self, monkeypatch, tmp_path
+    ) -> None:
+        monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+        monkeypatch.setenv("EDITOR", "nvim -R")
+        monkeypatch.delenv("VISUAL", raising=False)
+        session = Session()
+        session.texts[WATCHDOG] = "# Watchdog\n\nIt resets the board.\n"
+        ran: list = []
+        monkeypatch.setattr("subprocess.run", lambda argv, check: ran.append(argv))
+        _chat(session, "why", "/open 1")
+        (argv,) = ran
+        assert argv[:3] == ["nvim", "-R", "+1"]
+        copy = Path(argv[3])
+        assert copy.name == "boot-1-3.md"
+        assert copy.parent == tmp_path / "ish" / "open"
+        assert copy.read_text() == "# Watchdog\n\nIt resets the board.\n"
+        assert copy.stat().st_mode & 0o777 == 0o600
+        assert copy.parent.stat().st_mode & 0o777 == 0o700
+
+    def test_a_source_of_a_server_with_no_editor_shows_its_link(
+        self, monkeypatch, capsys
+    ) -> None:
+        monkeypatch.delenv("EDITOR", raising=False)
+        monkeypatch.delenv("VISUAL", raising=False)
+        session = Session()
+        session.texts[WATCHDOG] = "# Watchdog\n"
+        ran: list = []
+        monkeypatch.setattr("subprocess.run", lambda argv, check: ran.append(argv))
+        _chat(session, "why", "/open 1")
+        assert ran == []
+        assert capsys.readouterr().out.endswith(URL + "\n\n")
 
     def test_a_source_with_no_link_shows_its_place(self, monkeypatch, capsys) -> None:
         monkeypatch.setenv("EDITOR", "vi")

@@ -466,6 +466,8 @@ class TestTheTextsKeptAreThoseOfTheLastAnswer:
         assert set(remote._texts) == {EXPOSURE}
         remote.ask("second")
         assert set(remote._texts) == {GAIN}
+        assert remote.text_of(GAIN) == remote._texts[GAIN]
+        assert remote.text_of(EXPOSURE) is None
 
 
 class TestQueryFor:
