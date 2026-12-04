@@ -341,6 +341,12 @@ same way: the server returns chunks, and the answers and the model stay on
 this machine. The server gets the searches, so it sees each query the
 model wrote, as it sees any query, and never an answer.
 
+`ish remote chat --label specs` sends the label with every question,
+and `--lang`, `--under`, and `--type` work the same way. A follow-up
+searches for a query the model writes, which holds no filter word, so a
+filter of the line is how a chat stays in one place. A filter word in a
+question still wins over it.
+
 ### Ask a server
 
 `ish remote` reads an `ish mcp --http` server, not a tree on this machine.

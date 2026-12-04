@@ -15,6 +15,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   file only you can read, in the run-time directory, named after the
   source and its lines. Without an editor, it shows the link as before.
 
+- `ish remote chat` takes `--label`, `--lang`, `--under`, and `--type`,
+  and sends them with every question, follow-ups included. A filter
+  word in a question still wins.
+
 ### Fixed
 
 - A server, a picker, or an `ish mcp` that stays open now reads the
