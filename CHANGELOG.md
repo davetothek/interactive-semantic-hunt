@@ -15,6 +15,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   the first search. Before, a search with the label of that source
   found nothing until a restart.
 
+- A server that answers from a git source reads its files in batches
+  and keeps the files it read, within 512 MB. One specification of 26
+  files cost 176 s, one fetch at a time, and a question waited behind
+  the warm-up of the tree for hours.
+
 ## 0.15.0 - 2026-12-03
 
 ### Added

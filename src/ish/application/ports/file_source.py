@@ -55,10 +55,14 @@ class FileSource(Protocol):
         """
         ...
 
-    def prepare(self, paths: Sequence[str]) -> None:
+    def prepare(
+        self, paths: Sequence[str], stamps: Mapping[str, FileStamp] | None = None
+    ) -> None:
         """Note the files that the next reads ask for, in their order.
 
         A source that can fetch several files in one request fetches
-        them together. A source that cannot does nothing.
+        them together. A source that cannot does nothing. *stamps* gives
+        the stamp that the next read of a path asks for, when it asks
+        for a version.
         """
         ...
