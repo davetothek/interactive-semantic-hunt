@@ -20,7 +20,7 @@ import shlex
 import shutil
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -295,6 +295,7 @@ def converse(
     *,
     brief: bool,
     report: Callable[[Ticker, Any], None],
+    narrowing: Mapping[str, object] | None = None,
     read_line: Callable[[str], str] | None = None,
     color: bool = False,
     render: bool = False,
@@ -310,6 +311,8 @@ def converse(
     question. With *render*, stdout faces a person: show a full reply as
     the model writes it, and draw each reply, its sources in grey with
     *color*. The ``render`` setting off leaves the Markdown as it is.
+    Send the filters of *narrowing* with each question. A filter word in
+    a question still wins over them.
     """
     read = read_line or input
     terminal = sys.stdin.isatty() if terminal is None else terminal
@@ -328,6 +331,7 @@ def converse(
             brief=short,
             reading=reading,
             **({"on_block": stream.block} if stream and not short else {}),
+            **(narrowing or {}),
         )
 
     settings = session.settings

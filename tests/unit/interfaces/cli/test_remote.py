@@ -556,10 +556,6 @@ class TestTheLineOfChat:
         [
             (["chat", "why"], "ish remote chat takes no query."),
             (
-                ["chat", "--under", "docs"],
-                "ish remote chat takes no --lang, --under, --type, or --label.",
-            ),
-            (
                 ["search", "watchdog", "--full"],
                 "--full is an option of ish remote chat.",
             ),
