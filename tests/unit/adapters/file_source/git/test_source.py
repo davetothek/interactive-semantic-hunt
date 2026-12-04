@@ -194,6 +194,65 @@ class TestAReadOfTheIndexedVersion:
         assert made.read("b.md", FileStamp(1, 2)) == b"# B\n"
 
 
+class TestQueuedReadsOfTheIndexedVersion:
+    """Verify a reader of indexed versions fetches its queued files together.
+
+    A server took 6 to 7 s for each fetch. A reader that fetched one
+    file a request spent 176 s on one specification of 26 files.
+    """
+
+    def test_the_queued_versions_come_in_one_request(self, repository) -> None:
+        stamps = opened(repository).listing()
+        names = ["b.md", "docs/a.adoc", "tools/run.sh"]
+        server = LocalServer(repository)
+        reader = GitSource(URL, request=server)
+        reader.prepare(names, {name: stamps[name] for name in names})
+        for name in names:
+            reader.read(name, stamps[name])
+        assert server.requests == ["fetch"]
+
+    def test_a_queued_path_with_no_version_is_left_out(self, repository) -> None:
+        stamps = opened(repository).listing()
+        server = LocalServer(repository)
+        reader = GitSource(URL, request=server)
+        reader.prepare(["b.md", "docs/a.adoc"], {"b.md": stamps["b.md"]})
+        assert reader.read("b.md", stamps["b.md"]) == b"# B\n"
+        assert server.requests == ["fetch"]
+
+
+class TestAFileReadBeforeIsKept:
+    """Verify a file that many files include is fetched once, within a size."""
+
+    def test_a_second_read_fetches_nothing(self, repository) -> None:
+        stamps = opened(repository).listing()
+        server = LocalServer(repository)
+        reader = GitSource(URL, request=server)
+        reader.read("b.md", stamps["b.md"])
+        reader.read("docs/a.adoc", stamps["docs/a.adoc"])
+        reader.read("b.md", stamps["b.md"])
+        assert server.requests == ["fetch", "fetch"]
+
+    def test_the_oldest_file_goes_past_the_size(self, repository, monkeypatch) -> None:
+        # "# B\n" and "= A\n" are 4 bytes each, so 6 bytes keep one.
+        monkeypatch.setattr(source_module, "CACHE_BYTES", 6)
+        stamps = opened(repository).listing()
+        server = LocalServer(repository)
+        reader = GitSource(URL, request=server)
+        reader.read("b.md", stamps["b.md"])
+        reader.read("docs/a.adoc", stamps["docs/a.adoc"])
+        reader.read("docs/a.adoc", stamps["docs/a.adoc"])
+        reader.read("b.md", stamps["b.md"])
+        assert server.requests == ["fetch", "fetch", "fetch"]
+
+    def test_a_file_larger_than_the_size_is_still_read(
+        self, repository, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(source_module, "CACHE_BYTES", 1)
+        made = opened(repository)
+        made.listing()
+        assert made.read("b.md") == b"# B\n"
+
+
 class TestSettling:
     """Verify a session that never lists follows its branch. A run keeps its commit."""
 

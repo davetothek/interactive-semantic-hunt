@@ -1235,6 +1235,17 @@ class TestATreeOnAServer:
         assert found == {"spec.py", "guide.md"}
         assert python == {"spec.py"}
 
+    def test_a_warm_up_asks_for_the_indexed_versions_in_one_list(self, world):
+        """A server took seconds for each file a warm-up asked for alone."""
+        world.source.prepared.clear()
+        world.source.stamps.clear()
+        with Ish(world.project, settings=world.settings) as ish:
+            assert ish.warm_reader() >= 2
+        (names,) = world.source.prepared
+        assert sorted(names) == ["docs/guide.md", "docs/spec.py"]
+        (stamps,) = world.source.stamps
+        assert set(stamps) == {"docs/guide.md", "docs/spec.py"}
+
     def test_a_session_in_the_tree_asks_git_nothing(self, world, monkeypatch):
         def refused(root):
             raise AssertionError(f"git asked about {root}")

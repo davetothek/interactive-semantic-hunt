@@ -262,15 +262,25 @@ class Files:
         return True
 
     def prepare(self, paths: Sequence[Path]) -> None:
-        """Tell each source which of its files the next reads ask for, in order."""
+        """Tell each source which of its files the next reads ask for, in order.
+
+        Give the stamp the index holds for each, when Files read that
+        way, so a source fetches those versions together.
+        """
         for root, source in self._mounts.items():
-            mine = [
-                p.relative_to(root).as_posix()
-                for p in paths
-                if p != root and root in p.parents
-            ]
-            if mine:
-                source.prepare(mine)
+            mine = [p for p in paths if p != root and root in p.parents]
+            if not mine:
+                continue
+            names = [p.relative_to(root).as_posix() for p in mine]
+            if self._indexed is None:
+                source.prepare(names)
+                continue
+            stamps = {}
+            for path, name in zip(mine, names, strict=True):
+                stamp = self._indexed(path)
+                if stamp is not None:
+                    stamps[name] = stamp
+            source.prepare(names, stamps)
 
     def url_of(self, root: Path) -> str:
         """Return the address of the source at *root*."""

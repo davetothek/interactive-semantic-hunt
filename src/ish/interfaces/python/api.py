@@ -643,6 +643,9 @@ class Ish:
         """
         chunks = self.warm_reader_plan() if plan is None else plan
         read = self._reader_for_answers()
+        # A server of a tree can take seconds for each request. Name the
+        # files in their order, so each request fetches a batch of them.
+        self.files.prepare(list(dict.fromkeys(chunk.path for chunk in chunks)))
         for chunk in chunks:
             self._glossary.add(chunk, read(chunk))
         return len({chunk.path for chunk in chunks})

@@ -99,7 +99,9 @@ class SvnSource:
             raise FileSourceError(f"svn cannot read {target}: {error}")
         return done.stdout
 
-    def prepare(self, paths: Sequence[str]) -> None:
+    def prepare(
+        self, paths: Sequence[str], stamps: Mapping[str, FileStamp] | None = None
+    ) -> None:
         """Do nothing. ``svn cat`` reads one file a call."""
 
     def _info(self) -> tuple[str, str]:

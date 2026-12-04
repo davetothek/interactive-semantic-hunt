@@ -25,6 +25,7 @@ class FakeSource:
         self.listed = 0
         self.reads: list[str] = []
         self.prepared: list[list[str]] = []
+        self.stamps: list[dict[str, FileStamp]] = []
 
     def put(self, name: str, data: bytes) -> None:
         """Write *name*, and give it a new version."""
@@ -57,8 +58,11 @@ class FakeSource:
             raise FileNotFoundError(path)
         return self.files[path]
 
-    def prepare(self, paths: Sequence[str]) -> None:
+    def prepare(
+        self, paths: Sequence[str], stamps: Mapping[str, FileStamp] | None = None
+    ) -> None:
         self.prepared.append(list(paths))
+        self.stamps.append(dict(stamps or {}))
 
     def _check(self) -> None:
         if self.down:
