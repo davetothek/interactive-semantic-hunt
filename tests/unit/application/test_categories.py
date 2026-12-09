@@ -9,6 +9,7 @@ from ish.application.categories import (
     by_language,
     category_of,
     compile_categories,
+    known_types,
 )
 from ish.application.filters import Filters, build_result_filter
 from ish.domain.chunk import Chunk
@@ -130,9 +131,13 @@ class TestConfigurableCategories:
         with pytest.raises(ValueError, match="type:regex"):
             compile_categories(("justtext",))
 
-    def test_an_unknown_type_is_reported(self) -> None:
-        with pytest.raises(ValueError, match="unknown type"):
-            compile_categories(("banana:/x/",))
+    def test_a_rule_names_a_type_of_its_own(self) -> None:
+        sort_into = compile_categories(("regmap:/regs/",))
+        assert sort_into(make_chunk("/p/regs/a.yaml", "yaml")) == "regmap"
+
+    def test_a_type_that_is_not_one_word_is_reported(self) -> None:
+        with pytest.raises(ValueError, match="not one word"):
+            compile_categories(("two words:/x/",))
 
     def test_an_invalid_expression_is_reported(self) -> None:
         with pytest.raises(ValueError, match="invalid regular expression"):
@@ -177,3 +182,37 @@ class TestTheTypeOfAFileIsReadOnce:
         assert categorize(first) == categorize(self._chunk("/t/07.verify/x.c", line=9))
         assert categorize(first) == "test"
         assert categorize(self._chunk("/t/03.source/x.c")) == "code"
+
+
+class TestTypeGlobs:
+    """A ``type=glob`` rule sorts a path by the name a person sees."""
+
+    def test_a_glob_matches_the_name_of_a_source(self) -> None:
+        names = {Path("/t/hw/regs/a.yaml"): "hw/regs/a.yaml"}
+        sort_into = compile_categories(
+            (), HOLDS, globs=("regmap=hw/regs/**/*.yaml",), named=names.get
+        )
+        assert sort_into(make_chunk("/t/hw/regs/a.yaml", "yaml")) == "regmap"
+        assert sort_into(make_chunk("/t/hw/a.yaml", "yaml")) == "config"
+
+    def test_a_glob_matches_the_end_of_a_path_on_the_disk(self) -> None:
+        sort_into = compile_categories((), HOLDS, globs=("fixture=tests/data",))
+        assert sort_into(make_chunk("/p/tests/data/x.json", "json")) == "fixture"
+
+    def test_a_glob_wins_over_a_regex(self) -> None:
+        sort_into = compile_categories(("test:/regs/",), globs=("regmap=regs",))
+        assert sort_into(make_chunk("/p/regs/a.yaml", "yaml")) == "regmap"
+
+    def test_a_glob_that_misses_falls_to_the_regex(self) -> None:
+        sort_into = compile_categories(("test:/regs/",), globs=("regmap=other",))
+        assert sort_into(make_chunk("/p/regs/a.yaml", "yaml")) == "test"
+
+    def test_a_glob_with_no_type_is_reported(self) -> None:
+        with pytest.raises(ValueError, match="VALUE=GLOB"):
+            compile_categories((), globs=("regs/**",))
+
+
+class TestKnownTypes:
+    def test_the_built_in_types_come_first_then_each_rule_once(self) -> None:
+        found = known_types(("regmap:/r/", "test:/t/"), ("regmap=r", "fixture=f"))
+        assert found == ("code", "doc", "test", "config", "regmap", "fixture")

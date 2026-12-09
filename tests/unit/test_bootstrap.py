@@ -11,6 +11,7 @@ from ish.adapters.parser import PARSERS
 from ish.application.ports.parser import Parser
 from ish.application.ports.vector_store import StoreBusy
 from ish.application.scan import Scan
+from ish.domain.chunk import Chunk
 from ish.settings import (
     CONFIG_BASENAME,
     CONFIG_DIRNAME,
@@ -2230,3 +2231,35 @@ class TestTreesOnAServer:
             project / "b/two.py",
             self.root() / "docs/spec.py",
         }
+
+
+class TestPathRules:
+    """A glob of path_labels and path_types matches the name of a path."""
+
+    def test_a_type_glob_sorts_a_file_of_a_place(self, tmp_path: Path) -> None:
+        settings = Settings(sources=(f"hw={tmp_path}",), path_types=("regmap=hw/regs",))
+        sort_into = bootstrap.build_vocabulary(settings).categorize
+        path = tmp_path.resolve() / "regs" / "a.yaml"
+        chunk = Chunk(
+            path=path,
+            text="x",
+            kind="document",
+            language="yaml",
+            symbol="a",
+            start_line=1,
+            end_line=1,
+        )
+        assert sort_into(chunk) == "regmap"
+
+    def test_labels_join_the_source_and_each_glob(self, tmp_path: Path) -> None:
+        settings = Settings(
+            sources=(f"hw:board={tmp_path}",), path_labels=("registers=hw/regs",)
+        )
+        labels_of = bootstrap.build_labels(settings, bootstrap.build_files(settings))
+        path = tmp_path.resolve() / "regs" / "a.yaml"
+        assert labels_of(path) == {"board", "registers"}
+        assert labels_of(tmp_path.resolve() / "b.md") == {"board"}
+
+    def test_with_no_files_only_the_globs_give_labels(self) -> None:
+        labels_of = bootstrap.build_labels(Settings(path_labels=("gen=gen",)))
+        assert labels_of(Path("/p/gen/a.c")) == {"gen"}
