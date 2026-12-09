@@ -17,13 +17,14 @@ from ish import bootstrap
 from ish.application.answer import FOLLOWING, AnswerStep
 from ish.domain.chunk import Chunk
 from ish.interfaces.busy import ProgressLine, Ticker
-from ish.interfaces.cli.args import CHAT, INDEX, CliArgs
+from ish.interfaces.cli.args import CHAT, INDEX, LIST, LISTED, CliArgs
 from ish.interfaces.format import (
     answer_usage,
     format_answer,
     format_brief,
     format_selection,
     format_usage,
+    listing_lines,
     render,
 )
 from ish.interfaces.log import resolve_color, setup_logging
@@ -320,6 +321,15 @@ def _run_scan(args: CliArgs) -> int:
     return 0
 
 
+def _run_listing(args: CliArgs) -> int:
+    """List each source, label, or type, with the chunks it holds, one a line."""
+    with Ish(args.path, settings=args.settings) as ish:
+        entries = ish.listing(args.listed)
+    for line in listing_lines(entries):
+        sys.stdout.write(f"{line}\n")
+    return 0
+
+
 def _run_forget(args: CliArgs) -> int:
     """Remove the stored index of every tree at or under the path, and say what went.
 
@@ -432,6 +442,8 @@ def main(argv: list[str] | None = None) -> int:
             return _run_index(args)
         if args.command == CHAT:
             return _run_chat(args)
+        if args.command == LIST and args.listed != LISTED[0]:
+            return _run_listing(args)
         if args.ask:
             return _run_ask(args)
         if args.query:

@@ -10,6 +10,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `ish list` names what a filter can find. `ish list types`, `ish list
+  labels`, and `ish list sources` give each one with how many chunks it
+  holds, and `ish list chunks` lists the chunks, as `ish` with no query
+  does. The MCP tool `list` and `ish remote list` give the same
+  listings. A server leaves out where each of its sources is.
 - A `[[sources]]` entry takes `include` and `exclude`, as lists of
   globs from the root of the source. `include` replaces the `include`
   option for that source, and `exclude` adds to the `exclude` option.
@@ -31,6 +36,7 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   and sends them with every question, follow-ups included. A filter
   word in a question still wins.
 
+- `ish list` is a command. Search for the word with `ish search list`.
 - The `type` argument of the MCP tools takes any type, not only `code`,
   `doc`, `test`, and `config`.
 

@@ -204,6 +204,73 @@ class TestSharedSession:
         assert {c.path.name for c in _ish(project).scan(type=["doc"])} == {"guide.md"}
 
 
+class TestListing:
+    """A listing names each source, label, and type, with its chunks."""
+
+    @pytest.fixture()
+    def settings(self, project: Path) -> Settings:
+        return Settings(
+            no_cache=True,
+            git=False,
+            sources=(f"app:board,fw={project}",),
+            path_labels=("guides=app/docs",),
+            path_types=("manual=app/docs/*.md",),
+            type_patterns=("bench:/bench/",),
+        )
+
+    def test_types_come_built_in_first_with_their_counts(
+        self, project: Path, settings: Settings, offline
+    ) -> None:
+        with Ish(project, settings=settings) as ish:
+            found = {e["name"]: e["chunks"] for e in ish.listing("types")}
+        assert list(found) == ["code", "doc", "test", "config", "bench", "manual"]
+        assert found["manual"] == 1
+        assert found["doc"] == found["config"] == found["bench"] == 0
+
+    def test_labels_come_from_sources_and_globs(
+        self, project: Path, settings: Settings, offline
+    ) -> None:
+        with Ish(project, settings=settings) as ish:
+            found = ish.listing("labels")
+        guides = {"name": "guides", "chunks": 1}
+        assert [e["name"] for e in found] == ["board", "fw", "guides"]
+        assert guides in found
+        assert found[0]["chunks"] == found[1]["chunks"] == 3
+
+    def test_a_source_gives_where_it_is_and_its_count(
+        self, project: Path, settings: Settings, offline
+    ) -> None:
+        with Ish(project, settings=settings) as ish:
+            [found] = ish.listing("sources")
+        assert found == {
+            "name": "app",
+            "server": "disk",
+            "where": str(project),
+            "revision": "",
+            "labels": ["board", "fw"],
+            "chunks": 3,
+        }
+
+    def test_a_filter_narrows_the_count(
+        self, project: Path, settings: Settings, offline
+    ) -> None:
+        with Ish(project, settings=settings) as ish:
+            found = {e["name"]: e["chunks"] for e in ish.listing("labels", "type:code")}
+        assert found == {"fw": 1, "guides": 0, "board": 1}
+
+    def test_a_stored_listing_refreshes_nothing(
+        self, project: Path, settings: Settings, offline
+    ) -> None:
+        with Ish(project, settings=settings) as ish:
+            found = ish.listing("types", stored=True)
+            assert ish._indexed is False
+        assert sum(int(str(e["chunks"])) for e in found) == 0
+
+    def test_another_kind_is_refused(self, project: Path) -> None:
+        with pytest.raises(ValueError, match="Cannot list 'chunks'"):
+            _ish(project).listing("chunks")
+
+
 class TestStatus:
     def test_status_counts_what_is_indexed(self, project: Path, offline) -> None:
         with _ish(project) as ish:
