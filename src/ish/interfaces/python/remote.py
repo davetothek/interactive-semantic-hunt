@@ -23,7 +23,7 @@ from ish.application.answer import (
     AnswerCallback,
     AnswerQuestion,
 )
-from ish.application.candidates import candidates
+from ish.application.candidates import candidates, with_hidden
 from ish.application.files import Files
 from ish.application.filters import parse_query
 from ish.application.glossary import Glossary
@@ -135,6 +135,8 @@ class RemoteIsh:
             else self.settings.ask_chunks
         )
 
+        hidden = self.settings.hidden_types
+
         def narrowed(text: str, kinds: Sequence[str], count: int) -> list[Match]:
             found = self._source.sources(
                 text, count, lang=lang, under=under, type=kinds or type, label=label
@@ -148,7 +150,9 @@ class RemoteIsh:
         def search(text: str) -> list[Match]:
             # As for a local answer: the best of each type for the rerank.
             if self._reranker is not None and not type:
-                return candidates(narrowed, text, limit)
+                return candidates(narrowed, text, limit, hidden)
+            if not type:
+                return with_hidden(narrowed, text, limit, hidden)
             return narrowed(text, (), limit)
 
         found, reranker = search, self._reranker

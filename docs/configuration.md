@@ -280,6 +280,30 @@ matches the end of a path, so `**/fixtures` names that directory in any
 tree on the disk too. A file in a tree can set `path_labels` and
 `path_types`, as it can set `type_patterns`.
 
+### Hidden types
+
+A type of many similar chunks, such as register maps, can fill the top
+of a search. `hidden_types` keeps those chunks out of a search, the
+picker, and `ish list chunks`:
+
+```toml
+hidden_types = ["regmap"]
+```
+
+- A type filter that names a hidden type shows it: `type:regmap`, or
+  `--type regmap`.
+- `ish list types` still counts the chunks of a hidden type.
+- An answer still reads the best chunks of each hidden type. With a
+  rerank model, each hidden type gets a share of the candidates, as doc,
+  test, and code do. Without one, the answer reads the best 2 chunks of
+  each hidden type beside the best chunks overall.
+- For `ish remote`, the server hides the types of its own
+  configuration. An answer on this machine asks the server for the best
+  chunks of each type that `hidden_types` of this machine names, so set
+  it on both machines.
+- A hidden type applies only when ish searches, so a change needs no new
+  index.
+
 ### Links to a file of a tree
 
 A link in an answer, or the `url` of an MCP result, opens the web page of
