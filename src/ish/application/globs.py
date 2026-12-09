@@ -9,6 +9,7 @@ names one file or directory, and everything under a directory too.
 
 import re
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 SEPARATOR = "="
@@ -42,6 +43,15 @@ def glob_pattern(glob: str, option: str) -> re.Pattern[str]:
             index += 1
     # A glob that names a directory also names what the directory holds.
     return re.compile("".join(parts) + "(?:/.*)?")
+
+
+@dataclass(frozen=True, slots=True)
+class SourceGlobs:
+    """The include and exclude globs of one source, matched from its *root*."""
+
+    root: Path
+    include: tuple[str, ...] = ()
+    exclude: tuple[str, ...] = ()
 
 
 def glob_rules(

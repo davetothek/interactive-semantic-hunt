@@ -37,7 +37,7 @@ from ish.application.categories import DOC, Categorizer, compile_categories
 from ish.application.files import Files
 from ish.application.filters import Filters
 from ish.application.filters import build_result_filter as make_result_filter
-from ish.application.globs import glob_rules, path_labels
+from ish.application.globs import SourceGlobs, glob_rules, path_labels
 from ish.application.grepable import listing, parse_grepable
 from ish.application.index import Index
 from ish.application.languages import LanguageResolver, resolve_with
@@ -658,14 +658,12 @@ def source_names(settings: Settings) -> Files:
     return Files(base=base, places=named)
 
 
-def source_globs(
-    settings: Settings, root: Path
-) -> tuple[Path | None, list[str], list[str]]:
-    """Return the root of the source that holds *root*, and the globs of it.
+def source_globs(settings: Settings) -> list[SourceGlobs]:
+    """Return the include and exclude globs of each source that has some.
 
-    Give its include globs, then its exclude globs. Return None and no
-    glob for a tree in no source. Raise ``ValueError``
-    for a glob of a name that no source has.
+    Give each by the root of its tree on this machine. A scan applies
+    the globs of a source to its files, wherever the scan starts.
+    Raise ``ValueError`` for a glob of a name that no source has.
     """
     trees = {tree.name for tree in parse_sources(settings.sources)}
     globs: dict[str, tuple[list[str], list[str]]] = {}
@@ -686,15 +684,11 @@ def source_globs(
     named = source_places(settings) | {
         place: tree.name for place, tree in source_roots(settings).items()
     }
-    resolved = root.resolve()
-    holding = [
-        place for place in named if place == resolved or place in resolved.parents
+    return [
+        SourceGlobs(place, tuple(globs[name][0]), tuple(globs[name][1]))
+        for place, name in named.items()
+        if name in globs
     ]
-    if not holding:
-        return None, [], []
-    place = max(holding, key=lambda found: len(found.parts))
-    include, exclude = globs.get(named[place], ([], []))
-    return place, include, exclude
 
 
 def tree_base(settings: Settings) -> Path:
@@ -1145,7 +1139,6 @@ def build_scan(
     elif identity is None:
         identity = repository_identity(root)
     _repository, checkout = identity
-    source, source_include, source_exclude = source_globs(settings, root)
     return Scan(
         parsers=build_parsers(settings, files=files),
         ignored_dirs=settings.ignore,
@@ -1158,9 +1151,7 @@ def build_scan(
         anchor=checkout,
         encodings=settings.encodings,
         files=files,
-        source=source,
-        source_include=source_include,
-        source_exclude=source_exclude,
+        sources=source_globs(settings),
     )
 
 
