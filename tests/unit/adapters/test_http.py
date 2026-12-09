@@ -186,3 +186,151 @@ class TestNoProxyForPlainHttp:
                 each.shutdown()
                 each.server_close()
         assert seen == {"server": ["/login"], "proxy": []}
+
+
+class _Server:
+    """A plain http server on this machine that answers each GET with ok."""
+
+    def __init__(self) -> None:
+        import threading
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+
+        class Answer(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                self.send_response(200)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"ok")
+
+            def log_message(self, format, *args) -> None:
+                return None
+
+        self.http = HTTPServer(("127.0.0.1", 0), Answer)
+        self.port = self.http.server_address[1]
+        threading.Thread(target=self.http.serve_forever, daemon=True).start()
+
+    def close(self) -> None:
+        self.http.shutdown()
+        self.http.server_close()
+
+
+def _local(port: int) -> list:
+    import socket
+
+    return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", port))]
+
+
+class TestAHostIsLookedUpOncePerRequestRun:
+    """Each request looked its host up again.
+
+    On one server every lookup of the Bitbucket host waited 5 to 8 s for
+    an IPv6 answer that never came. One file of a git source cost 16
+    lookups, 88 s of 107 s, and a chat gave up before the answer.
+    """
+
+    def test_two_requests_share_one_lookup(self, monkeypatch) -> None:
+        server = _Server()
+        asked: list[tuple[str, int]] = []
+
+        def lookup(host: str, port: int) -> list:
+            asked.append((host, port))
+            return _local(server.port)
+
+        monkeypatch.setattr(_http, "ADDRESSES", _http.Addresses(lookup))
+        try:
+            for _ in range(2):
+                request = urllib.request.Request(f"http://git.invalid:{server.port}/x")
+                with _http.open_without_redirects(request, 10) as response:
+                    assert response.read() == b"ok"
+        finally:
+            server.close()
+        assert asked == [("git.invalid", server.port)]
+
+    def test_https_connects_through_the_same_addresses(self, monkeypatch) -> None:
+        server = _Server()
+        asked: list[str] = []
+
+        def lookup(host: str, port: int) -> list:
+            asked.append(host)
+            return _local(server.port)
+
+        monkeypatch.setattr(_http, "ADDRESSES", _http.Addresses(lookup))
+        try:
+            request = urllib.request.Request(f"https://git.invalid:{server.port}/x")
+            # The server speaks no TLS, so the handshake fails after the connect.
+            with pytest.raises(urllib.error.URLError):
+                _http.open_without_redirects(request, 10)
+        finally:
+            server.close()
+        assert asked == ["git.invalid"]
+
+
+class TestAddresses:
+    def test_an_address_is_looked_up_again_when_it_is_old(self) -> None:
+        server = _Server()
+        now = [0.0]
+        asked: list[str] = []
+
+        def lookup(host: str, port: int) -> list:
+            asked.append(host)
+            return _local(server.port)
+
+        addresses = _http.Addresses(lookup, clock=lambda: now[0])
+        try:
+            addresses.connect(("git.invalid", server.port), 5).close()
+            now[0] = _http.ADDRESS_SECONDS - 1
+            addresses.connect(("git.invalid", server.port), 5).close()
+            now[0] = _http.ADDRESS_SECONDS + 1
+            addresses.connect(("git.invalid", server.port), 5).close()
+        finally:
+            server.close()
+        assert asked == ["git.invalid", "git.invalid"]
+
+    def test_the_next_address_is_tried_when_one_refuses(self) -> None:
+        server = _Server()
+        closed = _Server()
+        closed.close()
+        addresses = _http.Addresses(
+            lambda host, port: _local(closed.port) + _local(server.port)
+        )
+        try:
+            sock = addresses.connect(
+                ("git.invalid", 80), source_address=("127.0.0.1", 0)
+            )
+            assert sock.getpeername()[1] == server.port
+            sock.close()
+        finally:
+            server.close()
+
+    def test_a_host_no_address_of_which_answers_is_forgotten(self) -> None:
+        closed = _Server()
+        closed.close()
+        asked: list[str] = []
+
+        def lookup(host: str, port: int) -> list:
+            asked.append(host)
+            return _local(closed.port)
+
+        addresses = _http.Addresses(lookup)
+        for _ in range(2):
+            with pytest.raises(OSError):
+                addresses.connect(("git.invalid", 80), 5)
+        assert asked == ["git.invalid", "git.invalid"]
+
+    def test_a_host_with_no_address_names_itself(self) -> None:
+        with pytest.raises(OSError, match="git.invalid has no address"):
+            _http.Addresses(lambda host, port: []).connect(("git.invalid", 80))
+
+    def test_the_default_lookup_asks_the_system(self, monkeypatch) -> None:
+        import socket
+
+        asked: list[tuple] = []
+
+        def system(host, port, family, kind):
+            asked.append((host, port, family, kind))
+            return []
+
+        monkeypatch.setattr(socket, "getaddrinfo", system)
+        with pytest.raises(OSError):
+            _http.Addresses().connect(("git.invalid", 443))
+        assert asked == [("git.invalid", 443, 0, socket.SOCK_STREAM)]

@@ -42,6 +42,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A process looks up the address of a host once, and uses it for 10
+  minutes. Each request of a git source, a login, and `ish remote`
+  looked the host up again. On a server whose DNS never answered the
+  IPv6 query of the Bitbucket host, one file cost 16 lookups of 5.5 s:
+  105 s to read, now 25 s. A chat gave up before the answer.
+
 - A server, a picker, or an `ish mcp` that stays open now reads the
   index of a source that `ish-serve` or `ish --refresh` creates after
   the first search. Before, a search with the label of that source
