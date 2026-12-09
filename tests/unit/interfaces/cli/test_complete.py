@@ -85,6 +85,22 @@ class TestLabelValues:
         assert candidates("label:", settings, project) == ["hwe", "specs", "sys"]
         assert complete("label:h", settings, project) == "label:hwe "
 
+    def test_a_label_of_a_glob_is_offered(self, project: Path) -> None:
+        settings = Settings(path_labels=("registers, regs=hw/regs", "gen=gen"))
+        assert candidates("label:", settings, project) == ["gen", "registers", "regs"]
+
+    def test_a_type_a_rule_names_is_offered(self, project: Path) -> None:
+        settings = Settings(path_types=("regmap=regs",), type_patterns=("bench:/b/",))
+        assert complete("type:reg", settings, project) == "type:regmap "
+        assert candidates("type:", settings, project) == [
+            "bench",
+            "code",
+            "config",
+            "doc",
+            "regmap",
+            "test",
+        ]
+
     def test_no_source_offers_no_label(self, project: Path) -> None:
         assert grow("label:", project) == "label:"
 

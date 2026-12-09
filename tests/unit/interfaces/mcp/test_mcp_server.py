@@ -251,6 +251,10 @@ class TestToolDefinitions:
         assert "pointer, not evidence" in search.description
         assert "text" in search.schema["properties"]["format"]["enum"]
 
+    def test_a_type_filter_takes_a_type_the_tree_names(self, tools: IshTools) -> None:
+        search = next(t for t in tools.tools() if t.name == "search_code")
+        assert "enum" not in search.schema["properties"]["type"]["items"]
+
     def test_every_tool_describes_itself(self, tools: IshTools) -> None:
         for tool in tools.tools():
             assert len(tool.description) > 40, tool.name

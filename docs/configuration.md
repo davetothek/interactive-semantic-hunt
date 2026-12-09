@@ -232,6 +232,45 @@ labels = ["sys", "specs"]
   with a letter, a digit, or `_`. In the string form of the option,
   write the labels after the name and a colon: `--sources hwe/board:hwe,disk=~/work/board`.
 
+### The paths of a source
+
+A `[[sources]]` entry can give labels and types to some of its paths.
+Each rule is a glob, written from the root of the source:
+
+```toml
+[[sources]]
+name = "acme/specs"
+url = "https://git.example.com/hw/specs.git"
+labels = ["board"]
+
+[[sources.paths]]
+match = "regs/**"
+labels = ["registers"]
+
+[[sources.paths]]
+match = "regs/**/*.yaml"
+type = "regmap"
+```
+
+- A `[[sources.paths]]` table gives the paths that `match` names its
+  `labels`, its `type`, or both. A path keeps the labels of its source
+  too, so `label:board label:registers` finds the register files.
+- A type can be a new word, such as `regmap`. A chunk still has exactly
+  one type, and `type:regmap` finds it. `ish list types` names each type.
+- `*` matches in one directory, `**` matches across directories, and
+  `?` matches one character. A glob that names a directory also names
+  each file in it.
+- Labels and types apply only when ish searches, so a change needs no
+  new index.
+
+The rules of a table are options of their own, which the command line
+and the environment also take: `--path-labels LABEL,LABEL=GLOB` and
+`--path-types TYPE=GLOB`. A rule of `path_labels` or `path_types` that
+you write yourself names the source first, as `acme/specs/regs/**`. It
+matches the end of a path, so `**/fixtures` names that directory in any
+tree on the disk too. A file in a tree can set `path_labels` and
+`path_types`, as it can set `type_patterns`.
+
 ### Links to a file of a tree
 
 A link in an answer, or the `url` of an MCP result, opens the web page of

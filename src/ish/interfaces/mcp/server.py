@@ -136,19 +136,20 @@ _QUERY_PROPERTIES: dict[str, dict[str, Any]] = {
     },
     "type": {
         "type": "array",
-        "items": {"type": "string", "enum": list(TYPES)},
+        "items": {"type": "string"},
         "description": (
-            "Return results only of these kinds. Use doc for prose, test "
-            "for tests and fixtures, config for YAML and JSON settings."
+            f"Return results only of these kinds: {', '.join(TYPES)}, or a "
+            "type the tree names. Use doc for prose, test for tests and "
+            "fixtures, config for YAML and JSON settings."
         ),
     },
     "label": {
         "type": "array",
         "items": {"type": "string"},
         "description": (
-            "Return results only from sources with these labels. An item "
-            "such as hwe,specs takes either label, and each item must "
-            "match. A directory with no source entry has no label."
+            "Return results only from sources and paths with these labels. "
+            "An item such as board,specs takes either label, and each item "
+            "must match. A directory with no source entry has no label."
         ),
     },
     "format": {

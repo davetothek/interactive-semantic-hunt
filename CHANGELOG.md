@@ -8,6 +8,15 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+
+- A `[[sources.paths]]` table gives `labels` or a `type` to the paths
+  its `match` glob names. The options `path_labels` and `path_types` do
+  the same outside a source, and match the end of a path.
+- A type can be a new word, such as `regmap`, in `type_patterns` and in
+  `path_types`. A chunk still has exactly one type. `type:` completes
+  each type the rules name, and `label:` each label of a glob.
+
 ### Changed
 
 - `/open N` in `ish remote chat` opens a source of the server in
@@ -18,6 +27,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - `ish remote chat` takes `--label`, `--lang`, `--under`, and `--type`,
   and sends them with every question, follow-ups included. A filter
   word in a question still wins.
+
+- The `type` argument of the MCP tools takes any type, not only `code`,
+  `doc`, `test`, and `config`.
 
 ### Fixed
 

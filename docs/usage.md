@@ -103,6 +103,18 @@ type_patterns = [
 
 The first match wins; anything unmatched keeps the reading above.
 
+A rule can name a type of its own, such as `bench:/benchmarks/`. A glob
+also works, and wins over a regular expression:
+
+```toml
+path_types = ["regmap=regs/**/*.yaml"]
+path_labels = ["registers=regs"]
+```
+
+`type:regmap` and `label:registers` then find those files. See
+[the paths of a source](configuration.md#the-paths-of-a-source) for how
+a glob matches.
+
 A config beside a subtree adds to the one above it, so a tree settles only
 what it names and inherits the rest. Searching inside an already-indexed tree
 reads that tree's index and narrows the answers to the path, rather than
