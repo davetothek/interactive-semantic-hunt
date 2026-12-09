@@ -8,6 +8,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.16.0 - 2026-12-09
+
 ### Added
 
 - `hidden_types` keeps a type out of a search, the picker, and `ish
