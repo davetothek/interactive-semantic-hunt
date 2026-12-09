@@ -8,6 +8,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.16.1 - 2026-12-09
+
 ### Changed
 
 - On Windows, ish keeps its config in `%APPDATA%\ish` and its indexes
