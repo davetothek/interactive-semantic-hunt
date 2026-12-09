@@ -271,6 +271,32 @@ class TestListing:
             _ish(project).listing("chunks")
 
 
+class TestHiddenTypes:
+    """A hidden type stays out of a search, and a listing of types counts it."""
+
+    @pytest.fixture()
+    def ish(self, project: Path, offline):
+        settings = Settings(no_cache=True, git=False, hidden_types=("doc",))
+        with Ish(project, settings=settings) as ish:
+            yield ish
+
+    def test_a_search_leaves_it_out(self, ish: Ish) -> None:
+        names = {m.chunk.path.name for m in ish.search("configure", 10)}
+        assert "guide.md" not in names
+        assert names
+
+    def test_a_type_word_shows_it(self, ish: Ish) -> None:
+        names = {m.chunk.path.name for m in ish.search("configure type:doc", 10)}
+        assert names == {"guide.md"}
+
+    def test_a_listing_of_chunks_leaves_it_out(self, ish: Ish) -> None:
+        assert "guide.md" not in {c.path.name for c in ish.chunks()}
+
+    def test_a_listing_of_types_counts_it(self, ish: Ish) -> None:
+        found = {e["name"]: e["chunks"] for e in ish.listing("types")}
+        assert found["doc"] == 1
+
+
 class TestStatus:
     def test_status_counts_what_is_indexed(self, project: Path, offline) -> None:
         with _ish(project) as ish:
