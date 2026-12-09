@@ -253,6 +253,17 @@ class Settings:
             metavar="TYPE",
         ),
     )
+    hidden_types: tuple[str, ...] = field(
+        default=(),
+        metadata=_opt(
+            SEARCH,
+            "Leave these types out of a search and a listing of chunks, "
+            "unless type: names them. An answer still reads the best of each.",
+            scope="query",
+            nargs="+",
+            metavar="TYPE",
+        ),
+    )
     label: tuple[str, ...] = field(
         default=(),
         metadata=_opt(

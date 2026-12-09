@@ -237,3 +237,33 @@ class TestLabelWords:
 
     def test_the_groups_are_described(self) -> None:
         assert Filters(label=("a,b", "c")).describe() == "label: a,b and c"
+
+
+class TestHiddenTypes:
+    """A hidden type stays out of a search until a type filter names it.
+
+    A tree of specifications held 3,137 chunks of register maps. Their
+    rows share the words of the prose, so they filled the top of a search.
+    """
+
+    @staticmethod
+    def _chunks() -> list[Chunk]:
+        return [
+            make_chunk("/p/src/a.py", "python"),
+            make_chunk("/p/README.md", "markdown"),
+        ]
+
+    def test_a_hidden_type_is_left_out(self) -> None:
+        keep = build_result_filter(Filters(), HOLDS, hidden=("doc",))
+        assert keep is not None
+        assert [c.path.name for c in self._chunks() if keep(c)] == ["a.py"]
+
+    def test_a_type_filter_that_names_it_shows_it(self) -> None:
+        keep = build_result_filter(Filters(type=("doc",)), HOLDS, hidden=("doc",))
+        assert keep is not None
+        assert [c.path.name for c in self._chunks() if keep(c)] == ["README.md"]
+
+    def test_a_type_filter_shows_only_what_it_names(self) -> None:
+        keep = build_result_filter(Filters(type=("code",)), HOLDS, hidden=("doc",))
+        assert keep is not None
+        assert [c.path.name for c in self._chunks() if keep(c)] == ["a.py"]
