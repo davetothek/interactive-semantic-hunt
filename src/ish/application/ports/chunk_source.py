@@ -16,7 +16,7 @@ from ish.domain.chunk import Chunk
 
 # The tools of a source that read and change nothing. A call that
 # changes the source, such as a refresh, does not travel.
-READ_TOOLS = ("list_chunks", "index_status", "complete_filter")
+READ_TOOLS = ("list_chunks", "list", "index_status", "complete_filter")
 
 
 class ChunkSourceError(Exception):

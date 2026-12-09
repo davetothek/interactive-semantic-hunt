@@ -221,11 +221,33 @@ class Settings:
             metavar="TYPE:REGEX",
         ),
     )
+    path_types: tuple[str, ...] = field(
+        default=(),
+        metadata=_opt(
+            INDEXED,
+            "Sort a path into a type, as 'type=glob'. A type may be a new "
+            "word. The glob matches the end of NAME/path in a source, and of "
+            "the whole path elsewhere. Tried before type_patterns.",
+            nargs="+",
+            metavar="TYPE=GLOB",
+        ),
+    )
+    path_labels: tuple[str, ...] = field(
+        default=(),
+        metadata=_opt(
+            INDEXED,
+            "Give labels for label: to the paths a glob matches, as "
+            "'label,label=glob'. The glob matches as path_types does.",
+            nargs="+",
+            metavar="LABELS=GLOB",
+        ),
+    )
     type: tuple[str, ...] = field(
         default=(),
         metadata=_opt(
             SEARCH,
-            "Return results only of these kinds: code, doc, test, config.",
+            "Return results only of these kinds: code, doc, test, config, "
+            "or a type the rules name.",
             scope="query",
             nargs="+",
             metavar="TYPE",
@@ -305,13 +327,36 @@ class Settings:
             "other URLs name git. With no revision, follow the newest commit. "
             "NAME:LABEL,LABEL gives labels for label:. "
             "A file takes a [[sources]] table with name, url or path, "
-            "revision, link, and labels, "
+            "revision, link, labels, include, exclude, and [[sources.paths]] "
+            "tables of match with labels or type, "
             "a template of the web page of a file with {path}, {start}, and "
             "{end}.",
             table=("name:labels", "url|path", "revision", "link"),
             split="\n",
             nargs="+",
             metavar="NAME[:LABELS]=URL[=REV[=LINK]]|NAME[:LABELS]=PATH",
+        ),
+    )
+    source_include: tuple[str, ...] = field(
+        default=(),
+        metadata=_opt(
+            INDEXED,
+            "Index only the paths of a source that a glob matches, as "
+            "'NAME=glob'. They replace include for that source. A "
+            "[[sources]] table takes them as include.",
+            nargs="+",
+            metavar="NAME=GLOB",
+        ),
+    )
+    source_exclude: tuple[str, ...] = field(
+        default=(),
+        metadata=_opt(
+            INDEXED,
+            "Never index the paths of a source that a glob matches, as "
+            "'NAME=glob'. They add to exclude. A [[sources]] table takes "
+            "them as exclude.",
+            nargs="+",
+            metavar="NAME=GLOB",
         ),
     )
     context_tokens: int = field(
@@ -1095,6 +1140,7 @@ def _joined_list(key: str, value: Any) -> str:
 
 def _accept(source: str, raw: Mapping[str, Any]) -> dict[str, Any]:
     """Keep the known options from *raw*, reporting the rest to stderr."""
+    raw = _spread_sources(source, raw)
     known = {f.name: f for f in fields(Settings)}
     accepted: dict[str, Any] = {}
     for key, value in raw.items():
@@ -1110,6 +1156,91 @@ def _accept(source: str, raw: Mapping[str, Any]) -> dict[str, Any]:
             split=meta["split"],
         )
     return accepted
+
+
+# The keys of a [[sources]] table that are options of their own, and
+# the keys of each of its [[sources.paths]] tables.
+_SPREAD = ("include", "exclude", "paths")
+_PATH_KEYS = ("match", "labels", "type")
+
+
+def _spread_sources(source: str, raw: Mapping[str, Any]) -> Mapping[str, Any]:
+    """Move the path rules of each [[sources]] table into the options that hold them.
+
+    ``include`` and ``exclude`` become ``source_include`` and
+    ``source_exclude`` entries of ``NAME=glob``. Each [[sources.paths]]
+    table becomes a ``path_labels`` or a ``path_types`` entry, with its
+    glob under the name of the source. The rules of a file come after
+    those the file gives at the top level. Raise ``ConfigError`` for a
+    rule that is not a list of globs or a table of those keys.
+    """
+    tables = raw.get("sources")
+    if not isinstance(tables, list):
+        return raw
+    spread: dict[str, Any] = dict(raw)
+    sources: list[Any] = []
+    added: dict[str, list[str]] = {}
+    for table in tables:
+        if not isinstance(table, Mapping) or not set(_SPREAD) & set(table):
+            sources.append(table)
+            continue
+        name = str(table.get("name", "")).strip()
+        rest = {key: value for key, value in table.items() if key not in _SPREAD}
+        sources.append(rest)
+        try:
+            for key in ("include", "exclude"):
+                for glob in _globs(table.get(key, [])):
+                    added.setdefault(f"source_{key}", []).append(f"{name}={glob}")
+            for rule in _path_tables(table.get("paths", [])):
+                glob = f"{name}/{_glob(rule['match']).strip('/')}"
+                if "labels" in rule:
+                    labels = ",".join(_globs(rule["labels"]))
+                    added.setdefault("path_labels", []).append(f"{labels}={glob}")
+                if "type" in rule:
+                    added.setdefault("path_types", []).append(
+                        f"{_glob(rule['type'])}={glob}"
+                    )
+        except TypeError as exc:
+            raise ConfigError(
+                f"Option 'sources' in {source} has an invalid entry {name!r}: {exc}"
+            ) from exc
+    spread["sources"] = sources
+    for key, entries in added.items():
+        given = spread.get(key, [])
+        spread[key] = [*(given if isinstance(given, list) else [given]), *entries]
+    return spread
+
+
+def _globs(value: Any) -> list[str]:
+    """Return *value*, a list of words or globs, or raise ``TypeError``."""
+    if not isinstance(value, list):
+        raise TypeError("include, exclude, and labels take a list")
+    return [_glob(item) for item in value]
+
+
+def _glob(value: Any) -> str:
+    """Return *value*, a text with no '=', or raise ``TypeError``."""
+    if not isinstance(value, str) or not value.strip() or "=" in value:
+        raise TypeError(f"expected a text with no '=', not {value!r}")
+    return value.strip()
+
+
+def _path_tables(value: Any) -> list[Mapping[str, Any]]:
+    """Return each [[sources.paths]] table of *value*, or raise ``TypeError``.
+
+    A table needs ``match`` and one of ``labels`` and ``type`` at least.
+    """
+    if not isinstance(value, list) or not all(isinstance(t, Mapping) for t in value):
+        raise TypeError("paths takes a list of tables")
+    for rule in value:
+        unknown = sorted(set(rule) - set(_PATH_KEYS))
+        if unknown:
+            raise TypeError(
+                f"a paths table takes only match, labels, and type, not {unknown[0]!r}"
+            )
+        if "match" not in rule or not {"labels", "type"} & set(rule):
+            raise TypeError("a paths table needs match, and labels or type")
+    return value
 
 
 TOOL_TABLE = "tool"
@@ -1181,6 +1312,8 @@ def _file_options(path: Path) -> Mapping[str, Any]:
 # the user go.
 NOT_FROM_A_TREE = (
     "sources",
+    "source_include",
+    "source_exclude",
     "trusted_proxy",
     "prompt_dir",
     "ask_trace",

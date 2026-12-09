@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from ish.application.globs import SourceGlobs
 from ish.application.ports.parser import ParseError
 from ish.application.scan import Scan
 from ish.domain.chunk import Chunk
@@ -477,9 +478,100 @@ class TestPathFilters:
         with pytest.raises(ValueError, match="'exclude'"):
             Scan(parsers=[FakeParser()], exclude=["(unclosed"])
 
-    def test_invalid_include_regex(self) -> None:
-        with pytest.raises(ValueError, match="'include'"):
-            Scan(parsers=[FakeParser()], include=["*bad"])
+
+class TestSourceGlobs:
+    """The globs of a source match from its root, whatever the scan root is."""
+
+    @pytest.fixture()
+    def tree(self, tmp_path: Path) -> Path:
+        for name in ("app.py", "docs/a.py", "docs/old/b.py", "regs/r.py"):
+            (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / name).write_text("pass\n")
+        return tmp_path
+
+    def _names(self, tree: Path, root: Path | None = None, **kwargs) -> list[str]:
+        include = tuple(kwargs.pop("source_include", ()))
+        exclude = tuple(kwargs.pop("source_exclude", ()))
+        scanner = Scan(
+            parsers=[FakeParser()],
+            root=root or tree,
+            sources=[SourceGlobs(tree, include, exclude)],
+            **kwargs,
+        )
+        found = scanner.discover(root or tree)
+        return sorted(p.relative_to(tree).as_posix() for p in found)
+
+    def test_an_include_glob_keeps_only_what_it_names(self, tree: Path) -> None:
+        found = self._names(tree, source_include=["docs/**", "regs"])
+        assert found == ["docs/a.py", "docs/old/b.py", "regs/r.py"]
+
+    def test_an_exclude_glob_adds_to_the_exclude_patterns(self, tree: Path) -> None:
+        found = self._names(tree, exclude=["/regs/"], source_exclude=["**/old/**"])
+        assert found == ["app.py", "docs/a.py"]
+
+    def test_an_include_glob_replaces_the_include_patterns(self, tree: Path) -> None:
+        found = self._names(tree, include=[r"app\.py$"], source_include=["docs/*.py"])
+        assert found == ["docs/a.py"]
+
+    def test_a_source_with_only_exclude_globs_keeps_the_include_patterns(
+        self, tree: Path
+    ) -> None:
+        found = self._names(tree, include=[r"docs/"], source_exclude=["docs/old"])
+        assert found == ["docs/a.py"]
+
+    def test_a_scan_of_a_folder_matches_from_the_source(self, tree: Path) -> None:
+        found = self._names(tree, tree / "docs", source_exclude=["docs/old"])
+        assert found == ["docs/a.py"]
+
+    def test_a_path_in_no_source_keeps_the_plain_rules(self, tmp_path: Path) -> None:
+        scanner = Scan(
+            parsers=[FakeParser()],
+            sources=[SourceGlobs(tmp_path / "x", (), ("**/b.py",))],
+        )
+        assert scanner.accepts(tmp_path / "b.py")
+        assert not scanner.accepts(tmp_path / "x" / "b.py")
+
+    def test_an_empty_glob_names_the_option(self, tmp_path: Path) -> None:
+        with pytest.raises(ValueError, match="'source_exclude'"):
+            Scan(parsers=[FakeParser()], sources=[SourceGlobs(tmp_path, (), ("/",))])
+
+
+class TestAScanAboveTheSourcesAppliesTheirGlobs:
+    """A scan of the folder that holds several sources read each one whole.
+
+    ish-serve refreshes /docs, which holds three sources, before it
+    refreshes each source. That pass wrote back the 4,869 chunks of the
+    files the sources exclude, and the pass of each source pruned them
+    again, every 30 s.
+    """
+
+    def test_each_source_applies_its_own_globs(self, tmp_path: Path) -> None:
+        for name in ("hw/keep.py", "hw/old/a.py", "sw/keep.py", "sw/gen/b.py"):
+            (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / name).write_text("pass\n")
+        scanner = Scan(
+            parsers=[FakeParser()],
+            root=tmp_path,
+            sources=[
+                SourceGlobs(tmp_path / "hw", (), ("old/**",)),
+                SourceGlobs(tmp_path / "sw", (), ("gen",)),
+            ],
+        )
+        found = sorted(
+            p.relative_to(tmp_path).as_posix() for p in scanner.discover(tmp_path)
+        )
+        assert found == ["hw/keep.py", "sw/keep.py"]
+
+    def test_the_innermost_source_decides(self, tmp_path: Path) -> None:
+        scanner = Scan(
+            parsers=[FakeParser()],
+            sources=[
+                SourceGlobs(tmp_path, (), ("inner/a.py",)),
+                SourceGlobs(tmp_path / "inner", (), ("b.py",)),
+            ],
+        )
+        assert scanner.accepts(tmp_path / "inner" / "a.py")
+        assert not scanner.accepts(tmp_path / "inner" / "b.py")
 
 
 class TestFiltersJudgeFromTheCheckout:

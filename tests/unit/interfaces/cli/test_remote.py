@@ -17,7 +17,7 @@ NOWHERE = "http://127.0.0.1:9/mcp"
 
 USE = (
     "Use: ish remote search QUERY, ish remote ask QUESTION, ish remote chat, "
-    "ish remote mcp, ish remote login, or ish remote logout"
+    "ish remote list, ish remote mcp, ish remote login, or ish remote logout"
 )
 NO_SERVER = "No server is set. Give --url URL, or set ISH_REMOTE."
 
@@ -204,6 +204,7 @@ class TestMcp:
             "search_code",
             "ask",
             "list_chunks",
+            "list",
             "index_status",
             "complete_filter",
         ]
@@ -565,3 +566,73 @@ class TestTheLineOfChat:
     def test_the_line_is_refused(self, line, error, nowhere, caplog) -> None:
         assert run(["remote", *line]) == 1
         assert _errors(caplog) == [error]
+
+
+class Listed:
+    """A server that answers the list tools of `ish remote list`."""
+
+    host = "docs.example.invalid"
+    version = "1.2.3"
+
+    def __init__(self) -> None:
+        self.reads: list[tuple[str, dict]] = []
+
+    def read(self, tool: str, arguments: dict) -> str:
+        self.reads.append((tool, dict(arguments)))
+        if tool == "list_chunks":
+            return "docs/a.md:1-2  section  A"
+        if arguments["kind"] == "sources":
+            source = {"name": "hw", "server": "git", "revision": "", "labels": []}
+            return json.dumps({"kind": "sources", "entries": [source | {"chunks": 4}]})
+        entries = [{"name": "doc", "chunks": 12}, {"name": "regmap", "chunks": 3}]
+        return json.dumps({"kind": arguments["kind"], "entries": entries})
+
+
+class TestList:
+    @pytest.fixture()
+    def listed(self, nowhere, monkeypatch) -> Listed:
+        made = Listed()
+        monkeypatch.setattr(bootstrap, "build_chunk_source", lambda settings: made)
+        return made
+
+    def test_types_print_in_columns_and_name_the_server(
+        self, listed: Listed, capsys
+    ) -> None:
+        assert run(["remote", "list", "types", "--type", "doc"]) == 0
+        out, err = capsys.readouterr()
+        assert out == "doc     12\nregmap  3\n"
+        assert "docs.example.invalid" in err
+        assert listed.reads == [("list", {"kind": "types", "type": ["doc"]})]
+
+    def test_a_source_of_the_server_names_no_place(
+        self, listed: Listed, capsys
+    ) -> None:
+        assert run(["remote", "list", "sources"]) == 0
+        assert capsys.readouterr().out == "hw  4  git\n"
+
+    def test_chunks_are_the_default_and_keep_the_format(
+        self, listed: Listed, capsys
+    ) -> None:
+        assert run(["remote", "list", "--lang", "markdown"]) == 0
+        assert capsys.readouterr().out == "docs/a.md:1-2  section  A\n"
+        assert listed.reads == [
+            ("list_chunks", {"lang": ["markdown"], "format": "plain"})
+        ]
+
+    @pytest.mark.parametrize(
+        "words",
+        [["bananas"], ["types", "src"], ["types", "--brief"], ["--full"]],
+    )
+    def test_a_wrong_line_is_refused(self, listed: Listed, words, caplog) -> None:
+        assert run(["remote", "list", *words]) == 1
+        assert listed.reads == []
+        assert _errors(caplog)[0].startswith("ish remote list takes")
+
+    def test_a_failure_of_the_server_is_reported(self, nowhere, monkeypatch, caplog):
+        class Down(Listed):
+            def read(self, tool: str, arguments: dict) -> str:
+                raise ChunkSourceError("docs.example.invalid has no list tool.")
+
+        monkeypatch.setattr(bootstrap, "build_chunk_source", lambda settings: Down())
+        assert run(["remote", "list", "labels"]) == 1
+        assert "has no list tool" in caplog.text

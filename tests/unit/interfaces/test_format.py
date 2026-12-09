@@ -12,6 +12,7 @@ from ish.interfaces.format import (
     format_chunk_line,
     format_grep_line,
     format_result_line,
+    listing_lines,
     render,
     symbol_of,
 )
@@ -1024,3 +1025,23 @@ class TestATreeOnAServer:
         assert whole.endswith("\n    specs/docs/")
         brief, _ = format_chat(answer, "q", lambda c: "", brief=True, files=files)
         assert brief.endswith("1. specs/docs/a.adoc:1-3")
+
+
+class TestListingLines:
+    def test_a_source_at_a_revision_names_it_after_where_it_is(self) -> None:
+        source = {
+            "name": "hw",
+            "chunks": 7,
+            "server": "svn",
+            "where": "svn://x/hw",
+            "revision": "48211",
+            "labels": ["a", "b"],
+        }
+        assert listing_lines([source]) == ["hw  7  svn svn://x/hw@48211  a,b"]
+
+    def test_a_source_with_no_labels_ends_at_where_it_is(self) -> None:
+        source = {"name": "hw", "chunks": 0, "server": "git", "labels": None}
+        assert listing_lines([source]) == ["hw  0  git"]
+
+    def test_no_entry_gives_no_line(self) -> None:
+        assert listing_lines([]) == []

@@ -37,6 +37,7 @@ from ish.application.categories import DOC, Categorizer, compile_categories
 from ish.application.files import Files
 from ish.application.filters import Filters
 from ish.application.filters import build_result_filter as make_result_filter
+from ish.application.globs import SourceGlobs, glob_rules, path_labels
 from ish.application.grepable import listing, parse_grepable
 from ish.application.index import Index
 from ish.application.languages import LanguageResolver, resolve_with
@@ -107,7 +108,12 @@ def build_vocabulary(settings: Settings) -> Vocabulary:
     names = spellings(parsers)
     return Vocabulary(
         resolve=resolve_with(names),
-        categorize=compile_categories(settings.type_patterns, categories(parsers)),
+        categorize=compile_categories(
+            settings.type_patterns,
+            categories(parsers),
+            globs=settings.path_types,
+            named=source_names(settings).name_of,
+        ),
         spellings=tuple(sorted(names)),
     )
 
@@ -639,6 +645,52 @@ def source_labels(settings: Settings) -> dict[Path, tuple[str, ...]]:
     }
 
 
+def source_names(settings: Settings) -> Files:
+    """Return Files that name each path of a source and reach no server.
+
+    A rule of ``path_types`` or ``path_labels`` matches the name of a
+    path, and the registry that reads the rules builds no file source.
+    """
+    base = tree_base(settings)
+    named = source_places(settings) | {
+        root: tree.name for root, tree in source_roots(settings).items()
+    }
+    return Files(base=base, places=named)
+
+
+def source_globs(settings: Settings) -> list[SourceGlobs]:
+    """Return the include and exclude globs of each source that has some.
+
+    Give each by the root of its tree on this machine. A scan applies
+    the globs of a source to its files, wherever the scan starts.
+    Raise ``ValueError`` for a glob of a name that no source has.
+    """
+    trees = {tree.name for tree in parse_sources(settings.sources)}
+    globs: dict[str, tuple[list[str], list[str]]] = {}
+    for option, entries in (
+        ("source_include", settings.source_include),
+        ("source_exclude", settings.source_exclude),
+    ):
+        # Check the form of each entry, then keep its glob as written.
+        for (name, _pattern), entry in zip(
+            glob_rules(entries, option), entries, strict=True
+        ):
+            if name not in trees:
+                raise ValueError(
+                    f"The {option!r} option names {name!r}, which no source has."
+                )
+            glob = entry.partition("=")[2].strip()
+            globs.setdefault(name, ([], []))[option == "source_exclude"].append(glob)
+    named = source_places(settings) | {
+        place: tree.name for place, tree in source_roots(settings).items()
+    }
+    return [
+        SourceGlobs(place, tuple(globs[name][0]), tuple(globs[name][1]))
+        for place, name in named.items()
+        if name in globs
+    ]
+
+
 def tree_base(settings: Settings) -> Path:
     """Return the directory that holds the root of each tree on a server.
 
@@ -1099,6 +1151,7 @@ def build_scan(
         anchor=checkout,
         encodings=settings.encodings,
         files=files,
+        sources=source_globs(settings),
     )
 
 
@@ -1306,10 +1359,32 @@ def build_result_filter(
     """
     known = vocabulary or build_vocabulary(settings)
     shown = None if files is None else _shown_by(files)
-    labels_of = None if files is None else files.labels_of
+    labels_of = build_labels(settings, files)
     return make_result_filter(
         filters, known.categorize, known.resolve, shown, labels_of
     )
+
+
+def build_labels(
+    settings: Settings, files: Files | None = None
+) -> Callable[[Path], frozenset[str]]:
+    """Return what gives the labels of a file: of its source, and of each glob.
+
+    *files* names the sources and gives the labels of each one. Without
+    it, a file has only the labels of ``path_labels``, matched against
+    the whole path.
+    """
+    by_path = path_labels(
+        settings.path_labels, None if files is None else files.name_of
+    )
+    if files is None:
+        return by_path
+    by_source = files.labels_of
+
+    def labels_of(path: Path) -> frozenset[str]:
+        return by_path(path) | by_source(path)
+
+    return labels_of
 
 
 def _shown_by(files: Files) -> Callable[[Path], str]:

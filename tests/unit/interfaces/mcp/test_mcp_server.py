@@ -236,6 +236,7 @@ class TestToolDefinitions:
             "search_code",
             "ask",
             "list_chunks",
+            "list",
             "index_status",
             "refresh_index",
             "complete_filter",
@@ -251,10 +252,66 @@ class TestToolDefinitions:
         assert "pointer, not evidence" in search.description
         assert "text" in search.schema["properties"]["format"]["enum"]
 
+    def test_a_type_filter_takes_a_type_the_tree_names(self, tools: IshTools) -> None:
+        search = next(t for t in tools.tools() if t.name == "search_code")
+        assert "enum" not in search.schema["properties"]["type"]["items"]
+
     def test_every_tool_describes_itself(self, tools: IshTools) -> None:
         for tool in tools.tools():
             assert len(tool.description) > 40, tool.name
             assert tool.schema["type"] == "object"
+
+
+class TestListing:
+    """The list tool names the sources, labels, and types, with their counts."""
+
+    @pytest.fixture()
+    def listed(self, project: Path, tmp_path_factory, stub_backend):
+        settings = Settings(
+            cache_dir=str(tmp_path_factory.mktemp("idx")),
+            git=False,
+            sources=(f"app:fw={project}",),
+            path_types=("entry=app/app.py",),
+        )
+        made = IshTools(settings, project)
+        made._session_for(project.resolve()).index()
+        yield made
+        made.close()
+
+    def test_types_are_counted_from_the_stored_index(self, listed: IshTools) -> None:
+        reply = json.loads(listed.listing({"kind": "types"}))
+        assert reply["kind"] == "types"
+        assert {"name": "entry", "chunks": 3} in reply["entries"]
+
+    def test_a_source_names_where_it_is_on_stdio(
+        self, listed: IshTools, project: Path
+    ) -> None:
+        [source] = json.loads(listed.listing({"kind": "sources"}))["entries"]
+        assert source["where"] == str(project)
+        assert source["labels"] == ["fw"]
+
+    def test_a_source_names_no_place_over_http(self, listed: IshTools) -> None:
+        handler = next(t for t in listed.tools(over_http=True) if t.name == "list")
+        [source] = json.loads(handler.handler({"kind": "sources"}))["entries"]
+        assert "where" not in source
+        assert source["chunks"] == 3
+
+    def test_a_filter_narrows_the_count(self, listed: IshTools) -> None:
+        reply = json.loads(listed.listing({"kind": "labels", "type": ["doc"]}))
+        assert reply["entries"] == [{"name": "fw", "chunks": 0}]
+
+    def test_another_kind_is_refused(self, listed: IshTools) -> None:
+        with pytest.raises(ValueError, match="Cannot list"):
+            listed.listing({"kind": "files"})
+
+    def test_the_kind_is_required(self, listed: IshTools) -> None:
+        tool = next(t for t in listed.tools() if t.name == "list")
+        assert tool.schema["required"] == ["kind"]
+        assert tool.schema["properties"]["kind"]["enum"] == [
+            "sources",
+            "labels",
+            "types",
+        ]
 
 
 class TestCompleteFilter:
@@ -482,7 +539,13 @@ class TestOnlyQueryScopeIsOverridable:
     ) -> None:
         from ish.settings import query_scope_names
 
-        allowed = set(query_scope_names()) | {"query", "question", "brief", "path"}
+        allowed = set(query_scope_names()) | {
+            "query",
+            "question",
+            "brief",
+            "path",
+            "kind",
+        }
         assert self._properties(tools) <= allowed
 
     def test_search_offers_the_narrowing_options(self, tools: IshTools) -> None:
