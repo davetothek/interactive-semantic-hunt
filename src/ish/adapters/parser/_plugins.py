@@ -15,12 +15,12 @@ chose to run.
 
 import importlib.util
 import logging
-import os
 from collections.abc import Callable
 from pathlib import Path
 
 from ish.adapters.parser import CODE, Language
 from ish.application.ports.parser import Parser
+from ish.paths import config_dir
 
 log = logging.getLogger(__name__)
 
@@ -29,8 +29,7 @@ FACTORY_NAME = "parser"
 
 def plugin_dir() -> Path:
     """Return the directory holding user-written parsers."""
-    base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
-    return Path(base) / "ish" / "parsers"
+    return config_dir() / "parsers"
 
 
 def load_parsers(directory: Path | None = None) -> dict[str, Language]:

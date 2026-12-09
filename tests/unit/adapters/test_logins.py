@@ -47,6 +47,18 @@ class TestTokenFile:
             }
         }
 
+    def test_windows_reads_a_file_its_stat_calls_readable_by_all(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        """Windows reports every file with mode 0666, so the check refused all."""
+        from ish.adapters import _logins
+
+        path = tmp_path / "logins.json"
+        TokenFile(path).put(URL, SAVED)
+        os.chmod(path, 0o644)
+        monkeypatch.setattr(_logins, "MODE_BITS", False)
+        assert TokenFile(path).get(URL) == SAVED
+
     @pytest.mark.parametrize("mode", [0o640, 0o604, 0o660])
     def test_a_file_another_user_can_read_is_refused(self, mode: int, tmp_path) -> None:
         path = tmp_path / "logins.json"

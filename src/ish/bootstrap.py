@@ -58,6 +58,7 @@ from ish.application.ranking import ResultFilter
 from ish.application.scan import Scan
 from ish.application.search import Search
 from ish.domain.chunk import Chunk
+from ish.paths import data_dir
 from ish.settings import (
     LDAP_PASSWORD_ENV_VAR,
     LDAP_PASSWORD_FILE_ENV_VAR,
@@ -408,8 +409,7 @@ def login_file() -> Path:
     `cache_dir` that a config file sets moves the indexes and never the
     logins, so no file in a tree decides where they are read from.
     """
-    base = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
-    return Path(base) / "ish" / LOGIN_FILE
+    return data_dir() / LOGIN_FILE
 
 
 # The file beside the user config where a client keeps its login tokens.
@@ -595,8 +595,7 @@ def index_dir(settings: Settings) -> Path:
     """
     if settings.cache_dir:
         return Path(settings.cache_dir)
-    base = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
-    return Path(base) / "ish"
+    return data_dir()
 
 
 def catalog(settings: Settings) -> IndexCatalog:

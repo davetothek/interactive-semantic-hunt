@@ -23,6 +23,8 @@ from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any
 
+from ish.paths import config_dir
+
 log = logging.getLogger(__name__)
 
 CONFIG_DIRNAME = ".ish"
@@ -1426,9 +1428,8 @@ def config_names(directory: Path) -> tuple[Path, ...]:
 
 
 def user_config_path() -> Path:
-    """Return the user-level config path, honoring ``XDG_CONFIG_HOME``."""
-    base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
-    directory = Path(base) / "ish"
+    """Return the user-level config path, in the config directory of ``paths``."""
+    directory = config_dir()
     for candidate in (directory / CONFIG_BASENAME, directory / CONFIG_FILENAME):
         if candidate.is_file():
             return candidate

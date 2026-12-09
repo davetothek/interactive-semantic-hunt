@@ -8,6 +8,20 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Changed
+
+- On Windows, ish keeps its config in `%APPDATA%\ish` and its indexes
+  in `%LOCALAPPDATA%\ish`, not in `~/.config` and `~/.local/share`. A
+  folder of an earlier release at the old place is still read while the
+  new one does not exist. Linux and macOS keep the XDG paths.
+
+### Fixed
+
+- On Windows, `ish remote` read no login token. Windows reports every
+  file as readable by all, so ish refused the token file. A server on
+  Windows failed to read its logins, because Windows has no
+  `os.geteuid`.
+
 ## 0.16.0 - 2026-12-09
 
 ### Added

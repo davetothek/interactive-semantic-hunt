@@ -23,6 +23,8 @@ log = logging.getLogger(__name__)
 # What a reader of the directory may do: nothing. The file is the user's.
 FILE_MODE = 0o600
 DIRECTORY_MODE = 0o700
+# Windows reports no owner and no mode bits that ish can check.
+MODE_BITS = os.name == "posix"
 
 
 class LoginFileError(OSError):
@@ -94,8 +96,11 @@ class LoginFile:
 
     def _read(self) -> dict[str, Login]:
         status = self._path.stat()
-        if status.st_uid != os.geteuid() or status.st_mode & (
-            stat.S_IWGRP | stat.S_IWOTH
+        # Windows has no owner ID and no mode bits in a stat. There the
+        # file sits in the profile of the user that runs the server.
+        if MODE_BITS and (
+            status.st_uid != os.geteuid()
+            or status.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
         ):
             # Another user who can write the file could add a login.
             raise LoginFileError(f"Another user can write {self._path}.")

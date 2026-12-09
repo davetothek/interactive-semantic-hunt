@@ -175,6 +175,19 @@ class TestAFileAnotherUserCanWrite:
         monkeypatch.setattr(os, "geteuid", lambda: os.stat(path).st_uid + 1)
         assert LoginFile(path).find("d1") is None
 
+    def test_windows_has_no_owner_to_check(self, tmp_path, monkeypatch) -> None:
+        """Windows has no os.geteuid, and its stat gives no owner to check."""
+        import os
+
+        from ish.adapters.login_store import file
+
+        path = tmp_path / "logins.jsonl"
+        LoginFile(path, Clock()).add(_login("d1"))
+        os.chmod(path, 0o620)
+        monkeypatch.setattr(file, "MODE_BITS", False)
+        monkeypatch.delattr(os, "geteuid", raising=False)
+        assert LoginFile(path).find("d1") is not None
+
     def test_a_file_that_cannot_be_read_is_not_overwritten(self, tmp_path) -> None:
         from ish.adapters.login_store.file import LoginFileError
 
