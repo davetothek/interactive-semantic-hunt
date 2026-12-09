@@ -185,7 +185,7 @@ class TestAFileAnotherUserCanWrite:
         LoginFile(path, Clock()).add(_login("d1"))
         os.chmod(path, 0o620)
         monkeypatch.setattr(file, "MODE_BITS", False)
-        monkeypatch.delattr(os, "geteuid")
+        monkeypatch.delattr(os, "geteuid", raising=False)
         assert LoginFile(path).find("d1") is not None
 
     def test_a_file_that_cannot_be_read_is_not_overwritten(self, tmp_path) -> None:
