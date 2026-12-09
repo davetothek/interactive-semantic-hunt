@@ -429,8 +429,8 @@ ish "installation steps" --lang markdown asciidoc
 ish "parse a header" --under '/include/'
 ```
 
-User-level defaults go in `~/.config/ish/config.toml`, which honors
-`XDG_CONFIG_HOME`. Later sources win:
+User-level defaults go in `~/.config/ish/config.toml`, or in
+`%APPDATA%\ish\config.toml` on Windows. Later sources win:
 
 ```
 defaults
@@ -440,6 +440,24 @@ defaults
   < ISH_* environment
   < command line
 ```
+
+### Where ish keeps its files
+
+| | Linux and macOS | Windows |
+|---|---|---|
+| config, user parsers, login tokens | `$XDG_CONFIG_HOME/ish`, else `~/.config/ish` | `%APPDATA%\ish` |
+| indexes, logins of a server | `$XDG_DATA_HOME/ish`, else `~/.local/share/ish` | `%LOCALAPPDATA%\ish` |
+| status of `ish-serve`, run-time files | `$XDG_RUNTIME_DIR/ish`, else a directory of the user under the temporary directory | `%LOCALAPPDATA%\ish\run` |
+
+- An XDG variable that you set wins on every system, Windows too.
+- macOS uses the XDG paths, as uv, gh, and git do.
+- On Windows, ish reads `~/.config/ish` and `~/.local/share/ish` while
+  the new directory does not exist. An earlier release kept its files
+  there, so you lose no config and no index. Move the folder to start
+  using the new place.
+- `cache_dir` moves the indexes and never the logins.
+- On Windows, ish cannot check who may read the file of login tokens.
+  It sits in your profile, which only you can read.
 
 A flat `ish.toml` is still read, beside `.ish/config.toml` and in the user
 directory alike, so a file written before this keeps working. Prefer

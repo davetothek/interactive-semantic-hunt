@@ -69,6 +69,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Domain | `src/ish/domain/text.py` | `decode()`, the text of a source file: a byte order mark, UTF-8, then the `encodings` option |
 | Composition | `src/ish/bootstrap.py` | Composition root — wiring, selects from the five registries |
 | Composition | `src/ish/settings.py` | Option set — one source of truth for CLI flags and TOML keys |
+| Composition | `src/ish/paths.py` | The config and data directories of the user: XDG on Linux and macOS, `%APPDATA%` and `%LOCALAPPDATA%` on Windows |
 | Composition | `src/ish/runtime.py` | The directory where the processes of one user share files while they run |
 | Port | `src/ish/application/ports/parser.py` | `Parser` Protocol and `ParseError` |
 | Port | `src/ish/application/ports/embedder.py` | `Embedder` Protocol |

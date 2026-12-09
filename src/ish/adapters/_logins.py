@@ -4,7 +4,9 @@
 remote`` reads it when ``ISH_MCP_TOKEN`` is not set. The file holds a
 token, its user, and when it expires, and never a password. Only the
 user may read it: the file is created with mode 0600, and a file that
-another user can read is refused.
+another user can read is refused. Windows has no such mode bits, and
+its stat reports every file as readable by all. There the file sits in
+the profile of the user, which only that user can read.
 
 The file is not encrypted. The key of an encryption would sit on the
 same disk, so it would stop no reader that can read the file. The token
@@ -21,6 +23,8 @@ from urllib.parse import urlsplit, urlunsplit
 # Read and write for the user, and nothing for anyone else.
 FILE_MODE = 0o600
 DIRECTORY_MODE = 0o700
+# Windows reports no owner and no mode bits that ish can check.
+MODE_BITS = os.name == "posix"
 
 
 class TokenFileError(Exception):
@@ -101,7 +105,7 @@ class TokenFile:
             status = self.path.stat()
         except FileNotFoundError:
             return {}
-        if status.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
+        if MODE_BITS and status.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
             raise TokenFileError(
                 f"Other users can read the token file {self.path}. "
                 f"Run: chmod 600 {self.path}"
