@@ -56,6 +56,13 @@ def windows(text: str, size: int = WINDOW_CHARS) -> list[str]:
 
 
 def is_table(lines: list[str]) -> bool:
-    """Say whether most of *lines* are cells of a table, in AsciiDoc or Markdown."""
-    cells = sum(1 for line in lines if line.lstrip().startswith("|"))
-    return bool(lines) and cells >= TABLE_SHARE * len(lines)
+    """Say whether most of *lines* are cells of a table, in AsciiDoc or Markdown.
+
+    Leave out each comment line of AsciiDoc. No reader sees one, and the
+    tag lines that an include selects rows by sit around every row. In a
+    register file of 64 tag lines and 171 cells of 256 lines, they took
+    the share to 0.67, and each of its chunks got 28 windows.
+    """
+    shown = [line for line in lines if not line.lstrip().startswith("//")]
+    cells = sum(1 for line in shown if line.lstrip().startswith("|"))
+    return bool(shown) and cells >= TABLE_SHARE * len(shown)
