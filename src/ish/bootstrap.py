@@ -1183,7 +1183,11 @@ def build_search(
     elif identity is None:
         identity = repository_identity(resolved)
     _repository, checkout = identity
-    keep = build_result_filter(settings, settings_filters(settings), files=files)
+    # The filter of each call hides the hidden types, and a call that
+    # names one must still reach it.
+    keep = build_result_filter(
+        settings, settings_filters(settings), files=files, hide=False
+    )
 
     # An index that belongs to a tree above this one holds more than was
     # asked for, so keep the answers inside the path, or in a source
@@ -1348,6 +1352,8 @@ def build_result_filter(
     filters: Filters,
     vocabulary: Vocabulary | None = None,
     files: Files | None = None,
+    *,
+    hide: bool = True,
 ) -> ResultFilter:
     """Build the result filter from the registry and the configured types.
 
@@ -1356,12 +1362,20 @@ def build_result_filter(
     on a server, so ``under`` matches a file of a tree by the path a
     person sees, ``/NAME/path``, and never by its root on this machine.
     It also gives the labels ``label`` matches.
+
+    With *hide*, leave out the types of ``hidden_types``. A count of what
+    the tree holds passes False, so it counts those types too.
     """
     known = vocabulary or build_vocabulary(settings)
     shown = None if files is None else _shown_by(files)
     labels_of = build_labels(settings, files)
     return make_result_filter(
-        filters, known.categorize, known.resolve, shown, labels_of
+        filters,
+        known.categorize,
+        known.resolve,
+        shown,
+        labels_of,
+        settings.hidden_types if hide else (),
     )
 
 

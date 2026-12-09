@@ -8,7 +8,7 @@ filtered search still returns a full page.
 """
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -119,6 +119,7 @@ def build_result_filter(
     resolve: LanguageResolver | None = None,
     shown: Callable[[Path], str] | None = None,
     labels_of: Callable[[Path], frozenset[str]] | None = None,
+    hidden: Sequence[str] = (),
 ) -> ResultFilter:
     """Build the result filter, or None when nothing narrows the view.
 
@@ -140,6 +141,7 @@ def build_result_filter(
     """
     languages = frozenset((resolve or as_typed)(name) for name in filters.lang)
     types = frozenset(filters.type)
+    hide = frozenset() if types else frozenset(hidden)
     sort_into = categorize or category_of
     path_of = shown or Path.as_posix
     groups = [frozenset(_words(group)) for group in filters.label]
@@ -151,13 +153,15 @@ def build_result_filter(
             f"{filters.under!r}: {exc}"
         ) from exc
 
-    if not languages and not types and pattern is None and not groups:
+    if not languages and not types and pattern is None and not groups and not hide:
         return None
 
     def keep(chunk: Chunk) -> bool:
         if languages and chunk.language not in languages:
             return False
         if types and sort_into(chunk) not in types:
+            return False
+        if hide and sort_into(chunk) in hide:
             return False
         if groups:
             held = labels_of(chunk.path) if labels_of is not None else frozenset()

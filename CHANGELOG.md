@@ -10,6 +10,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `hidden_types` keeps a type out of a search, the picker, and `ish
+  list chunks`, unless `type:` names it. Register maps can then stay
+  out of the top of a search. An answer still reads the best chunks of
+  each hidden type, so it can give a reset value.
+
 - `ish list` names what a filter can find. `ish list types`, `ish list
   labels`, and `ish list sources` give each one with how many chunks it
   holds, and `ish list chunks` lists the chunks, as `ish` with no query

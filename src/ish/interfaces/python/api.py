@@ -36,7 +36,7 @@ from ish.application.answer import (
     AnswerCallback,
     AnswerQuestion,
 )
-from ish.application.candidates import candidates
+from ish.application.candidates import candidates, with_hidden
 from ish.application.files import Files
 from ish.application.filters import Filters, parse_query
 from ish.application.glossary import Glossary
@@ -451,6 +451,8 @@ class Ish:
         wide = self._reranker is not None
         limit = self.settings.rerank_candidates if wide else self.settings.ask_chunks
 
+        hidden = self.settings.hidden_types
+
         def narrowed(text: str, kinds: Sequence[str], count: int) -> list[Match]:
             return self.search(
                 text, count, lang=lang, under=under, type=kinds or type, label=label
@@ -460,7 +462,9 @@ class Ish:
             # A wide search keeps the best of each type for the rerank. A
             # type the caller asked for is the whole search.
             if wide and not type:
-                return candidates(narrowed, text, limit)
+                return candidates(narrowed, text, limit, hidden)
+            if not type:
+                return with_hidden(narrowed, text, limit, hidden)
             return narrowed(text, (), limit)
 
         found, reranker = search, self._reranker
@@ -817,11 +821,13 @@ class Ish:
             raise ValueError(
                 f"Cannot list {kind!r}. Choose one of: {', '.join(LISTINGS)}."
             )
+        # A count says what the tree holds, the hidden types too.
         keep = bootstrap.build_result_filter(
             self.settings,
             self.filters_of(query, lang=lang, under=under, type=type, label=label),
             self._words,
             self.files,
+            hide=False,
         )
         if not stored:
             self._ensure_indexed()
