@@ -766,6 +766,78 @@ class TestSources:
         assert settings.limit == 9
 
 
+class TestSourcePaths:
+    """A [[sources]] table names the paths of its source, as globs."""
+
+    TABLE = (
+        "path_labels = ['top=docs']\n"
+        "[[sources]]\n"
+        "name = 'acme/specs'\n"
+        "url = 'https://x/specs.git'\n"
+        "labels = ['board']\n"
+        "include = ['docs/**', 'regs/**']\n"
+        "exclude = ['**/old/**']\n"
+        "[[sources.paths]]\n"
+        "match = 'regs/**'\n"
+        "labels = ['registers', 'hw']\n"
+        "[[sources.paths]]\n"
+        "match = '/regs/**/*.yaml/'\n"
+        "type = 'regmap'\n"
+        "[[sources]]\n"
+        "name = 'fw'\n"
+        "url = 'https://x/fw.git'\n"
+    )
+
+    def test_each_rule_reaches_its_option(self, tmp_path) -> None:
+        _write(user_config_path(), self.TABLE)
+        settings = load_settings(start=tmp_path, environ={})
+        assert settings.sources == (
+            "acme/specs:board=https://x/specs.git",
+            "fw=https://x/fw.git",
+        )
+        assert settings.source_include == ("acme/specs=docs/**", "acme/specs=regs/**")
+        assert settings.source_exclude == ("acme/specs=**/old/**",)
+        assert settings.path_labels == ("top=docs", "registers,hw=acme/specs/regs/**")
+        assert settings.path_types == ("regmap=acme/specs/regs/**/*.yaml",)
+
+    def test_a_top_level_rule_that_is_one_text_keeps_its_place(self, tmp_path) -> None:
+        _write(
+            user_config_path(),
+            "path_types = 'doc=x'\n"
+            "[[sources]]\nname = 'fw'\nurl = 'https://x/fw.git'\n"
+            "[[sources.paths]]\nmatch = 'a'\ntype = 'code'\n",
+        )
+        settings = load_settings(start=tmp_path, environ={})
+        assert settings.path_types == ("doc=x", "code=fw/a")
+
+    @pytest.mark.parametrize(
+        ("rule", "message"),
+        [
+            ("include = 'docs/**'", "take a list"),
+            ("exclude = ['a=b']", "no '='"),
+            ("exclude = ['']", "no '='"),
+            ("paths = ['a']", "list of tables"),
+            ("paths = 'a'", "list of tables"),
+            ("paths = [{match = 'a', labels = ['x'], what = 1}]", "not 'what'"),
+            ("paths = [{match = 'a'}]", "needs match"),
+            ("paths = [{type = 'a'}]", "needs match"),
+        ],
+    )
+    def test_a_rule_of_the_wrong_shape_fails(self, tmp_path, rule, message) -> None:
+        _write(
+            user_config_path(),
+            f"[[sources]]\nname = 'fw'\nurl = 'https://x/fw.git'\n{rule}\n",
+        )
+        with pytest.raises(ConfigError, match=message):
+            load_settings(start=tmp_path, environ={})
+
+    def test_a_file_in_a_tree_does_not_set_include_or_exclude(self, tmp_path) -> None:
+        _write(tmp_path / CONFIG_FILENAME, self.TABLE)
+        settings = load_settings(start=tmp_path, environ={})
+        assert settings.source_include == ()
+        assert settings.source_exclude == ()
+
+
 class TestGrepable:
     """A grepable entry is a table in a file and one string elsewhere."""
 

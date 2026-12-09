@@ -799,3 +799,34 @@ def _fill(text: str, indent: str = "", hanging: str | None = None) -> str:
 
 def _one_line(text: str) -> str:
     return " ".join(text.split())
+
+
+def listing_lines(entries: Sequence[Mapping[str, object]]) -> list[str]:
+    """Return each source, label, or type of a listing as one line of columns.
+
+    Write the name, then the count of chunks. A source adds where it is
+    and its labels. Pad each column to its widest cell.
+    """
+    rows = [
+        [str(entry["name"]), str(entry["chunks"]), *_source_cells(entry)]
+        for entry in entries
+    ]
+    # Every row of one listing has the same columns.
+    widths = [max(len(cell) for cell in column) for column in zip(*rows, strict=True)]
+    return [
+        "  ".join(
+            cell.ljust(width) for cell, width in zip(row, widths, strict=True)
+        ).rstrip()
+        for row in rows
+    ]
+
+
+def _source_cells(entry: Mapping[str, object]) -> list[str]:
+    """Return where a source is and its labels, or nothing for a label or a type."""
+    if "server" not in entry:
+        return []
+    where = f"{entry['server']} {entry.get('where', '')}".rstrip()
+    if entry.get("revision"):
+        where += f"@{entry['revision']}"
+    labels = entry.get("labels")
+    return [where, ",".join(map(str, labels)) if isinstance(labels, list) else ""]

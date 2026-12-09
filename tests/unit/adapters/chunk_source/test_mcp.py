@@ -292,6 +292,33 @@ class TestServerWithoutTheTool:
             running.close()
 
 
+class TestServerWithoutTheListTool:
+    """A server older than the list tool says so, and names what to do."""
+
+    def test_the_error_tells_the_user_to_update_the_server(self) -> None:
+        running = _serving("search_code", lambda arguments: "")
+        try:
+            source = _source(running)
+            with pytest.raises(ChunkSourceError) as failure:
+                source.read("list", {"kind": "types"})
+            assert str(failure.value) == (
+                f"{source.host} has no list tool. Update ish on the server."
+            )
+        finally:
+            running.close()
+
+    def test_another_failure_of_the_tool_keeps_its_message(self) -> None:
+        def refuse(arguments: dict) -> str:
+            raise ValueError("Cannot list 'files'.")
+
+        running = _serving("list", refuse)
+        try:
+            with pytest.raises(ChunkSourceError, match="Cannot list 'files'"):
+                _source(running).read("list", {"kind": "files"})
+        finally:
+            running.close()
+
+
 class TestUnreadableAnswer:
     @pytest.mark.parametrize(
         "answer",

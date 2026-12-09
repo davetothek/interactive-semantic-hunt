@@ -41,6 +41,7 @@ from ish.application.files import Files
 from ish.application.filters import Filters, parse_query
 from ish.application.glossary import Glossary
 from ish.application.grepable import parse_grepable
+from ish.application.named_sources import parse_sources
 from ish.application.ports.language_model import LanguageModel
 from ish.application.ports.link import LinkResolver
 from ish.application.progress import ProgressCallback
@@ -105,6 +106,10 @@ def checks(
         "judge": reranker if cheap else model,
         "repairs": max(settings.repair_turns, 0),
     }
+
+
+LISTINGS = ("sources", "labels", "types")
+"""What ``Ish.listing()`` lists. A listing of chunks is ``Ish.chunks()``."""
 
 
 class Ish:
@@ -787,6 +792,83 @@ class Ish:
                 for entry in parse_grepable(self.settings.grepable)
             ],
         }
+
+    def listing(
+        self,
+        kind: str,
+        query: str = "",
+        *,
+        lang: Sequence[str] = (),
+        under: str = "",
+        type: Sequence[str] = (),
+        label: Sequence[str] = (),
+        stored: bool = False,
+    ) -> list[dict[str, object]]:
+        """Return each source, label, or type, with the chunks it holds.
+
+        *kind* is one of ``LISTINGS``. Count what the index holds,
+        narrowed by the filters as a search is. With *stored*, count it
+        without refreshing it first. Name
+        each source, label, and type the configuration gives, also one
+        that holds no chunk, so a rule that matches nothing shows.
+        Raise ``ValueError`` for another kind.
+        """
+        if kind not in LISTINGS:
+            raise ValueError(
+                f"Cannot list {kind!r}. Choose one of: {', '.join(LISTINGS)}."
+            )
+        keep = bootstrap.build_result_filter(
+            self.settings,
+            self.filters_of(query, lang=lang, under=under, type=type, label=label),
+            self._words,
+            self.files,
+        )
+        if not stored:
+            self._ensure_indexed()
+        chunks = self._use_case.all_chunks(keep)
+        if kind == "sources":
+            return self._sources_listed(chunks)
+        if kind == "labels":
+            return self._labels_listed(chunks)
+        return self._types_listed(chunks)
+
+    def _sources_listed(self, chunks: Sequence[Chunk]) -> list[dict[str, object]]:
+        """Return each source of the configuration, with the chunks it holds."""
+        named = [self.files.name_of(chunk.path) or "" for chunk in chunks]
+        found: list[dict[str, object]] = []
+        for tree in parse_sources(self.settings.sources):
+            inside = tree.name + "/"
+            found.append(
+                {
+                    "name": tree.name,
+                    "server": tree.kind if tree.url else "disk",
+                    "where": tree.url or tree.path,
+                    "revision": tree.revision,
+                    "labels": list(tree.labels),
+                    "chunks": sum(1 for name in named if name.startswith(inside)),
+                }
+            )
+        return found
+
+    def _labels_listed(self, chunks: Sequence[Chunk]) -> list[dict[str, object]]:
+        """Return each label, with the chunks that hold it, sorted by name."""
+        labels_of = bootstrap.build_labels(self.settings, self.files)
+        counts = dict.fromkeys(completion.labels(self.settings), 0)
+        held: dict[Path, frozenset[str]] = {}
+        for chunk in chunks:
+            if chunk.path not in held:
+                held[chunk.path] = labels_of(chunk.path)
+            for found in held[chunk.path]:
+                counts[found] = counts.get(found, 0) + 1
+        return [{"name": name, "chunks": counts[name]} for name in sorted(counts)]
+
+    def _types_listed(self, chunks: Sequence[Chunk]) -> list[dict[str, object]]:
+        """Return each type, built-in ones first, with the chunks it holds."""
+        counts = dict.fromkeys(completion.types(self.settings), 0)
+        for chunk in chunks:
+            kind = self._words.categorize(chunk)
+            counts[kind] = counts.get(kind, 0) + 1
+        return [{"name": name, "chunks": count} for name, count in counts.items()]
 
     def _indexes(self) -> list[Path]:
         """Return the tree of each index a search here reads.

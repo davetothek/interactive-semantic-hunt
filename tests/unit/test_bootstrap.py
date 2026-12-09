@@ -8,9 +8,11 @@ import pytest
 
 from ish import bootstrap
 from ish.adapters.parser import PARSERS
+from ish.application.globs import SourceGlobs
 from ish.application.ports.parser import Parser
 from ish.application.ports.vector_store import StoreBusy
 from ish.application.scan import Scan
+from ish.domain.chunk import Chunk
 from ish.settings import (
     CONFIG_BASENAME,
     CONFIG_DIRNAME,
@@ -2230,3 +2232,82 @@ class TestTreesOnAServer:
             project / "b/two.py",
             self.root() / "docs/spec.py",
         }
+
+
+class TestSourceGlobs:
+    """A scan gets the include and exclude globs of every source."""
+
+    def test_no_source_gives_none(self) -> None:
+        assert bootstrap.source_globs(Settings()) == []
+
+    def test_each_place_with_globs_gives_its_own(self, tmp_path: Path) -> None:
+        settings = Settings(
+            sources=(
+                f"hw={tmp_path}",
+                f"inner={tmp_path / 'inner'}",
+                f"bare={tmp_path / 'bare'}",
+            ),
+            source_include=("hw=docs/**", "inner=x"),
+            source_exclude=("hw=**/old/**",),
+        )
+        assert bootstrap.source_globs(settings) == [
+            SourceGlobs(tmp_path.resolve(), ("docs/**",), ("**/old/**",)),
+            SourceGlobs((tmp_path / "inner").resolve(), ("x",), ()),
+        ]
+
+    def test_a_tree_on_a_server_gives_its_globs(self, tmp_path: Path) -> None:
+        settings = Settings(
+            cache_dir=str(tmp_path),
+            sources=("fw=https://x.invalid/fw.git",),
+            source_exclude=("fw = gen/**",),
+        )
+        root = bootstrap.tree_base(settings) / "fw"
+        assert bootstrap.source_globs(settings) == [SourceGlobs(root, (), ("gen/**",))]
+
+    def test_a_glob_of_a_name_no_source_has_is_refused(self, tmp_path: Path) -> None:
+        settings = Settings(sources=(f"hw={tmp_path}",), source_include=("fw=a",))
+        with pytest.raises(ValueError, match="'source_include' option names 'fw'"):
+            bootstrap.source_globs(settings)
+
+    def test_a_scan_above_the_source_applies_them(self, tmp_path: Path) -> None:
+        source = tmp_path / "hw"
+        (source / "old").mkdir(parents=True)
+        (source / "a.md").write_text("# A\n")
+        (source / "old" / "b.md").write_text("# B\n")
+        settings = Settings(
+            git=False, sources=(f"hw={source}",), source_exclude=("hw=old",)
+        )
+        scan = bootstrap.build_scan(settings, tmp_path, identity=(None, None))
+        assert [p.name for p in scan.discover(tmp_path)] == ["a.md"]
+
+
+class TestPathRules:
+    """A glob of path_labels and path_types matches the name of a path."""
+
+    def test_a_type_glob_sorts_a_file_of_a_place(self, tmp_path: Path) -> None:
+        settings = Settings(sources=(f"hw={tmp_path}",), path_types=("regmap=hw/regs",))
+        sort_into = bootstrap.build_vocabulary(settings).categorize
+        path = tmp_path.resolve() / "regs" / "a.yaml"
+        chunk = Chunk(
+            path=path,
+            text="x",
+            kind="document",
+            language="yaml",
+            symbol="a",
+            start_line=1,
+            end_line=1,
+        )
+        assert sort_into(chunk) == "regmap"
+
+    def test_labels_join_the_source_and_each_glob(self, tmp_path: Path) -> None:
+        settings = Settings(
+            sources=(f"hw:board={tmp_path}",), path_labels=("registers=hw/regs",)
+        )
+        labels_of = bootstrap.build_labels(settings, bootstrap.build_files(settings))
+        path = tmp_path.resolve() / "regs" / "a.yaml"
+        assert labels_of(path) == {"board", "registers"}
+        assert labels_of(tmp_path.resolve() / "b.md") == {"board"}
+
+    def test_with_no_files_only_the_globs_give_labels(self) -> None:
+        labels_of = bootstrap.build_labels(Settings(path_labels=("gen=gen",)))
+        assert labels_of(Path("/p/gen/a.c")) == {"gen"}

@@ -57,6 +57,7 @@ class TestTools:
             "search_code",
             "ask",
             "list_chunks",
+            "list",
             "index_status",
             "complete_filter",
         ]
@@ -184,6 +185,17 @@ class TestTheToolsThatRead:
             ("list_chunks", {}),
         ]
 
+    def test_list_sends_the_kind_and_the_filters_of_the_call(
+        self, server: Server
+    ) -> None:
+        tools = _tools(under="src")
+        assert tools.listing({"kind": "labels", "type": ["doc"]}) == "read"
+        assert tools.listing({}) == "read"
+        assert server.reads == [
+            ("list", {"kind": "labels", "type": ["doc"]}),
+            ("list", {"kind": ""}),
+        ]
+
     def test_index_status_sends_nothing(self, server: Server) -> None:
         assert _tools().index_status({}) == "read"
         assert server.reads == [("index_status", {})]
@@ -196,7 +208,9 @@ class TestTheToolsThatRead:
             ("complete_filter", {"query": ""}),
         ]
 
-    @pytest.mark.parametrize("name", ["list_chunks", "index_status", "complete_filter"])
+    @pytest.mark.parametrize(
+        "name", ["list_chunks", "listing", "index_status", "complete_filter"]
+    )
     def test_a_path_is_refused(self, name: str, server: Server) -> None:
         with pytest.raises(ValueError, match=NO_PATH):
             getattr(_tools(), name)({"path": "/srv/docs", "query": "x"})

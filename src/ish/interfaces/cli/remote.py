@@ -9,19 +9,21 @@ module, so a search of a local tree does not import it.
 """
 
 import argparse
+import json
 import logging
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ish.interfaces.busy import Ticker
-from ish.interfaces.cli.args import add_settings_options
+from ish.interfaces.cli.args import LISTED, add_settings_options
 from ish.interfaces.cli.main import report_step, show_answer, streamed, versions
 from ish.interfaces.format import (
     answer_usage,
     format_answer,
     format_brief,
     format_usage,
+    listing_lines,
 )
 from ish.interfaces.log import resolve_color, setup_logging
 from ish.interfaces.python.remote import RemoteIsh
@@ -43,7 +45,8 @@ MCP = "mcp"
 LOGIN = "login"
 LOGOUT = "logout"
 CHAT = "chat"
-COMMANDS = (SEARCH, ASK, MCP, LOGIN, LOGOUT, CHAT)
+LIST = "list"
+COMMANDS = (SEARCH, ASK, MCP, LOGIN, LOGOUT, CHAT, LIST)
 
 # The commands that take no text, no filter, and no --brief.
 _BARE = (MCP, LOGIN, LOGOUT, CHAT)
@@ -86,7 +89,8 @@ _USAGE = (
     "       %(prog)s mcp [options]\n"
     "       %(prog)s login [--method NAME] [--user NAME] [options]\n"
     "       %(prog)s logout [options]\n"
-    "       %(prog)s chat [--full] [options]"
+    "       %(prog)s chat [--full] [options]\n"
+    "       %(prog)s list [chunks|sources|labels|types] [options]"
 )
 
 _DESCRIPTION = (
@@ -101,6 +105,8 @@ _DESCRIPTION = (
     "  logout          Delete the login token of the server.\n"
     "  chat            Chat about the tree of the server, with the language\n"
     "                  model of this machine.\n"
+    "  list [KIND]     List the chunks, sources, labels, or types of the\n"
+    "                  server, each with how many chunks it holds.\n"
     "\n"
     f"--url, {REMOTE_ENV_VAR}, or `remote` in the user config file names the\n"
     "server, in that order. A config file in a tree names no server. The\n"
@@ -109,7 +115,7 @@ _DESCRIPTION = (
 
 _USE = (
     "Use: ish remote search QUERY, ish remote ask QUESTION, ish remote chat, "
-    "ish remote mcp, ish remote login, or ish remote logout"
+    "ish remote list, ish remote mcp, ish remote login, or ish remote logout"
 )
 
 
@@ -173,6 +179,8 @@ def _problem(args: argparse.Namespace, settings: Settings) -> str:
         return no_server
     if args.command in _BARE:
         return _bare_problem(args)
+    if args.command == LIST:
+        return _list_problem(args)
     if args.method or args.user:
         return "--method and --user are options of ish remote login."
     if args.full:
@@ -217,6 +225,50 @@ def _bare_problem(args: argparse.Namespace) -> str:
     if command != CHAT and args.full:
         return "--full is an option of ish remote chat."
     return ""
+
+
+def _list_problem(args: argparse.Namespace) -> str:
+    """Return what is wrong with a line of ``ish remote list``, or nothing."""
+    if len(args.words) > 1 or (args.words and args.words[0] not in LISTED):
+        return f"ish remote list takes one of {', '.join(LISTED)}, and no path."
+    if args.brief or args.full or args.method or args.user:
+        return "ish remote list takes no --brief, --full, --method, or --user."
+    return ""
+
+
+def listing(
+    settings: Settings,
+    kind: str,
+    *,
+    lang: Sequence[str] = (),
+    under: str = "",
+    type: Sequence[str] = (),
+    label: Sequence[str] = (),
+) -> int:
+    """Print the chunks, sources, labels, or types of the server. Return an exit code.
+
+    Name the server on stderr, as a search does.
+    """
+    narrowing = {"lang": lang, "under": under, "type": type, "label": label}
+    try:
+        remote = RemoteIsh(settings)
+        if kind == LISTED[0]:
+            given: dict[str, object] = {
+                name: list(value) if isinstance(value, tuple) else value
+                for name, value in narrowing.items()
+                if value
+            }
+            text = remote.read("list_chunks", given | {"format": settings.format})
+        else:
+            reply = json.loads(remote.listing(kind, **narrowing))
+            text = "\n".join(listing_lines(reply["entries"]))
+    except Exception as exc:
+        return _failed(exc)
+    if text:
+        sys.stdout.write(f"{text}\n")
+        sys.stdout.flush()
+    sys.stderr.write(f"{versions(remote.version, remote.host)}\n")
+    return 0
 
 
 def search(
@@ -518,4 +570,7 @@ def main(argv: list[str] | None = None) -> int:
         return chat(settings, full=args.full, narrowing=narrowing)
     if args.command == ASK:
         return ask(settings, args.words[0], brief=args.brief, **narrowing)
+    if args.command == LIST:
+        kind = args.words[0] if args.words else LISTED[0]
+        return listing(settings, kind, **narrowing)
     return search(settings, args.words[0], **narrowing)

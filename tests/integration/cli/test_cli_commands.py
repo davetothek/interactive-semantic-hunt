@@ -337,3 +337,43 @@ class TestChat:
         self._typed(monkeypatch, QUESTION)
         assert main(["chat", "--cache-dir", str(project / "idx")]) == 1
         assert "Set language_model" in caplog.text
+
+
+class TestList:
+    """`ish list` names the chunks, sources, labels, and types of a tree."""
+
+    def test_chunks_are_what_a_line_with_no_query_lists(
+        self, project: Path, capsys
+    ) -> None:
+        assert main(["list", "chunks", str(project), *FLAGS]) == 0
+        listed = capsys.readouterr().out
+        assert main([str(project), *FLAGS]) == 0
+        assert listed == capsys.readouterr().out
+
+    def test_types_give_each_count_in_columns(self, project: Path, capsys) -> None:
+        flags = [*FLAGS, "--path-types", "story=docs/other.md"]
+        assert main(["list", "types", str(project), *flags]) == 0
+        assert capsys.readouterr().out.splitlines() == [
+            "code    0",
+            "doc     1",
+            "test    0",
+            "config  0",
+            "story   1",
+        ]
+
+    def test_labels_of_a_glob_are_counted(self, project: Path, capsys) -> None:
+        flags = [*FLAGS, "--path-labels", "boot=boot.md"]
+        assert main(["list", "labels", str(project), *flags]) == 0
+        assert capsys.readouterr().out == "boot  1\n"
+
+    def test_a_source_gives_where_it_is_and_its_labels(
+        self, project: Path, capsys
+    ) -> None:
+        flags = [*FLAGS, "--sources", f"docs:a,b={project / 'docs'}"]
+        assert main(["list", "sources", str(project), *flags]) == 0
+        where = project / "docs"
+        assert capsys.readouterr().out == f"docs  2  disk {where}  a,b\n"
+
+    def test_no_source_prints_nothing(self, project: Path, capsys) -> None:
+        assert main(["list", "sources", str(project), *FLAGS]) == 0
+        assert capsys.readouterr().out == ""

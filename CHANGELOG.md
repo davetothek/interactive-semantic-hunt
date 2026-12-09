@@ -8,6 +8,23 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+
+- `ish list` names what a filter can find. `ish list types`, `ish list
+  labels`, and `ish list sources` give each one with how many chunks it
+  holds, and `ish list chunks` lists the chunks, as `ish` with no query
+  does. The MCP tool `list` and `ish remote list` give the same
+  listings. A server leaves out where each of its sources is.
+- A `[[sources]]` entry takes `include` and `exclude`, as lists of
+  globs from the root of the source. `include` replaces the `include`
+  option for that source, and `exclude` adds to the `exclude` option.
+- A `[[sources.paths]]` table gives `labels` or a `type` to the paths
+  its `match` glob names. The options `path_labels` and `path_types` do
+  the same outside a source, and match the end of a path.
+- A type can be a new word, such as `regmap`, in `type_patterns` and in
+  `path_types`. A chunk still has exactly one type. `type:` completes
+  each type the rules name, and `label:` each label of a glob.
+
 ### Changed
 
 - `/open N` in `ish remote chat` opens a source of the server in
@@ -19,7 +36,17 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   and sends them with every question, follow-ups included. A filter
   word in a question still wins.
 
+- `ish list` is a command. Search for the word with `ish search list`.
+- The `type` argument of the MCP tools takes any type, not only `code`,
+  `doc`, `test`, and `config`.
+
 ### Fixed
+
+- A process looks up the address of a host once, and uses it for 10
+  minutes. Each request of a git source, a login, and `ish remote`
+  looked the host up again. On a server whose DNS never answered the
+  IPv6 query of the Bitbucket host, one file cost 16 lookups of 5.5 s:
+  105 s to read, now 25 s. A chat gave up before the answer.
 
 - An AsciiDoc table with tag comments around its rows gets no
   windows, as any other table. The comment lines are left out when ish
