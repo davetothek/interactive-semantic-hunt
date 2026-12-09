@@ -1,6 +1,6 @@
 """Test how a long chunk of a document divides into windows."""
 
-from ish.application.windows import WINDOW_CHARS, windows
+from ish.application.windows import WINDOW_CHARS, is_table, windows
 
 
 def lines(count: int, width: int = 90) -> str:
@@ -68,3 +68,33 @@ class TestTablesGetNoWindows:
             f"Sentence {n} of the section says one thing.\n" for n in range(30)
         )
         assert windows(prose + "|A |B\n|C |D\n")
+
+
+class TestTheTagLinesOfATableAreNotProse:
+    """The tag comments around each row made a register file read as prose.
+
+    A register file brackets each register with a tag and an end tag, so
+    an include can take one row. Over the register files of one tree,
+    the comments put 1,161 chunks under the share of a table, and they
+    held 26,487 windows where 4,079 were left once the comments counted
+    for nothing.
+    """
+
+    def test_a_table_whose_rows_carry_tags_gets_no_window(self) -> None:
+        rows = "".join(
+            f"// tag::REG_{n:03d}[]\n|REG_{n:03d}\n|u3.8\n"
+            f"|Knot point {n} for the gain\nA line that the cell runs on with.\n"
+            f"// end::REG_{n:03d}[]\n"
+            for n in range(40)
+        )
+        assert windows(rows) == []
+
+    def test_comments_alone_are_no_table(self) -> None:
+        assert not is_table(["// one", "// two"])
+
+    def test_prose_with_comments_keeps_its_windows(self) -> None:
+        prose = "".join(
+            f"// note {n}\nSentence {n} of the section says one thing.\n"
+            for n in range(30)
+        )
+        assert windows(prose)
