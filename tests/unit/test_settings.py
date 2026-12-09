@@ -775,6 +775,8 @@ class TestSourcePaths:
         "name = 'acme/specs'\n"
         "url = 'https://x/specs.git'\n"
         "labels = ['board']\n"
+        "include = ['docs/**', 'regs/**']\n"
+        "exclude = ['**/old/**']\n"
         "[[sources.paths]]\n"
         "match = 'regs/**'\n"
         "labels = ['registers', 'hw']\n"
@@ -793,6 +795,8 @@ class TestSourcePaths:
             "acme/specs:board=https://x/specs.git",
             "fw=https://x/fw.git",
         )
+        assert settings.source_include == ("acme/specs=docs/**", "acme/specs=regs/**")
+        assert settings.source_exclude == ("acme/specs=**/old/**",)
         assert settings.path_labels == ("top=docs", "registers,hw=acme/specs/regs/**")
         assert settings.path_types == ("regmap=acme/specs/regs/**/*.yaml",)
 
@@ -809,9 +813,9 @@ class TestSourcePaths:
     @pytest.mark.parametrize(
         ("rule", "message"),
         [
-            ("paths = [{match = 'a=b', type = 'x'}]", "no '='"),
-            ("paths = [{match = '', type = 'x'}]", "no '='"),
-            ("paths = [{match = 'a', labels = 'x'}]", "take a list"),
+            ("include = 'docs/**'", "take a list"),
+            ("exclude = ['a=b']", "no '='"),
+            ("exclude = ['']", "no '='"),
             ("paths = ['a']", "list of tables"),
             ("paths = 'a'", "list of tables"),
             ("paths = [{match = 'a', labels = ['x'], what = 1}]", "not 'what'"),
@@ -826,6 +830,12 @@ class TestSourcePaths:
         )
         with pytest.raises(ConfigError, match=message):
             load_settings(start=tmp_path, environ={})
+
+    def test_a_file_in_a_tree_does_not_set_include_or_exclude(self, tmp_path) -> None:
+        _write(tmp_path / CONFIG_FILENAME, self.TABLE)
+        settings = load_settings(start=tmp_path, environ={})
+        assert settings.source_include == ()
+        assert settings.source_exclude == ()
 
 
 class TestGrepable:

@@ -327,7 +327,7 @@ class Settings:
             "other URLs name git. With no revision, follow the newest commit. "
             "NAME:LABEL,LABEL gives labels for label:. "
             "A file takes a [[sources]] table with name, url or path, "
-            "revision, link, labels, and [[sources.paths]] "
+            "revision, link, labels, include, exclude, and [[sources.paths]] "
             "tables of match with labels or type, "
             "a template of the web page of a file with {path}, {start}, and "
             "{end}.",
@@ -335,6 +335,28 @@ class Settings:
             split="\n",
             nargs="+",
             metavar="NAME[:LABELS]=URL[=REV[=LINK]]|NAME[:LABELS]=PATH",
+        ),
+    )
+    source_include: tuple[str, ...] = field(
+        default=(),
+        metadata=_opt(
+            INDEXED,
+            "Index only the paths of a source that a glob matches, as "
+            "'NAME=glob'. They replace include for that source. A "
+            "[[sources]] table takes them as include.",
+            nargs="+",
+            metavar="NAME=GLOB",
+        ),
+    )
+    source_exclude: tuple[str, ...] = field(
+        default=(),
+        metadata=_opt(
+            INDEXED,
+            "Never index the paths of a source that a glob matches, as "
+            "'NAME=glob'. They add to exclude. A [[sources]] table takes "
+            "them as exclude.",
+            nargs="+",
+            metavar="NAME=GLOB",
         ),
     )
     context_tokens: int = field(
@@ -1138,18 +1160,19 @@ def _accept(source: str, raw: Mapping[str, Any]) -> dict[str, Any]:
 
 # The keys of a [[sources]] table that are options of their own, and
 # the keys of each of its [[sources.paths]] tables.
-_SPREAD = ("paths",)
+_SPREAD = ("include", "exclude", "paths")
 _PATH_KEYS = ("match", "labels", "type")
 
 
 def _spread_sources(source: str, raw: Mapping[str, Any]) -> Mapping[str, Any]:
     """Move the path rules of each [[sources]] table into the options that hold them.
 
-    Each [[sources.paths]] table becomes a ``path_labels`` or a
-    ``path_types`` entry, with its glob under the name of the source.
-    The rules of a file come after those the file gives at the top
-    level. Raise ``ConfigError`` for a rule that is not a list of globs
-    or a table of those keys.
+    ``include`` and ``exclude`` become ``source_include`` and
+    ``source_exclude`` entries of ``NAME=glob``. Each [[sources.paths]]
+    table becomes a ``path_labels`` or a ``path_types`` entry, with its
+    glob under the name of the source. The rules of a file come after
+    those the file gives at the top level. Raise ``ConfigError`` for a
+    rule that is not a list of globs or a table of those keys.
     """
     tables = raw.get("sources")
     if not isinstance(tables, list):
@@ -1165,6 +1188,9 @@ def _spread_sources(source: str, raw: Mapping[str, Any]) -> Mapping[str, Any]:
         rest = {key: value for key, value in table.items() if key not in _SPREAD}
         sources.append(rest)
         try:
+            for key in ("include", "exclude"):
+                for glob in _globs(table.get(key, [])):
+                    added.setdefault(f"source_{key}", []).append(f"{name}={glob}")
             for rule in _path_tables(table.get("paths", [])):
                 glob = f"{name}/{_glob(rule['match']).strip('/')}"
                 if "labels" in rule:
@@ -1188,7 +1214,7 @@ def _spread_sources(source: str, raw: Mapping[str, Any]) -> Mapping[str, Any]:
 def _globs(value: Any) -> list[str]:
     """Return *value*, a list of words or globs, or raise ``TypeError``."""
     if not isinstance(value, list):
-        raise TypeError("labels take a list")
+        raise TypeError("include, exclude, and labels take a list")
     return [_glob(item) for item in value]
 
 
@@ -1286,6 +1312,8 @@ def _file_options(path: Path) -> Mapping[str, Any]:
 # the user go.
 NOT_FROM_A_TREE = (
     "sources",
+    "source_include",
+    "source_exclude",
     "trusted_proxy",
     "prompt_dir",
     "ask_trace",

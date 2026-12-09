@@ -477,6 +477,54 @@ class TestPathFilters:
         with pytest.raises(ValueError, match="'exclude'"):
             Scan(parsers=[FakeParser()], exclude=["(unclosed"])
 
+
+class TestSourceGlobs:
+    """The globs of a source match from its root, whatever the scan root is."""
+
+    @pytest.fixture()
+    def tree(self, tmp_path: Path) -> Path:
+        for name in ("app.py", "docs/a.py", "docs/old/b.py", "regs/r.py"):
+            (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / name).write_text("pass\n")
+        return tmp_path
+
+    def _names(self, tree: Path, root: Path | None = None, **kwargs) -> list[str]:
+        scanner = Scan(parsers=[FakeParser()], root=root or tree, source=tree, **kwargs)
+        found = scanner.discover(root or tree)
+        return sorted(p.relative_to(tree).as_posix() for p in found)
+
+    def test_an_include_glob_keeps_only_what_it_names(self, tree: Path) -> None:
+        found = self._names(tree, source_include=["docs/**", "regs"])
+        assert found == ["docs/a.py", "docs/old/b.py", "regs/r.py"]
+
+    def test_an_exclude_glob_adds_to_the_exclude_patterns(self, tree: Path) -> None:
+        found = self._names(tree, exclude=["/regs/"], source_exclude=["**/old/**"])
+        assert found == ["app.py", "docs/a.py"]
+
+    def test_an_include_glob_replaces_the_include_patterns(self, tree: Path) -> None:
+        found = self._names(tree, include=[r"app\.py$"], source_include=["docs/*.py"])
+        assert found == ["docs/a.py"]
+
+    def test_a_scan_of_a_folder_matches_from_the_source(self, tree: Path) -> None:
+        found = self._names(tree, tree / "docs", source_exclude=["docs/old"])
+        assert found == ["docs/a.py"]
+
+    def test_a_path_outside_the_source_is_matched_whole(self, tmp_path: Path) -> None:
+        scanner = Scan(
+            parsers=[FakeParser()], source=tmp_path / "x", source_exclude=["**/b.py"]
+        )
+        assert not scanner.accepts(tmp_path / "b.py")
+        assert scanner.accepts(tmp_path / "a.py")
+
+    def test_with_no_source_the_whole_path_is_matched(self, tmp_path: Path) -> None:
+        scanner = Scan(parsers=[FakeParser()], source_include=["**/keep/*.py"])
+        assert scanner.accepts(tmp_path / "keep" / "a.py")
+        assert not scanner.accepts(tmp_path / "a.py")
+
+    def test_an_empty_glob_names_the_option(self) -> None:
+        with pytest.raises(ValueError, match="'source_exclude'"):
+            Scan(parsers=[FakeParser()], source_exclude=["/"])
+
     def test_invalid_include_regex(self) -> None:
         with pytest.raises(ValueError, match="'include'"):
             Scan(parsers=[FakeParser()], include=["*bad"])

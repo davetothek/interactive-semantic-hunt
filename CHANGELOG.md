@@ -10,6 +10,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- A `[[sources]]` entry takes `include` and `exclude`, as lists of
+  globs from the root of the source. `include` replaces the `include`
+  option for that source, and `exclude` adds to the `exclude` option.
 - A `[[sources.paths]]` table gives `labels` or a `type` to the paths
   its `match` glob names. The options `path_labels` and `path_types` do
   the same outside a source, and match the end of a path.
