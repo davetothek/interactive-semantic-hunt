@@ -124,6 +124,24 @@ starting a second index of the same files.
 nvim $(ish -i src/)
 ```
 
+## List what a tree holds
+
+`ish list` names what a filter can find:
+
+```sh
+ish list                # each chunk, as `ish` with no query does
+ish list types          # each type, with how many chunks it holds
+ish list labels         # each label of a source or of a glob
+ish list sources        # each source: where it is, and its labels
+ish list labels --type doc
+```
+
+A type or a label of the configuration shows with 0 when no chunk has
+it, so a rule that matches nothing is easy to see. The filters narrow
+each count. Over MCP the `list` tool gives the same listings as JSON,
+and `ish remote list` reads them from a server. A server leaves out
+where each of its sources is.
+
 ## Ask a question
 
 `ish ask` answers a question from the chunks a search finds:
@@ -371,6 +389,7 @@ export ISH_MCP_TOKEN="<the token of the server>"
 ish remote search "watchdog period"
 ish remote ask "how is the watchdog configured"
 ish remote ask --brief "how long is the watchdog period"
+ish remote list labels
 ```
 
 A config file in a tree does not name a server. ish ignores its `remote`,

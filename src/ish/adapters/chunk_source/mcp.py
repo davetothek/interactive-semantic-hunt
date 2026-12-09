@@ -81,7 +81,14 @@ class McpChunkSource:
         """Return the text that the read-only *tool* of the server answers with."""
         if tool not in READ_TOOLS:
             raise ChunkSourceError(f"{tool!r} is not a tool that reads the server.")
-        return self._call(tool, dict(arguments))
+        try:
+            return self._call(tool, dict(arguments))
+        except ChunkSourceError as exc:
+            if str(exc).startswith(UNKNOWN_TOOL):
+                raise ChunkSourceError(
+                    f"{self.host} has no {tool} tool. Update ish on the server."
+                ) from exc
+            raise
 
     def sources(
         self,
