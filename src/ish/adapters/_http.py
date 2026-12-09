@@ -9,6 +9,10 @@ The HTTP client costs 20 ms to import, which a search never pays, so the
 imports run inside the call.
 """
 
+import socket
+import threading
+import time
+from collections.abc import Callable
 from typing import Any
 
 
@@ -79,6 +83,78 @@ def post_json(
 # The status codes of a redirect.
 REDIRECTS = (301, 302, 303, 307, 308)
 
+# How long an address of a host is used before it is looked up again.
+# On one server, every lookup of a Bitbucket host waited 5 to 8 s for an
+# IPv6 answer that never came, and a request looked the host up again.
+# One file of a git source cost 16 lookups, 88 s of 107 s.
+ADDRESS_SECONDS = 600.0
+
+Lookup = Callable[[str, int], list[Any]]
+
+
+class Addresses:
+    """Remember the addresses of each host, so a request skips the lookup.
+
+    Look a host up once, and use what came back for ``ADDRESS_SECONDS``.
+    Forget a host when no address of it takes a connection, so the next
+    request looks it up again.
+    """
+
+    def __init__(
+        self,
+        lookup: Lookup | None = None,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._lookup = lookup or (
+            lambda host, port: socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)
+        )
+        self._clock = clock
+        self._found: dict[tuple[str, int], tuple[float, list[Any]]] = {}
+        self._lock = threading.Lock()
+
+    def connect(
+        self,
+        address: tuple[str, int],
+        timeout: object = None,
+        source_address: tuple[str, int] | None = None,
+        **_more: Any,
+    ) -> socket.socket:
+        """Return a socket connected to *address*, as ``socket.create_connection``.
+
+        Raise ``OSError`` when no address of the host takes a connection.
+        """
+        host, port = address
+        key = (host, int(port))
+        with self._lock:
+            held = self._found.get(key)
+        now = self._clock()
+        if held is None or now - held[0] > ADDRESS_SECONDS:
+            held = (now, self._lookup(host, int(port)))
+            with self._lock:
+                self._found[key] = held
+        failure: OSError = OSError(f"{host} has no address")
+        for family, kind, protocol, _name, place in held[1]:
+            sock = socket.socket(family, kind, protocol)
+            try:
+                # http.client passes a marker object for "no timeout".
+                if isinstance(timeout, int | float):
+                    sock.settimeout(timeout)
+                if source_address is not None:
+                    sock.bind(source_address)
+                sock.connect(place)
+            except OSError as exc:
+                sock.close()
+                failure = exc
+                continue
+            return sock
+        with self._lock:
+            self._found.pop(key, None)
+        raise failure
+
+
+ADDRESSES = Addresses()
+"""The addresses every request of this process shares."""
+
 
 def open_without_redirects(request: Any, timeout: float) -> Any:
     """Open *request* and return the response. Follow no redirect.
@@ -94,13 +170,35 @@ def open_without_redirects(request: Any, timeout: float) -> Any:
     goes over plain http only to this machine. An https request may use
     a proxy, which then carries the TLS of the server unread.
     """
+    import http.client
     import urllib.request
 
     class _Stay(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, req, fp, code, msg, headers, newurl):
             return None
 
-    handlers: list[Any] = [_Stay]
+    # Connect through the addresses the process remembers. The TLS of
+    # https still names the host, so its certificate is checked as before.
+    class _Plain(http.client.HTTPConnection):
+        def __init__(self, *args: Any, **named: Any) -> None:
+            super().__init__(*args, **named)
+            self._create_connection = ADDRESSES.connect
+
+    class _Secure(http.client.HTTPSConnection):
+        def __init__(self, *args: Any, **named: Any) -> None:
+            super().__init__(*args, **named)
+            self._create_connection = ADDRESSES.connect
+
+    class _OpenPlain(urllib.request.HTTPHandler):
+        def http_open(self, req):
+            return self.do_open(_Plain, req)
+
+    class _OpenSecure(urllib.request.HTTPSHandler):
+        def https_open(self, req):
+            # With no context, the connection checks the certificate.
+            return self.do_open(_Secure, req)
+
+    handlers: list[Any] = [_Stay, _OpenPlain, _OpenSecure]
     if request.type == "http":
         handlers.append(urllib.request.ProxyHandler({}))
     return urllib.request.build_opener(*handlers).open(request, timeout=timeout)

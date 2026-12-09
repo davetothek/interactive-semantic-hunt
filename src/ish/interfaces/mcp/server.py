@@ -43,7 +43,7 @@ from ish.interfaces.format import (
 from ish.interfaces.log import setup_logging
 from ish.interfaces.mcp.protocol import Server, Tool
 from ish.interfaces.mcp.transport import TOKEN_VARIABLE, HttpTransport
-from ish.interfaces.python.api import Ish
+from ish.interfaces.python.api import LISTINGS, Ish
 from ish.settings import Settings, choices_of, load_settings
 
 log = logging.getLogger("ish.mcp")
@@ -136,19 +136,21 @@ _QUERY_PROPERTIES: dict[str, dict[str, Any]] = {
     },
     "type": {
         "type": "array",
-        "items": {"type": "string", "enum": list(TYPES)},
+        "items": {"type": "string"},
         "description": (
-            "Return results only of these kinds. Use doc for prose, test "
-            "for tests and fixtures, config for YAML and JSON settings."
+            f"Return results only of these kinds: {', '.join(TYPES)}, or a "
+            "type the tree names. Use doc for prose, test for tests and "
+            "fixtures, config for YAML and JSON settings. The list tool "
+            "with kind types names every type."
         ),
     },
     "label": {
         "type": "array",
         "items": {"type": "string"},
         "description": (
-            "Return results only from sources with these labels. An item "
-            "such as hwe,specs takes either label, and each item must "
-            "match. A directory with no source entry has no label."
+            "Return results only from sources and paths with these labels. "
+            "An item such as board,specs takes either label, and each item "
+            "must match. The list tool with kind labels names every label."
         ),
     },
     "format": {
@@ -507,6 +509,22 @@ class IshTools:
             render(chunk, shape, base=root, files=session.files) for chunk in chunks
         )
 
+    def listing(self, arguments: Mapping[str, Any], over_http: bool = False) -> str:
+        """Return each source, label, or type, with the chunks it holds, as JSON.
+
+        With *over_http*, leave out where each source is. A client on
+        another machine reads the tree through this server, and the
+        address of a source is for its operator.
+        """
+        root = self._resolve(arguments.get("path"))
+        session = self._session_for(root)
+        kind = str(arguments.get("kind") or "")
+        entries = session.listing(kind, **narrowing_of(arguments), stored=True)
+        if over_http:
+            for entry in entries:
+                entry.pop("where", None)
+        return json.dumps({"kind": kind, "entries": entries}, ensure_ascii=False)
+
     def index_status(self, arguments: Mapping[str, Any]) -> str:
         """Report what the stored index holds for a path.
 
@@ -593,6 +611,11 @@ class IshTools:
             search_tool(self.search),
             ask_tool(self.ask),
             list_tool(self.list_chunks),
+            listing_tool(
+                (lambda arguments: self.listing(arguments, over_http=True))
+                if over_http
+                else self.listing
+            ),
             status_tool(self.index_status),
             Tool(
                 name="refresh_index",
@@ -766,6 +789,37 @@ def list_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
                 "label": _QUERY_PROPERTIES["label"],
                 "format": _QUERY_PROPERTIES["format"],
             },
+        },
+        handler=handler,
+    )
+
+
+def listing_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
+    """Describe ``list``, which *handler* answers."""
+    return Tool(
+        name="list",
+        description=(
+            "List the sources, the labels, or the types of the index, each "
+            "with how many chunks it holds. Use it to learn which values "
+            "the label and type filters take. Returns JSON: 'entries' "
+            "gives each name and its count, and a source also gives its "
+            "server, revision, and labels. The filters narrow the count."
+        ),
+        schema={
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "type": "string",
+                    "enum": list(LISTINGS),
+                    "description": "What to list.",
+                },
+                "path": _PATH_PROPERTY,
+                "lang": _QUERY_PROPERTIES["lang"],
+                "under": _QUERY_PROPERTIES["under"],
+                "type": _QUERY_PROPERTIES["type"],
+                "label": _QUERY_PROPERTIES["label"],
+            },
+            "required": ["kind"],
         },
         handler=handler,
     )

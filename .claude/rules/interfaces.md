@@ -130,7 +130,7 @@ finishes a filter word. Nothing else is added.
   `--ask` or `--brief` is the one exception, and it warns.
 - `ish remote mcp` offers every tool that reads the server, with the
   schemas of the local tools: `search_code`, `ask`, `list_chunks`,
-  `index_status`, and `complete_filter`. `refresh_index` changes the
+  `list`, `index_status`, and `complete_filter`. `refresh_index` changes the
   server, so it does not travel, and `ChunkSource.read` refuses it. A
   call with a `path` is refused. `ish mcp` takes no option that names a
   server.

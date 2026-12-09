@@ -215,7 +215,8 @@ class RemoteIsh:
     def read(self, tool: str, arguments: Mapping[str, Any]) -> str:
         """Return what the read-only *tool* of the server answers with.
 
-        *tool* is ``list_chunks``, ``index_status``, or ``complete_filter``.
+        *tool* is ``list_chunks``, ``list``, ``index_status``, or
+        ``complete_filter``.
         Only *arguments* travel, so no filter of this machine reaches the
         server.
         """
@@ -224,6 +225,24 @@ class RemoteIsh:
     def text_of(self, chunk: Chunk) -> str | None:
         """Return the text of *chunk* the server sent for the last answer, or None."""
         return self._texts.get(chunk)
+
+    def listing(
+        self,
+        kind: str,
+        *,
+        lang: Sequence[str] = (),
+        under: str = "",
+        type: Sequence[str] = (),
+        label: Sequence[str] = (),
+    ) -> str:
+        """Return the sources, labels, or types the server lists, as its JSON.
+
+        Send a filter only when the call gives it.
+        """
+        given = {"lang": list(lang), "under": under, "type": list(type)}
+        given["label"] = list(label)
+        arguments = {name: value for name, value in given.items() if value}
+        return self._source.read("list", {"kind": kind} | arguments)
 
     @property
     def files(self) -> Files:

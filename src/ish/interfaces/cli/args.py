@@ -23,7 +23,12 @@ ASK = "ask"
 PICK = "pick"
 INDEX = "index"
 CHAT = "chat"
-COMMANDS = (SEARCH, ASK, PICK, INDEX, CHAT)
+LIST = "list"
+COMMANDS = (SEARCH, ASK, PICK, INDEX, CHAT, LIST)
+
+# What `ish list` lists. Chunks come first, because a line with no
+# query lists them too.
+LISTED = ("chunks", "sources", "labels", "types")
 
 _USAGE = {
     "": "%(prog)s [options] [query] [path]\n       %(prog)s command ...",
@@ -32,6 +37,7 @@ _USAGE = {
     PICK: "%(prog)s [options] [path]",
     INDEX: "%(prog)s [options] [path]",
     CHAT: "%(prog)s [--full] [options] [path]",
+    LIST: "%(prog)s [options] [chunks|sources|labels|types] [path]",
 }
 
 _DESCRIPTION = {
@@ -44,6 +50,7 @@ _DESCRIPTION = {
         "  pick [PATH]           Open the interactive picker.\n"
         "  index [PATH]          Build or refresh the index of a tree.\n"
         "  chat [PATH]           Chat about the files, with the sources cited.\n"
+        "  list [KIND] [PATH]    List chunks, sources, labels, or types.\n"
         "  remote COMMAND ...    Search, or ask, the tree of a server.\n"
         "  mcp                   Serve the tools over MCP. Also: ish-mcp\n"
         "  serve [TREE]          Keep the indexes of a tree current. Also: ish-serve\n"
@@ -68,6 +75,12 @@ _DESCRIPTION = {
         "Chat about the files of a tree. Each reply answers from the chunks a\n"
         "search finds, with the sources cited, and the chat keeps what was asked\n"
         "while it runs. /help in the chat names its commands."
+    ),
+    LIST: (
+        "List what the index of a tree holds. chunks lists each chunk on the\n"
+        "disk, as a line with no query does. sources, labels, and types give\n"
+        "each one the configuration names, with how many chunks it holds.\n"
+        "--type, --label, --lang, and --under narrow the count."
     ),
 }
 
@@ -181,6 +194,14 @@ def build_parser(command: str = "") -> argparse.ArgumentParser:
             action="store_true",
             help="Answer in a sentence or two, with no sources.",
         )
+    elif command == LIST:
+        parser.add_argument(
+            "listed",
+            metavar="kind",
+            nargs="?",
+            default=LISTED[0],
+            help=f"What to list: {', '.join(LISTED)} (default: {LISTED[0]}).",
+        )
     elif command == CHAT:
         parser.add_argument(
             "--full",
@@ -283,6 +304,8 @@ class CliArgs:
     command: str = ""
     # `ish chat --full`: reply with the full answer.
     full: bool = False
+    # `ish list KIND`: what to list.
+    listed: str = ""
     # The flags as given, so a tree below can resolve its own
     # configuration and still let a flag override it.
     overrides: Mapping[str, Any] = field(default_factory=dict)
@@ -322,6 +345,17 @@ class CliArgs:
         if maintenance and query_val and path_val == ".":
             path_val, query_val = query_val, ""
 
+        # `ish list docs` lists the chunks of docs, so a first word that
+        # names no kind is the path.
+        listed = getattr(args, "listed", "")
+        if command == LIST and listed not in LISTED:
+            if path_val != ".":
+                build_parser(command).error(
+                    f"argument kind: invalid choice: {listed!r} "
+                    f"(choose from {', '.join(LISTED)})"
+                )
+            path_val, listed = listed, LISTED[0]
+
         overrides = {f.name: getattr(args, f.name, None) for f in fields(Settings)}
         # The file to read travels with the flags, so a tree below
         # resolves its settings from the same file the caller named.
@@ -343,6 +377,7 @@ class CliArgs:
         brief = getattr(args, "brief", False)
         return cls(
             full=getattr(args, "full", False),
+            listed=listed,
             path=path,
             query=query_val,
             interactive=command == PICK or getattr(args, "interactive", False),

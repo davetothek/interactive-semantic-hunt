@@ -10,6 +10,7 @@ from ish.interfaces.cli.args import (
     CHAT,
     COMMANDS,
     INDEX,
+    LIST,
     PICK,
     SEARCH,
     CliArgs,
@@ -141,7 +142,9 @@ class TestEveryCommand:
 
     @pytest.mark.parametrize("command", COMMANDS)
     def test_an_option_reaches_the_settings(self, command: str) -> None:
-        words = [command] if command in (PICK, INDEX, CHAT) else [command, "query"]
+        words = (
+            [command] if command in (PICK, INDEX, CHAT, LIST) else [command, "query"]
+        )
         assert CliArgs.from_args([*words, "--limit", "17"]).settings.limit == 17
 
     @pytest.mark.parametrize("command", COMMANDS)
@@ -183,3 +186,29 @@ class TestChatCommand:
         args = CliArgs.from_args(["chat", "--full"])
         assert (args.command, args.full, args.path) == (CHAT, True, tmp_path.resolve())
         assert CliArgs.from_args(["chat"]).full is False
+
+
+class TestListCommand:
+    def test_the_kind_comes_first_and_defaults_to_chunks(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "src").mkdir()
+        args = CliArgs.from_args(["list", "labels", "src"])
+        assert (args.command, args.listed) == (LIST, "labels")
+        assert args.path == (tmp_path / "src").resolve()
+        assert CliArgs.from_args(["list"]).listed == "chunks"
+
+    def test_a_word_that_names_no_kind_is_the_path(self, tmp_path, monkeypatch) -> None:
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "src").mkdir()
+        args = CliArgs.from_args(["list", "src"])
+        assert (args.listed, args.path) == ("chunks", (tmp_path / "src").resolve())
+
+    def test_a_word_that_names_no_kind_before_a_path_is_refused(
+        self, tmp_path, monkeypatch, capsys
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        with pytest.raises(SystemExit):
+            CliArgs.from_args(["list", "bananas", "src"])
+        assert "invalid choice: 'bananas'" in capsys.readouterr().err
