@@ -35,6 +35,40 @@ jobs:
       - run: uv run --python ${{ matrix.python }} poe test
       - run: uv run --python ${{ matrix.python }} poe hooks
 
+  platforms:
+    # The suite assumes POSIX in places, such as the tests that turn a
+    # file unreadable. This job runs the parts that must hold on macOS
+    # and Windows: the directories of the user, the login files, and an
+    # installed command.
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - run: uv sync --dev --python 3.12
+
+      # The other tests of the two login files set POSIX modes, which
+      # Windows does not have. Their Windows tests are named for it.
+      - run: >-
+          uv run --python 3.12 pytest --no-cov -q tests/unit/test_paths.py
+      - run: >-
+          uv run --python 3.12 pytest --no-cov -q -k windows
+          tests/unit/adapters/test_logins.py
+          tests/unit/adapters/login_store/test_file.py
+
+      - name: Run the installed commands
+        run: |
+          uv run --python 3.12 ish --version
+          uv run --python 3.12 ish-complete "ty" .
+          uv run --python 3.12 python -c "from ish import paths; print(paths.config_dir(), paths.data_dir())"
+
   vscode:
     # The VS Code client under contrib/vscode is TypeScript, so it has
     # its own compiler and its own tests. A client that does not build
