@@ -11,7 +11,7 @@ module, so a search of a local tree does not import it.
 import argparse
 import logging
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ish.interfaces.busy import Ticker
@@ -203,7 +203,9 @@ def _bare_problem(args: argparse.Namespace) -> str:
         return f"ish remote {command} takes no query."
     if args.brief:
         return "--brief is an option of ish remote ask."
-    if args.lang or args.under or args.type or args.label:
+    # A chat sends a filter of the line with each question, because a
+    # follow-up searches for a query the model writes, with no filter word.
+    if command != CHAT and (args.lang or args.under or args.type or args.label):
         if command == MCP:
             return (
                 "ish remote mcp takes no --lang, --under, --type, or --label. "
@@ -425,11 +427,17 @@ def logout(settings: Settings) -> int:
     return 0
 
 
-def chat(settings: Settings, *, full: bool = False) -> int:
+def chat(
+    settings: Settings,
+    *,
+    full: bool = False,
+    narrowing: Mapping[str, object] | None = None,
+) -> int:
     """Chat about the tree of the server, until the person ends it.
 
     The server returns chunks, and the model of this machine writes each
-    reply. The history of the chat stays on this machine.
+    reply. The history of the chat stays on this machine. *narrowing*
+    holds the filters of the line, which every question sends.
     """
     from ish.interfaces.cli import chat as loop
 
@@ -440,6 +448,7 @@ def chat(settings: Settings, *, full: bool = False) -> int:
     return loop.converse(
         remote,
         brief=not full,
+        narrowing=narrowing,
         report=report_step,
         color=resolve_color(settings.color, sys.stdout),
         render=sys.stdout.isatty(),
@@ -506,7 +515,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == LOGOUT:
         return logout(settings)
     if args.command == CHAT:
-        return chat(settings, full=args.full)
+        return chat(settings, full=args.full, narrowing=narrowing)
     if args.command == ASK:
         return ask(settings, args.words[0], brief=args.brief, **narrowing)
     return search(settings, args.words[0], **narrowing)

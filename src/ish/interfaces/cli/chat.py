@@ -20,8 +20,9 @@ import shlex
 import shutil
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
@@ -32,6 +33,7 @@ from ish.interfaces.busy import Ticker
 from ish.interfaces.cli.stream import StreamedAnswer
 from ish.interfaces.cli.terminal import MAX_WIDTH, grey, rendered
 from ish.interfaces.format import display_path, format_chat
+from ish.runtime import runtime_dir
 from ish.settings import Settings
 
 log = logging.getLogger("ish.cli")
@@ -209,10 +211,10 @@ class _Loop:
         """Open source N of the last reply in the editor, or show its link.
 
         A source on this machine opens at its first line in ``$VISUAL`` or
-        ``$EDITOR``. With neither, or for a source of a server, which has
-        no file here, show where it is instead. A source with no link,
-        such as a file of a tree on a host ish does not know, shows its
-        path.
+        ``$EDITOR``. A source of a server has no file here, so its text
+        opens from a copy. With no editor, or with no text, show where
+        the source is instead. A source with no link, such as a file of a
+        tree on a host ish does not know, shows its path.
         """
         if not self.cited:
             sys.stderr.write("The last reply names no source.\n")
@@ -225,20 +227,26 @@ class _Loop:
             return
         chunk = self.cited[int(words[1]) - 1]
         url = self.session.link(chunk)
-        if not url:
-            path = display_path(chunk.path, files=self.session.files)
-            sys.stdout.write(f"{path}{chunk.location.render()}\n")
-            return
-        parts = urlsplit(url)
         editor = os.environ.get("VISUAL") or os.environ.get("EDITOR")
-        if parts.scheme != "file" or not editor:
+        parts = urlsplit(url) if url else None
+        if editor and parts is not None and parts.scheme == "file":
+            self._edit(editor, unquote(parts.path), chunk.start_line)
+            return
+        text = self.session.text_of(chunk) if editor else None
+        if editor and text is not None:
+            self._edit(editor, str(_copy_of(chunk, text)), 1)
+            return
+        if url:
             sys.stdout.write(f"{url}\n")
             return
-        path = unquote(parts.path)
+        path = display_path(chunk.path, files=self.session.files)
+        sys.stdout.write(f"{path}{chunk.location.render()}\n")
+
+    @staticmethod
+    def _edit(editor: str, path: str, line: int) -> None:
+        """Open *path* at *line* in *editor*, and wait for it."""
         try:
-            subprocess.run(
-                [*shlex.split(editor), f"+{chunk.start_line}", path], check=False
-            )
+            subprocess.run([*shlex.split(editor), f"+{line}", path], check=False)
         except OSError as exc:
             log.error("Cannot start %s: %s", editor, exc)
 
@@ -247,6 +255,25 @@ class _Loop:
         width = shutil.get_terminal_size().columns
         rows = max(1, -(-(len(PROMPT) + len(line)) // width))
         sys.stdout.write(_UP * rows + grey(PROMPT + line) + "\n")
+
+
+def _copy_of(chunk: Chunk, text: str) -> Path:
+    """Write *text* of *chunk* to a file only this user can read, and return it.
+
+    The file sits in the run-time directory of the user, which the system
+    clears, and keeps the name and suffix of the source, so an editor
+    colors it. The lines in the name say where the text sits in the source.
+    """
+    folder = runtime_dir() / "open"
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    folder.chmod(0o700)
+    name = f"{chunk.path.stem}-{chunk.start_line}-{chunk.end_line}{chunk.path.suffix}"
+    copy = folder / name
+    descriptor = os.open(copy, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as out:
+        out.write(text)
+    copy.chmod(0o600)
+    return copy
 
 
 def for_chat(settings: Settings) -> Settings:
@@ -268,6 +295,7 @@ def converse(
     *,
     brief: bool,
     report: Callable[[Ticker, Any], None],
+    narrowing: Mapping[str, object] | None = None,
     read_line: Callable[[str], str] | None = None,
     color: bool = False,
     render: bool = False,
@@ -283,6 +311,8 @@ def converse(
     question. With *render*, stdout faces a person: show a full reply as
     the model writes it, and draw each reply, its sources in grey with
     *color*. The ``render`` setting off leaves the Markdown as it is.
+    Send the filters of *narrowing* with each question. A filter word in
+    a question still wins over them.
     """
     read = read_line or input
     terminal = sys.stdin.isatty() if terminal is None else terminal
@@ -301,6 +331,7 @@ def converse(
             brief=short,
             reading=reading,
             **({"on_block": stream.block} if stream and not short else {}),
+            **(narrowing or {}),
         )
 
     settings = session.settings
