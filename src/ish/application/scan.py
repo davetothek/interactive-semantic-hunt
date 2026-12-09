@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import cast
 
 from ish.application.files import Files
+from ish.application.globs import glob_pattern
 from ish.application.ports.parser import BinaryParser, ParseError, Parser, is_binary
 from ish.application.ports.vector_store import FileStamp
 from ish.domain.chunk import Chunk
@@ -55,6 +56,9 @@ class Scan:
         anchor: Path | None = None,
         encodings: Sequence[str] = (),
         files: Files | None = None,
+        source: Path | None = None,
+        source_include: Sequence[str] = (),
+        source_exclude: Sequence[str] = (),
     ) -> None:
         # Where each file is read from: the disk, or the source a tree
         # comes from.
@@ -74,6 +78,17 @@ class Scan:
         self._ignored_dirs = frozenset(ignored_dirs) or DEFAULT_IGNORED_DIRS
         self._include = _compile(include, "include")
         self._exclude = _compile(exclude, "exclude")
+        # The root of the source the tree belongs to, and the globs of
+        # that source, matched from its root. Its include globs replace
+        # the include patterns, and its exclude globs add to the exclude
+        # patterns.
+        self._source = source
+        self._source_include = [
+            glob_pattern(glob, "source_include") for glob in source_include
+        ]
+        self._source_exclude = [
+            glob_pattern(glob, "source_exclude") for glob in source_exclude
+        ]
         # Paths that join the index although the version control system
         # ignores them. One ignored tree, such as a checkout of another
         # system, is the usual case, and turning the whole predicate
@@ -157,7 +172,15 @@ class Scan:
         # firmware tree kept fourteen worktrees, each holding a copy of
         # the directory the pattern named, and a pattern that matched at
         # any depth admitted 168,763 files for a corpus of a tenth that.
-        if self._include:
+        if self._source_include or self._source_exclude:
+            in_source = self._in_source(path)
+            if self._source_include and not any(
+                p.fullmatch(in_source) for p in self._source_include
+            ):
+                return False
+            if any(p.fullmatch(in_source) for p in self._source_exclude):
+                return False
+        if self._include and not self._source_include:
             inside = self._relative(path)
             if not any(p.match(inside) for p in self._include):
                 return False
@@ -172,6 +195,15 @@ class Scan:
             return True
         inside = self._relative(path)
         return any(p.match(inside) for p in self._unignore)
+
+    def _in_source(self, path: Path) -> str:
+        """Return *path* written from the root of its source, POSIX style."""
+        if self._source is None:
+            return path.as_posix().lstrip("/")
+        try:
+            return path.relative_to(self._source).as_posix()
+        except ValueError:
+            return path.as_posix().lstrip("/")
 
     def _relative(self, path: Path) -> str:
         """Return *path* written from the root of the tree, POSIX style.

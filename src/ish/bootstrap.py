@@ -37,7 +37,7 @@ from ish.application.categories import DOC, Categorizer, compile_categories
 from ish.application.files import Files
 from ish.application.filters import Filters
 from ish.application.filters import build_result_filter as make_result_filter
-from ish.application.globs import path_labels
+from ish.application.globs import glob_rules, path_labels
 from ish.application.grepable import listing, parse_grepable
 from ish.application.index import Index
 from ish.application.languages import LanguageResolver, resolve_with
@@ -658,6 +658,45 @@ def source_names(settings: Settings) -> Files:
     return Files(base=base, places=named)
 
 
+def source_globs(
+    settings: Settings, root: Path
+) -> tuple[Path | None, list[str], list[str]]:
+    """Return the root of the source that holds *root*, and the globs of it.
+
+    Give its include globs, then its exclude globs. Return None and no
+    glob for a tree in no source. Raise ``ValueError``
+    for a glob of a name that no source has.
+    """
+    trees = {tree.name for tree in parse_sources(settings.sources)}
+    globs: dict[str, tuple[list[str], list[str]]] = {}
+    for option, entries in (
+        ("source_include", settings.source_include),
+        ("source_exclude", settings.source_exclude),
+    ):
+        # Check the form of each entry, then keep its glob as written.
+        for (name, _pattern), entry in zip(
+            glob_rules(entries, option), entries, strict=True
+        ):
+            if name not in trees:
+                raise ValueError(
+                    f"The {option!r} option names {name!r}, which no source has."
+                )
+            glob = entry.partition("=")[2].strip()
+            globs.setdefault(name, ([], []))[option == "source_exclude"].append(glob)
+    named = source_places(settings) | {
+        place: tree.name for place, tree in source_roots(settings).items()
+    }
+    resolved = root.resolve()
+    holding = [
+        place for place in named if place == resolved or place in resolved.parents
+    ]
+    if not holding:
+        return None, [], []
+    place = max(holding, key=lambda found: len(found.parts))
+    include, exclude = globs.get(named[place], ([], []))
+    return place, include, exclude
+
+
 def tree_base(settings: Settings) -> Path:
     """Return the directory that holds the root of each tree on a server.
 
@@ -1106,6 +1145,7 @@ def build_scan(
     elif identity is None:
         identity = repository_identity(root)
     _repository, checkout = identity
+    source, source_include, source_exclude = source_globs(settings, root)
     return Scan(
         parsers=build_parsers(settings, files=files),
         ignored_dirs=settings.ignore,
@@ -1118,6 +1158,9 @@ def build_scan(
         anchor=checkout,
         encodings=settings.encodings,
         files=files,
+        source=source,
+        source_include=source_include,
+        source_exclude=source_exclude,
     )
 
 

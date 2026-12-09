@@ -234,14 +234,17 @@ labels = ["sys", "specs"]
 
 ### The paths of a source
 
-A `[[sources]]` entry can give labels and types to some of its paths.
-Each rule is a glob, written from the root of the source:
+A `[[sources]]` entry can say which of its paths ish indexes, and give
+labels and types to some of them. Each rule is a glob, written from the
+root of the source:
 
 ```toml
 [[sources]]
 name = "acme/specs"
 url = "https://git.example.com/hw/specs.git"
 labels = ["board"]
+include = ["docs/**", "regs/**"]
+exclude = ["**/old/**"]
 
 [[sources.paths]]
 match = "regs/**"
@@ -252,6 +255,10 @@ match = "regs/**/*.yaml"
 type = "regmap"
 ```
 
+- `include` replaces the `include` option for this source. ish indexes
+  only the paths that a glob of the list matches.
+- `exclude` adds to the `exclude` option. ish never indexes a path that
+  a glob of either matches.
 - A `[[sources.paths]]` table gives the paths that `match` names its
   `labels`, its `type`, or both. A path keeps the labels of its source
   too, so `label:board label:registers` finds the register files.
@@ -260,11 +267,13 @@ type = "regmap"
 - `*` matches in one directory, `**` matches across directories, and
   `?` matches one character. A glob that names a directory also names
   each file in it.
-- Labels and types apply only when ish searches, so a change needs no
-  new index.
+- `include` and `exclude` decide what ish indexes, so a change makes the
+  next refresh read the source again. Labels and types apply only when
+  ish searches, so a change needs no new index.
 
 The rules of a table are options of their own, which the command line
-and the environment also take: `--path-labels LABEL,LABEL=GLOB` and
+and the environment also take: `--source-include NAME=GLOB`,
+`--source-exclude NAME=GLOB`, `--path-labels LABEL,LABEL=GLOB`, and
 `--path-types TYPE=GLOB`. A rule of `path_labels` or `path_types` that
 you write yourself names the source first, as `acme/specs/regs/**`. It
 matches the end of a path, so `**/fixtures` names that directory in any

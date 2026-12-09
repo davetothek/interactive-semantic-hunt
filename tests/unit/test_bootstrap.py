@@ -2233,6 +2233,58 @@ class TestTreesOnAServer:
         }
 
 
+class TestSourceGlobs:
+    """A scan gets the include and exclude globs of the source that holds it."""
+
+    def test_a_tree_in_no_source_gets_none(self, tmp_path: Path) -> None:
+        assert bootstrap.source_globs(Settings(), tmp_path) == (None, [], [])
+
+    def test_a_folder_of_a_place_gets_the_globs_of_the_place(
+        self, tmp_path: Path
+    ) -> None:
+        settings = Settings(
+            sources=(f"hw={tmp_path}", f"inner={tmp_path / 'inner'}"),
+            source_include=("hw=docs/**", "inner=x"),
+            source_exclude=("hw=**/old/**",),
+        )
+        found = bootstrap.source_globs(settings, tmp_path / "docs")
+        assert found == (tmp_path.resolve(), ["docs/**"], ["**/old/**"])
+        inner = bootstrap.source_globs(settings, tmp_path / "inner" / "a")
+        assert inner == ((tmp_path / "inner").resolve(), ["x"], [])
+
+    def test_a_tree_on_a_server_gets_its_globs(self, tmp_path: Path) -> None:
+        settings = Settings(
+            cache_dir=str(tmp_path),
+            sources=("fw=https://x.invalid/fw.git",),
+            source_exclude=("fw = gen/**",),
+        )
+        root = bootstrap.tree_base(settings) / "fw"
+        assert bootstrap.source_globs(settings, root) == (root, [], ["gen/**"])
+
+    def test_a_source_with_no_globs_gets_none(self, tmp_path: Path) -> None:
+        settings = Settings(sources=(f"hw={tmp_path}",))
+        assert bootstrap.source_globs(settings, tmp_path) == (
+            tmp_path.resolve(),
+            [],
+            [],
+        )
+
+    def test_a_glob_of_a_name_no_source_has_is_refused(self, tmp_path: Path) -> None:
+        settings = Settings(sources=(f"hw={tmp_path}",), source_include=("fw=a",))
+        with pytest.raises(ValueError, match="'source_include' option names 'fw'"):
+            bootstrap.source_globs(settings, tmp_path)
+
+    def test_the_scan_applies_them(self, tmp_path: Path) -> None:
+        (tmp_path / "old").mkdir()
+        (tmp_path / "a.md").write_text("# A\n")
+        (tmp_path / "old" / "b.md").write_text("# B\n")
+        settings = Settings(
+            git=False, sources=(f"hw={tmp_path}",), source_exclude=("hw=old",)
+        )
+        scan = bootstrap.build_scan(settings, tmp_path, identity=(None, None))
+        assert [p.name for p in scan.discover(tmp_path)] == ["a.md"]
+
+
 class TestPathRules:
     """A glob of path_labels and path_types matches the name of a path."""
 
