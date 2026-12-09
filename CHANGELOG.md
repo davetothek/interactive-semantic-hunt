@@ -21,6 +21,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- An AsciiDoc table with tag comments around its rows gets no
+  windows, as any other table. The comment lines are left out when ish
+  decides whether a chunk is a table. On one tree of register files,
+  windows of those files went from 26,487 to 4,079.
+
 - A server, a picker, or an `ish mcp` that stays open now reads the
   index of a source that `ish-serve` or `ish --refresh` creates after
   the first search. Before, a search with the label of that source
