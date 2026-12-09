@@ -409,6 +409,17 @@ class TestRead:
         assert RemoteIsh(_settings()).read("index_status", {}) == "read"
         assert server.reads == [("index_status", {})]
 
+    def test_a_listing_sends_the_kind_and_only_the_given_filters(
+        self, server: Server
+    ) -> None:
+        remote = RemoteIsh(_settings(under="src"))
+        assert remote.listing("labels", type=("doc",), label=("hw",)) == "read"
+        assert remote.listing("types") == "read"
+        assert server.reads == [
+            ("list", {"kind": "labels", "type": ["doc"], "label": ["hw"]}),
+            ("list", {"kind": "types"}),
+        ]
+
 
 class TestAChatReading:
     """A chat reads the server through the same reading as a local chat."""

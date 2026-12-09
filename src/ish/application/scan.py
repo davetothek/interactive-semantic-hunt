@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import cast
 
 from ish.application.files import Files
+from ish.application.globs import SourceGlobs, glob_pattern
 from ish.application.ports.parser import BinaryParser, ParseError, Parser, is_binary
 from ish.application.ports.vector_store import FileStamp
 from ish.domain.chunk import Chunk
@@ -55,6 +56,7 @@ class Scan:
         anchor: Path | None = None,
         encodings: Sequence[str] = (),
         files: Files | None = None,
+        sources: Sequence[SourceGlobs] = (),
     ) -> None:
         # Where each file is read from: the disk, or the source a tree
         # comes from.
@@ -74,6 +76,19 @@ class Scan:
         self._ignored_dirs = frozenset(ignored_dirs) or DEFAULT_IGNORED_DIRS
         self._include = _compile(include, "include")
         self._exclude = _compile(exclude, "exclude")
+        # The globs of each source, innermost root first, matched from the
+        # root of the source that holds a path. A scan of a folder above
+        # several sources applies each one to its own files. The include
+        # globs of a source replace the include patterns for its files,
+        # and its exclude globs add to the exclude patterns.
+        self._sources = [
+            (
+                source.root,
+                [glob_pattern(glob, "source_include") for glob in source.include],
+                [glob_pattern(glob, "source_exclude") for glob in source.exclude],
+            )
+            for source in sorted(sources, key=lambda found: -len(found.root.parts))
+        ]
         # Paths that join the index although the version control system
         # ignores them. One ignored tree, such as a checkout of another
         # system, is the usual case, and turning the whole predicate
@@ -157,7 +172,14 @@ class Scan:
         # firmware tree kept fourteen worktrees, each holding a copy of
         # the directory the pattern named, and a pattern that matched at
         # any depth admitted 168,763 files for a corpus of a tenth that.
-        if self._include:
+        held = self._source_of(path)
+        if held is not None:
+            in_source, include, exclude = held
+            if include and not any(p.fullmatch(in_source) for p in include):
+                return False
+            if any(p.fullmatch(in_source) for p in exclude):
+                return False
+        if self._include and (held is None or not held[1]):
             inside = self._relative(path)
             if not any(p.match(inside) for p in self._include):
                 return False
@@ -172,6 +194,19 @@ class Scan:
             return True
         inside = self._relative(path)
         return any(p.match(inside) for p in self._unignore)
+
+    def _source_of(
+        self, path: Path
+    ) -> tuple[str, list[re.Pattern[str]], list[re.Pattern[str]]] | None:
+        """Return *path* from the innermost source that holds it, and its globs.
+
+        Write the path from the root of that source. Return None for a
+        path in no source with globs.
+        """
+        for root, include, exclude in self._sources:
+            if root in path.parents:
+                return path.relative_to(root).as_posix(), include, exclude
+        return None
 
     def _relative(self, path: Path) -> str:
         """Return *path* written from the root of the tree, POSIX style.

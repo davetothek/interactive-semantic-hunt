@@ -103,6 +103,18 @@ type_patterns = [
 
 The first match wins; anything unmatched keeps the reading above.
 
+A rule can name a type of its own, such as `bench:/benchmarks/`. A glob
+also works, and wins over a regular expression:
+
+```toml
+path_types = ["regmap=regs/**/*.yaml"]
+path_labels = ["registers=regs"]
+```
+
+`type:regmap` and `label:registers` then find those files. See
+[the paths of a source](configuration.md#the-paths-of-a-source) for how
+a glob matches.
+
 A config beside a subtree adds to the one above it, so a tree settles only
 what it names and inherits the rest. Searching inside an already-indexed tree
 reads that tree's index and narrows the answers to the path, rather than
@@ -111,6 +123,24 @@ starting a second index of the same files.
 ```sh
 nvim $(ish -i src/)
 ```
+
+## List what a tree holds
+
+`ish list` names what a filter can find:
+
+```sh
+ish list                # each chunk, as `ish` with no query does
+ish list types          # each type, with how many chunks it holds
+ish list labels         # each label of a source or of a glob
+ish list sources        # each source: where it is, and its labels
+ish list labels --type doc
+```
+
+A type or a label of the configuration shows with 0 when no chunk has
+it, so a rule that matches nothing is easy to see. The filters narrow
+each count. Over MCP the `list` tool gives the same listings as JSON,
+and `ish remote list` reads them from a server. A server leaves out
+where each of its sources is.
 
 ## Ask a question
 
@@ -359,6 +389,7 @@ export ISH_MCP_TOKEN="<the token of the server>"
 ish remote search "watchdog period"
 ish remote ask "how is the watchdog configured"
 ish remote ask --brief "how long is the watchdog period"
+ish remote list labels
 ```
 
 A config file in a tree does not name a server. ish ignores its `remote`,

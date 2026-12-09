@@ -3,7 +3,7 @@
 ``ish remote mcp`` starts this. ``search_code`` and ``ask`` behave as
 ``ish remote search`` and ``ish remote ask`` do: the server searches its
 own tree and returns chunks, and the language model of this machine
-writes the answer. ``list_chunks``, ``index_status``, and
+writes the answer. ``list_chunks``, ``list``, ``index_status``, and
 ``complete_filter`` pass the call to the server. An agent or an editor
 gets the tools of a server with the model login of the user. Only ``ish
 remote mcp`` imports this module.
@@ -20,6 +20,7 @@ from ish.interfaces.mcp.server import (
     ask_tool,
     complete_tool,
     list_tool,
+    listing_tool,
     narrowing_of,
     search_tool,
     status_tool,
@@ -92,6 +93,13 @@ class RemoteTools:
             {name: arguments[name] for name in names if arguments.get(name)},
         )
 
+    def listing(self, arguments: Mapping[str, Any]) -> str:
+        """Return the sources, labels, or types the server lists, as JSON."""
+        _no_path(arguments)
+        return self._remote.listing(
+            str(arguments.get("kind") or ""), **narrowing_of(arguments)
+        )
+
     def index_status(self, arguments: Mapping[str, Any]) -> str:
         """Return what the index of the server holds, as JSON."""
         _no_path(arguments)
@@ -114,6 +122,7 @@ class RemoteTools:
             search_tool(self.search),
             ask_tool(self.ask),
             list_tool(self.list_chunks),
+            listing_tool(self.listing),
             status_tool(self.index_status),
             complete_tool(self.complete_filter),
         ]

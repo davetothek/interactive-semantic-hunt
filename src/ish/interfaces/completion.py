@@ -15,7 +15,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from ish import bootstrap
-from ish.application.categories import TYPES
+from ish.application.categories import known_types
 from ish.application.named_sources import parse_sources
 from ish.settings import Settings
 
@@ -67,15 +67,28 @@ def candidates(text: str, settings: Settings, root: Path) -> list[str]:
 def _values_for(key: str, settings: Settings, root: Path) -> Sequence[str]:
     """Return what may follow *key*."""
     if key == "type:":
-        return sorted(TYPES)
+        return sorted(types(settings))
     if key == "label:":
-        labels = {label for s in parse_sources(settings.sources) for label in s.labels}
-        return sorted(labels)
+        return labels(settings)
     if key == "lang:":
         return bootstrap.build_vocabulary(settings).spellings
     # Each source joins every search, and `under` matches a file of one
     # by its name, so offer each name, and each folder of names too.
     return [*_directories(root), *_names(settings)]
+
+
+def types(settings: Settings) -> tuple[str, ...]:
+    """Return the built-in types, then each type the rules of *settings* name."""
+    return known_types(settings.type_patterns, settings.path_types)
+
+
+def labels(settings: Settings) -> list[str]:
+    """Return each label of a source or of a ``path_labels`` rule, sorted."""
+    found = {label for s in parse_sources(settings.sources) for label in s.labels}
+    for rule in settings.path_labels:
+        given = rule.partition("=")[0]
+        found.update(word.strip() for word in given.split(",") if word.strip())
+    return sorted(found)
 
 
 def _names(settings: Settings) -> list[str]:
