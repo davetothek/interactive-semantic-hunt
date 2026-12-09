@@ -313,7 +313,7 @@ its lines, in a terminal that follows links. In the chat:
 |---|---|
 | `/more` | the full answer of the last question, from the chunks it read, with no new search |
 | `/sources` | the chunks the last answer read |
-| `/open N` | open source N of the last reply in `$VISUAL` or `$EDITOR`, at its first line, or show its link |
+| `/open N` | open source N of the last reply in `$VISUAL` or `$EDITOR`, at its first line, or show its link. A source of a server opens as a copy of the text the answer read, in a file only you can read under the run-time directory |
 | `/new` | forget the chat so far |
 | `/quit` | end the chat, as Ctrl-D does |
 
@@ -340,6 +340,12 @@ and the chat goes on. `ish remote chat` chats about the tree of a server the
 same way: the server returns chunks, and the answers and the model stay on
 this machine. The server gets the searches, so it sees each query the
 model wrote, as it sees any query, and never an answer.
+
+`ish remote chat --label specs` sends the label with every question,
+and `--lang`, `--under`, and `--type` work the same way. A follow-up
+searches for a query the model writes, which holds no filter word, so a
+filter of the line is how a chat stays in one place. A filter word in a
+question still wins over it.
 
 ### Ask a server
 

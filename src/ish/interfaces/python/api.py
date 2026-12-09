@@ -21,6 +21,7 @@ free of layer imports, and `tests/unit/test_package.py` enforces that.
 
 import logging
 import re
+import threading
 import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import replace
@@ -138,6 +139,13 @@ class Ish:
         base = settings if settings is not None else load_settings(start=self.path)
         self.settings = replace(base, **overrides) if overrides else base
         self._search: Search | None = None
+        # The index files the search was built over. A new one means
+        # another process made an index the search does not read.
+        self._stamp: frozenset[str] = frozenset()
+        # Searches a new index replaced. Another thread can still read
+        # one, so each stays open until the session closes.
+        self._retired: list[Search] = []
+        self._building = threading.Lock()
         self._indexed = False
         self._vocabulary: bootstrap.Vocabulary | None = None
         self._identity: bootstrap.Identity | None = None
@@ -171,6 +179,9 @@ class Ish:
         if self._search is not None:
             self._search.close()
             self._search = None
+        for search in self._retired:
+            search.close()
+        self._retired.clear()
         self._indexed = False
 
     @property
@@ -212,16 +223,34 @@ class Ish:
 
     @property
     def _use_case(self) -> Search:
-        """Return the use case, building it on first use."""
-        if self._search is None:
-            self._search = bootstrap.build_search(
-                self.settings,
-                self.path,
-                identity=self.identity,
-                kept=self.kept_by() is not None,
-                files=self.files,
-            )
-        return self._search
+        """Return the use case, building it on first use.
+
+        Build it again when an index file appeared since. The search
+        reads the indexes the catalog held when it was built, and a
+        server that outlives a refresh of a new source must read it.
+        """
+        with self._building:
+            if self._search is not None and self._catalog_stamp() != self._stamp:
+                log.info("A new index is stored. Opening the indexes again.")
+                self._retired.append(self._search)
+                self._search = None
+            if self._search is None:
+                self._search = bootstrap.build_search(
+                    self.settings,
+                    self.path,
+                    identity=self.identity,
+                    kept=self.kept_by() is not None,
+                    files=self.files,
+                )
+                # Opening the index of this tree can create its file.
+                self._stamp = self._catalog_stamp()
+            return self._search
+
+    def _catalog_stamp(self) -> frozenset[str]:
+        """Return the names of the stored index files, or none without a cache."""
+        if self.settings.no_cache:
+            return frozenset()
+        return bootstrap.catalog(self.settings).stamp()
 
     # ------------------------------------------------------------------
     # Indexing
@@ -614,6 +643,9 @@ class Ish:
         """
         chunks = self.warm_reader_plan() if plan is None else plan
         read = self._reader_for_answers()
+        # A server of a tree can take seconds for each request. Name the
+        # files in their order, so each request fetches a batch of them.
+        self.files.prepare(list(dict.fromkeys(chunk.path for chunk in chunks)))
         for chunk in chunks:
             self._glossary.add(chunk, read(chunk))
         return len({chunk.path for chunk in chunks})

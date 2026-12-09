@@ -444,6 +444,23 @@ class TestChat:
         assert [name for name, _ in served.calls] == ["sources"]
         assert len(model.questions) == 2
 
+    def test_a_filter_of_the_line_narrows_every_question(
+        self, served: Served, monkeypatch
+    ) -> None:
+        """A follow-up searches for a query the model writes, with no filter word."""
+        _model(monkeypatch, FakeModel())
+        left = [QUESTION, "and the reset?"]
+        monkeypatch.setattr(
+            "builtins.input",
+            lambda prompt: left.pop(0) if left else (_ for _ in ()).throw(EOFError()),
+        )
+        assert run(["remote", "chat", "--label", "specs", "--type", "doc"]) == 0
+        searched = [args for name, args in served.calls if name == "sources"]
+        assert len(searched) == 2
+        for arguments in searched:
+            assert arguments["label"] == ["specs"]
+            assert arguments["type"] == ["doc"]
+
     def test_a_chat_keeps_the_cache_of_a_chat(
         self, served: Served, monkeypatch
     ) -> None:

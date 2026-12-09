@@ -11,6 +11,7 @@ clone serves it, with no knowledge of the host.
 import logging
 import re
 import time
+from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
 
 from ish.adapters.file_source.git import _protocol as protocol
@@ -31,6 +32,11 @@ log = logging.getLogger(__name__)
 # How many files one request fetches. A first index reads every file,
 # and one request each would cost a round trip each.
 BATCH = 64
+# How many bytes of fetched files a source keeps. A reader of a large
+# tree reads one file again for each file that includes it, and a
+# server can take seconds for each fetch. The size keeps a refresh of
+# a large tree from holding the tree in memory.
+CACHE_BYTES = 512 * 1024 * 1024
 # How long a session that never lists keeps a commit before it asks the
 # server again, so a server that answers previews follows the branch.
 SETTLE_SECONDS = 300
@@ -75,7 +81,11 @@ class GitSource:
         self._listed = False
         self._queue: list[str] = []
         self._place: dict[str, int] = {}
-        self._blobs: dict[str, bytes] = {}
+        # The blob id of each queued path, for a read of the indexed version.
+        self._queued: dict[str, str] = {}
+        # The fetched files by blob id, the least recently read first.
+        self._blobs: OrderedDict[str, bytes] = OrderedDict()
+        self._held = 0
 
     @property
     def url(self) -> str:
@@ -98,27 +108,36 @@ class GitSource:
         so a reader gets the text the index was built from.
         """
         if stamp is not None and _OBJECT_ID.fullmatch(stamp.version):
-            if stamp.version not in self._blobs:
-                self._fetch_ids([stamp.version])
-            found = self._blobs.get(stamp.version)
-            if found is None:
-                raise FileSourceError(f"{self._url} sent no content for {path}")
-            return found
-        files = self._current()
-        oid = files.get(path)
-        if oid is None:
-            raise FileNotFoundError(f"{path} is not in {self._url}")
+            oid, ids = stamp.version, self._queued
+        else:
+            ids = self._current()
+            found_id = ids.get(path)
+            if found_id is None:
+                raise FileNotFoundError(f"{path} is not in {self._url}")
+            oid = found_id
         if oid not in self._blobs:
-            self._fetch_blobs(path, files)
+            self._fetch_blobs(path, oid, ids)
         found = self._blobs.get(oid)
         if found is None:
             raise FileSourceError(f"{self._url} sent no content for {path}")
+        self._blobs.move_to_end(oid)
         return found
 
-    def prepare(self, paths: Sequence[str]) -> None:
-        """Keep the order of the next reads, so each request fetches a batch."""
+    def prepare(
+        self, paths: Sequence[str], stamps: Mapping[str, FileStamp] | None = None
+    ) -> None:
+        """Keep the order of the next reads, so each request fetches a batch.
+
+        Keep the blob id of each stamp too, so the reads of the versions
+        an index holds come in batches as well.
+        """
         self._queue = list(paths)
         self._place = {path: n for n, path in enumerate(self._queue)}
+        self._queued = {
+            path: stamp.version
+            for path, stamp in (stamps or {}).items()
+            if _OBJECT_ID.fullmatch(stamp.version)
+        }
 
     def _current(self) -> dict[str, str]:
         """Return the files of the settled commit, and settle one first if needed.
@@ -143,27 +162,36 @@ class GitSource:
         self._settled = (commit, files, self._clock())
         return files
 
-    def _fetch_blobs(self, path: str, files: Mapping[str, str]) -> None:
-        """Fetch the blob of *path* and the blobs of the next queued paths."""
-        wanted = [files[path]]
+    def _fetch_blobs(self, path: str, oid: str, ids: Mapping[str, str]) -> None:
+        """Fetch the blob *oid* of *path*, and the blobs of the next queued paths.
+
+        *ids* gives the blob id of each queued path. Leave out a blob
+        this source already holds.
+        """
+        wanted = [oid]
         place = self._place.get(path)
         later_paths = self._queue[place + 1 :] if place is not None else []
         for later in later_paths:
-            oid = files.get(later)
-            if oid is not None and oid not in wanted:
-                wanted.append(oid)
+            later_id = ids.get(later)
+            if later_id is not None and later_id not in wanted:
+                if later_id not in self._blobs:
+                    wanted.append(later_id)
             if len(wanted) >= BATCH:
                 break
         self._fetch_ids(wanted)
 
     def _fetch_ids(self, wanted: Sequence[str]) -> None:
-        """Fetch the blobs *wanted* names, and keep them in place of the last batch."""
+        """Fetch the blobs *wanted* names, and keep them within ``CACHE_BYTES``."""
         objects = read_pack(self._fetch([f"want {oid}" for oid in wanted]))
-        # Keep one batch at a time, so a run of a large tree holds a
-        # batch of files in memory and not the tree.
-        self._blobs = {
-            oid: made.data for oid, made in objects.items() if made.kind == BLOB
-        }
+        for oid, made in objects.items():
+            if made.kind == BLOB and oid not in self._blobs:
+                self._blobs[oid] = made.data
+                self._held += len(made.data)
+        # Drop the least recently read first. Keep the files of this
+        # fetch, which the read that asked for them is about to use.
+        while self._held > CACHE_BYTES and len(self._blobs) > len(objects):
+            _oid, dropped = self._blobs.popitem(last=False)
+            self._held -= len(dropped)
 
     def _offers(self) -> dict[str, str]:
         """Return what the server can do, asked once."""
