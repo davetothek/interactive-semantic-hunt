@@ -206,7 +206,7 @@ class TestSearch:
         """The check that the server reads a label sees one typed in the query."""
         RemoteIsh(_settings()).search("label:hwe exposure", label=["sys"])
         assert server.searches[0][0] == "label:hwe exposure"
-        assert server.labels == [("hwe",)]
+        assert server.labels == [("sys", "hwe")]
 
     def test_a_label_of_the_settings_stays_on_this_machine(
         self, server: Server

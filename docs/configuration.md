@@ -220,7 +220,8 @@ labels = ["sys", "specs"]
 - `label:specs watchdog` keeps both sources. `label:hwe,sys` keeps a
   source with either label, and `label:hwe label:specs` keeps a source
   with both. `--label` on the line and `ISH_LABEL` in the environment
-  work the same way.
+  work the same way. A `label:` in the query adds to them:
+  `--label hwe` with `label:specs` keeps a source with both.
 - A label narrows the results of a search and nothing else. It does
   not decide what ish indexes, so a change of a label needs no new
   index.
