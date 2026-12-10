@@ -8,6 +8,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.16.2 - 2026-12-10
+
 ### Changed
 
 - A `label:` in a query adds to the labels of `--label`, `ISH_LABEL`, and
