@@ -53,16 +53,18 @@ class Filters:
         return bool(self.lang or self.under or self.type or self.label)
 
     def or_else(self, other: "Filters") -> "Filters":
-        """Fill each empty field from *other*.
+        """Fill each empty field from *other*, and join the label groups.
 
         A filter typed into the query wins over the configured one, so
         one search can be narrowed and widened again without restarting.
+        A label is the exception. Its groups must all match, so a label
+        of the query narrows the labels of *other* further.
         """
         return Filters(
             lang=self.lang or other.lang,
             under=self.under or other.under,
             type=self.type or other.type,
-            label=self.label or other.label,
+            label=(*other.label, *self.label),
         )
 
     def describe(self) -> str:

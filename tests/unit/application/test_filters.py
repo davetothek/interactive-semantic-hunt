@@ -230,10 +230,13 @@ class TestLabelWords:
         assert Filters(label=("a",))
         assert not Filters(label=("",))
 
-    def test_the_query_wins_over_the_configuration(self) -> None:
+    def test_a_label_of_the_query_narrows_the_configured_one(self) -> None:
         merged = Filters(label=("a",)).or_else(Filters(label=("b",), type=("doc",)))
-        assert merged.label == ("a",)
+        assert merged.label == ("b", "a")
         assert Filters().or_else(Filters(label=("b",))).label == ("b",)
+
+    def test_a_label_in_both_counts_once(self) -> None:
+        assert Filters(label=("a",)).or_else(Filters(label=("a",))).label == ("a",)
 
     def test_the_groups_are_described(self) -> None:
         assert Filters(label=("a,b", "c")).describe() == "label: a,b and c"
