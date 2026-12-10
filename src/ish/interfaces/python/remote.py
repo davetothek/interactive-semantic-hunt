@@ -25,7 +25,7 @@ from ish.application.answer import (
 )
 from ish.application.candidates import candidates, with_hidden
 from ish.application.files import Files
-from ish.application.filters import parse_query
+from ish.application.filters import Filters, parse_query
 from ish.application.glossary import Glossary
 from ish.application.ports.language_model import LanguageModel
 from ish.domain.chunk import Chunk
@@ -267,11 +267,11 @@ class RemoteIsh:
 
 
 def _labels(query: str, label: Sequence[str]) -> tuple[str, ...]:
-    """Return the labels a call asks for: those of *query*, else *label*.
+    """Return the labels a call asks for: those of *label* and of *query*.
 
-    A server reads ``label:`` out of the query, and a word of the query
-    wins over the argument, as it does in a local search. Send the
-    labels as the argument too, so the chunk source can check that the
-    server reads them. A server of an older release ignores both.
+    A server reads ``label:`` out of the query, and each group must
+    match, as in a local search. Send the labels of the query as the
+    argument too, so the chunk source can check that the server reads
+    them. A server of an older release ignores both.
     """
-    return parse_query(query)[1].label or tuple(label)
+    return Filters(label=(*label, *parse_query(query)[1].label)).label

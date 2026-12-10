@@ -8,6 +8,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Changed
+
+- A `label:` in a query adds to the labels of `--label`, `ISH_LABEL`, and
+  the config file, and does not replace them. `ish remote chat --label hwe`
+  with `label:specs` in a question keeps a source with both labels.
+
 ## 0.16.1 - 2026-12-09
 
 ### Changed
