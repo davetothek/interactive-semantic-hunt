@@ -233,6 +233,15 @@ def check_service(manager: Any = None) -> list[Check]:
     except Exception as exc:
         return [Check("Service", WARN, f"Cannot read the service: {exc}")]
     named = f"{len(trees)} trees in serve_trees" if trees else "no tree in serve_trees"
+    if state.installed and not state.enabled:
+        return [
+            Check(
+                "Service",
+                WARN,
+                f"The service does not start at login, {named}.",
+                "Run: ish service install",
+            )
+        ]
     if state.running:
         return [Check("Service", OK, f"ish-serve runs as a service, {named}.")]
     if state.installed:
