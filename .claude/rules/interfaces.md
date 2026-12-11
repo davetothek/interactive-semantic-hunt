@@ -110,9 +110,10 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 - An index another process holds is left out of a search above it, with a
   warning that names it. A search of the held tree itself raises `StoreBusy`.
 - Report a tool failure through `isError`, not a JSON-RPC error.
-- `ish-serve` fills the index and answers nothing. It refreshes its tree
-  and every index of its repository in any checkout, from the start, then
-  on the interval or when nudged. It writes its status under the runtime
+- `ish-serve` fills the index and answers nothing. It keeps each tree it
+  names, or that `serve_trees` names, one refresh at a time on one thread.
+  It refreshes each tree and every index of its repository in any
+  checkout, from the start, then on the interval or when nudged. It writes its status under the runtime
   directory every few seconds, steps aside when a live server already
   reaches its tree, and stops when its tree is gone. Nothing connects a
   client to it.

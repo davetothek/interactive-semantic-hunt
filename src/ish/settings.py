@@ -504,6 +504,15 @@ class Settings:
             metavar="SECONDS",
         ),
     )
+    serve_trees: tuple[str, ...] = field(
+        default=(),
+        metadata=_opt(
+            STORAGE,
+            "Trees that ish serve keeps current when it names none.",
+            nargs="+",
+            metavar="TREE",
+        ),
+    )
     # Index scope, although a theme decides nothing about what is
     # indexed. Scope answers one question: may a call override this?
     # The answer is no. Only the TUI draws, and it takes the theme once
