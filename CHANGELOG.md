@@ -10,6 +10,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `ish gui PATH --install-launcher` puts a launcher of the tree in the
+  menu of macOS and Windows too: an application in `~/Applications`, and
+  a shortcut in the Start menu that opens no console window. The window
+  asks once to add a launcher, and Settings has a button for it.
 - `ish service` runs ish serve as a service of the user that starts at
   login: a systemd user unit on Linux, a LaunchAgent on macOS, and a
   task of the Task Scheduler on Windows. `add` and `remove` choose the
@@ -40,9 +44,7 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   `gui_code_style` names any Pygments style for the code. The toggle in
   the status bar goes from system to dark to light, and `gui_theme`
   keeps the choice.
-- `ish gui PATH --install-launcher` puts a launcher of the tree in the
-  application menu of a Linux desktop. `--browser` shows the window in a
-  tab of the web browser.
+- `--browser` shows the GUI in a tab of the web browser.
 - The Remote button in the status bar of the GUI changes between this
   machine and the server that `remote` names. Search and chat then read
   the server, and a result opens its link. `gui_remote` keeps the choice.
