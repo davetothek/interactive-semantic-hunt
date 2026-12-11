@@ -575,18 +575,27 @@ The icon bar on the left changes the view:
 
 - **Search** shows the results and a preview as you type. The arrows move
   the mark, and Enter opens the marked result in an editor. Filters go in
-  the query, as in the picker.
-- **Chat** answers a question from the tree and shows each source. A click
-  on a source shows its text.
+  the query, as in the picker. A search reads the stored index. The
+  window indexes a tree only when Refresh in Trees asks for it.
+- **Chat** answers a question from the tree. The Sources sidebar lists
+  the sources of each answer, and a click shows the text of one.
+- **Trees** shows what the index holds, and Refresh brings it up to date.
+  Open another tree of this machine there: type its path, choose it in
+  the folder picker of the system, or click one of the trees opened last.
 - **Service** shows the service that keeps trees current, and the trees
   it keeps. Install, start, and stop it there, and add or remove a tree.
   See [Run it as a service](indexing.md#run-it-as-a-service).
 - **Health** runs the checks of `ish doctor`, below.
-- **Trees** shows what the index holds, and refreshes it. Open another
-  tree of this machine there: type its path, choose it in the folder
-  picker of the system, or click one of the trees opened last.
 - **Settings** changes an option and writes it to the config file of the
-  user. A write keeps the comments of the file.
+  user. A write keeps the comments of the file. The options of the
+  window come first.
+
+The Type and Label fields under the query narrow the search and the
+chat alike. They offer the types and the labels the tree holds, and
+fetch them again each time one opens.
+
+The status bar names the tree the views read. Click it for the folder
+picker, the trees opened last, or a path to type.
 
 The window opens a result in the default application of the system, at
 no line. Set `editor` to open it with a command of your own. The window
@@ -614,7 +623,8 @@ colors of the scheme. The Settings view changes all three at once.
 
 The Remote button in the status bar changes between this machine and the
 server that `remote` names. Sign in first with `ish remote login`. On the
-server, search and chat read its tree. The window opens on the side it closed on.
+server, search and chat read its tree, and the status bar names the
+server. The window opens on the side it closed on.
 
 The window remembers the view, the icon bar, the side, the filters of
 each side, and the trees opened last in
@@ -655,10 +665,14 @@ ish doctor ~/src/firmware
   ok  Index: ~/src/firmware: 7508 chunks in 335 files.
   --  Servers: No ish-serve runs. A client refreshes the index itself.
       Run: ish serve PATH, to keep a tree current.
+  --  Service: ish serve does not run as a service.
+      Run: ish service add PATH, then ish service install
   ok  Remote: docs.example.com answers, ish 0.17.0.
 ```
 
-It reads each config file and names a key that no option has. It asks
+It reads each config file and names a key that no option has. It
+names each ish-serve that runs, and says whether a service keeps trees
+current. It asks
 the embedding backend one query, and pulls no model. It builds the
 language model and asks it nothing. It exits with 1 when a check fails,
 so a script can run it. The Health view of `ish gui` shows the same
