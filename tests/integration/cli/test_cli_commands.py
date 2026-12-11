@@ -286,15 +286,19 @@ class TestChat:
     ) -> None:
         from ish.interfaces.cli import chat
 
-        opened: list[bool] = []
+        opened: list[tuple] = []
         monkeypatch.setattr(chat, "on_a_terminal", lambda: True)
         monkeypatch.setattr(
             chat,
             "in_a_window",
-            lambda session, *, brief, **kw: opened.append(brief) or 0,
+            lambda session, *, brief, chosen, **kw: (
+                opened.append((brief, chosen, session.settings.label)) or 0
+            ),
         )
-        assert main(["chat", "--cache-dir", str(project / "idx")]) == 0
-        assert opened == [True]
+        argv = ["chat", "--cache-dir", str(project / "idx"), "--label", "specs"]
+        assert main(argv) == 0
+        # The label starts ticked in the window, and filters no session.
+        assert opened == [(False, {"type": [], "label": ["specs"]}, ())]
 
     def test_a_chat_answers_and_follows_up(
         self, project: Path, monkeypatch, capsys

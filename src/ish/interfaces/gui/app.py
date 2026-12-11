@@ -39,7 +39,7 @@ from ish.interfaces import doctor, heartbeat
 from ish.interfaces import service as services
 from ish.interfaces.conversation import Conversation
 from ish.interfaces.copies import copy_of
-from ish.interfaces.format import display_path, symbol_of
+from ish.interfaces.format import LEXERS, display_path, preview_title, symbol_of
 from ish.interfaces.gui import config, editor, launcher, theme
 from ish.interfaces.gui import state as gui_state
 from ish.interfaces.worker import DaemonWorker
@@ -80,10 +80,6 @@ CHOICES = {"gui_code_style": ["", *theme.CODE_STYLES]}
 # emphasis, because a name such as ``IR_ISATR_AHT`` holds several.
 MARKDOWN = ["fenced-code-blocks", "tables", "code-friendly", "cuddled-lists"]
 
-# The Pygments lexer of a language Pygments has no lexer of its own for.
-# AsciiDoc marks text much as Markdown does.
-LEXERS = {"asciidoc": "markdown"}
-
 # The buttons of the Service view, in the order they show.
 SERVICE_ACTIONS = ("install", "uninstall", "start", "stop", "restart")
 
@@ -100,6 +96,26 @@ HEALTH_ICONS = {
 
 # The label of each filter field.
 FILTER_LABELS = {"types": "Type", "labels": "Label"}
+
+# Keep the end of the chat in view. The box that scrolls is the column of
+# the messages or a box above it, as the layout of the browser makes it.
+# It remembers at each scroll whether the person is at the end, before a
+# reply grows, because growing text moves the end away and scrolls nothing.
+FOLLOW_SCRIPT = """
+requestAnimationFrame(() => {
+  let e = getHtmlElement(ID);
+  while (e && e.scrollHeight <= e.clientHeight + 1) e = e.parentElement;
+  if (!e) return;
+  if (!e.dataset.ishFollow) {
+    e.dataset.ishFollow = "yes";
+    e.addEventListener("scroll", () => {
+      const away = e.scrollHeight - e.scrollTop - e.clientHeight > 40;
+      e.dataset.ishFollow = away ? "no" : "yes";
+    });
+  }
+  if (ALWAYS || e.dataset.ishFollow === "yes") e.scrollTop = e.scrollHeight;
+});
+"""
 
 # How many trees the Trees view offers to open again.
 RECENT_TREES = 8
@@ -866,8 +882,9 @@ class Window:
         self._rows[index].classes(add="ish-selected")
         chunk = self.results[index].chunk
         self.preview_title.set_text(
-            str(display_path(chunk.path, self.session.path, self.session.files))
-            + chunk.location.render()
+            preview_title(
+                chunk, display_path(chunk.path, self.session.path, self.session.files)
+            )
         )
         self.preview.set_content(self.source_html(chunk))
 
@@ -937,7 +954,16 @@ class Window:
             if not text:
                 self._open_link(chunk)
                 return
-            file, line = copy_of(chunk, text), 1
+            # The text of an Office file is plain text, under any name.
+            file, line = copy_of(chunk, text, ".txt" if chunk.place else ""), 1
+        elif chunk.place is not None:
+            # An Office file has no lines for an editor. Its own program
+            # opens the document.
+            try:
+                self._start(editor.system_default(file), file, file.parent)
+            except editor.EditorError as exc:
+                ui.notify(str(exc), type="negative", multi_line=True)
+            return
         try:
             words = editor.command(self.editor, file, line)
             # Start in the folder of the tree, so an editor started here
@@ -985,16 +1011,21 @@ class Window:
                 reply = ui.markdown("*Searching...*", extras=MARKDOWN).classes(
                     "ish-answer"
                 )
+        self.follow(always=True)
         loop = asyncio.get_running_loop()
         if self.conversation is None:
             self.conversation = Conversation(self.source, narrowing=self._narrowing)
         conversation = self.conversation
 
+        def shown(text: str) -> None:
+            reply.set_content(text)
+            self.follow()
+
         def show(text: str) -> None:
-            loop.call_soon_threadsafe(reply.set_content, text)
+            loop.call_soon_threadsafe(shown, text)
 
         def step(done: str) -> None:
-            loop.call_soon_threadsafe(reply.set_content, f"*{done}...*")
+            loop.call_soon_threadsafe(shown, f"*{done}...*")
 
         try:
             answered = await self._asker.submit(
@@ -1013,7 +1044,23 @@ class Window:
                 self.sign_in()
             return
         reply.set_content(answered.text)
+        self.follow()
         self._list_sources(question, answered.cited)
+
+    def follow(self, always: bool = False) -> None:
+        """Keep the end of the chat in view as a reply grows.
+
+        Follow it only while the person is at the end, so a streaming reply
+        does not pull away a person who scrolled up to read. Whether they
+        are is known before the reply grows: the box remembers it at each
+        scroll, and growing text scrolls nothing. A question always goes
+        to the end.
+        """
+        self.messages.client.run_javascript(
+            FOLLOW_SCRIPT.replace("ID", str(self.messages.id)).replace(
+                "ALWAYS", "true" if always else "false"
+            )
+        )
 
     def _narrowing(self) -> dict[str, object]:
         """Return the filters the person chose, as keywords of an answer."""
@@ -1066,7 +1113,7 @@ class Window:
     def show_source(self, chunk: Chunk) -> None:
         """Show the text of a source in the sidebar, with a button that opens it."""
         self._source = chunk
-        self.source_title.set_text(f"{chunk.path}{chunk.location.render()}")
+        self.source_title.set_text(preview_title(chunk, chunk.path))
         self.source_preview.set_content(self.source_html(chunk))
         self.source_open.props(remove="disable")
 

@@ -330,9 +330,21 @@ just below the list, so a reply lists no sources of its own:
 | Tab | move between the question field and the list of sources |
 | ctrl+o | open the marked source in `$VISUAL` or `$EDITOR`, at its first line |
 | ctrl+s | fold the list of sources away, or open it again |
+| ctrl+f | open the Type and Label filters, or fold them away |
+| alt+left, alt+right | narrow or widen the sidebar |
+| alt+up, alt+down | make the list of sources shorter or taller, and the preview the rest |
+
+Drag the line between the panes, or the line below the list of sources,
+with the mouse for the same result. ctrl+o opens a Word, PowerPoint, or
+Excel file in its own program, because an editor cannot read it.
 | ctrl+n | start the chat again |
 | ctrl+t | the next theme, as in the picker |
 | ctrl+q | end the chat |
+
+A reply is the full answer, as `/more` gives it. The Type and Label
+filters offer what the tree holds. A `--type` or `--label` of the line
+starts ticked, and the heading of the filters names what is ticked.
+Untick it, and the next question asks without it.
 
 When the input or the output is not a terminal, the chat reads one
 question a line, and writes each reply with its sources:
