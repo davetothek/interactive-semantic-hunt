@@ -40,8 +40,10 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 ## CLI
 
 - Output one line per chunk: `path:start-end  kind  symbol`.
-- `ish chat` and `ish remote chat` run one loop, `cli/chat.py`, over the
-  `Chat` use case. Each reply goes through `ask` with a `Reading`, so the
+- `ish chat` and `ish remote chat` run the chat of the TUI,
+  `tui/chat.py`, when their input and output are a terminal, and the line
+  mode of `cli/chat.py` otherwise. Both run the `Chat` use case, and the
+  window and the GUI share `interfaces/conversation.py`. Each reply goes through `ask` with a `Reading`, so the
   grounding of an answer holds for each turn. The history never reaches
   disk, or the model as a source. Only the parts of an answer that cite a
   chunk enter it. A follow-up searches for the query the rerank model

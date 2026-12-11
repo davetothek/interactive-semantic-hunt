@@ -281,6 +281,21 @@ class TestChat:
 
         monkeypatch.setattr("builtins.input", read)
 
+    def test_a_terminal_gets_the_chat_of_the_tui(
+        self, project: Path, monkeypatch
+    ) -> None:
+        from ish.interfaces.cli import chat
+
+        opened: list[bool] = []
+        monkeypatch.setattr(chat, "on_a_terminal", lambda: True)
+        monkeypatch.setattr(
+            chat,
+            "in_a_window",
+            lambda session, *, brief, **kw: opened.append(brief) or 0,
+        )
+        assert main(["chat", "--cache-dir", str(project / "idx")]) == 0
+        assert opened == [True]
+
     def test_a_chat_answers_and_follows_up(
         self, project: Path, monkeypatch, capsys
     ) -> None:

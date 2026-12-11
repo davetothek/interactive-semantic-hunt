@@ -315,9 +315,27 @@ third of the output tokens and half the time.
 
 ### Chat about the files
 
-`ish chat` is a conversation about a tree. Each line is a question, and
-each reply answers from the chunks a search finds, as `ish ask` does,
-with a citation for each claim:
+`ish chat` is a conversation about a tree. Each question gets a reply
+from the chunks a search finds, as `ish ask` does, with a citation for
+each claim.
+
+On a terminal, the chat fills the screen. The replies are on the left,
+with the question field below them. The right side lists the sources of
+each reply under its question, and shows the text of the marked source
+just below the list, so a reply lists no sources of its own:
+
+| key | what it does |
+|---|---|
+| Enter | ask the question of the field, or run `/more`, `/new`, or `/quit` |
+| Tab | move between the question field and the list of sources |
+| ctrl+o | open the marked source in `$VISUAL` or `$EDITOR`, at its first line |
+| ctrl+s | fold the list of sources away, or open it again |
+| ctrl+n | start the chat again |
+| ctrl+t | the next theme, as in the picker |
+| ctrl+q | end the chat |
+
+When the input or the output is not a terminal, the chat reads one
+question a line, and writes each reply with its sources:
 
 ```text
 $ ish chat docs/
@@ -337,7 +355,7 @@ A full reply shows on a terminal as the model writes it, as an answer
 of `ish ask` does.
 With color, a question turns grey once it is sent, and so do the
 sources. Each marker and each source is a link that opens the file at
-its lines, in a terminal that follows links. In the chat:
+its lines, in a terminal that follows links. In the line mode:
 
 | command | what it does |
 |---|---|

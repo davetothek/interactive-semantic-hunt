@@ -303,6 +303,8 @@ def _run_chat(args: CliArgs) -> int:
     with Ish(args.path, settings=chat.for_chat(args.settings)) as ish:
         ish.index(on_progress=line.show)
         line.clear()
+        if chat.on_a_terminal():
+            return chat.in_a_window(ish, brief=not args.full)
         return chat.converse(
             ish,
             brief=not args.full,

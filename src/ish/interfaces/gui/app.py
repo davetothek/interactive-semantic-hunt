@@ -28,7 +28,6 @@ from pygments.lexers import get_lexer_by_name
 from pygments.lexers.special import TextLexer
 from pygments.util import ClassNotFound
 
-from ish.application.chat import Chat, Reading
 from ish.application.filters import parse_query
 from ish.application.ports.chunk_source import ChunkSourceError
 from ish.application.ports.language_model import LanguageModelError
@@ -38,9 +37,9 @@ from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 from ish.interfaces import doctor, heartbeat
 from ish.interfaces import service as services
-from ish.interfaces.cli.stream import StreamedAnswer
+from ish.interfaces.conversation import Conversation
 from ish.interfaces.copies import copy_of
-from ish.interfaces.format import display_path, format_chat, symbol_of
+from ish.interfaces.format import display_path, symbol_of
 from ish.interfaces.gui import config, editor, launcher, theme
 from ish.interfaces.gui import state as gui_state
 from ish.interfaces.worker import DaemonWorker
@@ -106,11 +105,6 @@ FILTER_LABELS = {"types": "Type", "labels": "Label"}
 RECENT_TREES = 8
 
 PLACEHOLDER = "Search, or narrow with lang:cpp type:doc under:/src/"
-
-
-def _no_link(_chunk: Chunk) -> str:
-    """Link no source. A link would lead the window away from the GUI."""
-    return ""
 
 
 def code_html(code: str, language: str, start_line: int) -> str:
@@ -192,8 +186,8 @@ class Window:
         self.results: list[Match] = []
         self.selected = -1
         self._rows: list[Any] = []
-        self.chat: Chat | None = None
-        self._stream: StreamedAnswer | None = None
+        # The chat of the Chat view, made at its first question.
+        self.conversation: Conversation | None = None
         # The session of the server, built the first time Remote turns on.
         self._connect = connect or self._remote_session
         self._remote: Any = None
@@ -220,8 +214,6 @@ class Window:
         self.trees.insert(0, str(session.path))
         del self.trees[RECENT_TREES:]
         self._filter_fields: list[Any] = []
-        # What the model does now, for the reply that waits on it.
-        self._on_step: Callable[[Any], None] | None = None
 
     # ------------------------------------------------------------------
     # Layout
@@ -994,22 +986,20 @@ class Window:
                     "ish-answer"
                 )
         loop = asyncio.get_running_loop()
-        streamed: list[str] = []
+        if self.conversation is None:
+            self.conversation = Conversation(self.source, narrowing=self._narrowing)
+        conversation = self.conversation
 
-        def write(text: str) -> None:
-            streamed.append(text)
-            loop.call_soon_threadsafe(reply.set_content, "".join(streamed))
+        def show(text: str) -> None:
+            loop.call_soon_threadsafe(reply.set_content, text)
 
-        def step(done: Any) -> None:
-            # Say what the model does, as the busy line of the CLI does,
-            # until the first block of the answer takes its place.
-            if not streamed:
-                loop.call_soon_threadsafe(reply.set_content, f"*{done}...*")
-
-        self._on_step = step
+        def step(done: str) -> None:
+            loop.call_soon_threadsafe(reply.set_content, f"*{done}...*")
 
         try:
-            text, cited = await self._asker.submit(loop, self._reply, question, write)
+            answered = await self._asker.submit(
+                loop, conversation.reply, question, show, step
+            )
         except LanguageModelError as exc:
             reply.set_content(
                 f"{exc}\n\nName a language model in Settings: "
@@ -1022,8 +1012,17 @@ class Window:
             if self.remote_on and needs_login(exc):
                 self.sign_in()
             return
-        reply.set_content(f"{''.join(streamed)}\n{text}" if streamed else text)
-        self._list_sources(question, cited)
+        reply.set_content(answered.text)
+        self._list_sources(question, answered.cited)
+
+    def _narrowing(self) -> dict[str, object]:
+        """Return the filters the person chose, as keywords of an answer."""
+        given: dict[str, object] = {}
+        if self.types:
+            given["type"] = list(self.types)
+        if self.labels:
+            given["label"] = list(self.labels)
+        return given
 
     def _list_sources(self, question: str, cited: Sequence[Chunk]) -> None:
         """Add the sources of one answer to the sidebar, under its question."""
@@ -1052,62 +1051,10 @@ class Window:
                     .mark("source")
                 )
 
-    def _reply(
-        self, question: str, write: Callable[[str], None]
-    ) -> tuple[str, list[Chunk]]:
-        """Answer *question* in the chat. Return what follows the streamed text."""
-        source = self.source
-        if self.chat is None:
-            source.prepare(False)
-            settings = source.settings
-            self.chat = Chat(
-                self._answer,
-                brief=False,
-                write_query=source.query_for,
-                budget_tokens=settings.chat_history_tokens,
-                query_tokens=settings.chat_query_tokens,
-            )
-        self._stream = StreamedAnswer(
-            question,
-            _no_link,
-            write=write,
-            footnotes=False,
-            files=source.files,
-            # The sidebar lists the sources, so the reply does not.
-            sources=False,
-        )
-        turn = self.chat.ask(question)
-        if self._stream.shown:
-            text = self._stream.rest(turn.answer, kind_of=source.kind_of)
-            return text, self._stream.cited
-        return format_chat(
-            turn.answer,
-            turn.question,
-            _no_link,
-            brief=turn.brief,
-            kind_of=source.kind_of,
-            files=source.files,
-            sources=False,
-        )
-
-    def _answer(self, asked: str, reading: Reading, short: bool) -> Any:
-        """Ask the session, with each block of a full answer to the stream."""
-        stream = self._stream
-        given: dict[str, Any] = (
-            {"on_block": stream.block} if stream and not short else {}
-        )
-        if self._on_step is not None:
-            given["on_step"] = self._on_step
-        if self.types:
-            given["type"] = list(self.types)
-        if self.labels:
-            given["label"] = list(self.labels)
-        return self.source.ask(asked, brief=short, reading=reading, **given)
-
     def new_chat(self) -> None:
         """Forget the chat so far, and clear its messages and its sources."""
-        if self.chat is not None:
-            self.chat.new()
+        if self.conversation is not None:
+            self.conversation.new()
         self.messages.clear()
         self.source_list.clear()
         self.source_title.set_text("")
@@ -1528,7 +1475,7 @@ class Window:
         ui.page_title(f"ish — {tree.name}")
         self._ready = self._stored = False
         self._generation += 1
-        self.chat = None
+        self.conversation = None
         self.new_chat()
         self.show_results([], scored=False)
         self.status.set_text("Opening the index...")
@@ -1591,7 +1538,7 @@ class Window:
                 field.set_options(list(getattr(self, name)))
         self.remote_on = on
         self.new_chat()
-        self.chat = None
+        self.conversation = None
         self._show_remote()
         if keep:
             self.remember()
