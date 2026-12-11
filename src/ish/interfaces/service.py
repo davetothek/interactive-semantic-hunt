@@ -59,8 +59,12 @@ def python(platform: str = sys.platform, executable: str = sys.executable) -> st
 
 
 def command(platform: str = sys.platform) -> list[str]:
-    """Return the command line of the service."""
-    return [python(platform), "-m", MODULE]
+    """Return the command line of the service.
+
+    ``--service`` keeps the trees of ``serve_trees`` alone. A service
+    starts in the home directory, which it must never keep.
+    """
+    return [python(platform), "-m", MODULE, "--service"]
 
 
 class Manager:

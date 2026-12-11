@@ -83,9 +83,17 @@ class TestStatus:
 class TestSteps:
     def test_install_gives_the_path_of_the_shell(self, home, capsys) -> None:
         manager = Manager(NONE)
+        program.main(["add", str(home / "fw")], manager)
         assert program.main(["install"], manager) == 0
         assert manager.calls == [("install", "/usr/bin")]
         assert "starts now" in capsys.readouterr().out
+
+    def test_install_with_no_tree_is_refused(self, home, capsys) -> None:
+        """A service with no tree kept the home directory, every file of the user."""
+        manager = Manager(NONE)
+        assert program.main(["install"], manager) == 1
+        assert manager.calls == []
+        assert "ish service add PATH" in capsys.readouterr().err
 
     @pytest.mark.parametrize("step", ["uninstall", "start", "stop", "restart"])
     def test_each_step_reaches_the_manager(self, home, step) -> None:
@@ -105,6 +113,14 @@ class TestTrees:
         assert manager.calls == [("restart",)]
         assert program.main(["remove", str(home / "fw")], Manager(STOPPED)) == 0
         assert "serve_trees is empty." in capsys.readouterr().out
+
+    def test_add_starts_a_service_that_stopped_for_want_of_a_tree(self, home) -> None:
+        manager = Manager(STOPPED)
+        assert program.main(["add", str(home / "fw")], manager) == 0
+        assert manager.calls == [("restart",)]
+        nothing = Manager(NONE)
+        assert program.main(["add", str(home / "fw")], nothing) == 0
+        assert nothing.calls == []
 
     def test_add_with_no_path_says_how(self, home, capsys) -> None:
         assert program.main(["add"], Manager(NONE)) == 2

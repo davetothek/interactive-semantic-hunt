@@ -265,6 +265,14 @@ def _parse(argv: list[str] | None, prog: str) -> argparse.Namespace:
     )
     parser.add_argument("--once", action="store_true", help="Refresh once and exit.")
     parser.add_argument(
+        "--service",
+        action="store_true",
+        help=(
+            "Keep the trees of serve_trees alone, as the service of ish service "
+            "does. With none, exit."
+        ),
+    )
+    parser.add_argument(
         "-v",
         "--verbose",
         action="count",
@@ -281,7 +289,16 @@ def main(argv: list[str] | None = None, prog: str = "ish-serve") -> int:
     this server as well.
     """
     args = _parse(argv, prog)
-    named = args.trees or list(load_settings().serve_trees) or ["."]
+    configured = list(load_settings().serve_trees)
+    if args.service and not configured:
+        # A service starts in the home directory, and keeping that would
+        # embed every file of the user. It waits for a tree instead.
+        print(
+            "ish-serve: serve_trees names no tree. Add one: ish service add PATH",
+            file=sys.stderr,
+        )
+        return 0
+    named = configured if args.service else args.trees or configured or ["."]
     roots = [Path(tree).expanduser().resolve() for tree in named]
     missing = [root for root in roots if not root.is_dir()]
     for root in missing:

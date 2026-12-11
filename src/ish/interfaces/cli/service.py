@@ -73,6 +73,12 @@ def main(argv: list[str] | None = None, manager: services.Manager | None = None)
             color = resolve_color("auto", sys.stdout)
             write("\n".join(status_lines(manager, color)) + "\n")
         elif args.action == "install":
+            if not served():
+                sys.stderr.write(
+                    "Add a tree first, which the service keeps current: "
+                    "ish service add PATH\n"
+                )
+                return 1
             manager.install(os.environ.get("PATH", ""))
             write("Installed. The service starts now, and at each login.\n")
         elif args.action == "uninstall":
@@ -91,7 +97,7 @@ def main(argv: list[str] | None = None, manager: services.Manager | None = None)
                 return 2
             trees = change_trees(**{args.action: args.paths})
             write("".join(f"{tree}\n" for tree in trees) or "serve_trees is empty.\n")
-            if manager.state().running:
+            if manager.state().installed:
                 manager.restart()
                 write("The service starts again, and reads the trees.\n")
     except (services.ServiceError, ConfigError) as exc:

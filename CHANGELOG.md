@@ -66,6 +66,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The service of `ish service` with no tree in `serve_trees` kept the
+  directory it starts in, which is the home directory, and embedded
+  every file of the user. It now keeps `serve_trees` alone, and exits
+  when that names no tree. `install` asks for a tree first.
 - A call of the picker that ended after its window closed ended the
   thread that runs the calls, and every later call waited for ever.
 
