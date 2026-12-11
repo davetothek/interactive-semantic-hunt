@@ -1,7 +1,6 @@
 """Interactive Textual UI for Semantic Search."""
 
 import asyncio
-import queue
 import threading
 from collections.abc import Sequence
 from pathlib import Path
@@ -22,57 +21,13 @@ from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 from ish.interfaces.format import format_selection, symbol_of
 from ish.interfaces.python.api import Ish
-
-
-class _DaemonWorker:
-    """Run one call at a time on a thread that exit never waits for.
-
-    A thread pool registers an exit hook that joins its threads however
-    it is shut down, so a request in flight held the whole process open.
-    """
-
-    def __init__(self, name: str) -> None:
-        self._queue: queue.SimpleQueue = queue.SimpleQueue()
-        self._thread = threading.Thread(target=self._serve, name=name, daemon=True)
-        self._thread.start()
-
-    def submit(self, loop, function, *arguments):
-        """Return a future for *function*, run on this worker's thread."""
-        future = loop.create_future()
-        self._queue.put((loop, future, function, arguments))
-        return future
-
-    def stop(self) -> None:
-        """Ask the thread to finish. It is a daemon, so exit need not wait."""
-        self._queue.put(None)
-
-    def _serve(self) -> None:
-        while True:
-            item = self._queue.get()
-            if item is None:
-                return
-            loop, future, function, arguments = item
-            try:
-                result = function(*arguments)
-            except BaseException as exc:  # noqa: BLE001 - carried to the caller
-                loop.call_soon_threadsafe(_settle, future.set_exception, exc)
-            else:
-                loop.call_soon_threadsafe(_settle, future.set_result, result)
-
+from ish.interfaces.worker import DaemonWorker
 
 # The Pygments themes the preview reads the source in. A Textual theme
 # says whether the terminal is dark, not which colors Pygments knows,
 # so the pair is named here.
 DARK_SYNTAX = "gruvbox-dark"
 LIGHT_SYNTAX = "gruvbox-light"
-
-
-def _settle(setter, value) -> None:
-    """Complete a future unless the caller stopped waiting."""
-    try:
-        setter(value)
-    except asyncio.InvalidStateError:
-        pass
 
 
 class IshApp(App[Match | None]):
@@ -172,7 +127,7 @@ class IshApp(App[Match | None]):
         # thread is not joined at exit, so a search in flight cannot
         # hold the interface open: a pool waited for the whole request,
         # which is why quitting during an embed appeared to hang.
-        self._searcher = _DaemonWorker("ish-search")
+        self._searcher = DaemonWorker("ish-search")
         self._current_results: list[Match] = []
         self._all_chunks: list[Chunk] = []
 
