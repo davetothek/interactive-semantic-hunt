@@ -10,7 +10,6 @@ import argparse
 import importlib.util
 import logging
 import os
-import shutil
 import sys
 from pathlib import Path
 
@@ -60,22 +59,20 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--install-launcher",
         action="store_true",
-        help="Put a launcher of the tree in the application menu, on Linux.",
+        help="Put a launcher of the tree in the application menu.",
     )
     return parser
 
 
 def _install_launcher(tree: Path) -> int:
-    """Put a launcher of *tree* in the menu. Return an exit code."""
-    if not sys.platform.startswith("linux"):
-        log.error("A launcher is made here on Linux only.")
-        return 1
+    """Put a launcher of *tree* in the menu of this system. Return an exit code."""
     from ish.interfaces.gui import launcher
 
-    data_home = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
-    command = shutil.which("ish") or sys.argv[0]
-    # Keep the PATH of this shell, which the menu does not give.
-    written = launcher.install(data_home, command, tree, os.environ.get("PATH", ""))
+    try:
+        written = launcher.install_for(tree)
+    except launcher.LauncherError as exc:
+        log.error("%s", exc)
+        return 1
     sys.stdout.write(f"{written}\n")
     return 0
 
@@ -110,3 +107,8 @@ def main(argv: list[str] | None = None) -> int:
     with Ish(tree) as session:
         app.run(session, config_path=user_config_path(), native=native)
     return 0
+
+
+if __name__ == "__main__":  # pragma: no cover
+    # The Start menu shortcut of Windows runs this module with pythonw.
+    sys.exit(main())

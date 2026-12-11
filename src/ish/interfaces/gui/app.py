@@ -41,7 +41,7 @@ from ish.interfaces import service as services
 from ish.interfaces.cli.stream import StreamedAnswer
 from ish.interfaces.copies import copy_of
 from ish.interfaces.format import display_path, format_chat, symbol_of
-from ish.interfaces.gui import config, editor, theme
+from ish.interfaces.gui import config, editor, launcher, theme
 from ish.interfaces.gui import state as gui_state
 from ish.interfaces.worker import DaemonWorker
 from ish.settings import SECTIONS, WINDOW, ConfigError
@@ -144,6 +144,8 @@ class Window:
         open_session: Callable[[Path], Any] | None = None,
         checks: Callable[[Path, Any], list[Any]] | None = None,
         service_manager: Any = None,
+        make_launcher: Callable[[Path], Path] | None = None,
+        launcher_at: Callable[[Path], Path] | None = None,
         choose_folder: Callable[[Path], Any] | None = None,
         native: bool = False,
         desktop_dark: bool | None = None,
@@ -158,6 +160,7 @@ class Window:
         self._state_path = state_path or gui_state.default_path()
         self.state = gui_state.load(self._state_path)
         self._checked = False
+        self._launcher_offered = self.state.launcher_offered
         if settings.gui_view in NAMES:
             self.view = settings.gui_view
         else:
@@ -206,6 +209,8 @@ class Window:
         self._listing = False
         self._doctor = checks or doctor.run
         self._services = service_manager or services.manager()
+        self._make_launcher = make_launcher or launcher.install_for
+        self._launcher_at = launcher_at or launcher.placed
         self._open_session = open_session or _open_session
         self._choose_folder = choose_folder or _system_folder
         self.native = native
@@ -299,6 +304,7 @@ class Window:
         # fetches them again each time it opens.
         ui.timer(0, self.load_filters, once=True)
         ui.timer(0, self.open_index, once=True)
+        ui.timer(1, self.offer_launcher, once=True)
 
     def _search_view(self) -> None:
         self.query = (
@@ -570,6 +576,17 @@ class Window:
                     .props("header-class=text-weight-medium")
                 )
                 with box:
+                    if section == WINDOW:
+                        with ui.row().classes("w-full items-center no-wrap py-2"):
+                            ui.label(
+                                "Put a launcher of this tree in the application "
+                                "menu of the system."
+                            ).classes("grow ish-muted text-sm")
+                            ui.button(
+                                "Add to the menu",
+                                icon="add_to_home_screen",
+                                on_click=self.add_launcher,
+                            ).props("no-caps outline").mark("add-launcher")
                     for f in members:
                         self._setting_row(f)
                 self._sections[section] = (box, [f.name for f in members])
@@ -1207,6 +1224,48 @@ class Window:
         await self.show_service()
 
     # ------------------------------------------------------------------
+    # Launcher
+    # ------------------------------------------------------------------
+
+    def offer_launcher(self) -> None:
+        """Ask once to put a launcher in the menu, when the tree has none.
+
+        A package cannot make a launcher as it installs, so the window
+        asks. The state keeps that it asked, so it asks once.
+        """
+        if self.state.launcher_offered:
+            return
+        if self._launcher_at(self.session.path).exists():
+            return
+        self._launcher_offered = True
+        self.remember()
+        with ui.dialog() as dialog, ui.card():
+            ui.label("Add ish to the application menu?").classes("text-lg")
+            ui.label(
+                "A launcher opens this tree from the menu, with no terminal."
+            ).classes("ish-muted")
+            with ui.row().classes("w-full justify-end"):
+                ui.button("Not now", on_click=dialog.close).props("flat no-caps").mark(
+                    "launcher-later"
+                )
+                ui.button(
+                    "Add",
+                    on_click=lambda: (dialog.close(), self.add_launcher()),
+                ).props("no-caps").mark("launcher-add")
+        dialog.open()
+
+    def add_launcher(self) -> None:
+        """Put a launcher of the tree in the menu, and say where it is."""
+        try:
+            written = self._make_launcher(self.session.path)
+        except (launcher.LauncherError, OSError) as exc:
+            ui.notify(
+                f"Cannot add the launcher: {exc}", type="negative", multi_line=True
+            )
+            return
+        ui.notify(f"Added to the menu: {written}", multi_line=True)
+
+    # ------------------------------------------------------------------
     # Health
     # ------------------------------------------------------------------
 
@@ -1436,6 +1495,7 @@ class Window:
             remote_types=list(remote[0]),
             remote_labels=list(remote[1]),
             trees=list(self.trees),
+            launcher_offered=self._launcher_offered,
         )
         try:
             gui_state.save(self._state_path, self.state)

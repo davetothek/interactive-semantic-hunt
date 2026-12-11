@@ -2,12 +2,12 @@
 
 import builtins
 import logging
-import sys
 from pathlib import Path
 
 import pytest
 
 from ish.interfaces.cli import gui
+from ish.interfaces.gui import launcher
 
 
 def finds(*present: str):
@@ -131,38 +131,24 @@ class TestPywebviewToolkit:
 
 
 class TestInstallLauncher:
-    def test_linux_writes_a_launcher_of_the_tree(
+    def test_the_launcher_of_this_system_is_made(
         self, tmp_path: Path, monkeypatch, capsys
     ) -> None:
-        tree = tmp_path / "fw"
-        tree.mkdir()
-        monkeypatch.setattr(sys, "platform", "linux")
-        monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
-        monkeypatch.setattr(gui.shutil, "which", lambda _name: "/usr/bin/ish")
-        monkeypatch.setenv("PATH", "/opt/mise/bin:/usr/bin")
-        assert gui.main([str(tree), "--install-launcher"]) == 0
-        written = Path(capsys.readouterr().out.strip())
-        assert written.parent == tmp_path / "data" / "applications"
-        text = written.read_text(encoding="utf-8")
-        assert f"Exec=env PATH=/opt/mise/bin:/usr/bin /usr/bin/ish gui {tree}" in text
-
-    def test_without_ish_on_the_path_the_running_program_is_named(
-        self, tmp_path: Path, monkeypatch, capsys
-    ) -> None:
-        monkeypatch.setattr(sys, "platform", "linux")
-        monkeypatch.delenv("XDG_DATA_HOME", raising=False)
-        monkeypatch.setattr(gui.Path, "home", lambda: tmp_path)
-        monkeypatch.setattr(gui.shutil, "which", lambda _name: None)
-        monkeypatch.setattr(sys, "argv", ["/opt/ish/bin/ish"])
+        seen: list[Path] = []
+        monkeypatch.setattr(
+            launcher, "install_for", lambda tree: seen.append(tree) or tmp_path / "x"
+        )
         assert gui.main([str(tmp_path), "--install-launcher"]) == 0
-        written = Path(capsys.readouterr().out.strip())
-        assert written.is_relative_to(tmp_path / ".local" / "share")
-        assert "/opt/ish/bin/ish gui" in written.read_text(encoding="utf-8")
+        assert seen == [tmp_path.resolve()]
+        assert capsys.readouterr().out == f"{tmp_path / 'x'}\n"
 
-    def test_another_system_is_refused(
+    def test_a_launcher_the_system_refuses_says_why(
         self, tmp_path: Path, monkeypatch, caplog
     ) -> None:
-        monkeypatch.setattr(sys, "platform", "darwin")
+        def refuse(tree: Path) -> Path:
+            raise launcher.LauncherError("PowerShell could not make the shortcut")
+
+        monkeypatch.setattr(launcher, "install_for", refuse)
         with caplog.at_level(logging.ERROR, logger="ish"):
             assert gui.main([str(tmp_path), "--install-launcher"]) == 1
-        assert "Linux only" in caplog.text
+        assert "could not make the shortcut" in caplog.text
