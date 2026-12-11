@@ -334,6 +334,10 @@ body {{ background: var(--ish-background); color: var(--ish-text); }}
   overflow-x: hidden !important;
 }}
 .ish-setting + .ish-setting {{ border-top: 1px solid var(--ish-border); }}
+.ish-level-ok {{ color: var(--ish-positive); }}
+.ish-level-warn {{ color: var(--ish-warning); }}
+.ish-level-fail {{ color: var(--ish-negative); }}
+.ish-level-info {{ color: var(--ish-muted); }}
 /* A flex child is as wide as its widest content unless it may shrink.
    A wide table or a long line then pushes the whole window, so every
    pane may shrink, text wraps, and a table scrolls in its own box. */

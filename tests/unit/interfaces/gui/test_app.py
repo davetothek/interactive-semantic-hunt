@@ -30,6 +30,7 @@ from ish.application.progress import EMBED, Progress
 from ish.domain.chunk import Chunk
 from ish.domain.location import SlideRange
 from ish.domain.match import Match
+from ish.interfaces import doctor
 from ish.interfaces.gui import app, editor
 from ish.interfaces.gui import state as gui_state
 from ish.settings import WINDOW, Settings
@@ -1621,6 +1622,35 @@ class TestViewsAndSidebar:
             raise AssertionError("The filter was not remembered.")
 
         simulate(FakeSession(), test, tmp_path)
+
+
+class TestHealth:
+    def test_opening_health_runs_the_checks_once(self, tmp_path: Path) -> None:
+        runs: list[Path] = []
+
+        def checks(path: Path, session: Any) -> list[doctor.Check]:
+            runs.append(path)
+            return [
+                doctor.Check("Embedder", doctor.FAIL, "refused", "Start Ollama."),
+                doctor.Check("Config", doctor.OK, "reads", "never shown"),
+            ]
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("health")
+            await user.should_see("refused", marker="health-fail", retries=50)
+            await user.should_see("Start Ollama.")
+            await user.should_not_see("never shown")
+            window.tabs.set_value("search")
+            window.tabs.set_value("health")
+            assert runs == [Path("/tree")]
+            user.find(marker="check-health").click()
+            for _ in range(50):
+                if len(runs) == 2:
+                    break
+                await asyncio.sleep(0.02)
+            assert len(runs) == 2
+
+        simulate(FakeSession(), test, tmp_path, checks=checks)
 
 
 class TestSettings:

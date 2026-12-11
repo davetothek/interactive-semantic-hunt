@@ -578,6 +578,7 @@ The icon bar on the left changes the view:
   the query, as in the picker.
 - **Chat** answers a question from the tree and shows each source. A click
   on a source shows its text.
+- **Health** runs the checks of `ish doctor`, below.
 - **Trees** shows what the index holds, and refreshes it. Open another
   tree of this machine there: type its path, choose it in the folder
   picker of the system, or click one of the trees opened last.
@@ -634,3 +635,28 @@ sway too.
 `ish gui PATH --install-launcher` puts a launcher of the tree in the
 application menu of a Linux desktop. The launcher keeps the `PATH` of the
 shell that made it.
+
+## Check the setup
+
+`ish doctor` checks what ish needs on this machine and says how to fix
+what is wrong:
+
+```sh
+ish doctor ~/src/firmware
+```
+
+```text
+  ok  Config: ~/.config/ish/config.toml reads.
+  ok  Embedder: nomic-embed-text answers a query in 310 ms.
+  ok  Language model: claude-cli: sonnet
+  ok  Index: ~/src/firmware: 7508 chunks in 335 files.
+  --  Servers: No ish-serve runs. A client refreshes the index itself.
+      Run: ish serve PATH, to keep a tree current.
+  ok  Remote: docs.example.com answers, ish 0.17.0.
+```
+
+It reads each config file and names a key that no option has. It asks
+the embedding backend one query, and pulls no model. It builds the
+language model and asks it nothing. It exits with 1 when a check fails,
+so a script can run it. The Health view of `ish gui` shows the same
+checks.

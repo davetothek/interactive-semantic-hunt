@@ -1,0 +1,274 @@
+"""Check what ish needs on this machine, and say how to fix what is wrong.
+
+``ish doctor`` prints the checks, and the Health view of the GUI shows
+them. Each check reads a state and changes nothing: it builds no index,
+pulls no model, and asks a language model nothing. A check that cannot
+run says why, and the next one runs.
+"""
+
+import time
+import tomllib
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
+from importlib import metadata
+from pathlib import Path
+from typing import Any
+
+from ish import bootstrap
+from ish.interfaces import heartbeat
+from ish.settings import (
+    ConfigError,
+    Settings,
+    load_settings,
+    option_names,
+    project_configs,
+    user_config_path,
+)
+
+OK = "ok"
+WARN = "warn"
+FAIL = "fail"
+INFO = "info"
+
+# The order of the levels, worst last, for the summary of a report.
+LEVELS = (INFO, OK, WARN, FAIL)
+
+PACKAGE = "interactive-semantic-hunt"
+
+
+@dataclass(frozen=True, slots=True)
+class Check:
+    """One finding: where, how it stands, what it found, and how to fix it."""
+
+    area: str
+    level: str
+    detail: str
+    fix: str = ""
+
+
+def version() -> str:
+    """Return the installed version of ish, or ``unknown`` for a source tree."""
+    try:
+        return metadata.version(PACKAGE)
+    except metadata.PackageNotFoundError:
+        return "unknown"
+
+
+def check_config(start: Path) -> list[Check]:
+    """Check that each config file reads, and name each key it does not know.
+
+    A key no option has is ignored with a warning on every run. An older
+    ish also warns about a key that a newer one added.
+    """
+    known = set(option_names())
+    found: list[Check] = []
+    for path in [user_config_path(), *project_configs(start)]:
+        if not path.is_file():
+            continue
+        try:
+            raw = tomllib.loads(path.read_text(encoding="utf-8"))
+        except (OSError, tomllib.TOMLDecodeError) as exc:
+            found.append(Check("Config", FAIL, f"{path}: {exc}", "Fix the TOML."))
+            continue
+        unknown = sorted(set(raw) - known)
+        if unknown:
+            found.append(
+                Check(
+                    "Config",
+                    WARN,
+                    f"{path} sets keys no option has: {', '.join(unknown)}",
+                    "Remove them, or install the ish that knows them.",
+                )
+            )
+        else:
+            found.append(Check("Config", OK, f"{path} reads."))
+    try:
+        load_settings(start=start)
+    except ConfigError as exc:
+        found.append(Check("Config", FAIL, str(exc), "Fix the value it names."))
+    return found or [Check("Config", INFO, "No config file. ish uses its defaults.")]
+
+
+def check_embedder(
+    settings: Settings,
+    build: Callable[[Settings], Any] = bootstrap.build_embedder,
+    clock: Callable[[], float] = time.monotonic,
+) -> list[Check]:
+    """Check that the embedding backend answers a query, and how fast.
+
+    Build it with ``ollama_pull`` off, so a check never starts a download
+    of minutes.
+    """
+    try:
+        embedder = build(replace(settings, ollama_pull=False))
+        begun = clock()
+        embedder.embed_query("ish doctor")
+        took = (clock() - begun) * 1000
+    except Exception as exc:
+        return [
+            Check(
+                "Embedder",
+                FAIL,
+                f"{settings.embedder}: {exc}",
+                "Start the backend, and pull the model it names.",
+            )
+        ]
+    name = getattr(embedder, "model_name", settings.embedder)
+    return [Check("Embedder", OK, f"{name} answers a query in {took:.0f} ms.")]
+
+
+def check_language_model(
+    settings: Settings,
+    build: Callable[[Settings], Any] = bootstrap.build_language_model,
+) -> list[Check]:
+    """Check that a language model is set, allowed, and can run here."""
+    if not settings.language_model:
+        return [
+            Check(
+                "Language model",
+                INFO,
+                "None is set, so ish answers no question.",
+                "Set language_model and allowed_language_models.",
+            )
+        ]
+    try:
+        model = build(settings)
+    except Exception as exc:
+        return [Check("Language model", FAIL, str(exc), "Fix what it names.")]
+    name = getattr(model, "model_name", settings.language_model)
+    return [Check("Language model", OK, f"{settings.language_model}: {name}")]
+
+
+def check_index(path: Path, session: Any) -> list[Check]:
+    """Say what the stored index of the tree at *path* holds."""
+    try:
+        status = session.status()
+    except Exception as exc:
+        return [Check("Index", FAIL, f"{path}: {exc}", "Refresh the index.")]
+    if not status["chunks"]:
+        return [
+            Check(
+                "Index",
+                WARN,
+                f"{path} has no index yet.",
+                f"Run: ish index {path}, or Refresh in the GUI.",
+            )
+        ]
+    detail = f"{path}: {status['chunks']} chunks in {status['files']} files."
+    return [Check("Index", OK, detail)]
+
+
+def check_servers(
+    found: Callable[[], Sequence[heartbeat.Status]] = heartbeat.statuses,
+    clock: Callable[[], float] = time.time,
+) -> list[Check]:
+    """Name each ish-serve that runs, what it does, and when it last finished."""
+    now = clock()
+    live = [s for s in found() if s.fresh(now)]
+    if not live:
+        return [
+            Check(
+                "Servers",
+                INFO,
+                "No ish-serve runs. A client refreshes the index itself.",
+                "Run: ish serve PATH, to keep a tree current.",
+            )
+        ]
+    checks = []
+    for status in live:
+        doing = status.refreshing or "waiting"
+        last = (
+            f", last refresh {_ago(now - status.last_finished)} ago"
+            if status.last_finished
+            else ""
+        )
+        checks.append(
+            Check(
+                "Servers", OK, f"ish-serve {status.pid}: {status.tree}, {doing}{last}"
+            )
+        )
+    return checks
+
+
+def check_remote(
+    settings: Settings, connect: Callable[[Settings], Any] | None = None
+) -> list[Check]:
+    """Check that the server ``remote`` names answers, and compare its version."""
+    if not settings.remote:
+        return [
+            Check("Remote", INFO, "No server is set.", "Set remote, if you use one.")
+        ]
+    try:
+        remote = (connect or _remote_session)(settings)
+        remote.read("index_status", {})
+    except Exception as exc:
+        return [
+            Check(
+                "Remote",
+                FAIL,
+                f"{settings.remote}: {exc}",
+                "Sign in with: ish remote login",
+            )
+        ]
+    theirs, mine = remote.version, version()
+    if theirs and theirs != mine:
+        return [
+            Check(
+                "Remote",
+                WARN,
+                f"{remote.host} runs ish {theirs}, and this machine {mine}.",
+                "Update the side that is behind.",
+            )
+        ]
+    return [Check("Remote", OK, f"{remote.host} answers, ish {theirs or mine}.")]
+
+
+def _remote_session(settings: Settings) -> Any:
+    """Return the session of the server, imported only when a server is set."""
+    from ish.interfaces.python.remote import RemoteIsh
+
+    return RemoteIsh(settings)
+
+
+def run(
+    path: Path,
+    session: Any,
+    *,
+    checks: Mapping[str, Callable[[], list[Check]]] | None = None,
+) -> list[Check]:
+    """Run every check for the tree at *path*, in the order a person reads them.
+
+    *session* is the ``Ish`` of the tree. A caller may give *checks* in
+    place of the default ones.
+    """
+    settings = session.settings
+    chosen = checks or {
+        "version": lambda: [Check("ish", INFO, f"ish {version()}")],
+        "config": lambda: check_config(path),
+        "embedder": lambda: check_embedder(settings),
+        "language model": lambda: check_language_model(settings),
+        "index": lambda: check_index(path, session),
+        "servers": check_servers,
+        "remote": lambda: check_remote(settings),
+    }
+    report: list[Check] = []
+    for name, check in chosen.items():
+        try:
+            report.extend(check())
+        except Exception as exc:
+            report.append(Check(name.capitalize(), FAIL, f"The check failed: {exc}"))
+    return report
+
+
+def worst(report: Sequence[Check]) -> str:
+    """Return the worst level of *report*."""
+    return max((c.level for c in report), key=LEVELS.index, default=INFO)
+
+
+def _ago(seconds: float) -> str:
+    """Return *seconds* as a short span, such as ``40 s`` or ``3 min``."""
+    if seconds < 90:
+        return f"{seconds:.0f} s"
+    if seconds < 5400:
+        return f"{seconds / 60:.0f} min"
+    return f"{seconds / 3600:.0f} h"
