@@ -504,7 +504,9 @@ class TestPreview:
         assert '<span class="sb">`WDT_CTRL`</span>' in html
 
     def test_a_source_links_nowhere_so_no_click_leaves_the_window(self) -> None:
-        assert app._no_link(chunk("alpha")) == ""
+        from ish.interfaces import conversation
+
+        assert conversation._no_link(chunk("alpha")) == ""
 
     def test_a_language_pygments_does_not_know_shows_as_text(self) -> None:
         html = app.code_html("<b>", "no-such-language", 4)
@@ -685,7 +687,10 @@ class TestChat:
             window.question.set_value("what resets?")
             await window.ask()
             await user.should_see("Streamed first.")
-            assert window._stream is not None and window._stream.shown
+            assert (
+                window.conversation._stream is not None
+                and window.conversation._stream.shown
+            )
 
         simulate(session, test, tmp_path)
 
@@ -737,11 +742,14 @@ class TestChat:
                 window.new_chat()
             window.question.set_value("first?")
             await window.ask()
-            assert window.chat is not None and window.chat.last is not None
+            assert (
+                window.conversation is not None
+                and window.conversation.chat.last is not None
+            )
             with user:
                 window.show_source(chunk("alpha"))
             user.find(marker="new-chat").click()
-            assert window.chat.last is None
+            assert window.conversation.chat.last is None
             await user.should_not_see("first?")
             await user.should_not_see(marker="source")
             assert window.source_preview.content == ""

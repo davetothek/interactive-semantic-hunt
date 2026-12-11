@@ -428,6 +428,22 @@ class TestFailures:
 class TestChat:
     """`ish remote chat` gets chunks from the server and answers here."""
 
+    def test_a_terminal_gets_the_chat_of_the_tui(
+        self, served: Served, monkeypatch
+    ) -> None:
+        from ish.interfaces.cli import chat
+
+        opened: list[dict] = []
+        monkeypatch.setattr(chat, "on_a_terminal", lambda: True)
+        monkeypatch.setattr(
+            chat,
+            "in_a_window",
+            lambda session, **kw: opened.append(kw) or 0,
+        )
+        assert run(["remote", "chat", "--label", "specs"]) == 0
+        assert opened[0]["remote"] is True
+        assert tuple(opened[0]["narrowing"]["label"]) == ("specs",)
+
     def test_a_chat_with_the_server(self, served: Served, monkeypatch, capsys) -> None:
         model = FakeModel()
         _model(monkeypatch, model)

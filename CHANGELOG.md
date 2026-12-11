@@ -17,6 +17,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- `ish chat` and `ish remote chat` fill the screen of a terminal: the
+  replies on the left, and the sources of each reply on the right, with
+  the text of the marked source below them. ctrl+o opens a source in
+  `$EDITOR`. A pipe keeps the line mode.
 - The chat of the GUI lists the sources of a reply in its sidebar alone,
   not again at the end of the reply. The list of sources folds away, and
   the text of a source shows just below it.

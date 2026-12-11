@@ -256,6 +256,35 @@ class _Loop:
         sys.stdout.write(_UP * rows + grey(PROMPT + line) + "\n")
 
 
+def on_a_terminal() -> bool:
+    """Return True when the chat reads and writes a terminal.
+
+    The chat of the TUI shows its sources beside the replies there. A
+    pipe gets the line mode, whose text a program reads.
+    """
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
+def in_a_window(
+    session: Any,
+    *,
+    brief: bool,
+    narrowing: Mapping[str, object] | None = None,
+    remote: bool = False,
+) -> int:
+    """Run the chat of the TUI on *session* until the person quits it."""
+    from ish.interfaces.tui.chat import ChatApp
+
+    ChatApp(
+        session,
+        brief=brief,
+        narrowing=narrowing,
+        remote=remote,
+        theme=session.settings.tui_theme,
+    ).run()
+    return 0
+
+
 def for_chat(settings: Settings) -> Settings:
     """Return *settings* with the prompt cache and the compaction of a chat.
 
