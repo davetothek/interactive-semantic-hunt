@@ -10,6 +10,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `ish service` runs ish serve as a service of the user that starts at
+  login: a systemd user unit on Linux, a LaunchAgent on macOS, and a
+  task of the Task Scheduler on Windows. `add` and `remove` choose the
+  trees of `serve_trees`, and `ish service` shows each tree and what its
+  server does. The Service view of the GUI does the same, and `ish
+  doctor` says whether the service runs.
 - `ish serve A B` keeps several trees current from one process, one
   refresh at a time, so the trees wait for the embedding backend in
   turn. With no tree on the line, it keeps the trees `serve_trees` names.
@@ -57,6 +63,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   finds a command such as `claude` that a tool manager puts on it.
 - `editor`, `gui_theme`, `gui_scheme`, `gui_code_style`, and `gui_view`
   are new options.
+
+### Fixed
+
+- A call of the picker that ended after its window closed ended the
+  thread that runs the calls, and every later call waited for ever.
 
 ## 0.16.2 - 2026-12-10
 

@@ -1032,6 +1032,7 @@ dependencies = [
     { name = "pyyaml" },
     { name = "rich" },
     { name = "textual" },
+    { name = "tomlkit" },
     { name = "tree-sitter" },
     { name = "tree-sitter-c" },
     { name = "tree-sitter-cpp" },
@@ -1042,17 +1043,14 @@ dependencies = [
 gui = [
     { name = "nicegui" },
     { name = "pywebview" },
-    { name = "tomlkit" },
 ]
 gui-gtk = [
     { name = "nicegui" },
     { name = "pywebview", extra = ["gtk"] },
-    { name = "tomlkit" },
 ]
 gui-qt = [
     { name = "nicegui" },
     { name = "pywebview", extra = ["qt"] },
-    { name = "tomlkit" },
 ]
 ldap = [
     { name = "python-ldap" },
@@ -1072,7 +1070,6 @@ dev = [
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "ruff" },
-    { name = "tomlkit" },
     { name = "ty" },
 ]
 docs = [
@@ -1095,7 +1092,7 @@ requires-dist = [
     { name = "rich", specifier = ">=13.3.3" },
     { name = "sentence-transformers", marker = "extra == 'st'" },
     { name = "textual", specifier = ">=0.70.0" },
-    { name = "tomlkit", marker = "extra == 'gui'", specifier = ">=0.13" },
+    { name = "tomlkit", specifier = ">=0.13" },
     { name = "tree-sitter", specifier = ">=0.26.0" },
     { name = "tree-sitter-c", specifier = ">=0.24.2" },
     { name = "tree-sitter-cpp", specifier = ">=0.23.4" },
@@ -1110,7 +1107,6 @@ dev = [
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "ruff" },
-    { name = "tomlkit", specifier = ">=0.13" },
     { name = "ty" },
 ]
 docs = [{ name = "mkdocs-material", specifier = ">=9.8.0" }]

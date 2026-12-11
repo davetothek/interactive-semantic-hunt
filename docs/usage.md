@@ -578,6 +578,9 @@ The icon bar on the left changes the view:
   the query, as in the picker.
 - **Chat** answers a question from the tree and shows each source. A click
   on a source shows its text.
+- **Service** shows the service that keeps trees current, and the trees
+  it keeps. Install, start, and stop it there, and add or remove a tree.
+  See [Run it as a service](indexing.md#run-it-as-a-service).
 - **Health** runs the checks of `ish doctor`, below.
 - **Trees** shows what the index holds, and refreshes it. Open another
   tree of this machine there: type its path, choose it in the folder

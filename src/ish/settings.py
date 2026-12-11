@@ -540,7 +540,15 @@ class Settings:
         metadata=_opt(
             WINDOW,
             "View the GUI opens on. Last opens the view it closed on.",
-            choices=["last", "search", "chat", "trees", "health", "settings"],
+            choices=[
+                "last",
+                "search",
+                "chat",
+                "trees",
+                "service",
+                "health",
+                "settings",
+            ],
         ),
     )
     gui_scheme: str = field(

@@ -160,6 +160,9 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/cli/complete.py` | `ish-complete` entry point |
 | Interface | `src/ish/interfaces/cli/terminal.py` | An answer rendered for a terminal, and the grey of the timing table |
 | Interface | `src/ish/interfaces/tui/app.py` | Textual TUI (`ish -i`) |
+| Interface | `src/ish/interfaces/service.py` | ish serve as a service of the user: systemd, launchd, and the Task Scheduler, and the trees of `serve_trees` |
+| Interface | `src/ish/interfaces/cli/service.py` | `ish service` entry point |
+| Interface | `src/ish/interfaces/config_file.py` | Write one option to a config file and keep its comments |
 | Interface | `src/ish/interfaces/doctor.py` | The checks of `ish doctor` and of the Health view of the GUI |
 | Interface | `src/ish/interfaces/cli/doctor.py` | `ish doctor` entry point |
 | Interface | `src/ish/interfaces/copies.py` | A private copy of the text of a source of a server, for an editor |
