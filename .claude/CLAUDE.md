@@ -17,7 +17,7 @@ root. Read `src/` before a substantial change.
 | prove a ranking change kept accuracy | `/benchmark` |
 | prove what a parser change did to the chunks | `/chunk-diff` |
 | take the before/after number a commit body needs | `/measure` |
-| open a pull request, cut a release | `/pr`, `/release` — only the user invokes these |
+| open a pull request, cut a release | `/pr`, `/release`, `/release-vscode` — only the user invokes these |
 | rewrite prose into the house style | `/ste-writing` |
 
 Three hooks run on every matching tool call: `route_model` picks the cheapest
@@ -203,6 +203,7 @@ types, `pytest-cov` holds the suite at 100 %, and `poethepoet` names the tasks.
 | `poe typecheck` | ty over `src` and `scripts` |
 | `poe check` | lint → typecheck → test → hooks |
 | `poe release X.Y.Z` | the version bump on its own branch |
+| `poe release-vscode X.Y.Z` | the version bump of the VS Code extension on its own branch |
 
 The CLI prints one line per chunk: `src/foo.py:12-27  function  parse_config`.
 

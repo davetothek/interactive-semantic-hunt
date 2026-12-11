@@ -148,6 +148,7 @@ format = "ruff format src tests scripts .claude/hooks .claude/skills"
 typecheck = "ty check src scripts"
 check = ["lint", "typecheck", "test", "hooks"]
 release = "python scripts/release.py"
+release-vscode = "python scripts/release_vscode.py"
 
 [[tool.ty.overrides]]
 # These backends are extras, so their imports resolve only where the
