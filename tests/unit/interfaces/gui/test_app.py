@@ -1,0 +1,1820 @@
+"""Test the window of ``ish gui`` through NiceGUI's simulated user.
+
+The user opens the page in the same process, with no browser, and every
+assertion reads the elements of a real page. A fake session keeps the
+tests free of a model and a daemon.
+"""
+
+import asyncio
+import json
+import threading
+from collections.abc import Callable, Coroutine, Sequence
+from dataclasses import fields, replace
+from pathlib import Path
+from typing import Any
+
+import pytest
+from nicegui import ui
+from nicegui.elements.markdown import prepare_content
+from nicegui.elements.query import QueryElement
+from nicegui.testing.user import User
+from nicegui.testing.user_simulation import user_simulation
+
+from ish.application.answer import Answer, AnswerBlock, AnswerPart
+from ish.application.categories import by_language
+from ish.application.files import Files
+from ish.application.filters import Filters, build_result_filter, parse_query
+from ish.application.ports.chunk_source import ChunkSourceError
+from ish.application.ports.language_model import LanguageModelError
+from ish.application.progress import EMBED, Progress
+from ish.domain.chunk import Chunk
+from ish.domain.location import SlideRange
+from ish.domain.match import Match
+from ish.interfaces.gui import app, editor
+from ish.interfaces.gui import state as gui_state
+from ish.settings import WINDOW, Settings
+
+HOLDS = by_language({"markdown": "doc", "python": "code"})
+
+
+def chunk(symbol: str, line: int = 1, language: str = "python", **kw) -> Chunk:
+    return Chunk(
+        path=Path(f"/tree/src/{symbol}.py"),
+        text=f"def {symbol}():\n    pass\n",
+        kind="function",
+        language=language,
+        symbol=symbol,
+        start_line=line,
+        end_line=line + 1,
+        **kw,
+    )
+
+
+class FakeSession:
+    """Stand in for the Ish session, with the real filter parser."""
+
+    def __init__(
+        self,
+        chunks: Sequence[Chunk] | None = None,
+        *,
+        stored: bool = True,
+        fail_index: str = "",
+        fail_search: str = "",
+        settings: Settings | None = None,
+    ) -> None:
+        self.settings = settings or Settings()
+        self.path = Path("/tree")
+        self.files = Files()
+        self._chunks = (
+            list(chunks)
+            if chunks is not None
+            else [
+                chunk("alpha"),
+                chunk("beta", 5),
+            ]
+        )
+        self._stored = stored
+        self._fail_index = fail_index
+        self._fail_search = fail_search
+        self.searched: list[tuple[str, bool]] = []
+        self.indexed = 0
+        self.asked: list[str] = []
+        self.answer: Callable[..., Answer] | None = None
+        self.kept: object | None = None
+        self.listing_fails = False
+        self.closed = False
+
+    def chunks(self, query: str = "", *, stored: bool = False) -> list[Chunk]:
+        if stored and not self._stored:
+            return []
+        keep = build_result_filter(self.filters_of(query), HOLDS)
+        return [c for c in self._chunks if keep is None or keep(c)]
+
+    def filters_of(self, query: str = "") -> Filters:
+        return parse_query(query)[1].or_else(Filters())
+
+    def search(self, query: str, limit: int = 5, *, stored: bool = False):
+        if self._fail_search:
+            raise RuntimeError(self._fail_search)
+        text, _ = parse_query(query)
+        self.searched.append((text, stored))
+        return [Match(c, 0.9) for c in self.chunks(query) if text in c.symbol][:limit]
+
+    def index(self, on_progress=None) -> int:
+        self.indexed += 1
+        if on_progress is not None:
+            on_progress(Progress(EMBED, done=1, total=2))
+        if self._fail_index:
+            raise RuntimeError(self._fail_index)
+        self._stored = True
+        return len(self._chunks)
+
+    def status(self) -> dict[str, object]:
+        return {
+            "chunks": len(self._chunks),
+            "files": 2,
+            "languages": {"python": len(self._chunks)},
+        }
+
+    def kept_by(self) -> object | None:
+        return self.kept
+
+    def close(self) -> None:
+        self.closed = True
+
+    def listing(self, kind: str, *, stored: bool = False) -> list[dict[str, object]]:
+        if self.listing_fails:
+            raise RuntimeError("no index")
+        names = {"types": ["code", "doc"], "labels": ["hwe", "sys"]}[kind]
+        return [{"name": name, "chunks": 1} for name in names]
+
+    def text_of(self, chunk: Chunk) -> str | None:
+        return f"slide text of {chunk.symbol}"
+
+    def complete(self, text: str) -> str:
+        return "type:" if text == "ty" else text
+
+    def candidates(self, text: str) -> list[str]:
+        return ["code", "doc"] if text == "type:" else []
+
+    def prepare(self, brief: bool = False) -> None:
+        pass
+
+    def query_for(self, question: str, history: str) -> str:
+        return question
+
+    def kind_of(self, chunk: Chunk) -> str:
+        return "code"
+
+    def ask(self, question: str, **kwargs: Any) -> Answer:
+        self.asked.append(question)
+        assert self.answer is not None
+        return self.answer(question, **kwargs)
+
+
+class Opened:
+    """Record each editor command in place of running it."""
+
+    def __init__(self) -> None:
+        self.commands: list[tuple[list[str] | None, Path]] = []
+        self.folders: list[Path | None] = []
+
+    def __call__(
+        self, words: list[str] | None, file: Path, cwd: Path | None = None
+    ) -> None:
+        self.commands.append((words, file))
+        self.folders.append(cwd)
+
+
+def simulate(
+    session: FakeSession,
+    test: Callable[[User, app.Window], Coroutine[Any, Any, None]],
+    tmp_path: Path,
+    **window: Any,
+) -> None:
+    """Open the window of *session* for a simulated user, and run *test*."""
+    window.setdefault("state_path", tmp_path / "state" / "gui.json")
+    window.setdefault("start", Opened())
+    built = app.Window(
+        session, config_path=tmp_path / "config.toml", debounce_ms=0, **window
+    )
+
+    async def go() -> None:
+        async with user_simulation(built.build) as user:
+            await user.open("/")
+            await test(user, built)
+
+    asyncio.run(go())
+
+
+async def ready(window: app.Window) -> None:
+    """Wait until the index of the window is up to date."""
+    for _ in range(100):
+        if window._ready:
+            return
+        await asyncio.sleep(0.02)
+    raise AssertionError(f"The index never opened: {window.status.text}")
+
+
+def labels(window: app.Window) -> list[str]:
+    return [m.chunk.symbol for m in window.results]
+
+
+async def typed(window: app.Window, query: str, *symbols: str) -> None:
+    """Type *query* as a person does, and wait for the results to show *symbols*."""
+    window.query.set_value(query)
+    for _ in range(100):
+        if labels(window) == list(symbols):
+            return
+        await asyncio.sleep(0.02)
+    raise AssertionError(f"{query!r} showed {labels(window)}")
+
+
+class TestStartup:
+    def test_the_stored_listing_shows_before_the_refresh(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            await user.should_see("alpha")
+            await user.should_see("2 of 2 chunks", marker="status")
+            assert labels(window) == ["alpha", "beta"]
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_a_tree_with_no_index_says_so_and_indexes_nothing(
+        self, tmp_path: Path
+    ) -> None:
+        """An index run took minutes at every start, until Refresh asked for it."""
+        session = FakeSession(stored=False)
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            await user.should_see("This tree has no index yet", marker="status")
+            assert session.indexed == 0
+            assert labels(window) == []
+
+        simulate(session, test, tmp_path)
+
+    def test_an_index_that_cannot_be_read_says_why(self, tmp_path: Path) -> None:
+        session = FakeSession()
+
+        def broken(query: str = "", *, stored: bool = False) -> list[Chunk]:
+            raise RuntimeError("disk full")
+
+        session.chunks = broken
+
+        async def test(user: User, window: app.Window) -> None:
+            await user.should_see("Cannot read the index: disk full")
+
+        simulate(session, test, tmp_path)
+
+    def test_a_refresh_that_fails_says_why(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            await window.refresh()
+            await user.should_see("Error building the index: disk full")
+
+        simulate(FakeSession(fail_index="disk full"), test, tmp_path)
+
+    def test_the_trees_view_shows_what_the_index_holds(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        session.kept = object()
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            await user.should_see("2 chunks in 2 files", marker="tree")
+            await user.should_see("python 2")
+            await user.should_see("ish-serve keeps this index current.")
+
+        simulate(session, test, tmp_path)
+
+
+class TestSearch:
+    def test_typing_shows_the_ranked_results(self, tmp_path: Path) -> None:
+        session = FakeSession()
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            user.find(marker="query").type("bet")
+            await user.should_see("1 results", marker="status")
+            assert labels(window) == ["beta"]
+            await user.should_see("function  beta   0.90")
+            assert ("bet", True) in session.searched
+            assert session.indexed == 0
+
+        simulate(session, test, tmp_path)
+
+    def test_a_query_of_filters_alone_lists_what_they_allow(
+        self, tmp_path: Path
+    ) -> None:
+        session = FakeSession([chunk("alpha"), chunk("guide", language="markdown")])
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            await window.search_now("type:doc")
+            assert labels(window) == ["guide"]
+            await user.should_see("1 of 1 chunks", marker="status")
+
+        simulate(session, test, tmp_path)
+
+    def test_a_search_before_the_refresh_reads_what_is_stored(
+        self, tmp_path: Path
+    ) -> None:
+        session = FakeSession()
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            window._ready = False
+            await window.search_now("alp")
+            assert session.searched[-1] == ("alp", True)
+
+        simulate(session, test, tmp_path)
+
+    def test_nothing_found_says_so(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            await window.search_now("zzz")
+            await user.should_see("No results.")
+            assert window.preview_title.text == ""
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_a_half_typed_filter_is_no_error(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            before = labels(window)
+            await window.search_now("under:/[")
+            assert "failed" not in window.status.text
+            assert labels(window) == before
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_a_search_that_fails_says_why(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            await window.search_now("alpha")
+            await user.should_see("The search failed: no daemon", marker="status")
+
+        session = FakeSession(fail_search="no daemon")
+        simulate(session, test, tmp_path)
+
+    def test_only_the_newest_query_shows(self, tmp_path: Path) -> None:
+        session = FakeSession()
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            window.debounce = 0.05
+            first = asyncio.create_task(window.search("alp"))
+            await asyncio.sleep(0)
+            await window.search("bet")
+            await first
+            assert labels(window) == ["beta"]
+            assert ("alp", False) not in session.searched
+
+        simulate(session, test, tmp_path)
+
+    def test_a_query_before_the_index_opens_waits_for_it(self, tmp_path: Path) -> None:
+        session = FakeSession(stored=False, fail_index="not yet")
+
+        async def test(user: User, window: app.Window) -> None:
+            await window.search_now("alp")
+            assert session.searched == []
+            assert window.results == []
+
+        simulate(session, test, tmp_path)
+
+    def test_a_replaced_query_is_dropped_on_the_thread(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window._generation = 5
+            assert window._find_if_current(4, "alp", True) is None
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_a_result_that_lands_after_a_newer_query_is_dropped(
+        self, tmp_path: Path
+    ) -> None:
+        session = FakeSession()
+        held = threading.Event()
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            real = session.search
+
+            def slow(query: str, limit: int = 5, *, stored: bool = False):
+                held.wait(2)
+                return real(query, limit, stored=stored)
+
+            session.search = slow
+            late = asyncio.create_task(window.search_now("alp"))
+            await asyncio.sleep(0.05)
+            window._generation += 1
+            held.set()
+            await late
+            assert labels(window) == ["alpha", "beta"]
+
+        simulate(session, test, tmp_path)
+
+    def test_tab_finishes_a_filter_word_and_names_the_choices(
+        self, tmp_path: Path
+    ) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            user.find(marker="query").type("ty").trigger("keydown.tab.prevent")
+            assert window.query.value == "type:"
+            await user.should_see("code  doc")
+            window.query.set_value("plain")
+            with user:
+                window.complete()
+            assert window.query.value == "plain"
+
+        simulate(FakeSession(), test, tmp_path)
+
+
+class TestPreview:
+    def test_the_first_result_shows_highlighted_with_its_lines(
+        self, tmp_path: Path
+    ) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            assert window.preview_title.text == "src/alpha.py:1-2"
+            assert 'class="ish-code"' in window.preview.content
+            assert ">alpha<" in window.preview.content
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_the_arrows_move_the_mark(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            user.find(marker="query").trigger("keydown.down")
+            assert window.selected == 1
+            assert window.preview_title.text == "src/beta.py:5-6"
+            user.find(marker="query").trigger("keydown.down")
+            assert window.selected == 1
+            user.find(marker="query").trigger("keydown.up")
+            assert window.selected == 0
+            window.select(9)
+            assert window.selected == 0
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_no_results_move_nothing(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window.move(1)
+            assert window.selected == -1
+
+        simulate(FakeSession(stored=False, fail_index="x"), test, tmp_path)
+
+    def test_a_slide_shows_the_text_its_parser_gives(self, tmp_path: Path) -> None:
+        slide = replace(chunk("deck"), place=SlideRange(3, 3))
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            assert ">deck</span>" in window.preview.content
+            assert ">slide</span>" in window.preview.content
+
+        simulate(FakeSession([slide]), test, tmp_path)
+
+    def test_asciidoc_is_highlighted_as_markdown(self) -> None:
+        """Pygments has no AsciiDoc lexer, so a spec showed as plain text."""
+        html = app.code_html("Set `WDT_CTRL` to *one*.", "asciidoc", 1)
+        assert '<span class="sb">`WDT_CTRL`</span>' in html
+
+    def test_a_language_pygments_does_not_know_shows_as_text(self) -> None:
+        html = app.code_html("<b>", "no-such-language", 4)
+        assert "&lt;b&gt;" in html
+        assert "4" in html
+
+
+class TestEditor:
+    def test_enter_opens_the_marked_result_at_its_line(self, tmp_path: Path) -> None:
+        opened = Opened()
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            user.find(marker="query").trigger("keydown.down")
+            user.find(marker="query").trigger("keydown.enter")
+            assert opened.commands == [
+                (["xdg-open", "/tree/src/beta.py"], Path("/tree/src/beta.py"))
+            ]
+
+        simulate(FakeSession(), test, tmp_path, start=opened)
+
+    def test_an_editor_starts_in_the_folder_of_the_tree(self, tmp_path: Path) -> None:
+        """A Neovim the launcher started sat in home, so each click opened another."""
+        opened = Opened()
+        session = FakeSession([replace(chunk("alpha"), path=tmp_path / "a.py")])
+        session.path = tmp_path
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            with user:
+                window.open_selected()
+                window.open_in_editor(chunk("beta"))
+            assert opened.folders == [tmp_path, Path("/tree/src")]
+
+        simulate(session, test, tmp_path, start=opened)
+
+    def test_a_click_on_the_marked_result_opens_it(self, tmp_path: Path) -> None:
+        opened = Opened()
+        settings = replace(Settings(), editor="code -g {file}:{line}")
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            user.find(marker="result-1").click()
+            assert window.selected == 1
+            assert opened.commands == []
+            user.find(marker="result-1").click()
+            assert opened.commands[0][0] == ["code", "-g", "/tree/src/beta.py:5"]
+
+        simulate(FakeSession(settings=settings), test, tmp_path, start=opened)
+
+    def test_the_button_opens_the_marked_result(self, tmp_path: Path) -> None:
+        opened = Opened()
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            user.find("Open in editor").click()
+            assert len(opened.commands) == 1
+
+        simulate(FakeSession(), test, tmp_path, start=opened)
+
+    def test_an_editor_that_cannot_run_says_why(self, tmp_path: Path) -> None:
+        def fail(_words, _file, _cwd=None) -> None:
+            raise editor.EditorError("Cannot run hx")
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            with user:
+                window.open_selected()
+            await user.should_see("Cannot run hx")
+
+        simulate(FakeSession(), test, tmp_path, start=fail)
+
+    def test_nothing_marked_opens_nothing(self, tmp_path: Path) -> None:
+        opened = Opened()
+
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                window.open_selected()
+            window.copy_path()
+            assert opened.commands == []
+
+        simulate(
+            FakeSession(stored=False, fail_index="x"), test, tmp_path, start=opened
+        )
+
+    def test_copy_path_copies_the_path_and_line(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            user.find("Copy path").click()
+            await user.should_see("Copied")
+
+        simulate(FakeSession(), test, tmp_path)
+
+
+def answered(sources: Sequence[Chunk], blocks: Sequence[AnswerBlock] = ()):
+    """Return an ask that answers from *sources*, streaming *blocks*."""
+
+    def ask(question: str, **kwargs: Any) -> Answer:
+        on_block = kwargs.get("on_block")
+        for block in blocks:
+            if on_block is not None:
+                on_block(block)
+        parts = tuple(p for b in blocks for p in b.parts) or (
+            AnswerPart("The watchdog resets the chip.", (sources[0],)),
+        )
+        return Answer(
+            parts=parts,
+            covered=True,
+            sources=tuple(sources),
+            blocks=tuple(blocks),
+        )
+
+    return ask
+
+
+class TestChat:
+    def test_a_question_shows_the_answer_and_its_sources(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        session.answer = answered([chunk("alpha")])
+        opened = Opened()
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            user.find(marker="question").type("what resets?")
+            user.find(kind=ui.button, content="Ask").click()
+            await user.should_see("The watchdog resets the chip.", retries=50)
+            await user.should_see("[1] src/alpha.py:1-2", marker="source")
+            assert session.asked
+            assert "disable" in window.source_open.props
+            user.find(marker="source").click()
+            await user.should_see("/tree/src/alpha.py:1-2", marker="source-title")
+            assert "disable" not in window.source_open.props
+            assert ">alpha</span>" in window.source_preview.content
+            user.find(marker="open-source").click()
+            assert opened.commands[0][1] == Path("/tree/src/alpha.py")
+
+        simulate(session, test, tmp_path, start=opened)
+
+    def test_a_name_with_underscores_keeps_them(self, tmp_path: Path) -> None:
+        """A register such as IR_ISATR_AHT showed with its middle in italics."""
+        session = FakeSession()
+
+        def registers(question: str, **_kwargs: Any) -> Answer:
+            part = AnswerPart("IR_ISATR_AHT_SATU holds the limit.", (chunk("alpha"),))
+            return Answer(parts=(part,), covered=True, sources=(chunk("alpha"),))
+
+        session.answer = registers
+
+        async def test(user: User, window: app.Window) -> None:
+            window.question.set_value("which register?")
+            await window.ask()
+            await user.should_see("IR_ISATR_AHT_SATU", retries=20)
+            answer = next(
+                e for e in user.find(kind=ui.markdown).elements if "SATU" in e.content
+            )
+            html = prepare_content(answer.content, " ".join(answer.extras))
+            assert "IR_ISATR_AHT_SATU" in html
+            assert "<em>" not in html
+
+        simulate(session, test, tmp_path)
+
+    def test_a_streamed_answer_shows_each_block(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        source = chunk("alpha")
+        block = AnswerBlock(
+            kind="prose",
+            heading="Reset",
+            parts=(AnswerPart("Streamed first.", (source,)),),
+        )
+        session.answer = answered([source], [block])
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            window.question.set_value("what resets?")
+            await window.ask()
+            await user.should_see("Streamed first.")
+            assert window._stream is not None and window._stream.shown
+
+        simulate(session, test, tmp_path)
+
+    def test_an_empty_question_asks_nothing(self, tmp_path: Path) -> None:
+        session = FakeSession()
+
+        async def test(user: User, window: app.Window) -> None:
+            await window.ask()
+            assert session.asked == []
+
+        simulate(session, test, tmp_path)
+
+    def test_no_language_model_names_the_setting(self, tmp_path: Path) -> None:
+        session = FakeSession()
+
+        def refuse(_question: str, **_kwargs: Any) -> Answer:
+            raise LanguageModelError("No language model is set.")
+
+        session.answer = refuse
+
+        async def test(user: User, window: app.Window) -> None:
+            window.question.set_value("why?")
+            await window.ask()
+            await user.should_see("allowed_language_models")
+
+        simulate(session, test, tmp_path)
+
+    def test_a_question_that_fails_says_why(self, tmp_path: Path) -> None:
+        session = FakeSession()
+
+        def fail(_question: str, **_kwargs: Any) -> Answer:
+            raise RuntimeError("timeout")
+
+        session.answer = fail
+
+        async def test(user: User, window: app.Window) -> None:
+            window.question.set_value("why?")
+            await window.ask()
+            await user.should_see("The question failed: timeout")
+
+        simulate(session, test, tmp_path)
+
+    def test_a_new_chat_forgets_the_history(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        session.answer = answered([chunk("alpha")])
+
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                window.new_chat()
+            window.question.set_value("first?")
+            await window.ask()
+            assert window.chat is not None and window.chat.last is not None
+            with user:
+                window.show_source(chunk("alpha"))
+            user.find(marker="new-chat").click()
+            assert window.chat.last is None
+            await user.should_not_see("first?")
+            await user.should_not_see(marker="source")
+            assert window.source_preview.content == ""
+
+        simulate(session, test, tmp_path)
+
+
+class FakeRemote:
+    """Stand in for RemoteIsh: a server that finds by symbol."""
+
+    host = "docs.example.invalid"
+
+    def __init__(self, chunks: Sequence[Chunk] | None = None) -> None:
+        self.settings = Settings(remote="https://docs.example.invalid/mcp")
+        self.files = Files()
+        self._chunks = list(chunks) if chunks is not None else [chunk("remote")]
+        self.found: list[tuple[str, int]] = []
+        self.asked: list[str] = []
+        self.links: dict[Chunk, str] = {}
+
+    def find(self, query: str, limit: int | None = None) -> list[Match]:
+        self.found.append((query, limit or 0))
+        return [Match(c, 0.8) for c in self._chunks if query in c.symbol]
+
+    def text_of(self, chunk: Chunk) -> str | None:
+        return f"server text of {chunk.symbol}" if chunk.symbol == "remote" else None
+
+    def link(self, chunk: Chunk) -> str:
+        return self.links.get(chunk, "")
+
+    def read(self, tool: str, arguments: dict) -> str:
+        return "Index for the server"
+
+    def listing(self, kind: str) -> str:
+        # The shape the list tool of a server answers with.
+        names = {"types": ["spec"], "labels": ["specs"]}[kind]
+        entries = [{"name": name, "chunks": 3} for name in names]
+        return json.dumps({"kind": kind, "entries": entries})
+
+    def kind_of(self, chunk: Chunk) -> str:
+        return "doc"
+
+    def prepare(self, brief: bool = False) -> None:
+        pass
+
+    def query_for(self, question: str, history: str) -> str:
+        return question
+
+    def ask(self, question: str, **kwargs: Any) -> Answer:
+        self.asked.append(question)
+        return answered(self._chunks)(question, **kwargs)
+
+
+def with_server() -> FakeSession:
+    return FakeSession(settings=Settings(remote="https://docs.example.invalid/mcp"))
+
+
+class TestRemote:
+    def test_the_status_bar_names_the_tree_until_remote_is_pressed(
+        self, tmp_path: Path
+    ) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            await user.should_see("/tree", marker="place")
+
+        simulate(with_server(), test, tmp_path, connect=FakeRemote)
+
+    def test_remote_searches_the_server_and_keeps_the_choice(
+        self, tmp_path: Path
+    ) -> None:
+        server = FakeRemote()
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            user.find(marker="remote").click()
+            await user.should_see("docs.example.invalid", marker="place")
+            assert gui_state.load(tmp_path / "state" / "gui.json").remote is True
+            assert not (tmp_path / "config.toml").exists()
+            await typed(window, "rem", "remote")
+            assert server.found[-1] == ("rem", window.limit)
+            await user.should_see("1 results from docs.example.invalid")
+            assert "server text of remote" in window.preview.content.replace(
+                '</span> <span class="n">', " "
+            ).replace('<span class="n">', "").replace("</span>", "")
+            user.find(marker="remote").click()
+            await user.should_see("/tree", marker="place")
+            assert gui_state.load(tmp_path / "state" / "gui.json").remote is False
+
+        simulate(with_server(), test, tmp_path, connect=lambda: server)
+
+    def test_the_window_opens_on_the_side_it_closed_on(self, tmp_path: Path) -> None:
+        gui_state.save(tmp_path / "state" / "gui.json", gui_state.State(remote=True))
+
+        async def test(user: User, window: app.Window) -> None:
+            await user.should_see("docs.example.invalid", marker="place")
+            await user.should_see("Type to search docs.example.invalid")
+
+        simulate(with_server(), test, tmp_path, connect=FakeRemote)
+
+    def test_no_server_named_says_where_to_name_it(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            user.find(marker="remote").click()
+            await user.should_see("Name the server first")
+            assert not window.remote_on
+
+        simulate(FakeSession(), test, tmp_path, connect=FakeRemote)
+
+    def test_a_server_that_cannot_be_reached_says_why(self, tmp_path: Path) -> None:
+        def refuse() -> FakeRemote:
+            raise ChunkSourceError("Sign in first: ish remote login")
+
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                window.toggle_remote()
+            await user.should_see("Sign in first")
+            assert not window.remote_on
+
+        simulate(with_server(), test, tmp_path, connect=refuse)
+
+    def test_a_state_that_cannot_be_written_keeps_the_choice_for_this_run(
+        self, tmp_path: Path
+    ) -> None:
+        (tmp_path / "blocked").write_text("a file, not a folder")
+
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                window.toggle_remote()
+            await user.should_see("Cannot remember the window")
+            assert window.remote_on
+
+        simulate(
+            with_server(),
+            test,
+            tmp_path,
+            connect=FakeRemote,
+            state_path=tmp_path / "blocked" / "gui.json",
+        )
+
+    def test_a_result_of_the_server_opens_its_text_from_a_copy(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """The link of the server opened a browser, which got a 401."""
+        monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+        opened = Opened()
+        settings = replace(
+            Settings(), editor="code -g {file}:{line}", remote="https://x.invalid/mcp"
+        )
+
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                window.toggle_remote()
+            await typed(window, "rem", "remote")
+            with user:
+                window.open_selected()
+            ((words, file),) = opened.commands
+            assert words[:2] == ["code", "-g"]
+            assert Path(file).read_text() == "server text of remote"
+            assert words[2] == f"{file}:1"
+
+        simulate(
+            FakeSession(settings=settings),
+            test,
+            tmp_path,
+            start=opened,
+            connect=FakeRemote,
+        )
+
+    def test_a_result_the_server_sent_no_text_for_opens_its_link(
+        self, tmp_path: Path
+    ) -> None:
+        opened = Opened()
+        server = FakeRemote([replace(chunk("bare"), text="")])
+        server.links[server._chunks[0]] = "https://docs.example.invalid/tree/r.py"
+
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                window.toggle_remote()
+            await typed(window, "bar", "bare")
+            with user:
+                window.open_selected()
+            link = "https://docs.example.invalid/tree/r.py"
+            assert opened.commands == [(["xdg-open", link], link)]
+
+        simulate(with_server(), test, tmp_path, start=opened, connect=lambda: server)
+
+    def test_a_result_with_no_link_says_so(self, tmp_path: Path) -> None:
+        server = FakeRemote([replace(chunk("bare"), text="")])
+
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                window.toggle_remote()
+            await typed(window, "bar", "bare")
+            with user:
+                window.open_selected()
+            await user.should_see("no link")
+
+        simulate(with_server(), test, tmp_path, connect=lambda: server)
+
+    def test_a_link_that_cannot_open_says_why(self, tmp_path: Path) -> None:
+        server = FakeRemote([replace(chunk("bare"), text="")])
+        server.links[server._chunks[0]] = "https://x.invalid/r"
+
+        def fail(_words, _file) -> None:
+            raise editor.EditorError("Cannot run xdg-open")
+
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                window.toggle_remote()
+            await typed(window, "bar", "bare")
+            with user:
+                window.open_selected()
+            await user.should_see("Cannot run xdg-open")
+
+        simulate(with_server(), test, tmp_path, start=fail, connect=lambda: server)
+
+    def test_a_chunk_the_server_sent_no_text_for_says_so(self, tmp_path: Path) -> None:
+        bare = replace(chunk("other"), text="")
+        server = FakeRemote([bare])
+
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                window.toggle_remote()
+            await typed(window, "oth", "other")
+            assert ">sent</span>" in window.preview.content
+
+        simulate(with_server(), test, tmp_path, connect=lambda: server)
+
+    def test_a_source_of_an_earlier_answer_keeps_its_text(self, tmp_path: Path) -> None:
+        """A server keeps the texts of the last answer, and the sidebar lost them."""
+        server = FakeRemote()
+        session = with_server()
+
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                window.toggle_remote()
+            window.question.set_value("first?")
+            await window.ask()
+            first = server._chunks[0]
+            server.text_of = lambda chunk: None
+            with user:
+                window.show_source(first)
+            assert ">server</span>" in window.source_preview.content
+            with user:
+                window.open_in_editor(first)
+            await user.should_not_see("no link")
+
+        simulate(session, test, tmp_path, connect=lambda: server)
+
+    def test_the_chat_asks_the_server_and_starts_again(self, tmp_path: Path) -> None:
+        server = FakeRemote()
+        session = with_server()
+        session.answer = answered([chunk("alpha")])
+
+        async def test(user: User, window: app.Window) -> None:
+            window.question.set_value("local?")
+            await window.ask()
+            assert session.asked
+            with user:
+                window.toggle_remote()
+            await user.should_not_see("local?")
+            window.question.set_value("remote?")
+            await window.ask()
+            assert server.asked
+
+        simulate(session, test, tmp_path, connect=lambda: server)
+
+    def test_trees_shows_the_status_the_server_writes(self, tmp_path: Path) -> None:
+        server = FakeRemote()
+        server.read = lambda tool, arguments: f"Index for /srv/specs ({tool})"
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            with user:
+                window.toggle_remote()
+            await user.should_see("Index for /srv/specs (index_status)", retries=20)
+            await user.should_see("docs.example.invalid, the tree of the server")
+            user.find("Refresh").click()
+            await user.should_see("Index for /srv/specs (index_status)")
+            with user:
+                window.toggle_remote()
+            await user.should_see("2 chunks in 2 files", retries=20)
+
+        simulate(with_server(), test, tmp_path, connect=lambda: server)
+
+    def test_a_server_that_does_not_answer_says_so(self, tmp_path: Path) -> None:
+        server = FakeRemote()
+
+        def refuse(tool: str, arguments: dict) -> str:
+            raise RuntimeError("connection refused")
+
+        server.read = refuse
+
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                window.toggle_remote()
+            await user.should_see(
+                "The server did not answer: connection refused", retries=20
+            )
+
+        simulate(with_server(), test, tmp_path, connect=lambda: server)
+
+    def test_the_window_builds_the_client_of_the_server_from_its_settings(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        from ish.interfaces.python import remote
+
+        made: list[Settings] = []
+        monkeypatch.setattr(
+            remote, "RemoteIsh", lambda settings: made.append(settings) or FakeRemote()
+        )
+        session = with_server()
+        window = app.Window(session, config_path=tmp_path / "c.toml")
+        assert isinstance(window._connect(), FakeRemote)
+        assert made == [session.settings]
+
+
+class TestFilters:
+    def test_the_tree_offers_its_types_and_labels(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            for _ in range(50):
+                if window._filter_fields[0][1].options:
+                    break
+                await asyncio.sleep(0.02)
+            options = {f"{n}:{tuple(f.options)}" for n, f in window._filter_fields}
+            assert options == {"types:('code', 'doc')", "labels:('hwe', 'sys')"}
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_a_type_narrows_the_search_in_every_view(self, tmp_path: Path) -> None:
+        session = FakeSession([chunk("alpha"), chunk("guide", language="markdown")])
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            with user:
+                window._filter_fields[0][1].set_value(["doc"])
+            await typed(window, "", "guide")
+            assert window.types == ["doc"]
+            chat_types = next(f for n, f in window._filter_fields[2:] if n == "types")
+            assert chat_types.value == ["doc"]
+            assert window.filter_words() == "type:doc"
+            window.labels = ["hwe", "sys"]
+            assert window.filter_words() == "type:doc label:hwe,sys"
+
+        simulate(session, test, tmp_path)
+
+    def test_the_chat_asks_with_the_filters(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        seen: list[dict] = []
+
+        def ask(question: str, **kwargs: Any) -> Answer:
+            seen.append(kwargs)
+            return answered([chunk("alpha")])(question, **kwargs)
+
+        session.answer = ask
+
+        async def test(user: User, window: app.Window) -> None:
+            window.types, window.labels = ["doc"], ["hwe"]
+            window.question.set_value("why?")
+            await window.ask()
+            assert seen[0]["type"] == ["doc"]
+            assert seen[0]["label"] == ["hwe"]
+
+        simulate(session, test, tmp_path)
+
+    def test_each_side_keeps_its_own_filters(self, tmp_path: Path) -> None:
+        """Switching to the server and back lost the filters of this machine."""
+        server = FakeRemote()
+        state = tmp_path / "state" / "gui.json"
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            window.types, window.labels = ["doc"], ["hwe"]
+            with user:
+                window.toggle_remote()
+            assert (window.types, window.labels) == ([], [])
+            window.types = ["spec"]
+            with user:
+                window.toggle_remote()
+            assert (window.types, window.labels) == (["doc"], ["hwe"])
+            saved = gui_state.load(state)
+            assert (saved.types, saved.labels) == (["doc"], ["hwe"])
+            assert saved.remote_types == ["spec"]
+            with user:
+                window.toggle_remote()
+            saved = gui_state.load(state)
+            assert saved.types == ["doc"] and saved.remote_types == ["spec"]
+
+        simulate(with_server(), test, tmp_path, connect=lambda: server)
+
+    def test_a_chosen_value_the_tree_does_not_list_stays(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window.types = ["gone"]
+            await window.load_filters()
+            assert window.types == ["gone"]
+            assert tuple(window._filter_fields[0][1].options) == (
+                "code",
+                "doc",
+                "gone",
+            )
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_opening_a_picker_fetches_the_names_again(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        calls: list[str] = []
+        real = session.listing
+
+        def counted(kind: str, *, stored: bool = False):
+            calls.append(kind)
+            return real(kind, stored=stored)
+
+        session.listing = counted
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            for _ in range(50):
+                if len(calls) >= 2:
+                    break
+                await asyncio.sleep(0.02)
+            before = len(calls)
+            user.find(marker="search-labels").trigger("popup-show")
+            for _ in range(50):
+                if len(calls) > before:
+                    break
+                await asyncio.sleep(0.02)
+            assert len(calls) == before + 2
+
+        simulate(session, test, tmp_path)
+
+    def test_a_fetch_runs_once_at_a_time(self, tmp_path: Path) -> None:
+        held = threading.Event()
+        session = FakeSession()
+        calls: list[str] = []
+        real = session.listing
+
+        def slow(kind: str, *, stored: bool = False):
+            calls.append(kind)
+            held.wait(2)
+            return real(kind, stored=stored)
+
+        session.listing = slow
+
+        async def test(user: User, window: app.Window) -> None:
+            await asyncio.sleep(0.05)
+            await window.load_filters()
+            held.set()
+            for _ in range(50):
+                if not window._listing:
+                    break
+                await asyncio.sleep(0.02)
+            assert calls == ["types", "labels"]
+
+        simulate(session, test, tmp_path)
+
+    def test_the_labels_of_a_server_are_offered(self, tmp_path: Path) -> None:
+        """The GUI read the reply of the list tool as a bare list, and showed none."""
+        server = FakeRemote()
+
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                window.toggle_remote()
+            await window.load_filters()
+            labels = next(f for n, f in window._filter_fields if n == "labels")
+            assert tuple(labels.options) == ("specs",)
+
+        simulate(with_server(), test, tmp_path, connect=lambda: server)
+
+    def test_a_listing_that_fails_offers_nothing(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        session.listing_fails = True
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            await window.load_filters()
+            assert window._filter_fields[0][1].options == []
+
+        simulate(session, test, tmp_path)
+
+
+class TestChooseTree:
+    """The person chooses the tree of this machine the window searches."""
+
+    def opener(self, made: list[Path]):
+        def open_session(tree: Path) -> FakeSession:
+            made.append(tree)
+            session = FakeSession([chunk("other")])
+            session.path = tree
+            return session
+
+        return open_session
+
+    def test_a_typed_folder_opens_and_the_old_session_closes(
+        self, tmp_path: Path
+    ) -> None:
+        tree = tmp_path / "fw"
+        tree.mkdir()
+        made: list[Path] = []
+        first = FakeSession()
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            user.find(marker="tree-path").type(str(tree)).trigger("keydown.enter")
+            for _ in range(100):
+                if window._ready and window.session.path == tree:
+                    break
+                await asyncio.sleep(0.02)
+            assert made == [tree]
+            assert first.closed
+            assert labels(window) == ["other"]
+            assert window.trees[:2] == [str(tree), "/tree"]
+            assert gui_state.load(tmp_path / "state" / "gui.json").trees[0] == str(tree)
+            await user.should_see("/tree", marker="recent")
+
+        simulate(first, test, tmp_path, open_session=self.opener(made))
+
+    def test_a_recent_tree_opens_in_one_click(self, tmp_path: Path) -> None:
+        tree = tmp_path / "specs"
+        tree.mkdir()
+        gui_state.save(
+            tmp_path / "state" / "gui.json", gui_state.State(trees=[str(tree)])
+        )
+        made: list[Path] = []
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            user.find(marker="recent-tree").click()
+            for _ in range(100):
+                if made:
+                    break
+                await asyncio.sleep(0.02)
+            assert made == [tree]
+
+        simulate(FakeSession(), test, tmp_path, open_session=self.opener(made))
+
+    def test_what_is_no_folder_says_so(self, tmp_path: Path) -> None:
+        made: list[Path] = []
+
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                await window.open_tree(tmp_path / "gone")
+            await user.should_see("is no folder")
+            window.tree_path.set_value("  ")
+            with user:
+                await window._open_typed()
+            assert made == []
+
+        simulate(FakeSession(), test, tmp_path, open_session=self.opener(made))
+
+    def test_the_tree_open_now_opens_nothing(self, tmp_path: Path) -> None:
+        made: list[Path] = []
+        session = FakeSession()
+        session.path = tmp_path
+
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                await window.open_tree(tmp_path)
+            assert made == []
+
+        simulate(session, test, tmp_path, open_session=self.opener(made))
+
+    def test_a_tree_that_cannot_open_says_why(self, tmp_path: Path) -> None:
+        def refuse(tree: Path) -> FakeSession:
+            raise RuntimeError("locked")
+
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                await window.open_tree(tmp_path)
+            await user.should_see("Cannot open")
+
+        simulate(FakeSession(), test, tmp_path, open_session=refuse)
+
+    def test_opening_a_tree_of_this_machine_leaves_the_server(
+        self, tmp_path: Path
+    ) -> None:
+        made: list[Path] = []
+
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                window.toggle_remote()
+                await window.open_tree(tmp_path)
+            assert not window.remote_on
+
+        simulate(
+            with_server(),
+            test,
+            tmp_path,
+            connect=FakeRemote,
+            open_session=self.opener(made),
+        )
+
+    def test_the_folder_picker_of_the_system_opens_a_tree(self, tmp_path: Path) -> None:
+        made: list[Path] = []
+        answers = [tmp_path, None]
+
+        async def choose(start: Path) -> Path | None:
+            return answers.pop(0)
+
+        async def test(user: User, window: app.Window) -> None:
+            user.find(marker="browse").click()
+            for _ in range(100):
+                if made:
+                    break
+                await asyncio.sleep(0.02)
+            assert made == [tmp_path]
+            with user:
+                await window.browse()
+            assert made == [tmp_path]
+
+        simulate(
+            FakeSession(),
+            test,
+            tmp_path,
+            open_session=self.opener(made),
+            choose_folder=choose,
+            native=True,
+        )
+
+    def test_the_menu_of_the_status_bar_opens_a_tree(self, tmp_path: Path) -> None:
+        tree = tmp_path / "specs"
+        tree.mkdir()
+        gui_state.save(
+            tmp_path / "state" / "gui.json", gui_state.State(trees=[str(tree)])
+        )
+        made: list[Path] = []
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            user.find(marker="place-tree").click()
+            for _ in range(100):
+                if made:
+                    break
+                await asyncio.sleep(0.02)
+            assert made == [tree]
+            user.find(marker="place-path").click()
+            assert window.tabs.value == "trees"
+
+        simulate(FakeSession(), test, tmp_path, open_session=self.opener(made))
+
+    def test_the_menu_offers_the_picker_in_a_window(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            await user.should_see(marker="place-browse")
+
+        simulate(FakeSession(), test, tmp_path, native=True)
+
+    def test_a_tree_of_the_home_directory_is_written_short(self, monkeypatch) -> None:
+        monkeypatch.setattr(app.Path, "home", lambda: Path("/home/me"))
+        assert app._short(Path("/home/me")) == "~"
+        assert app._short(Path("/home/me/src/fw")) == "~/src/fw"
+        assert app._short(Path("/srv/specs")) == "/srv/specs"
+
+    def test_a_tab_of_a_browser_has_no_picker_button(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            await user.should_not_see(marker="browse")
+
+        simulate(FakeSession(), test, tmp_path)
+
+
+class TestSteps:
+    """The reply said Searching... until the answer came, however long it took."""
+
+    def test_the_reply_shows_what_the_model_does(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        held = threading.Event()
+
+        def ask(question: str, **kwargs: Any) -> Answer:
+            kwargs["on_step"]("Choosing 10 of 50 chunks")
+            held.wait(2)
+            return answered([chunk("alpha")])(question, **kwargs)
+
+        session.answer = ask
+
+        async def test(user: User, window: app.Window) -> None:
+            window.question.set_value("why?")
+            asking = asyncio.create_task(window.ask())
+            await user.should_see("Choosing 10 of 50 chunks...", retries=50)
+            held.set()
+            await asking
+            await user.should_not_see("Choosing 10 of 50 chunks...")
+
+        simulate(session, test, tmp_path)
+
+    def test_a_step_after_the_first_block_leaves_the_answer(
+        self, tmp_path: Path
+    ) -> None:
+        session = FakeSession()
+        source = chunk("alpha")
+        block = AnswerBlock(
+            kind="prose", parts=(AnswerPart("Streamed first.", (source,)),)
+        )
+
+        def ask(question: str, **kwargs: Any) -> Answer:
+            kwargs["on_block"](block)
+            kwargs["on_step"]("Checking the claims")
+            return answered([source], [block])(question)
+
+        session.answer = ask
+
+        async def test(user: User, window: app.Window) -> None:
+            window.question.set_value("why?")
+            await window.ask()
+            await user.should_see("Streamed first.")
+            await user.should_not_see("Checking the claims...")
+
+        simulate(session, test, tmp_path)
+
+
+class TestTrees:
+    def test_refresh_brings_the_index_up_to_date(self, tmp_path: Path) -> None:
+        session = FakeSession()
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            assert session.indexed == 0
+            user.find("Refresh").click()
+            for _ in range(40):
+                if session.indexed == 1:
+                    break
+                await asyncio.sleep(0.05)
+            assert session.indexed == 1
+            await user.should_see("2 of 2 chunks", marker="status", retries=20)
+
+        simulate(session, test, tmp_path)
+
+    def test_a_refresh_that_fails_says_why(self, tmp_path: Path) -> None:
+        session = FakeSession()
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            session._fail_index = "no space"
+            await window.refresh()
+            await user.should_see("Error building the index: no space")
+
+        simulate(session, test, tmp_path)
+
+
+def field_of(name: str):
+    return next(f for f in fields(Settings) if f.name == name)
+
+
+class TestTheme:
+    def test_the_toggle_goes_to_the_next_mode_and_keeps_it(
+        self, tmp_path: Path
+    ) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            user.find(marker="theme").click()
+            assert window.mode == "dark"
+            assert window._dark.value is True
+            assert (tmp_path / "config.toml").read_text() == 'gui_theme = "dark"\n'
+            user.find(marker="theme").click()
+            assert window._dark.value is False
+            assert window._widgets["gui_theme"].value == "light"
+            assert (tmp_path / "config.toml").read_text() == 'gui_theme = "light"\n'
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_a_config_file_that_is_not_toml_is_not_written(
+        self, tmp_path: Path
+    ) -> None:
+        (tmp_path / "config.toml").write_text("= x", encoding="utf-8")
+
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                window.cycle_mode()
+            await user.should_see("Cannot read")
+            assert window.mode == "dark"
+
+        simulate(FakeSession(), test, tmp_path)
+
+
+class TestDesktopDark:
+    def test_system_mode_shows_the_mode_of_the_desktop(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            assert window._dark.value is True
+            with user:
+                window.save_mode("light")
+                window.save_mode("system")
+            assert window._dark.value is True
+
+        simulate(FakeSession(), test, tmp_path, desktop_dark=True)
+
+
+class TestSchemes:
+    def test_the_window_shows_the_scheme_and_code_style_it_was_given(
+        self, tmp_path: Path
+    ) -> None:
+        settings = replace(Settings(), gui_scheme="nord", gui_code_style="monokai")
+
+        async def test(user: User, window: app.Window) -> None:
+            body = window_body(user)
+            assert "ish-scheme-nord" in body.classes
+            assert "ish-style-monokai" in body.classes
+            assert window._widgets["gui_scheme"].value == "nord"
+
+        simulate(FakeSession(settings=settings), test, tmp_path)
+
+    def test_a_scheme_changes_at_once_and_is_kept(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window._widgets["gui_scheme"].set_value("solarized")
+            body = window_body(user)
+            assert "ish-scheme-solarized" in body.classes
+            assert "ish-scheme-gruvbox" not in body.classes
+            assert 'gui_scheme = "solarized"' in (tmp_path / "config.toml").read_text()
+            user.find(marker="reset-gui_scheme").click()
+            assert "ish-scheme-gruvbox" in window_body(user).classes
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_a_code_style_changes_at_once_and_is_added_once(
+        self, tmp_path: Path
+    ) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            field = window._widgets["gui_code_style"]
+            assert "" in field.options and "dracula" in field.options
+            field.set_value("dracula")
+            field.set_value("zenburn")
+            field.set_value("dracula")
+            body = window_body(user)
+            assert "ish-style-dracula" in body.classes
+            assert "ish-style-zenburn" not in body.classes
+            assert window._styled == {"dracula", "zenburn"}
+            user.find(marker="reset-gui_code_style").click()
+            assert "ish-style-dracula" not in window_body(user).classes
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_a_code_style_pygments_lacks_changes_nothing(self, tmp_path: Path) -> None:
+        settings = replace(Settings(), gui_code_style="no-such-style")
+
+        async def test(user: User, window: app.Window) -> None:
+            assert not any(
+                c.startswith("ish-style-") for c in window_body(user).classes
+            )
+            assert window._styled == set()
+
+        simulate(FakeSession(settings=settings), test, tmp_path)
+
+
+class Body:
+    """The classes the window gives the body of the page."""
+
+    def __init__(self, classes: list[str]) -> None:
+        self.classes = classes
+
+
+def window_body(user: User) -> Body:
+    """Return the classes of the body, as the query of the page holds them."""
+    with user as client:
+        element = next(
+            e
+            for e in client.elements.values()
+            if isinstance(e, QueryElement) and e.props["selector"] == "body"
+        )
+    return Body(element.props["classes"])
+
+
+class TestViewsAndSidebar:
+    """What the window last showed is state, and the config file keeps none of it."""
+
+    def path(self, tmp_path: Path) -> Path:
+        return tmp_path / "state" / "gui.json"
+
+    def test_the_window_opens_on_the_view_it_closed_on(self, tmp_path: Path) -> None:
+        gui_state.save(self.path(tmp_path), gui_state.State(view="chat"))
+
+        async def test(user: User, window: app.Window) -> None:
+            assert window.tabs.value == "chat"
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_a_view_the_config_names_wins_over_the_last(self, tmp_path: Path) -> None:
+        gui_state.save(self.path(tmp_path), gui_state.State(view="chat"))
+        settings = replace(Settings(), gui_view="trees")
+
+        async def test(user: User, window: app.Window) -> None:
+            assert window.tabs.value == "trees"
+
+        simulate(FakeSession(settings=settings), test, tmp_path)
+
+    def test_an_unknown_view_opens_search(self, tmp_path: Path) -> None:
+        gui_state.save(self.path(tmp_path), gui_state.State(view="graphs"))
+
+        async def test(user: User, window: app.Window) -> None:
+            assert window.tabs.value == "search"
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_a_view_the_person_opens_is_remembered(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("trees")
+            assert gui_state.load(self.path(tmp_path)).view == "trees"
+            assert not (tmp_path / "config.toml").exists()
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_the_sidebar_hides_shows_and_is_remembered(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            user.find(marker="sidebar").click()
+            assert not window.tabs.visible
+            assert gui_state.load(self.path(tmp_path)).sidebar is False
+            user.find(marker="sidebar").click()
+            assert window.tabs.visible
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_a_hidden_sidebar_stays_hidden(self, tmp_path: Path) -> None:
+        gui_state.save(self.path(tmp_path), gui_state.State(sidebar=False))
+
+        async def test(user: User, window: app.Window) -> None:
+            assert not window.tabs.visible
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_the_filters_are_remembered(self, tmp_path: Path) -> None:
+        gui_state.save(
+            self.path(tmp_path), gui_state.State(types=["doc"], labels=["hwe"])
+        )
+
+        async def test(user: User, window: app.Window) -> None:
+            assert window.types == ["doc"]
+            assert window.labels == ["hwe"]
+            field = window._filter_fields[0][1]
+            with user:
+                field.set_options(["code", "doc"])
+                field.set_value(["code"])
+            for _ in range(50):
+                if gui_state.load(self.path(tmp_path)).types == ["code"]:
+                    return
+                await asyncio.sleep(0.02)
+            raise AssertionError("The filter was not remembered.")
+
+        simulate(FakeSession(), test, tmp_path)
+
+
+class TestSettings:
+    def test_the_options_of_the_window_come_first_and_open(
+        self, tmp_path: Path
+    ) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            sections = list(window._sections)
+            assert sections[0] == WINDOW
+            box, names = window._sections[WINDOW]
+            assert box.value is True
+            assert "gui_scheme" in names
+            assert window._sections[sections[1]][0].value is False
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def path(self, tmp_path: Path) -> Path:
+        return tmp_path / "config.toml"
+
+    def test_a_text_field_writes_its_option_on_enter(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            field = user.find(marker="setting-tui_limit")
+            field.clear().type("30").trigger("keydown.enter")
+            assert self.path(tmp_path).read_text() == "tui_limit = 30\n"
+            await user.should_see("Saved tui_limit. It applies when the tree")
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_leaving_a_field_unchanged_writes_nothing(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            user.find(marker="setting-tui_limit").trigger("blur")
+            assert not self.path(tmp_path).exists()
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_a_list_is_written_as_its_items(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                window.save_text(field_of("ignore"), ".git, build ,")
+            assert self.path(tmp_path).read_text() == 'ignore = [".git", "build"]\n'
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_the_editor_applies_at_once(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                window.save_text(field_of("editor"), "vscode")
+            assert window.editor == "vscode"
+            await user.should_see("Saved editor.")
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_a_value_the_option_cannot_hold_says_why(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                window.save_text(field_of("tui_limit"), "many")
+            await user.should_see("invalid value")
+            assert not self.path(tmp_path).exists()
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_a_switch_and_a_choice_write_their_option(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            switches = [f for f in fields(Settings) if isinstance(f.default, bool)]
+            name = switches[0].name
+            with user:
+                window._widgets[name].set_value(not switches[0].default)
+            window._widgets["format"].set_value("grep")
+            text = self.path(tmp_path).read_text()
+            assert f"{name} = {str(not switches[0].default).lower()}\n" in text
+            assert 'format = "grep"\n' in text
+            with user:
+                window._widgets["gui_theme"].set_value("light")
+            assert window.mode == "light"
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_reset_removes_the_option_and_shows_the_default(
+        self, tmp_path: Path
+    ) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                window.save_text(field_of("tui_limit"), "30")
+                window.save_text(field_of("editor"), "vscode")
+                window.save_mode("dark")
+            user.find(marker="reset-tui_limit").click()
+            user.find(marker="reset-editor").click()
+            user.find(marker="reset-gui_theme").click()
+            assert self.path(tmp_path).read_text() == ""
+            assert window._widgets["tui_limit"].value == "50"
+            assert window.editor == ""
+            assert window.mode == "system"
+            await user.should_see("tui_limit uses its default.")
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_reset_of_a_file_that_is_not_toml_says_why(self, tmp_path: Path) -> None:
+        self.path(tmp_path).write_text("= x", encoding="utf-8")
+
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                window.reset(field_of("tui_limit"))
+            await user.should_see("Cannot read")
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_a_setting_of_the_tree_is_named(self, tmp_path: Path, monkeypatch) -> None:
+        monkeypatch.setattr(
+            app.config,
+            "overridden_by",
+            lambda _start, name: (
+                Path("/tree/ish.toml") if name == "tui_limit" else None
+            ),
+        )
+
+        async def test(user: User, window: app.Window) -> None:
+            await user.should_see("/tree/ish.toml sets this for the tree.")
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_the_filter_shows_the_settings_that_match(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            user.find(marker="find-setting").type("tui_l")
+            assert window._setting_rows["tui_limit"].visible
+            assert not window._setting_rows["editor"].visible
+            box, _names = window._sections["interactive picker (-i)"]
+            assert box.value is True
+            user.find(marker="find-setting").clear()
+            assert window._setting_rows["editor"].visible
+
+        simulate(FakeSession(), test, tmp_path)
+
+
+class TestDefaults:
+    def test_a_tree_opens_with_the_settings_of_its_files(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        from ish.interfaces.python import api
+
+        monkeypatch.setattr(api, "Ish", lambda tree: ("session of", tree))
+        assert app._open_session(tmp_path) == ("session of", tmp_path)
+
+    def test_no_native_window_has_no_picker(self, monkeypatch) -> None:
+        from nicegui import app as nicegui_app
+
+        monkeypatch.setattr(nicegui_app.native, "main_window", None)
+        assert asyncio.run(app._system_folder(Path("/"))) is None
+
+    @pytest.mark.parametrize(
+        ("answer", "chosen"), [(("/fw",), Path("/fw")), (None, None)]
+    )
+    def test_the_picker_of_the_window_gives_the_folder(
+        self, monkeypatch, answer, chosen
+    ) -> None:
+        from nicegui import app as nicegui_app
+
+        seen: list[tuple] = []
+
+        class Picker:
+            async def create_file_dialog(self, kind, directory=""):
+                seen.append((kind, directory))
+                return answer
+
+        monkeypatch.setattr(nicegui_app.native, "main_window", Picker())
+        assert asyncio.run(app._system_folder(Path("/src"))) == chosen
+        assert seen[0][1] == "/src"
+
+
+class TestRun:
+    def test_the_window_listens_on_the_loopback_address(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        seen: list[dict] = []
+        monkeypatch.setattr(app.ui, "run", lambda root, **kw: seen.append(kw))
+        app.run(FakeSession(), config_path=tmp_path / "c.toml", native=True)
+        assert seen[0]["host"] == "127.0.0.1"
+        assert seen[0]["native"] is True
+        assert seen[0]["favicon"] == app.ICON
+        assert seen[0]["title"] == "ish — tree"
+        assert seen[0]["window_size"] == (1280, 800)
+
+    def test_system_mode_takes_what_the_desktop_prefers(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        seen: list[dict] = []
+        monkeypatch.setattr(app.ui, "run", lambda root, **kw: seen.append(kw))
+        monkeypatch.setattr(app.theme, "desktop_prefers_dark", lambda: True)
+        app.run(FakeSession(), config_path=tmp_path / "c.toml", native=True)
+        assert seen[0]["dark"] is True
+
+    def test_a_browser_tab_takes_no_window_size(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        seen: list[dict] = []
+        monkeypatch.setattr(app.ui, "run", lambda root, **kw: seen.append(kw))
+        app.run(FakeSession(), config_path=tmp_path / "c.toml", native=False)
+        assert seen[0]["window_size"] is None

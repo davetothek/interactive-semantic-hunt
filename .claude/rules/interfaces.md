@@ -6,8 +6,8 @@ paths:
 
 # Interfaces
 
-There are four: CLI, TUI, MCP, and the Python `Ish` session. `ish-complete`
-finishes a filter word. Nothing else is added.
+There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
+`ish-complete` finishes a filter word. Nothing else is added.
 
 ## Every interface
 
@@ -75,6 +75,22 @@ finishes a filter word. Nothing else is added.
   work nobody wants.
 - Mount a page of the listing, capped at `tui_limit`, and name the total.
 - Test with Textual's pilot. The TUI is not excluded from coverage.
+
+## GUI
+
+- NiceGUI, pywebview, and tomlkit load only in `ish gui`. A search must
+  not import them. `tests/unit/interfaces/cli/test_run.py` checks it in a
+  fresh interpreter.
+- Search runs on one `DaemonWorker`, with a generation stamp on each
+  query, as in the TUI.
+- The Settings view builds its form from `Settings`. A change goes
+  through `option_value()` and `src/ish/interfaces/gui/config.py`, which writes one key and
+  keeps the rest of the file.
+- Every color is a role of a palette in `src/ish/interfaces/gui/theme.py`. A
+  view names no color.
+- No link in a reply leads the window away. A source shows in a dialog.
+- Test with NiceGUI's simulated user against a page. The GUI is not
+  excluded from coverage.
 
 ## MCP
 

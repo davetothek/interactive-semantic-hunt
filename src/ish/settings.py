@@ -86,6 +86,7 @@ EMBEDDING = "embedding"
 STORAGE = "where the index lives"
 MAINTENANCE = "maintenance"
 PICKER = "interactive picker (-i)"
+WINDOW = "graphical interface (ish gui)"
 SERVER = "server over HTTP (ish mcp --http)"
 SECTIONS = (
     SEARCH,
@@ -96,6 +97,7 @@ SECTIONS = (
     STORAGE,
     MAINTENANCE,
     PICKER,
+    WINDOW,
     SERVER,
 )
 
@@ -513,6 +515,51 @@ class Settings:
             PICKER,
             "Theme for the TUI. Empty uses the Textual default.",
             metavar="NAME",
+        ),
+    )
+    gui_theme: str = field(
+        default="system",
+        metadata=_opt(
+            WINDOW,
+            "Mode of the Gruvbox theme of the GUI. "
+            "System follows the operating system.",
+            choices=["system", "dark", "light"],
+        ),
+    )
+    gui_view: str = field(
+        default="last",
+        metadata=_opt(
+            WINDOW,
+            "View the GUI opens on. Last opens the view it closed on.",
+            choices=["last", "search", "chat", "trees", "settings"],
+        ),
+    )
+    gui_scheme: str = field(
+        default="gruvbox",
+        metadata=_opt(
+            WINDOW,
+            "Color scheme of the GUI, in the mode that gui_theme chooses.",
+            choices=["gruvbox", "solarized", "nord", "catppuccin"],
+        ),
+    )
+    gui_code_style: str = field(
+        default="",
+        metadata=_opt(
+            WINDOW,
+            "Pygments style of the code in the GUI. Empty takes the code "
+            "colors of the scheme.",
+            metavar="STYLE",
+        ),
+    )
+    editor: str = field(
+        default="",
+        metadata=_opt(
+            WINDOW,
+            "Command the GUI opens a result with. Empty opens the file in "
+            "the default application of the system. {file} and {line} are "
+            "filled in, as in: code -g {file}:{line}, subl {file}:{line}, "
+            "or a script of your own such as ~/bin/edit {file} {line}.",
+            metavar="EDITOR",
         ),
     )
     tui_debounce_ms: int = field(
@@ -1059,6 +1106,19 @@ def query_scope_names() -> tuple[str, ...]:
     make the next refresh prune whatever the call excluded.
     """
     return tuple(f.name for f in fields(Settings) if f.metadata.get("scope") == "query")
+
+
+def option_value(name: str, value: Any) -> Any:
+    """Return *value* as option *name* holds it, as a config file gives it.
+
+    Raise ``ConfigError`` for a value the option cannot hold, and
+    ``KeyError`` for a name that is no option. An interface that writes
+    a config file checks a value here first, so the file it writes
+    loads.
+    """
+    if name not in option_names():
+        raise KeyError(name)
+    return _accept("a value", {name: value})[name]
 
 
 def _coerce(

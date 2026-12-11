@@ -254,3 +254,35 @@ class TestCtrlCStopsQuietly:
         monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
         run(["query"])
         assert capsys.readouterr().err == "\r\033[2Kish: stopped\n"
+
+
+class TestTheGuiStaysOutOfASearch:
+    """A search pays for no window library. Interpreter start is its cost."""
+
+    def test_a_search_imports_no_window_library(self) -> None:
+        done = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import sys\n"
+                "from ish.interfaces.cli import run\n"
+                "try:\n"
+                "    run(['search', 'query', '--version'])\n"
+                "except SystemExit:\n"
+                "    pass\n"
+                "heavy = ('nicegui', 'tomlkit', 'webview', 'ish.interfaces.gui')\n"
+                "print(*sorted(m for m in sys.modules if m.startswith(heavy)))",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert done.stdout.splitlines()[-1] == ""
+
+    def test_gui_runs_the_gui_program(self, monkeypatch) -> None:
+        from ish.interfaces.cli import gui
+
+        seen: list[list[str]] = []
+        monkeypatch.setattr(gui, "main", lambda argv: seen.append(argv) or 0)
+        assert run(["gui", "src", "--browser"]) == 0
+        assert seen == [["src", "--browser"]]

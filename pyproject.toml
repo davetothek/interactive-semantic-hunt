@@ -51,6 +51,23 @@ llama = ["llama-cpp-python>=0.2.75", "huggingface-hub>=0.23.0"]
 st = ["sentence-transformers"]
 # Signs users in to a server against an LDAP directory.
 ldap = ["python-ldap>=3.4"]
+# A desktop window on macOS and Windows, a browser tab elsewhere.
+gui = [
+    "nicegui>=2.0",
+    "pywebview>=5.0",
+    "tomlkit>=0.13",
+]
+# A desktop window on Linux, through Qt. pip installs every part.
+gui-qt = [
+    "interactive-semantic-hunt[gui]",
+    "pywebview[qt]>=5.0",
+]
+# A desktop window on Linux, through GTK. PyGObject builds against the
+# GObject and cairo libraries of the system.
+gui-gtk = [
+    "interactive-semantic-hunt[gui]",
+    "pywebview[gtk]>=5.0",
+]
 
 
 [dependency-groups]
@@ -60,6 +77,8 @@ dev = [
     "pytest",
     "pytest-cov",
     "poethepoet",
+    "nicegui>=2.0",
+    "tomlkit>=0.13",
 ]
 docs = [
     "mkdocs-material>=9.8.0",
@@ -70,6 +89,7 @@ ish = "ish.interfaces.cli:run"
 ish-mcp = "ish.interfaces.mcp.server:main"
 ish-serve = "ish.interfaces.daemon:main"
 ish-complete = "ish.interfaces.cli.complete:main"
+ish-gui = "ish.interfaces.cli.gui:main"
 
 [tool.uv]
 package = true
@@ -103,6 +123,7 @@ addopts = "--cov=ish --cov-report=term-missing --cov-fail-under=100"
 
 [tool.setuptools.package-data]
 "ish.adapters.language_model" = ["prompts/*.md"]
+"ish.interfaces.gui" = ["assets/*.svg"]
 
 [tool.coverage.run]
 source = ["ish"]

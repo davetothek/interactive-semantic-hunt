@@ -561,3 +561,76 @@ reported in the picker, which then keeps the default.
 
 `NO_COLOR` still wins over all of it. Set it and the picker draws in
 monochrome, the preview included, whatever theme is chosen.
+
+## Open the window
+
+`ish gui` opens a desktop window of a tree. Install the `gui` extra first:
+
+```sh
+pip install 'interactive-semantic-hunt[gui]'
+ish gui ~/src/firmware
+```
+
+The icon bar on the left changes the view:
+
+- **Search** shows the results and a preview as you type. The arrows move
+  the mark, and Enter opens the marked result in an editor. Filters go in
+  the query, as in the picker.
+- **Chat** answers a question from the tree and shows each source. A click
+  on a source shows its text.
+- **Trees** shows what the index holds, and refreshes it. Open another
+  tree of this machine there: type its path, choose it in the folder
+  picker of the system, or click one of the trees opened last.
+- **Settings** changes an option and writes it to the config file of the
+  user. A write keeps the comments of the file.
+
+The window opens a result in the default application of the system, at
+no line. Set `editor` to open it with a command of your own. The window
+fills in `{file}` and `{line}`:
+
+```toml
+editor = "code -g {file}:{line}"        # VS Code
+editor = "subl {file}:{line}"           # Sublime Text
+editor = "kitty nvim +{line} {file}"    # Neovim in a new terminal
+editor = "~/bin/edit {file} {line}"     # a script of your own
+```
+
+The command starts in the folder of the tree. A script of your own can
+do more than one command can, such as send the file to a Neovim that
+already runs.
+
+A source of a server has no file on this machine. The window opens the
+text the server sent from a copy that only you can read.
+
+The toggle in the status bar changes the theme from system to dark to
+light. `gui_theme` keeps the choice. `gui_scheme` chooses the colors:
+`gruvbox`, `solarized`, `nord`, or `catppuccin`. `gui_code_style` names a
+Pygments style for the code, such as `monokai`. Empty takes the code
+colors of the scheme. The Settings view changes all three at once.
+
+The Remote button in the status bar changes between this machine and the
+server that `remote` names. Sign in first with `ish remote login`. On the
+server, search and chat read its tree. The window opens on the side it closed on.
+
+The window remembers the view, the icon bar, the side, the filters of
+each side, and the trees opened last in
+`~/.local/state/ish/gui.json`, not in the config file. `gui_view` opens a
+fixed view instead of the last one.
+
+On Linux, pywebview draws the window through Qt or GTK. Install one of
+them with the extra:
+
+```sh
+pip install 'interactive-semantic-hunt[gui-qt]'   # pip installs all of it
+pip install 'interactive-semantic-hunt[gui-gtk]'  # needs libgirepository and cairo
+```
+
+Without them, the window opens in a tab of the web browser, and
+`--browser` asks for that tab. The system mode of the theme reads the
+dark preference of the desktop from `GTK_THEME`, gsettings, or the GTK
+settings file, so it follows the desktop under a window manager such as
+sway too.
+
+`ish gui PATH --install-launcher` puts a launcher of the tree in the
+application menu of a Linux desktop. The launcher keeps the `PATH` of the
+shell that made it.
