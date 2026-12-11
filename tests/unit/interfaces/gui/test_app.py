@@ -35,7 +35,7 @@ from ish.domain.location import SlideRange
 from ish.domain.match import Match
 from ish.interfaces import doctor, heartbeat
 from ish.interfaces import service as services
-from ish.interfaces.gui import app, editor
+from ish.interfaces.gui import app, editor, launcher
 from ish.interfaces.gui import state as gui_state
 from ish.settings import WINDOW, Settings
 
@@ -214,6 +214,8 @@ def simulate(
     """Open the window of *session* for a simulated user, and run *test*."""
     window.setdefault("state_path", tmp_path / "state" / "gui.json")
     window.setdefault("service_manager", FakeService())
+    # A launcher that exists, so the window asks for none.
+    window.setdefault("launcher_at", lambda _tree: tmp_path)
     window.setdefault("start", Opened())
     built = app.Window(
         session, config_path=tmp_path / "config.toml", debounce_ms=0, **window
@@ -1853,6 +1855,75 @@ class TestService:
         monkeypatch.setattr(services, "manager", lambda: "the manager")
         window = app.Window(FakeSession(), config_path=tmp_path / "c.toml")
         assert window._services == "the manager"
+
+
+class TestLauncher:
+    """A package cannot add a launcher as it installs, so the window asks once."""
+
+    def test_the_window_asks_once_and_adds_it(self, tmp_path: Path) -> None:
+        made: list[Path] = []
+
+        async def test(user: User, window: app.Window) -> None:
+            await window_ready_for_offer(user)
+            user.find(marker="launcher-add").click()
+            assert made == [Path("/tree")]
+            await user.should_see("Added to the menu: /menu/ish.desktop")
+            saved = gui_state.load(tmp_path / "state" / "gui.json")
+            assert saved.launcher_offered is True
+
+        simulate(
+            FakeSession(),
+            test,
+            tmp_path,
+            launcher_at=lambda _tree: tmp_path / "none",
+            make_launcher=lambda tree: made.append(tree) or Path("/menu/ish.desktop"),
+        )
+
+    def test_not_now_is_remembered(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            await window_ready_for_offer(user)
+            user.find(marker="launcher-later").click()
+            assert gui_state.load(tmp_path / "state" / "gui.json").launcher_offered
+            with user:
+                window.offer_launcher()
+
+        simulate(
+            FakeSession(), test, tmp_path, launcher_at=lambda _t: tmp_path / "none"
+        )
+
+    def test_a_launcher_that_exists_is_not_offered(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                window.offer_launcher()
+            await user.should_not_see(marker="launcher-add")
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_settings_adds_it_and_a_refusal_says_why(self, tmp_path: Path) -> None:
+        def refuse(tree: Path) -> Path:
+            raise launcher.LauncherError("access denied")
+
+        async def test(user: User, window: app.Window) -> None:
+            user.find(marker="add-launcher").click()
+            await user.should_see("Cannot add the launcher: access denied")
+
+        simulate(FakeSession(), test, tmp_path, make_launcher=refuse)
+
+    def test_the_launcher_of_this_system_is_the_default(self, tmp_path: Path) -> None:
+        window = app.Window(FakeSession(), config_path=tmp_path / "c.toml")
+        assert window._make_launcher is launcher.install_for
+        assert window._launcher_at is launcher.placed
+
+
+async def window_ready_for_offer(user: User) -> None:
+    """Wait for the one-time question of the launcher."""
+    for _ in range(100):
+        try:
+            await user.should_see(marker="launcher-add", retries=1)
+            return
+        except AssertionError:
+            await asyncio.sleep(0.02)
+    raise AssertionError("The window did not ask to add a launcher.")
 
 
 class TestHealth:

@@ -32,6 +32,8 @@ class State:
     remote_types: list[str] = field(default_factory=list)
     remote_labels: list[str] = field(default_factory=list)
     trees: list[str] = field(default_factory=list)
+    # Whether the window asked once to put a launcher in the menu.
+    launcher_offered: bool = False
 
 
 def default_path() -> Path:
@@ -54,7 +56,7 @@ def load(path: Path) -> State:
     state = State()
     if isinstance(raw.get("view"), str):
         state.view = raw["view"]
-    for name in ("sidebar", "remote"):
+    for name in ("sidebar", "remote", "launcher_offered"):
         if isinstance(raw.get(name), bool):
             setattr(state, name, raw[name])
     for name in ("types", "labels", "remote_types", "remote_labels", "trees"):
