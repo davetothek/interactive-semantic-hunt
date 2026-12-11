@@ -60,9 +60,13 @@ class Keeper:
         root: Path,
         *,
         clock: Callable[[], float] = time.monotonic,
+        checkouts: bool = True,
     ) -> None:
         self._settings = settings
         self._root = root
+        # Whether a refresh visits the indexes of the other checkouts of
+        # the repository too. One keeper of a repository does that.
+        self._checkouts = checkouts
         self._clock = clock
         self._repository, self._checkout = bootstrap.repository_identity(root)
         self.status_path = heartbeat.status_for(root)
@@ -83,10 +87,19 @@ class Keeper:
         """Return the tree this keeper keeps current."""
         return self._root
 
+    @property
+    def repository(self) -> Path | None:
+        """Return the common directory of the repository of the tree, or None."""
+        return self._repository
+
     def reaches(self, root: Path) -> bool:
-        """Return True when this keeper keeps *root* current, as a server would."""
-        repository, _checkout = bootstrap.repository_identity(root)
-        return self.status().covers(root, repository)
+        """Return True when a refresh of this keeper refreshes *root* too.
+
+        A refresh brings every index at or below its tree up to date, so
+        it reaches a tree inside its own. It reaches no other tree of the
+        repository that has no index yet, so such a tree needs a keeper.
+        """
+        return root.is_relative_to(self._root)
 
     def other(self) -> heartbeat.Status | None:
         """Return the status of another live server that reaches this tree, or None.
@@ -169,7 +182,10 @@ class Keeper:
         self.write()
         try:
             bootstrap.refresh_indexes(
-                self._settings, self._root, on_progress=self._note, checkouts=True
+                self._settings,
+                self._root,
+                on_progress=self._note,
+                checkouts=self._checkouts,
             )
             self._last_finished = time.time()
             self._warm()
@@ -314,7 +330,12 @@ def main(argv: list[str] | None = None, prog: str = "ish-serve") -> int:
         if mine is not None:
             log.info("%s is kept with %s", root, mine.root)
             continue
-        keeper = Keeper(load_settings(start=root), root)
+        repository, _checkout = bootstrap.repository_identity(root)
+        # The first keeper of a repository visits its other checkouts.
+        shared = repository is not None and any(
+            k.repository == repository for k in keepers
+        )
+        keeper = Keeper(load_settings(start=root), root, checkouts=not shared)
         other = keeper.other()
         if other is not None:
             log.info(

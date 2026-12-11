@@ -391,22 +391,37 @@ class TestSeveralTrees:
         assert daemon.main(["--once"]) == 0
         assert roots == trees
 
-    def test_a_tree_another_tree_of_this_server_reaches_is_kept_once(
+    def test_a_tree_inside_another_tree_of_this_server_is_kept_once(
         self, trees: list[Path], monkeypatch, capsys
     ) -> None:
-        common = trees[0].parent / "main" / ".git"
-        monkeypatch.setattr(
-            bootstrap, "repository_identity", lambda root: (common, root)
-        )
+        inner = trees[0] / "inner"
+        inner.mkdir()
         roots: list[Path] = []
         monkeypatch.setattr(
             bootstrap,
             "refresh_indexes",
             lambda settings, root, **k: roots.append(root) or [root],
         )
-        assert daemon.main([*map(str, trees), "--once", "-v"]) == 0
+        assert daemon.main([str(trees[0]), str(inner), "--once", "-v"]) == 0
         assert roots == [trees[0]]
-        assert f"{trees[1]} is kept with {trees[0]}" in capsys.readouterr().err
+        assert f"{inner} is kept with {trees[0]}" in capsys.readouterr().err
+
+    def test_each_tree_of_one_repository_is_kept(
+        self, trees: list[Path], monkeypatch
+    ) -> None:
+        """Subtrees of one repository with no index yet were left to the first."""
+        common = trees[0].parent / "main" / ".git"
+        monkeypatch.setattr(
+            bootstrap, "repository_identity", lambda root: (common, root)
+        )
+        asked: list[tuple[Path, bool]] = []
+        monkeypatch.setattr(
+            bootstrap,
+            "refresh_indexes",
+            lambda settings, root, **k: asked.append((root, k["checkouts"])) or [root],
+        )
+        assert daemon.main([*map(str, trees), "--once"]) == 0
+        assert asked == [(trees[0], True), (trees[1], False)]
 
     def test_the_service_never_keeps_the_directory_it_starts_in(
         self, tree: Path, monkeypatch, capsys

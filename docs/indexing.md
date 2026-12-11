@@ -63,8 +63,9 @@ serve_trees = ["~/src/firmware", "~/src/specs"]
 ```
 
 Each tree keeps a status file of its own, and reads its own config. A
-tree that another tree of the same server reaches, such as a second
-checkout of one repository, is kept once.
+tree inside another tree of the same server is kept with it. Subtrees
+of one repository are each kept, and the first one also refreshes the
+indexes of the other checkouts of the repository, such as a worktree.
 
 ### Run it as a service
 
