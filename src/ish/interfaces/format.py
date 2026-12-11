@@ -77,6 +77,27 @@ def format_chunk_line(
     return f"{shown}{chunk.location.render()}  {chunk.kind}  {symbol_of(chunk)}"
 
 
+# The Pygments lexer of a language Pygments has no lexer of its own for.
+# AsciiDoc marks text much as Markdown does. An Office file shows its text.
+LEXERS = {
+    "asciidoc": "markdown",
+    "docx": "text",
+    "pptx": "text",
+    "xlsx": "text",
+}
+
+
+def lexer_of(chunk: Chunk) -> str:
+    """Return the Pygments lexer that highlights the text of *chunk*."""
+    language = chunk.language or "text"
+    return LEXERS.get(language, language)
+
+
+def preview_title(chunk: Chunk, shown: Path) -> str:
+    """Return the title of a preview: where the chunk is, and its language."""
+    return f"{shown}{chunk.location.render()} · {chunk.language or 'text'}"
+
+
 def symbol_of(chunk: Chunk) -> str:
     """Return the chunk's name, or a marker when it has none."""
     return chunk.symbol or "<anonymous>"

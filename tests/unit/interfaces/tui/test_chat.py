@@ -4,13 +4,23 @@ A fake session answers each question from one chunk, so no model runs.
 """
 
 import asyncio
+import json
 import subprocess
+import threading
 from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from textual.widgets import Collapsible, Input, Markdown, OptionList, Static
+from textual.containers import VerticalScroll
+from textual.widgets import (
+    Collapsible,
+    Input,
+    Markdown,
+    OptionList,
+    SelectionList,
+    Static,
+)
 
 from ish.application.answer import (
     SEARCHING,
@@ -23,6 +33,7 @@ from ish.application.files import Files
 from ish.application.ports.language_model import LanguageModelError
 from ish.domain.chunk import Chunk
 from ish.domain.location import SlideRange
+from ish.interfaces.gui.editor import EditorError
 from ish.interfaces.tui.chat import ChatApp
 from ish.settings import Settings
 
@@ -41,6 +52,8 @@ class Session:
         self.no_model = False
         self.texts: dict[Chunk, str] = {}
         self.stream = False
+        self.narrowed: list[dict] = []
+        self.listing_fails = False
 
     def prepare(self, brief: bool = False) -> None:
         if self.no_model:
@@ -48,6 +61,9 @@ class Session:
 
     def ask(self, question: str, *, brief: bool = False, reading=None, **kw) -> Answer:
         self.asked.append((question, brief))
+        self.narrowed.append(
+            {k: v for k, v in kw.items() if k in ("type", "label", "lang")}
+        )
         if kw.get("on_step"):
             kw["on_step"](AnswerStep(SEARCHING))
         if self.failure is not None:
@@ -69,6 +85,21 @@ class Session:
     def text_of(self, chunk: Chunk) -> str | None:
         return self.texts.get(chunk)
 
+    def listing(self, kind: str, stored: bool = False) -> list[dict]:
+        if self.listing_fails:
+            raise RuntimeError("no index")
+        names = {"types": ["code", "doc"], "labels": ["hwe", "sys"]}[kind]
+        return [{"name": name, "chunks": 1} for name in names]
+
+
+class Server(Session):
+    """A server lists its types and labels as the JSON of its list tool."""
+
+    def listing(self, kind: str, stored: bool = False) -> str:  # type: ignore[override]
+        names = {"types": ["spec"], "labels": ["specs"]}[kind]
+        entries = [{"name": name, "chunks": 3} for name in names]
+        return json.dumps({"kind": kind, "entries": entries})
+
 
 def run(body) -> None:
     """Run one async body. The suite has no asyncio plugin."""
@@ -78,12 +109,17 @@ def run(body) -> None:
 async def ask(app: ChatApp, pilot, line: str, replies: int) -> None:
     """Type *line*, and wait until the chat shows *replies* replies."""
     field = app.query_one("#question", Input)
+    for _ in range(200):
+        if not app.answering:
+            break
+        await asyncio.sleep(0.02)
     field.value = line
     await pilot.press("enter")
     for _ in range(200):
         shown = [m.source for m in app.query(Markdown)]
         if len(shown) >= replies and not shown[-1].startswith("*"):
-            return
+            if not app.answering:
+                return
         await asyncio.sleep(0.02)
     raise AssertionError(f"no reply to {line!r}: {shown}")
 
@@ -236,7 +272,7 @@ class TestSources:
             async with app.run_test() as pilot:
                 await self.marked(app, pilot)
                 title = app.query_one("#source-title", Static).content
-                assert str(title).endswith("boot.md:1-3")
+                assert str(title).endswith("boot.md:1-3 · markdown")
                 assert "resets the board" in app.text_of(chunk)
                 app.action_cycle_theme()
                 app.query_one("#sources", OptionList).highlighted = 0
@@ -406,3 +442,359 @@ def test_the_conversation_answers_with_no_window() -> None:
     answered = conversation.reply("why?")
     assert answered.cited == [WATCHDOG]
     assert "resets the board" in answered.text
+
+
+async def offered(app: ChatApp, widget: str, count: int) -> list[str]:
+    """Wait until the list *widget* offers *count* values, and return them."""
+    listed = app.query_one(widget, SelectionList)
+    for _ in range(200):
+        if listed.option_count >= count:
+            break
+        await asyncio.sleep(0.02)
+    return [
+        str(listed.get_option_at_index(i).value) for i in range(listed.option_count)
+    ]
+
+
+class TestFilters:
+    """A label of the command line starts ticked, and the person can untick it."""
+
+    def test_the_tree_offers_its_types_and_labels(self) -> None:
+        async def body() -> None:
+            app = ChatApp(Session())
+            async with app.run_test():
+                assert await offered(app, "#types", 2) == ["code", "doc"]
+                assert await offered(app, "#labels", 2) == ["hwe", "sys"]
+                assert app.query_one("#filters-box", Collapsible).collapsed
+
+        run(body)
+
+    def test_a_label_of_the_line_starts_ticked_and_can_be_unticked(self) -> None:
+        session = Session()
+
+        async def body() -> None:
+            app = ChatApp(
+                session,
+                narrowing={"label": ("specs",), "lang": ["markdown"]},
+                chosen={"type": ["doc"]},
+            )
+            async with app.run_test() as pilot:
+                # Folded, with what is ticked on its heading.
+                assert app.query_one("#filters-box", Collapsible).collapsed
+                labels = await offered(app, "#labels", 3)
+                assert labels == ["specs", "hwe", "sys"]
+                await ask(app, pilot, "why?", 1)
+                assert session.narrowed[-1] == {
+                    "type": ["doc"],
+                    "label": ["specs"],
+                    "lang": ["markdown"],
+                }
+                box = app.query_one("#filters-box", Collapsible)
+                assert box.title == "Filters: type:doc label:specs"
+                app.query_one("#labels", SelectionList).deselect("specs")
+                app.query_one("#types", SelectionList).deselect("doc")
+                await pilot.pause()
+                assert box.title == "Filters: none"
+                await ask(app, pilot, "and?", 2)
+                assert session.narrowed[-1] == {"lang": ["markdown"]}
+
+        run(body)
+
+    def test_a_single_label_of_the_line_is_one_word(self) -> None:
+        async def body() -> None:
+            app = ChatApp(Session(), narrowing={"label": "specs", "type": 3})
+            async with app.run_test():
+                assert app._chosen == {"type": [], "label": ["specs"]}
+
+        run(body)
+
+    def test_a_server_lists_its_types_and_labels(self) -> None:
+        async def body() -> None:
+            app = ChatApp(Server(), remote=True)
+            async with app.run_test():
+                assert await offered(app, "#types", 1) == ["spec"]
+
+        run(body)
+
+    def test_a_listing_that_fails_only_warns(self) -> None:
+        session = Session()
+        session.listing_fails = True
+
+        async def body() -> None:
+            app = ChatApp(session)
+            async with app.run_test() as pilot:
+                await pilot.pause()
+                assert app.query_one("#types", SelectionList).option_count == 0
+                await ask(app, pilot, "why?", 1)
+
+        run(body)
+
+    def test_ctrl_f_opens_the_filters_and_moves_there(self) -> None:
+        async def body() -> None:
+            app = ChatApp(Session())
+            async with app.run_test() as pilot:
+                app.action_filters()
+                await pilot.pause()
+                assert not app.query_one("#filters-box", Collapsible).collapsed
+                assert app.focused is app.query_one("#types", SelectionList)
+                app.action_filters()
+                assert app.query_one("#filters-box", Collapsible).collapsed
+
+        run(body)
+
+
+class TestFollow:
+    """The chat stayed where it was while a reply grew below the screen."""
+
+    def test_the_chat_follows_the_end_unless_the_person_scrolled_up(self) -> None:
+        async def body() -> None:
+            app = ChatApp(Session())
+            async with app.run_test(size=(80, 16)) as pilot:
+                for n in range(4):
+                    await ask(app, pilot, f"question {n}?", n + 1)
+                await pilot.pause()
+                messages = app.query_one("#messages", VerticalScroll)
+                assert messages.max_scroll_y > 0
+                assert messages.scroll_y == messages.max_scroll_y
+                # The person scrolls up, and a growing reply leaves them there.
+                messages.release_anchor()
+                messages.scroll_home(animate=False)
+                await pilot.pause()
+                last = app.query(Markdown).last()
+                await last.update(last.source + "\n\nMore text." * 10)
+                await pilot.pause()
+                assert messages.scroll_y == 0
+                # Back at the end, the chat follows the reply again.
+                messages.scroll_end(animate=False)
+                await pilot.pause()
+                await last.update(last.source + "\n\nEven more." * 10)
+                await pilot.pause()
+                assert messages.scroll_y == messages.max_scroll_y
+
+        run(body)
+
+
+class TestPanes:
+    def test_keys_resize_the_sidebar_and_the_list_within_bounds(self) -> None:
+        async def body() -> None:
+            app = ChatApp(Session())
+            async with app.run_test(size=(120, 40)) as pilot:
+                await pilot.press("alt+right")
+                assert app.side_percent == 39
+                for _ in range(20):
+                    app.action_side(5)
+                assert app.side_percent == 70
+                for _ in range(20):
+                    app.action_side(-5)
+                assert app.side_percent == 20
+                assert app.query_one("#side").styles.width.value == 20
+                await pilot.press("alt+down")
+                assert app.list_lines == 15
+                for _ in range(20):
+                    app.action_list(-3)
+                assert app.list_lines == 3
+
+        run(body)
+
+
+class TestPreviewLanguage:
+    def test_the_title_names_the_language_and_asciidoc_is_highlighted(self) -> None:
+        spec = replace(WATCHDOG, path=Path("spec/wdt.adoc"), language="asciidoc")
+        session = Session(spec)
+        session.texts[spec] = "= Watchdog\n\nIt *resets* the board."
+
+        async def body() -> None:
+            app = ChatApp(session, remote=True)
+            async with app.run_test() as pilot:
+                await ask(app, pilot, "why?", 1)
+                app.query_one("#sources", OptionList).highlighted = 1
+                await pilot.pause()
+                title = str(app.query_one("#source-title", Static).content)
+                assert title == "spec/wdt.adoc:1-3 · asciidoc"
+                preview = app.query_one("#preview", Static).content
+                assert preview.lexer.name == "Markdown"
+
+        run(body)
+
+
+class TestDrag:
+    def test_dragging_the_dividers_resizes_the_panes(self) -> None:
+        async def body() -> None:
+            app = ChatApp(Session())
+            async with app.run_test(size=(100, 40)) as pilot:
+                side = app.query_one("#side-divider")
+                # Each divider draws a line as long as itself.
+                assert str(side.render()) == "\n".join("│" * side.size.height)
+                assert side.size.height > 1
+                along = app.query_one("#list-divider")
+                assert str(along.render()) == "─" * along.size.width
+                await pilot.mouse_down(side)
+                await pilot.hover(side, offset=(-20, 0))
+                await pilot.mouse_up(side)
+                assert app.side_percent > 34
+                listed = app.query_one("#list-divider")
+                before = app.list_lines
+                await pilot.mouse_down(listed)
+                await pilot.hover(listed, offset=(0, 6))
+                await pilot.mouse_up(listed)
+                assert app.list_lines != before
+                # A move with no button down changes nothing.
+                held = app.side_percent
+                await pilot.hover(side, offset=(-5, 0))
+                assert app.side_percent == held
+
+        run(body)
+
+
+class TestOfficeFiles:
+    """A deck went to the editor at a line, as a zip it cannot read."""
+
+    def deck(self, tmp_path: Path) -> Chunk:
+        return replace(
+            WATCHDOG,
+            path=tmp_path / "plan.pptx",
+            language="pptx",
+            place=SlideRange(3, 3),
+        )
+
+    def test_a_local_deck_opens_in_its_own_program(self, tmp_path) -> None:
+        deck = self.deck(tmp_path)
+        session = Session(deck)
+        session.texts[deck] = "slide three"
+        opened: list[tuple] = []
+
+        async def body() -> None:
+            app = ChatApp(
+                session,
+                environ={},
+                open_default=lambda words, file: opened.append((words, file)),
+            )
+            async with app.run_test() as pilot:
+                await ask(app, pilot, "why?", 1)
+                app.query_one("#sources", OptionList).highlighted = 1
+                app.action_open_source()
+            assert opened == [(["xdg-open", str(deck.path)], deck.path)]
+
+        run(body)
+
+    def test_a_deck_that_cannot_open_says_why(self, tmp_path) -> None:
+        deck = self.deck(tmp_path)
+        session = Session(deck)
+        session.texts[deck] = "slide three"
+
+        def fail(words, file) -> None:
+            raise EditorError("Cannot run xdg-open")
+
+        async def body() -> None:
+            app = ChatApp(session, environ={}, open_default=fail)
+            async with app.run_test() as pilot:
+                await ask(app, pilot, "why?", 1)
+                app.query_one("#sources", OptionList).highlighted = 1
+                app.action_open_source()
+
+        run(body)
+
+    def test_a_deck_of_a_server_opens_as_text(self, tmp_path, monkeypatch) -> None:
+        monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+        deck = self.deck(tmp_path)
+        session = Session(deck)
+        session.texts[deck] = "slide three"
+        editor = Editor()
+
+        async def body() -> None:
+            app = ChatApp(
+                session,
+                remote=True,
+                environ={"EDITOR": "vi"},
+                run=editor,
+                leave=nullcontext,
+            )
+            async with app.run_test() as pilot:
+                await ask(app, pilot, "why?", 1)
+                app.query_one("#sources", OptionList).highlighted = 1
+                app.action_open_source()
+            ((_vi, _line, path),) = editor.calls
+            assert path.endswith("plan-1-3.txt")
+
+        run(body)
+
+
+class TestTickMarks:
+    """A ticked and an unticked filter differed by color alone."""
+
+    def test_a_ticked_filter_reads_x_and_an_unticked_one_reads_blank(self) -> None:
+        async def body() -> None:
+            app = ChatApp(Session(), chosen={"label": ["specs"]})
+            async with app.run_test(size=(120, 40)) as pilot:
+                app.action_filters()
+                await offered(app, "#labels", 3)
+                await pilot.pause()
+                labels = app.query_one("#labels", SelectionList)
+                lines = [labels.render_line(y).text for y in range(3)]
+                assert lines[0].startswith("[X] specs")
+                assert lines[1].startswith("[ ] hwe")
+                # A line below the last option draws no box.
+                assert "[" not in labels.render_line(10).text
+
+        run(body)
+
+
+class TestTheWindowWhileAnAnswerGathers:
+    """A resize waited behind the answer, and the screen showed garbage."""
+
+    def test_keys_work_and_a_new_turn_waits_for_the_reply(self) -> None:
+        session = Session()
+        gate = threading.Event()
+        answer = session.ask
+
+        def slow(question, **kw):
+            gate.wait(5)
+            return answer(question, **kw)
+
+        session.ask = slow  # type: ignore[method-assign]
+
+        async def body() -> None:
+            app = ChatApp(session)
+            async with app.run_test(size=(100, 30)) as pilot:
+                field = app.query_one("#question", Input)
+                field.value = "why?"
+                await pilot.press("enter")
+                await pilot.pause()
+                assert app.answering
+                # The app handles a resize and a key while the answer gathers.
+                await pilot.resize_terminal(80, 24)
+                await pilot.press("alt+right")
+                assert app.side_percent == 39
+                field.value = "and then?"
+                await pilot.press("enter")
+                assert field.value == "and then?"
+                app.action_new_chat()
+                await pilot.pause()
+                assert len(replies(app)) == 1
+                gate.set()
+                field.value = ""
+                await ask(app, pilot, "and then?", 2)
+                # The second turn ran after the first, with it as history.
+                first, second = [q for q, _ in session.asked]
+                assert first == "why?"
+                assert second.endswith("Question: and then?")
+
+        run(body)
+
+    def test_quit_works_while_an_answer_gathers(self) -> None:
+        session = Session()
+        gate = threading.Event()
+        session.ask = lambda question, **kw: gate.wait(5)  # type: ignore[method-assign]
+
+        async def body() -> None:
+            app = ChatApp(session)
+            async with app.run_test() as pilot:
+                app.query_one("#question", Input).value = "why?"
+                await pilot.press("enter")
+                app.query_one("#question", Input).value = "/quit"
+                await pilot.press("enter")
+                await pilot.pause()
+            gate.set()
+            assert app.return_code == 0
+
+        run(body)

@@ -20,7 +20,7 @@ import shlex
 import shutil
 import subprocess
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from typing import Any
 from urllib.parse import unquote, urlsplit
@@ -270,15 +270,20 @@ def in_a_window(
     *,
     brief: bool,
     narrowing: Mapping[str, object] | None = None,
+    chosen: Mapping[str, Sequence[str]] | None = None,
     remote: bool = False,
 ) -> int:
-    """Run the chat of the TUI on *session* until the person quits it."""
+    """Run the chat of the TUI on *session* until the person quits it.
+
+    *chosen* holds the types and labels that start ticked.
+    """
     from ish.interfaces.tui.chat import ChatApp
 
     ChatApp(
         session,
         brief=brief,
         narrowing=narrowing,
+        chosen=chosen,
         remote=remote,
         theme=session.settings.tui_theme,
     ).run()

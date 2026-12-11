@@ -460,7 +460,7 @@ class TestPreview:
     ) -> None:
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
-            assert window.preview_title.text == "src/alpha.py:1-2"
+            assert window.preview_title.text == "src/alpha.py:1-2 · python"
             assert 'class="ish-code"' in window.preview.content
             assert ">alpha<" in window.preview.content
 
@@ -471,7 +471,7 @@ class TestPreview:
             await ready(window)
             user.find(marker="query").trigger("keydown.down")
             assert window.selected == 1
-            assert window.preview_title.text == "src/beta.py:5-6"
+            assert window.preview_title.text == "src/beta.py:5-6 · python"
             user.find(marker="query").trigger("keydown.down")
             assert window.selected == 1
             user.find(marker="query").trigger("keydown.up")
@@ -576,6 +576,38 @@ class TestEditor:
             with user:
                 window.open_selected()
             await user.should_see("Cannot run hx")
+
+        simulate(FakeSession(), test, tmp_path, start=fail)
+
+    def test_an_office_file_opens_in_its_own_program(self, tmp_path: Path) -> None:
+        """A deck went to the editor at a line, as a zip it cannot read."""
+        opened = Opened()
+        deck = replace(
+            chunk("plan"), path=tmp_path / "plan.pptx", place=SlideRange(3, 3)
+        )
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            with user:
+                window.open_in_editor(deck)
+            assert opened.commands == [
+                (["xdg-open", str(tmp_path / "plan.pptx")], tmp_path / "plan.pptx")
+            ]
+            assert opened.folders == [tmp_path]
+
+        settings = replace(Settings(), editor="nvim-at {file}:{line}")
+        simulate(FakeSession(settings=settings), test, tmp_path, start=opened)
+
+    def test_an_office_file_that_cannot_open_says_why(self, tmp_path: Path) -> None:
+        deck = replace(chunk("plan"), place=SlideRange(3, 3))
+
+        def fail(_words, _file, _cwd=None) -> None:
+            raise editor.EditorError("Cannot run xdg-open")
+
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                window.open_in_editor(deck)
+            await user.should_see("Cannot run xdg-open")
 
         simulate(FakeSession(), test, tmp_path, start=fail)
 
@@ -691,6 +723,34 @@ class TestChat:
                 window.conversation._stream is not None
                 and window.conversation._stream.shown
             )
+
+        simulate(session, test, tmp_path)
+
+    def test_the_chat_follows_a_growing_reply(self, tmp_path: Path) -> None:
+        """The chat stayed where it was while a reply grew below the screen."""
+        session = FakeSession()
+        source = chunk("alpha")
+        block = AnswerBlock(kind="prose", parts=(AnswerPart("Streamed.", (source,)),))
+        session.answer = answered([source], [block])
+        scripts: list[str] = []
+
+        async def test(user: User, window: app.Window) -> None:
+            window.messages.client.run_javascript = (  # type: ignore[method-assign]
+                lambda code, **_kw: scripts.append(code)
+            )
+            window.question.set_value("why?")
+            await window.ask()
+            target = f"getHtmlElement({window.messages.id})"
+            for _ in range(50):
+                follows = [code for code in scripts if target in code]
+                if len(follows) >= 3:
+                    break
+                await asyncio.sleep(0.02)
+            # The question goes to the end. A growing reply follows while
+            # the box remembers that the person is at the end.
+            assert "if (true ||" in follows[0]
+            assert all("if (false ||" in code for code in follows[1:])
+            assert all('e.dataset.ishFollow === "yes"' in code for code in follows)
 
         simulate(session, test, tmp_path)
 
@@ -915,6 +975,26 @@ class TestRemote:
             start=opened,
             connect=FakeRemote,
         )
+
+    def test_an_office_file_of_the_server_opens_as_text(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+        opened = Opened()
+        deck = replace(chunk("remote"), path=Path("plan.pptx"), place=SlideRange(2, 2))
+        server = FakeRemote([deck])
+
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                window.toggle_remote()
+            await typed(window, "rem", "remote")
+            with user:
+                window.open_selected()
+            ((words, file),) = opened.commands
+            assert Path(file).name == "plan-1-2.txt"
+            assert Path(file).read_text() == "server text of remote"
+
+        simulate(with_server(), test, tmp_path, start=opened, connect=lambda: server)
 
     def test_a_result_the_server_sent_no_text_for_opens_its_link(
         self, tmp_path: Path
