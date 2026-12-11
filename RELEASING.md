@@ -129,7 +129,9 @@ package: the extension talks to whichever `ish-mcp` is on PATH. Cut
 one from `main` when the extension changed, by the steps in
 `contrib/vscode/README.md`, and leave the PyPI version alone. A tag
 `vscode-vX.Y.Z` publishes it to the Marketplace, through
-`.github/workflows/publish-vscode.yml`. A tool
+`.github/workflows/publish-vscode.yml`. `poe release-vscode X.Y.Z` cuts
+it as `poe release` cuts the package, and `/release-vscode` runs the
+whole release. A tool
 the extension calls that changed shape is the one case that needs both.
 
 ## What ships
