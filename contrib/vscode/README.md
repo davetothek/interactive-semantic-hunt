@@ -126,15 +126,22 @@ fake server that speaks the protocol, so they need no ish install.
 The extension ships on its own schedule, independent of the PyPI
 package. A tag `vscode-vX.Y.Z` on `main` publishes it:
 
-1. Raise `version` in `package.json`, and put the Unreleased entries of
-   this directory's `CHANGELOG.md` under the version. Merge that change.
-2. Tag the merged commit, and push the tag:
+1. On a branch `release/vscode-X.Y.Z` from `main`, run `uv run poe
+   release-vscode X.Y.Z` at the top of the repository. It sets the
+   version in `package.json` and `package-lock.json`, puts the Unreleased
+   entries of this directory's `CHANGELOG.md` under the version, runs
+   `npm ci` and `npm run check`, commits, and tags `vscode-vX.Y.Z`
+   locally.
+2. Merge that branch with a merge commit.
+3. Push the tag:
 
 ```sh
 git fetch origin main
-git tag vscode-vX.Y.Z origin/main
 git push origin vscode-vX.Y.Z
 ```
+
+`/release-vscode X.Y.Z` runs these steps in Claude Code, from the branch
+to the listing.
 
 The `publish-vscode` workflow refuses a tag that disagrees with
 `package.json`, runs the checks, and publishes with `vsce publish

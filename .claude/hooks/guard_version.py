@@ -3,7 +3,9 @@
 PreToolUse on Edit and Write. A change to ``version =`` in
 ``pyproject.toml`` is a release, and a release is its own PR from a
 ``release/*`` or ``hotfix/*`` branch. On any other branch the edit is
-denied, and the reason names the procedure.
+denied, and the reason names the procedure. The VS Code extension has a
+version of its own, in ``contrib/vscode/package.json``, under the same
+rule.
 
 A branch that cannot be read is not a release branch.
 """
@@ -20,14 +22,25 @@ HOOK = "guard_version"
 RELEASE_BRANCH = re.compile(r"^(release|hotfix)/")
 _VERSION = re.compile(r'^version\s*=\s*"([^"]*)"', re.MULTILINE)
 
+# The version of the VS Code extension: a key of the top object of its
+# manifest, which stands at an indent of two.
+_EXTENSION_VERSION = re.compile(r'^  "version"\s*:\s*"([^"]*)"', re.MULTILINE)
+
+# The manifest of the extension, as the last parts of its path.
+EXTENSION_MANIFEST = ("contrib", "vscode", "package.json")
+
 
 def judge(tool_name: str, tool_input: dict, branch: str | None) -> Decision:
     """Return the decision for one edit, given the branch it happens on."""
-    path = tool_input.get("file_path", "")
-    if Path(str(path)).name != "pyproject.toml":
+    path = Path(str(tool_input.get("file_path", "")))
+    if path.name == "pyproject.toml":
+        pattern, skill = _VERSION, "release"
+    elif path.parts[-3:] == EXTENSION_MANIFEST:
+        pattern, skill = _EXTENSION_VERSION, "release-vscode"
+    else:
         return allow()
 
-    before, after = _versions(tool_name, tool_input)
+    before, after = _versions(tool_name, tool_input, pattern)
     if before is None or after is None or before == after:
         return allow()
 
@@ -38,28 +51,32 @@ def judge(tool_name: str, tool_input: dict, branch: str | None) -> Decision:
     return deny(
         f"This edit bumps the version from {before} to {after} on {where}. "
         f"A version bump is its own PR from a release/* or hotfix/* branch, "
-        f"merged with a merge commit. Use the release skill."
+        f"merged with a merge commit. Use the {skill} skill."
     )
 
 
-def _versions(tool_name: str, tool_input: dict) -> tuple[str | None, str | None]:
+def _versions(
+    tool_name: str, tool_input: dict, pattern: re.Pattern[str]
+) -> tuple[str | None, str | None]:
     """Return the version before and after the edit, when both can be read."""
     current = _read(tool_input.get("file_path", ""))
     if tool_name == "Write":
-        return _version_in(current), _version_in(str(tool_input.get("content", "")))
+        written = str(tool_input.get("content", ""))
+        return _version_in(current, pattern), _version_in(written, pattern)
 
     old = str(tool_input.get("old_string", ""))
     new = str(tool_input.get("new_string", ""))
     if current is not None and old in current:
-        return _version_in(current), _version_in(current.replace(old, new, 1))
+        changed = current.replace(old, new, 1)
+        return _version_in(current, pattern), _version_in(changed, pattern)
     # The file cannot be read. Judge the replacement on its own.
-    return _version_in(old), _version_in(new)
+    return _version_in(old, pattern), _version_in(new, pattern)
 
 
-def _version_in(text: str | None) -> str | None:
+def _version_in(text: str | None, pattern: re.Pattern[str]) -> str | None:
     if text is None:
         return None
-    found = _VERSION.search(text)
+    found = pattern.search(text)
     return found.group(1) if found else None
 
 
