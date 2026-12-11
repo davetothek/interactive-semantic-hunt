@@ -7,8 +7,11 @@ PreToolUse on Bash. Three groups of commands are judged:
 - A push of a tag publishes to PyPI. It is allowed for one release tag
   ``vX.Y.Z`` alone, when its commit is on ``origin/main`` and its
   ``pyproject.toml`` declares ``X.Y.Z``. That is the last step of
-  ``/release``, after its pull request merged. Every other tag push is
-  denied, and so is one the hook cannot check.
+  ``/release``, after its pull request merged. A tag ``vscode-vX.Y.Z``
+  publishes the VS Code extension to the Marketplace. It is allowed
+  alone, when its commit is on ``origin/main`` and the manifest of the
+  extension declares ``X.Y.Z``. Every other tag push is denied, and so
+  is one the hook cannot check.
 - A command that discards uncommitted work is denied. A model once
   reverted its own unfinished rewrite with ``git checkout -- file``.
 - A command that adds a dependency asks first. The repository's ground
@@ -18,6 +21,7 @@ A compound command is judged one segment at a time, so ``cd x && git
 push origin main`` is still a push to main.
 """
 
+import json
 import os
 import re
 import shlex
@@ -31,10 +35,16 @@ HOOK = "guard_git"
 PROTECTED_BRANCHES = frozenset({"main", "master"})
 
 # A push target that names a tag. Tags in this repository are versions.
-_TAG_LIKE = re.compile(r"^(refs/tags/|v\d)")
+_TAG_LIKE = re.compile(r"^(refs/tags/|v\d|vscode-v\d)")
 
 # The one tag a push may carry: a release, as ``/release`` names it.
 _RELEASE_TAG = re.compile(r"^(?:refs/tags/)?(v(\d+\.\d+\.\d+))$")
+
+# The tag of a release of the VS Code extension, which ships apart.
+_EXTENSION_TAG = re.compile(r"^(?:refs/tags/)?(vscode-v(\d+\.\d+\.\d+))$")
+
+# The file where the extension declares its version.
+EXTENSION_MANIFEST = "contrib/vscode/package.json"
 
 # The version a ``pyproject.toml`` declares.
 _VERSION_LINE = re.compile(r'^version\s*=\s*"([^"]+)"', re.MULTILINE)
@@ -134,7 +144,7 @@ def _judge_push(args: list[str], repository: str | None) -> Decision:
         return deny("git push --force rewrites history. Push without it.")
     if "--tags" in args or "--follow-tags" in args:
         return deny(
-            "Pushing tags publishes to PyPI. "
+            "Pushing tags publishes to PyPI or to the Marketplace. "
             f"Push one release tag alone: git push {RELEASE_REMOTE} vX.Y.Z"
         )
 
@@ -158,12 +168,13 @@ def _judge_tag_push(positional: list[str], repository: str | None) -> Decision:
     """Allow a push of one merged release tag. Deny every other tag push."""
     if len(positional) != 2 or positional[0] != RELEASE_REMOTE:
         return deny(
-            "Pushing a tag publishes to PyPI. "
+            "Pushing a tag publishes to PyPI or to the Marketplace. "
             f"Push one release tag alone: git push {RELEASE_REMOTE} vX.Y.Z"
         )
-    found = _RELEASE_TAG.match(positional[1])
+    extension = _EXTENSION_TAG.match(positional[1])
+    found = extension or _RELEASE_TAG.match(positional[1])
     if found is None:
-        return deny(f"{positional[1]} is not a release tag vX.Y.Z.")
+        return deny(f"{positional[1]} is not a release tag vX.Y.Z or vscode-vX.Y.Z.")
     tag, version = found.groups()
     if repository is None:
         return deny("Cannot tell which repository the tag push reads. Drop the cd.")
@@ -176,11 +187,28 @@ def _judge_tag_push(positional: list[str], repository: str | None) -> Decision:
             f"{tag} is not on {RELEASED_FROM}. Merge the release pull request, "
             "then fetch origin main."
         )
+    if extension is not None:
+        manifest = _git(repository, "show", f"{commit}:{EXTENSION_MANIFEST}")
+        if _manifest_version(manifest) != version:
+            return deny(
+                f"{EXTENSION_MANIFEST} at {tag} does not declare version {version}."
+            )
+        return allow()
     pyproject = _git(repository, "show", f"{commit}:pyproject.toml")
     declared = _VERSION_LINE.search(pyproject or "")
     if declared is None or declared.group(1) != version:
         return deny(f"pyproject.toml at {tag} does not declare version {version}.")
     return allow()
+
+
+def _manifest_version(manifest: str | None) -> str | None:
+    """Return the version a ``package.json`` declares, or None when it has none."""
+    try:
+        declared = json.loads(manifest or "")
+    except ValueError:
+        return None
+    version = declared.get("version") if isinstance(declared, dict) else None
+    return version if isinstance(version, str) else None
 
 
 def _git(repository: str, *args: str) -> str | None:

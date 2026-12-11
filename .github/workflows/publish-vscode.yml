@@ -1,0 +1,49 @@
+name: publish-vscode
+
+# Publish the VS Code extension that a tag names. The tag is the decision
+# to release. The extension ships on its own schedule, so its tag is
+# vscode-vX.Y.Z, apart from the vX.Y.Z of the PyPI package.
+on:
+  push:
+    tags: ["vscode-v*"]
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # The Marketplace trusts this workflow of this repository, and takes
+      # the identity that GitHub gives the job. No token is stored.
+      id-token: write
+    defaults:
+      run:
+        working-directory: contrib/vscode
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: contrib/vscode/package-lock.json
+
+      - name: Refuse a tag that disagrees with the version
+        run: |
+          tagged="${GITHUB_REF_NAME#vscode-v}"
+          declared=$(node -p "require('./package.json').version")
+          if [ "$tagged" != "$declared" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match version $declared in package.json"
+            exit 1
+          fi
+
+      - run: npm ci
+      - run: npm run check
+
+      # Publish the file that the run keeps, so the two are the same.
+      - run: npm run package -- --out ish.vsix
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vsix
+          path: contrib/vscode/ish.vsix
+
+      - name: Publish to the Marketplace
+        run: npx --yes @vscode/vsce@4.1.1 publish --oidc --packagePath ish.vsix

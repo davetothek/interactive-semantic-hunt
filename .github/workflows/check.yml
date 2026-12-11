@@ -88,6 +88,10 @@ jobs:
       - run: npm ci
       - run: npm run check
 
+      # A manifest that the Marketplace refuses must fail here, not on
+      # the day of a release.
+      - run: npm run package -- --out ish.vsix
+
   build:
     runs-on: ubuntu-latest
     steps:
