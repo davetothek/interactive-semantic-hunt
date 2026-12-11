@@ -34,6 +34,7 @@ from ish.application.preview import load_text
 from ish.application.progress import Progress
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
+from ish.interfaces import doctor
 from ish.interfaces.cli.stream import StreamedAnswer
 from ish.interfaces.copies import copy_of
 from ish.interfaces.format import display_path, format_chat, symbol_of
@@ -50,6 +51,7 @@ VIEWS = (
     ("search", "search", "Search"),
     ("chat", "forum", "Chat"),
     ("trees", "account_tree", "Trees"),
+    ("health", "monitor_heart", "Health"),
     ("settings", "settings", "Settings"),
 )
 
@@ -78,6 +80,14 @@ MARKDOWN = ["fenced-code-blocks", "tables", "code-friendly", "cuddled-lists"]
 # The Pygments lexer of a language Pygments has no lexer of its own for.
 # AsciiDoc marks text much as Markdown does.
 LEXERS = {"asciidoc": "markdown"}
+
+# The icon of each level of a check of Health.
+HEALTH_ICONS = {
+    doctor.OK: "check_circle",
+    doctor.WARN: "warning",
+    doctor.FAIL: "error",
+    doctor.INFO: "info",
+}
 
 # The label of each filter field.
 FILTER_LABELS = {"types": "Type", "labels": "Label"}
@@ -122,6 +132,7 @@ class Window:
         connect: Callable[[], Any] | None = None,
         state_path: Path | None = None,
         open_session: Callable[[Path], Any] | None = None,
+        checks: Callable[[Path, Any], list[Any]] | None = None,
         choose_folder: Callable[[Path], Any] | None = None,
         native: bool = False,
         desktop_dark: bool | None = None,
@@ -135,6 +146,7 @@ class Window:
         # What the window last showed, which the config does not hold.
         self._state_path = state_path or gui_state.default_path()
         self.state = gui_state.load(self._state_path)
+        self._checked = False
         if settings.gui_view in NAMES:
             self.view = settings.gui_view
         else:
@@ -181,6 +193,7 @@ class Window:
             list(self.state.remote_labels),
         )
         self._listing = False
+        self._doctor = checks or doctor.run
         self._open_session = open_session or _open_session
         self._choose_folder = choose_folder or _system_folder
         self.native = native
@@ -224,6 +237,8 @@ class Window:
                     self._chat_view()
                 with ui.tab_panel("trees").classes("h-full overflow-auto"):
                     self._trees_view()
+                with ui.tab_panel("health").classes("h-full overflow-auto"):
+                    self._health_view()
                 with ui.tab_panel("settings").classes("h-full overflow-auto"):
                     self._settings_view()
         self.tabs.set_visibility(self.sidebar)
@@ -451,6 +466,16 @@ class Window:
         ui.label("Recent").classes("ish-muted")
         self.recent = ui.column().classes("w-full gap-0").mark("recent")
         self._show_recent()
+
+    def _health_view(self) -> None:
+        with ui.column().classes("w-full max-w-4xl mx-auto gap-2"):
+            with ui.row().classes("w-full items-center no-wrap"):
+                ui.label("Health").classes("text-xl grow")
+                ui.button(
+                    "Check again", icon="refresh", on_click=self.check_health
+                ).props("no-caps").mark("check-health")
+            self.health = ui.column().classes("w-full gap-1").mark("health")
+        self._checked = False
 
     def _settings_view(self) -> None:
         with ui.column().classes("w-full max-w-4xl mx-auto gap-3"):
@@ -1000,6 +1025,35 @@ class Window:
             self.open_in_editor(self._source)
 
     # ------------------------------------------------------------------
+    # Health
+    # ------------------------------------------------------------------
+
+    async def check_health(self) -> None:
+        """Run the checks of ``ish doctor`` behind the window, and show them."""
+        self._checked = True
+        self.health.clear()
+        with self.health:
+            ui.label("Checking...").classes("ish-muted")
+        loop = asyncio.get_running_loop()
+        report = await self._lister.submit(
+            loop, self._doctor, self.session.path, self.session
+        )
+        self.health.clear()
+        with self.health:
+            for check in report:
+                with ui.row().classes("w-full items-start no-wrap gap-3 ish-setting"):
+                    ui.icon(HEALTH_ICONS[check.level]).classes(
+                        f"ish-level-{check.level} text-xl"
+                    )
+                    with ui.column().classes("grow gap-0 min-w-0"):
+                        ui.label(check.area).classes("font-medium")
+                        ui.label(check.detail).classes("text-sm").mark(
+                            f"health-{check.level}"
+                        )
+                        if check.fix and check.level != doctor.OK:
+                            ui.label(check.fix).classes("ish-muted text-sm")
+
+    # ------------------------------------------------------------------
     # Trees of this machine
     # ------------------------------------------------------------------
 
@@ -1175,6 +1229,8 @@ class Window:
             return
         self.view = event.value
         self.remember()
+        if event.value == "health" and not self._checked:
+            background_tasks.create(self.check_health())
 
     def toggle_sidebar(self) -> None:
         """Show or hide the icon bar of the views, and remember it."""

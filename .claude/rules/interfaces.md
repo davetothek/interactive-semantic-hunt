@@ -76,6 +76,12 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 - Mount a page of the listing, capped at `tui_limit`, and name the total.
 - Test with Textual's pilot. The TUI is not excluded from coverage.
 
+## Doctor
+
+- `ish doctor` and the Health view of the GUI render one report, the
+  checks of `src/ish/interfaces/doctor.py`. A check reads a state and
+  changes nothing: no index run, no model pull, no question to a model.
+
 ## GUI
 
 - NiceGUI, pywebview, and tomlkit load only in `ish gui`. A search must

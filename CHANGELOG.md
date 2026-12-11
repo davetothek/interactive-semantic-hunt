@@ -10,6 +10,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `ish doctor` checks what ish needs on this machine: the config files
+  and any key no option has, the embedding backend, the language model,
+  the index of the tree, each ish-serve that runs, and the server. It
+  says how to fix what is wrong, and exits with 1 when a check fails.
+  The Health view of the GUI shows the same checks.
 - `ish gui PATH` opens a desktop window of a tree, with four views:
   Search, Chat, Trees, and Settings. Install it with the `gui` extra.
   Search shows the results and a preview as you type. Enter opens a

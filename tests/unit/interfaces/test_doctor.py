@@ -1,0 +1,270 @@
+"""Test the checks of ish doctor and the Health view."""
+
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from ish.interfaces import doctor, heartbeat
+from ish.settings import Settings
+
+
+class Embedder:
+    model_name = "nomic-embed-text"
+
+    def __init__(self, fail: str = "") -> None:
+        self.fail = fail
+
+    def embed_query(self, text: str) -> list[float]:
+        if self.fail:
+            raise RuntimeError(self.fail)
+        return [0.0]
+
+
+class Session:
+    def __init__(self, chunks: int = 3, fail: str = "") -> None:
+        self.settings = Settings()
+        self.chunks = chunks
+        self.fail = fail
+
+    def status(self) -> dict[str, object]:
+        if self.fail:
+            raise RuntimeError(self.fail)
+        return {"chunks": self.chunks, "files": 1}
+
+
+class Remote:
+    host = "docs.example.invalid"
+
+    def __init__(self, version: str = "") -> None:
+        self.version = version
+
+    def read(self, tool: str, arguments: dict) -> str:
+        return "Index for /srv"
+
+
+@pytest.fixture()
+def home(tmp_path: Path, monkeypatch) -> Path:
+    """Give the user config directory and the runtime directory to the test."""
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+    return tmp_path
+
+
+class TestConfig:
+    def test_no_file_uses_the_defaults(self, home: Path) -> None:
+        (check,) = doctor.check_config(home)
+        assert check.level == doctor.INFO
+
+    def test_a_file_that_reads_is_ok(self, home: Path) -> None:
+        path = home / "config" / "ish" / "config.toml"
+        path.parent.mkdir(parents=True)
+        path.write_text("tui_limit = 20\n")
+        (check,) = doctor.check_config(home)
+        assert check.level == doctor.OK
+
+    def test_a_key_no_option_has_is_named(self, home: Path) -> None:
+        """An older ish warned about each key a newer one added, on every run."""
+        path = home / "config" / "ish" / "config.toml"
+        path.parent.mkdir(parents=True)
+        path.write_text("gui_remote = true\ntui_limit = 20\n")
+        (check,) = doctor.check_config(home)
+        assert check.level == doctor.WARN
+        assert "gui_remote" in check.detail
+
+    def test_a_file_that_is_not_toml_fails(self, home: Path) -> None:
+        (home / "ish.toml").write_text("= x")
+        checks = doctor.check_config(home)
+        assert [c.level for c in checks] == [doctor.FAIL, doctor.FAIL]
+
+    def test_a_value_an_option_cannot_hold_fails(self, home: Path) -> None:
+        (home / "ish.toml").write_text("tui_limit = 'many'\n")
+        checks = doctor.check_config(home)
+        assert checks[-1].level == doctor.FAIL
+        assert "tui_limit" in checks[-1].detail
+
+
+class TestEmbedder:
+    def test_an_embedder_that_answers_is_ok_with_its_time(self) -> None:
+        seen: list[Settings] = []
+        clock = iter([1.0, 1.25])
+
+        def build(settings: Settings) -> Embedder:
+            seen.append(settings)
+            return Embedder()
+
+        (check,) = doctor.check_embedder(Settings(), build, lambda: next(clock))
+        assert check.level == doctor.OK
+        assert check.detail == "nomic-embed-text answers a query in 250 ms."
+        assert seen[0].ollama_pull is False
+
+    def test_an_embedder_that_cannot_answer_fails(self) -> None:
+        (check,) = doctor.check_embedder(
+            Settings(), lambda _s: Embedder("connection refused")
+        )
+        assert check.level == doctor.FAIL
+        assert "connection refused" in check.detail
+
+
+class TestLanguageModel:
+    def test_none_set_is_said(self) -> None:
+        (check,) = doctor.check_language_model(Settings(language_model=""))
+        assert check.level == doctor.INFO
+
+    def test_a_model_that_builds_is_ok(self) -> None:
+        class Model:
+            model_name = "sonnet"
+
+        settings = Settings(language_model="claude-cli")
+        (check,) = doctor.check_language_model(settings, lambda _s: Model())
+        assert check == doctor.Check("Language model", doctor.OK, "claude-cli: sonnet")
+
+    def test_a_model_that_cannot_run_fails(self) -> None:
+        def refuse(_settings: Settings) -> Any:
+            raise RuntimeError("The claude-cli backend needs claude on PATH.")
+
+        settings = Settings(language_model="claude-cli")
+        (check,) = doctor.check_language_model(settings, refuse)
+        assert check.level == doctor.FAIL
+        assert "PATH" in check.detail
+
+
+class TestIndex:
+    def test_an_index_that_holds_chunks_is_ok(self) -> None:
+        (check,) = doctor.check_index(Path("/fw"), Session(3))
+        assert check.level == doctor.OK
+        assert "3 chunks in 1 files" in check.detail
+
+    def test_no_index_says_how_to_build_one(self) -> None:
+        (check,) = doctor.check_index(Path("/fw"), Session(0))
+        assert check.level == doctor.WARN
+        assert "ish index /fw" in check.fix
+
+    def test_an_index_that_cannot_be_read_fails(self) -> None:
+        (check,) = doctor.check_index(Path("/fw"), Session(fail="locked"))
+        assert check.level == doctor.FAIL
+
+
+class TestServers:
+    def status(self, **changes: Any) -> heartbeat.Status:
+        return replace(
+            heartbeat.Status(tree=Path("/fw"), pid=7, updated=1000.0), **changes
+        )
+
+    def test_no_server_says_how_to_start_one(self) -> None:
+        (check,) = doctor.check_servers(lambda: [], lambda: 1000.0)
+        assert check.level == doctor.INFO
+
+    def test_each_live_server_says_what_it_does(self) -> None:
+        live = [
+            self.status(refreshing="embedding", last_finished=1000.0 - 40),
+            self.status(pid=8, last_finished=1000.0 - 600),
+            self.status(pid=9, last_finished=1000.0 - 7200),
+            self.status(pid=10),
+            self.status(pid=11, updated=0.0),
+        ]
+        checks = doctor.check_servers(lambda: live, lambda: 1000.0)
+        assert [c.detail for c in checks] == [
+            "ish-serve 7: /fw, embedding, last refresh 40 s ago",
+            "ish-serve 8: /fw, waiting, last refresh 10 min ago",
+            "ish-serve 9: /fw, waiting, last refresh 2 h ago",
+            "ish-serve 10: /fw, waiting",
+        ]
+
+    def test_the_statuses_of_the_runtime_directory_are_the_default(
+        self, home: Path
+    ) -> None:
+        (check,) = doctor.check_servers()
+        assert check.level == doctor.INFO
+
+
+class TestRemote:
+    def test_no_server_is_said(self) -> None:
+        (check,) = doctor.check_remote(Settings())
+        assert check.level == doctor.INFO
+
+    def test_a_server_of_the_same_version_is_ok(self, monkeypatch) -> None:
+        monkeypatch.setattr(doctor, "version", lambda: "0.17.0")
+        settings = Settings(remote="https://docs.example.invalid/mcp")
+        (check,) = doctor.check_remote(settings, lambda _s: Remote("0.17.0"))
+        assert check.level == doctor.OK
+
+    def test_a_server_of_another_version_warns(self, monkeypatch) -> None:
+        monkeypatch.setattr(doctor, "version", lambda: "0.17.0")
+        settings = Settings(remote="https://docs.example.invalid/mcp")
+        (check,) = doctor.check_remote(settings, lambda _s: Remote("0.16.2"))
+        assert check.level == doctor.WARN
+        assert "0.16.2" in check.detail
+
+    def test_a_server_that_does_not_answer_says_how_to_sign_in(self) -> None:
+        def refuse(_settings: Settings) -> Remote:
+            raise RuntimeError("401")
+
+        settings = Settings(remote="https://docs.example.invalid/mcp")
+        (check,) = doctor.check_remote(settings, refuse)
+        assert check.level == doctor.FAIL
+        assert "ish remote login" in check.fix
+
+    def test_the_client_of_the_server_is_built_from_the_settings(
+        self, monkeypatch
+    ) -> None:
+        from ish.interfaces.python import remote
+
+        monkeypatch.setattr(remote, "RemoteIsh", lambda settings: Remote("x"))
+        settings = Settings(remote="https://docs.example.invalid/mcp")
+        assert doctor._remote_session(settings).version == "x"
+
+
+class TestReport:
+    def test_every_check_runs_in_order(self, home: Path, monkeypatch) -> None:
+        monkeypatch.setattr(
+            doctor, "check_embedder", lambda s: [doctor.Check("E", doctor.OK, "e")]
+        )
+        monkeypatch.setattr(
+            doctor,
+            "check_language_model",
+            lambda s: [doctor.Check("L", doctor.OK, "l")],
+        )
+        report = doctor.run(home, Session())
+        assert [c.area for c in report] == [
+            "ish",
+            "Config",
+            "E",
+            "L",
+            "Index",
+            "Servers",
+            "Remote",
+        ]
+
+    def test_a_check_that_breaks_fails_and_the_next_one_runs(self) -> None:
+        def broken() -> list[doctor.Check]:
+            raise RuntimeError("boom")
+
+        report = doctor.run(
+            Path("/fw"),
+            Session(),
+            checks={
+                "embedder": broken,
+                "x": lambda: [doctor.Check("X", doctor.OK, "")],
+            },
+        )
+        assert report[0] == doctor.Check(
+            "Embedder", doctor.FAIL, "The check failed: boom"
+        )
+        assert report[1].area == "X"
+
+    def test_the_worst_level_of_a_report(self) -> None:
+        def check(level: str) -> doctor.Check:
+            return doctor.Check("a", level, "")
+
+        assert doctor.worst([check(doctor.OK), check(doctor.WARN)]) == doctor.WARN
+        assert doctor.worst([check(doctor.FAIL), check(doctor.INFO)]) == doctor.FAIL
+        assert doctor.worst([]) == doctor.INFO
+
+    def test_the_version_of_a_source_tree_is_unknown(self, monkeypatch) -> None:
+        def missing(_name: str) -> str:
+            raise doctor.metadata.PackageNotFoundError
+
+        monkeypatch.setattr(doctor.metadata, "version", missing)
+        assert doctor.version() == "unknown"
