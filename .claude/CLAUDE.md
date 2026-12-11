@@ -41,8 +41,9 @@ The first finishes a filter word rather than searching. The second keeps
 the indexes of its trees current, one refresh at a time, and answers no
 query: it writes a status file for each tree that the clients read, and
 a client that finds a live one refreshes nothing itself. `ish service`
-runs it as a service of the user, and `ish doctor` checks the setup.
-Both are programs of the CLI, not interfaces. `Ish` is the session the other four are built on. Nothing
+runs it as a service of the user, `ish doctor` checks the setup, and
+`ish install` sets up the service, a launcher, the completion of the
+shell, and the Neovim client. All are programs of the CLI, not interfaces. `Ish` is the session the other four are built on. Nothing
 beyond these is built. `ish-mcp --http` serves the MCP tools over HTTP
 behind a bearer token, and a REST API stays out by decision.
 
@@ -169,6 +170,9 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/config_file.py` | Write one option to a config file and keep its comments |
 | Interface | `src/ish/interfaces/doctor.py` | The checks of `ish doctor` and of the Health view of the GUI |
 | Interface | `src/ish/interfaces/cli/doctor.py` | `ish doctor` entry point |
+| Interface | `src/ish/interfaces/install.py` | The targets of `ish install`: the service, a launcher, the completion, and the Neovim client |
+| Interface | `src/ish/interfaces/cli/install.py` | `ish install` and `ish uninstall` entry point |
+| Interface | `src/ish/interfaces/clients/` | The files a target copies: the Lua modules of the Neovim client, and the completions of zsh and bash |
 | Interface | `src/ish/interfaces/copies.py` | A private copy of the text of a source of a server, for an editor |
 | Interface | `src/ish/interfaces/worker.py` | `DaemonWorker`, the one search thread of the TUI and the GUI |
 | Interface | `src/ish/interfaces/gui/app.py` | NiceGUI window (`ish gui`): the four views |

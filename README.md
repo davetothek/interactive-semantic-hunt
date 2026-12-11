@@ -122,7 +122,7 @@ Press Tab to finish a filter word: `ty` becomes `type:`, `lang:cp` becomes
 | from | how | read |
 |---|---|---|
 | a window | `ish gui`, a desktop window on Linux, macOS, and Windows | [use](https://davetothek.github.io/interactive-semantic-hunt/usage/#open-the-window) |
-| Neovim | `contrib/nvim/ish.lua`, an fzf-lua picker | [clients](https://davetothek.github.io/interactive-semantic-hunt/clients/#use-from-neovim) |
+| Neovim | `ish install nvim`, an fzf-lua picker | [clients](https://davetothek.github.io/interactive-semantic-hunt/clients/#use-from-neovim) |
 | VS Code | `contrib/vscode/`, a QuickPick on `Ctrl+Alt+I` | [clients](https://davetothek.github.io/interactive-semantic-hunt/clients/#use-from-vs-code) |
 | Python | `from ish.interfaces.python.api import Ish` | [clients](https://davetothek.github.io/interactive-semantic-hunt/clients/#use-from-python) |
 | an agent | `ish mcp`, a Model Context Protocol server | [clients](https://davetothek.github.io/interactive-semantic-hunt/clients/#use-from-an-agent) |
@@ -133,7 +133,7 @@ To keep the indexes of large trees current in the background, run
 
 ```sh
 ish service add ~/src/firmware ~/src/specs
-ish service install
+ish install service
 ```
 
 Every client then reads the index and refreshes nothing itself. See

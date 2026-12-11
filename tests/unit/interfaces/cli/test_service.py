@@ -95,7 +95,9 @@ class TestSteps:
         program.main(["add", str(home / "fw")], manager)
         assert program.main(["install"], manager) == 0
         assert manager.calls == [("install", "/usr/bin")]
-        assert "starts now" in capsys.readouterr().out
+        said = capsys.readouterr()
+        assert "starts now" in said.out
+        assert said.err == "ish service install is also: ish install service\n"
 
     def test_install_with_no_tree_is_refused(self, home, capsys) -> None:
         """A service with no tree kept the home directory, every file of the user."""

@@ -10,12 +10,24 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `ish install` and `ish uninstall` set up what works beside ish: the
+  service, a launcher of the window, the completion of zsh or bash, and
+  the Neovim client. `ish install` with no target lists each one and its
+  state, and `--dry-run` says what an install writes. Each target writes
+  below the home directory alone. The package now ships the Neovim
+  modules and the completions, which only the repository held.
+- `ish doctor` says when an installed completion or Neovim client is
+  older than ish.
+
 - The GUI signs in to the server that `remote` names, as `ish remote
   login` does. The Trees view says who is signed in until when, with
   Sign in and Sign out, and the sign-in opens by itself when the server
   asks for a login.
 
 ### Changed
+
+- `ish service install` and `ish service uninstall` still work, and name
+  `ish install service` and `ish uninstall service`.
 
 - `ish chat` and `ish remote chat` fill the screen of a terminal: the
   replies on the left, and the sources of each reply on the right, with

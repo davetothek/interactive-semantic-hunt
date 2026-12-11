@@ -1,9 +1,9 @@
--- contrib/nvim/tests/test_source.lua
+-- src/ish/interfaces/clients/nvim/tests/test_source.lua
 -- Check the choice between this tree and a server, with stand-ins for both.
 --
 -- Run it from the root of the repository:
 --
---   nvim --headless --clean -c "luafile contrib/nvim/tests/test_source.lua" -c q
+--   nvim --headless --clean -c "luafile src/ish/interfaces/clients/nvim/tests/test_source.lua" -c q
 --
 -- It needs neither ish nor fzf-lua. It prints one line for each check, and
 -- exits with an error when one fails.

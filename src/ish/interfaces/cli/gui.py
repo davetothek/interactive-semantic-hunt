@@ -59,7 +59,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--install-launcher",
         action="store_true",
-        help="Put a launcher of the tree in the application menu.",
+        help="Put a launcher of the tree in the application menu, "
+        "as ish install launcher does.",
     )
     return parser
 

@@ -5,7 +5,7 @@ called, and open the chunk that answers.
 
 The extension is a client of `ish-mcp`, the Model Context Protocol
 server that ships with [interactive-semantic-hunt](https://pypi.org/project/interactive-semantic-hunt/).
-It is the same shape as the Neovim client in `contrib/nvim/`: one
+It is the same shape as the Neovim client that `ish install nvim` sets up: one
 resident server per workspace folder, started on the first search and
 reused after, so a query costs a round trip and no process start.
 Nothing here searches on its own. A question runs `ish ask`, the
