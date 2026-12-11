@@ -66,6 +66,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- ish serve left a subtree with no index yet to another served subtree
+  of the same repository, and never built it. Each served tree is now
+  kept, and only a tree inside another one is kept with it.
 - The service of `ish service` with no tree in `serve_trees` kept the
   directory it starts in, which is the home directory, and embedded
   every file of the user. It now keeps `serve_trees` alone, and exits
