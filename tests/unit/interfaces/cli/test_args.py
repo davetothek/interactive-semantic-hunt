@@ -8,7 +8,10 @@ from ish.interfaces.cli.args import CliArgs
 from ish.settings import Settings
 
 
-def test_default_args():
+def test_default_args(tmp_path, monkeypatch):
+    # A config file beside the tree, such as the one of this repository,
+    # would change the defaults, so read them in an empty directory.
+    monkeypatch.chdir(tmp_path)
     args = CliArgs.from_args([])
     assert args.path == Path(".").resolve()
     assert args.query == ""
