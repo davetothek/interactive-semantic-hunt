@@ -126,7 +126,25 @@ The run must pass, and `info.version` on PyPI must read `$ARGUMENTS`. PyPI
 can lag the run by a minute. A failed run after the tag is out: stop and
 report the log. Do not retry by moving the tag.
 
-## 10. Report
+## 10. Say whether the extension needs a release
 
-The pull request URL, the merge commit, the tag, the release run, and the
-version PyPI shows.
+The VS Code extension ships apart, with `/release-vscode`, and talks to
+the `ish` that is installed. It calls five tools of `ish mcp`:
+`index_exists`, `search_code`, `refresh_index`, `index_status`, and
+`complete_filter`. It also runs `ish ask` and `ish remote ask`. Read what
+this release changed in the tools:
+
+```
+git diff "$(git describe --tags --match 'v[0-9]*' --abbrev=0 v$ARGUMENTS^)" v$ARGUMENTS -- src/ish/interfaces/mcp/server.py
+```
+
+When the name, an argument, or the reply of one of them changed, say
+that the extension needs a release of its own. Say it also when
+`contrib/vscode/CHANGELOG.md` holds an entry under `## Unreleased`,
+which is a release of the extension still owed. Do not start
+`/release-vscode`: only the user starts it.
+
+## 11. Report
+
+The pull request URL, the merge commit, the tag, the release run, the
+version PyPI shows, and what step 10 found.
