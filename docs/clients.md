@@ -1,5 +1,11 @@
 # Clients
 
+## Use the window
+
+`ish gui PATH` opens a desktop window of a tree, with views for search,
+chat, the trees and their service, the health of the setup, and the
+settings. See [open the window](usage.md#open-the-window).
+
 ## Use from Neovim
 
 `contrib/nvim/ish.lua` is an fzf-lua picker. Copy it to `lua/utils/ish.lua` and

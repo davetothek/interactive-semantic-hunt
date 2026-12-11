@@ -19,7 +19,8 @@ Nothing in that install compiles: the default backend reaches Ollama over
 HTTP with the standard library. A backend that runs the model in this
 process is an extra — `[llama]` for llama.cpp, `[st]` for
 sentence-transformers. A server that signs users in to an LDAP directory
-needs `[ldap]`.
+needs `[ldap]`. The desktop window needs `[gui]`, and on Linux
+`[gui-qt]` or `[gui-gtk]` to draw it.
 
 The default embedding backend is Ollama, which keeps the model resident so no
 run pays a model load. Start the daemon once:
@@ -69,6 +70,15 @@ nvim $(ish -i src/)
 
 Type to search, `up`/`down` to move, `enter` to choose, `escape` to quit.
 
+Open the desktop window, with views for search, chat, the trees and their
+service, the health of the setup, and the settings:
+
+```sh
+ish gui src/
+```
+
+See [open the window](https://davetothek.github.io/interactive-semantic-hunt/usage/#open-the-window).
+
 Answer a question from the chunks a search finds, with each claim cited to
 its source. A language model writes the answer, and only one that you
 allow in the configuration gets any text:
@@ -84,6 +94,12 @@ runs.
 The first search of a tree builds its index, and `ish index PATH` builds it
 with no search. Later searches parse only the files that changed and embed
 only text they have not seen.
+
+Check what ish needs on this machine, and how to fix what is wrong:
+
+```sh
+ish doctor
+```
 
 ### Narrow a search
 
@@ -105,15 +121,22 @@ Press Tab to finish a filter word: `ty` becomes `type:`, `lang:cp` becomes
 
 | from | how | read |
 |---|---|---|
+| a window | `ish gui`, a desktop window on Linux, macOS, and Windows | [use](https://davetothek.github.io/interactive-semantic-hunt/usage/#open-the-window) |
 | Neovim | `contrib/nvim/ish.lua`, an fzf-lua picker | [clients](https://davetothek.github.io/interactive-semantic-hunt/clients/#use-from-neovim) |
 | VS Code | `contrib/vscode/`, a QuickPick on `Ctrl+Alt+I` | [clients](https://davetothek.github.io/interactive-semantic-hunt/clients/#use-from-vs-code) |
 | Python | `from ish.interfaces.python.api import Ish` | [clients](https://davetothek.github.io/interactive-semantic-hunt/clients/#use-from-python) |
 | an agent | `ish mcp`, a Model Context Protocol server | [clients](https://davetothek.github.io/interactive-semantic-hunt/clients/#use-from-an-agent) |
 | a server | `ish remote search`, `ish remote ask`, and `ish remote mcp` read the tree of an `ish mcp --http` server. `ish remote login` signs in | [ask a server](https://davetothek.github.io/interactive-semantic-hunt/usage/#ask-a-server) |
 
-To keep the index of a large tree current in the background, run
-`ish-serve /path/to/tree`. Every client then reads the index and refreshes
-nothing itself. See
+To keep the indexes of large trees current in the background, run
+`ish serve TREE...`, or let a service of the user start it at login:
+
+```sh
+ish service add ~/src/firmware ~/src/specs
+ish service install
+```
+
+Every client then reads the index and refreshes nothing itself. See
 [indexing](https://davetothek.github.io/interactive-semantic-hunt/indexing/#keep-the-index-current).
 
 ## Configure
@@ -139,14 +162,16 @@ tree you cloned would choose where your token goes. Set it in
 ## Documentation
 
 - [Use](https://davetothek.github.io/interactive-semantic-hunt/usage/):
-  every filter, every option, and the picker themes.
+  every filter, every option, the picker themes, the window, and
+  `ish doctor`.
 - [Clients](https://davetothek.github.io/interactive-semantic-hunt/clients/):
   Neovim, VS Code, Python, and MCP.
 - [Configure](https://davetothek.github.io/interactive-semantic-hunt/configuration/):
   config files and their order, keeping generated code out, the model's
   context window.
 - [Index](https://davetothek.github.io/interactive-semantic-hunt/indexing/):
-  where the index lives, federation, worktrees, and `ish-serve`.
+  where the index lives, federation, worktrees, `ish serve`, and
+  `ish service`.
 - [Extend](https://davetothek.github.io/interactive-semantic-hunt/extending/):
   add a language or an embedding backend.
 

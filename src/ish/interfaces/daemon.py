@@ -6,7 +6,12 @@ agent, and a shell gets three processes walking the same files and
 embedding the same text, and nothing runs at all until one of them
 asks. ``ish-serve`` is the one process that fills the index. It
 refreshes the tree as soon as it starts, then every ``refresh_seconds``
-or when a client asks, and it answers no query. Every client reads the
+or when a client asks, and it answers no query.
+
+One process keeps several trees current, one refresh at a time. The
+embedding backend serves one request at a time, so two processes would
+only wait on each other. Each tree keeps a status file of its own, so a
+client reads no difference. Every client reads the
 index itself, finds the status file this process keeps written, and
 leaves the refreshing to it. Without a server every client works as
 before.
@@ -55,9 +60,13 @@ class Keeper:
         root: Path,
         *,
         clock: Callable[[], float] = time.monotonic,
+        checkouts: bool = True,
     ) -> None:
         self._settings = settings
         self._root = root
+        # Whether a refresh visits the indexes of the other checkouts of
+        # the repository too. One keeper of a repository does that.
+        self._checkouts = checkouts
         self._clock = clock
         self._repository, self._checkout = bootstrap.repository_identity(root)
         self.status_path = heartbeat.status_for(root)
@@ -70,6 +79,27 @@ class Keeper:
         self._stopping = threading.Event()
         self._beat: threading.Thread | None = None
         self._embedder: Embedder | None = None
+        # When the next refresh is due: at once when the server starts.
+        self._next = -math.inf
+
+    @property
+    def root(self) -> Path:
+        """Return the tree this keeper keeps current."""
+        return self._root
+
+    @property
+    def repository(self) -> Path | None:
+        """Return the common directory of the repository of the tree, or None."""
+        return self._repository
+
+    def reaches(self, root: Path) -> bool:
+        """Return True when a refresh of this keeper refreshes *root* too.
+
+        A refresh brings every index at or below its tree up to date, so
+        it reaches a tree inside its own. It reaches no other tree of the
+        repository that has no index yet, so such a tree needs a keeper.
+        """
+        return root.is_relative_to(self._root)
 
     def other(self) -> heartbeat.Status | None:
         """Return the status of another live server that reaches this tree, or None.
@@ -112,20 +142,24 @@ class Keeper:
         while not self._stopping.wait(heartbeat.BEAT_SECONDS):
             self.write()
 
+    def status(self) -> heartbeat.Status:
+        """Return the status of this tree as it stands now."""
+        return heartbeat.Status(
+            tree=self._root,
+            pid=os.getpid(),
+            updated=time.time(),
+            repository=self._repository,
+            checkout=self._checkout,
+            refresh_seconds=float(self._settings.refresh_seconds),
+            refreshing=self._doing,
+            last_finished=self._last_finished,
+            index=bootstrap.index_dir(self._settings).resolve(),
+        )
+
     def write(self) -> None:
         """Write the status now."""
         with self._lock:
-            status = heartbeat.Status(
-                tree=self._root,
-                pid=os.getpid(),
-                updated=time.time(),
-                repository=self._repository,
-                checkout=self._checkout,
-                refresh_seconds=float(self._settings.refresh_seconds),
-                refreshing=self._doing,
-                last_finished=self._last_finished,
-                index=bootstrap.index_dir(self._settings).resolve(),
-            )
+            status = self.status()
             try:
                 heartbeat.write(self.status_path, status)
             except OSError as exc:
@@ -148,7 +182,10 @@ class Keeper:
         self.write()
         try:
             bootstrap.refresh_indexes(
-                self._settings, self._root, on_progress=self._note, checkouts=True
+                self._settings,
+                self._root,
+                on_progress=self._note,
+                checkouts=self._checkouts,
             )
             self._last_finished = time.time()
             self._warm()
@@ -156,6 +193,8 @@ class Keeper:
             log.warning("Cannot refresh %s: %s", self._root, exc)
         finally:
             self._doing = None
+            seconds = self._settings.refresh_seconds
+            self._next = math.inf if seconds <= 0 else self._clock() + seconds
             self.write()
 
     def _warm(self) -> None:
@@ -171,34 +210,53 @@ class Keeper:
         except Exception as exc:  # noqa: BLE001 - a query reports it
             log.info("Cannot warm the backend: %s", exc)
 
+    def due(self) -> bool:
+        """Return True when the tree needs a refresh: at start, when asked, or on time.
+
+        An interval of zero refreshes when asked alone.
+        """
+        if heartbeat.take_nudge(self._nudge_path):
+            log.info("Asked to refresh %s now", self._root)
+            return True
+        return self._clock() >= self._next
+
     def serve_forever(self) -> None:
-        """Refresh now, then on the interval or when asked, until stopped.
+        """Refresh now, then on the interval or when asked, until stopped."""
+        Ward([self], self._stopping).serve_forever()
 
-        Stop when the tree itself is gone. A server that went on would
-        prune every file from the index and write its status for ever.
+
+class Ward:
+    """Keep the trees of several keepers current, one refresh at a time."""
+
+    def __init__(
+        self, keepers: list[Keeper], stopping: threading.Event | None = None
+    ) -> None:
+        self.keepers = list(keepers)
+        self._stopping = stopping or threading.Event()
+
+    def stop(self) -> None:
+        """Ask the loop to end after the refresh that runs."""
+        self._stopping.set()
+
+    def serve_forever(self) -> None:
+        """Refresh each tree that is due, in turn, until stopped or none is left.
+
+        Drop a tree that is gone. A server that went on would prune every
+        file from its index and write its status for ever.
         """
         while not self._stopping.is_set():
-            if not self._root.is_dir():
-                log.warning("The tree %s is gone. Stopping.", self._root)
+            for keeper in list(self.keepers):
+                if self._stopping.is_set():
+                    return
+                if not keeper.root.is_dir():
+                    log.warning("The tree %s is gone. Stopping it.", keeper.root)
+                    keeper.close()
+                    self.keepers.remove(keeper)
+                elif keeper.due():
+                    keeper.refresh()
+            if not self.keepers:
                 return
-            self.refresh()
-            self._wait()
-
-    def _wait(self) -> None:
-        """Wait for the interval, a nudge, or a stop, whichever comes first.
-
-        An interval of zero waits for a nudge alone.
-        """
-        seconds = self._settings.refresh_seconds
-        deadline = math.inf if seconds <= 0 else self._clock() + seconds
-        while not self._stopping.is_set():
-            if heartbeat.take_nudge(self._nudge_path):
-                log.info("Asked to refresh %s now", self._root)
-                return
-            remaining = deadline - self._clock()
-            if remaining <= 0:
-                return
-            self._stopping.wait(min(NUDGE_SECONDS, remaining))
+            self._stopping.wait(NUDGE_SECONDS)
 
 
 def _exit_on_signal(signum: int, _frame: object) -> None:
@@ -213,15 +271,23 @@ def _parse(argv: list[str] | None, prog: str) -> argparse.Namespace:
         description="Keep the index of a tree current for every client that reads it.",
     )
     parser.add_argument(
-        "tree",
-        nargs="?",
-        default=".",
+        "trees",
+        nargs="*",
+        metavar="TREE",
         help=(
-            "The tree to keep current (default: the working directory). "
-            "The server reads its config there."
+            "The trees to keep current (default: serve_trees, else the working "
+            "directory). The server reads the config of each tree there."
         ),
     )
     parser.add_argument("--once", action="store_true", help="Refresh once and exit.")
+    parser.add_argument(
+        "--service",
+        action="store_true",
+        help=(
+            "Keep the trees of serve_trees alone, as the service of ish service "
+            "does. With none, exit."
+        ),
+    )
     parser.add_argument(
         "-v",
         "--verbose",
@@ -239,22 +305,55 @@ def main(argv: list[str] | None = None, prog: str = "ish-serve") -> int:
     this server as well.
     """
     args = _parse(argv, prog)
-    root = Path(args.tree).expanduser().resolve()
-    if not root.is_dir():
-        print(f"ish-serve: {root} is not a directory", file=sys.stderr)
-        return 1
-    settings = load_settings(start=root)
-    setup_logging(verbosity=max(settings.verbosity, args.verbose), color=False)
-
-    keeper = Keeper(settings, root)
-    other = keeper.other()
-    if other is not None:
-        log.info(
-            "ish-serve %d already keeps %s current, which reaches %s",
-            other.pid,
-            other.tree,
-            root,
+    configured = list(load_settings().serve_trees)
+    if args.service and not configured:
+        # A service starts in the home directory, and keeping that would
+        # embed every file of the user. It waits for a tree instead.
+        print(
+            "ish-serve: serve_trees names no tree. Add one: ish service add PATH",
+            file=sys.stderr,
         )
+        return 0
+    named = configured if args.service else args.trees or configured or ["."]
+    roots = [Path(tree).expanduser().resolve() for tree in named]
+    missing = [root for root in roots if not root.is_dir()]
+    for root in missing:
+        print(f"ish-serve: {root} is not a directory", file=sys.stderr)
+    if missing:
+        return 1
+    first = load_settings(start=roots[0])
+    setup_logging(verbosity=max(first.verbosity, args.verbose), color=False)
+
+    keepers: list[Keeper] = []
+    for root in roots:
+        mine = next((k for k in keepers if k.reaches(root)), None)
+        if mine is not None:
+            log.info("%s is kept with %s", root, mine.root)
+            continue
+        repository, _checkout = bootstrap.repository_identity(root)
+        # The first keeper of a repository visits its other checkouts.
+        shared = repository is not None and any(
+            k.repository == repository for k in keepers
+        )
+        keeper = Keeper(load_settings(start=root), root, checkouts=not shared)
+        other = keeper.other()
+        if other is not None:
+            log.info(
+                "ish-serve %d already keeps %s current, which reaches %s",
+                other.pid,
+                other.tree,
+                root,
+            )
+            continue
+        keeper.start()
+        log.info(
+            "Keeping %s current every %s s. Status in %s",
+            root,
+            keeper._settings.refresh_seconds,
+            keeper.status_path,
+        )
+        keepers.append(keeper)
+    if not keepers:
         return 0
 
     # A signal handler is a main-thread thing. A test runs this on
@@ -262,22 +361,17 @@ def main(argv: list[str] | None = None, prog: str = "ish-serve") -> int:
     previous = None
     if threading.current_thread() is threading.main_thread():
         previous = signal.signal(signal.SIGTERM, _exit_on_signal)
-    keeper.start()
-    log.info(
-        "Keeping %s current every %s s. Status in %s",
-        root,
-        settings.refresh_seconds,
-        keeper.status_path,
-    )
     try:
         if args.once:
-            keeper.refresh()
+            for keeper in keepers:
+                keeper.refresh()
         else:
-            keeper.serve_forever()
+            Ward(keepers).serve_forever()
     except KeyboardInterrupt:
         log.info("Stopping")
     finally:
-        keeper.close()
+        for keeper in keepers:
+            keeper.close()
         if previous is not None:
             signal.signal(signal.SIGTERM, previous)
     return 0

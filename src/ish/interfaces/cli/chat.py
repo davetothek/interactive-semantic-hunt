@@ -22,7 +22,6 @@ import subprocess
 import sys
 from collections.abc import Callable, Mapping
 from dataclasses import replace
-from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
@@ -32,8 +31,8 @@ from ish.domain.chunk import Chunk
 from ish.interfaces.busy import Ticker
 from ish.interfaces.cli.stream import StreamedAnswer
 from ish.interfaces.cli.terminal import MAX_WIDTH, grey, rendered
+from ish.interfaces.copies import copy_of
 from ish.interfaces.format import display_path, format_chat
-from ish.runtime import runtime_dir
 from ish.settings import Settings
 
 log = logging.getLogger("ish.cli")
@@ -234,7 +233,7 @@ class _Loop:
             return
         text = self.session.text_of(chunk) if editor else None
         if editor and text is not None:
-            self._edit(editor, str(_copy_of(chunk, text)), 1)
+            self._edit(editor, str(copy_of(chunk, text)), 1)
             return
         if url:
             sys.stdout.write(f"{url}\n")
@@ -255,25 +254,6 @@ class _Loop:
         width = shutil.get_terminal_size().columns
         rows = max(1, -(-(len(PROMPT) + len(line)) // width))
         sys.stdout.write(_UP * rows + grey(PROMPT + line) + "\n")
-
-
-def _copy_of(chunk: Chunk, text: str) -> Path:
-    """Write *text* of *chunk* to a file only this user can read, and return it.
-
-    The file sits in the run-time directory of the user, which the system
-    clears, and keeps the name and suffix of the source, so an editor
-    colors it. The lines in the name say where the text sits in the source.
-    """
-    folder = runtime_dir() / "open"
-    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    folder.chmod(0o700)
-    name = f"{chunk.path.stem}-{chunk.start_line}-{chunk.end_line}{chunk.path.suffix}"
-    copy = folder / name
-    descriptor = os.open(copy, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(descriptor, "w", encoding="utf-8") as out:
-        out.write(text)
-    copy.chmod(0o600)
-    return copy
 
 
 def for_chat(settings: Settings) -> Settings:

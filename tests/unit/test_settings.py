@@ -910,3 +910,25 @@ class TestGrepable:
         _write(tmp_path / CONFIG_FILENAME, "[[ignore]]\npath = 'x'\n")
         with pytest.raises(ConfigError, match="ignore"):
             load_settings(start=tmp_path, environ={})
+
+
+class TestOptionValue:
+    """An interface checks a value before it writes it to a config file."""
+
+    def test_a_value_is_returned_as_the_option_holds_it(self) -> None:
+        from ish.settings import option_value
+
+        assert option_value("tui_limit", "30") == 30
+        assert option_value("ignore", ["a", "b"]) == ("a", "b")
+
+    def test_a_value_the_option_cannot_hold_is_refused(self) -> None:
+        from ish.settings import ConfigError, option_value
+
+        with pytest.raises(ConfigError, match="tui_limit"):
+            option_value("tui_limit", "many")
+
+    def test_a_name_that_is_no_option_is_refused(self) -> None:
+        from ish.settings import option_value
+
+        with pytest.raises(KeyError):
+            option_value("colour", "auto")
