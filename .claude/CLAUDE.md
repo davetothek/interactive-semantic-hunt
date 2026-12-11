@@ -32,15 +32,17 @@ blocks a version bump outside a release branch. `poe hooks` tests them.
 |---|---|---|
 | CLI | `ish "query" path` | one shot, ~380 ms including interpreter start |
 | TUI | `ish -i path` | the primary one, an `fzf`-style picker |
-| GUI | `ish gui path` | a NiceGUI desktop window: search, chat, trees, and settings |
+| GUI | `ish gui path` | a NiceGUI desktop window: search, chat, trees, service, health, and settings |
 | MCP | `ish-mcp` | resident, ~58 ms a call, for an agent or an editor |
 | Python | `from ish.interfaces.python.api import Ish` | holds the index open |
 
 `ish-complete` and `ish-serve` are two more entry points, not interfaces.
 The first finishes a filter word rather than searching. The second keeps
-the indexes of a tree current and answers no query: it writes a status
-file the clients read, and a client that finds a live one refreshes
-nothing itself. `Ish` is the session the other four are built on. Nothing
+the indexes of its trees current, one refresh at a time, and answers no
+query: it writes a status file for each tree that the clients read, and
+a client that finds a live one refreshes nothing itself. `ish service`
+runs it as a service of the user, and `ish doctor` checks the setup.
+Both are programs of the CLI, not interfaces. `Ish` is the session the other four are built on. Nothing
 beyond these is built. `ish-mcp --http` serves the MCP tools over HTTP
 behind a bearer token, and a REST API stays out by decision.
 
@@ -652,6 +654,12 @@ Profiled against a real 7,834-chunk index across three federated indexes:
 - Rich takes 61 ms to import, median of 7, against about 380 ms for a
   whole CLI query. Hence its import inside `rendered()`, which only an
   answer with `--render` on a terminal reaches.
+- The GUI, `ish doctor`, and `ish service` brought NiceGUI, pywebview, and
+  tomlkit, and tomlkit became a dependency of every install. A filter
+  query on this repository took 260 ms on main and on the branch, median
+  of 15, run by run in turn at a load average of 5, and a search loaded
+  the same 268 modules on both. Hence these imports stay inside the
+  programs that use them, and a test in a fresh interpreter checks it.
 
 ### Interfaces
 
