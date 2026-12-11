@@ -646,8 +646,18 @@ settings file, so it follows the desktop under a window manager such as
 sway too.
 
 `ish gui PATH --install-launcher` puts a launcher of the tree in the
-application menu of a Linux desktop. The launcher keeps the `PATH` of the
-shell that made it.
+application menu. A package cannot add one as it installs, so the window
+asks once, and Settings has an "Add to the menu" button:
+
+| System | The launcher |
+|---|---|
+| Linux | a desktop entry in `~/.local/share/applications` |
+| macOS | an application in `~/Applications`, which Launchpad and Spotlight find |
+| Windows | a shortcut in the Start menu, which runs the window with `pythonw` and opens no console |
+
+On Linux and macOS the launcher keeps the `PATH` of the shell that made
+it, so the window finds a command such as `claude` that a tool manager
+puts on it.
 
 ## Check the setup
 
