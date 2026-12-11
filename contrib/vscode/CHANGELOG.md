@@ -7,6 +7,8 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
 
 ## Unreleased
 
+## 0.2.0 - 2026-12-12
+
 ### Added
 
 - The listing in the Marketplace has the icon of ish.
