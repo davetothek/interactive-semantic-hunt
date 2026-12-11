@@ -48,6 +48,24 @@ query:
 ish-serve /path/to/tree
 ```
 
+One server keeps several trees current, one refresh at a time, so the
+trees wait for the embedding backend in turn and not against each other:
+
+```sh
+ish serve ~/src/firmware ~/src/specs
+```
+
+With no tree on the line, the server keeps the trees that `serve_trees`
+names in the config file of the user, and else the working directory:
+
+```toml
+serve_trees = ["~/src/firmware", "~/src/specs"]
+```
+
+Each tree keeps a status file of its own, and reads its own config. A
+tree that another tree of the same server reaches, such as a second
+checkout of one repository, is kept once.
+
 The server writes a status file under `$XDG_RUNTIME_DIR/ish/`, named after
 the tree the way its index file is, every few seconds while it runs. Every
 client reads the index itself. It walks up from the path it asks about, and

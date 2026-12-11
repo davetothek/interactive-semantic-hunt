@@ -10,6 +10,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `ish serve A B` keeps several trees current from one process, one
+  refresh at a time, so the trees wait for the embedding backend in
+  turn. With no tree on the line, it keeps the trees `serve_trees` names.
 - `ish doctor` checks what ish needs on this machine: the config files
   and any key no option has, the embedding backend, the language model,
   the index of the tree, each ish-serve that runs, and the server. It
