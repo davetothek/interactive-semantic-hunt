@@ -7,10 +7,13 @@ tests free of a model and a daemon.
 
 import asyncio
 import json
+import sys
 import threading
+import time
 from collections.abc import Callable, Coroutine, Sequence
 from dataclasses import fields, replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -30,7 +33,8 @@ from ish.application.progress import EMBED, Progress
 from ish.domain.chunk import Chunk
 from ish.domain.location import SlideRange
 from ish.domain.match import Match
-from ish.interfaces import doctor
+from ish.interfaces import doctor, heartbeat
+from ish.interfaces import service as services
 from ish.interfaces.gui import app, editor
 from ish.interfaces.gui import state as gui_state
 from ish.settings import WINDOW, Settings
@@ -153,6 +157,40 @@ class FakeSession:
         return self.answer(question, **kwargs)
 
 
+class FakeService:
+    """Stand in for the manager of services of the system."""
+
+    def __init__(self, state: services.State | None = None, fail: str = "") -> None:
+        self._state = state or services.State(False, False, False)
+        self.fail = fail
+        self.calls: list[tuple] = []
+
+    def state(self) -> services.State:
+        return self._state
+
+    def _step(self, *step) -> None:
+        if self.fail:
+            raise services.ServiceError(self.fail)
+        self.calls.append(step)
+
+    def install(self, path: str) -> None:
+        self._step("install", path)
+        self._state = services.State(True, True, True)
+
+    def uninstall(self) -> None:
+        self._step("uninstall")
+        self._state = services.State(False, False, False)
+
+    def start(self) -> None:
+        self._step("start")
+
+    def stop(self) -> None:
+        self._step("stop")
+
+    def restart(self) -> None:
+        self._step("restart")
+
+
 class Opened:
     """Record each editor command in place of running it."""
 
@@ -175,6 +213,7 @@ def simulate(
 ) -> None:
     """Open the window of *session* for a simulated user, and run *test*."""
     window.setdefault("state_path", tmp_path / "state" / "gui.json")
+    window.setdefault("service_manager", FakeService())
     window.setdefault("start", Opened())
     built = app.Window(
         session, config_path=tmp_path / "config.toml", debounce_ms=0, **window
@@ -1624,6 +1663,180 @@ class TestViewsAndSidebar:
         simulate(FakeSession(), test, tmp_path)
 
 
+class TestService:
+    @pytest.fixture()
+    def home(self, tmp_path: Path, monkeypatch) -> Path:
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+        monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+        monkeypatch.setenv("PATH", "/usr/bin")
+        (tmp_path / "fw").mkdir()
+        return tmp_path
+
+    async def shown(self, user: User, window: app.Window) -> None:
+        window.tabs.set_value("service")
+        await window.show_service()
+
+    def test_the_state_and_the_buttons_it_allows(self, home: Path) -> None:
+        manager = FakeService()
+
+        async def test(user: User, window: app.Window) -> None:
+            await self.shown(user, window)
+            await user.should_see("Not installed", marker="service-state")
+            await user.should_see("No tree yet")
+            enabled = {a: b.enabled for a, b in window._service_buttons.items()}
+            assert enabled == {
+                "install": True,
+                "uninstall": False,
+                "start": False,
+                "stop": False,
+                "restart": False,
+            }
+            user.find(marker="service-install").click()
+            for _ in range(50):
+                if manager.calls:
+                    break
+                await asyncio.sleep(0.02)
+            assert manager.calls == [("install", "/usr/bin")]
+            await window.show_service()
+            await user.should_see("Installed, running", marker="service-state")
+            assert window._service_buttons["stop"].enabled
+
+        simulate(FakeSession(), test, home, service_manager=manager)
+
+    def test_a_stopped_service_offers_start(self, home: Path) -> None:
+        manager = FakeService(services.State(True, True, False))
+
+        async def test(user: User, window: app.Window) -> None:
+            await self.shown(user, window)
+            await user.should_see("Installed, stopped", marker="service-state")
+            assert window._service_buttons["start"].enabled
+
+        simulate(FakeSession(), test, home, service_manager=manager)
+
+    def test_a_step_the_system_refuses_says_why(self, home: Path) -> None:
+        manager = FakeService(fail="no systemd")
+
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                await window.service_action("start")
+            await user.should_see("no systemd")
+
+        simulate(FakeSession(), test, home, service_manager=manager)
+
+    def test_a_service_that_cannot_be_read_says_so(self, home: Path) -> None:
+        class Broken(FakeService):
+            def state(self) -> services.State:
+                raise RuntimeError("no systemctl")
+
+        async def test(user: User, window: app.Window) -> None:
+            await self.shown(user, window)
+            await user.should_see("Cannot read the service: no systemctl")
+
+        simulate(FakeSession(), test, home, service_manager=Broken())
+
+    def test_trees_are_added_refreshed_and_removed(self, home: Path) -> None:
+        manager = FakeService(services.State(True, True, True))
+        session = FakeSession()
+        session.path = home / "fw"
+
+        async def test(user: User, window: app.Window) -> None:
+            await self.shown(user, window)
+            with user:
+                await window.change_served(add=[str(window.session.path)])
+            await user.should_see("not kept current", marker="served-state")
+            assert manager.calls == [("restart",)]
+            user.find(marker="served-refresh").click()
+            for _ in range(50):
+                if heartbeat.nudge_for(home / "fw").exists():
+                    break
+                await asyncio.sleep(0.02)
+            assert heartbeat.nudge_for(home / "fw").exists()
+            user.find(marker="served-remove").click()
+            for _ in range(50):
+                if not services.served():
+                    break
+                await asyncio.sleep(0.02)
+            assert services.served() == []
+
+        simulate(session, test, home, service_manager=manager)
+
+    def test_a_typed_folder_is_added_and_a_wrong_one_refused(self, home: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            await self.shown(user, window)
+            window.serve_path.set_value(str(home / "gone"))
+            with user:
+                await window._serve_typed()
+            await user.should_see("is no folder")
+            window.serve_path.set_value("  ")
+            with user:
+                await window._serve_typed()
+            window.serve_path.set_value(str(home / "fw"))
+            with user:
+                await window._serve_typed()
+            assert services.served() == [home / "fw"]
+
+        simulate(FakeSession(), test, home)
+
+    def test_a_server_started_outside_the_service_is_named(
+        self, home: Path, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(heartbeat, "alive", lambda pid: True)
+        heartbeat.write(
+            heartbeat.status_for(home / "fw"),
+            heartbeat.Status(tree=home / "fw", pid=7, updated=time.time()),
+        )
+
+        async def test(user: User, window: app.Window) -> None:
+            await self.shown(user, window)
+            await user.should_see("ish-serve 7, waiting, started outside the service")
+
+        simulate(FakeSession(), test, home)
+
+    def test_the_picker_adds_a_tree(self, home: Path) -> None:
+        answers = [home / "fw", None]
+
+        async def choose(start: Path) -> Path | None:
+            return answers.pop(0)
+
+        async def test(user: User, window: app.Window) -> None:
+            await self.shown(user, window)
+            user.find(marker="serve-browse").click()
+            for _ in range(50):
+                if services.served():
+                    break
+                await asyncio.sleep(0.02)
+            assert services.served() == [home / "fw"]
+            with user:
+                await window._serve_browse()
+
+        simulate(FakeSession(), test, home, choose_folder=choose, native=True)
+
+    def test_the_view_reads_the_service_again_while_it_shows(self, home: Path) -> None:
+        reads: list[int] = []
+
+        class Counted(FakeService):
+            def state(self) -> services.State:
+                reads.append(1)
+                return super().state()
+
+        async def test(user: User, window: app.Window) -> None:
+            await window._service_tick()
+            assert reads == []
+            window.tabs.set_value("service")
+            before = len(reads)
+            await window._service_tick()
+            assert len(reads) > before
+
+        simulate(FakeSession(), test, home, service_manager=Counted())
+
+    def test_the_manager_of_this_system_is_the_default(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(services, "manager", lambda: "the manager")
+        window = app.Window(FakeSession(), config_path=tmp_path / "c.toml")
+        assert window._services == "the manager"
+
+
 class TestHealth:
     def test_opening_health_runs_the_checks_once(self, tmp_path: Path) -> None:
         runs: list[Path] = []
@@ -1814,8 +2027,16 @@ class TestDefaults:
                 seen.append((kind, directory))
                 return answer
 
+        class FileDialog:
+            FOLDER = 20
+
+        # pywebview comes with a window extra, which the suite runs without.
+        monkeypatch.setitem(
+            sys.modules, "webview", SimpleNamespace(FileDialog=FileDialog)
+        )
         monkeypatch.setattr(nicegui_app.native, "main_window", Picker())
         assert asyncio.run(app._system_folder(Path("/src"))) == chosen
+        assert seen[0][0] == 20
         assert seen[0][1] == "/src"
 
 

@@ -16,6 +16,8 @@ from typing import Any
 
 from ish import bootstrap
 from ish.interfaces import heartbeat
+from ish.interfaces import service as services
+from ish.interfaces.service import ago
 from ish.settings import (
     ConfigError,
     Settings,
@@ -178,7 +180,7 @@ def check_servers(
     for status in live:
         doing = status.refreshing or "waiting"
         last = (
-            f", last refresh {_ago(now - status.last_finished)} ago"
+            f", last refresh {ago(now - status.last_finished)} ago"
             if status.last_finished
             else ""
         )
@@ -223,6 +225,35 @@ def check_remote(
     return [Check("Remote", OK, f"{remote.host} answers, ish {theirs or mine}.")]
 
 
+def check_service(manager: Any = None) -> list[Check]:
+    """Say whether ish serve runs as a service, and which trees it keeps."""
+    try:
+        state = (manager or services.manager()).state()
+        trees = services.served()
+    except Exception as exc:
+        return [Check("Service", WARN, f"Cannot read the service: {exc}")]
+    named = f"{len(trees)} trees in serve_trees" if trees else "no tree in serve_trees"
+    if state.running:
+        return [Check("Service", OK, f"ish-serve runs as a service, {named}.")]
+    if state.installed:
+        return [
+            Check(
+                "Service",
+                WARN,
+                f"The service is installed and stopped, {named}.",
+                "Run: ish service start",
+            )
+        ]
+    return [
+        Check(
+            "Service",
+            INFO,
+            "ish serve does not run as a service.",
+            "Run: ish service add PATH, then ish service install",
+        )
+    ]
+
+
 def _remote_session(settings: Settings) -> Any:
     """Return the session of the server, imported only when a server is set."""
     from ish.interfaces.python.remote import RemoteIsh
@@ -249,6 +280,7 @@ def run(
         "language model": lambda: check_language_model(settings),
         "index": lambda: check_index(path, session),
         "servers": check_servers,
+        "service": check_service,
         "remote": lambda: check_remote(settings),
     }
     report: list[Check] = []
@@ -263,12 +295,3 @@ def run(
 def worst(report: Sequence[Check]) -> str:
     """Return the worst level of *report*."""
     return max((c.level for c in report), key=LEVELS.index, default=INFO)
-
-
-def _ago(seconds: float) -> str:
-    """Return *seconds* as a short span, such as ``40 s`` or ``3 min``."""
-    if seconds < 90:
-        return f"{seconds:.0f} s"
-    if seconds < 5400:
-        return f"{seconds / 60:.0f} min"
-    return f"{seconds / 3600:.0f} h"

@@ -15,10 +15,10 @@ STOPPED = 130
 def run(argv: list[str] | None = None) -> int:
     """Run the program the first word names. Return an exit code.
 
-    ``mcp``, ``serve``, ``complete``, ``gui``, and ``doctor`` are programs
-    of their own, which ``ish-mcp``, ``ish-serve``, ``ish-complete``, and
-    ``ish-gui`` also start. ``remote`` is the program that reads the tree
-    of a server.
+    ``mcp``, ``serve``, ``complete``, ``gui``, ``doctor``, and ``service``
+    are programs of their own, which ``ish-mcp``, ``ish-serve``,
+    ``ish-complete``, and ``ish-gui`` also start. ``remote`` is the program
+    that reads the tree of a server.
     Every other line goes to the search program. The name is not
     ``main``, because that is the module of the search program in this
     package.
@@ -54,6 +54,10 @@ def _program(words: list[str]) -> int:
         from ish.interfaces.mcp import server
 
         return server.main(words[1:], prog="ish mcp")
+    if command == "service":
+        from ish.interfaces.cli import service
+
+        return service.main(words[1:])
     if command == "doctor":
         from ish.interfaces.cli import doctor
 

@@ -82,6 +82,15 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   checks of `src/ish/interfaces/doctor.py`. A check reads a state and
   changes nothing: no index run, no model pull, no question to a model.
 
+## Service
+
+- `ish service` and the Service view of the GUI manage one service,
+  `ish-serve`, through `src/ish/interfaces/service.py`. It runs the
+  module of the server with no tree, so it keeps `serve_trees`. No step
+  needs the rights of an administrator.
+- Whether the service is installed comes from the system. Whether a
+  server runs comes from the status files.
+
 ## GUI
 
 - NiceGUI, pywebview, and tomlkit load only in `ish gui`. A search must

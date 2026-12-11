@@ -216,6 +216,57 @@ class TestRemote:
         assert doctor._remote_session(settings).version == "x"
 
 
+class TestService:
+    class Manager:
+        def __init__(self, state=None, fail: str = "") -> None:
+            self._state = state
+            self.fail = fail
+
+        def state(self):
+            if self.fail:
+                raise RuntimeError(self.fail)
+            return self._state
+
+    @pytest.mark.parametrize(
+        ("state", "level"),
+        [
+            ((True, True, True), doctor.OK),
+            ((True, True, False), doctor.WARN),
+            ((False, False, False), doctor.INFO),
+        ],
+    )
+    def test_the_service_and_its_trees(self, home: Path, state, level) -> None:
+        from ish.interfaces import service as services
+
+        (check,) = doctor.check_service(self.Manager(services.State(*state)))
+        assert check.level == level
+        assert "serve_trees" in check.detail or check.level == doctor.INFO
+
+    def test_trees_in_serve_trees_are_counted(self, home: Path, monkeypatch) -> None:
+        from ish.interfaces import service as services
+
+        monkeypatch.setattr(services, "served", lambda: [Path("/a"), Path("/b")])
+        (check,) = doctor.check_service(self.Manager(services.State(True, True, True)))
+        assert "2 trees in serve_trees" in check.detail
+
+    def test_a_service_that_cannot_be_read_warns(self, home: Path) -> None:
+        (check,) = doctor.check_service(self.Manager(fail="no systemctl"))
+        assert check.level == doctor.WARN
+
+    def test_the_manager_of_this_system_is_the_default(
+        self, home: Path, monkeypatch
+    ) -> None:
+        from ish.interfaces import service as services
+
+        monkeypatch.setattr(
+            services,
+            "manager",
+            lambda: self.Manager(services.State(False, False, False)),
+        )
+        (check,) = doctor.check_service()
+        assert check.level == doctor.INFO
+
+
 class TestReport:
     def test_every_check_runs_in_order(self, home: Path, monkeypatch) -> None:
         monkeypatch.setattr(
@@ -226,6 +277,9 @@ class TestReport:
             "check_language_model",
             lambda s: [doctor.Check("L", doctor.OK, "l")],
         )
+        monkeypatch.setattr(
+            doctor, "check_service", lambda: [doctor.Check("S", doctor.OK, "s")]
+        )
         report = doctor.run(home, Session())
         assert [c.area for c in report] == [
             "ish",
@@ -234,6 +288,7 @@ class TestReport:
             "L",
             "Index",
             "Servers",
+            "S",
             "Remote",
         ]
 
