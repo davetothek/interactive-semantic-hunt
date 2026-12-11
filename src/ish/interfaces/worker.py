@@ -41,9 +41,21 @@ class DaemonWorker:
             try:
                 result = function(*arguments)
             except BaseException as exc:  # noqa: BLE001 - carried to the caller
-                loop.call_soon_threadsafe(_settle, future.set_exception, exc)
+                _hand_back(loop, future.set_exception, exc)
             else:
-                loop.call_soon_threadsafe(_settle, future.set_result, result)
+                _hand_back(loop, future.set_result, result)
+
+
+def _hand_back(loop, setter, value) -> None:
+    """Give *value* to the loop that waits for it, or drop it when the loop closed.
+
+    A window that closes while a call runs leaves nobody to wait. Raising
+    here would end the thread, and every later call would wait for ever.
+    """
+    try:
+        loop.call_soon_threadsafe(_settle, setter, value)
+    except RuntimeError:
+        pass
 
 
 def _settle(setter, value) -> None:
