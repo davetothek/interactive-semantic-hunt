@@ -408,6 +408,34 @@ class TestSeveralTrees:
         assert roots == [trees[0]]
         assert f"{trees[1]} is kept with {trees[0]}" in capsys.readouterr().err
 
+    def test_the_service_never_keeps_the_directory_it_starts_in(
+        self, tree: Path, monkeypatch, capsys
+    ) -> None:
+        """A service with no tree kept the home directory, every file of the user."""
+        rounds: list[Path] = []
+        monkeypatch.delenv("ISH_SERVE_TREES", raising=False)
+        monkeypatch.setattr(
+            bootstrap,
+            "refresh_indexes",
+            lambda settings, root, **k: rounds.append(root) or [root],
+        )
+        assert daemon.main(["--service", "--once"]) == 0
+        assert rounds == []
+        assert "serve_trees names no tree" in capsys.readouterr().err
+
+    def test_the_service_keeps_serve_trees_alone(
+        self, trees: list[Path], monkeypatch
+    ) -> None:
+        roots: list[Path] = []
+        monkeypatch.setenv("ISH_SERVE_TREES", str(trees[1]))
+        monkeypatch.setattr(
+            bootstrap,
+            "refresh_indexes",
+            lambda settings, root, **k: roots.append(root) or [root],
+        )
+        assert daemon.main([str(trees[0]), "--service", "--once"]) == 0
+        assert roots == [trees[1]]
+
     def test_a_missing_tree_of_several_is_an_error(
         self, trees: list[Path], capsys
     ) -> None:

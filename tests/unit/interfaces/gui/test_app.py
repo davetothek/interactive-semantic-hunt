@@ -1683,6 +1683,10 @@ class TestService:
             await self.shown(user, window)
             await user.should_see("Not installed", marker="service-state")
             await user.should_see("No tree yet")
+            # A service with no tree kept the home directory of the user.
+            assert not window._service_buttons["install"].enabled
+            with user:
+                await window.change_served(add=[str(home / "fw")])
             enabled = {a: b.enabled for a, b in window._service_buttons.items()}
             assert enabled == {
                 "install": True,

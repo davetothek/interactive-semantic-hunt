@@ -1113,7 +1113,8 @@ class Window:
         self.service_state.set_text(said)
         self.service_state.classes(replace=f"ish-level-{level} font-medium")
         allowed = {
-            "install": not state.installed,
+            # A service with no tree would have nothing to keep.
+            "install": not state.installed and bool(trees),
             "uninstall": state.installed,
             "start": state.installed and not state.running,
             "stop": state.running,
@@ -1174,7 +1175,7 @@ class Window:
 
         def change() -> None:
             services.change_trees(add, remove)
-            if self._services.state().running:
+            if self._services.state().installed:
                 self._services.restart()
 
         try:
