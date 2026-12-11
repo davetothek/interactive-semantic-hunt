@@ -683,8 +683,6 @@ class TestIndexProgress:
 
     def test_progress_reaches_the_pane(self) -> None:
         """Hold the index open until the message has been observed."""
-        import threading
-
         release = threading.Event()
 
         class Held(FakeSession):
@@ -699,14 +697,17 @@ class TestIndexProgress:
         seen: list[str] = []
 
         async def body():
-            async with app.run_test():
+            async with app.run_test() as pilot:
                 for _ in range(250):
                     await asyncio.sleep(0.02)
                     seen.append(preview_text(app))
                     if any("120 of 274" in text for text in seen):
                         break
                 release.set()
-                await asyncio.sleep(0.05)
+                # Let the index open and the list settle, so the window
+                # closes with no message of the list on its way.
+                await _ready(app, pilot)
+                await pilot.pause()
 
         run(body())
         assert any("120 of 274" in text for text in seen)
@@ -1076,6 +1077,9 @@ class TestTypingBeforeTheIndexOpens:
 
         def __init__(self, delay: float = 0.4) -> None:
             self.delay = delay
+            # The index waits for this, or for `delay`, so a test can hold
+            # it closed until it has typed and looked.
+            self.release = threading.Event()
             self.settings = Settings()
             self.files = Files()
             self.queries: list[str] = []
@@ -1084,7 +1088,7 @@ class TestTypingBeforeTheIndexOpens:
         def index(self, on_progress=None):
             if on_progress is not None:
                 on_progress(Progress(EMBED, done=1, total=2))
-            time.sleep(self.delay)
+            self.release.wait(timeout=self.delay)
             return len(self._chunks)
 
         def filters_of(self, query=""):
@@ -1118,10 +1122,10 @@ class TestTypingBeforeTheIndexOpens:
     def test_a_query_typed_while_opening_is_answered(self) -> None:
         """What was typed must not be lost to the wait.
 
-        Hold the index open long enough that every keystroke lands
-        first, so the assertion does not race the opening.
+        Hold the index closed until every keystroke has landed, so the
+        assertion does not race the opening.
         """
-        slow = self.Slow(delay=1.2)
+        slow = self.Slow(delay=30)
         app = IshApp(slow, Path("."), limit=5, debounce_ms=10)
 
         async def body() -> None:
@@ -1130,31 +1134,37 @@ class TestTypingBeforeTheIndexOpens:
                 await pilot.press(*"alpha")
                 assert app._index_ready is False
                 assert slow.queries == []
+                slow.release.set()
                 for _ in range(300):
                     await asyncio.sleep(0.02)
                     if app._current_results:
                         break
+                await pilot.pause()
 
         run(body())
         assert slow.queries == ["alpha"]
         assert [c.symbol for c, _ in app._current_results] == ["alpha"]
 
     def test_nothing_is_searched_before_the_index_opens(self) -> None:
-        slow = self.Slow(delay=2.0)
+        slow = self.Slow(delay=30)
         app = IshApp(slow, Path("."), limit=5, debounce_ms=10)
 
         async def body() -> None:
             async with app.run_test() as pilot:
                 await pilot.pause()
                 await pilot.press(*"alpha")
+                # Longer than the debounce, so a search would have run.
                 await asyncio.sleep(0.3)
+                assert app._index_ready is False
                 assert slow.queries == []
 
         run(body())
+        slow.release.set()
 
     def test_the_progress_message_survives_typing(self) -> None:
         """Typing must not wipe the only sign that work is going on."""
-        app = IshApp(self.Slow(delay=2.0), Path("."), limit=5, debounce_ms=10)
+        slow = self.Slow(delay=30)
+        app = IshApp(slow, Path("."), limit=5, debounce_ms=10)
 
         async def body() -> None:
             async with app.run_test() as pilot:
@@ -1164,6 +1174,7 @@ class TestTypingBeforeTheIndexOpens:
                 assert "Embedded 1 of 2 chunks" in preview_text(app)
 
         run(body())
+        slow.release.set()
 
     def test_an_empty_field_lists_the_index_when_it_opens(self) -> None:
         app = IshApp(self.Slow(), Path("."), limit=5)
