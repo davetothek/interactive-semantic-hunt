@@ -5,6 +5,7 @@
   "version": "0.1.0",
   "publisher": "davetothek",
   "license": "MIT",
+  "icon": "icon.png",
   "repository": {
     "type": "git",
     "url": "https://github.com/davetothek/interactive-semantic-hunt",
@@ -144,7 +145,7 @@
     "watch": "tsc -watch -p ./",
     "test": "node --test \"out/test/**/*.test.js\"",
     "check": "npm run build && npm test",
-    "package": "npx --yes @vscode/vsce package --no-dependencies"
+    "package": "npx --yes @vscode/vsce@4.1.1 package --no-dependencies"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

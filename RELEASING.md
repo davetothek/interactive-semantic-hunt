@@ -127,7 +127,9 @@ as the fix does.
 its `package.json`, and it says nothing about the version of the PyPI
 package: the extension talks to whichever `ish-mcp` is on PATH. Cut
 one from `main` when the extension changed, by the steps in
-`contrib/vscode/README.md`, and leave the PyPI version alone. A tool
+`contrib/vscode/README.md`, and leave the PyPI version alone. A tag
+`vscode-vX.Y.Z` publishes it to the Marketplace, through
+`.github/workflows/publish-vscode.yml`. A tool
 the extension calls that changed shape is the one case that needs both.
 
 ## What ships

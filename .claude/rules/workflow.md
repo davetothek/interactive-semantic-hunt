@@ -38,6 +38,10 @@
   when CI passes, and pushes the tag.
 - `guard_git` allows one tag push: a single `vX.Y.Z` to `origin`, whose
   commit is on `origin/main` and whose `pyproject.toml` declares `X.Y.Z`.
+- Pushing a tag `vscode-vX.Y.Z` publishes the VS Code extension to the
+  Marketplace. Push one only when the user asks. `guard_git` allows it
+  alone, when its commit is on `origin/main` and
+  `contrib/vscode/package.json` declares `X.Y.Z`.
 
 ## Dependencies
 
