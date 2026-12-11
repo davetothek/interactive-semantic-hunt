@@ -20,7 +20,7 @@ import shlex
 import shutil
 import subprocess
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from typing import Any
 from urllib.parse import unquote, urlsplit
@@ -254,6 +254,40 @@ class _Loop:
         width = shutil.get_terminal_size().columns
         rows = max(1, -(-(len(PROMPT) + len(line)) // width))
         sys.stdout.write(_UP * rows + grey(PROMPT + line) + "\n")
+
+
+def on_a_terminal() -> bool:
+    """Return True when the chat reads and writes a terminal.
+
+    The chat of the TUI shows its sources beside the replies there. A
+    pipe gets the line mode, whose text a program reads.
+    """
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
+def in_a_window(
+    session: Any,
+    *,
+    brief: bool,
+    narrowing: Mapping[str, object] | None = None,
+    chosen: Mapping[str, Sequence[str]] | None = None,
+    remote: bool = False,
+) -> int:
+    """Run the chat of the TUI on *session* until the person quits it.
+
+    *chosen* holds the types and labels that start ticked.
+    """
+    from ish.interfaces.tui.chat import ChatApp
+
+    ChatApp(
+        session,
+        brief=brief,
+        narrowing=narrowing,
+        chosen=chosen,
+        remote=remote,
+        theme=session.settings.tui_theme,
+    ).run()
+    return 0
 
 
 def for_chat(settings: Settings) -> Settings:

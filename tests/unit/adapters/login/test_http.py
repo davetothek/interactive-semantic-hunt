@@ -316,3 +316,23 @@ class TestTheUrlOfTheServer:
         )
         with pytest.raises(LoginError, match="Other users can read the token file"):
             login.methods()
+
+
+class TestSignedIn:
+    """The window shows who the login token is for, and asks the server nothing."""
+
+    def test_a_kept_token_names_its_user_until_it_expires(self, tmp_path) -> None:
+        login, tokens = _login("https://docs.example.invalid/mcp", tmp_path)
+        assert login.signed_in() is None
+        tokens.put(
+            "https://docs.example.invalid/mcp", Saved("t", "dave", 2_000_000_000.0)
+        )
+        assert login.signed_in(now=1_000_000_000.0) == SignedIn("dave", 2_000_000_000.0)
+        assert login.signed_in(now=2_000_000_001.0) is None
+        assert login.signed_in() is not None
+
+    def test_a_token_file_that_cannot_be_read_says_why(self, tmp_path) -> None:
+        login, tokens = _login("https://docs.example.invalid/mcp", tmp_path)
+        tokens.path.write_text("not json")
+        with pytest.raises(LoginError):
+            login.signed_in()

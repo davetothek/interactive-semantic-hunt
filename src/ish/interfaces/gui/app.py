@@ -28,7 +28,6 @@ from pygments.lexers import get_lexer_by_name
 from pygments.lexers.special import TextLexer
 from pygments.util import ClassNotFound
 
-from ish.application.chat import Chat, Reading
 from ish.application.filters import parse_query
 from ish.application.ports.chunk_source import ChunkSourceError
 from ish.application.ports.language_model import LanguageModelError
@@ -38,9 +37,9 @@ from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 from ish.interfaces import doctor, heartbeat
 from ish.interfaces import service as services
-from ish.interfaces.cli.stream import StreamedAnswer
+from ish.interfaces.conversation import Conversation
 from ish.interfaces.copies import copy_of
-from ish.interfaces.format import display_path, format_chat, symbol_of
+from ish.interfaces.format import LEXERS, display_path, preview_title, symbol_of
 from ish.interfaces.gui import config, editor, launcher, theme
 from ish.interfaces.gui import state as gui_state
 from ish.interfaces.worker import DaemonWorker
@@ -81,10 +80,6 @@ CHOICES = {"gui_code_style": ["", *theme.CODE_STYLES]}
 # emphasis, because a name such as ``IR_ISATR_AHT`` holds several.
 MARKDOWN = ["fenced-code-blocks", "tables", "code-friendly", "cuddled-lists"]
 
-# The Pygments lexer of a language Pygments has no lexer of its own for.
-# AsciiDoc marks text much as Markdown does.
-LEXERS = {"asciidoc": "markdown"}
-
 # The buttons of the Service view, in the order they show.
 SERVICE_ACTIONS = ("install", "uninstall", "start", "stop", "restart")
 
@@ -102,15 +97,30 @@ HEALTH_ICONS = {
 # The label of each filter field.
 FILTER_LABELS = {"types": "Type", "labels": "Label"}
 
+# Keep the end of the chat in view. The box that scrolls is the column of
+# the messages or a box above it, as the layout of the browser makes it.
+# It remembers at each scroll whether the person is at the end, before a
+# reply grows, because growing text moves the end away and scrolls nothing.
+FOLLOW_SCRIPT = """
+requestAnimationFrame(() => {
+  let e = getHtmlElement(ID);
+  while (e && e.scrollHeight <= e.clientHeight + 1) e = e.parentElement;
+  if (!e) return;
+  if (!e.dataset.ishFollow) {
+    e.dataset.ishFollow = "yes";
+    e.addEventListener("scroll", () => {
+      const away = e.scrollHeight - e.scrollTop - e.clientHeight > 40;
+      e.dataset.ishFollow = away ? "no" : "yes";
+    });
+  }
+  if (ALWAYS || e.dataset.ishFollow === "yes") e.scrollTop = e.scrollHeight;
+});
+"""
+
 # How many trees the Trees view offers to open again.
 RECENT_TREES = 8
 
 PLACEHOLDER = "Search, or narrow with lang:cpp type:doc under:/src/"
-
-
-def _no_link(_chunk: Chunk) -> str:
-    """Link no source. A link would lead the window away from the GUI."""
-    return ""
 
 
 def code_html(code: str, language: str, start_line: int) -> str:
@@ -145,6 +155,7 @@ class Window:
         checks: Callable[[Path, Any], list[Any]] | None = None,
         service_manager: Any = None,
         make_launcher: Callable[[Path], Path] | None = None,
+        make_login: Callable[[Any], Any] | None = None,
         launcher_at: Callable[[Path], Path] | None = None,
         choose_folder: Callable[[Path], Any] | None = None,
         native: bool = False,
@@ -191,8 +202,8 @@ class Window:
         self.results: list[Match] = []
         self.selected = -1
         self._rows: list[Any] = []
-        self.chat: Chat | None = None
-        self._stream: StreamedAnswer | None = None
+        # The chat of the Chat view, made at its first question.
+        self.conversation: Conversation | None = None
         # The session of the server, built the first time Remote turns on.
         self._connect = connect or self._remote_session
         self._remote: Any = None
@@ -210,6 +221,7 @@ class Window:
         self._doctor = checks or doctor.run
         self._services = service_manager or services.manager()
         self._make_launcher = make_launcher or launcher.install_for
+        self._make_login = make_login or _login_desk
         self._launcher_at = launcher_at or launcher.placed
         self._open_session = open_session or _open_session
         self._choose_folder = choose_folder or _system_folder
@@ -218,8 +230,6 @@ class Window:
         self.trees.insert(0, str(session.path))
         del self.trees[RECENT_TREES:]
         self._filter_fields: list[Any] = []
-        # What the model does now, for the reply that waits on it.
-        self._on_step: Callable[[Any], None] | None = None
 
     # ------------------------------------------------------------------
     # Layout
@@ -305,6 +315,7 @@ class Window:
         ui.timer(0, self.load_filters, once=True)
         ui.timer(0, self.open_index, once=True)
         ui.timer(1, self.offer_launcher, once=True)
+        ui.timer(0, self.show_server, once=True)
 
     def _search_view(self) -> None:
         self.query = (
@@ -359,10 +370,18 @@ class Window:
                 split.after,
                 ui.column().classes("w-full h-full no-wrap pl-2 gap-1 ish-sidebar"),
             ):
-                ui.label("Sources").classes("text-lg")
-                self.source_list = (
-                    ui.column().classes("w-full gap-0 ish-source-list").mark("sources")
-                )
+                # The list folds away, and the preview follows it at once.
+                with (
+                    ui.expansion("Sources", value=True)
+                    .classes("w-full ish-source-box")
+                    .props("dense header-class=text-lg")
+                    .mark("sources-box") as self.source_box
+                ):
+                    self.source_list = (
+                        ui.column()
+                        .classes("w-full gap-0 ish-source-list")
+                        .mark("sources")
+                    )
                 with ui.row().classes("w-full items-center no-wrap"):
                     self.source_title = (
                         ui.label("")
@@ -486,6 +505,17 @@ class Window:
         ui.label("Recent").classes("ish-muted")
         self.recent = ui.column().classes("w-full gap-0").mark("recent")
         self._show_recent()
+        ui.separator()
+        ui.label("Server").classes("text-lg")
+        self.server_state = ui.label("").classes("ish-muted").mark("server-state")
+        self.server_buttons = ui.row().classes("gap-2")
+        with self.server_buttons:
+            ui.button("Sign in", icon="login", on_click=self.sign_in).props(
+                "no-caps outline"
+            ).mark("server-sign-in")
+            ui.button("Sign out", icon="logout", on_click=self.sign_out).props(
+                "no-caps outline"
+            ).mark("server-sign-out")
 
     def _service_view(self) -> None:
         self._service_buttons: dict[str, Any] = {}
@@ -764,6 +794,8 @@ class Window:
         except Exception as exc:
             log.debug("Traceback:", exc_info=True)
             self.status.set_text(f"The search failed: {exc}")
+            if self.remote_on and needs_login(exc):
+                self.sign_in()
             return
         if found is None or generation != self._generation:
             return
@@ -850,8 +882,9 @@ class Window:
         self._rows[index].classes(add="ish-selected")
         chunk = self.results[index].chunk
         self.preview_title.set_text(
-            str(display_path(chunk.path, self.session.path, self.session.files))
-            + chunk.location.render()
+            preview_title(
+                chunk, display_path(chunk.path, self.session.path, self.session.files)
+            )
         )
         self.preview.set_content(self.source_html(chunk))
 
@@ -921,7 +954,16 @@ class Window:
             if not text:
                 self._open_link(chunk)
                 return
-            file, line = copy_of(chunk, text), 1
+            # The text of an Office file is plain text, under any name.
+            file, line = copy_of(chunk, text, ".txt" if chunk.place else ""), 1
+        elif chunk.place is not None:
+            # An Office file has no lines for an editor. Its own program
+            # opens the document.
+            try:
+                self._start(editor.system_default(file), file, file.parent)
+            except editor.EditorError as exc:
+                ui.notify(str(exc), type="negative", multi_line=True)
+            return
         try:
             words = editor.command(self.editor, file, line)
             # Start in the folder of the tree, so an editor started here
@@ -969,23 +1011,26 @@ class Window:
                 reply = ui.markdown("*Searching...*", extras=MARKDOWN).classes(
                     "ish-answer"
                 )
+        self.follow(always=True)
         loop = asyncio.get_running_loop()
-        streamed: list[str] = []
+        if self.conversation is None:
+            self.conversation = Conversation(self.source, narrowing=self._narrowing)
+        conversation = self.conversation
 
-        def write(text: str) -> None:
-            streamed.append(text)
-            loop.call_soon_threadsafe(reply.set_content, "".join(streamed))
+        def shown(text: str) -> None:
+            reply.set_content(text)
+            self.follow()
 
-        def step(done: Any) -> None:
-            # Say what the model does, as the busy line of the CLI does,
-            # until the first block of the answer takes its place.
-            if not streamed:
-                loop.call_soon_threadsafe(reply.set_content, f"*{done}...*")
+        def show(text: str) -> None:
+            loop.call_soon_threadsafe(shown, text)
 
-        self._on_step = step
+        def step(done: str) -> None:
+            loop.call_soon_threadsafe(shown, f"*{done}...*")
 
         try:
-            text, cited = await self._asker.submit(loop, self._reply, question, write)
+            answered = await self._asker.submit(
+                loop, conversation.reply, question, show, step
+            )
         except LanguageModelError as exc:
             reply.set_content(
                 f"{exc}\n\nName a language model in Settings: "
@@ -995,9 +1040,36 @@ class Window:
         except Exception as exc:
             log.debug("Traceback:", exc_info=True)
             reply.set_content(f"The question failed: {exc}")
+            if self.remote_on and needs_login(exc):
+                self.sign_in()
             return
-        reply.set_content(f"{''.join(streamed)}\n{text}" if streamed else text)
-        self._list_sources(question, cited)
+        reply.set_content(answered.text)
+        self.follow()
+        self._list_sources(question, answered.cited)
+
+    def follow(self, always: bool = False) -> None:
+        """Keep the end of the chat in view as a reply grows.
+
+        Follow it only while the person is at the end, so a streaming reply
+        does not pull away a person who scrolled up to read. Whether they
+        are is known before the reply grows: the box remembers it at each
+        scroll, and growing text scrolls nothing. A question always goes
+        to the end.
+        """
+        self.messages.client.run_javascript(
+            FOLLOW_SCRIPT.replace("ID", str(self.messages.id)).replace(
+                "ALWAYS", "true" if always else "false"
+            )
+        )
+
+    def _narrowing(self) -> dict[str, object]:
+        """Return the filters the person chose, as keywords of an answer."""
+        given: dict[str, object] = {}
+        if self.types:
+            given["type"] = list(self.types)
+        if self.labels:
+            given["label"] = list(self.labels)
+        return given
 
     def _list_sources(self, question: str, cited: Sequence[Chunk]) -> None:
         """Add the sources of one answer to the sidebar, under its question."""
@@ -1026,59 +1098,10 @@ class Window:
                     .mark("source")
                 )
 
-    def _reply(
-        self, question: str, write: Callable[[str], None]
-    ) -> tuple[str, list[Chunk]]:
-        """Answer *question* in the chat. Return what follows the streamed text."""
-        source = self.source
-        if self.chat is None:
-            source.prepare(False)
-            settings = source.settings
-            self.chat = Chat(
-                self._answer,
-                brief=False,
-                write_query=source.query_for,
-                budget_tokens=settings.chat_history_tokens,
-                query_tokens=settings.chat_query_tokens,
-            )
-        self._stream = StreamedAnswer(
-            question,
-            _no_link,
-            write=write,
-            footnotes=False,
-            files=source.files,
-        )
-        turn = self.chat.ask(question)
-        if self._stream.shown:
-            text = self._stream.rest(turn.answer, kind_of=source.kind_of)
-            return text, self._stream.cited
-        return format_chat(
-            turn.answer,
-            turn.question,
-            _no_link,
-            brief=turn.brief,
-            kind_of=source.kind_of,
-            files=source.files,
-        )
-
-    def _answer(self, asked: str, reading: Reading, short: bool) -> Any:
-        """Ask the session, with each block of a full answer to the stream."""
-        stream = self._stream
-        given: dict[str, Any] = (
-            {"on_block": stream.block} if stream and not short else {}
-        )
-        if self._on_step is not None:
-            given["on_step"] = self._on_step
-        if self.types:
-            given["type"] = list(self.types)
-        if self.labels:
-            given["label"] = list(self.labels)
-        return self.source.ask(asked, brief=short, reading=reading, **given)
-
     def new_chat(self) -> None:
         """Forget the chat so far, and clear its messages and its sources."""
-        if self.chat is not None:
-            self.chat.new()
+        if self.conversation is not None:
+            self.conversation.new()
         self.messages.clear()
         self.source_list.clear()
         self.source_title.set_text("")
@@ -1090,7 +1113,7 @@ class Window:
     def show_source(self, chunk: Chunk) -> None:
         """Show the text of a source in the sidebar, with a button that opens it."""
         self._source = chunk
-        self.source_title.set_text(f"{chunk.path}{chunk.location.render()}")
+        self.source_title.set_text(preview_title(chunk, chunk.path))
         self.source_preview.set_content(self.source_html(chunk))
         self.source_open.props(remove="disable")
 
@@ -1224,6 +1247,157 @@ class Window:
         await self.show_service()
 
     # ------------------------------------------------------------------
+    # Sign-in
+    # ------------------------------------------------------------------
+
+    async def show_server(self) -> None:
+        """Say in the Trees view whether this machine is signed in to the server."""
+        if not self.session.settings.remote:
+            self.server_state.set_text(
+                "No server is set. Name one with remote in Settings."
+            )
+            self.server_buttons.set_visibility(False)
+            return
+        loop = asyncio.get_running_loop()
+
+        def read() -> tuple[str, Any]:
+            desk = self._make_login(self.session.settings)
+            return desk.host, desk.signed_in()
+
+        try:
+            host, signed = await self._lister.submit(loop, read)
+        except Exception as exc:
+            self.server_state.set_text(f"Cannot read the login: {exc}")
+            return
+        if signed is None:
+            self.server_state.set_text(f"Not signed in to {host}.")
+        else:
+            until = time.strftime("%Y-%m-%d %H:%M", time.localtime(signed.expires))
+            self.server_state.set_text(
+                f"Signed in to {host} as {signed.user} until {until}."
+            )
+
+    def sign_in(self) -> None:
+        """Sign in to the server that ``remote`` names, as ``ish remote login`` does.
+
+        Ask for a password only once the server takes one: it offers a
+        method, and ``password_problem`` allows it. Keep no password: the
+        field is cleared after each try. The login token goes where
+        ``ish remote login`` keeps it.
+        """
+        with ui.dialog() as dialog, ui.card().classes("w-96"):
+            title = ui.label("Sign in").classes("text-lg").mark("sign-in-title")
+            said = (
+                ui.label("Asking the server...")
+                .classes("ish-muted")
+                .mark("sign-in-said")
+            )
+            form = ui.column().classes("w-full gap-2")
+        dialog.open()
+        background_tasks.create(self._fill_sign_in(dialog, title, said, form))
+
+    async def _fill_sign_in(
+        self, dialog: Any, title: Any, said: Any, form: Any
+    ) -> None:
+        """Ask the server how a user signs in, and show the form it allows."""
+        loop = asyncio.get_running_loop()
+
+        def ask() -> tuple[Any, list[str], str]:
+            desk = self._make_login(self.session.settings)
+            return desk, desk.methods(), desk.password_problem()
+
+        try:
+            desk, methods, problem = await self._lister.submit(loop, ask)
+        except Exception as exc:
+            said.set_text(f"Cannot reach the server: {exc}")
+            return
+        title.set_text(f"Sign in to {desk.host}")
+        if not methods:
+            said.set_text(
+                f"{desk.host} offers no sign-in. Ask its operator for a token, "
+                "and set ISH_MCP_TOKEN."
+            )
+            return
+        if problem:
+            said.set_text(problem)
+            return
+        said.set_text("")
+        with form:
+            method = (
+                ui.select(methods, value=methods[0], label="Method")
+                .props("dense outlined")
+                .classes("w-full")
+                .mark("sign-in-method")
+            )
+            method.set_visibility(len(methods) > 1)
+            user = (
+                ui.input("User name")
+                .props("dense outlined autofocus")
+                .classes("w-full")
+                .mark("sign-in-user")
+            )
+            password = (
+                ui.input("Password", password=True, password_toggle_button=True)
+                .props("dense outlined")
+                .classes("w-full")
+                .mark("sign-in-password")
+            )
+            with ui.row().classes("w-full justify-end"):
+                ui.button("Cancel", on_click=dialog.close).props("flat no-caps")
+                go = ui.button("Sign in").props("no-caps").mark("sign-in-go")
+
+        async def submit() -> None:
+            name = (user.value or "").strip()
+            secret = password.value or ""
+            # The password lives in the field until this call alone.
+            password.set_value("")
+            if not name or not secret:
+                said.set_text("Give a user name and a password.")
+                return
+            go.disable()
+            try:
+                signed = await self._lister.submit(
+                    loop, desk.sign_in, method.value, name, secret
+                )
+            except Exception as exc:
+                said.set_text(str(exc))
+                return
+            finally:
+                del secret
+                go.enable()
+            dialog.close()
+            ui.notify(f"Signed in to {desk.host} as {signed.user}.")
+            background_tasks.create(self.show_server())
+            # The client of the server holds the token it was built with.
+            self._remote = None
+            self.set_remote(True)
+
+        go.on_click(submit)
+        password.on("keydown.enter", submit)
+
+    async def sign_out(self) -> None:
+        """Delete the login token of the server, and read this machine again."""
+        loop = asyncio.get_running_loop()
+
+        def out() -> tuple[str, bool]:
+            desk = self._make_login(self.session.settings)
+            return desk.host, desk.sign_out()
+
+        try:
+            host, removed = await self._lister.submit(loop, out)
+        except Exception as exc:
+            ui.notify(f"Cannot sign out: {exc}", type="negative", multi_line=True)
+            return
+        self._remote = None
+        if self.remote_on:
+            self.set_remote(False)
+        background_tasks.create(self.show_server())
+        if removed:
+            ui.notify(f"Signed out of {host}.")
+        else:
+            ui.notify(f"No login token of {host} is kept here.")
+
+    # ------------------------------------------------------------------
     # Launcher
     # ------------------------------------------------------------------
 
@@ -1348,7 +1522,7 @@ class Window:
         ui.page_title(f"ish — {tree.name}")
         self._ready = self._stored = False
         self._generation += 1
-        self.chat = None
+        self.conversation = None
         self.new_chat()
         self.show_results([], scored=False)
         self.status.set_text("Opening the index...")
@@ -1397,7 +1571,10 @@ class Window:
             try:
                 self._remote = self._connect()
             except ChunkSourceError as exc:
-                ui.notify(str(exc), type="negative", multi_line=True)
+                if needs_login(exc):
+                    self.sign_in()
+                else:
+                    ui.notify(str(exc), type="negative", multi_line=True)
                 return
         if on != self.remote_on:
             # Show the filters of the other side, and keep those of this one.
@@ -1408,7 +1585,7 @@ class Window:
                 field.set_options(list(getattr(self, name)))
         self.remote_on = on
         self.new_chat()
-        self.chat = None
+        self.conversation = None
         self._show_remote()
         if keep:
             self.remember()
@@ -1612,6 +1789,22 @@ class Window:
             row.set_visibility(not text or text in name)
         for box, names in self._sections.values():
             box.set_value(bool(text) and any(text in n for n in names))
+
+
+def needs_login(exc: BaseException) -> bool:
+    """Return True when *exc* says the person must sign in to the server.
+
+    The client of a server names ``ish remote login`` in each error that
+    a sign-in mends: no token yet, and a login the server refused.
+    """
+    return "ish remote login" in str(exc)
+
+
+def _login_desk(settings: Any) -> Any:
+    """Return the sign-in of the server that the settings name."""
+    from ish import bootstrap
+
+    return bootstrap.build_login(settings)
 
 
 def _short(path: Path) -> str:

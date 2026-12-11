@@ -48,3 +48,10 @@ class Login(Protocol):
     def sign_out(self) -> bool:
         """Delete the login token of the server. Return False when none was kept."""
         ...
+
+    def signed_in(self) -> SignedIn | None:
+        """Return who the kept login token is for, or None with no live token.
+
+        Send nothing to the server. A token past its expiry is no token.
+        """
+        ...
