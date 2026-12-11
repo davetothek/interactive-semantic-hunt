@@ -3,7 +3,8 @@
 The SVG in ``src/ish/interfaces/gui/assets`` is the source. A Linux menu
 reads it as it is. macOS reads an ``.icns`` and Windows an ``.ico``, and
 neither system can draw an SVG for a menu, so the package ships both,
-rendered here. Change the SVG, then run this again:
+rendered here. The Marketplace takes a PNG for the listing of the VS
+Code extension, rendered here too. Change the SVG, then run this again:
 
     uvx --with cairosvg --with pillow python scripts/render_icons.py
 
@@ -17,8 +18,13 @@ from pathlib import Path
 import cairosvg
 from PIL import Image
 
-ASSETS = Path(__file__).resolve().parent.parent / "src/ish/interfaces/gui/assets"
+ROOT = Path(__file__).resolve().parent.parent
+ASSETS = ROOT / "src/ish/interfaces/gui/assets"
 SOURCE = ASSETS / "ish-dark.svg"
+
+# The icon of the VS Code extension, which its manifest names.
+EXTENSION_ICON = ROOT / "contrib/vscode/icon.png"
+EXTENSION_SIZE = 256
 
 # The sizes each system picks from, largest first.
 ICNS_SIZE = 1024
@@ -32,11 +38,12 @@ def drawn(size: int) -> Image.Image:
 
 
 def main() -> None:
-    """Write ``ish.icns`` and ``ish.ico`` beside the SVG."""
+    """Write the icons of the menus beside the SVG, and the PNG of the extension."""
     drawn(ICNS_SIZE).save(ASSETS / "ish.icns")
     drawn(256).save(ASSETS / "ish.ico", sizes=ICO_SIZES)
-    for name in ("ish.icns", "ish.ico"):
-        print(f"{ASSETS / name}: {(ASSETS / name).stat().st_size} bytes")
+    drawn(EXTENSION_SIZE).save(EXTENSION_ICON)
+    for written in (ASSETS / "ish.icns", ASSETS / "ish.ico", EXTENSION_ICON):
+        print(f"{written}: {written.stat().st_size} bytes")
 
 
 if __name__ == "__main__":

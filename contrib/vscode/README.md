@@ -124,15 +124,24 @@ fake server that speaks the protocol, so they need no ish install.
 ## Release
 
 The extension ships on its own schedule, independent of the PyPI
-package. Raise `version` in `package.json`, add the entry to this
-directory's `CHANGELOG.md`, then:
+package. A tag `vscode-vX.Y.Z` on `main` publishes it:
+
+1. Raise `version` in `package.json`, and put the Unreleased entries of
+   this directory's `CHANGELOG.md` under the version. Merge that change.
+2. Tag the merged commit, and push the tag:
 
 ```sh
-npx @vscode/vsce publish --no-dependencies
+git fetch origin main
+git tag vscode-vX.Y.Z origin/main
+git push origin vscode-vX.Y.Z
 ```
 
-Publishing needs a Marketplace personal access token for the
-`davetothek` publisher, which lives with the owner and nowhere in this
-repository. The extension talks to whichever `ish-mcp` is on PATH, so
+The `publish-vscode` workflow refuses a tag that disagrees with
+`package.json`, runs the checks, and publishes with `vsce publish
+--oidc`. The Marketplace trusts that workflow of this repository,
+through the trusted publishing policy of the `davetothek` publisher, so
+no token is stored. The run keeps the `.vsix` it published.
+
+The extension talks to whichever `ish-mcp` is on PATH, so
 an extension release needs no PyPI release and a PyPI release needs no
 extension release, unless a tool the extension calls changed shape.

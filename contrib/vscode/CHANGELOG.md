@@ -9,6 +9,8 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
 
 ### Added
 
+- The listing in the Marketplace has the icon of ish.
+
 - Tab finishes `label:` and its values, as for `lang:` and `type:`. A
   label keeps the results of the sources that have it, on a server of
   ish 0.15.0 or later.

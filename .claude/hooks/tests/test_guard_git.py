@@ -26,6 +26,9 @@ HOOK = Path(guard_git.__file__)
         # Pushing a tag publishes. Outside a repository no tag can be checked.
         ("git push origin v0.2.0", DENY, "cannot find the tag"),
         ("git push origin refs/tags/v1.0.0", DENY, "cannot find the tag"),
+        # A tag of the VS Code extension publishes to the Marketplace.
+        ("git push origin vscode-v0.2.0", DENY, "cannot find the tag"),
+        ("git push origin vscode-fixes", ALLOW, ""),
         ("git push --tags", DENY, "PyPI"),
         ("git push --follow-tags origin main", DENY, ""),
         ("git tag v0.2.0", ALLOW, ""),
@@ -248,7 +251,10 @@ class TestReleaseTagPush:
         assert decision.kind == DENY
         assert "PyPI" in decision.reason
 
-    @pytest.mark.parametrize("tag", ["v1.2", "v1.2.3-rc1", "refs/tags/latest"])
+    @pytest.mark.parametrize(
+        "tag",
+        ["v1.2", "v1.2.3-rc1", "refs/tags/latest", "vscode-v1.2", "vscode-v1.2.3b"],
+    )
     def test_a_tag_that_is_not_a_release_is_denied(
         self, released: Path, tag: str
     ) -> None:
@@ -286,3 +292,83 @@ class TestReleaseTagPush:
             }
         )
         assert result.returncode == 0, result.stderr
+
+
+def _commit_extension(where: Path, manifest: str) -> None:
+    file = where / "contrib" / "vscode" / "package.json"
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(manifest)
+    _git(where, "add", "contrib/vscode/package.json")
+    _git(where, "commit", "-q", "-m", "Release the extension")
+
+
+@pytest.fixture
+def extension(released: Path) -> Path:
+    """Return a clone whose origin/main holds the commit tagged vscode-v0.2.0."""
+    _commit_extension(released, '{"name": "ish", "version": "0.2.0"}')
+    _git(released, "tag", "vscode-v0.2.0")
+    _git(released, "push", "-q", "origin", "main")
+    _git(released, "fetch", "-q", "origin")
+    return released
+
+
+class TestExtensionTagPush:
+    """A tag of the VS Code extension publishes to the Marketplace.
+
+    The name ``vscode-v0.2.0`` did not read as a tag, so a push of one
+    passed with no check.
+    """
+
+    def test_merged_extension_tag_is_allowed(self, extension: Path) -> None:
+        for target in ("vscode-v0.2.0", "refs/tags/vscode-v0.2.0"):
+            decision = guard_git.judge(f"git push origin {target}", str(extension))
+            assert decision.kind == ALLOW, (target, decision.reason)
+
+    def test_tag_not_on_main_is_denied(self, extension: Path) -> None:
+        _git(extension, "switch", "-q", "-c", "next-extension")
+        _commit_extension(extension, '{"name": "ish", "version": "0.3.0"}')
+        _git(extension, "tag", "vscode-v0.3.0")
+        decision = guard_git.judge("git push origin vscode-v0.3.0", str(extension))
+        assert decision.kind == DENY
+        assert "not on origin/main" in decision.reason
+
+    def test_tag_that_misnames_the_version_is_denied(self, extension: Path) -> None:
+        _git(extension, "tag", "vscode-v0.3.0")
+        decision = guard_git.judge("git push origin vscode-v0.3.0", str(extension))
+        assert decision.kind == DENY
+        assert "contrib/vscode/package.json" in decision.reason
+        assert "does not declare version 0.3.0" in decision.reason
+
+    def test_the_version_of_the_package_does_not_count(self, extension: Path) -> None:
+        """pyproject.toml declares 1.2.3, which is no version of the extension."""
+        _git(extension, "tag", "vscode-v1.2.3")
+        decision = guard_git.judge("git push origin vscode-v1.2.3", str(extension))
+        assert decision.kind == DENY
+        assert "does not declare version 1.2.3" in decision.reason
+
+    @pytest.mark.parametrize(
+        "manifest", ["not json", '["0.4.0"]', '{"version": 4}', '{"name": "ish"}']
+    )
+    def test_a_manifest_with_no_version_is_denied(
+        self, extension: Path, manifest: str
+    ) -> None:
+        _commit_extension(extension, manifest)
+        _git(extension, "tag", "vscode-v0.4.0")
+        _git(extension, "push", "-q", "origin", "main")
+        _git(extension, "fetch", "-q", "origin")
+        decision = guard_git.judge("git push origin vscode-v0.4.0", str(extension))
+        assert decision.kind == DENY
+        assert "does not declare version 0.4.0" in decision.reason
+
+    def test_a_tree_with_no_extension_is_denied(self, released: Path) -> None:
+        _git(released, "tag", "vscode-v1.2.3")
+        decision = guard_git.judge("git push origin vscode-v1.2.3", str(released))
+        assert decision.kind == DENY
+        assert "does not declare version 1.2.3" in decision.reason
+
+    def test_an_extension_tag_goes_alone(self, extension: Path) -> None:
+        decision = guard_git.judge(
+            "git push origin vscode-v0.2.0 v1.2.3", str(extension)
+        )
+        assert decision.kind == DENY
+        assert "Marketplace" in decision.reason
