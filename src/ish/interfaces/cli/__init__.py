@@ -17,7 +17,8 @@ def run(argv: list[str] | None = None) -> int:
 
     ``mcp``, ``serve``, ``complete``, ``gui``, ``doctor``, and ``service``
     are programs of their own, which ``ish-mcp``, ``ish-serve``,
-    ``ish-complete``, and ``ish-gui`` also start. ``remote`` is the program
+    ``ish-complete``, and ``ish-gui`` also start. ``install`` and
+    ``uninstall`` set up what works beside ish. ``remote`` is the program
     that reads the tree of a server.
     Every other line goes to the search program. The name is not
     ``main``, because that is the module of the search program in this
@@ -58,6 +59,10 @@ def _program(words: list[str]) -> int:
         from ish.interfaces.cli import service
 
         return service.main(words[1:])
+    if command in ("install", "uninstall"):
+        from ish.interfaces.cli import install
+
+        return install.main(words[1:], remove=command == "uninstall")
     if command == "doctor":
         from ish.interfaces.cli import doctor
 

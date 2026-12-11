@@ -1,7 +1,7 @@
 // The VS Code client of ish.
 //
 // It is a client of the resident `ish-mcp` server, the same shape as
-// `contrib/nvim/`. Nothing here searches: the extension asks the server
+// the Neovim client. Nothing here searches: the extension asks the server
 // and draws the answer, so a query costs a round trip and no process
 // start. Filters typed into the query, such as `lang:cpp type:doc
 // under:/src/`, travel in the query text and are read by the server,

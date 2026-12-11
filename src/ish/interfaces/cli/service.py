@@ -1,8 +1,8 @@
 """``ish service``: run ish serve as a service of the user, and choose its trees.
 
     ish service                 the service, and each tree it keeps
-    ish service install         install the service, which starts at login
-    ish service uninstall       stop and remove it
+    ish service install         the same as: ish install service
+    ish service uninstall       the same as: ish uninstall service
     ish service start | stop | restart
     ish service add PATH...     keep these trees current too
     ish service remove PATH...  stop keeping them
@@ -13,12 +13,12 @@ to them starts a running service again, so it reads them.
 """
 
 import argparse
-import os
 import sys
 import time
 from pathlib import Path
 
 from ish.interfaces import heartbeat
+from ish.interfaces import install as installs
 from ish.interfaces import service as services
 from ish.interfaces.log import resolve_color, setup_logging
 from ish.interfaces.service import change_trees, describe, kept, served
@@ -75,18 +75,12 @@ def main(argv: list[str] | None = None, manager: services.Manager | None = None)
         if args.action == "status":
             color = resolve_color("auto", sys.stdout)
             write("\n".join(status_lines(manager, color)) + "\n")
-        elif args.action == "install":
-            if not served():
-                sys.stderr.write(
-                    "Add a tree first, which the service keeps current: "
-                    "ish service add PATH\n"
-                )
-                return 1
-            manager.install(os.environ.get("PATH", ""))
-            write("Installed. The service starts now, and at each login.\n")
-        elif args.action == "uninstall":
-            manager.uninstall()
-            write("Removed.\n")
+        elif args.action in ("install", "uninstall"):
+            # Both are targets of ish install, which this spelling still runs.
+            target = installs.Service(manager)
+            write("".join(f"{line}\n" for line in getattr(target, args.action)()))
+            verb = args.action
+            sys.stderr.write(f"ish service {verb} is also: ish {verb} service\n")
         elif args.action in ("start", "stop", "restart"):
             getattr(manager, args.action)()
         elif args.action == "refresh":
@@ -103,7 +97,7 @@ def main(argv: list[str] | None = None, manager: services.Manager | None = None)
             if manager.state().installed:
                 manager.restart()
                 write("The service starts again, and reads the trees.\n")
-    except (services.ServiceError, ConfigError) as exc:
+    except (services.ServiceError, installs.InstallError, ConfigError) as exc:
         sys.stderr.write(f"ish service: {exc}\n")
         return 1
     return 0

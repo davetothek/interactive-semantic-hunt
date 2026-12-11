@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 
 from ish.interfaces import doctor, heartbeat
+from ish.interfaces import install as installs
 from ish.settings import Settings
 
 
@@ -247,7 +248,7 @@ class TestService:
 
         (check,) = doctor.check_service(self.Manager(services.State(True, False, True)))
         assert check.level == doctor.WARN
-        assert check.fix == "Run: ish service install"
+        assert check.fix == "Run: ish install service"
 
     def test_trees_in_serve_trees_are_counted(self, home: Path, monkeypatch) -> None:
         from ish.interfaces import service as services
@@ -330,3 +331,46 @@ class TestReport:
 
         monkeypatch.setattr(doctor.metadata, "version", missing)
         assert doctor.version() == "unknown"
+
+
+class Client:
+    def __init__(self, name: str, state: installs.State) -> None:
+        self.name = name
+        self._state = state
+
+    def state(self) -> installs.State:
+        return self._state
+
+
+class TestClients:
+    """An update of ish left an older Neovim client, and nothing said so."""
+
+    def test_a_copy_that_is_not_current_says_how_to_renew_it(self) -> None:
+        report = doctor.check_clients(
+            [
+                Client("completion", installs.State(True, "/data/zsh")),
+                Client("nvim", installs.State(True, "/data/nvim", current=False)),
+                Client("emacs", installs.State(True, "/data/emacs")),
+            ]
+        )
+        assert [(check.area, check.level) for check in report] == [
+            ("Completion", doctor.OK),
+            ("Neovim", doctor.WARN),
+            ("emacs", doctor.OK),
+        ]
+        assert report[0].detail == "Installed in /data/zsh."
+        assert report[1].fix == "Run: ish install nvim"
+
+    def test_a_client_that_is_not_installed_gives_no_line(self) -> None:
+        assert doctor.check_clients([Client("nvim", installs.State(False))]) == []
+
+    def test_the_clients_of_this_machine_are_the_default(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+        monkeypatch.setenv("SHELL", "/bin/zsh")
+        monkeypatch.delenv("NVIM_APPNAME", raising=False)
+        assert doctor.check_clients() == []
+        installs.Nvim().install()
+        (check,) = doctor.check_clients()
+        assert (check.area, check.level) == ("Neovim", doctor.OK)
