@@ -77,6 +77,27 @@ def format_chunk_line(
     return f"{shown}{chunk.location.render()}  {chunk.kind}  {symbol_of(chunk)}"
 
 
+# The Pygments lexer of a language Pygments has no lexer of its own for.
+# AsciiDoc marks text much as Markdown does. An Office file shows its text.
+LEXERS = {
+    "asciidoc": "markdown",
+    "docx": "text",
+    "pptx": "text",
+    "xlsx": "text",
+}
+
+
+def lexer_of(chunk: Chunk) -> str:
+    """Return the Pygments lexer that highlights the text of *chunk*."""
+    language = chunk.language or "text"
+    return LEXERS.get(language, language)
+
+
+def preview_title(chunk: Chunk, shown: Path) -> str:
+    """Return the title of a preview: where the chunk is, and its language."""
+    return f"{shown}{chunk.location.render()} · {chunk.language or 'text'}"
+
+
 def symbol_of(chunk: Chunk) -> str:
     """Return the chunk's name, or a marker when it has none."""
     return chunk.symbol or "<anonymous>"
@@ -295,6 +316,7 @@ def answer_text(
     *,
     footnotes: bool = True,
     files: Files | None = None,
+    sources: bool = True,
 ) -> tuple[str, list[Chunk]]:
     """Return an answer as Markdown, and its sources in the order of their numbers.
 
@@ -323,7 +345,14 @@ def answer_text(
                 lines += [_fill(paragraph), ""]
     lines += unconfirmed_lines(answer)
     tail, cited = answer_tail(
-        answer, numbers, link, base, kind_of, footnotes=footnotes, files=files
+        answer,
+        numbers,
+        link,
+        base,
+        kind_of,
+        footnotes=footnotes,
+        files=files,
+        sources=sources,
     )
     return "\n".join(lines + tail), cited
 
@@ -370,27 +399,33 @@ def answer_tail(
     *,
     footnotes: bool = True,
     files: Files | None = None,
+    sources: bool = True,
 ) -> tuple[list[str], list[Chunk]]:
     """Return the lines after the text of an answer, and its sources by number.
 
     Name the acronyms and list the sources of a covered answer, with the
     numbers its text gave them in *numbers*. For a question the documents
     do not cover, list the closest sources. End with the follow-up searches.
+    With *sources* False, leave the lists of sources out, for a window
+    that shows them beside the answer. The sources are still returned.
     """
     mark = footnote if footnotes else spaced
     lines: list[str] = []
     if answer.covered:
         lines += _render_terms(answer.terms, numbers, mark)
         cited = list(numbers)
-        lines += ["## Sources", ""]
+        if sources:
+            lines += ["## Sources", ""]
     else:
         cited = list(answer.sources)
-        lines += [_fill(NOT_COVERED_TEXT, "> "), "", "## Closest sources", ""]
+        lines += [_fill(NOT_COVERED_TEXT, "> "), ""]
+        if sources:
+            lines += ["## Closest sources", ""]
     # A footnote definition for a cited source, so each marker links to
     # it. A closest source is cited by nothing, so it is a plain list, as
     # each source is when the markers are no footnotes.
     defined = answer.covered and footnotes
-    for n, chunk in enumerate(cited, 1):
+    for n, chunk in enumerate(cited if sources else [], 1):
         marker = f"[^{n}]: " if defined else f"{n}. "
         place = f"{chunk.path.name}{chunk.location.render()}"
         lines.append(f"{marker}{_linked(place, link(chunk))}")
@@ -440,8 +475,12 @@ def format_chat(
     brief: bool,
     kind_of: Callable[[Chunk], str] | None = None,
     files: Files | None = None,
+    sources: bool = True,
 ) -> tuple[str, list[Chunk]]:
     """Return one reply of a chat as Markdown, and its sources by number.
+
+    With *sources* False, leave the list of sources out of the text, for
+    a window that lists them beside the reply.
 
     Mark a citation as `` [n]``, and list the sources as a numbered list
     of links. A brief reply is the short answer and one item for each
@@ -454,7 +493,13 @@ def format_chat(
         return "\n".join(lines).rstrip(), []
     if not brief:
         return answer_text(
-            answer, question, link, kind_of=kind_of, footnotes=False, files=files
+            answer,
+            question,
+            link,
+            kind_of=kind_of,
+            footnotes=False,
+            files=files,
+            sources=sources,
         )
     summary = next((b for b in answer.blocks if b.kind == "summary"), None)
     parts = summary.parts if summary else answer.parts
@@ -462,7 +507,7 @@ def format_chat(
         Answer(parts=tuple(parts), covered=True, sources=()), mark=spaced
     )
     lines = [_fill(text)]
-    if cited:
+    if cited and sources:
         lines.append("")
         for n, c in enumerate(cited, 1):
             shown = display_path(c.path, files=files, openable=False)

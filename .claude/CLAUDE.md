@@ -162,6 +162,8 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/cli/complete.py` | `ish-complete` entry point |
 | Interface | `src/ish/interfaces/cli/terminal.py` | An answer rendered for a terminal, and the grey of the timing table |
 | Interface | `src/ish/interfaces/tui/app.py` | Textual TUI (`ish -i`) |
+| Interface | `src/ish/interfaces/tui/chat.py` | The chat of `ish chat` on a terminal, with its sources beside it |
+| Interface | `src/ish/interfaces/conversation.py` | One chat as a window shows it: each reply, and its sources apart |
 | Interface | `src/ish/interfaces/service.py` | ish serve as a service of the user: systemd, launchd, and the Task Scheduler, and the trees of `serve_trees` |
 | Interface | `src/ish/interfaces/cli/service.py` | `ish service` entry point |
 | Interface | `src/ish/interfaces/config_file.py` | Write one option to a config file and keep its comments |

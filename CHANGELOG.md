@@ -8,6 +8,30 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+
+- The GUI signs in to the server that `remote` names, as `ish remote
+  login` does. The Trees view says who is signed in until when, with
+  Sign in and Sign out, and the sign-in opens by itself when the server
+  asks for a login.
+
+### Changed
+
+- `ish chat` and `ish remote chat` fill the screen of a terminal: the
+  replies on the left, and the sources of each reply on the right, with
+  the text of the marked source below them. ctrl+o opens a source in
+  `$EDITOR`. A pipe keeps the line mode. A reply is the full answer.
+  ctrl+f opens the Type and Label filters, and a `--type` or `--label`
+  of the line starts ticked. alt and an arrow, or a drag of the mouse
+  on a divider, resize the panes.
+- Both chats follow a reply to its end as it grows, unless the person
+  scrolled up to read. The preview names the language of a source.
+- An Office file opens in its own program from the GUI and from the
+  chat, not in the editor. A server copy of one opens as text.
+- The chat of the GUI lists the sources of a reply in its sidebar alone,
+  not again at the end of the reply. The list of sources folds away, and
+  the text of a source shows just below it.
+
 ## 0.17.0 - 2026-12-11
 
 ### Added

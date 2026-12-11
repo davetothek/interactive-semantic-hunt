@@ -497,6 +497,8 @@ def chat(
         remote = RemoteIsh(loop.for_chat(settings))
     except Exception as exc:
         return _failed(exc)
+    if loop.on_a_terminal():
+        return loop.in_a_window(remote, brief=False, narrowing=narrowing, remote=True)
     return loop.converse(
         remote,
         brief=not full,

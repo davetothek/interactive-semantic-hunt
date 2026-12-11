@@ -300,9 +300,21 @@ def _run_chat(args: CliArgs) -> int:
     from ish.interfaces.cli import chat
 
     line = ProgressLine()
-    with Ish(args.path, settings=chat.for_chat(args.settings)) as ish:
+    settings = chat.for_chat(args.settings)
+    terminal = chat.on_a_terminal()
+    chosen: dict[str, list[str]] = {}
+    if terminal:
+        # A type or label of the settings filters every search of the
+        # session. The window ticks it in a list instead, which the
+        # person can untick.
+        chosen = {"type": list(settings.type), "label": list(settings.label)}
+        settings = replace(settings, type=(), label=())
+    with Ish(args.path, settings=settings) as ish:
         ish.index(on_progress=line.show)
         line.clear()
+        if terminal:
+            # The window lists the sources apart, so it gives the full answer.
+            return chat.in_a_window(ish, brief=False, chosen=chosen)
         return chat.converse(
             ish,
             brief=not args.full,

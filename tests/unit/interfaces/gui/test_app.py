@@ -29,6 +29,7 @@ from ish.application.files import Files
 from ish.application.filters import Filters, build_result_filter, parse_query
 from ish.application.ports.chunk_source import ChunkSourceError
 from ish.application.ports.language_model import LanguageModelError
+from ish.application.ports.login import LoginError, SignedIn
 from ish.application.progress import EMBED, Progress
 from ish.domain.chunk import Chunk
 from ish.domain.location import SlideRange
@@ -214,6 +215,8 @@ def simulate(
     """Open the window of *session* for a simulated user, and run *test*."""
     window.setdefault("state_path", tmp_path / "state" / "gui.json")
     window.setdefault("service_manager", FakeService())
+    # No test reads the login file of the machine it runs on.
+    window.setdefault("make_login", lambda _settings: Desk())
     # A launcher that exists, so the window asks for none.
     window.setdefault("launcher_at", lambda _tree: tmp_path)
     window.setdefault("start", Opened())
@@ -457,7 +460,7 @@ class TestPreview:
     ) -> None:
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
-            assert window.preview_title.text == "src/alpha.py:1-2"
+            assert window.preview_title.text == "src/alpha.py:1-2 · python"
             assert 'class="ish-code"' in window.preview.content
             assert ">alpha<" in window.preview.content
 
@@ -468,7 +471,7 @@ class TestPreview:
             await ready(window)
             user.find(marker="query").trigger("keydown.down")
             assert window.selected == 1
-            assert window.preview_title.text == "src/beta.py:5-6"
+            assert window.preview_title.text == "src/beta.py:5-6 · python"
             user.find(marker="query").trigger("keydown.down")
             assert window.selected == 1
             user.find(marker="query").trigger("keydown.up")
@@ -499,6 +502,11 @@ class TestPreview:
         """Pygments has no AsciiDoc lexer, so a spec showed as plain text."""
         html = app.code_html("Set `WDT_CTRL` to *one*.", "asciidoc", 1)
         assert '<span class="sb">`WDT_CTRL`</span>' in html
+
+    def test_a_source_links_nowhere_so_no_click_leaves_the_window(self) -> None:
+        from ish.interfaces import conversation
+
+        assert conversation._no_link(chunk("alpha")) == ""
 
     def test_a_language_pygments_does_not_know_shows_as_text(self) -> None:
         html = app.code_html("<b>", "no-such-language", 4)
@@ -571,6 +579,38 @@ class TestEditor:
 
         simulate(FakeSession(), test, tmp_path, start=fail)
 
+    def test_an_office_file_opens_in_its_own_program(self, tmp_path: Path) -> None:
+        """A deck went to the editor at a line, as a zip it cannot read."""
+        opened = Opened()
+        deck = replace(
+            chunk("plan"), path=tmp_path / "plan.pptx", place=SlideRange(3, 3)
+        )
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            with user:
+                window.open_in_editor(deck)
+            assert opened.commands == [
+                (["xdg-open", str(tmp_path / "plan.pptx")], tmp_path / "plan.pptx")
+            ]
+            assert opened.folders == [tmp_path]
+
+        settings = replace(Settings(), editor="nvim-at {file}:{line}")
+        simulate(FakeSession(settings=settings), test, tmp_path, start=opened)
+
+    def test_an_office_file_that_cannot_open_says_why(self, tmp_path: Path) -> None:
+        deck = replace(chunk("plan"), place=SlideRange(3, 3))
+
+        def fail(_words, _file, _cwd=None) -> None:
+            raise editor.EditorError("Cannot run xdg-open")
+
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                window.open_in_editor(deck)
+            await user.should_see("Cannot run xdg-open")
+
+        simulate(FakeSession(), test, tmp_path, start=fail)
+
     def test_nothing_marked_opens_nothing(self, tmp_path: Path) -> None:
         opened = Opened()
 
@@ -628,6 +668,10 @@ class TestChat:
             await user.should_see("[1] src/alpha.py:1-2", marker="source")
             assert session.asked
             assert "disable" in window.source_open.props
+            # The list of sources folds away, and opens again.
+            assert window.source_box.value is True
+            window.source_box.set_value(False)
+            window.source_box.set_value(True)
             user.find(marker="source").click()
             await user.should_see("/tree/src/alpha.py:1-2", marker="source-title")
             assert "disable" not in window.source_open.props
@@ -675,7 +719,38 @@ class TestChat:
             window.question.set_value("what resets?")
             await window.ask()
             await user.should_see("Streamed first.")
-            assert window._stream is not None and window._stream.shown
+            assert (
+                window.conversation._stream is not None
+                and window.conversation._stream.shown
+            )
+
+        simulate(session, test, tmp_path)
+
+    def test_the_chat_follows_a_growing_reply(self, tmp_path: Path) -> None:
+        """The chat stayed where it was while a reply grew below the screen."""
+        session = FakeSession()
+        source = chunk("alpha")
+        block = AnswerBlock(kind="prose", parts=(AnswerPart("Streamed.", (source,)),))
+        session.answer = answered([source], [block])
+        scripts: list[str] = []
+
+        async def test(user: User, window: app.Window) -> None:
+            window.messages.client.run_javascript = (  # type: ignore[method-assign]
+                lambda code, **_kw: scripts.append(code)
+            )
+            window.question.set_value("why?")
+            await window.ask()
+            target = f"getHtmlElement({window.messages.id})"
+            for _ in range(50):
+                follows = [code for code in scripts if target in code]
+                if len(follows) >= 3:
+                    break
+                await asyncio.sleep(0.02)
+            # The question goes to the end. A growing reply follows while
+            # the box remembers that the person is at the end.
+            assert "if (true ||" in follows[0]
+            assert all("if (false ||" in code for code in follows[1:])
+            assert all('e.dataset.ishFollow === "yes"' in code for code in follows)
 
         simulate(session, test, tmp_path)
 
@@ -727,11 +802,14 @@ class TestChat:
                 window.new_chat()
             window.question.set_value("first?")
             await window.ask()
-            assert window.chat is not None and window.chat.last is not None
+            assert (
+                window.conversation is not None
+                and window.conversation.chat.last is not None
+            )
             with user:
                 window.show_source(chunk("alpha"))
             user.find(marker="new-chat").click()
-            assert window.chat.last is None
+            assert window.conversation.chat.last is None
             await user.should_not_see("first?")
             await user.should_not_see(marker="source")
             assert window.source_preview.content == ""
@@ -840,12 +918,12 @@ class TestRemote:
 
     def test_a_server_that_cannot_be_reached_says_why(self, tmp_path: Path) -> None:
         def refuse() -> FakeRemote:
-            raise ChunkSourceError("Sign in first: ish remote login")
+            raise ChunkSourceError("The URL of the server is not an http or https URL.")
 
         async def test(user: User, window: app.Window) -> None:
             with user:
                 window.toggle_remote()
-            await user.should_see("Sign in first")
+            await user.should_see("not an http or https URL")
             assert not window.remote_on
 
         simulate(with_server(), test, tmp_path, connect=refuse)
@@ -897,6 +975,26 @@ class TestRemote:
             start=opened,
             connect=FakeRemote,
         )
+
+    def test_an_office_file_of_the_server_opens_as_text(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+        opened = Opened()
+        deck = replace(chunk("remote"), path=Path("plan.pptx"), place=SlideRange(2, 2))
+        server = FakeRemote([deck])
+
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                window.toggle_remote()
+            await typed(window, "rem", "remote")
+            with user:
+                window.open_selected()
+            ((words, file),) = opened.commands
+            assert Path(file).name == "plan-1-2.txt"
+            assert Path(file).read_text() == "server text of remote"
+
+        simulate(with_server(), test, tmp_path, start=opened, connect=lambda: server)
 
     def test_a_result_the_server_sent_no_text_for_opens_its_link(
         self, tmp_path: Path
@@ -1855,6 +1953,307 @@ class TestService:
         monkeypatch.setattr(services, "manager", lambda: "the manager")
         window = app.Window(FakeSession(), config_path=tmp_path / "c.toml")
         assert window._services == "the manager"
+
+
+class Desk:
+    """Stand in for the sign-in of a server, as ish remote login uses it."""
+
+    host = "docs.example.invalid"
+
+    def __init__(
+        self,
+        methods: Sequence[str] = ("ldap",),
+        problem: str = "",
+        refuse: str = "",
+        kept: bool = True,
+        signed: SignedIn | None = None,
+        unreadable: bool = False,
+    ) -> None:
+        self._signed = signed
+        self._unreadable = unreadable
+        self._methods = list(methods)
+        self._problem = problem
+        self._refuse = refuse
+        self._kept = kept
+        self.tries: list[tuple[str, str, str]] = []
+        self.signed_out = False
+
+    def methods(self) -> list[str]:
+        return self._methods
+
+    def password_problem(self) -> str:
+        return self._problem
+
+    def sign_in(self, method: str, user: str, password: str) -> SignedIn:
+        self.tries.append((method, user, password))
+        if self._refuse:
+            raise LoginError(self._refuse)
+        return SignedIn(user, 2_000_000_000.0)
+
+    def sign_out(self) -> bool:
+        self.signed_out = True
+        self._signed = None
+        return self._kept
+
+    def signed_in(self) -> SignedIn | None:
+        if self._unreadable:
+            raise LoginError("The token file is not JSON.")
+        if self.tries and not self._refuse:
+            return SignedIn(self.tries[-1][1], 2_000_000_000.0)
+        return self._signed
+
+
+async def until_seen(user: User, marker: str) -> None:
+    """Wait for an element of a dialog that fills on a thread."""
+    for _ in range(100):
+        try:
+            await user.should_see(marker=marker, retries=1)
+            return
+        except AssertionError:
+            await asyncio.sleep(0.02)
+    raise AssertionError(f"{marker} never showed.")
+
+
+class TestSignIn:
+    """The window could reach a server, and sign in to none."""
+
+    def test_signing_in_keeps_no_password_and_reads_the_server(
+        self, tmp_path: Path
+    ) -> None:
+        desk = Desk()
+        made: list[int] = []
+
+        def connect() -> FakeRemote:
+            made.append(1)
+            return FakeRemote()
+
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                window.sign_in()
+            await until_seen(user, "sign-in-user")
+            await user.should_see("Sign in to docs.example.invalid")
+            # One method needs no choice, so its field stays hidden.
+            await user.should_not_see(marker="sign-in-method")
+            user.find(marker="sign-in-user").type("dave")
+            user.find(marker="sign-in-password").type("secret")
+            user.find(marker="sign-in-go").click()
+            for _ in range(100):
+                if window.remote_on:
+                    break
+                await asyncio.sleep(0.02)
+            assert desk.tries == [("ldap", "dave", "secret")]
+            assert window_field(user, "sign-in-password").value == ""
+            assert window.remote_on and made == [1]
+            await user.should_see("Signed in to docs.example.invalid as dave.")
+
+        simulate(
+            with_server(), test, tmp_path, make_login=lambda _s: desk, connect=connect
+        )
+
+    def test_a_refused_password_says_why_and_is_not_kept(self, tmp_path: Path) -> None:
+        desk = Desk(refuse="The directory refused the password.")
+
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                window.sign_in()
+            await until_seen(user, "sign-in-user")
+            user.find(marker="sign-in-user").type("dave")
+            user.find(marker="sign-in-password").type("wrong")
+            user.find(marker="sign-in-password").trigger("keydown.enter")
+            for _ in range(100):
+                if desk.tries:
+                    break
+                await asyncio.sleep(0.02)
+            await user.should_see("The directory refused the password.", retries=20)
+            assert window_field(user, "sign-in-password").value == ""
+            assert not window.remote_on
+
+        simulate(with_server(), test, tmp_path, make_login=lambda _s: desk)
+
+    def test_an_empty_field_asks_for_both(self, tmp_path: Path) -> None:
+        desk = Desk(methods=("ldap", "token"))
+
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                window.sign_in()
+            await until_seen(user, "sign-in-user")
+            assert window_field(user, "sign-in-method").visible
+            user.find(marker="sign-in-go").click()
+            await user.should_see("Give a user name and a password.", retries=20)
+            assert desk.tries == []
+
+        simulate(with_server(), test, tmp_path, make_login=lambda _s: desk)
+
+    @pytest.mark.parametrize(
+        ("desk", "said"),
+        [
+            (Desk(methods=()), "offers no sign-in"),
+            (
+                Desk(problem="No password goes over http."),
+                "No password goes over http.",
+            ),
+        ],
+    )
+    def test_no_form_when_the_server_takes_no_password(
+        self, tmp_path: Path, desk: Desk, said: str
+    ) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                window.sign_in()
+            for _ in range(100):
+                try:
+                    await user.should_see(said, retries=1)
+                    break
+                except AssertionError:
+                    await asyncio.sleep(0.02)
+            await user.should_not_see(marker="sign-in-password")
+
+        simulate(with_server(), test, tmp_path, make_login=lambda _s: desk)
+
+    def test_a_server_that_cannot_be_reached_says_so(self, tmp_path: Path) -> None:
+        def refuse(_settings: Any) -> Desk:
+            raise RuntimeError("connection refused")
+
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                window.sign_in()
+            for _ in range(100):
+                try:
+                    await user.should_see("Cannot reach the server", retries=1)
+                    return
+                except AssertionError:
+                    await asyncio.sleep(0.02)
+            raise AssertionError("no message")
+
+        simulate(with_server(), test, tmp_path, make_login=refuse)
+
+    def test_remote_with_no_login_opens_the_sign_in(self, tmp_path: Path) -> None:
+        def unsigned() -> FakeRemote:
+            raise ChunkSourceError("Set ISH_MCP_TOKEN, or run: ish remote login")
+
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                window.toggle_remote()
+            await until_seen(user, "sign-in-title")
+            assert not window.remote_on
+
+        simulate(
+            with_server(),
+            test,
+            tmp_path,
+            connect=unsigned,
+            make_login=lambda _s: Desk(),
+        )
+
+    def test_an_expired_login_in_a_search_or_a_question_opens_it(
+        self, tmp_path: Path
+    ) -> None:
+        server = FakeRemote()
+
+        def expired(*_a: Any, **_k: Any) -> Any:
+            raise ChunkSourceError(
+                "The server refused your login. Run: ish remote login"
+            )
+
+        server.find = expired
+        server.ask = expired
+        opened: list[int] = []
+
+        async def test(user: User, window: app.Window) -> None:
+            window.sign_in = lambda: opened.append(1)
+            with user:
+                window.toggle_remote()
+            # Let the search that switching starts end, so this one runs.
+            await asyncio.sleep(0.2)
+            await window.search_now("rem")
+            window.question.set_value("why?")
+            await window.ask()
+            assert len(opened) == 2
+
+        simulate(with_server(), test, tmp_path, connect=lambda: server)
+
+    def test_trees_signs_in_and_out(self, tmp_path: Path) -> None:
+        desk = Desk(signed=SignedIn("dave", 2_000_000_000.0))
+
+        async def test(user: User, window: app.Window) -> None:
+            await window.show_server()
+            await user.should_see("Signed in to docs.example.invalid as dave until")
+            user.find(marker="server-sign-in").click()
+            await until_seen(user, "sign-in-title")
+            with user:
+                window.toggle_remote()
+            assert window.remote_on
+            user.find(marker="server-sign-out").click()
+            for _ in range(100):
+                if desk.signed_out:
+                    break
+                await asyncio.sleep(0.02)
+            await user.should_see("Signed out of docs.example.invalid.", retries=20)
+            assert not window.remote_on
+            await window.show_server()
+            await user.should_see("Not signed in to docs.example.invalid.")
+
+        simulate(
+            with_server(),
+            test,
+            tmp_path,
+            make_login=lambda _s: desk,
+            connect=FakeRemote,
+        )
+
+    def test_a_login_that_cannot_be_read_says_why(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            await window.show_server()
+            await user.should_see("Cannot read the login: The token file is not JSON.")
+
+        simulate(
+            with_server(), test, tmp_path, make_login=lambda _s: Desk(unreadable=True)
+        )
+
+    def test_sign_out_with_no_token_says_so(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                await window.sign_out()
+            await user.should_see(
+                "No login token of docs.example.invalid is kept here."
+            )
+
+        simulate(with_server(), test, tmp_path, make_login=lambda _s: Desk(kept=False))
+
+    def test_sign_out_that_fails_says_why(self, tmp_path: Path) -> None:
+        def refuse(_settings: Any) -> Desk:
+            raise RuntimeError("no file")
+
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                await window.sign_out()
+            await user.should_see("Cannot sign out: no file")
+
+        simulate(with_server(), test, tmp_path, make_login=refuse)
+
+    def test_no_server_named_shows_no_sign_in(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            await window.show_server()
+            await user.should_see("No server is set.")
+            await user.should_not_see(marker="server-sign-in")
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_the_sign_in_of_the_settings_is_the_default(self, monkeypatch) -> None:
+        from ish import bootstrap
+
+        monkeypatch.setattr(
+            bootstrap, "build_login", lambda settings: ("desk", settings)
+        )
+        assert app._login_desk("settings") == ("desk", "settings")
+        assert app.needs_login(RuntimeError("run: ish remote login"))
+        assert not app.needs_login(RuntimeError("timeout"))
+
+
+def window_field(user: User, marker: str) -> Any:
+    """Return the one element with *marker*."""
+    (element,) = user.find(marker=marker).elements
+    return element
 
 
 class TestLauncher:
