@@ -1045,3 +1045,42 @@ class TestListingLines:
 
     def test_no_entry_gives_no_line(self) -> None:
         assert listing_lines([]) == []
+
+
+class TestAnswerWithoutItsSources:
+    """A window lists the sources beside the reply, so the text need not."""
+
+    def test_the_text_leaves_the_list_out_and_returns_the_sources(self) -> None:
+        from ish.application.answer import Answer, AnswerPart
+        from ish.domain.chunk import Chunk
+        from ish.interfaces.format import answer_text, format_chat
+
+        cited = Chunk(Path("/t/a.md"), "x", "section", "markdown", "Reset", 1, 3)
+        answer = Answer(
+            parts=(AnswerPart("It resets.", (cited,)),),
+            covered=True,
+            sources=(cited,),
+        )
+        text, sources = answer_text(
+            answer, "why?", lambda c: "", footnotes=False, sources=False
+        )
+        assert sources == [cited]
+        assert "## Sources" not in text and "a.md" not in text
+        assert "## Sources" in answer_text(answer, "why?", lambda c: "")[0]
+        brief, cited_brief = format_chat(
+            answer, "why?", lambda c: "", brief=True, sources=False
+        )
+        assert cited_brief == [cited] and "a.md" not in brief
+        full, _ = format_chat(answer, "why?", lambda c: "", brief=False, sources=False)
+        assert "## Sources" not in full
+
+    def test_a_question_not_covered_lists_no_closest_sources(self) -> None:
+        from ish.application.answer import Answer
+        from ish.domain.chunk import Chunk
+        from ish.interfaces.format import answer_text
+
+        near = Chunk(Path("/t/b.md"), "x", "section", "markdown", "Near", 1, 3)
+        answer = Answer(parts=(), covered=False, sources=(near,))
+        text, sources = answer_text(answer, "why?", lambda c: "", sources=False)
+        assert sources == [near]
+        assert "Closest sources" not in text

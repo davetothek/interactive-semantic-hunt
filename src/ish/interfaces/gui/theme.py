@@ -321,10 +321,12 @@ body {{ background: var(--ish-background); color: var(--ish-text); }}
 .ish-view .q-splitter {{ flex: 1 1 auto; min-height: 0; }}
 .q-splitter__panel {{ overflow: auto; min-height: 0; min-width: 0; }}
 .ish-chat {{ min-height: 0; overflow-x: hidden; }}
-/* The sidebar of sources has fixed parts, so showing a source moves
-   nothing: the list on top, the text below, each scrolling alone. */
+/* The list of sources sits on top, as tall as it is up to 40 %, and
+   the text of a source fills the rest just below it. Each scrolls
+   alone, so showing a source moves nothing. */
 .ish-sidebar {{ overflow: hidden; }}
-.ish-source-list {{ flex: 0 0 40%; overflow-y: auto; overflow-x: hidden; }}
+.ish-source-box {{ flex: 0 0 auto; max-height: 40%; overflow-y: auto; }}
+.ish-source-list {{ overflow-x: hidden; }}
 .ish-source-preview {{ flex: 1 1 0; min-height: 0; overflow-y: auto; }}
 /* Quasar scrolls a splitter half both ways in rules of its own. The
    tail of a chat bubble reaches past its edge, which gave a scroll bar

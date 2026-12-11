@@ -8,6 +8,19 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+
+- The GUI signs in to the server that `remote` names, as `ish remote
+  login` does. The Trees view says who is signed in until when, with
+  Sign in and Sign out, and the sign-in opens by itself when the server
+  asks for a login.
+
+### Changed
+
+- The chat of the GUI lists the sources of a reply in its sidebar alone,
+  not again at the end of the reply. The list of sources folds away, and
+  the text of a source shows just below it.
+
 ## 0.17.0 - 2026-12-11
 
 ### Added

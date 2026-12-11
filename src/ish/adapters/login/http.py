@@ -9,6 +9,7 @@ certificates of the system. Nothing turns that check off.
 
 import ipaddress
 import json
+import time
 from urllib.parse import urlsplit, urlunsplit
 
 from ish.adapters._http import REDIRECTS, open_without_redirects
@@ -114,6 +115,17 @@ class HttpLogin:
             self._tokens.put(self._url, saved)
         except (OSError, TokenFileError) as exc:
             raise LoginError(f"Cannot keep the login token: {exc}") from exc
+        return SignedIn(saved.user, saved.expires)
+
+    def signed_in(self, now: float | None = None) -> SignedIn | None:
+        """Return who the kept login token is for, or None with no live token."""
+        try:
+            saved = self._tokens.get(self._url)
+        except (OSError, TokenFileError) as exc:
+            raise LoginError(str(exc)) from exc
+        moment = time.time() if now is None else now
+        if saved is None or saved.expires <= moment:
+            return None
         return SignedIn(saved.user, saved.expires)
 
     def sign_out(self) -> bool:
