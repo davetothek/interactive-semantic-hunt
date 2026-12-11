@@ -1,0 +1,372 @@
+"""Set up what works beside ish: the service, a launcher, completion, and Neovim.
+
+``ish install`` and ``ish uninstall`` go through the targets here. A
+target writes only below the home directory of the user, and needs no
+rights of an administrator. A second install changes nothing, and
+uninstall removes what install wrote and nothing else. The one file it
+leaves is the icon that the launchers of every tree share.
+
+A target reads its state from the system, and keeps no record of its
+own. The files of the shell and of Neovim come from ``clients/`` beside
+this module, which the package ships.
+"""
+
+import os
+import shutil
+import sys
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from ish.interfaces import service as services
+
+CLIENTS = Path(__file__).parent / "clients"
+
+# The shells ish has a completion for.
+SHELLS = ("zsh", "bash")
+
+# The Lua modules of the Neovim client. Each loads as ``utils.NAME``.
+NVIM_MODULES = ("ish.lua", "ish_server.lua", "ish_link.lua", "ish_ask.lua")
+
+CLIENT_GUIDE = "https://davetothek.github.io/interactive-semantic-hunt/clients/"
+
+
+class InstallError(Exception):
+    """Raise when a target cannot be installed or removed. The message says why."""
+
+
+@dataclass(frozen=True, slots=True)
+class State:
+    """Whether a target is installed, and whether it is what this ish ships."""
+
+    installed: bool
+    detail: str = ""
+    current: bool = True
+
+    def said(self) -> str:
+        """Return the state as a person reads it."""
+        if not self.installed:
+            return f"not installed, {self.detail}" if self.detail else "not installed"
+        words = ["installed"]
+        if self.detail:
+            words.append(self.detail)
+        if not self.current:
+            words.append("not current")
+        return ", ".join(words)
+
+
+class Target:
+    """One thing ``ish install`` sets up, and ``ish uninstall`` removes."""
+
+    name = ""
+    summary = ""
+
+    def state(self) -> State:
+        """Return how the target stands. Never raise."""
+        raise NotImplementedError
+
+    def steps(self) -> list[str]:
+        """Return what an install does, and do nothing."""
+        raise NotImplementedError
+
+    def install(self) -> list[str]:
+        """Install the target. Return the lines that say what happened."""
+        raise NotImplementedError
+
+    def uninstall(self) -> list[str]:
+        """Remove the target. Return the lines that say what happened."""
+        raise NotImplementedError
+
+
+def _data_home(environ: Mapping[str, str], home: Path) -> Path:
+    """Return the directory where the programs of the user keep their data."""
+    return Path(environ.get("XDG_DATA_HOME") or home / ".local" / "share")
+
+
+class Files(Target):
+    """A target that is files of the package, copied below the home directory."""
+
+    def pairs(self) -> list[tuple[Path, Path]]:
+        """Return each file of the package with the place it goes to.
+
+        Raise ``InstallError`` when this machine has no place for them.
+        """
+        raise NotImplementedError
+
+    def hints(self) -> list[str]:
+        """Return what the person does after an install, when anything."""
+        return []
+
+    def state(self) -> State:
+        try:
+            pairs = self.pairs()
+        except InstallError as exc:
+            return State(False, str(exc))
+        there = [(source, place) for source, place in pairs if place.is_file()]
+        if not there:
+            return State(False)
+        current = len(there) == len(pairs) and all(
+            source.read_bytes() == place.read_bytes() for source, place in there
+        )
+        return State(True, str(pairs[0][1].parent), current)
+
+    def steps(self) -> list[str]:
+        return [f"write {place}" for _source, place in self.pairs()]
+
+    def install(self) -> list[str]:
+        lines = []
+        for source, place in self.pairs():
+            try:
+                place.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, place)
+            except OSError as exc:
+                raise InstallError(f"Cannot write {place}: {exc}") from exc
+            lines.append(f"Wrote {place}")
+        return lines + self.hints()
+
+    def uninstall(self) -> list[str]:
+        lines = []
+        for _source, place in self.pairs():
+            if not place.is_file():
+                continue
+            try:
+                place.unlink()
+            except OSError as exc:
+                raise InstallError(f"Cannot remove {place}: {exc}") from exc
+            lines.append(f"Removed {place}")
+        return lines or [f"{self.name} is not installed."]
+
+
+class Completion(Files):
+    """The shell finishes a filter word on the command line."""
+
+    name = "completion"
+    summary = "the shell finishes a filter word, for zsh and bash"
+
+    def __init__(
+        self,
+        shell: str = "",
+        environ: Mapping[str, str] | None = None,
+        home: Path | None = None,
+    ) -> None:
+        self._environ = os.environ if environ is None else environ
+        self._home = home or Path.home()
+        self.shell = shell or Path(self._environ.get("SHELL", "")).name
+
+    def pairs(self) -> list[tuple[Path, Path]]:
+        data = _data_home(self._environ, self._home)
+        if self.shell == "zsh":
+            return [(CLIENTS / "shell" / "_ish", data / "zsh/site-functions/_ish")]
+        if self.shell == "bash":
+            place = data / "bash-completion" / "completions" / "ish"
+            return [(CLIENTS / "shell" / "ish.bash", place)]
+        named = f"the shell {self.shell}" if self.shell else "this shell"
+        raise InstallError(
+            f"ish has no completion for {named}. Name one of "
+            f"{' and '.join(SHELLS)}: --shell zsh"
+        )
+
+    def hints(self) -> list[str]:
+        ((_source, place),) = self.pairs()
+        if self.shell == "zsh":
+            return [
+                "zsh must read that folder. Add this line to ~/.zshrc, "
+                "before compinit, when it does not:",
+                f"  fpath=({place.parent} $fpath)",
+            ]
+        return [
+            "bash-completion reads that folder. Without bash-completion, "
+            "add this line to ~/.bashrc:",
+            f"  source {place}",
+        ]
+
+
+class Nvim(Files):
+    """The Neovim client: the picker, the server, links, and questions."""
+
+    name = "nvim"
+    summary = "the Neovim client: an fzf-lua picker, links, and questions"
+
+    def __init__(
+        self,
+        environ: Mapping[str, str] | None = None,
+        home: Path | None = None,
+        platform: str = sys.platform,
+    ) -> None:
+        self._environ = os.environ if environ is None else environ
+        self._home = home or Path.home()
+        self._platform = platform
+
+    def _directories(self) -> tuple[Path, Path]:
+        """Return the data directory and the config directory of Neovim."""
+        app = self._environ.get("NVIM_APPNAME") or "nvim"
+        if self._platform == "win32":
+            local = Path(
+                self._environ.get("LOCALAPPDATA") or self._home / "AppData" / "Local"
+            )
+            return local / f"{app}-data", local / app
+        config = Path(self._environ.get("XDG_CONFIG_HOME") or self._home / ".config")
+        return _data_home(self._environ, self._home) / app, config / app
+
+    def pairs(self) -> list[tuple[Path, Path]]:
+        data, _config = self._directories()
+        # A package that Neovim loads at its start, with no plugin manager.
+        folder = data / "site" / "pack" / "ish" / "start" / "ish" / "lua" / "utils"
+        return [(CLIENTS / "nvim" / name, folder / name) for name in NVIM_MODULES]
+
+    def hints(self) -> list[str]:
+        lines = [
+            "Neovim loads the client at its next start. Bind it in your "
+            "config, for example:",
+            "  vim.keymap.set('n', '<leader>fi', function() "
+            "require('utils.ish').search() end)",
+            "  vim.keymap.set('n', '<leader>fa', function() "
+            "require('utils.ish_ask').ask() end)",
+            f"The picker needs fzf-lua. See {CLIENT_GUIDE}",
+        ]
+        _data, config = self._directories()
+        own = config / "lua" / "utils" / "ish.lua"
+        if own.is_file():
+            lines.append(
+                f"{own} is a copy of your own, which Neovim loads first. "
+                "Remove it to use this one."
+            )
+        return lines
+
+    def uninstall(self) -> list[str]:
+        lines = super().uninstall()
+        data, _config = self._directories()
+        # Remove the package when nothing else is in it.
+        package = data / "site" / "pack" / "ish"
+        folder = self.pairs()[0][1].parent
+        while folder != package.parent and folder.is_dir():
+            if any(folder.iterdir()):
+                break
+            folder.rmdir()
+            folder = folder.parent
+        return lines
+
+
+class Service(Target):
+    """ish serve as a service of the user, which keeps ``serve_trees`` current."""
+
+    name = "service"
+    summary = "ish serve as a service of the user, which starts at login"
+
+    def __init__(
+        self,
+        manager: Any = None,
+        trees: Callable[[], Sequence[Path]] = services.served,
+        environ: Mapping[str, str] | None = None,
+    ) -> None:
+        self._given = manager
+        self._trees = trees
+        self._environ = os.environ if environ is None else environ
+
+    def _manager(self) -> Any:
+        return self._given or services.manager()
+
+    def state(self) -> State:
+        try:
+            state = self._manager().state()
+        except Exception as exc:
+            return State(False, f"cannot read the service: {exc}")
+        if not state.installed:
+            return State(False)
+        if not state.enabled:
+            return State(True, "does not start at login", current=False)
+        return State(True, "running" if state.running else "stopped")
+
+    def steps(self) -> list[str]:
+        return [
+            "install the service, and start it now and at each login: "
+            + " ".join(services.command())
+        ]
+
+    def install(self) -> list[str]:
+        if not self._trees():
+            raise InstallError(
+                "Add a tree first, which the service keeps current: "
+                "ish service add PATH"
+            )
+        try:
+            self._manager().install(self._environ.get("PATH", ""))
+        except services.ServiceError as exc:
+            raise InstallError(str(exc)) from exc
+        return ["Installed. The service starts now, and at each login."]
+
+    def uninstall(self) -> list[str]:
+        try:
+            self._manager().uninstall()
+        except services.ServiceError as exc:
+            raise InstallError(str(exc)) from exc
+        return ["Removed the service."]
+
+
+class Launcher(Target):
+    """A launcher of the window of one tree, in the application menu."""
+
+    name = "launcher"
+    summary = "a launcher of the window of a tree, in the application menu"
+
+    def __init__(
+        self,
+        tree: Path,
+        placed: Callable[[Path], Path] | None = None,
+        make: Callable[[Path], Path] | None = None,
+    ) -> None:
+        self._tree = tree
+        self._placed = placed
+        self._make = make
+
+    def _place(self) -> Path:
+        if self._placed is not None:
+            return self._placed(self._tree)
+        from ish.interfaces.gui import launcher
+
+        return launcher.placed(self._tree)
+
+    def state(self) -> State:
+        place = self._place()
+        if not place.exists():
+            return State(False, f"for {self._tree}")
+        return State(True, str(place))
+
+    def steps(self) -> list[str]:
+        return [f"write {self._place()}"]
+
+    def install(self) -> list[str]:
+        from ish.interfaces.gui import launcher
+
+        if not self._tree.is_dir():
+            raise InstallError(f"{self._tree} is no directory.")
+        try:
+            written = (self._make or launcher.install_for)(self._tree)
+        except launcher.LauncherError as exc:
+            raise InstallError(str(exc)) from exc
+        return [f"Wrote {written}"]
+
+    def uninstall(self) -> list[str]:
+        place = self._place()
+        if not place.exists():
+            return [f"{self.name} is not installed."]
+        try:
+            # The launcher of macOS is a folder.
+            if place.is_dir():
+                shutil.rmtree(place)
+            else:
+                place.unlink()
+        except OSError as exc:
+            raise InstallError(f"Cannot remove {place}: {exc}") from exc
+        return [f"Removed {place}"]
+
+
+def targets(tree: Path, shell: str = "") -> dict[str, Target]:
+    """Return every target by its name, in the order a person reads them.
+
+    *tree* is the tree of the launcher, and *shell* the shell of the
+    completion, or nothing for the shell of the user.
+    """
+    found: list[Target] = [Service(), Launcher(tree), Completion(shell), Nvim()]
+    return {target.name: target for target in found}

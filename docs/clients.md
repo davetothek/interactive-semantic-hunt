@@ -8,8 +8,15 @@ settings. See [open the window](usage.md#open-the-window).
 
 ## Use from Neovim
 
-`contrib/nvim/ish.lua` is an fzf-lua picker. Copy it to `lua/utils/ish.lua` and
-bind it:
+`ish install nvim` copies the Neovim client into a package that Neovim
+loads at its start, with no plugin manager. `ish uninstall nvim` removes
+it. The modules load as `utils.ish`, `utils.ish_server`, `utils.ish_link`,
+and `utils.ish_ask`. A copy of your own in the config of Neovim, such as
+`lua/utils/ish.lua`, loads first, so remove an older copy. An update of
+ish leaves the package as it was: `ish doctor` says when it is older than
+ish, and `ish install nvim` writes it again.
+
+`ish.lua` is an fzf-lua picker. Bind it:
 
 ```lua
 map('n', '<leader>fi', function() require('utils.ish').search() end,
@@ -34,12 +41,12 @@ Saving a buffer tells the server to refresh, once a search has started it,
 so an edit is searchable moments after the save. The server would otherwise
 notice on its next poll, up to `refresh_seconds` later.
 
-`contrib/nvim/ish_server.lua` keeps one `ish-mcp` process per session. It
+`ish_server.lua` keeps one `ish-mcp` process per session. It
 starts on the first search and is reused after that, which cuts a keystroke
-from about 500 ms to about 150 ms. Copy it beside the picker.
+from about 500 ms to about 150 ms.
 
-`contrib/nvim/ish_link.lua` opens a source of an answer at the lines it
-names. Copy it to `lua/utils/ish_link.lua` and bind it to `gf`:
+`ish_link.lua` opens a source of an answer at the lines it
+names. Bind it to `gf`:
 
 ```lua
 map('n', 'gf', function() require('utils.ish_link').follow() end,
@@ -73,8 +80,7 @@ require('utils.ish_link').token_origins = { 'https://docs.example.com' }
 
 curl reads the header from stdin, so the token is not on its command line.
 
-`contrib/nvim/ish_ask.lua` asks a question and opens the answer in a split.
-Copy it to `lua/utils/ish_ask.lua`, beside the link opener, and bind it:
+`ish_ask.lua` asks a question and opens the answer in a split. Bind it:
 
 ```lua
 map('n', '<leader>fa', function() require('utils.ish_ask').ask() end,
