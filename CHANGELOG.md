@@ -8,6 +8,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.17.0 - 2026-12-11
+
 ### Added
 
 - `ish gui PATH --install-launcher` puts a launcher of the tree in the
