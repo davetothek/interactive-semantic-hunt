@@ -26,12 +26,13 @@ than one merged release, a forced push, and every command that discards
 uncommitted work, and `guard_version`
 blocks a version bump outside a release branch. `poe hooks` tests them.
 
-## The four interfaces
+## The five interfaces
 
 | | run with | notes |
 |---|---|---|
 | CLI | `ish "query" path` | one shot, ~380 ms including interpreter start |
 | TUI | `ish -i path` | the primary one, an `fzf`-style picker |
+| GUI | `ish gui path` | a NiceGUI desktop window: search, chat, trees, and settings |
 | MCP | `ish-mcp` | resident, ~58 ms a call, for an agent or an editor |
 | Python | `from ish.interfaces.python.api import Ish` | holds the index open |
 
@@ -39,7 +40,7 @@ blocks a version bump outside a release branch. `poe hooks` tests them.
 The first finishes a filter word rather than searching. The second keeps
 the indexes of a tree current and answers no query: it writes a status
 file the clients read, and a client that finds a live one refreshes
-nothing itself. `Ish` is the session the other three are built on. Nothing
+nothing itself. `Ish` is the session the other four are built on. Nothing
 beyond these is built. `ish-mcp --http` serves the MCP tools over HTTP
 behind a bearer token, and a REST API stays out by decision.
 
@@ -159,6 +160,14 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/cli/complete.py` | `ish-complete` entry point |
 | Interface | `src/ish/interfaces/cli/terminal.py` | An answer rendered for a terminal, and the grey of the timing table |
 | Interface | `src/ish/interfaces/tui/app.py` | Textual TUI (`ish -i`) |
+| Interface | `src/ish/interfaces/copies.py` | A private copy of the text of a source of a server, for an editor |
+| Interface | `src/ish/interfaces/worker.py` | `DaemonWorker`, the one search thread of the TUI and the GUI |
+| Interface | `src/ish/interfaces/gui/app.py` | NiceGUI window (`ish gui`): the four views |
+| Interface | `src/ish/interfaces/gui/editor.py` | Open a result in VS Code, a running Neovim, or a command |
+| Interface | `src/ish/interfaces/gui/config.py` | Write one option to the config file of the user |
+| Interface | `src/ish/interfaces/gui/theme.py` | Gruvbox with hard contrast, dark and light |
+| Interface | `src/ish/interfaces/gui/launcher.py` | A launcher in the application menu of Linux |
+| Interface | `src/ish/interfaces/cli/gui.py` | `ish gui` entry point |
 | Interface | `src/ish/interfaces/mcp/protocol.py` | MCP JSON-RPC dispatch |
 | Interface | `src/ish/interfaces/mcp/transport.py` | MCP framing: stdio, and HTTP behind a token |
 | Interface | `src/ish/interfaces/mcp/server.py` | MCP tools (`ish-mcp`) |

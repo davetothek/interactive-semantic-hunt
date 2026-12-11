@@ -8,6 +8,48 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+
+- `ish gui PATH` opens a desktop window of a tree, with four views:
+  Search, Chat, Trees, and Settings. Install it with the `gui` extra.
+  Search shows the results and a preview as you type. Enter opens a
+  result in the default application, or with the command that `editor`
+  names, such as `code -g {file}:{line}`. Chat streams each answer and
+  shows its sources. The Settings view writes each change to the config
+  file of the user and keeps its comments.
+- The chat of the GUI lists the sources of each answer in a sidebar,
+  which shows the text of a source. A reply says what the model does
+  while it waits, and a name with underscores, such as a register, keeps
+  them. Type and label filters narrow the search and the chat.
+- The GUI has four color schemes, Gruvbox, Solarized, Nord, and
+  Catppuccin, each dark and light. `gui_scheme` chooses one, and
+  `gui_code_style` names any Pygments style for the code. The toggle in
+  the status bar goes from system to dark to light, and `gui_theme`
+  keeps the choice.
+- `ish gui PATH --install-launcher` puts a launcher of the tree in the
+  application menu of a Linux desktop. `--browser` shows the window in a
+  tab of the web browser.
+- The Remote button in the status bar of the GUI changes between this
+  machine and the server that `remote` names. Search and chat then read
+  the server, and a result opens its link. `gui_remote` keeps the choice.
+- The `gui-qt` and `gui-gtk` extras draw the GUI in a desktop window on
+  Linux. Without either, it opens in a browser tab.
+- On Linux, the system mode of the theme reads the dark preference of
+  the desktop from `GTK_THEME`, gsettings, or the GTK settings file. A
+  window manager such as sway runs no portal that tells the window.
+- The Trees view of the GUI opens another tree of this machine: a typed
+  path, the folder picker of the system, or a tree opened last. The
+  status bar names the tree, and its menu opens another. The GUI indexes
+  a tree only when Refresh asks for it, and searches what is stored.
+- The GUI remembers its view, its icon bar, its side, the filters of
+  each side, and the trees opened last in the state directory,
+  `~/.local/state/ish/gui.json`, and leaves the config file alone. `gui_view` opens a fixed view in place of the
+  last. The Settings view shows the options of the window first.
+- A launcher keeps the `PATH` of the shell that made it, so the GUI
+  finds a command such as `claude` that a tool manager puts on it.
+- `editor`, `gui_theme`, `gui_scheme`, `gui_code_style`, and `gui_view`
+  are new options.
+
 ## 0.16.2 - 2026-12-10
 
 ### Changed

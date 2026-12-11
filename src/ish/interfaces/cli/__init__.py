@@ -15,11 +15,12 @@ STOPPED = 130
 def run(argv: list[str] | None = None) -> int:
     """Run the program the first word names. Return an exit code.
 
-    ``mcp``, ``serve``, and ``complete`` are programs of their own, which
-    ``ish-mcp``, ``ish-serve``, and ``ish-complete`` also start. ``remote``
-    is the program that reads the tree of a server. Every other line
-    goes to the search program. The name is not ``main``,
-    because that is the module of the search program in this package.
+    ``mcp``, ``serve``, ``complete``, and ``gui`` are programs of their own,
+    which ``ish-mcp``, ``ish-serve``, ``ish-complete``, and ``ish-gui`` also
+    start. ``remote`` is the program that reads the tree of a server.
+    Every other line goes to the search program. The name is not
+    ``main``, because that is the module of the search program in this
+    package.
 
     Ctrl-C stops the program with ``STOPPED`` and one line on stderr, in
     place of a traceback. What the program stopped keeps what it stored:
@@ -52,6 +53,10 @@ def _program(words: list[str]) -> int:
         from ish.interfaces.mcp import server
 
         return server.main(words[1:], prog="ish mcp")
+    if command == "gui":
+        from ish.interfaces.cli import gui
+
+        return gui.main(words[1:])
     if command == "remote":
         from ish.interfaces.cli import remote
 

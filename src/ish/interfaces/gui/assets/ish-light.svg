@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<defs><clipPath id="glass"><circle cx="112" cy="112" r="63"/></clipPath></defs>
+<rect width="256" height="256" rx="56" fill="#f9f5d7"/>
+<circle cx="112" cy="112" r="72" fill="#fbf1c7"/>
+<g clip-path="url(#glass)">
+ <g transform="translate(112 116) scale(0.85) translate(-112 -112)">
+  <g stroke="#a89984" stroke-width="7" stroke-linecap="round"><line x1="112" y1="64" x2="148" y2="96"/><line x1="84" y1="102" x2="66" y2="148"/></g>
+  <g stroke="#076678" stroke-width="9" stroke-linecap="round"><line x1="112" y1="64" x2="84" y2="102"/><line x1="84" y1="102" x2="112" y2="148"/></g>
+  <g fill="#a89984"><circle cx="148" cy="96" r="10"/><circle cx="66" cy="148" r="10"/></g>
+  <g fill="#076678"><circle cx="112" cy="64" r="12"/><circle cx="84" cy="102" r="12"/></g>
+  <circle cx="112" cy="148" r="16" fill="#af3a03"/>
+ </g>
+</g>
+<line x1="168" y1="168" x2="216" y2="216" stroke="#b57614" stroke-width="26" stroke-linecap="round"/>
+<circle cx="112" cy="112" r="72" fill="none" stroke="#b57614" stroke-width="18"/>
+</svg>
