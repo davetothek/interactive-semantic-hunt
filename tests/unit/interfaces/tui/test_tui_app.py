@@ -1188,6 +1188,63 @@ class TestTypingBeforeTheIndexOpens:
         run(body())
 
 
+class TestAMessageAfterTheWindowClosed:
+    """A highlight of the list raised NoMatches when the window had closed.
+
+    A window that closes removes its widgets, and still handles the
+    messages on their way. Each one that draws in the preview pane then
+    found no pane.
+    """
+
+    @staticmethod
+    async def _closed(app: IshApp, pilot) -> None:
+        """Open the index, then take the pane away as a closing window does."""
+        await _ready(app, pilot)
+        await pilot.pause()
+        await app.query_one("#preview-pane", Static).remove()
+
+    def test_a_highlight_of_the_list_draws_nothing(self) -> None:
+        app = IshApp(FakeSession(), Path("."))
+
+        async def body() -> None:
+            async with app.run_test() as pilot:
+                await self._closed(app, pilot)
+                app.query_one(OptionList).highlighted = 1
+                await pilot.pause()
+
+        run(body())
+
+    def test_a_search_with_no_result_draws_nothing(self) -> None:
+        app = IshApp(FakeSession(), Path("."))
+
+        async def body() -> None:
+            async with app.run_test() as pilot:
+                await self._closed(app, pilot)
+                app._populate_results([], show_scores=False)
+                assert app._current_results == []
+
+        run(body())
+
+    def test_the_index_thread_draws_nothing(self) -> None:
+        app = IshApp(FakeSession(), Path("."))
+
+        async def body() -> None:
+            async with app.run_test() as pilot:
+                await self._closed(app, pilot)
+                app._current_results = []
+                app._index_ready = app._stored_ready = False
+                app._show_status("Embedded 1 of 2 chunks")
+                app._on_index_error("no backend")
+                app._on_stored_ready([chunk("alpha")])
+                app._on_index_ready()
+                # Neither took the index as open: nothing shows it.
+                assert app._stored_ready is False
+                assert app._index_ready is False
+                assert app._current_results == []
+
+        run(body())
+
+
 class TestWorkerErrors:
     """Verify a failure on the search thread reaches the caller."""
 

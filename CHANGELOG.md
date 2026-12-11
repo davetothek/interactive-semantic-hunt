@@ -44,6 +44,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   not again at the end of the reply. The list of sources folds away, and
   the text of a source shows just below it.
 
+### Fixed
+
+- The picker no longer raises `NoMatches` when it closes as the results
+  show. A highlight of the list, or a step of the index, that arrives
+  after the picker closed now draws nothing.
+
 ## 0.17.0 - 2026-12-11
 
 ### Added

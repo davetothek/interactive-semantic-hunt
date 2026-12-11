@@ -225,10 +225,31 @@ class IshApp(App[Match | None]):
         if self._current_results:
             self.sub_title = f"{message}..."
             return
-        self.query_one("#preview-pane", Static).update(f"{message}...")
+        self._say(f"{message}...")
+
+    def _pane(self) -> Static | None:
+        """Return the preview pane, or None once the interface has closed.
+
+        An interface that closes removes its widgets, and still handles
+        the messages on their way: a highlight of the list, or a step of
+        the index. Each finds no pane to draw in, and raising then would
+        fail the picker on the way out.
+        """
+        try:
+            return self.query_one("#preview-pane", Static)
+        except NoMatches:
+            return None
+
+    def _say(self, message: str) -> None:
+        """Write *message* in the preview pane, while the interface has one."""
+        pane = self._pane()
+        if pane is not None:
+            pane.update(message)
 
     def _on_stored_ready(self, chunks: Sequence[Chunk]) -> None:
         """Show what the index held before this run, and answer from it."""
+        if self._pane() is None:
+            return
         self._stored_ready = True
         typed = self.query_one(Input).value
         if typed.strip():
@@ -238,20 +259,20 @@ class IshApp(App[Match | None]):
 
     def _on_index_ready(self) -> None:
         """Show what the index holds, and answer anything typed meanwhile."""
+        if self._pane() is None:
+            return
         self._index_ready = True
         typed = self.query_one(Input).value
         if typed.strip():
             # Something was typed while the index opened. Answer it.
             self.do_search(typed)
             return
-        self.query_one("#preview-pane", Static).update("Index built. Ready to search!")
+        self._say("Index built. Ready to search!")
         self._show_listing(self._all_chunks)
 
     def _on_index_error(self, error: str) -> None:
         """Called if background indexing fails."""
-        self.query_one("#preview-pane", Static).update(
-            f"Error building index:\n{error}"
-        )
+        self._say(f"Error building index:\n{error}")
 
     def _show_listing(self, chunks: Sequence[Chunk], described: str = "") -> None:
         """List the chunks the filters allow, one page at a time.
@@ -300,12 +321,14 @@ class IshApp(App[Match | None]):
             option_list.highlighted = 0
             self._update_preview(0)
         else:
-            self.query_one("#preview-pane", Static).update("No results found.")
+            self._say("No results found.")
 
     def _update_preview(self, index: int) -> None:
         """Update the preview pane for the highlighted chunk."""
+        pane = self._pane()
         if (
-            not self._current_results
+            pane is None
+            or not self._current_results
             or index < 0
             or index >= len(self._current_results)
         ):
@@ -327,7 +350,7 @@ class IshApp(App[Match | None]):
             start_line=chunk.start_line,
             word_wrap=True,
         )
-        self.query_one("#preview-pane", Static).update(syntax)
+        pane.update(syntax)
 
     def _syntax_theme(self) -> str:
         """Return the Pygments theme that pairs with the active theme.
