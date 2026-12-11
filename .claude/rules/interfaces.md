@@ -93,6 +93,20 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 - Whether the service is installed comes from the system. Whether a
   server runs comes from the status files.
 
+## Install
+
+- `ish install` and `ish uninstall` go through the targets of
+  `src/ish/interfaces/install.py`. A target writes below the home
+  directory of the user alone, and needs no rights of an administrator.
+- A target reads its state from the system. It keeps no record of what
+  it installed.
+- A second install changes nothing. Uninstall removes what install
+  wrote, and no file of the user.
+- A target never edits a config file of the user, such as `~/.zshrc` or
+  the config of Neovim. It prints the line to add.
+- A file that a target copies lives under `src/ish/interfaces/clients/`
+  and ships in the package. `TestThePackageShipsItsClients` checks it.
+
 ## GUI
 
 - NiceGUI, pywebview, and tomlkit load only in `ish gui`. A search must

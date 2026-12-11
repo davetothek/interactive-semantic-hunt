@@ -9,8 +9,9 @@ from pathlib import Path
 
 import pytest
 
-SCRIPT = Path(__file__).resolve().parents[3] / "contrib" / "shell" / "ish.bash"
-ZSH_SCRIPT = Path(__file__).resolve().parents[3] / "contrib" / "shell" / "_ish"
+CLIENTS = Path(__file__).resolve().parents[3] / "src" / "ish" / "interfaces" / "clients"
+SCRIPT = CLIENTS / "shell" / "ish.bash"
+ZSH_SCRIPT = CLIENTS / "shell" / "_ish"
 
 
 @pytest.fixture()

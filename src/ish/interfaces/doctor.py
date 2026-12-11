@@ -16,6 +16,7 @@ from typing import Any
 
 from ish import bootstrap
 from ish.interfaces import heartbeat
+from ish.interfaces import install as installs
 from ish.interfaces import service as services
 from ish.interfaces.service import ago
 from ish.settings import (
@@ -36,6 +37,9 @@ INFO = "info"
 LEVELS = (INFO, OK, WARN, FAIL)
 
 PACKAGE = "interactive-semantic-hunt"
+
+# The area of the report for each client that ish install copies.
+CLIENT_AREAS = {"completion": "Completion", "nvim": "Neovim"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -239,7 +243,7 @@ def check_service(manager: Any = None) -> list[Check]:
                 "Service",
                 WARN,
                 f"The service does not start at login, {named}.",
-                "Run: ish service install",
+                "Run: ish install service",
             )
         ]
     if state.running:
@@ -258,9 +262,36 @@ def check_service(manager: Any = None) -> list[Check]:
             "Service",
             INFO,
             "ish serve does not run as a service.",
-            "Run: ish service add PATH, then ish service install",
+            "Run: ish service add PATH, then ish install service",
         )
     ]
+
+
+def check_clients(targets: Sequence[Any] | None = None) -> list[Check]:
+    """Say whether each client ish install copied is the one this ish ships.
+
+    A client that is not installed gives no line: ``ish install`` lists
+    those. An update of ish leaves the copies as they were, so a copy
+    can be older than the ish that reads this.
+    """
+    report = []
+    for target in targets or (installs.Completion(), installs.Nvim()):
+        state = target.state()
+        if not state.installed:
+            continue
+        area = CLIENT_AREAS.get(target.name, target.name)
+        if state.current:
+            report.append(Check(area, OK, f"Installed in {state.detail}."))
+        else:
+            report.append(
+                Check(
+                    area,
+                    WARN,
+                    f"The files in {state.detail} are not the ones this ish ships.",
+                    f"Run: ish install {target.name}",
+                )
+            )
+    return report
 
 
 def _remote_session(settings: Settings) -> Any:
@@ -290,6 +321,7 @@ def run(
         "index": lambda: check_index(path, session),
         "servers": check_servers,
         "service": check_service,
+        "clients": check_clients,
         "remote": lambda: check_remote(settings),
     }
     report: list[Check] = []

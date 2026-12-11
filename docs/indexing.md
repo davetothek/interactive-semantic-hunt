@@ -74,7 +74,7 @@ login and keeps the trees of `serve_trees` current:
 
 ```sh
 ish service add ~/src/firmware ~/src/specs
-ish service install
+ish install service
 ish service
 ```
 
@@ -86,8 +86,8 @@ service: installed, running
 
 `add` and `remove` change `serve_trees` and start a running service
 again. `refresh` asks the trees for a refresh now. `start`, `stop`,
-`restart`, and `uninstall` do what they say. No step needs the rights of
-an administrator:
+and `restart` do what they say. `ish uninstall service` stops the service
+and removes it. No step needs the rights of an administrator:
 
 | System | The service is |
 |---|---|

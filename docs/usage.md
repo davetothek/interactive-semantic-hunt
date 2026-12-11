@@ -65,10 +65,10 @@ becomes `type:`, `lang:cp` becomes `lang:cpp`, and `under:/s` becomes
 names the rest. `ish-complete` does the work from the command line, and
 `complete_filter` does it over MCP, so any picker can call whichever it has.
 
-The shell finishes the same words on the command line. Source
-`contrib/shell/ish.bash` from `~/.bashrc`, or copy `contrib/shell/_ish` to a
-directory on zsh's `$fpath`, and `ish lang:cp<Tab>` becomes `ish lang:cpp`.
-Both call `ish-complete`, so the shell learns nothing about the languages.
+The shell finishes the same words on the command line. `ish install
+completion` sets it up for zsh or bash, and `ish lang:cp<Tab>` becomes
+`ish lang:cpp`. Both call `ish-complete`, so the shell learns nothing about
+the languages. See [set up what works beside ish](#set-up-what-works-beside-ish).
 
 `lang:`, `under:`, `type:`, and `label:` work in the query line of every interface —
 the command line, the picker, Neovim, and MCP. The words are taken out
@@ -675,9 +675,10 @@ dark preference of the desktop from `GTK_THEME`, gsettings, or the GTK
 settings file, so it follows the desktop under a window manager such as
 sway too.
 
-`ish gui PATH --install-launcher` puts a launcher of the tree in the
-application menu. A package cannot add one as it installs, so the window
-asks once, and Settings has an "Add to the menu" button:
+`ish install launcher --tree PATH` puts a launcher of the tree in the
+application menu, and `ish uninstall launcher --tree PATH` removes it. A
+package cannot add one as it installs, so the window asks once, and
+Settings has an "Add to the menu" button:
 
 | System | The launcher |
 |---|---|
@@ -688,6 +689,35 @@ asks once, and Settings has an "Add to the menu" button:
 On Linux and macOS the launcher keeps the `PATH` of the shell that made
 it, so the window finds a command such as `claude` that a tool manager
 puts on it.
+
+## Set up what works beside ish
+
+A package cannot write outside its own folder as it installs. `ish
+install` sets up the rest, and `ish uninstall` removes it:
+
+```sh
+ish install                       # each target, and whether it is installed
+ish install completion nvim       # install these
+ish install --dry-run nvim        # say what an install writes, and write nothing
+ish uninstall nvim                # remove it
+```
+
+| Target | What it sets up |
+|---|---|
+| `service` | `ish serve` as a service of the user, as [run it as a service](indexing.md#run-it-as-a-service) says |
+| `launcher` | a launcher of the window of a tree in the application menu. `--tree PATH` names the tree |
+| `completion` | the shell finishes a filter word. `--shell zsh` or `--shell bash` names a shell other than yours |
+| `nvim` | the Neovim client, as [use from Neovim](clients.md#use-from-neovim) says |
+
+Each target writes below your home directory alone, and needs no rights
+of an administrator. A second install changes nothing. The completion
+and the Neovim client are copies of files that ish ships. An update of
+ish leaves a copy as it was, so `ish install` and `ish doctor` say when
+a copy is not current, and a new install writes it again.
+
+For zsh, the completion goes to `~/.local/share/zsh/site-functions`,
+which zsh must read. `ish install completion` prints the line for
+`~/.zshrc`. For bash, it goes to the folder that bash-completion reads.
 
 ## Check the setup
 
@@ -706,7 +736,7 @@ ish doctor ~/src/firmware
   --  Servers: No ish-serve runs. A client refreshes the index itself.
       Run: ish serve PATH, to keep a tree current.
   --  Service: ish serve does not run as a service.
-      Run: ish service add PATH, then ish service install
+      Run: ish service add PATH, then ish install service
   ok  Remote: docs.example.com answers, ish 0.17.0.
 ```
 
