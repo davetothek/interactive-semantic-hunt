@@ -145,6 +145,7 @@ class Window:
         checks: Callable[[Path, Any], list[Any]] | None = None,
         service_manager: Any = None,
         make_launcher: Callable[[Path], Path] | None = None,
+        make_login: Callable[[Any], Any] | None = None,
         launcher_at: Callable[[Path], Path] | None = None,
         choose_folder: Callable[[Path], Any] | None = None,
         native: bool = False,
@@ -210,6 +211,7 @@ class Window:
         self._doctor = checks or doctor.run
         self._services = service_manager or services.manager()
         self._make_launcher = make_launcher or launcher.install_for
+        self._make_login = make_login or _login_desk
         self._launcher_at = launcher_at or launcher.placed
         self._open_session = open_session or _open_session
         self._choose_folder = choose_folder or _system_folder
@@ -305,6 +307,7 @@ class Window:
         ui.timer(0, self.load_filters, once=True)
         ui.timer(0, self.open_index, once=True)
         ui.timer(1, self.offer_launcher, once=True)
+        ui.timer(0, self.show_server, once=True)
 
     def _search_view(self) -> None:
         self.query = (
@@ -359,10 +362,18 @@ class Window:
                 split.after,
                 ui.column().classes("w-full h-full no-wrap pl-2 gap-1 ish-sidebar"),
             ):
-                ui.label("Sources").classes("text-lg")
-                self.source_list = (
-                    ui.column().classes("w-full gap-0 ish-source-list").mark("sources")
-                )
+                # The list folds away, and the preview follows it at once.
+                with (
+                    ui.expansion("Sources", value=True)
+                    .classes("w-full ish-source-box")
+                    .props("dense header-class=text-lg")
+                    .mark("sources-box") as self.source_box
+                ):
+                    self.source_list = (
+                        ui.column()
+                        .classes("w-full gap-0 ish-source-list")
+                        .mark("sources")
+                    )
                 with ui.row().classes("w-full items-center no-wrap"):
                     self.source_title = (
                         ui.label("")
@@ -486,6 +497,17 @@ class Window:
         ui.label("Recent").classes("ish-muted")
         self.recent = ui.column().classes("w-full gap-0").mark("recent")
         self._show_recent()
+        ui.separator()
+        ui.label("Server").classes("text-lg")
+        self.server_state = ui.label("").classes("ish-muted").mark("server-state")
+        self.server_buttons = ui.row().classes("gap-2")
+        with self.server_buttons:
+            ui.button("Sign in", icon="login", on_click=self.sign_in).props(
+                "no-caps outline"
+            ).mark("server-sign-in")
+            ui.button("Sign out", icon="logout", on_click=self.sign_out).props(
+                "no-caps outline"
+            ).mark("server-sign-out")
 
     def _service_view(self) -> None:
         self._service_buttons: dict[str, Any] = {}
@@ -764,6 +786,8 @@ class Window:
         except Exception as exc:
             log.debug("Traceback:", exc_info=True)
             self.status.set_text(f"The search failed: {exc}")
+            if self.remote_on and needs_login(exc):
+                self.sign_in()
             return
         if found is None or generation != self._generation:
             return
@@ -995,6 +1019,8 @@ class Window:
         except Exception as exc:
             log.debug("Traceback:", exc_info=True)
             reply.set_content(f"The question failed: {exc}")
+            if self.remote_on and needs_login(exc):
+                self.sign_in()
             return
         reply.set_content(f"{''.join(streamed)}\n{text}" if streamed else text)
         self._list_sources(question, cited)
@@ -1047,6 +1073,8 @@ class Window:
             write=write,
             footnotes=False,
             files=source.files,
+            # The sidebar lists the sources, so the reply does not.
+            sources=False,
         )
         turn = self.chat.ask(question)
         if self._stream.shown:
@@ -1059,6 +1087,7 @@ class Window:
             brief=turn.brief,
             kind_of=source.kind_of,
             files=source.files,
+            sources=False,
         )
 
     def _answer(self, asked: str, reading: Reading, short: bool) -> Any:
@@ -1222,6 +1251,157 @@ class Window:
         heartbeat.nudge(tree)
         ui.notify(f"Asked {_short(tree)} to refresh.")
         await self.show_service()
+
+    # ------------------------------------------------------------------
+    # Sign-in
+    # ------------------------------------------------------------------
+
+    async def show_server(self) -> None:
+        """Say in the Trees view whether this machine is signed in to the server."""
+        if not self.session.settings.remote:
+            self.server_state.set_text(
+                "No server is set. Name one with remote in Settings."
+            )
+            self.server_buttons.set_visibility(False)
+            return
+        loop = asyncio.get_running_loop()
+
+        def read() -> tuple[str, Any]:
+            desk = self._make_login(self.session.settings)
+            return desk.host, desk.signed_in()
+
+        try:
+            host, signed = await self._lister.submit(loop, read)
+        except Exception as exc:
+            self.server_state.set_text(f"Cannot read the login: {exc}")
+            return
+        if signed is None:
+            self.server_state.set_text(f"Not signed in to {host}.")
+        else:
+            until = time.strftime("%Y-%m-%d %H:%M", time.localtime(signed.expires))
+            self.server_state.set_text(
+                f"Signed in to {host} as {signed.user} until {until}."
+            )
+
+    def sign_in(self) -> None:
+        """Sign in to the server that ``remote`` names, as ``ish remote login`` does.
+
+        Ask for a password only once the server takes one: it offers a
+        method, and ``password_problem`` allows it. Keep no password: the
+        field is cleared after each try. The login token goes where
+        ``ish remote login`` keeps it.
+        """
+        with ui.dialog() as dialog, ui.card().classes("w-96"):
+            title = ui.label("Sign in").classes("text-lg").mark("sign-in-title")
+            said = (
+                ui.label("Asking the server...")
+                .classes("ish-muted")
+                .mark("sign-in-said")
+            )
+            form = ui.column().classes("w-full gap-2")
+        dialog.open()
+        background_tasks.create(self._fill_sign_in(dialog, title, said, form))
+
+    async def _fill_sign_in(
+        self, dialog: Any, title: Any, said: Any, form: Any
+    ) -> None:
+        """Ask the server how a user signs in, and show the form it allows."""
+        loop = asyncio.get_running_loop()
+
+        def ask() -> tuple[Any, list[str], str]:
+            desk = self._make_login(self.session.settings)
+            return desk, desk.methods(), desk.password_problem()
+
+        try:
+            desk, methods, problem = await self._lister.submit(loop, ask)
+        except Exception as exc:
+            said.set_text(f"Cannot reach the server: {exc}")
+            return
+        title.set_text(f"Sign in to {desk.host}")
+        if not methods:
+            said.set_text(
+                f"{desk.host} offers no sign-in. Ask its operator for a token, "
+                "and set ISH_MCP_TOKEN."
+            )
+            return
+        if problem:
+            said.set_text(problem)
+            return
+        said.set_text("")
+        with form:
+            method = (
+                ui.select(methods, value=methods[0], label="Method")
+                .props("dense outlined")
+                .classes("w-full")
+                .mark("sign-in-method")
+            )
+            method.set_visibility(len(methods) > 1)
+            user = (
+                ui.input("User name")
+                .props("dense outlined autofocus")
+                .classes("w-full")
+                .mark("sign-in-user")
+            )
+            password = (
+                ui.input("Password", password=True, password_toggle_button=True)
+                .props("dense outlined")
+                .classes("w-full")
+                .mark("sign-in-password")
+            )
+            with ui.row().classes("w-full justify-end"):
+                ui.button("Cancel", on_click=dialog.close).props("flat no-caps")
+                go = ui.button("Sign in").props("no-caps").mark("sign-in-go")
+
+        async def submit() -> None:
+            name = (user.value or "").strip()
+            secret = password.value or ""
+            # The password lives in the field until this call alone.
+            password.set_value("")
+            if not name or not secret:
+                said.set_text("Give a user name and a password.")
+                return
+            go.disable()
+            try:
+                signed = await self._lister.submit(
+                    loop, desk.sign_in, method.value, name, secret
+                )
+            except Exception as exc:
+                said.set_text(str(exc))
+                return
+            finally:
+                del secret
+                go.enable()
+            dialog.close()
+            ui.notify(f"Signed in to {desk.host} as {signed.user}.")
+            background_tasks.create(self.show_server())
+            # The client of the server holds the token it was built with.
+            self._remote = None
+            self.set_remote(True)
+
+        go.on_click(submit)
+        password.on("keydown.enter", submit)
+
+    async def sign_out(self) -> None:
+        """Delete the login token of the server, and read this machine again."""
+        loop = asyncio.get_running_loop()
+
+        def out() -> tuple[str, bool]:
+            desk = self._make_login(self.session.settings)
+            return desk.host, desk.sign_out()
+
+        try:
+            host, removed = await self._lister.submit(loop, out)
+        except Exception as exc:
+            ui.notify(f"Cannot sign out: {exc}", type="negative", multi_line=True)
+            return
+        self._remote = None
+        if self.remote_on:
+            self.set_remote(False)
+        background_tasks.create(self.show_server())
+        if removed:
+            ui.notify(f"Signed out of {host}.")
+        else:
+            ui.notify(f"No login token of {host} is kept here.")
 
     # ------------------------------------------------------------------
     # Launcher
@@ -1397,7 +1577,10 @@ class Window:
             try:
                 self._remote = self._connect()
             except ChunkSourceError as exc:
-                ui.notify(str(exc), type="negative", multi_line=True)
+                if needs_login(exc):
+                    self.sign_in()
+                else:
+                    ui.notify(str(exc), type="negative", multi_line=True)
                 return
         if on != self.remote_on:
             # Show the filters of the other side, and keep those of this one.
@@ -1612,6 +1795,22 @@ class Window:
             row.set_visibility(not text or text in name)
         for box, names in self._sections.values():
             box.set_value(bool(text) and any(text in n for n in names))
+
+
+def needs_login(exc: BaseException) -> bool:
+    """Return True when *exc* says the person must sign in to the server.
+
+    The client of a server names ``ish remote login`` in each error that
+    a sign-in mends: no token yet, and a login the server refused.
+    """
+    return "ish remote login" in str(exc)
+
+
+def _login_desk(settings: Any) -> Any:
+    """Return the sign-in of the server that the settings name."""
+    from ish import bootstrap
+
+    return bootstrap.build_login(settings)
 
 
 def _short(path: Path) -> str:

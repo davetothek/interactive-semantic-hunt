@@ -42,11 +42,13 @@ class StreamedAnswer:
         render: Callable[[str], str] | None = None,
         footnotes: bool = True,
         files: Files | None = None,
+        sources: bool = True,
     ) -> None:
         """Write each block through *write*, drawn by *render* when it is given.
 
         Mark citations as footnotes, or with *footnotes* False as ``[n]``,
         as a chat does. Name a file of a tree on a server through *files*.
+        With *sources* False, leave the list of sources out of the end.
         """
         self._question = question
         self._link = link
@@ -54,6 +56,7 @@ class StreamedAnswer:
         self._render = render
         self._footnotes = footnotes
         self._files = files
+        self._sources = sources
         self._mark = footnote if footnotes else spaced
         self._numbers: dict[Chunk, int] = {}
         self._shown: list[AnswerBlock] = []
@@ -97,6 +100,7 @@ class StreamedAnswer:
             kind_of=kind_of,
             footnotes=self._footnotes,
             files=self._files,
+            sources=self._sources,
         )
         return "\n".join(lines + tail)
 
@@ -108,6 +112,7 @@ class StreamedAnswer:
             kind_of=kind_of,
             footnotes=self._footnotes,
             files=self._files,
+            sources=self._sources,
         )
         return text
 
