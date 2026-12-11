@@ -36,6 +36,9 @@ def status_lines(manager: services.Manager, color: bool) -> list[str]:
         said, code = "installed, stopped", "33"
     else:
         said, code = "not installed", "2"
+    if state.installed and not state.enabled:
+        # Install enables a service that someone disabled.
+        said, code = f"{said}, does not start at login", "33"
     mark = f"\x1b[{code}m{said}\x1b[0m" if color else said
     lines = [f"service: {mark}"]
     trees = served()

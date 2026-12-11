@@ -242,6 +242,13 @@ class TestService:
         assert check.level == level
         assert "serve_trees" in check.detail or check.level == doctor.INFO
 
+    def test_a_disabled_service_says_how_to_enable_it(self, home: Path) -> None:
+        from ish.interfaces import service as services
+
+        (check,) = doctor.check_service(self.Manager(services.State(True, False, True)))
+        assert check.level == doctor.WARN
+        assert check.fix == "Run: ish service install"
+
     def test_trees_in_serve_trees_are_counted(self, home: Path, monkeypatch) -> None:
         from ish.interfaces import service as services
 

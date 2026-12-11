@@ -1110,11 +1110,14 @@ class Window:
             said, level = "Installed, stopped", doctor.WARN
         else:
             said, level = "Not installed", doctor.INFO
+        if state.installed and not state.enabled:
+            said, level = f"{said}, does not start at login", doctor.WARN
         self.service_state.set_text(said)
         self.service_state.classes(replace=f"ish-level-{level} font-medium")
         allowed = {
-            # A service with no tree would have nothing to keep.
-            "install": not state.installed and bool(trees),
+            # A service with no tree would have nothing to keep. Install
+            # enables a service that someone disabled, too.
+            "install": not state.enabled and bool(trees),
             "uninstall": state.installed,
             "start": state.installed and not state.running,
             "stop": state.running,

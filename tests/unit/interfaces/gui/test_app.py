@@ -1707,6 +1707,20 @@ class TestService:
 
         simulate(FakeSession(), test, home, service_manager=manager)
 
+    def test_install_enables_a_disabled_service(self, home: Path) -> None:
+        """Install stayed off for a disabled unit, which never started at login."""
+        manager = FakeService(services.State(True, False, True))
+
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                await window.change_served(add=[str(home / "fw")])
+            await user.should_see(
+                "Installed, running, does not start at login", marker="service-state"
+            )
+            assert window._service_buttons["install"].enabled
+
+        simulate(FakeSession(), test, home, service_manager=manager)
+
     def test_a_stopped_service_offers_start(self, home: Path) -> None:
         manager = FakeService(services.State(True, True, False))
 

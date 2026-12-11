@@ -69,6 +69,15 @@ class TestStatus:
         assert out.startswith(f"service: {said}\n")
         assert "Add one: ish service add PATH" in out
 
+    def test_a_disabled_service_says_it_does_not_start_at_login(
+        self, home, capsys
+    ) -> None:
+        """A disabled unit read as installed, and nothing said it stays off."""
+        program.main([], Manager(services.State(True, False, True)))
+        assert capsys.readouterr().out.startswith(
+            "service: installed, running, does not start at login\n"
+        )
+
     def test_a_terminal_colors_the_state(self, home) -> None:
         lines = program.status_lines(Manager(RUNNING), color=True)
         assert lines[0] == "service: \x1b[32minstalled, running\x1b[0m"
