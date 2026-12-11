@@ -1,7 +1,8 @@
-"""The window of ``ish gui``: four views of one tree, on the ``Ish`` session.
+"""The window of ``ish gui``: the views of one tree, on the ``Ish`` session.
 
-The icon bar on the left changes the view: Search, Chat, Trees, and
-Settings. Each view keeps its state while another one shows. The window
+The icon bar on the left changes the view: Search, Chat, Trees, Service,
+Setup, Health, and Settings. Each view keeps its state while another one
+shows. The window
 runs in the same process as the session and serves no port to another
 machine.
 
@@ -16,7 +17,7 @@ import json
 import logging
 import os
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import Field
 from pathlib import Path
 from typing import Any
@@ -36,6 +37,7 @@ from ish.application.progress import Progress
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 from ish.interfaces import doctor, heartbeat
+from ish.interfaces import install as installs
 from ish.interfaces import service as services
 from ish.interfaces.conversation import Conversation
 from ish.interfaces.copies import copy_of
@@ -54,6 +56,7 @@ VIEWS = (
     ("chat", "forum", "Chat"),
     ("trees", "account_tree", "Trees"),
     ("service", "dns", "Service"),
+    ("setup", "download", "Setup"),
     ("health", "monitor_heart", "Health"),
     ("settings", "settings", "Settings"),
 )
@@ -87,6 +90,15 @@ SERVICE_ACTIONS = ("install", "uninstall", "start", "stop", "restart")
 SERVICE_SECONDS = 3.0
 
 # The icon of each level of a check of Health.
+# The icon of a target of the Setup view, by whether it is installed and
+# whether it is the one this ish ships.
+SETUP_ICONS = {
+    (True, True): "check_circle",
+    (True, False): "update",
+    (False, True): "radio_button_unchecked",
+    (False, False): "radio_button_unchecked",
+}
+
 HEALTH_ICONS = {
     doctor.OK: "check_circle",
     doctor.WARN: "warning",
@@ -158,6 +170,7 @@ class Window:
         make_login: Callable[[Any], Any] | None = None,
         launcher_at: Callable[[Path], Path] | None = None,
         choose_folder: Callable[[Path], Any] | None = None,
+        install_targets: Callable[[Path], Mapping[str, Any]] | None = None,
         native: bool = False,
         desktop_dark: bool | None = None,
         debounce_ms: int | None = None,
@@ -225,6 +238,10 @@ class Window:
         self._launcher_at = launcher_at or launcher.placed
         self._open_session = open_session or _open_session
         self._choose_folder = choose_folder or _system_folder
+        # The targets of ish install, for the tree the window shows.
+        self._targets = install_targets or installs.targets
+        # What the last install or removal of each target said.
+        self._setup_said: dict[str, list[str]] = {}
         self.native = native
         self.trees = [t for t in self.state.trees if t != str(session.path)]
         self.trees.insert(0, str(session.path))
@@ -266,6 +283,8 @@ class Window:
                     self._trees_view()
                 with ui.tab_panel("service").classes("h-full overflow-auto"):
                     self._service_view()
+                with ui.tab_panel("setup").classes("h-full overflow-auto"):
+                    self._setup_view()
                 with ui.tab_panel("health").classes("h-full overflow-auto"):
                     self._health_view()
                 with ui.tab_panel("settings").classes("h-full overflow-auto"):
@@ -316,6 +335,8 @@ class Window:
         ui.timer(0, self.open_index, once=True)
         ui.timer(1, self.offer_launcher, once=True)
         ui.timer(0, self.show_server, once=True)
+        # A window that opens on the Setup view reports no change of view.
+        ui.timer(0, self.show_setup, once=True)
 
     def _search_view(self) -> None:
         self.query = (
@@ -560,6 +581,15 @@ class Window:
                     ).props("no-caps outline").mark("serve-browse")
         # Keep the view current while it shows: a refresh moves on its own.
         ui.timer(SERVICE_SECONDS, self._service_tick)
+
+    def _setup_view(self) -> None:
+        with ui.column().classes("w-full max-w-4xl mx-auto gap-2"):
+            ui.label("Setup").classes("text-xl")
+            ui.label(
+                "What works beside ish, as ish install sets it up. Each one "
+                "writes below your home directory alone."
+            ).classes("ish-muted text-sm")
+            self.setup_list = ui.column().classes("w-full gap-1").mark("setup")
 
     def _health_view(self) -> None:
         with ui.column().classes("w-full max-w-4xl mx-auto gap-2"):
@@ -1440,6 +1470,65 @@ class Window:
         ui.notify(f"Added to the menu: {written}", multi_line=True)
 
     # ------------------------------------------------------------------
+    # Setup
+    # ------------------------------------------------------------------
+
+    def _read_setup(self) -> list[tuple[Any, Any]]:
+        """Return each target of ish install with its state."""
+        found = self._targets(self.session.path)
+        return [(target, target.state()) for target in found.values()]
+
+    async def show_setup(self) -> None:
+        """List each target of ish install: its state, and what it can do."""
+        loop = asyncio.get_running_loop()
+        read = await self._lister.submit(loop, self._read_setup)
+        self.setup_list.clear()
+        with self.setup_list:
+            for target, state in read:
+                self._setup_row(target, state)
+
+    def _setup_row(self, target: Any, state: Any) -> None:
+        name = target.name
+        current = state.installed and state.current
+        with ui.row().classes("w-full items-start no-wrap gap-3 ish-setting"):
+            ui.icon(SETUP_ICONS[state.installed, state.current]).classes(
+                f"ish-level-{doctor.OK if current else doctor.INFO} text-xl"
+            )
+            with ui.column().classes("grow gap-0 min-w-0"):
+                ui.label(name).classes("font-medium")
+                ui.label(target.summary).classes("ish-muted text-sm")
+                ui.label(_tilde(state.said())).classes("text-sm").mark(
+                    f"setup-state-{name}"
+                )
+                said = self._setup_said.get(name)
+                if said:
+                    # The lines hold a path or a command to copy as it is.
+                    ui.label(_tilde("\n".join(said))).classes("text-sm ish-said").mark(
+                        f"setup-said-{name}"
+                    )
+            if not current:
+                ui.button(
+                    "Update" if state.installed else "Install",
+                    on_click=lambda t=target: self.setup_action(t),
+                ).props("no-caps").mark(f"setup-install-{name}")
+            if state.installed:
+                ui.button(
+                    "Remove",
+                    on_click=lambda t=target: self.setup_action(t, remove=True),
+                ).props("no-caps outline").mark(f"setup-remove-{name}")
+
+    async def setup_action(self, target: Any, *, remove: bool = False) -> None:
+        """Install *target*, or remove it, and show what the step said."""
+        loop = asyncio.get_running_loop()
+        step = target.uninstall if remove else target.install
+        try:
+            self._setup_said[target.name] = await self._lister.submit(loop, step)
+        except installs.InstallError as exc:
+            self._setup_said.pop(target.name, None)
+            ui.notify(str(exc), type="negative", multi_line=True)
+        await self.show_setup()
+
+    # ------------------------------------------------------------------
     # Health
     # ------------------------------------------------------------------
 
@@ -1651,6 +1740,8 @@ class Window:
             background_tasks.create(self.check_health())
         if event.value == "service":
             background_tasks.create(self.show_service())
+        if event.value == "setup":
+            background_tasks.create(self.show_setup())
 
     def toggle_sidebar(self) -> None:
         """Show or hide the icon bar of the views, and remember it."""
@@ -1805,6 +1896,11 @@ def _login_desk(settings: Any) -> Any:
     from ish import bootstrap
 
     return bootstrap.build_login(settings)
+
+
+def _tilde(text: str) -> str:
+    """Return *text* with each path of the home directory written from ``~``."""
+    return text.replace(f"{Path.home()}{os.sep}", f"~{os.sep}")
 
 
 def _short(path: Path) -> str:

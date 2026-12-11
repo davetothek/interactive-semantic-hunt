@@ -71,7 +71,7 @@ nvim $(ish -i src/)
 Type to search, `up`/`down` to move, `enter` to choose, `escape` to quit.
 
 Open the desktop window, with views for search, chat, the trees and their
-service, the health of the setup, and the settings:
+service, what works beside ish, the health of the setup, and the settings:
 
 ```sh
 ish gui src/

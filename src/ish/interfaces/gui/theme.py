@@ -371,6 +371,7 @@ body {{ background: var(--ish-background); color: var(--ish-text); }}
 .ish-answer em {{ font-style: italic; }}
 .ish-panel {{ background: var(--ish-panel); border: 1px solid var(--ish-border); }}
 .ish-muted {{ color: var(--ish-muted); }}
+.ish-said {{ font-family: monospace; white-space: pre-wrap; overflow-wrap: anywhere; }}
 .ish-hit {{ color: var(--ish-warning); }}
 .ish-selected {{ background: var(--ish-border); }}
 .{CODE_CLASS} {{ background: var(--ish-panel); font-family: monospace; }}

@@ -3,8 +3,8 @@
 ## Use the window
 
 `ish gui PATH` opens a desktop window of a tree, with views for search,
-chat, the trees and their service, the health of the setup, and the
-settings. See [open the window](usage.md#open-the-window).
+chat, the trees and their service, what works beside ish, the health of
+the setup, and the settings. See [open the window](usage.md#open-the-window).
 
 ## Use from Neovim
 

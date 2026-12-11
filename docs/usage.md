@@ -615,6 +615,10 @@ The icon bar on the left changes the view:
 - **Service** shows the service that keeps trees current, and the trees
   it keeps. Install, start, and stop it there, and add or remove a tree.
   See [Run it as a service](indexing.md#run-it-as-a-service).
+- **Setup** lists what `ish install` sets up: the service, a launcher,
+  the completion of the shell, and the Neovim client. Install, update,
+  or remove each one there. See
+  [set up what works beside ish](#set-up-what-works-beside-ish).
 - **Health** runs the checks of `ish doctor`, below.
 - **Settings** changes an option and writes it to the config file of the
   user. A write keeps the comments of the file. The options of the
@@ -713,7 +717,8 @@ Each target writes below your home directory alone, and needs no rights
 of an administrator. A second install changes nothing. The completion
 and the Neovim client are copies of files that ish ships. An update of
 ish leaves a copy as it was, so `ish install` and `ish doctor` say when
-a copy is not current, and a new install writes it again.
+a copy is not current, and a new install writes it again. The Setup
+view of `ish gui` lists the same targets, with a button for each step.
 
 For zsh, the completion goes to `~/.local/share/zsh/site-functions`,
 which zsh must read. `ish install completion` prints the line for

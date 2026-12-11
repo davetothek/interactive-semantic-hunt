@@ -32,7 +32,7 @@ blocks a version bump outside a release branch. `poe hooks` tests them.
 |---|---|---|
 | CLI | `ish "query" path` | one shot, ~380 ms including interpreter start |
 | TUI | `ish -i path` | the primary one, an `fzf`-style picker |
-| GUI | `ish gui path` | a NiceGUI desktop window: search, chat, trees, service, health, and settings |
+| GUI | `ish gui path` | a NiceGUI desktop window: search, chat, trees, service, setup, health, and settings |
 | MCP | `ish-mcp` | resident, ~58 ms a call, for an agent or an editor |
 | Python | `from ish.interfaces.python.api import Ish` | holds the index open |
 
@@ -175,7 +175,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/clients/` | The files a target copies: the Lua modules of the Neovim client, and the completions of zsh and bash |
 | Interface | `src/ish/interfaces/copies.py` | A private copy of the text of a source of a server, for an editor |
 | Interface | `src/ish/interfaces/worker.py` | `DaemonWorker`, the one search thread of the TUI and the GUI |
-| Interface | `src/ish/interfaces/gui/app.py` | NiceGUI window (`ish gui`): the four views |
+| Interface | `src/ish/interfaces/gui/app.py` | NiceGUI window (`ish gui`): the views |
 | Interface | `src/ish/interfaces/gui/editor.py` | Open a result in VS Code, a running Neovim, or a command |
 | Interface | `src/ish/interfaces/gui/config.py` | Write one option to the config file of the user |
 | Interface | `src/ish/interfaces/gui/theme.py` | Gruvbox with hard contrast, dark and light |
