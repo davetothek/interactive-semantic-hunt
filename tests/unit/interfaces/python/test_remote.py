@@ -215,6 +215,38 @@ class TestSearch:
         assert server.labels == [()]
 
 
+class TestFind:
+    def test_the_chunks_of_the_server_come_back_ranked(self, server: Server) -> None:
+        server.found["exposure"] = _found(EXPOSURE, GAIN)
+        found = RemoteIsh(_settings(limit=7)).find("exposure")
+        assert [m.chunk for m in found] == [EXPOSURE, GAIN]
+        assert server.calls == [("exposure", 7, (), "", ())]
+
+    def test_a_limit_of_the_call_wins(self, server: Server) -> None:
+        RemoteIsh(_settings(limit=7)).find("exposure", 3)
+        assert server.calls[0][1] == 3
+
+    def test_a_label_in_the_query_travels_as_the_argument(self, server: Server) -> None:
+        RemoteIsh(_settings()).find("label:hwe exposure")
+        assert server.labels == [("hwe",)]
+
+    def test_the_text_of_a_result_shows_with_no_second_request(
+        self, server: Server
+    ) -> None:
+        server.found["exposure"] = _found(EXPOSURE)
+        remote = RemoteIsh(_settings())
+        remote.find("exposure")
+        assert remote.text_of(EXPOSURE) == "Text of exposure.md."
+        assert len(server.calls) == 1
+
+    def test_the_next_find_forgets_the_texts_before_it(self, server: Server) -> None:
+        server.found["exposure"] = _found(EXPOSURE)
+        remote = RemoteIsh(_settings())
+        remote.find("exposure")
+        remote.find("gain")
+        assert remote.text_of(EXPOSURE) is None
+
+
 class TestAsk:
     def test_the_model_reads_the_text_the_server_sent(
         self, server: Server, model: Model

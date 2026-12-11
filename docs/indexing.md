@@ -48,6 +48,61 @@ query:
 ish-serve /path/to/tree
 ```
 
+One server keeps several trees current, one refresh at a time, so the
+trees wait for the embedding backend in turn and not against each other:
+
+```sh
+ish serve ~/src/firmware ~/src/specs
+```
+
+With no tree on the line, the server keeps the trees that `serve_trees`
+names in the config file of the user, and else the working directory:
+
+```toml
+serve_trees = ["~/src/firmware", "~/src/specs"]
+```
+
+Each tree keeps a status file of its own, and reads its own config. A
+tree inside another tree of the same server is kept with it. Subtrees
+of one repository are each kept, and the first one also refreshes the
+indexes of the other checkouts of the repository, such as a worktree.
+
+### Run it as a service
+
+`ish service` runs `ish serve` as a service of the user, which starts at
+login and keeps the trees of `serve_trees` current:
+
+```sh
+ish service add ~/src/firmware ~/src/specs
+ish service install
+ish service
+```
+
+```text
+service: installed, running
+  ~/src/firmware  ish-serve 4242, embedding, last refresh 40 s ago
+  ~/src/specs  ish-serve 4242, waiting, last refresh 3 min ago
+```
+
+`add` and `remove` change `serve_trees` and start a running service
+again. `refresh` asks the trees for a refresh now. `start`, `stop`,
+`restart`, and `uninstall` do what they say. No step needs the rights of
+an administrator:
+
+| System | The service is |
+|---|---|
+| Linux | a unit of the systemd user manager, `~/.config/systemd/user/ish-serve.service` |
+| macOS | a LaunchAgent, `~/Library/LaunchAgents/io.github.davetothek.ish.serve.plist` |
+| Windows | a task of the Task Scheduler, `ish-serve`, at logon |
+
+The service runs the server with the Python that ish runs on, so it
+needs no `ish` on the `PATH`. On Linux and macOS it keeps the `PATH` of
+the shell that installed it. Each tree that a service keeps waits for
+the embedding backend in turn, so a few large trees keep it busy.
+
+The Service view of `ish gui` does the same, and `ish doctor` says
+whether the service runs.
+
 The server writes a status file under `$XDG_RUNTIME_DIR/ish/`, named after
 the tree the way its index file is, every few seconds while it runs. Every
 client reads the index itself. It walks up from the path it asks about, and

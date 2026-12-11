@@ -1,0 +1,2 @@
+# Index the code, the tests, and the docs of this repository alone.
+include = ["src/", "tests/", "docs/"]

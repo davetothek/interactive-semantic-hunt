@@ -5,7 +5,6 @@ import os
 import shutil
 import threading
 import time
-from itertools import count
 from pathlib import Path
 
 import pytest
@@ -177,32 +176,42 @@ class TestTheCycle:
         thread.join(5)
         assert not thread.is_alive()
 
-    def test_the_interval_ends_the_wait(self, tree: Path, monkeypatch) -> None:
-        _quick(monkeypatch)
-        ticks = count(0.0, 0.5)
+    def test_a_tree_is_due_at_start_and_again_on_its_interval(
+        self, tree: Path, monkeypatch
+    ) -> None:
+        now = [0.0]
+        monkeypatch.setattr(bootstrap, "refresh_indexes", lambda *a, **k: [tree])
         keeper = Keeper(
-            Settings(no_cache=True, git=False, refresh_seconds=1),
+            Settings(no_cache=True, git=False, refresh_seconds=10),
             tree,
-            clock=lambda: next(ticks),
+            clock=lambda: now[0],
         )
         try:
-            keeper._wait()
+            assert keeper.due()
+            keeper.refresh()
+            now[0] = 9.0
+            assert not keeper.due()
+            now[0] = 10.0
+            assert keeper.due()
         finally:
             keeper.close()
 
     def test_an_interval_of_zero_waits_for_a_nudge(
         self, keeper: Keeper, tree: Path, monkeypatch
     ) -> None:
-        _quick(monkeypatch)
-        thread = threading.Thread(target=keeper._wait, daemon=True)
-        thread.start()
+        monkeypatch.setattr(bootstrap, "refresh_indexes", lambda *a, **k: [tree])
+        keeper.refresh()
+        assert not keeper.due()
         heartbeat.nudge(tree)
-        thread.join(5)
-        assert not thread.is_alive()
+        assert keeper.due()
+        assert not keeper.due()
 
-    def test_a_stop_ends_the_wait(self, keeper: Keeper, monkeypatch) -> None:
+    def test_a_stop_ends_the_loop(
+        self, keeper: Keeper, tree: Path, monkeypatch
+    ) -> None:
         _quick(monkeypatch)
-        thread = threading.Thread(target=keeper._wait, daemon=True)
+        monkeypatch.setattr(bootstrap, "refresh_indexes", lambda *a, **k: [tree])
+        thread = threading.Thread(target=keeper.serve_forever, daemon=True)
         thread.start()
         keeper.close()
         thread.join(5)
@@ -309,7 +318,7 @@ class TestEntryPoint:
         def interrupted(self) -> None:
             raise KeyboardInterrupt
 
-        monkeypatch.setattr(Keeper, "serve_forever", interrupted)
+        monkeypatch.setattr(daemon.Ward, "serve_forever", interrupted)
         assert daemon.main([]) == 0
         assert not heartbeat.status_for(tree).exists()
 
@@ -342,6 +351,161 @@ class TestEntryPoint:
         monkeypatch.setattr(bootstrap, "refresh_indexes", lambda *a, **k: [tree])
         assert daemon.main(["-v", "--once"]) == 0
         assert logging.getLogger("ish").level < quiet
+
+
+class TestSeveralTrees:
+    """One server keeps several trees current, one refresh at a time.
+
+    Two servers would wait on each other for the one slot of the
+    embedding backend.
+    """
+
+    @pytest.fixture()
+    def trees(self, tree: Path, tmp_path_factory) -> list[Path]:
+        second = tmp_path_factory.mktemp("second")
+        (second / "doc.md").write_text("# Title\n")
+        return [tree, second]
+
+    def test_each_named_tree_is_refreshed_in_turn(
+        self, trees: list[Path], monkeypatch
+    ) -> None:
+        roots: list[Path] = []
+        monkeypatch.setattr(
+            bootstrap,
+            "refresh_indexes",
+            lambda settings, root, **k: roots.append(root) or [root],
+        )
+        assert daemon.main([*map(str, trees), "--once"]) == 0
+        assert roots == trees
+
+    def test_serve_trees_names_them_when_the_line_does_not(
+        self, trees: list[Path], monkeypatch
+    ) -> None:
+        roots: list[Path] = []
+        monkeypatch.setenv("ISH_SERVE_TREES", ",".join(map(str, trees)))
+        monkeypatch.setattr(
+            bootstrap,
+            "refresh_indexes",
+            lambda settings, root, **k: roots.append(root) or [root],
+        )
+        assert daemon.main(["--once"]) == 0
+        assert roots == trees
+
+    def test_a_tree_inside_another_tree_of_this_server_is_kept_once(
+        self, trees: list[Path], monkeypatch, capsys
+    ) -> None:
+        inner = trees[0] / "inner"
+        inner.mkdir()
+        roots: list[Path] = []
+        monkeypatch.setattr(
+            bootstrap,
+            "refresh_indexes",
+            lambda settings, root, **k: roots.append(root) or [root],
+        )
+        assert daemon.main([str(trees[0]), str(inner), "--once", "-v"]) == 0
+        assert roots == [trees[0]]
+        assert f"{inner} is kept with {trees[0]}" in capsys.readouterr().err
+
+    def test_each_tree_of_one_repository_is_kept(
+        self, trees: list[Path], monkeypatch
+    ) -> None:
+        """Subtrees of one repository with no index yet were left to the first."""
+        common = trees[0].parent / "main" / ".git"
+        monkeypatch.setattr(
+            bootstrap, "repository_identity", lambda root: (common, root)
+        )
+        asked: list[tuple[Path, bool]] = []
+        monkeypatch.setattr(
+            bootstrap,
+            "refresh_indexes",
+            lambda settings, root, **k: asked.append((root, k["checkouts"])) or [root],
+        )
+        assert daemon.main([*map(str, trees), "--once"]) == 0
+        assert asked == [(trees[0], True), (trees[1], False)]
+
+    def test_the_service_never_keeps_the_directory_it_starts_in(
+        self, tree: Path, monkeypatch, capsys
+    ) -> None:
+        """A service with no tree kept the home directory, every file of the user."""
+        rounds: list[Path] = []
+        monkeypatch.delenv("ISH_SERVE_TREES", raising=False)
+        monkeypatch.setattr(
+            bootstrap,
+            "refresh_indexes",
+            lambda settings, root, **k: rounds.append(root) or [root],
+        )
+        assert daemon.main(["--service", "--once"]) == 0
+        assert rounds == []
+        assert "serve_trees names no tree" in capsys.readouterr().err
+
+    def test_the_service_keeps_serve_trees_alone(
+        self, trees: list[Path], monkeypatch
+    ) -> None:
+        roots: list[Path] = []
+        monkeypatch.setenv("ISH_SERVE_TREES", str(trees[1]))
+        monkeypatch.setattr(
+            bootstrap,
+            "refresh_indexes",
+            lambda settings, root, **k: roots.append(root) or [root],
+        )
+        assert daemon.main([str(trees[0]), "--service", "--once"]) == 0
+        assert roots == [trees[1]]
+
+    def test_a_missing_tree_of_several_is_an_error(
+        self, trees: list[Path], capsys
+    ) -> None:
+        assert daemon.main([str(trees[0]), str(trees[1] / "gone")]) == 1
+        assert "gone is not a directory" in capsys.readouterr().err
+
+    def test_a_ward_drops_a_tree_that_is_gone_and_keeps_the_rest(
+        self, trees: list[Path], monkeypatch
+    ) -> None:
+        _quick(monkeypatch)
+        roots: list[Path] = []
+        monkeypatch.setattr(
+            bootstrap,
+            "refresh_indexes",
+            lambda settings, root, **k: roots.append(root) or [root],
+        )
+        keepers = [
+            Keeper(Settings(no_cache=True, git=False, refresh_seconds=0), root)
+            for root in trees
+        ]
+        for keeper in keepers:
+            keeper.start()
+        ward = daemon.Ward(keepers)
+        thread = threading.Thread(target=ward.serve_forever, daemon=True)
+        thread.start()
+        try:
+            assert until(lambda: len(roots) == 2)
+            shutil.rmtree(trees[1])
+            assert until(lambda: len(ward.keepers) == 1)
+            assert not heartbeat.status_for(trees[1]).exists()
+            heartbeat.nudge(trees[0])
+            assert until(lambda: len(roots) == 3)
+        finally:
+            ward.stop()
+            thread.join(5)
+            for keeper in keepers:
+                keeper.close()
+        assert not thread.is_alive()
+
+    def test_a_stop_during_the_turns_ends_the_loop(
+        self, trees: list[Path], monkeypatch
+    ) -> None:
+        ward = daemon.Ward([])
+
+        class Stopping:
+            root = trees[0]
+
+            def due(self) -> bool:
+                return True
+
+            def refresh(self) -> None:
+                ward.stop()
+
+        ward.keepers = [Stopping(), Stopping()]
+        ward.serve_forever()
 
 
 class TestOneServerPerRepository:

@@ -64,6 +64,8 @@ class RemoteIsh:
         # The text of each chunk the last answer read, so the next answer
         # of a chat can read it again without asking the server for it.
         self._texts: dict[Chunk, str] = {}
+        # The text of each chunk the last ``find`` returned, for a preview.
+        self._shown: dict[Chunk, str] = {}
 
     @property
     def host(self) -> str:
@@ -102,6 +104,21 @@ class RemoteIsh:
             type=type,
             label=_labels(query, label),
         )
+
+    def find(self, query: str, limit: int | None = None) -> list[Match]:
+        """Return the chunks of the server for *query*, best first.
+
+        The server reads the filters out of *query*, as for ``search``.
+        Keep the text of each chunk until the next call, so ``text_of``
+        shows a result with no second request.
+        """
+        found = self._source.sources(
+            query,
+            limit if limit is not None else self.settings.limit,
+            label=_labels(query, ()),
+        )
+        self._shown = {entry.chunk: entry.text for entry in found.chunks}
+        return [Match(entry.chunk, entry.score) for entry in found.chunks]
 
     def ask(
         self,
@@ -227,8 +244,11 @@ class RemoteIsh:
         return self._source.read(tool, arguments)
 
     def text_of(self, chunk: Chunk) -> str | None:
-        """Return the text of *chunk* the server sent for the last answer, or None."""
-        return self._texts.get(chunk)
+        """Return the text of *chunk* the server sent, or None.
+
+        The server sent it for the last answer or for the last ``find``.
+        """
+        return self._texts.get(chunk) or self._shown.get(chunk)
 
     def listing(
         self,

@@ -6,8 +6,8 @@ paths:
 
 # Interfaces
 
-There are four: CLI, TUI, MCP, and the Python `Ish` session. `ish-complete`
-finishes a filter word. Nothing else is added.
+There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
+`ish-complete` finishes a filter word. Nothing else is added.
 
 ## Every interface
 
@@ -76,6 +76,37 @@ finishes a filter word. Nothing else is added.
 - Mount a page of the listing, capped at `tui_limit`, and name the total.
 - Test with Textual's pilot. The TUI is not excluded from coverage.
 
+## Doctor
+
+- `ish doctor` and the Health view of the GUI render one report, the
+  checks of `src/ish/interfaces/doctor.py`. A check reads a state and
+  changes nothing: no index run, no model pull, no question to a model.
+
+## Service
+
+- `ish service` and the Service view of the GUI manage one service,
+  `ish-serve`, through `src/ish/interfaces/service.py`. It runs the
+  module of the server with no tree, so it keeps `serve_trees`. No step
+  needs the rights of an administrator.
+- Whether the service is installed comes from the system. Whether a
+  server runs comes from the status files.
+
+## GUI
+
+- NiceGUI, pywebview, and tomlkit load only in `ish gui`. A search must
+  not import them. `tests/unit/interfaces/cli/test_run.py` checks it in a
+  fresh interpreter.
+- Search runs on one `DaemonWorker`, with a generation stamp on each
+  query, as in the TUI.
+- The Settings view builds its form from `Settings`. A change goes
+  through `option_value()` and `src/ish/interfaces/gui/config.py`, which writes one key and
+  keeps the rest of the file.
+- Every color is a role of a palette in `src/ish/interfaces/gui/theme.py`. A
+  view names no color.
+- No link in a reply leads the window away. A source shows in a dialog.
+- Test with NiceGUI's simulated user against a page. The GUI is not
+  excluded from coverage.
+
 ## MCP
 
 - Nothing writes to stdout except a protocol message. Logging goes to
@@ -88,9 +119,10 @@ finishes a filter word. Nothing else is added.
 - An index another process holds is left out of a search above it, with a
   warning that names it. A search of the held tree itself raises `StoreBusy`.
 - Report a tool failure through `isError`, not a JSON-RPC error.
-- `ish-serve` fills the index and answers nothing. It refreshes its tree
-  and every index of its repository in any checkout, from the start, then
-  on the interval or when nudged. It writes its status under the runtime
+- `ish-serve` fills the index and answers nothing. It keeps each tree it
+  names, or that `serve_trees` names, one refresh at a time on one thread.
+  It refreshes each tree and every index of its repository in any
+  checkout, from the start, then on the interval or when nudged. It writes its status under the runtime
   directory every few seconds, steps aside when a live server already
   reaches its tree, and stops when its tree is gone. Nothing connects a
   client to it.

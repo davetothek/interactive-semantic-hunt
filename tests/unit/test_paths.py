@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from ish.paths import config_dir, data_dir, on_windows
+from ish.paths import config_dir, data_dir, on_windows, state_dir
 from ish.runtime import runtime_dir
 
 HOME = {"HOME": "/home/me"}
@@ -21,6 +21,12 @@ class TestLinuxAndMacos:
         env = {**HOME, "XDG_CONFIG_HOME": "/c", "XDG_DATA_HOME": "/d"}
         assert config_dir(env, platform) == Path("/c/ish")
         assert data_dir(env, platform) == Path("/d/ish")
+
+    @pytest.mark.parametrize("platform", ["linux", "darwin"])
+    def test_the_state_directory(self, platform: str) -> None:
+        assert state_dir(HOME, platform) == Path("/home/me/.local/state/ish")
+        env = {**HOME, "XDG_STATE_HOME": "/s"}
+        assert state_dir(env, platform) == Path("/s/ish")
 
     def test_with_no_home_variable_the_home_of_the_user(self) -> None:
         assert config_dir({}, "linux") == Path.home() / ".config" / "ish"
@@ -50,6 +56,12 @@ class TestWindows:
         assert runtime_dir(self.env(tmp_path), "win32") == (
             tmp_path / "Local" / "ish" / "run"
         )
+
+    def test_the_state_sits_beside_the_data(self, tmp_path: Path) -> None:
+        env = self.env(tmp_path)
+        assert state_dir(env, "win32") == tmp_path / "Local" / "ish" / "state"
+        env["XDG_STATE_HOME"] = str(tmp_path / "s")
+        assert state_dir(env, "win32") == tmp_path / "s" / "ish"
 
     def test_with_no_variable_the_appdata_of_the_profile(self, tmp_path: Path) -> None:
         env = {"USERPROFILE": str(tmp_path)}
