@@ -100,15 +100,9 @@ class RemoteTools:
         named, turn = self._chats.turn(
             self._remote, arguments, chat_narrowing(arguments)
         )
-        reply = answer_data(
-            turn.answer,
-            turn.question,
-            turn.brief,
-            self._remote.link,
-            self._remote.kind_of,
-        )
+        reply = chat_reply(named, turn, self._remote.link, self._remote.kind_of)
         reply["server"] = {"host": self.host, "version": self._remote.version}
-        return json.dumps(chat_reply(reply, named, turn), ensure_ascii=False)
+        return json.dumps(reply, ensure_ascii=False)
 
     def list_chunks(self, arguments: Mapping[str, Any]) -> str:
         """Return the definitions the server lists, as lines."""
