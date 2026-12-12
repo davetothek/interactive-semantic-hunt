@@ -454,7 +454,8 @@ class TestOpen:
         (argv,) = ran
         assert argv[:3] == ["nvim", "-R", "+1"]
         copy = Path(argv[3])
-        assert copy.name == "boot-1-3.md"
+        assert copy.name.startswith("boot-1-3-")
+        assert copy.suffix == ".md"
         assert copy.parent == tmp_path / "ish" / "open"
         assert copy.read_text() == "# Watchdog\n\nIt resets the board.\n"
         assert copy.stat().st_mode & 0o777 == 0o600

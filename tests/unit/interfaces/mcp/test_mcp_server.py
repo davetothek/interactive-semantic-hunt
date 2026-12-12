@@ -1461,6 +1461,8 @@ class TestChat:
         )
         (cited,) = reply["cited"]
         assert (cited["n"], cited["path"]) == (1, "app.py")
+        # A file of this machine needs no copy.
+        assert "copy" not in cited
         assert cited["location"] == reply["citations"][0]["location"]
 
     def test_a_follow_up_carries_the_chat_to_the_model(

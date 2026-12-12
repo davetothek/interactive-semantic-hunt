@@ -107,6 +107,10 @@ def agent_instructions(settings: Settings, *, over_http: bool = False) -> str:
 # prints results as lines reads this as prose, not as a result.
 NO_RESULTS = "No results for"
 
+# Return the file of this machine that holds the text of a chunk of a
+# server, or nothing.
+Copy = Callable[[Chunk], str]
+
 _PATH_PROPERTY = {
     "type": "string",
     "description": (
@@ -994,6 +998,7 @@ def chat_reply(
     *,
     base: Path | None = None,
     files: Files | None = None,
+    copy: Copy | None = None,
 ) -> dict[str, Any]:
     """Return the reply of ``ask`` for *turn*, with what a chat adds.
 
@@ -1004,7 +1009,14 @@ def chat_reply(
     a short reply and a full one the same way.
     """
     reply = answer_data(
-        turn.answer, turn.question, turn.brief, link, kind_of, base=base, files=files
+        turn.answer,
+        turn.question,
+        turn.brief,
+        link,
+        kind_of,
+        base=base,
+        files=files,
+        copy=copy,
     )
     text, cited = format_chat(
         turn.answer,
@@ -1020,7 +1032,7 @@ def chat_reply(
         "searched": list(turn.searched),
         "text": text,
         "cited": [
-            described(chunk, link, kind_of, base, files, number)
+            described(chunk, link, kind_of, base, files, number, copy)
             for number, chunk in enumerate(cited, 1)
         ],
     }
@@ -1043,8 +1055,14 @@ def described(
     base: Path | None = None,
     files: Files | None = None,
     number: int | None = None,
+    copy: Copy | None = None,
 ) -> dict[str, Any]:
-    """Return one source as data: where it is, what it is, and its link."""
+    """Return one source as data: where it is, what it is, and its link.
+
+    With *copy*, add ``copy``: a file of this machine that holds the text
+    the server sent, which a client opens in place of the page of the
+    server. A browser does not hold the token that page asks for.
+    """
     entry: dict[str, Any] = {} if number is None else {"n": number}
     entry |= {
         "path": str(display_path(chunk.path, base, files)),
@@ -1055,6 +1073,9 @@ def described(
         "symbol": symbol_of(chunk),
         "url": link(chunk),
     }
+    written = copy(chunk) if copy is not None else ""
+    if written:
+        entry["copy"] = written
     return entry
 
 
@@ -1067,6 +1088,7 @@ def answer_data(
     *,
     base: Path | None = None,
     files: Files | None = None,
+    copy: Copy | None = None,
 ) -> dict[str, Any]:
     """Return the reply of ``ask`` for *answer*, as data for JSON.
 
@@ -1078,7 +1100,7 @@ def answer_data(
     """
 
     def one(chunk: Chunk, number: int | None = None) -> dict[str, Any]:
-        return described(chunk, link, kind_of, base, files, number)
+        return described(chunk, link, kind_of, base, files, number, copy)
 
     # What the answer cost: the models, their tokens, and the seconds
     # of each stage, so a client can show where the time went.

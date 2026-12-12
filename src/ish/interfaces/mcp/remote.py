@@ -14,6 +14,8 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
+from ish.domain.chunk import Chunk
+from ish.interfaces.copies import opening
 from ish.interfaces.mcp.chats import Chats
 from ish.interfaces.mcp.protocol import Tool
 from ish.interfaces.mcp.server import (
@@ -86,7 +88,12 @@ class RemoteTools:
             **narrowing_of(arguments),
         )
         reply = answer_data(
-            answer, question, brief, self._remote.link, self._remote.kind_of
+            answer,
+            question,
+            brief,
+            self._remote.link,
+            self._remote.kind_of,
+            copy=self._copy,
         )
         reply["server"] = {"host": self.host, "version": self._remote.version}
         return json.dumps(reply, ensure_ascii=False)
@@ -100,9 +107,20 @@ class RemoteTools:
         named, turn = self._chats.turn(
             self._remote, arguments, chat_narrowing(arguments)
         )
-        reply = chat_reply(named, turn, self._remote.link, self._remote.kind_of)
+        reply = chat_reply(
+            named, turn, self._remote.link, self._remote.kind_of, copy=self._copy
+        )
         reply["server"] = {"host": self.host, "version": self._remote.version}
         return json.dumps(reply, ensure_ascii=False)
+
+    def _copy(self, chunk: Chunk) -> str:
+        """Write the text the server sent of *chunk* to a private copy. Return its path.
+
+        This server runs on the machine of the person, so a client opens
+        the copy as a file. Return nothing when the server sent no text.
+        """
+        found = opening(chunk, remote=True, text=self._remote.text_of(chunk))
+        return "" if found.file is None else str(found.file)
 
     def list_chunks(self, arguments: Mapping[str, Any]) -> str:
         """Return the definitions the server lists, as lines."""

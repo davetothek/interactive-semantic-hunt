@@ -13,7 +13,6 @@ import {
   bodyOf,
   ChatBook,
   chatIsGone,
-  type Cited,
   type Conversation,
   filterArgs,
   type Filters,
@@ -25,6 +24,7 @@ import {
   parseReply,
   placeLine,
   type Side,
+  targetOf,
   titleOf,
   type Turn,
   turnsHtml,
@@ -272,25 +272,30 @@ export class ChatView implements vscode.WebviewViewProvider {
     }
   }
 
-  /** Open source *n* of turn *index*: its file at its lines, or its page. */
+  /** Open source *n* of turn *index*, where `targetOf` says it opens. */
   private async open(index: number, n: number): Promise<void> {
     const chat = this.book.current;
     const cited = chat?.turns[index]?.cited.find((entry) => entry.n === n);
     if (chat === undefined || cited === undefined) {
       return;
     }
-    if (!chat.local) {
-      await openPage(cited);
+    const target = targetOf(cited, chat.local, (relative) => path.resolve(chat.root, relative));
+    if (target.kind === "none") {
+      void vscode.window.showInformationMessage(`ish: ${target.reason}`);
       return;
     }
-    const uri = vscode.Uri.file(path.resolve(chat.root, cited.path));
+    const uri = vscode.Uri.file(target.file);
     try {
-      if (cited.line === undefined) {
-        // A source with no lines, such as a slide, opens as the system opens it.
-        await vscode.commands.executeCommand("vscode.open", uri);
+      if (target.line === undefined) {
+        // A copy of a server holds the source alone, and a source with no
+        // lines, such as a slide, opens as the system opens it.
+        await vscode.commands.executeCommand("vscode.open", uri, {
+          preview: false,
+          viewColumn: vscode.ViewColumn.One,
+        });
         return;
       }
-      const range = new vscode.Range(cited.line - 1, 0, cited.end ?? cited.line, 0);
+      const range = new vscode.Range(target.line - 1, 0, target.end ?? target.line, 0);
       const editor = await vscode.window.showTextDocument(uri, {
         selection: range,
         preview: false,
@@ -305,17 +310,6 @@ export class ChatView implements vscode.WebviewViewProvider {
 
 function reason(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-/** Open the page of a source of a server, when the server gives one. */
-async function openPage(cited: Cited): Promise<void> {
-  if (/^https?:\/\//.test(cited.url)) {
-    await vscode.env.openExternal(vscode.Uri.parse(cited.url));
-    return;
-  }
-  void vscode.window.showInformationMessage(
-    `ish: ${cited.path} is on the server, which gives no page for it.`,
-  );
 }
 
 /**

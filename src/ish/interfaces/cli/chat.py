@@ -31,7 +31,7 @@ from ish.domain.chunk import Chunk
 from ish.interfaces.busy import Ticker
 from ish.interfaces.cli.stream import StreamedAnswer
 from ish.interfaces.cli.terminal import MAX_WIDTH, grey, rendered
-from ish.interfaces.copies import copy_of
+from ish.interfaces.copies import opening
 from ish.interfaces.format import display_path, format_chat
 from ish.settings import Settings
 
@@ -232,8 +232,9 @@ class _Loop:
             self._edit(editor, unquote(parts.path), chunk.start_line)
             return
         text = self.session.text_of(chunk) if editor else None
-        if editor and text is not None:
-            self._edit(editor, str(copy_of(chunk, text)), 1)
+        found = opening(chunk, remote=True, text=text)
+        if editor and found.file is not None:
+            self._edit(editor, str(found.file), found.line)
             return
         if url:
             sys.stdout.write(f"{url}\n")
