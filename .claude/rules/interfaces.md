@@ -95,8 +95,8 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 
 ## Install
 
-- `ish install` and `ish uninstall` go through the targets of
-  `src/ish/interfaces/install.py`. A target writes below the home
+- `ish install`, `ish uninstall`, and the Setup view of the GUI go
+  through the targets of `src/ish/interfaces/install.py`. A target writes below the home
   directory of the user alone, and needs no rights of an administrator.
 - A target reads its state from the system. It keeps no record of what
   it installed.

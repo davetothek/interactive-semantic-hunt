@@ -35,6 +35,7 @@ from ish.domain.chunk import Chunk
 from ish.domain.location import SlideRange
 from ish.domain.match import Match
 from ish.interfaces import doctor, heartbeat
+from ish.interfaces import install as installs
 from ish.interfaces import service as services
 from ish.interfaces.gui import app, editor, launcher
 from ish.interfaces.gui import state as gui_state
@@ -206,6 +207,34 @@ class Opened:
         self.folders.append(cwd)
 
 
+class FakeTarget:
+    """Stand in for one target of ish install."""
+
+    def __init__(
+        self, name: str, state: installs.State | None = None, fail: str = ""
+    ) -> None:
+        self.name = name
+        self.summary = f"what {name} is"
+        self._state = state or installs.State(False)
+        self.fail = fail
+        self.calls: list[str] = []
+
+    def state(self) -> installs.State:
+        return self._state
+
+    def install(self) -> list[str]:
+        if self.fail:
+            raise installs.InstallError(self.fail)
+        self.calls.append("install")
+        self._state = installs.State(True, f"/home/me/{self.name}")
+        return [f"Wrote /home/me/{self.name}", "  fpath=(/home/me $fpath)"]
+
+    def uninstall(self) -> list[str]:
+        self.calls.append("uninstall")
+        self._state = installs.State(False)
+        return [f"Removed /home/me/{self.name}"]
+
+
 def simulate(
     session: FakeSession,
     test: Callable[[User, app.Window], Coroutine[Any, Any, None]],
@@ -220,6 +249,8 @@ def simulate(
     # A launcher that exists, so the window asks for none.
     window.setdefault("launcher_at", lambda _tree: tmp_path)
     window.setdefault("start", Opened())
+    # No test writes to the home directory of the machine it runs on.
+    window.setdefault("install_targets", lambda _tree: {})
     built = app.Window(
         session, config_path=tmp_path / "config.toml", debounce_ms=0, **window
     )
@@ -1761,6 +1792,144 @@ class TestViewsAndSidebar:
             raise AssertionError("The filter was not remembered.")
 
         simulate(FakeSession(), test, tmp_path)
+
+
+class TestSetup:
+    """The targets of ish install, in the window."""
+
+    @staticmethod
+    def targets(*found: FakeTarget) -> Callable[[Path], dict[str, FakeTarget]]:
+        return lambda _tree: {target.name: target for target in found}
+
+    def test_the_view_lists_each_target_with_its_state(self, tmp_path: Path) -> None:
+        completion = FakeTarget("completion")
+        nvim = FakeTarget("nvim", installs.State(True, "/data/nvim"))
+        old = FakeTarget("service", installs.State(True, "stopped", current=False))
+        asked: list[Path] = []
+
+        def targets(tree: Path) -> dict[str, FakeTarget]:
+            asked.append(tree)
+            return {t.name: t for t in (completion, nvim, old)}
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("setup")
+            await user.should_see("not installed", marker="setup-state-completion")
+            await user.should_see("installed, /data/nvim", marker="setup-state-nvim")
+            await user.should_see("what nvim is")
+            # What is not installed can be installed, and the rest removed.
+            await user.should_see("Install", marker="setup-install-completion")
+            await user.should_not_see(marker="setup-remove-completion")
+            await user.should_not_see(marker="setup-install-nvim")
+            await user.should_see("Remove", marker="setup-remove-nvim")
+            # A copy that is not the one ish ships can be written again.
+            await user.should_see("Update", marker="setup-install-service")
+            await user.should_see("Remove", marker="setup-remove-service")
+            assert asked[-1] == window.session.path
+
+        simulate(FakeSession(), test, tmp_path, install_targets=targets)
+
+    def test_a_target_the_system_does_not_use_offers_the_fix(
+        self, tmp_path: Path
+    ) -> None:
+        """The completion read as installed in a folder that zsh never reads."""
+        unused = installs.State(True, "/data/zsh", unused="zsh does not read it")
+        completion = FakeTarget("completion", unused)
+
+        async def test(user: User, window: app.Window) -> None:
+            await window.show_setup()
+            await user.should_see(
+                "installed, /data/zsh, but zsh does not read it",
+                marker="setup-state-completion",
+            )
+            await user.should_see("Install again", marker="setup-install-completion")
+            await user.should_see("Remove", marker="setup-remove-completion")
+
+        simulate(
+            FakeSession(), test, tmp_path, install_targets=self.targets(completion)
+        )
+
+    def test_install_runs_the_target_and_shows_what_it_said(
+        self, tmp_path: Path
+    ) -> None:
+        completion = FakeTarget("completion")
+
+        async def test(user: User, window: app.Window) -> None:
+            await window.show_setup()
+            with user:
+                user.find(marker="setup-install-completion").click()
+            await user.should_see(
+                "installed, /home/me/completion", marker="setup-state-completion"
+            )
+            await user.should_see(
+                "fpath=(/home/me $fpath)", marker="setup-said-completion"
+            )
+            assert completion.calls == ["install"]
+            with user:
+                user.find(marker="setup-remove-completion").click()
+            await user.should_see("not installed", marker="setup-state-completion")
+            await user.should_see(
+                "Removed /home/me/completion", marker="setup-said-completion"
+            )
+            assert completion.calls == ["install", "uninstall"]
+
+        simulate(
+            FakeSession(), test, tmp_path, install_targets=self.targets(completion)
+        )
+
+    def test_a_path_of_the_home_directory_shows_from_the_tilde(
+        self, tmp_path: Path
+    ) -> None:
+        place = Path.home() / ".local" / "share" / "nvim"
+        nvim = FakeTarget("nvim", installs.State(True, str(place)))
+
+        async def test(user: User, window: app.Window) -> None:
+            window._setup_said["nvim"] = [f"Wrote {place}/ish.lua"]
+            await window.show_setup()
+            await user.should_see(
+                "installed, ~/.local/share/nvim", marker="setup-state-nvim"
+            )
+            await user.should_see(
+                "Wrote ~/.local/share/nvim/ish.lua", marker="setup-said-nvim"
+            )
+
+        simulate(FakeSession(), test, tmp_path, install_targets=self.targets(nvim))
+
+    def test_a_window_that_opens_on_the_view_lists_the_targets(
+        self, tmp_path: Path
+    ) -> None:
+        nvim = FakeTarget("nvim")
+        state = tmp_path / "state" / "gui.json"
+        state.parent.mkdir()
+        state.write_text(json.dumps({"view": "setup"}))
+
+        async def test(user: User, window: app.Window) -> None:
+            assert window.view == "setup"
+            await user.should_see("not installed", marker="setup-state-nvim")
+
+        simulate(FakeSession(), test, tmp_path, install_targets=self.targets(nvim))
+
+    def test_a_target_that_refuses_says_why(self, tmp_path: Path) -> None:
+        service = FakeTarget("service", fail="Add a tree first: ish service add PATH")
+
+        async def test(user: User, window: app.Window) -> None:
+            await window.show_setup()
+            window._setup_said["service"] = ["what an earlier step said"]
+            with user:
+                await window.setup_action(service)
+            await user.should_see("Add a tree first")
+            await user.should_see("not installed", marker="setup-state-service")
+            await user.should_not_see(marker="setup-said-service")
+
+        simulate(FakeSession(), test, tmp_path, install_targets=self.targets(service))
+
+    def test_the_targets_of_ish_install_are_the_default(self, tmp_path: Path) -> None:
+        window = app.Window(
+            FakeSession(),
+            config_path=tmp_path / "config.toml",
+            state_path=tmp_path / "gui.json",
+            service_manager=FakeService(),
+        )
+        assert window._targets is installs.targets
 
 
 class TestService:
