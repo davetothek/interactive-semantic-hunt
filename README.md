@@ -49,6 +49,23 @@ Two other backends need no daemon:
   query, faster for a first index of a large tree. Needs the `[llama]` extra.
 - `--embedder st` uses sentence-transformers. Needs the `[st]` extra.
 
+## Set up
+
+```sh
+ish setup
+```
+
+It checks that the embedding model answers, and pulls it when it is
+missing. It lets Claude answer questions when the `claude` command is on
+the path, and says where an answer sends text. When your team keeps a
+tree on an ish server, name the server, and ish signs you in:
+
+```sh
+ish setup --url https://ish.example.com/mcp
+```
+
+`ish setup --ask` asks each step in place of the recommended choice.
+
 ## Use
 
 List every chunk under a path:

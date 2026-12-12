@@ -19,6 +19,14 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   command first. For pip, asdf, or an install from a folder, it says
   what is out and runs nothing. `--check` installs nothing.
 
+- `ish setup` sets up search, answers, and a server with the recommended
+  choice of each, and asks nothing. `ish setup --url URL` also sets the
+  server of a team and signs in, so one line sets up a colleague.
+  `--ask` asks each step, and `--status --json` gives the state to a
+  program. The Setup view of the window shows the same steps, and a
+  first window opens on it. `ish remote` with no server, and a question
+  with no language model, offer the step that fixes it.
+
 - `ish gui` offers to install what the window needs: on Linux it asks
   for Qt or GTK, elsewhere for the `gui` extra. It installs it the way
   ish was installed, uv, pipx, or pip, and starts the window again. The

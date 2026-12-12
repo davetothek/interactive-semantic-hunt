@@ -476,7 +476,18 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:
         log.error("%s", exc)
         log.debug("Traceback:", exc_info=True)
+        if not args.settings.language_model and _no_model(exc):
+            from ish.interfaces.cli import setup
+
+            setup.offer("answers")
     return 1
+
+
+def _no_model(exc: Exception) -> bool:
+    """Say whether *exc* says that no language model can answer."""
+    from ish.application.ports.language_model import LanguageModelError
+
+    return isinstance(exc, LanguageModelError)
 
 
 if __name__ == "__main__":  # pragma: no cover
