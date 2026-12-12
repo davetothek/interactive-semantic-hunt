@@ -710,6 +710,34 @@ On Linux and macOS the launcher keeps the `PATH` of the shell that made
 it, so the window finds a command such as `claude` that a tool manager
 puts on it.
 
+## Set up ish
+
+`ish setup` takes three steps, each with its recommended choice, and
+asks nothing:
+
+| step | what it checks | what it does when it is not done |
+|---|---|---|
+| Search | the embedding model answers a query | pulls the model into Ollama, about 270 MB |
+| Answers | a language model is set and allowed | sets `claude-cli` when `claude` is on the path, or `anthropic` when `ANTHROPIC_API_KEY` is set |
+| Server | a server is set, and this machine is signed in | nothing, unless you give `--url` |
+
+```sh
+ish setup                                    # the recommended choice of each step
+ish setup --url https://ish.example.com/mcp  # also set the server, and sign in
+ish setup --ask                              # ask each step that is not done
+ish setup answers                            # ask one step
+ish setup --status                           # say how each step stands
+ish setup --status --json                    # the same, for a program
+```
+
+Each choice goes to the config file of the user. The Answers step says
+where an answer sends the text it reads. `--url` asks for the password
+of the server, as `ish remote login` does, and for nothing else.
+
+The Setup view of `ish gui` shows the same steps, and a first window
+opens on it. `ish remote` with no server, and a question with no
+language model, offer the step that fixes it, on a terminal.
+
 ## Set up what works beside ish
 
 A package cannot write outside its own folder as it installs. `ish
