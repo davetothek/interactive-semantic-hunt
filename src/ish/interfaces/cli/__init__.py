@@ -67,6 +67,10 @@ def _program(words: list[str]) -> int:
         from ish.interfaces.cli import update
 
         return update.main(words[1:])
+    if command == "setup":
+        from ish.interfaces.cli import setup
+
+        return setup.main(words[1:])
     if command == "doctor":
         from ish.interfaces.cli import doctor
 
