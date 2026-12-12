@@ -79,8 +79,23 @@ are the ones a shell uses.
 [Answer questions](https://davetothek.github.io/interactive-semantic-hunt/configuration/#answer-questions)
 says how to choose a model.
 
+The **ish** icon in the activity bar opens the Chat view, a chat about
+the tree. Ask a question, and ask a follow-up in the same view: the
+server reads it in the light of the questions before it. The sources of
+each reply are listed below it. A click on a source, or on a `[n]`
+marker of the reply, opens the file at its lines. The `+` button of the
+view starts a new chat. A chat stays with the tree of its first
+question, and reads this tree when it has an index, else the server.
+
+The chat needs ish 0.18.0 or later, whose server has the `chat` tool.
+The view starts a server of its own for the chat, so an answer that
+takes a minute does not hold a search. The history is in that server
+process, and goes when the window closes.
+
 | command | what it does |
 |---|---|
+| `ish: Open the chat` | show the Chat view |
+| `ish: New chat` | forget the chat of the view, and start a new one |
 | `ish: Search by meaning` | open the picker over the workspace folder of the file in view |
 | `ish: Search below this file's directory` | the same, with `under:` set to the file's directory |
 | `ish: Ask a question` | answer a question from this tree or the server, in a Markdown document beside the editor |

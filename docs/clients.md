@@ -147,7 +147,9 @@ Press `Ctrl+Alt+I` and type. The highlighted chunk shows
 in the editor beside the picker, Enter opens it with its lines selected, and
 Tab finishes a filter word. While the index refreshes, the status bar shows
 `ish ███░░░░░ 38%`. `ish: Ask a question` runs `ish ask` and opens the
-answer as a Markdown document beside the editor. It needs `ish-mcp` on PATH,
+answer as a Markdown document beside the editor. The Chat view in the
+activity bar holds a chat about the tree, with follow-up questions and
+the sources of each reply, through the `chat` tool of the server. It needs `ish-mcp` on PATH,
 and `ish` for a question, like the Neovim client, and
 [its README](https://github.com/davetothek/interactive-semantic-hunt/blob/main/contrib/vscode/README.md) says how to build, install, and
 release it. It ships on its own
@@ -202,8 +204,9 @@ chunks a search finds and returns JSON: the answer with `[n]` markers, and
 for each citation the path, the location, and a link. It needs a language
 model, which [Answer questions](configuration.md#answer-questions) sets up.
 `chat` answers a question as one turn of a chat, the way `ish chat`
-does. Its reply is the JSON of `ask` with `chat`, an id, and `searched`,
-the queries of the turn. Pass the id with the next question, and the
+does. Its reply is the JSON of `ask` with `chat`, an id, `searched`,
+the queries of the turn, `text`, the reply as Markdown with `[n]`
+markers, and `cited`, the source of each marker. Pass the id with the next question, and the
 server reads it in the light of the turns before it. With `more`, the
 reply is the full answer of the last question of a brief chat. The
 server keeps the last 16 chats in memory and none on disk, and a server
