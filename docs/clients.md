@@ -148,8 +148,9 @@ in the editor beside the picker, Enter opens it with its lines selected, and
 Tab finishes a filter word. While the index refreshes, the status bar shows
 `ish ███░░░░░ 38%`. `ish: Ask a question` runs `ish ask` and opens the
 answer as a Markdown document beside the editor. The Chat view in the
-activity bar holds a chat about the tree, with follow-up questions and
-the sources of each reply, through the `chat` tool of the server. It needs `ish-mcp` on PATH,
+secondary side bar holds a chat about the tree, with follow-up
+questions and the sources of each reply, through the `chat` tool of the
+server. It needs `ish-mcp` on PATH,
 and `ish` for a question, like the Neovim client, and
 [its README](https://github.com/davetothek/interactive-semantic-hunt/blob/main/contrib/vscode/README.md) says how to build, install, and
 release it. It ships on its own

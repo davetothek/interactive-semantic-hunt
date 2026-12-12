@@ -16,7 +16,7 @@
   },
   "homepage": "https://github.com/davetothek/interactive-semantic-hunt/tree/main/contrib/vscode#readme",
   "engines": {
-    "vscode": "^1.90.0"
+    "vscode": "^1.106.0"
   },
   "categories": [
     "Other"
@@ -59,6 +59,24 @@
         "icon": "$(add)"
       },
       {
+        "command": "ish.chatHistory",
+        "title": "Chats of this window",
+        "category": "ish",
+        "icon": "$(history)"
+      },
+      {
+        "command": "ish.chatFilters",
+        "title": "Narrow the chat by type and label",
+        "category": "ish",
+        "icon": "$(filter)"
+      },
+      {
+        "command": "ish.chatSide",
+        "title": "Ask this tree or the server",
+        "category": "ish",
+        "icon": "$(remote)"
+      },
+      {
         "command": "ish.refresh",
         "title": "Refresh the index",
         "category": "ish"
@@ -75,7 +93,7 @@
       }
     ],
     "viewsContainers": {
-      "activitybar": [
+      "secondarySidebar": [
         {
           "id": "ish",
           "title": "ish",
@@ -171,7 +189,22 @@
         {
           "command": "ish.newChat",
           "when": "view == ish.chat",
-          "group": "navigation"
+          "group": "navigation@1"
+        },
+        {
+          "command": "ish.chatHistory",
+          "when": "view == ish.chat",
+          "group": "navigation@2"
+        },
+        {
+          "command": "ish.chatFilters",
+          "when": "view == ish.chat",
+          "group": "navigation@3"
+        },
+        {
+          "command": "ish.chatSide",
+          "when": "view == ish.chat",
+          "group": "navigation@4"
         }
       ]
     }
