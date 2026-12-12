@@ -2698,3 +2698,61 @@ class TestRun:
         monkeypatch.setattr(app.ui, "run", lambda root, **kw: seen.append(kw))
         app.run(FakeSession(), config_path=tmp_path / "c.toml", native=False)
         assert seen[0]["window_size"] is None
+
+    def test_the_window_takes_a_free_port(self, tmp_path: Path, monkeypatch) -> None:
+        """A second window, or any program on port 8080, made the window fail."""
+        from nicegui import native
+
+        seen: list[dict] = []
+        monkeypatch.setattr(app.ui, "run", lambda root, **kw: seen.append(kw))
+        monkeypatch.setattr(native, "find_open_port", lambda: 8123)
+        app.run(FakeSession(), config_path=tmp_path / "c.toml", native=False)
+        assert seen[0]["port"] == 8123
+
+    def test_the_window_closes_when_the_server_stops(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """A stopped ish gui left its window behind, empty."""
+        import inspect
+
+        from nicegui import app as served
+
+        hooks: list = []
+        closed: list[str] = []
+        monkeypatch.setattr(app.ui, "run", lambda root, **kw: None)
+        monkeypatch.setattr(served, "on_shutdown", hooks.append)
+        monkeypatch.setattr(
+            app, "close_windows", lambda children=None: closed.append("closed")
+        )
+        app.run(FakeSession(), config_path=tmp_path / "c.toml", native=True)
+        (hook,) = hooks
+        # NiceGUI hands a hook of one parameter the app, which the hook
+        # took for its list of processes, and failed.
+        assert len(inspect.signature(hook).parameters) == 0
+        hook()
+        assert closed == ["closed"]
+
+    def test_closing_stops_each_child_process(self) -> None:
+        class Child:
+            def __init__(self) -> None:
+                self.steps: list[str] = []
+
+            def terminate(self) -> None:
+                self.steps.append("terminate")
+
+            def join(self, timeout: float) -> None:
+                self.steps.append(f"join {timeout}")
+
+        children = [Child(), Child()]
+        app.close_windows(lambda: children)
+        assert [child.steps for child in children] == [["terminate", "join 2"]] * 2
+
+    def test_closing_reads_the_processes_of_this_one_by_default(
+        self, monkeypatch
+    ) -> None:
+        asked: list[str] = []
+        monkeypatch.setattr(
+            app.multiprocessing, "active_children", lambda: asked.append("asked") or []
+        )
+        app.close_windows()
+        assert asked == ["asked"]
