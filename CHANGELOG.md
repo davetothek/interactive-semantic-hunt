@@ -8,6 +8,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.18.0 - 2026-12-13
+
 ### Added
 
 - ish keeps each chat on this machine: the last 200, for 90 days. `/chats`
