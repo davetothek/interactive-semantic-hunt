@@ -77,6 +77,12 @@ class Session:
             kw["on_block"](blocks[0])
         return Answer(parts=(part,), covered=True, sources=(self.chunk,), blocks=blocks)
 
+    # No test keeps a chat unless it gives a store.
+    place = "/tree"
+
+    def chat_store(self):
+        return None
+
     def query_for(self, question: str, history: str) -> str:
         return f"the watchdog: {question}"
 
@@ -824,5 +830,47 @@ class TestTheWindowWhileAnAnswerGathers:
                 await pilot.pause()
             gate.set()
             assert app.return_code == 0
+
+        run(body)
+
+
+class TestKeptChats:
+    def test_chats_lists_and_resume_shows_and_goes_on(self, tmp_path) -> None:
+        from ish.adapters.chat_store import ChatFolder
+
+        store = ChatFolder(tmp_path)
+        session = Session()
+        session.chat_store = lambda: store
+
+        async def body() -> None:
+            app = ChatApp(session)
+            async with app.run_test() as pilot:
+                await ask(app, pilot, "why?", 1)
+                app.query_one("#question", Input).value = "/chats"
+                await pilot.press("enter")
+                await pilot.pause()
+                assert any(
+                    "1 question  why?" in line for line in lines(app, ".question")
+                )
+                app.query_one("#question", Input).value = "/resume 1"
+                await pilot.press("enter")
+                await pilot.pause()
+                assert len(replies(app)) == 1
+                assert app.conversation.chat is not None
+                assert app.conversation.chat.id == store.chats()[0].id
+                app.query_one("#question", Input).value = "/resume 7"
+                await pilot.press("enter")
+                await pilot.pause()
+
+        run(body)
+
+    def test_no_kept_chat_says_so(self) -> None:
+        async def body() -> None:
+            app = ChatApp(Session())
+            async with app.run_test() as pilot:
+                app.query_one("#question", Input).value = "/chats"
+                await pilot.press("enter")
+                await pilot.pause()
+                assert "No chat of this tree is kept." in lines(app, ".question")
 
         run(body)

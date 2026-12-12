@@ -58,6 +58,7 @@ class TestTools:
             "search_code",
             "ask",
             "chat",
+            "chats",
             "list_chunks",
             "list",
             "index_status",
@@ -132,6 +133,16 @@ class TestChat:
         assert len(reply["chat"]) == 12
         again = json.loads(tools.chat({"more": True, "chat": reply["chat"]}))
         assert again["chat"] == reply["chat"]
+
+    def test_a_chat_of_the_server_is_kept_and_listed(
+        self, server: Server, model: Model
+    ) -> None:
+        tools = _tools()
+        reply = json.loads(tools.chat({"question": QUESTION}))
+        listed = json.loads(tools.chats({}))
+        assert [c["chat"] for c in listed["chats"]] == [reply["chat"]]
+        full = json.loads(tools.chats({"chat": reply["chat"]}))
+        assert full["turns"][0]["question"] == QUESTION
 
     def test_a_path_is_refused(self, server: Server, model: Model) -> None:
         with pytest.raises(ValueError, match="takes no path"):

@@ -27,7 +27,9 @@ from urllib.parse import unquote, urlsplit
 
 from ish.application.answer import Answer
 from ish.application.chat import Chat, Reading, Turn
+from ish.application.ports.chat_store import StoredChat
 from ish.domain.chunk import Chunk
+from ish.interfaces import chat_log
 from ish.interfaces.busy import Ticker
 from ish.interfaces.cli.stream import StreamedAnswer
 from ish.interfaces.cli.terminal import MAX_WIDTH, grey, rendered, tui_theme
@@ -39,7 +41,7 @@ log = logging.getLogger("ish.cli")
 
 PROMPT = "ish> "
 
-COMMANDS = ("/more", "/sources", "/open", "/new", "/help", "/quit")
+COMMANDS = ("/more", "/sources", "/open", "/new", "/chats", "/resume", "/help", "/quit")
 
 HELP = """\
 Ask a question about the files, and ask again from the answer.
@@ -47,6 +49,8 @@ Ask a question about the files, and ask again from the answer.
   /sources  the chunks the last answer read
   /open N   open source N of the last reply in $EDITOR, or show its link
   /new      forget the chat so far
+  /chats    the chats kept of this tree, the last first
+  /resume N go on with chat N of /chats
   /quit     end the chat, as Ctrl-D does
 Tab finishes a command.
 """
@@ -125,6 +129,8 @@ class _Loop:
         self.theme = theme
         # The sources of the last reply, in the order of their numbers.
         self.cited: list[Chunk] = []
+        # The kept chats that /chats listed last, which /resume numbers.
+        self.listed: list[StoredChat] = []
         # What shows the full reply that runs as the model writes it.
         self.stream: StreamedAnswer | None = None
 
@@ -350,16 +356,22 @@ def converse(
         )
 
     settings = session.settings
-    chat = Chat(
-        ask,
-        brief=brief,
-        write_query=session.query_for,
-        budget_tokens=settings.chat_history_tokens,
-        query_tokens=settings.chat_query_tokens,
-    )
+
+    def start(prior: str = "", conversation: str = "") -> Chat:
+        return Chat(
+            ask,
+            brief=brief,
+            write_query=session.query_for,
+            budget_tokens=settings.chat_history_tokens,
+            query_tokens=settings.chat_query_tokens,
+            on_turn=chat_log.recorder(session),
+            prior=prior,
+            conversation=conversation,
+        )
+
     loop = _Loop(
         session,
-        chat,
+        start(),
         ticker,
         color=color,
         render=render,
@@ -401,9 +413,33 @@ def converse(
             loop.reply(
                 loop.chat.more, question=last.question if last else "", full=True
             )
+        elif word == "/chats":
+            loop.listed = chat_log.kept(session)
+            for number, kept in enumerate(loop.listed, 1):
+                sys.stdout.write(f"{number:>3}  {chat_log.summary(kept)}\n")
+            if not loop.listed:
+                sys.stderr.write("No chat of this tree is kept.\n")
+        elif word == "/resume":
+            chosen = _pick(loop.listed, words)
+            if chosen is None:
+                sys.stderr.write("Name a chat by its number in /chats: /resume N\n")
+            else:
+                loop.chat = start(chat_log.resumed(chosen), chosen.id)
+                loop.cited = []
+                last = chosen.turns[-1]
+                sys.stdout.write(f"{last.answer}\n")
+                sys.stderr.write(f"Going on with: {chosen.title}\n")
         elif word == "/sources":
             loop.sources()
         elif word == "/open":
             loop.open(words)
         else:
             sys.stderr.write(f"{word} is no command of the chat. /help names them.\n")
+
+
+def _pick(listed: list[StoredChat], words: list[str]) -> StoredChat | None:
+    """Return the chat that ``/resume N`` names in *listed*, or None."""
+    if len(words) != 2 or not words[1].isdigit():
+        return None
+    number = int(words[1])
+    return listed[number - 1] if 1 <= number <= len(listed) else None
