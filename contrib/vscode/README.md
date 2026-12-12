@@ -79,23 +79,45 @@ are the ones a shell uses.
 [Answer questions](https://davetothek.github.io/interactive-semantic-hunt/configuration/#answer-questions)
 says how to choose a model.
 
-The **ish** icon in the activity bar opens the Chat view, a chat about
-the tree. Ask a question, and ask a follow-up in the same view: the
-server reads it in the light of the questions before it. The sources of
-each reply are listed below it. A click on a source, or on a `[n]`
-marker of the reply, opens the file at its lines. The `+` button of the
-view starts a new chat. A chat stays with the tree of its first
-question, and reads this tree when it has an index, else the server.
+The Chat view is a chat about the tree. It sits in the secondary side
+bar, on the right, beside the other chats of VS Code, and the activity
+bar gets no icon for it. `ish: Open the chat` shows it. No key opens it
+until you bind one: in `Preferences: Open Keyboard Shortcuts`, search
+for `ish.chat`.
 
-The chat needs ish 0.18.0 or later, whose server has the `chat` tool.
-The view starts a server of its own for the chat, so an answer that
-takes a minute does not hold a search. The history is in that server
-process, and goes when the window closes.
+Ask a question, and ask a follow-up in the same view: the server reads
+it in the light of the questions before it. The sources of each reply
+are listed below it. A click on a source, or on a `[n]` marker of the
+reply, opens the file at its lines. The buttons of the view title:
+
+| button | what it does |
+|---|---|
+| `+` | start a new chat. The chat you leave stays in the history |
+| history | show a chat of this window again, and go on with it |
+| filter | narrow each question to the types and the labels you tick. The tree gives the values |
+| remote | choose where a new chat asks: this tree, the server, or as the search does |
+
+The filters and the side stay with the workspace. A chat stays with the
+tree and the side of its first question. The chats of a window are in
+memory alone, so a reload of the window forgets them: an answer can
+hold text of a tree, and ish writes no chat to disk. When the server
+asks for a sign-in, the view offers to run `ish remote login` in a
+terminal.
+
+The chat needs ish 0.18.0 or later, whose server has the `chat` tool,
+and VS Code 1.106 or later, which lets an extension use the secondary
+side bar. The view starts a server of its own for the chat, so an
+answer that takes a minute does not hold a search. That server keeps
+the last 16 chats. A follow-up of a chat it no longer holds starts a
+new one, and the view says so.
 
 | command | what it does |
 |---|---|
 | `ish: Open the chat` | show the Chat view |
-| `ish: New chat` | forget the chat of the view, and start a new one |
+| `ish: New chat` | leave the chat of the view, and start a new one |
+| `ish: Chats of this window` | show an earlier chat again |
+| `ish: Narrow the chat by type and label` | choose the filters of each question |
+| `ish: Ask this tree or the server` | choose where a new chat asks |
 | `ish: Search by meaning` | open the picker over the workspace folder of the file in view |
 | `ish: Search below this file's directory` | the same, with `under:` set to the file's directory |
 | `ish: Ask a question` | answer a question from this tree or the server, in a Markdown document beside the editor |

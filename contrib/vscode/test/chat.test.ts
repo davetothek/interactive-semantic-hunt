@@ -3,6 +3,14 @@ import { test } from "node:test";
 
 import {
   bodyOf,
+  ChatBook,
+  chatIsGone,
+  filterArgs,
+  filtersLine,
+  MAX_KEPT,
+  needsLogin,
+  parseListing,
+  titleOf,
   lacksChat,
   linkCitations,
   NEEDS_ISH,
@@ -157,4 +165,91 @@ test("the page runs its own script alone, and loads nothing", () => {
   assert.ok(html.includes("script-src 'nonce-abc123'"));
   assert.ok(html.includes('<script nonce="abc123">'));
   assert.ok(!/src=|https?:\/\//.test(html));
+});
+
+test("the filters travel as arguments only when they name a value", () => {
+  assert.deepEqual(filterArgs({ types: [], labels: [] }), {});
+  assert.deepEqual(filterArgs({ types: ["doc"], labels: ["specs", "fw"] }), {
+    type: ["doc"],
+    label: ["specs", "fw"],
+  });
+  assert.equal(filtersLine({ types: ["doc"], labels: ["specs", "fw"] }), "type:doc label:specs label:fw");
+  assert.equal(filtersLine({ types: [], labels: [] }), "");
+});
+
+test("the list tool gives each value a filter can take", () => {
+  const reply = JSON.stringify({
+    kind: "types",
+    entries: [{ name: "code", chunks: 812 }, { name: "doc" }, { chunks: 3 }, "test"],
+  });
+  assert.deepEqual(parseListing(reply), [
+    { name: "code", chunks: 812 },
+    { name: "doc", chunks: 0 },
+  ]);
+  assert.deepEqual(parseListing("No index."), []);
+  assert.deepEqual(parseListing('{"entries": 3}'), []);
+  assert.deepEqual(parseListing("null"), []);
+});
+
+test("the window keeps its chats, and shows one of them again", () => {
+  const book = new ChatBook();
+  assert.equal(book.current, undefined);
+  const first = book.start("/srv/fw", true, 1000);
+  first.turns.push({ question: "why does it reset?", cited: [], searched: [] });
+  book.leave();
+  assert.equal(book.current, undefined);
+  const second = book.start("/srv/fw", false, 2000);
+  second.turns.push({ question: "and on the server?", cited: [], searched: [] });
+  // Newest first, as a person looks for the chat of a moment ago.
+  assert.deepEqual(book.list(), [second, first]);
+  book.open(first);
+  assert.equal(book.current, first);
+});
+
+test("a chat with no question is not in the list, and a stranger is not shown", () => {
+  const book = new ChatBook();
+  const empty = book.start("/srv/fw", true, 1000);
+  assert.deepEqual(book.list(), []);
+  book.open({ root: "/elsewhere", local: true, turns: [], started: 1 });
+  assert.equal(book.current, empty);
+});
+
+test("the oldest chat goes past the bound of the server", () => {
+  const book = new ChatBook();
+  const all = Array.from({ length: MAX_KEPT + 1 }, (_unused, index) => {
+    const chat = book.start("/srv/fw", true, index);
+    chat.turns.push({ question: `question ${index}`, cited: [], searched: [] });
+    return chat;
+  });
+  const kept = book.list();
+  assert.equal(kept.length, MAX_KEPT);
+  assert.ok(!kept.includes(all[0]));
+  assert.equal(kept[0], all[MAX_KEPT]);
+});
+
+test("a chat is named by its first question, cut to a line", () => {
+  const book = new ChatBook();
+  const chat = book.start("/srv/fw", true, 1);
+  assert.equal(titleOf(chat), "");
+  chat.turns.push({ question: "why does\n  it reset?", cited: [], searched: [] });
+  assert.equal(titleOf(chat), "why does it reset?");
+  assert.equal(titleOf(chat, 8), "why doe…");
+});
+
+test("a server that forgot the chat, and one that asks for a sign-in, are told apart", () => {
+  assert.equal(chatIsGone("No chat '4e77995ede6e' is open. Ask with no 'chat' to start one."), true);
+  assert.equal(chatIsGone("No language model is set."), false);
+  assert.equal(needsLogin("The server refused the token. Run: ish remote login"), true);
+  assert.equal(needsLogin("no answer in 600000 ms"), false);
+});
+
+test("a note of a turn shows above its answer", () => {
+  const turn: Turn = {
+    question: "and then?",
+    html: "<p>Short.</p>",
+    cited: [],
+    searched: [],
+    note: "The server no longer holds this chat, so this question starts a new one.",
+  };
+  assert.ok(turnsHtml([turn]).includes("starts a new one.</div>"));
 });

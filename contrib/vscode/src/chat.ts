@@ -43,6 +43,134 @@ export interface Turn {
   searched: string[];
   /** Why the turn has no answer, when it has none. */
   error?: string;
+  /** A word on how the turn was asked, such as that the chat started again. */
+  note?: string;
+}
+
+/** The types and labels that narrow each question of the view. */
+export interface Filters {
+  types: string[];
+  labels: string[];
+}
+
+/** One chat of the view: its tree, its side, and its turns. */
+export interface Conversation {
+  root: string;
+  /** Whether it reads the tree on this machine, and not a server. */
+  local: boolean;
+  turns: Turn[];
+  /** The id of the chat on the server, once the first reply gave it. */
+  chat?: string;
+  /** When it started, in milliseconds. */
+  started: number;
+}
+
+/** How many chats the view keeps, which is how many the server keeps. */
+export const MAX_KEPT = 16;
+
+/**
+ * The chats of one window, so a person can go back to an earlier one.
+ * They are in memory alone: an answer can hold text of a tree, and the
+ * history of a chat never reaches disk.
+ */
+export class ChatBook {
+  private kept: Conversation[] = [];
+  private shown: Conversation | undefined;
+
+  /** The chat in view, or undefined before the first question. */
+  get current(): Conversation | undefined {
+    return this.shown;
+  }
+
+  /** Start a chat about *root*, and show it. Let go of the oldest past the bound. */
+  start(root: string, local: boolean, now: number): Conversation {
+    const made: Conversation = { root, local, turns: [], started: now };
+    this.kept.push(made);
+    this.kept = this.kept.slice(-MAX_KEPT);
+    this.shown = made;
+    return made;
+  }
+
+  /** Show no chat, so the next question starts one. Keep the chats that have turns. */
+  leave(): void {
+    this.shown = undefined;
+  }
+
+  /** The chats that have a question, newest first. */
+  list(): Conversation[] {
+    return this.kept.filter((chat) => chat.turns.length > 0).reverse();
+  }
+
+  /** Show *chat* again. */
+  open(chat: Conversation): void {
+    if (this.kept.includes(chat)) {
+      this.shown = chat;
+    }
+  }
+}
+
+/** The first question of a chat, as the name of the chat in a list. */
+export function titleOf(chat: Conversation, width = 60): string {
+  const first = chat.turns[0]?.question.replace(/\s+/g, " ").trim() ?? "";
+  return first.length > width ? `${first.slice(0, width - 1)}…` : first;
+}
+
+/** The filters as the arguments of a call: each one only when it names a value. */
+export function filterArgs(filters: Filters): Record<string, string[]> {
+  const args: Record<string, string[]> = {};
+  if (filters.types.length > 0) {
+    args.type = [...filters.types];
+  }
+  if (filters.labels.length > 0) {
+    args.label = [...filters.labels];
+  }
+  return args;
+}
+
+/** The filters as the words a query takes, or nothing with no filter. */
+export function filtersLine(filters: Filters): string {
+  return [
+    ...filters.types.map((name) => `type:${name}`),
+    ...filters.labels.map((name) => `label:${name}`),
+  ].join(" ");
+}
+
+/** One value a filter can take, and how many chunks have it. */
+export interface Listed {
+  name: string;
+  chunks: number;
+}
+
+/** Read the reply of the `list` tool: each name, with its count of chunks. */
+export function parseListing(reply: string): Listed[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(reply);
+  } catch {
+    return [];
+  }
+  const entries = (parsed as { entries?: unknown } | null)?.entries;
+  if (!Array.isArray(entries)) {
+    return [];
+  }
+  return entries
+    .filter((entry): entry is { name: string; chunks?: unknown } =>
+      typeof entry === "object" && entry !== null && typeof (entry as { name?: unknown }).name === "string",
+    )
+    .map((entry) => ({
+      name: entry.name,
+      chunks: typeof entry.chunks === "number" ? entry.chunks : 0,
+    }));
+}
+
+/** Whether *message* says the server no longer holds the chat of a follow-up. */
+export function chatIsGone(message: string): boolean {
+  return /No chat .* is open/.test(message);
+}
+
+/** Whether *message* says the server asks for a sign-in. */
+export function needsLogin(message: string): boolean {
+  return message.includes("ish remote login");
 }
 
 function text(value: unknown): string {
@@ -220,8 +348,11 @@ export function turnsHtml(turns: readonly Turn[]): string {
       const searched = searchedElse(turn)
         ? `<div class="searched">Searched for: ${escapeHtml(turn.searched.join(" | "))}</div>`
         : "";
+      const note = turn.note === undefined
+        ? ""
+        : `<div class="searched">${escapeHtml(turn.note)}</div>`;
       return (
-        `${question}${searched}<div class="answer" data-turn="${index}">` +
+        `${question}${note}${searched}<div class="answer" data-turn="${index}">` +
         `${linkCitations(turn.html, turn.cited.length)}</div>${sourcesHtml(turn, index)}`
       );
     })
@@ -256,6 +387,8 @@ export function page(nonce: string): string {
   .waiting::after { content: "..."; }
   .sources { margin: 4px 0 0; padding-left: 2em; font-size: 0.9em; }
   .cite { text-decoration: none; }
+  #scope { color: var(--vscode-descriptionForeground); font-size: 0.9em; padding-top: 4px; }
+  #scope:empty { display: none; }
   #ask { display: flex; gap: 4px; padding: 8px 0; }
   #question { flex: 1; resize: none; font: inherit; color: var(--vscode-input-foreground);
     background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, transparent);
@@ -267,6 +400,7 @@ export function page(nonce: string): string {
 </head>
 <body>
 <div id="turns"></div>
+<div id="scope"></div>
 <form id="ask">
   <textarea id="question" rows="2" placeholder="Ask about this tree"></textarea>
   <button id="send" type="submit">Ask</button>
@@ -306,6 +440,7 @@ export function page(nonce: string): string {
   window.addEventListener("message", (event) => {
     if (event.data.type !== "turns") { return; }
     turns.innerHTML = event.data.html;
+    document.getElementById("scope").textContent = event.data.scope ?? "";
     send.disabled = event.data.busy;
     turns.scrollTop = turns.scrollHeight;
   });
