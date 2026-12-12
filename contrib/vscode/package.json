@@ -2,7 +2,7 @@
   "name": "ish",
   "displayName": "ish: search code by meaning",
   "description": "Semantic code search for a workspace, through the resident ish-mcp server.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "publisher": "davetothek",
   "license": "MIT",
   "icon": "icon.png",
