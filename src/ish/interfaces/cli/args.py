@@ -74,6 +74,7 @@ _DESCRIPTION = {
         "  uninstall TARGET ...  Remove what install set up.\n"
         "  service [ACTION]      Run ish serve as a service of the user.\n"
         "  doctor [PATH]         Check the setup, and say how to fix it.\n"
+        "  update [--check]      Install the newest ish, as it was installed.\n"
         "\n"
         "  mcp                   Serve the tools over MCP. Also: ish-mcp\n"
         "  serve [TREE]          Keep the indexes of a tree current. Also: ish-serve\n"
@@ -367,17 +368,35 @@ class _VersionAction(argparse.Action):
         option_string: str | None = None,
     ) -> None:
         print(f"ish {installed_version()}")
+        found = _kept_update()
+        if found is not None:
+            from ish.interfaces.updates import notice
+
+            print(notice(found))
         parser.exit()
 
 
 def installed_version() -> str:
     """Return the installed version, or a word that says it is unknown."""
-    import importlib.metadata
+    from ish.interfaces.installed import version
+
+    return version()
+
+
+def _kept_update() -> Any:
+    """Return the update the last question to PyPI found, with no new question.
+
+    Read ``check_updates`` from the config files. A config that cannot be
+    read gives no notice, because the version is what was asked for.
+    """
+    from ish.interfaces.updates import available
+    from ish.settings import ConfigError, load_settings
 
     try:
-        return importlib.metadata.version("interactive-semantic-hunt")
-    except importlib.metadata.PackageNotFoundError:
-        return "unknown"
+        enabled = load_settings().check_updates
+    except ConfigError:
+        return None
+    return available(enabled, fresh=False)
 
 
 @dataclass(frozen=True, slots=True)

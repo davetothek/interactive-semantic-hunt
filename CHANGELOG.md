@@ -10,6 +10,15 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- ish says when a newer version is out. It asks PyPI at most once a
+  day, on a thread, so a search never waits. The window shows an Update
+  button, the picker a notice, and `ish doctor` and `ish --version` a
+  line. `check_updates = false` turns it off.
+- `ish update` installs the newest ish with the tool that installed it:
+  `uv tool upgrade`, `pipx upgrade`, or `mise upgrade`. It shows the
+  command first. For pip, asdf, or an install from a folder, it says
+  what is out and runs nothing. `--check` installs nothing.
+
 - `ish gui` offers to install what the window needs: on Linux it asks
   for Qt or GTK, elsewhere for the `gui` extra. It installs it the way
   ish was installed, uv, pipx, or pip, and starts the window again. The
@@ -102,6 +111,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   the text of a source shows just below it.
 
 ### Fixed
+
+- Under mise, the toolkit offer of `ish gui` installed the window as a
+  new uv tool, beside the ish that mise runs. It now adds the packages
+  to the environment of mise, and says that a mise upgrade drops them.
 
 - A stopped `ish gui` left its window behind, empty, and a later window
   of the same tree showed that one. The window now closes when its

@@ -34,7 +34,7 @@ from ish.application.progress import EMBED, Progress
 from ish.domain.chunk import Chunk
 from ish.domain.location import SlideRange
 from ish.domain.match import Match
-from ish.interfaces import doctor, heartbeat
+from ish.interfaces import doctor, heartbeat, updates
 from ish.interfaces import install as installs
 from ish.interfaces import service as services
 from ish.interfaces.gui import app, editor, launcher
@@ -251,6 +251,8 @@ def simulate(
     window.setdefault("start", Opened())
     # No test writes to the home directory of the machine it runs on.
     window.setdefault("install_targets", lambda _tree: {})
+    # No test asks PyPI, or finds an update it did not set up.
+    window.setdefault("find_update", lambda: None)
     built = app.Window(
         session, config_path=tmp_path / "config.toml", debounce_ms=0, **window
     )
@@ -2756,3 +2758,117 @@ class TestRun:
         )
         app.close_windows()
         assert asked == ["asked"]
+
+
+class TestUpdate:
+    """The window names a newer ish, and updates it only when asked."""
+
+    FOUND = updates.Update("0.17.0", "0.18.0", ("pipx", "upgrade", "x"))
+
+    @staticmethod
+    async def offered(user: User, window: app.Window) -> None:
+        for _ in range(100):
+            if window.update is not None:
+                break
+            await asyncio.sleep(0.02)
+        assert window.update_button.visible
+
+    def test_a_newer_ish_shows_the_button_and_runs_on_update(self, tmp_path) -> None:
+        applied: list = []
+
+        async def test(user: User, window: app.Window) -> None:
+            await self.offered(user, window)
+            assert window.update_button.text == "ish 0.18.0"
+            user.find(marker="update").click()
+            await user.should_see("pipx upgrade x")
+            user.find(marker="update-run").click()
+            for _ in range(100):
+                if applied:
+                    break
+                await asyncio.sleep(0.02)
+            await user.should_see("Updated to ish 0.18.0")
+            assert applied == [self.FOUND]
+            assert not window.update_button.visible
+
+        simulate(
+            FakeSession(),
+            test,
+            tmp_path,
+            find_update=lambda: self.FOUND,
+            apply_update=lambda found: applied.append(found) or True,
+        )
+
+    def test_not_now_runs_nothing(self, tmp_path) -> None:
+        def never(_found):
+            raise AssertionError("updated")
+
+        async def test(user: User, window: app.Window) -> None:
+            await self.offered(user, window)
+            user.find(marker="update").click()
+            user.find(marker="update-later").click()
+            dialogs = user.find(ui.dialog).elements
+            assert dialogs and not any(d.value for d in dialogs)
+
+        simulate(
+            FakeSession(),
+            test,
+            tmp_path,
+            find_update=lambda: self.FOUND,
+            apply_update=never,
+        )
+
+    def test_a_failed_update_names_the_command(self, tmp_path) -> None:
+        def broken(_found):
+            raise OSError("no pipx")
+
+        async def test(user: User, window: app.Window) -> None:
+            await self.offered(user, window)
+            with user:
+                await window.run_update()
+            await user.should_see("The update failed. Run it by hand: pipx upgrade x")
+            assert window.update_button.visible
+
+        simulate(
+            FakeSession(),
+            test,
+            tmp_path,
+            find_update=lambda: self.FOUND,
+            apply_update=broken,
+        )
+
+    def test_a_tool_it_cannot_name_gets_no_update_button(self, tmp_path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            await self.offered(user, window)
+            user.find(marker="update").click()
+            await user.should_see("Update it the way you installed it.")
+            await user.should_not_see(marker="update-run")
+
+        simulate(
+            FakeSession(),
+            test,
+            tmp_path,
+            find_update=lambda: updates.Update("0.17.0", "0.18.0"),
+        )
+
+    def test_no_update_or_a_failed_question_shows_nothing(self, tmp_path) -> None:
+        def broken():
+            raise OSError("no network")
+
+        async def test(user: User, window: app.Window) -> None:
+            await asyncio.sleep(0.1)
+            assert not window.update_button.visible
+            assert window.update is None
+            with user:
+                window.offer_update()
+                await window.run_update()
+            await window.look_for_update()
+
+        simulate(FakeSession(), test, tmp_path, find_update=broken)
+
+    def test_the_default_asks_the_update_module(self, tmp_path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            await window.look_for_update()
+            # The conftest leaves PyPI silent.
+            assert window.update is None
+
+        simulate(FakeSession(), test, tmp_path, find_update=None)

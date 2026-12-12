@@ -1,0 +1,256 @@
+"""Test the notice of a newer ish, and the update for the tool that installed it."""
+
+import io
+import json
+import subprocess
+import urllib.error
+from pathlib import Path
+
+import pytest
+
+from ish.interfaces import updates
+from ish.interfaces.installed import Installed
+from ish.interfaces.updates import Update
+
+# The conftest keeps every test off PyPI. Take the real question before
+# it does, and give it a fake network.
+REAL_PYPI = updates.pypi_version
+
+
+class TestNewer:
+    @pytest.mark.parametrize(
+        ("latest", "current", "expected"),
+        [
+            ("0.18.0", "0.17.0", True),
+            ("0.17.10", "0.17.9", True),
+            ("1.0.0", "0.99.99", True),
+            ("0.17.0", "0.17.0", False),
+            ("0.16.0", "0.17.0", False),
+            ("0.18.0rc1", "0.17.0", False),
+            ("0.18.0", "unknown", False),
+            ("", "0.17.0", False),
+        ],
+    )
+    def test_only_a_later_release_is_newer(
+        self, latest: str, current: str, expected: bool
+    ) -> None:
+        assert updates.newer(latest, current) is expected
+
+
+class TestCommand:
+    @pytest.mark.parametrize(
+        ("found", "expected"),
+        [
+            (
+                Installed("uv", from_pypi=True),
+                ("uv", "tool", "upgrade", updates.PACKAGE),
+            ),
+            (Installed("pipx", from_pypi=True), ("pipx", "upgrade", updates.PACKAGE)),
+            (
+                Installed("mise", from_pypi=True, tool="pipx:ish"),
+                ("mise", "upgrade", "pipx:ish"),
+            ),
+            (Installed("uv", from_pypi=False), ()),
+            (Installed("mise", from_pypi=False), ()),
+            (Installed("other"), ()),
+            (Installed("asdf", from_pypi=True), ()),
+        ],
+    )
+    def test_a_tool_that_fetches_from_pypi_gets_its_own_command(
+        self, found: Installed, expected: tuple[str, ...]
+    ) -> None:
+        assert updates.command(found) == expected
+
+    def test_the_advice_names_ish_update_only_with_a_command(self) -> None:
+        assert Update("1.0.0", "1.1.0", ("pipx", "upgrade", "x")).advice() == (
+            "Run: ish update"
+        )
+        assert "the way you installed it" in Update("1.0.0", "1.1.0").advice()
+        assert Update("1.0.0", "1.1.0", ("pipx", "upgrade", "x")).line() == (
+            "pipx upgrade x"
+        )
+
+
+class TestLatest:
+    def test_pypi_is_asked_once_a_day(self, tmp_path: Path) -> None:
+        path = tmp_path / "update.json"
+        asked: list[bool] = []
+
+        def ask() -> str:
+            asked.append(True)
+            return "0.18.0"
+
+        assert updates.latest(path=path, ask=ask, now=1000.0) == "0.18.0"
+        assert updates.latest(path=path, ask=ask, now=1000.0 + updates.DAY - 1) == (
+            "0.18.0"
+        )
+        assert asked == [True]
+        updates.latest(path=path, ask=ask, now=1000.0 + updates.DAY)
+        assert asked == [True, True]
+
+    def test_no_answer_keeps_the_last_one_and_waits_a_day(self, tmp_path) -> None:
+        """A machine with no network must not wait on PyPI on every run."""
+        path = tmp_path / "update.json"
+        updates.latest(path=path, ask=lambda: "0.18.0", now=1.0)
+        later = 1.0 + updates.DAY
+        assert updates.latest(path=path, ask=lambda: None, now=later) == "0.18.0"
+        assert updates.kept(path) == (later, "0.18.0")
+
+    def test_a_first_run_asks_whatever_the_clock_says(self, tmp_path) -> None:
+        """Nothing kept means never asked, not asked at time zero."""
+        path = tmp_path / "update.json"
+        assert updates.latest(path=path, ask=lambda: "0.18.0", now=60.0) == "0.18.0"
+
+    def test_every_zero_always_asks(self, tmp_path: Path) -> None:
+        path = tmp_path / "update.json"
+        updates.latest(path=path, ask=lambda: "0.18.0", now=5.0)
+        assert updates.latest(path=path, ask=lambda: "0.19.0", now=5.0, every=0) == (
+            "0.19.0"
+        )
+
+    def test_a_clock_that_went_back_asks_again(self, tmp_path: Path) -> None:
+        path = tmp_path / "update.json"
+        updates.latest(path=path, ask=lambda: "0.18.0", now=500.0)
+        assert updates.latest(path=path, ask=lambda: "0.19.0", now=10.0) == "0.19.0"
+
+    @pytest.mark.parametrize("text", ["", "not json", "{}", '{"checked": "x"}'])
+    def test_a_file_that_cannot_be_read_is_nothing_kept(
+        self, tmp_path: Path, text: str
+    ) -> None:
+        path = tmp_path / "update.json"
+        path.write_text(text)
+        assert updates.kept(path) == (0.0, "")
+
+    def test_a_state_that_cannot_be_written_still_answers(self, tmp_path) -> None:
+        blocked = tmp_path / "file"
+        blocked.write_text("")
+        path = blocked / "update.json"
+        assert updates.latest(path=path, ask=lambda: "0.18.0", now=1.0) == "0.18.0"
+
+    def test_the_state_lives_in_the_state_directory(self) -> None:
+        from ish import paths
+
+        assert updates.state_path() == paths.state_dir() / "update.json"
+        # The default reads that file, and the conftest leaves PyPI silent.
+        assert updates.latest() == ""
+
+
+class TestPypi:
+    @staticmethod
+    def real(monkeypatch, reply):
+        calls: list = []
+
+        def urlopen(request, timeout):
+            calls.append((request.full_url, timeout))
+            if isinstance(reply, Exception):
+                raise reply
+            return io.BytesIO(reply)
+
+        monkeypatch.setattr("urllib.request.urlopen", urlopen)
+        return REAL_PYPI, calls
+
+    def test_the_version_comes_from_the_json_of_pypi(self, monkeypatch) -> None:
+        body = json.dumps({"info": {"version": "0.18.0"}}).encode()
+        ask, calls = self.real(monkeypatch, body)
+        assert ask(timeout=1.5) == "0.18.0"
+        assert calls == [(updates.PYPI_URL, 1.5)]
+
+    @pytest.mark.parametrize(
+        "reply",
+        [
+            urllib.error.URLError("no network"),
+            TimeoutError(),
+            b"not json",
+            b"{}",
+            json.dumps({"info": {"version": 18}}).encode(),
+        ],
+    )
+    def test_no_usable_answer_is_none(self, monkeypatch, reply) -> None:
+        ask, _calls = self.real(monkeypatch, reply)
+        assert ask() is None
+
+
+class TestAvailable:
+    def test_off_asks_nothing(self) -> None:
+        def never() -> str:
+            raise AssertionError("asked PyPI")
+
+        assert updates.available(False, ask=never) is None
+
+    def test_a_newer_release_names_the_command_of_its_tool(self, tmp_path) -> None:
+        (tmp_path / "pipx_metadata.json").write_text("{}")
+        found = updates.available(
+            True,
+            current="0.17.0",
+            prefix=tmp_path,
+            environ={},
+            path=tmp_path / "update.json",
+            ask=lambda: "0.18.0",
+            now=1.0,
+        )
+        assert found == Update("0.17.0", "0.18.0", ("pipx", "upgrade", updates.PACKAGE))
+        assert updates.notice(found) == (
+            "ish 0.18.0 is out, and this is 0.17.0. Run: ish update"
+        )
+
+    def test_not_fresh_reads_only_what_is_kept(self, tmp_path: Path) -> None:
+        path = tmp_path / "update.json"
+        path.write_text(json.dumps({"checked": 5, "latest": "0.18.0"}))
+
+        def never() -> str:
+            raise AssertionError("asked PyPI")
+
+        found = updates.available(
+            True, fresh=False, current="0.17.0", prefix=tmp_path, path=path, ask=never
+        )
+        assert found is not None and found.command == ()
+
+    def test_the_same_version_is_no_update(self, tmp_path: Path) -> None:
+        found = updates.available(
+            True,
+            current="0.18.0",
+            path=tmp_path / "update.json",
+            ask=lambda: "0.18.0",
+        )
+        assert found is None
+
+    def test_the_version_that_runs_is_the_default(self, monkeypatch, tmp_path) -> None:
+        monkeypatch.setattr(updates, "version", lambda: "0.1.0")
+        found = updates.available(
+            True, path=tmp_path / "update.json", ask=lambda: "0.2.0"
+        )
+        assert found is not None and found.current == "0.1.0"
+
+
+class TestApply:
+    def test_it_runs_the_command_and_says_whether_it_worked(self) -> None:
+        ran: list = []
+
+        def run(words, check):
+            ran.append(words)
+            return subprocess.CompletedProcess(words, 0 if len(ran) == 1 else 1)
+
+        found = Update("1", "2", ("pipx", "upgrade", "x"))
+        assert updates.apply(found, run) is True
+        assert updates.apply(found, run) is False
+        assert ran == [["pipx", "upgrade", "x"]] * 2
+
+    def test_no_command_runs_nothing(self) -> None:
+        def run(*_a, **_k):
+            raise AssertionError("ran a command")
+
+        assert updates.apply(Update("1", "2"), run) is False
+
+    def test_a_tool_that_is_not_there_fails(self) -> None:
+        def run(*_a, **_k):
+            raise FileNotFoundError("pipx")
+
+        assert updates.apply(Update("1", "2", ("pipx",)), run) is False
+
+    def test_subprocess_runs_it_by_default(self, monkeypatch) -> None:
+        monkeypatch.setattr(
+            subprocess,
+            "run",
+            lambda words, check: subprocess.CompletedProcess(words, 0),
+        )
+        assert updates.apply(Update("1", "2", ("true",))) is True

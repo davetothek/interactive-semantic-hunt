@@ -247,6 +247,7 @@ def _run_tui(args: CliArgs) -> int:
     Textual draws on stderr-safe terminal streams, so stdout stays
     reserved for the selection and supports `nvim $(ish -i src/)`.
     """
+    from ish.interfaces import updates
     from ish.interfaces.cli.terminal import tui_theme
     from ish.interfaces.tui.app import IshApp
 
@@ -258,6 +259,7 @@ def _run_tui(args: CliArgs) -> int:
             limit=args.settings.tui_limit,
             debounce_ms=args.settings.tui_debounce_ms,
             theme=tui_theme(args.settings.tui_theme),
+            find_update=lambda: updates.available(args.settings.check_updates),
         )
         selected = app.run()
 

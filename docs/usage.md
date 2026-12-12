@@ -774,3 +774,31 @@ the embedding backend one query, and pulls no model. It builds the
 language model and asks it nothing. It exits with 1 when a check fails,
 so a script can run it. The Health view of `ish gui` shows the same
 checks.
+
+## Update ish
+
+ish asks PyPI once a day whether a newer version is out. The window
+shows a button with the new version, the picker shows a notice, and
+`ish doctor` and `ish --version` name it. A search and a tool call of
+an agent never wait for the answer. A network with no way to PyPI gives
+no notice and no error. Turn the question off with
+`check_updates = false`.
+
+`ish update` asks PyPI at once, and installs the newest ish with the
+tool that installed this one. It shows the command before it runs it:
+
+| installed with | `ish update` runs |
+|---|---|
+| `uv tool install` | `uv tool upgrade interactive-semantic-hunt` |
+| `pipx install` | `pipx upgrade interactive-semantic-hunt` |
+| mise, with the pipx backend | `mise upgrade pipx:interactive-semantic-hunt` |
+
+For pip, a virtual environment, asdf, or a tool installed from a folder,
+ish runs nothing. It says what is out, and you update it the way you
+installed it. A wrong tool would break the install. `ish update
+--check` says what is out and installs nothing. The Update button of
+the window runs the same command, and only when you click it. Nothing
+updates by itself.
+
+A window or an `ish serve` that runs keeps the old version until it
+starts again.
