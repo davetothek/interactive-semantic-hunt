@@ -17,15 +17,18 @@ import {
   filterArgs,
   type Filters,
   filtersLine,
+  type Kept,
+  type KeptTurn,
   lacksChat,
   needsLogin,
   page,
+  parseKept,
+  parseKeptTurns,
   parseListing,
   parseReply,
   placeLine,
   type Side,
   targetOf,
-  titleOf,
   type Turn,
   turnsHtml,
   updateAdvice,
@@ -87,30 +90,75 @@ export class ChatView implements vscode.WebviewViewProvider {
     this.show();
   }
 
-  /** Pick one of the chats of this window, and show it again. */
+  /** Pick one of the chats ish kept of this tree, and show it again to go on with it. */
   async history(): Promise<void> {
     if (this.waiting()) {
       return;
     }
-    const chats = this.book.list();
-    if (chats.length === 0) {
-      void vscode.window.showInformationMessage("ish: this window has no chat yet.");
+    const root = this.book.current?.root ?? this.host.root();
+    if (root === undefined) {
+      void vscode.window.showWarningMessage("ish: open a folder or a file first.");
+      return;
+    }
+    const local = this.book.current?.local ?? (await this.host.side(root));
+    if (local === undefined) {
+      return;
+    }
+    let kept: Kept[];
+    try {
+      kept = parseKept(await this.host.call(root, local, "chats", {}));
+    } catch (error) {
+      void vscode.window.showWarningMessage(`ish: ${reason(error)}`);
+      return;
+    }
+    if (kept.length === 0) {
+      void vscode.window.showInformationMessage("ish: no chat of this tree is kept yet.");
       return;
     }
     const picked = await vscode.window.showQuickPick(
-      chats.map((chat) => ({
-        label: titleOf(chat),
-        description: `${chat.turns.length} ${chat.turns.length === 1 ? "question" : "questions"}`,
-        detail: `${placeLine(chat, path.basename(chat.root), "auto")}, ` +
-          new Date(chat.started).toLocaleTimeString(),
-        chat,
+      kept.map((entry) => ({
+        label: entry.title,
+        description: `${entry.questions} ${entry.questions === 1 ? "question" : "questions"}`,
+        detail: new Date(entry.updated * 1000).toLocaleString(),
+        entry,
       })),
-      { placeHolder: "A chat of this window" },
+      { placeHolder: "A chat ish kept of this tree" },
     );
-    if (picked !== undefined) {
-      this.book.open(picked.chat);
-      this.show();
+    if (picked === undefined) {
+      return;
     }
+    const open = this.book.find(picked.entry.chat);
+    if (open !== undefined) {
+      this.book.open(open);
+      this.show();
+      return;
+    }
+    let turns: KeptTurn[];
+    try {
+      turns = parseKeptTurns(
+        await this.host.call(root, local, "chats", { chat: picked.entry.chat }),
+      );
+    } catch (error) {
+      void vscode.window.showWarningMessage(`ish: ${reason(error)}`);
+      return;
+    }
+    const chat: Conversation = {
+      root,
+      local,
+      chat: picked.entry.chat,
+      started: picked.entry.updated * 1000,
+      turns: [],
+    };
+    for (const turn of turns) {
+      chat.turns.push({
+        question: turn.question,
+        html: await rendered(turn.answer),
+        cited: [],
+        searched: [],
+      });
+    }
+    this.book.adopt(chat);
+    this.show();
   }
 
   /** Choose the types and labels that narrow each question from now on. */

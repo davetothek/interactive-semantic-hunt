@@ -205,6 +205,7 @@ class TestMcp:
             "search_code",
             "ask",
             "chat",
+            "chats",
             "list_chunks",
             "list",
             "index_status",

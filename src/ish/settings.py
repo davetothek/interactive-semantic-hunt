@@ -848,6 +848,15 @@ class Settings:
             choices=["5m", "1h", "off"],
         ),
     )
+    keep_chats: bool = field(
+        default=True,
+        metadata=_opt(
+            ANSWERS,
+            "Keep each chat on this machine, so you can read it again and go "
+            "on with it: the last 200, for 90 days.",
+            action="boolean_optional",
+        ),
+    )
     chat_history_tokens: int = field(
         default=4_000,
         metadata=_opt(

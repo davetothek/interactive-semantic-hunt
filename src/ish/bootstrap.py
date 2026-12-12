@@ -426,6 +426,20 @@ TOKEN_FILE = "logins.json"
 DAY_SECONDS = 86_400
 
 
+def build_chat_store(settings: Settings) -> Any:
+    """Construct the store of the chats of the user, or None with ``keep_chats`` off.
+
+    Keep the chats in the data directory of the user, beside the
+    indexes, and not in the cache: a person reads them again.
+    """
+    if not settings.keep_chats:
+        return None
+    from ish import paths
+    from ish.adapters.chat_store import ChatFolder
+
+    return ChatFolder(paths.data_dir() / "chats")
+
+
 def build_access(settings: Settings) -> "Access":
     """Construct what admits the requests of a server over HTTP.
 

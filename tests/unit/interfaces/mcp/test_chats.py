@@ -26,6 +26,12 @@ class Session:
     def prepare(self, brief: bool = False) -> None:
         self.prepared.append(brief)
 
+    # No test keeps a chat unless it gives a store.
+    place = "/tree"
+
+    def chat_store(self):
+        return None
+
     def query_for(self, question: str, history: str) -> str:
         return f"the watchdog: {question}"
 
@@ -132,3 +138,25 @@ class TestTheBound:
         assert len(chats) == 0
         with pytest.raises(ValueError, match="is open"):
             ask(chats, session, question="and then?", chat=named)
+
+
+class TestAKeptChat:
+    def test_a_kept_chat_opened_past_the_bound_lets_the_oldest_go(
+        self, tmp_path
+    ) -> None:
+        from ish.adapters.chat_store import ChatFolder
+
+        store = ChatFolder(tmp_path)
+        session = Session()
+        session.chat_store = lambda: store
+        chats = Chats()
+        first, _turn = ask(chats, session, question="why does it reset?")
+        for _ in range(MAX_CHATS - 1):
+            ask(chats, session, question="and again?")
+        chats.close()
+        for _ in range(MAX_CHATS):
+            ask(chats, session, question="another?")
+        named, turn = ask(chats, session, question="and then?", chat=first)
+        assert named == first
+        assert len(chats) == MAX_CHATS
+        assert "Q: why does it reset?" in session.asked[-1][0]

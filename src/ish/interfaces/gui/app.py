@@ -31,13 +31,14 @@ from pygments.lexers.special import TextLexer
 from pygments.util import ClassNotFound
 
 from ish.application.filters import parse_query
+from ish.application.ports.chat_store import StoredChat
 from ish.application.ports.chunk_source import ChunkSourceError
 from ish.application.ports.language_model import LanguageModelError
 from ish.application.preview import load_text
 from ish.application.progress import Progress
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
-from ish.interfaces import doctor, heartbeat, updates
+from ish.interfaces import chat_log, doctor, heartbeat, updates
 from ish.interfaces import install as installs
 from ish.interfaces import service as services
 from ish.interfaces import setup as setups
@@ -423,6 +424,9 @@ class Window:
                     ui.button(icon="add", on_click=self.new_chat).props(
                         "flat round"
                     ).tooltip("New chat").mark("new-chat")
+                    ui.button(icon="history", on_click=self.show_kept).props(
+                        "flat round"
+                    ).tooltip("Kept chats").mark("kept-chats")
                 self._filters_row("chat")
             with (
                 split.after,
@@ -1145,6 +1149,41 @@ class Window:
                     .tooltip(place)
                     .mark("source")
                 )
+
+    async def show_kept(self) -> None:
+        """List the chats kept of the place the window reads, to go on with one."""
+        loop = asyncio.get_running_loop()
+        source = self.source
+        listed = await self._lister.submit(loop, chat_log.kept, source)
+        with ui.dialog() as dialog, ui.card().classes("w-[40rem]"):
+            ui.label("Kept chats").classes("text-lg")
+            if not listed:
+                ui.label("No chat of this tree is kept.").classes("ish-muted")
+            for kept in listed:
+                ui.item(
+                    chat_log.summary(kept),
+                    on_click=lambda k=kept: (dialog.close(), self.resume(k)),
+                ).props("dense clickable").classes("ish-line").mark("kept-chat")
+        dialog.open()
+
+    def resume(self, kept: StoredChat) -> None:
+        """Show the turns of the chat *kept*, and go on with it."""
+        self.new_chat()
+        self.conversation = Conversation(self.source, narrowing=self._narrowing)
+        self.conversation.resume(kept)
+        with self.messages:
+            for turn in kept.turns:
+                ui.chat_message(turn.question, name="You", sent=True).classes("w-full")
+                with ui.chat_message(name="ish").classes("w-full"):
+                    ui.markdown(turn.answer, extras=MARKDOWN).classes("ish-answer")
+        with self.source_list:
+            for turn in kept.turns:
+                ui.label(turn.question).classes("ish-hit text-sm pt-2 ish-line")
+                for number, cited in enumerate(turn.sources, 1):
+                    ui.label(
+                        f"[{number}] {cited.path}:{cited.start_line}-{cited.end_line}"
+                    ).classes("font-mono text-sm ish-line ish-muted")
+        self.follow(always=True)
 
     def new_chat(self) -> None:
         """Forget the chat so far, and clear its messages and its sources."""

@@ -148,6 +148,12 @@ class FakeSession:
     def prepare(self, brief: bool = False) -> None:
         pass
 
+    # No test keeps a chat unless it gives a store.
+    place = "/tree"
+
+    def chat_store(self):
+        return None
+
     def query_for(self, question: str, history: str) -> str:
         return question
 
@@ -856,6 +862,35 @@ class TestChat:
 
         simulate(session, test, tmp_path)
 
+    def test_a_kept_chat_shows_and_goes_on(self, tmp_path: Path) -> None:
+        from ish.adapters.chat_store import ChatFolder
+
+        session = FakeSession()
+        session.answer = answered([chunk("alpha")])
+        store = ChatFolder(tmp_path / "chats")
+        session.chat_store = lambda: store
+
+        async def test(user: User, window: app.Window) -> None:
+            window.question.set_value("first?")
+            await window.ask()
+            with user:
+                window.new_chat()
+                await window.show_kept()
+            user.find(marker="kept-chat").click()
+            await user.should_see("first?")
+            assert window.conversation.chat.id == store.chats()[0].id
+            await user.should_see("[1] ")
+
+        simulate(session, test, tmp_path)
+
+    def test_no_kept_chat_says_so(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                await window.show_kept()
+            await user.should_see("No chat of this tree is kept.")
+
+        simulate(FakeSession(), test, tmp_path)
+
 
 class FakeRemote:
     """Stand in for RemoteIsh: a server that finds by symbol."""
@@ -894,6 +929,12 @@ class FakeRemote:
 
     def prepare(self, brief: bool = False) -> None:
         pass
+
+    # No test keeps a chat unless it gives a store.
+    place = "/tree"
+
+    def chat_store(self):
+        return None
 
     def query_for(self, question: str, history: str) -> str:
         return question

@@ -17,7 +17,9 @@ from typing import Any
 
 from ish.application.answer import Answer
 from ish.application.chat import Chat, Reading, Turn
+from ish.application.ports.chat_store import StoredChat
 from ish.domain.chunk import Chunk
+from ish.interfaces import chat_log
 from ish.interfaces.cli.stream import StreamedAnswer
 from ish.interfaces.format import format_chat
 
@@ -91,6 +93,27 @@ class Conversation:
             raise LookupError("There is no answer yet. Ask a question first.")
         return self._run(last.question, lambda chat: chat.more(), write, step)
 
+    def _begin(self, prior: str = "", conversation: str = "") -> Chat:
+        """Start the chat, kept as it goes, and going on with *prior* when given."""
+        session = self.session
+        session.prepare(self.brief)
+        settings = session.settings
+        return Chat(
+            self._answer,
+            brief=self.brief,
+            write_query=session.query_for,
+            budget_tokens=settings.chat_history_tokens,
+            query_tokens=settings.chat_query_tokens,
+            on_turn=chat_log.recorder(session),
+            prior=prior,
+            conversation=conversation,
+        )
+
+    def resume(self, kept: StoredChat) -> None:
+        """Go on with the chat *kept*: the next question reads its history."""
+        self._texts.clear()
+        self._chat = self._begin(chat_log.resumed(kept), kept.id)
+
     def new(self) -> None:
         """Forget the chat so far, and the texts of its sources."""
         if self._chat is not None:
@@ -110,15 +133,7 @@ class Conversation:
     ) -> Reply:
         session = self.session
         if self._chat is None:
-            session.prepare(self.brief)
-            settings = session.settings
-            self._chat = Chat(
-                self._answer,
-                brief=self.brief,
-                write_query=session.query_for,
-                budget_tokens=settings.chat_history_tokens,
-                query_tokens=settings.chat_query_tokens,
-            )
+            self._chat = self._begin()
         shown: list[str] = []
 
         def written(text: str) -> None:

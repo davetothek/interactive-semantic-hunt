@@ -9,6 +9,8 @@ import {
   filtersLine,
   MAX_KEPT,
   needsLogin,
+  parseKept,
+  parseKeptTurns,
   parseListing,
   placeLine,
   NO_TEXT,
@@ -314,4 +316,46 @@ test("a source of a server opens its copy, and never its page", () => {
     file: "/run/user/1000/ish/open/15-02-40-60-1a2b3c4d.adoc",
   });
   assert.deepEqual(targetOf(bare, false, nowhere), { kind: "none", reason: NO_TEXT });
+});
+
+
+test("the chats tool lists each kept chat, and drops what is no chat", () => {
+  const reply = JSON.stringify({
+    chats: [
+      { chat: "abc", title: "How does it boot?", questions: 2, updated: 1700000000 },
+      { chat: "def", title: "Watchdog" },
+      { title: "no id" },
+      "not a chat",
+    ],
+  });
+  assert.deepEqual(parseKept(reply), [
+    { chat: "abc", title: "How does it boot?", questions: 2, updated: 1700000000 },
+    { chat: "def", title: "Watchdog", questions: 0, updated: 0 },
+  ]);
+  assert.deepEqual(parseKept("not json"), []);
+  assert.deepEqual(parseKept(JSON.stringify({ chats: "x" })), []);
+});
+
+test("a kept chat in full gives each question and its answer", () => {
+  const reply = JSON.stringify({
+    chat: "abc",
+    turns: [
+      { question: "How does it boot?", answer: "It arms the watchdog.", sources: [] },
+      { question: "no answer" },
+    ],
+  });
+  assert.deepEqual(parseKeptTurns(reply), [
+    { question: "How does it boot?", answer: "It arms the watchdog." },
+  ]);
+  assert.deepEqual(parseKeptTurns("{"), []);
+  assert.deepEqual(parseKeptTurns("{}"), []);
+});
+
+test("a kept chat read again is shown, and found by its id", () => {
+  const book = new ChatBook();
+  const chat = { root: "/srv/fw", local: true, chat: "abc", turns: [], started: 0 };
+  book.adopt(chat);
+  assert.equal(book.current, chat);
+  assert.equal(book.find("abc"), chat);
+  assert.equal(book.find("other"), undefined);
 });

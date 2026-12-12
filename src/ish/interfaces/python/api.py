@@ -27,7 +27,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
 from types import TracebackType
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from ish import bootstrap
 from ish.application.answer import (
@@ -536,6 +536,15 @@ class Ish:
                 for suffix in parser.suffixes
             }
         return self._suffixes.get(path.suffix.lower(), "text")
+
+    @property
+    def place(self) -> str:
+        """Return the place a chat of this session reads: the path of the tree."""
+        return str(self.path)
+
+    def chat_store(self) -> Any:
+        """Return the store of the chats of the user, or None when none are kept."""
+        return bootstrap.build_chat_store(self.settings)
 
     def query_for(self, question: str, history: str) -> str:
         """Return one search query for *question* of a chat, given its *history*.
