@@ -241,6 +241,7 @@ class TestToolDefinitions:
             "refresh_index",
             "complete_filter",
             "index_exists",
+            "chat",
         ]
 
     def test_search_requires_a_query(self, tools: IshTools) -> None:
@@ -545,6 +546,9 @@ class TestOnlyQueryScopeIsOverridable:
             "brief",
             "path",
             "kind",
+            # The chat tool: the id of a chat, and the full answer of its last turn.
+            "chat",
+            "more",
         }
         assert self._properties(tools) <= allowed
 
@@ -1308,8 +1312,9 @@ class TestSources:
         local = [t.name for t in tools.tools()]
         assert "sources" not in local
         offered = [t.name for t in tools.tools(over_http=True)]
+        # A server over HTTP runs no model, so it has no ask and no chat.
         assert offered == [
-            name for name in local if name not in ("ask", "index_exists")
+            name for name in local if name not in ("ask", "index_exists", "chat")
         ] + ["sources"]
 
     def test_the_server_on_stdio_keeps_its_ask(self, tools: IshTools) -> None:
@@ -1406,6 +1411,122 @@ class TestWarmReader:
             assert "Could not parse" in caplog.text
         finally:
             made.close()
+
+
+class TestChat:
+    """The chat tool answers one turn in a call, and a follow-up by the id."""
+
+    class Model:
+        model_name = "fake-model"
+
+        def __init__(self) -> None:
+            self.questions: list[str] = []
+
+        def answer(self, question, sources, conversation=""):
+            from ish.application.ports.language_model import Passage, Reply
+
+            self.questions.append(question)
+            return Reply(
+                passages=(Passage("It loads the config", ("1",)), Passage(".")),
+                covered=True,
+                input_tokens=50,
+                output_tokens=6,
+            )
+
+        def query(self, question, history):
+            from ish.application.ports.language_model import Query
+
+            return Query(f"config: {question}", input_tokens=9)
+
+    @pytest.fixture()
+    def model(self, monkeypatch) -> "TestChat.Model":
+        made = self.Model()
+        monkeypatch.setattr(bootstrap, "build_language_model", lambda s, **_: made)
+        return made
+
+    def test_the_first_reply_is_the_answer_and_the_id_of_the_chat(
+        self, tools: IshTools, project: Path, stub_backend, model
+    ) -> None:
+        import json
+
+        call = {"question": "where is the config loaded?", "path": str(project)}
+        reply = json.loads(tools.chat(call))
+        assert reply["answer"] == "It loads the config[1]."
+        assert reply["citations"][0]["path"] == "app.py"
+        assert len(reply["chat"]) == 12
+        assert reply["searched"] == ["where is the config loaded?"]
+
+    def test_a_follow_up_carries_the_chat_to_the_model(
+        self, tools: IshTools, project: Path, stub_backend, model
+    ) -> None:
+        import json
+
+        first = json.loads(tools.chat({"question": "config", "path": str(project)}))
+        call = {"question": "and who calls it?", "chat": first["chat"]}
+        reply = json.loads(tools.chat(call | {"path": str(project)}))
+        assert reply["chat"] == first["chat"]
+        asked = model.questions[-1]
+        assert "Q: config" in asked
+        assert asked.endswith("Question: and who calls it?")
+        # The model writes the search query of a follow-up from the chat.
+        assert reply["searched"] == ["config: and who calls it?"]
+
+    def test_the_turns_of_a_call_reach_the_answer(
+        self, tools: IshTools, project: Path, stub_backend, model
+    ) -> None:
+        import json
+
+        call = {"question": "config", "path": str(project), "ask_turns": 0}
+        assert json.loads(tools.chat(call))["turns"] == 1
+
+    def test_more_writes_the_full_answer_of_a_brief_chat(
+        self, tools: IshTools, project: Path, stub_backend, model
+    ) -> None:
+        import json
+
+        call = {"question": "config", "path": str(project), "brief": True}
+        short = json.loads(tools.chat(call))
+        assert "citations" not in short
+        full = json.loads(
+            tools.chat({"more": True, "chat": short["chat"], "path": str(project)})
+        )
+        assert full["citations"][0]["path"] == "app.py"
+        assert full["chat"] == short["chat"]
+
+    def test_a_chat_of_one_tree_is_refused_for_another(
+        self, tools: IshTools, project: Path, stub_backend, model
+    ) -> None:
+        import json
+
+        (project / "pkg").mkdir(exist_ok=True)
+        (project / "pkg" / "mod.py").write_text("def other():\n    return 1\n")
+        first = json.loads(tools.chat({"question": "config", "path": str(project)}))
+        call = {"question": "and here?", "chat": first["chat"]}
+        with pytest.raises(ValueError, match="is about another tree"):
+            tools.chat(call | {"path": str(project / "pkg")})
+
+    def test_too_many_turns_are_refused(self, tools: IshTools, project: Path) -> None:
+        call = {"question": "config", "path": str(project), "ask_turns": 9}
+        with pytest.raises(ValueError, match="'ask_turns' must be from 0 to 5."):
+            tools.chat(call)
+
+    def test_only_a_server_on_stdio_offers_the_tool(self, tools: IshTools) -> None:
+        assert "chat" in [tool.name for tool in tools.tools()]
+        assert "chat" not in [tool.name for tool in tools.tools(over_http=True)]
+        chat = next(tool for tool in tools.tools() if tool.name == "chat")
+        assert "required" not in chat.schema
+        assert {"question", "chat", "more", "brief"} <= set(chat.schema["properties"])
+
+    def test_closing_the_server_forgets_its_chats(
+        self, project: Path, stub_backend, model
+    ) -> None:
+        import json
+
+        made = IshTools(Settings(git=False, no_cache=True, refresh_seconds=0), project)
+        first = json.loads(made.chat({"question": "config", "path": str(project)}))
+        made.close()
+        assert len(made._chats) == 0
+        assert first["chat"]
 
 
 class TestAskTurnsPerCall:

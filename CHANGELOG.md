@@ -22,6 +22,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   the state of each one, and installs, updates, or removes it.
 - `ish install vscode` installs the VS Code extension from the
   Marketplace, and `ish doctor` names its version.
+- The MCP servers on stdio, `ish mcp` and `ish remote mcp`, have a
+  `chat` tool. It answers one turn of a chat in a call, and a follow-up
+  passes the id of the chat, so an editor or an agent can hold the chat
+  of `ish chat`. The model of the machine that asks writes each answer,
+  and the history stays in the server process.
 - `ish install claude` sets up a Claude Code plugin: the MCP server of
   this machine, the server that `remote` names when one is set, and two
   skills that tell Claude how to find a place in a tree and how to

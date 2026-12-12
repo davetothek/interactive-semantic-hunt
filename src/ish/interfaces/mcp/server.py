@@ -22,6 +22,7 @@ from typing import Any
 from ish import bootstrap
 from ish.application.answer import Answer
 from ish.application.categories import TYPES
+from ish.application.chat import Turn
 from ish.application.files import Files
 from ish.application.grepable import listing, parse_grepable
 from ish.application.progress import Progress
@@ -41,6 +42,7 @@ from ish.interfaces.format import (
     terms_data,
 )
 from ish.interfaces.log import setup_logging
+from ish.interfaces.mcp.chats import MAX_CHATS, Chats
 from ish.interfaces.mcp.protocol import Server, Tool
 from ish.interfaces.mcp.transport import TOKEN_VARIABLE, HttpTransport
 from ish.interfaces.python.api import LISTINGS, Ish
@@ -181,6 +183,8 @@ class IshTools:
         # What each index holds, counted again only when it changed.
         self._status: dict[Path, tuple[tuple[int, float | None], dict[str, Any]]] = {}
         self._closing = threading.Event()
+        # The chats of the host, each by the id its first reply gave.
+        self._chats = Chats()
         # The host's calls and the watch threads reach these at once,
         # and a tree must get one session and one watch however many ask.
         self._lock = threading.Lock()
@@ -200,6 +204,7 @@ class IshTools:
             watcher.join(timeout=WATCH_STOP_SECONDS)
         self._watchers.clear()
         self._watched.clear()
+        self._chats.close()
         for session in self._by_root.values():
             session.close()
         self._by_root.clear()
@@ -432,6 +437,27 @@ class IshTools:
         )
         return json.dumps(reply, ensure_ascii=False)
 
+    def chat(self, arguments: Mapping[str, Any]) -> str:
+        """Answer one turn of a chat about a tree, as the JSON of ``ask``.
+
+        The reply adds ``chat``, the id that the next question passes,
+        and ``searched``, the queries this turn searched for.
+        """
+        root = self._resolve(arguments.get("path"))
+        session = self._session_for(root)
+        self._keep_current(root, session)
+        named, turn = self._chats.turn(session, arguments, chat_narrowing(arguments))
+        reply = answer_data(
+            turn.answer,
+            turn.question,
+            turn.brief,
+            session.link,
+            session.kind_of,
+            base=root,
+            files=session.files,
+        )
+        return json.dumps(chat_reply(reply, named, turn), ensure_ascii=False)
+
     def sources(self, arguments: Mapping[str, Any]) -> str:
         """Return the chunks a search finds with the text of each, as JSON.
 
@@ -638,6 +664,8 @@ class IshTools:
             # Only an editor on this machine chooses between this tree and
             # a server, so only the server on stdio offers this tool.
             offered.append(exists_tool(self.index_exists))
+            # A chat is answers of the model of this machine, as ask is.
+            offered.append(chat_tool(self.chat))
         if over_http:
             offered = [tool for tool in offered if tool.name != "ask"]
             offered.append(
@@ -885,6 +913,85 @@ def exists_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
         },
         handler=handler,
     )
+
+
+def chat_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
+    """Describe ``chat``, which *handler* answers."""
+    return Tool(
+        name="chat",
+        description=(
+            "Answer a question as one turn of a chat about the documents "
+            "and code under a path. A follow-up is read in the light of "
+            "the questions before it, so 'and its reset value?' finds "
+            "what the last answer was about. Returns the JSON of ask, "
+            "with 'chat', the id to pass with the next question, and "
+            "'searched', the queries this turn searched for. Leave "
+            "'chat' out to start a chat. With 'more', the reply is the "
+            "full answer of the last question, from what that answer "
+            "read. The server keeps the last "
+            f"{MAX_CHATS} chats in memory, and none on disk."
+        ),
+        schema={
+            "type": "object",
+            "properties": {
+                "question": {
+                    "type": "string",
+                    "description": "The question, in plain language.",
+                },
+                "chat": {
+                    "type": "string",
+                    "description": (
+                        "The 'chat' of an earlier reply, to ask a follow-up. "
+                        "Leave it out to start a chat."
+                    ),
+                },
+                "more": {
+                    "type": "boolean",
+                    "description": (
+                        "Write the full answer of the last question of the "
+                        "chat. It takes no question."
+                    ),
+                },
+                "path": _PATH_PROPERTY,
+                "brief": {
+                    "type": "boolean",
+                    "description": (
+                        "Start a chat that answers in a sentence or two. "
+                        "Ask with 'more' for the full answer and its sources."
+                    ),
+                },
+                "ask_turns": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": MAX_ASK_TURNS,
+                    "description": (
+                        "Follow-up searches the model may ask for "
+                        "before it answers. Leave it out for the "
+                        "server's own setting."
+                    ),
+                },
+                "lang": _QUERY_PROPERTIES["lang"],
+                "under": _QUERY_PROPERTIES["under"],
+                "type": _QUERY_PROPERTIES["type"],
+                "label": _QUERY_PROPERTIES["label"],
+            },
+        },
+        handler=handler,
+    )
+
+
+def chat_narrowing(arguments: Mapping[str, Any]) -> dict[str, Any]:
+    """Return what one turn of a chat passes to its search, as keywords of ``ask``."""
+    given = narrowing_of(arguments)
+    turns = turns_of(arguments.get("ask_turns"))
+    if turns is not None:
+        given["turns"] = turns
+    return given
+
+
+def chat_reply(reply: dict[str, Any], named: str, turn: Turn) -> dict[str, Any]:
+    """Return the reply of ``ask`` for *turn*, with the chat it belongs to."""
+    return reply | {"chat": named, "searched": list(turn.searched)}
 
 
 def narrowing_of(arguments: Mapping[str, Any]) -> dict[str, Any]:
