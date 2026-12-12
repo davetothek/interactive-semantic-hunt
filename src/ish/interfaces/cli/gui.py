@@ -10,7 +10,9 @@ import argparse
 import importlib.util
 import logging
 import os
+import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 from ish.interfaces.log import resolve_color, setup_logging
@@ -22,7 +24,22 @@ log = logging.getLogger("ish.cli")
 # The Qt log categories the window leaves out: the console of the page.
 QUIET_QT = "js.debug=false;js.info=false;js.warning=false"
 
-EXTRA = "The GUI needs the gui extra: pip install 'interactive-semantic-hunt[gui]'"
+EXTRA = "The GUI needs the gui extra: pipx install 'interactive-semantic-hunt[gui]'"
+
+# The module that runs the window, which ish starts again after an install.
+MODULE = "ish.interfaces.cli.gui"
+
+# The toolkits a window of Linux draws with, each with the extra that
+# brings it and what that costs.
+TOOLKITS = (
+    ("Qt", "gui-qt", "pip installs every part, about 540 MB"),
+    (
+        "GTK",
+        "gui-gtk",
+        "pip builds it against the GTK and WebKit of the system, whose "
+        "development packages it needs",
+    ),
+)
 
 
 def toolkit(platform: str = sys.platform, found=importlib.util.find_spec) -> str:
@@ -78,9 +95,69 @@ def _install_launcher(tree: Path) -> int:
     return 0
 
 
-def main(argv: list[str] | None = None) -> int:
-    """Run ``ish gui`` with *argv*. Return an exit code."""
-    args = _parser().parse_args(argv)
+def offer(
+    *,
+    window_library: bool,
+    platform: str = sys.platform,
+    ask: Callable[[str], str] = input,
+    write: Callable[[str], object] = sys.stdout.write,
+    run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+) -> bool:
+    """Offer to install what the window needs, and install it. Return True when it did.
+
+    *window_library* says that the gui extra is there. On Linux, ask for
+    Qt or GTK, the toolkit that draws the window. Elsewhere the system
+    draws it, so ask for the gui extra alone.
+    """
+    from ish.interfaces import extras
+
+    if platform.startswith("linux"):
+        write("The window of ish needs a toolkit to draw with on Linux:\n")
+        for number, (name, _extra, cost) in enumerate(TOOLKITS, 1):
+            write(f"  {number}  {name}: {cost}\n")
+        last = len(TOOLKITS) + 1
+        write(
+            f"  {last}  none: "
+            + ("open it in the browser\n" if window_library else "not now\n")
+        )
+        answer = ask(f"Choose 1 to {last} [1]: ").strip() or "1"
+        if answer not in {str(n) for n in range(1, last)}:
+            return False
+        extra = TOOLKITS[int(answer) - 1][1]
+    else:
+        answer = ask("The window needs the gui extra of ish. Install it now? [Y/n] ")
+        if answer.strip().lower() not in ("", "y", "yes"):
+            return False
+        extra = "gui"
+    chosen = extras.plan(extra)
+    write(f"Running: {chosen.line()}\n")
+    if not extras.install(chosen, run):
+        write(f"The install failed. Run it by hand: {chosen.line()}\n")
+        return False
+    if not chosen.lasting:
+        write("An upgrade of ish may remove it. ish gui offers it again then.\n")
+    return True
+
+
+def _on_a_terminal() -> bool:
+    """Return True when a person can answer a question on the terminal."""
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
+def main(
+    argv: list[str] | None = None,
+    *,
+    ask_first: Callable[..., bool] = offer,
+    interactive: Callable[[], bool] = _on_a_terminal,
+    again: Callable[[str, list[str]], None] = os.execv,
+) -> int:
+    """Run ``ish gui`` with *argv*. Return an exit code.
+
+    When this machine cannot draw a window and a person is at the
+    terminal, offer to install what it needs, and start again after it.
+    """
+    words = list(sys.argv[1:] if argv is None else argv)
+    args = _parser().parse_args(words)
     setup_logging(color=resolve_color("auto"))
     tree = Path(args.path).expanduser().resolve()
     if not tree.is_dir():
@@ -91,9 +168,14 @@ def main(argv: list[str] | None = None) -> int:
     try:
         from ish.interfaces.gui import app
     except ImportError:
+        if interactive() and ask_first(window_library=False):
+            return _start_again(again, words)
         log.error(EXTRA)
         return 1
     drawn_with = "" if args.browser else toolkit()
+    if not args.browser and not drawn_with and sys.platform.startswith("linux"):
+        if interactive() and ask_first(window_library=True):
+            return _start_again(again, words)
     if not args.browser and not drawn_with:
         log.warning(
             "This machine cannot draw a window. The GUI opens in a browser. "
@@ -107,6 +189,12 @@ def main(argv: list[str] | None = None) -> int:
     native = bool(drawn_with)
     with Ish(tree) as session:
         app.run(session, config_path=user_config_path(), native=native)
+    return 0
+
+
+def _start_again(again: Callable[[str, list[str]], None], words: list[str]) -> int:
+    """Start ``ish gui`` again in an interpreter that imports what was installed."""
+    again(sys.executable, [sys.executable, "-m", MODULE, *words])
     return 0
 
 
