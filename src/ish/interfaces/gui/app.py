@@ -91,7 +91,7 @@ SERVICE_SECONDS = 3.0
 
 # The icon of each level of a check of Health.
 # The icon of a target of the Setup view, by whether it is installed and
-# whether it is the one this ish ships.
+# whether it is current and in use.
 SETUP_ICONS = {
     (True, True): "check_circle",
     (True, False): "update",
@@ -1489,10 +1489,9 @@ class Window:
 
     def _setup_row(self, target: Any, state: Any) -> None:
         name = target.name
-        current = state.installed and state.current
         with ui.row().classes("w-full items-start no-wrap gap-3 ish-setting"):
-            ui.icon(SETUP_ICONS[state.installed, state.current]).classes(
-                f"ish-level-{doctor.OK if current else doctor.INFO} text-xl"
+            ui.icon(SETUP_ICONS[state.installed, state.settled]).classes(
+                f"ish-level-{doctor.OK if state.settled else doctor.INFO} text-xl"
             )
             with ui.column().classes("grow gap-0 min-w-0"):
                 ui.label(name).classes("font-medium")
@@ -1506,11 +1505,14 @@ class Window:
                     ui.label(_tilde("\n".join(said))).classes("text-sm ish-said").mark(
                         f"setup-said-{name}"
                     )
-            if not current:
-                ui.button(
-                    "Update" if state.installed else "Install",
-                    on_click=lambda t=target: self.setup_action(t),
-                ).props("no-caps").mark(f"setup-install-{name}")
+            if not state.settled:
+                # An install of what the system does not use says the fix.
+                label = "Install"
+                if state.installed:
+                    label = "Install again" if state.current else "Update"
+                ui.button(label, on_click=lambda t=target: self.setup_action(t)).props(
+                    "no-caps"
+                ).mark(f"setup-install-{name}")
             if state.installed:
                 ui.button(
                     "Remove",

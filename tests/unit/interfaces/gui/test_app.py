@@ -1828,6 +1828,26 @@ class TestSetup:
 
         simulate(FakeSession(), test, tmp_path, install_targets=targets)
 
+    def test_a_target_the_system_does_not_use_offers_the_fix(
+        self, tmp_path: Path
+    ) -> None:
+        """The completion read as installed in a folder that zsh never reads."""
+        unused = installs.State(True, "/data/zsh", unused="zsh does not read it")
+        completion = FakeTarget("completion", unused)
+
+        async def test(user: User, window: app.Window) -> None:
+            await window.show_setup()
+            await user.should_see(
+                "installed, /data/zsh, but zsh does not read it",
+                marker="setup-state-completion",
+            )
+            await user.should_see("Install again", marker="setup-install-completion")
+            await user.should_see("Remove", marker="setup-remove-completion")
+
+        simulate(
+            FakeSession(), test, tmp_path, install_targets=self.targets(completion)
+        )
+
     def test_install_runs_the_target_and_shows_what_it_said(
         self, tmp_path: Path
     ) -> None:

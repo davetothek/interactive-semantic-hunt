@@ -616,7 +616,8 @@ The icon bar on the left changes the view:
   it keeps. Install, start, and stop it there, and add or remove a tree.
   See [Run it as a service](indexing.md#run-it-as-a-service).
 - **Setup** lists what `ish install` sets up: the service, a launcher,
-  the completion of the shell, and the Neovim client. Install, update,
+  the completion of the shell, the Neovim client, and the VS Code
+  extension. Install, update,
   or remove each one there. See
   [set up what works beside ish](#set-up-what-works-beside-ish).
 - **Health** runs the checks of `ish doctor`, below.
@@ -712,6 +713,7 @@ ish uninstall nvim                # remove it
 | `launcher` | a launcher of the window of a tree in the application menu. `--tree PATH` names the tree |
 | `completion` | the shell finishes a filter word. `--shell zsh` or `--shell bash` names a shell other than yours |
 | `nvim` | the Neovim client, as [use from Neovim](clients.md#use-from-neovim) says |
+| `vscode` | the VS Code extension, from the Marketplace, through the `code` command of VS Code |
 
 Each target writes below your home directory alone, and needs no rights
 of an administrator. A second install changes nothing. The completion
@@ -720,9 +722,13 @@ ish leaves a copy as it was, so `ish install` and `ish doctor` say when
 a copy is not current, and a new install writes it again. The Setup
 view of `ish gui` lists the same targets, with a button for each step.
 
-For zsh, the completion goes to `~/.local/share/zsh/site-functions`,
-which zsh must read. `ish install completion` prints the line for
-`~/.zshrc`. For bash, it goes to the folder that bash-completion reads.
+For zsh, the completion goes to `~/.local/share/zsh/site-functions`.
+zsh has no folder of its own for the completions of a user, so it reads
+that folder only when your config names it. `ish install completion`
+asks an interactive zsh, and prints the line for `~/.zshrc` when zsh
+does not read the folder. `ish install`, the Setup view, and `ish
+doctor` say so too. For bash, the completion goes to the folder that
+bash-completion reads.
 
 ## Check the setup
 

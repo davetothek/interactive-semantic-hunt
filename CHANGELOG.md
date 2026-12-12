@@ -20,6 +20,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   older than ish.
 - The window has a Setup view. It lists what `ish install` sets up, with
   the state of each one, and installs, updates, or removes it.
+- `ish install vscode` installs the VS Code extension from the
+  Marketplace, and `ish doctor` names its version.
+- `ish install`, the Setup view, and `ish doctor` say when zsh does not
+  read the folder of the completion, with the line for `~/.zshrc`.
 
 - The GUI signs in to the server that `remote` names, as `ish remote
   login` does. The Trees view says who is signed in until when, with

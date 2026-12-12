@@ -139,8 +139,11 @@ VS Code, or `ish index` in a shell. A save refreshes only a tree that is searche
 
 ## Use from VS Code
 
-`contrib/vscode/` is an extension that drives the same `ish-mcp` server
-from a QuickPick. Press `Ctrl+Alt+I` and type. The highlighted chunk shows
+`ish install vscode` installs the extension `davetothek.ish` from the
+Marketplace, through the `code` command of VS Code. The Extensions view
+of VS Code finds it as `@id:davetothek.ish`. Its source is in
+`contrib/vscode/`. It drives the same `ish-mcp` server from a QuickPick.
+Press `Ctrl+Alt+I` and type. The highlighted chunk shows
 in the editor beside the picker, Enter opens it with its lines selected, and
 Tab finishes a filter word. While the index refreshes, the status bar shows
 `ish ███░░░░░ 38%`. `ish: Ask a question` runs `ish ask` and opens the

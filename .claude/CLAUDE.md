@@ -170,7 +170,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/config_file.py` | Write one option to a config file and keep its comments |
 | Interface | `src/ish/interfaces/doctor.py` | The checks of `ish doctor` and of the Health view of the GUI |
 | Interface | `src/ish/interfaces/cli/doctor.py` | `ish doctor` entry point |
-| Interface | `src/ish/interfaces/install.py` | The targets of `ish install`: the service, a launcher, the completion, and the Neovim client |
+| Interface | `src/ish/interfaces/install.py` | The targets of `ish install`: the service, a launcher, the completion, the Neovim client, and the VS Code extension |
 | Interface | `src/ish/interfaces/cli/install.py` | `ish install` and `ish uninstall` entry point |
 | Interface | `src/ish/interfaces/clients/` | The files a target copies: the Lua modules of the Neovim client, and the completions of zsh and bash |
 | Interface | `src/ish/interfaces/copies.py` | A private copy of the text of a source of a server, for an editor |

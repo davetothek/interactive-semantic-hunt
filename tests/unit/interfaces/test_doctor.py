@@ -288,6 +288,10 @@ class TestReport:
         monkeypatch.setattr(
             doctor, "check_service", lambda: [doctor.Check("S", doctor.OK, "s")]
         )
+        # The clients of the machine that runs the test are not its subject.
+        monkeypatch.setattr(
+            doctor, "check_clients", lambda: [doctor.Check("C", doctor.OK, "c")]
+        )
         report = doctor.run(home, Session())
         assert [c.area for c in report] == [
             "ish",
@@ -297,6 +301,7 @@ class TestReport:
             "Index",
             "Servers",
             "S",
+            "C",
             "Remote",
         ]
 
@@ -350,16 +355,31 @@ class TestClients:
             [
                 Client("completion", installs.State(True, "/data/zsh")),
                 Client("nvim", installs.State(True, "/data/nvim", current=False)),
+                Client("vscode", installs.State(True, "version 0.2.0")),
                 Client("emacs", installs.State(True, "/data/emacs")),
             ]
         )
         assert [(check.area, check.level) for check in report] == [
             ("Completion", doctor.OK),
             ("Neovim", doctor.WARN),
+            ("VS Code", doctor.OK),
             ("emacs", doctor.OK),
         ]
-        assert report[0].detail == "Installed in /data/zsh."
+        assert report[0].detail == "Installed: /data/zsh."
         assert report[1].fix == "Run: ish install nvim"
+        assert report[2].detail == "Installed: version 0.2.0."
+
+    def test_a_completion_the_shell_does_not_read_is_a_warning(self) -> None:
+        """The completion read as installed in a folder that zsh never reads."""
+        state = installs.State(
+            True, "/data/zsh", unused="zsh does not read that folder"
+        )
+        (check,) = doctor.check_clients([Client("completion", state)])
+        assert check.level == doctor.WARN
+        assert check.detail == (
+            "Installed in /data/zsh, but zsh does not read that folder."
+        )
+        assert check.fix == "Run: ish install completion, and do what it says"
 
     def test_a_client_that_is_not_installed_gives_no_line(self) -> None:
         assert doctor.check_clients([Client("nvim", installs.State(False))]) == []
@@ -370,6 +390,13 @@ class TestClients:
         monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
         monkeypatch.setenv("SHELL", "/bin/zsh")
         monkeypatch.delenv("NVIM_APPNAME", raising=False)
+
+        def no_program(*_words, **_options):
+            raise FileNotFoundError("no zsh and no code in a test")
+
+        # The check must start neither the zsh nor the VS Code of this machine.
+        monkeypatch.setattr(installs.subprocess, "run", no_program)
+        monkeypatch.setattr(installs.shutil, "which", lambda _name: None)
         assert doctor.check_clients() == []
         installs.Nvim().install()
         (check,) = doctor.check_clients()
