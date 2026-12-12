@@ -7,6 +7,18 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
 
 ## Unreleased
 
+### Added
+
+- When ish is not installed, a search, a question, and a refresh offer
+  to install it with uv or pipx. The install runs in a terminal, and the
+  next search finds the command with no reload of the window.
+
+### Fixed
+
+- The extension finds `ish-mcp` and `ish` in `~/.local/bin`, where uv
+  and pipx put them. VS Code started from a menu has no PATH of a shell,
+  so it did not find a command that was installed.
+
 ## 0.2.0 - 2026-12-12
 
 ### Added

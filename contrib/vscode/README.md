@@ -22,13 +22,20 @@ for that.
 
 ## Setup
 
-1. Install ish and a backend, as the [project README](https://github.com/davetothek/interactive-semantic-hunt#install)
-   says. `ish-mcp` must be on PATH, or name it in the `ish.command`
-   setting. A question needs `ish` as well, or `ish.askCommand`.
-2. Install the extension: from the Marketplace, or from a `.vsix` built
-   as described below.
+1. Install the extension: `davetothek.ish` from the Marketplace, with
+   `ish install vscode`, or from a `.vsix` built as described below.
+2. Install ish and a backend, as the [project README](https://github.com/davetothek/interactive-semantic-hunt#install)
+   says. When ish is missing, the first search offers to install it with
+   uv or pipx, in a terminal. The extension cannot install the backend
+   that embeds, such as Ollama.
 3. Open a folder and press `Ctrl+Alt+I` (`Cmd+Alt+I` on a Mac), or run
    `ish: Search by meaning` from the command palette.
+
+The extension finds `ish-mcp` and `ish` on the PATH, and in
+`~/.local/bin`, where uv and pipx put them. VS Code started from a menu
+has no PATH of a shell, so it looks there too, and in the folders of
+mise, cargo, and Homebrew. Name another place in the
+`ish.command` and `ish.askCommand` settings.
 
 The first search of a tree indexes it, which takes a while on a large
 one. The status bar shows how far it has got, and the results improve
