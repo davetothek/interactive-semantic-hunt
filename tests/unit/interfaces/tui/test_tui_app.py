@@ -1624,7 +1624,11 @@ class TestPaintBeforeTheScan:
         assert run(body()) == ["alpha", "beta"]
 
     def test_a_query_is_answered_from_the_stored_index(self) -> None:
-        session = self.Stored()
+        """The refresh stays open until the test has seen the stored answer.
+
+        It ended on a clock of 1.5 s, and a slow runner typed after it.
+        """
+        session = self.Stored(delay=30)
         app = IshApp(session, Path("."), limit=5, debounce_ms=400)
 
         async def body():
@@ -1635,7 +1639,9 @@ class TestPaintBeforeTheScan:
                     await asyncio.sleep(0.02)
                     if session.queries:
                         break
-                assert app._index_ready is False
+                ready = app._index_ready
+                session.release.set()
+                assert ready is False
                 return list(session.queries)
 
         assert run(body()) == [("alpha", True)]
