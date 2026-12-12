@@ -124,7 +124,7 @@ class TestThePackageShipsItsClients:
         assert {path.name for path in (CLIENTS / "nvim").glob("*.lua")} == set(
             installs.NVIM_MODULES
         )
-        plugin = Claude({}, home, lambda: "").pairs()
+        plugin = Claude({}, home).pairs()
         assert [
             str(source.relative_to(CLIENTS / "claude")) for source, _ in plugin
         ] == [
@@ -391,7 +391,7 @@ class TestClaude:
     def test_the_plugin_goes_to_the_skills_folder_of_claude_code(
         self, home: Path
     ) -> None:
-        target = Claude({}, home, lambda: "")
+        target = Claude({}, home)
         root = home / ".claude" / "skills" / "ish"
         assert target.state() == State(False)
         lines = target.install()
@@ -410,47 +410,29 @@ class TestClaude:
         )
 
     def test_the_config_directory_of_claude_code_can_be_named(self, home: Path) -> None:
-        target = Claude({"CLAUDE_CONFIG_DIR": str(home / "cfg")}, home, lambda: "")
+        target = Claude({"CLAUDE_CONFIG_DIR": str(home / "cfg")}, home)
         assert target.root() == home / "cfg" / "skills" / "ish"
 
-    def test_the_plugin_brings_the_server_of_this_machine_alone(
-        self, home: Path
-    ) -> None:
-        target = Claude({}, home, lambda: "")
+    def test_the_plugin_brings_one_server_for_both_places(self, home: Path) -> None:
+        """Claude installed ish and ish-remote, two servers with the same tools."""
+        target = Claude({}, home)
         target.install()
         config = json.loads((target.root() / ".mcp.json").read_text())
         assert config == {"mcpServers": {"ish": {"command": "ish", "args": ["mcp"]}}}
 
-    def test_a_server_that_the_config_names_is_brought_too(self, home: Path) -> None:
-        """With no server set, ish remote mcp stops at once, as a failure reads."""
-        target = Claude({}, home, lambda: "https://ish.example.com/mcp")
-        target.install()
-        config = json.loads((target.root() / ".mcp.json").read_text())
-        assert config["mcpServers"]["ish-remote"] == {
-            "command": "ish",
-            "args": ["remote", "mcp"],
-        }
-
-    def test_a_server_set_after_the_install_makes_it_not_current(
-        self, home: Path
-    ) -> None:
-        Claude({}, home, lambda: "").install()
-        target = Claude({}, home, lambda: "https://ish.example.com/mcp")
-        assert target.state() == State(True, str(target.root()), current=False)
-        target.install()
-        assert target.state().settled
-
     def test_a_server_registered_by_hand_is_named(self, home: Path) -> None:
         home.mkdir()
-        registered = {"mcpServers": {"ish": {"command": "ish-mcp"}, "other": {}}}
-        (home / ".claude.json").write_text(json.dumps(registered))
-        lines = Claude({}, home, lambda: "https://ish.example.com/mcp").install()
-        assert lines[-2:] == [
+        servers = {"ish": {"command": "ish-mcp"}, "ish-remote": {}, "other": {}}
+        (home / ".claude.json").write_text(json.dumps({"mcpServers": servers}))
+        lines = Claude({}, home).install()
+        assert lines[5:] == [
             "You registered the MCP server ish by hand, and the plugin brings "
-            "it too. Remove yours:",
+            "its tools too. Remove yours:",
             "  claude mcp remove ish -s user",
+            "You registered the MCP server ish-remote by hand, and the plugin "
+            "brings its tools too. Remove yours:",
+            "  claude mcp remove ish-remote -s user",
         ]
-        assert not any("ish-remote" in line for line in lines[5:])
 
     def test_a_named_config_directory_holds_its_own_registrations(
         self, home: Path
@@ -459,7 +441,7 @@ class TestClaude:
         config.mkdir(parents=True)
         (config / ".claude.json").write_text('{"mcpServers": {"ish": {}}}')
         (home / ".claude.json").write_text("{}")
-        target = Claude({"CLAUDE_CONFIG_DIR": str(config)}, home, lambda: "")
+        target = Claude({"CLAUDE_CONFIG_DIR": str(config)}, home)
         assert target.install()[-1] == "  claude mcp remove ish -s user"
 
     @pytest.mark.parametrize("text", ["not json", "[]", '{"mcpServers": 3}', "{}"])
@@ -468,10 +450,10 @@ class TestClaude:
     ) -> None:
         home.mkdir()
         (home / ".claude.json").write_text(text)
-        assert len(Claude({}, home, lambda: "").install()) == 5
+        assert len(Claude({}, home).install()) == 5
 
     def test_uninstall_removes_the_plugin_folder(self, home: Path) -> None:
-        target = Claude({}, home, lambda: "")
+        target = Claude({}, home)
         target.install()
         other = home / ".claude" / "skills" / "mine"
         other.mkdir()
@@ -481,7 +463,7 @@ class TestClaude:
         assert target.uninstall() == ["claude is not installed."]
 
     def test_uninstall_keeps_a_file_that_is_not_its_own(self, home: Path) -> None:
-        target = Claude({}, home, lambda: "")
+        target = Claude({}, home)
         target.install()
         (target.root() / "skills" / "mine.md").write_text("mine")
         target.uninstall()
@@ -489,19 +471,6 @@ class TestClaude:
             str(p.relative_to(target.root())) for p in target.root().rglob("*")
         )
         assert left == ["skills", "skills/mine.md"]
-
-    def test_the_server_comes_from_the_config_of_the_user(self, monkeypatch) -> None:
-        class Loaded:
-            remote = "https://ish.example.com/mcp"
-
-        monkeypatch.setattr(installs, "load_settings", lambda: Loaded())
-        assert installs._remote_of_the_user() == "https://ish.example.com/mcp"
-
-        def broken():
-            raise installs.ConfigError("config.toml: bad key")
-
-        monkeypatch.setattr(installs, "load_settings", broken)
-        assert installs._remote_of_the_user() == ""
 
 
 class TestThePluginItShips:

@@ -208,6 +208,7 @@ class TestMcp:
             "list",
             "index_status",
             "complete_filter",
+            "about",
         ]
         assert built == [NOWHERE]
 

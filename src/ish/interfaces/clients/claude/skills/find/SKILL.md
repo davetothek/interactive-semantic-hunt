@@ -17,22 +17,28 @@ of what the source says.
 
 ## Steps
 
-1. Call `index_exists` for the tree. When it holds no chunks, tell the
+1. When the tools take a `source`, the server reads two places: the tree
+   on this machine, `here`, and a server, `server`. Call `about` first
+   when you do not know which holds the subject. It says what each
+   place holds, with the sentence of its owner and its counts. Name the
+   `source` of each call when you know it, and ask the user when both
+   could hold it.
+2. Call `index_exists` for the tree. When it holds no chunks, tell the
    user. The first search builds an index, which embeds about one chunk a
    second, so ask before you search a large tree.
-2. Call `search_code` with the subject in the words a comment or a
+3. Call `search_code` with the subject in the words a comment or a
    document uses. Search for the subject, not for your conclusion. A query
    that states a conclusion finds text that looks like it.
-3. Narrow a mixed list with a filter: `type` (`code`, `doc`, `test`,
+4. Narrow a mixed list with a filter: `type` (`code`, `doc`, `test`,
    `config`), `lang`, `under` for a subtree, or `label`. `list` with the
    kind `types` or `labels` gives the values a tree has.
-4. Read each chunk before you state what it says. Call `search_code` with
+5. Read each chunk before you state what it says. Call `search_code` with
    `format: "text"`, or open the file at the lines. A heading, a symbol
    name, or a short comment does not show what the code does.
-5. Before you report that the tree does not hold a thing, search again in
+6. Before you report that the tree does not hold a thing, search again in
    other words and with a `type` filter. A source outside the top results
    can still be in the tree.
-6. Report each source as `path:start-end`. Mark a statement that you
+7. Report each source as `path:start-end`. Mark a statement that you
    infer, and did not read, as an inference.
 
 ## Where grep is the better tool
@@ -43,5 +49,5 @@ of what the source says.
 
 ## A tree on a server
 
-When the tools of the `ish-remote` server are present, the same steps
-read the tree of that server. Those tools take no path.
+A call with `source: "server"` reads the tree of the server. It takes no
+path. Say from which place each claim comes.
