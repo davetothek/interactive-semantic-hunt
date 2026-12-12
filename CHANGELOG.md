@@ -52,6 +52,13 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The package says what it does on PyPI: a new description, keywords,
+  the desktop systems it runs on, and the docs site as its homepage. It
+  builds with the uv build backend, which ships every file of the
+  package, so a prompt, an icon, or a client file needs no list of its
+  own. The wheel holds `py.typed`, which the `Typing :: Typed`
+  classifier promised.
+
 - `ish service install` and `ish service uninstall` still work, and name
   `ish install service` and `ish uninstall service`.
 
