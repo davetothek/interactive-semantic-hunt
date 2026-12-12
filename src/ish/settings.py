@@ -1048,6 +1048,15 @@ class Settings:
             action="store_true",
         ),
     )
+    check_updates: bool = field(
+        default=True,
+        metadata=_opt(
+            MAINTENANCE,
+            "Ask PyPI once a day whether a newer ish is out, and say so in the "
+            "window, the picker, ish doctor, and ish --version.",
+            action="boolean_optional",
+        ),
+    )
     login_days: int = field(
         default=30,
         metadata=_opt(

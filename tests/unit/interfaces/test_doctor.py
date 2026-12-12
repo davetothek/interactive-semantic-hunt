@@ -331,10 +331,12 @@ class TestReport:
         assert doctor.worst([]) == doctor.INFO
 
     def test_the_version_of_a_source_tree_is_unknown(self, monkeypatch) -> None:
-        def missing(_name: str) -> str:
-            raise doctor.metadata.PackageNotFoundError
+        import importlib.metadata
 
-        monkeypatch.setattr(doctor.metadata, "version", missing)
+        def missing(_name: str) -> str:
+            raise importlib.metadata.PackageNotFoundError
+
+        monkeypatch.setattr(importlib.metadata, "version", missing)
         assert doctor.version() == "unknown"
 
 
@@ -403,3 +405,34 @@ class TestClients:
         installs.Nvim().install()
         (check,) = doctor.check_clients()
         assert (check.area, check.level) == ("Neovim", doctor.OK)
+
+
+class TestVersion:
+    """The report names the version, and a newer one when it is out."""
+
+    def test_no_update_gives_the_version_alone(self) -> None:
+        asked: list[bool] = []
+
+        def find(enabled: bool):
+            asked.append(enabled)
+            return None
+
+        report = doctor.check_version(Settings(check_updates=False), find)
+        assert [c.level for c in report] == [doctor.INFO]
+        assert asked == [False]
+
+    def test_a_newer_ish_warns_with_the_fix(self) -> None:
+        from ish.interfaces.updates import Update
+
+        found = Update("0.17.0", "0.18.0", ("pipx", "upgrade", "x"))
+        report = doctor.check_version(Settings(), lambda _on: found)
+        assert report[1] == doctor.Check(
+            "ish",
+            doctor.WARN,
+            "ish 0.18.0 is out, and this is 0.17.0.",
+            "Run: ish update",
+        )
+
+    def test_the_default_asks_the_update_module(self) -> None:
+        # The conftest leaves PyPI silent, so no update is found.
+        assert len(doctor.check_version(Settings())) == 1

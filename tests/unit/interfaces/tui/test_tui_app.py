@@ -1767,3 +1767,41 @@ class TestASearchThatEndsAsThePickerQuits:
         before = list(app._current_results)
         app._populate_results([Match(chunk("late"), 0.5)], show_scores=True)
         assert app._current_results == before
+
+
+class TestUpdateNotice:
+    """The picker names a newer ish once, asked on a thread at the start."""
+
+    def test_a_newer_ish_is_named(self) -> None:
+        from ish.interfaces.updates import Update
+
+        found = Update("0.17.0", "0.18.0", ("pipx", "upgrade", "x"))
+        app = IshApp(FakeSession(), Path("."), find_update=lambda: found)
+
+        async def body():
+            async with app.run_test() as pilot:
+                for _ in range(100):
+                    await pilot.pause(0.02)
+                    if app._notifications:
+                        break
+                return [n.message for n in app._notifications]
+
+        assert run(body()) == ["ish 0.18.0 is out, and this is 0.17.0. Run: ish update"]
+
+    def test_no_update_and_no_finder_name_nothing(self) -> None:
+        for app in (
+            IshApp(FakeSession(), Path("."), find_update=lambda: None),
+            IshApp(FakeSession(), Path(".")),
+        ):
+
+            async def body(app=app):
+                async with app.run_test() as pilot:
+                    await pilot.pause(0.1)
+                    return list(app._notifications)
+
+            assert run(body()) == []
+
+    def test_a_picker_that_closed_is_not_told(self) -> None:
+        app = IshApp(FakeSession(), Path("."), find_update=lambda: None)
+        app._find_update = None
+        app._look_for_update()
