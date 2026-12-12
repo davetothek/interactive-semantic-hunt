@@ -71,7 +71,7 @@ nvim $(ish -i src/)
 Type to search, `up`/`down` to move, `enter` to choose, `escape` to quit.
 
 Open the desktop window, with views for search, chat, the trees and their
-service, the health of the setup, and the settings:
+service, what works beside ish, the health of the setup, and the settings:
 
 ```sh
 ish gui src/
@@ -123,7 +123,7 @@ Press Tab to finish a filter word: `ty` becomes `type:`, `lang:cp` becomes
 |---|---|---|
 | a window | `ish gui`, a desktop window on Linux, macOS, and Windows | [use](https://davetothek.github.io/interactive-semantic-hunt/usage/#open-the-window) |
 | Neovim | `ish install nvim`, an fzf-lua picker | [clients](https://davetothek.github.io/interactive-semantic-hunt/clients/#use-from-neovim) |
-| VS Code | `contrib/vscode/`, a QuickPick on `Ctrl+Alt+I` | [clients](https://davetothek.github.io/interactive-semantic-hunt/clients/#use-from-vs-code) |
+| VS Code | `ish install vscode`, a QuickPick on `Ctrl+Alt+I` | [clients](https://davetothek.github.io/interactive-semantic-hunt/clients/#use-from-vs-code) |
 | Python | `from ish.interfaces.python.api import Ish` | [clients](https://davetothek.github.io/interactive-semantic-hunt/clients/#use-from-python) |
 | an agent | `ish mcp`, a Model Context Protocol server | [clients](https://davetothek.github.io/interactive-semantic-hunt/clients/#use-from-an-agent) |
 | a server | `ish remote search`, `ish remote ask`, and `ish remote mcp` read the tree of an `ish mcp --http` server. `ish remote login` signs in | [ask a server](https://davetothek.github.io/interactive-semantic-hunt/usage/#ask-a-server) |

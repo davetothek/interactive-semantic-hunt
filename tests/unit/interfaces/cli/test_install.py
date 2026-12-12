@@ -121,6 +121,12 @@ class TestTheWordsOfIsh:
     ) -> None:
         monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
         monkeypatch.setenv("SHELL", "/bin/zsh")
+
+        def no_zsh(*_words, **_options):
+            raise FileNotFoundError("no zsh in a test")
+
+        # The install must not start the zsh of this machine.
+        monkeypatch.setattr(installs.subprocess, "run", no_zsh)
         place = tmp_path / "data" / "zsh" / "site-functions" / "_ish"
         assert run(["install", "--dry-run", "completion"]) == 0
         assert capsys.readouterr().out == f"write {place}\n"

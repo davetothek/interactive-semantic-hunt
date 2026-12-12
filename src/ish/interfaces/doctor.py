@@ -39,7 +39,7 @@ LEVELS = (INFO, OK, WARN, FAIL)
 PACKAGE = "interactive-semantic-hunt"
 
 # The area of the report for each client that ish install copies.
-CLIENT_AREAS = {"completion": "Completion", "nvim": "Neovim"}
+CLIENT_AREAS = {"completion": "Completion", "nvim": "Neovim", "vscode": "VS Code"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -268,20 +268,31 @@ def check_service(manager: Any = None) -> list[Check]:
 
 
 def check_clients(targets: Sequence[Any] | None = None) -> list[Check]:
-    """Say whether each client ish install copied is the one this ish ships.
+    """Say whether each client ish install set up is current, and in use.
 
     A client that is not installed gives no line: ``ish install`` lists
     those. An update of ish leaves the copies as they were, so a copy
-    can be older than the ish that reads this.
+    can be older than the ish that reads this. A completion can also be
+    in a folder that the shell does not read.
     """
     report = []
-    for target in targets or (installs.Completion(), installs.Nvim()):
+    found = targets or (installs.Completion(), installs.Nvim(), installs.Vscode())
+    for target in found:
         state = target.state()
         if not state.installed:
             continue
         area = CLIENT_AREAS.get(target.name, target.name)
-        if state.current:
-            report.append(Check(area, OK, f"Installed in {state.detail}."))
+        if state.settled:
+            report.append(Check(area, OK, f"Installed: {state.detail}."))
+        elif state.current:
+            report.append(
+                Check(
+                    area,
+                    WARN,
+                    f"Installed in {state.detail}, but {state.unused}.",
+                    f"Run: ish install {target.name}, and do what it says",
+                )
+            )
         else:
             report.append(
                 Check(

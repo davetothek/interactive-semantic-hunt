@@ -1,5 +1,6 @@
 """Test the targets of ish install: what each writes, reads, and removes."""
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -15,12 +16,40 @@ from ish.interfaces.install import (
     Nvim,
     Service,
     State,
+    Vscode,
 )
 
 
 @pytest.fixture()
 def home(tmp_path: Path) -> Path:
     return tmp_path / "home"
+
+
+class Zsh:
+    """Stand in for an interactive zsh, which prints its folders of functions."""
+
+    def __init__(
+        self,
+        *folders: Path,
+        silent: bool = False,
+        noise: str = "",
+        fail: Exception | None = None,
+    ) -> None:
+        self.folders = folders
+        self.silent = silent
+        self.noise = noise
+        self.fail = fail
+        self.calls: list[tuple[list[str], dict]] = []
+
+    def __call__(self, words, **options):
+        self.calls.append((words, options))
+        if self.fail:
+            raise self.fail
+        printed = self.noise
+        if not self.silent:
+            joined = ":".join(str(folder) for folder in self.folders)
+            printed += f"{installs.FPATH_MARK}{joined}\n"
+        return subprocess.CompletedProcess(words, 0, printed, "")
 
 
 class TestState:
@@ -32,10 +61,28 @@ class TestState:
             (State(True), "installed"),
             (State(True, "running"), "installed, running"),
             (State(True, "/x", current=False), "installed, /x, not current"),
+            (
+                State(True, "/x", unused="zsh does not read that folder"),
+                "installed, /x, but zsh does not read that folder",
+            ),
         ],
     )
     def test_it_reads_as_a_person_says_it(self, state: State, said: str) -> None:
         assert state.said() == said
+
+    @pytest.mark.parametrize(
+        ("state", "settled"),
+        [
+            (State(True, "/x"), True),
+            (State(False), False),
+            (State(True, "/x", current=False), False),
+            (State(True, "/x", unused="nothing reads it"), False),
+        ],
+    )
+    def test_settled_is_installed_current_and_in_use(
+        self, state: State, settled: bool
+    ) -> None:
+        assert state.settled is settled
 
 
 class TestTheShapeOfATarget:
@@ -50,7 +97,7 @@ class TestTheShapeOfATarget:
 
     def test_the_targets_come_in_the_order_a_person_reads_them(self) -> None:
         found = installs.targets(Path("/srv/fw"), "bash")
-        assert list(found) == ["service", "launcher", "completion", "nvim"]
+        assert list(found) == ["service", "launcher", "completion", "nvim", "vscode"]
         assert all(target.summary for target in found.values())
         completion = found["completion"]
         assert isinstance(completion, Completion)
@@ -59,7 +106,10 @@ class TestTheShapeOfATarget:
 
 class TestThePackageShipsItsClients:
     def test_every_file_a_target_copies_is_in_the_package(self, home: Path) -> None:
-        for target in (Completion("zsh", {}, home), Completion("bash", {}, home)):
+        for target in (
+            Completion("zsh", {}, home, Zsh(silent=True)),
+            Completion("bash", {}, home),
+        ):
             assert all(source.is_file() for source, _place in target.pairs())
         assert all(source.is_file() for source, _place in Nvim({}, home).pairs())
         assert {path.name for path in (CLIENTS / "nvim").glob("*.lua")} == set(
@@ -69,7 +119,9 @@ class TestThePackageShipsItsClients:
 
 class TestCompletion:
     def test_zsh_gets_its_function_in_the_data_directory(self, home: Path) -> None:
-        target = Completion("zsh", {"XDG_DATA_HOME": str(home / "data")}, home)
+        target = Completion(
+            "zsh", {"XDG_DATA_HOME": str(home / "data")}, home, Zsh(silent=True)
+        )
         place = home / "data" / "zsh" / "site-functions" / "_ish"
         assert target.state() == State(False)
         assert target.steps() == [f"write {place}"]
@@ -81,7 +133,7 @@ class TestCompletion:
         assert target.state() == State(True, str(place.parent))
 
     def test_a_second_install_changes_nothing(self, home: Path) -> None:
-        target = Completion("zsh", {}, home)
+        target = Completion("zsh", {}, home, Zsh(silent=True))
         target.install()
         ((_source, place),) = target.pairs()
         before = place.read_bytes()
@@ -118,7 +170,7 @@ class TestCompletion:
             target.steps()
 
     def test_a_file_that_differs_is_not_current(self, home: Path) -> None:
-        target = Completion("zsh", {}, home)
+        target = Completion("zsh", {}, home, Zsh(silent=True))
         target.install()
         ((_source, place),) = target.pairs()
         place.write_text("# an older completion\n")
@@ -129,7 +181,7 @@ class TestCompletion:
         assert target.state().current
 
     def test_uninstall_removes_the_file_and_nothing_else(self, home: Path) -> None:
-        target = Completion("zsh", {}, home)
+        target = Completion("zsh", {}, home, Zsh(silent=True))
         target.install()
         ((_source, place),) = target.pairs()
         other = place.parent / "_other"
@@ -140,7 +192,7 @@ class TestCompletion:
         assert target.uninstall() == ["completion is not installed."]
 
     def test_a_place_that_cannot_be_written_says_why(self, home: Path) -> None:
-        target = Completion("zsh", {}, home)
+        target = Completion("zsh", {}, home, Zsh(silent=True))
         # A file stands where the folder of zsh must be.
         (home / ".local" / "share").mkdir(parents=True)
         (home / ".local" / "share" / "zsh").write_text("")
@@ -150,7 +202,7 @@ class TestCompletion:
     def test_a_file_that_cannot_be_removed_says_why(
         self, home: Path, monkeypatch
     ) -> None:
-        target = Completion("zsh", {}, home)
+        target = Completion("zsh", {}, home, Zsh(silent=True))
         target.install()
 
         def refuse(self: Path, *args, **kw) -> None:
@@ -159,6 +211,163 @@ class TestCompletion:
         monkeypatch.setattr(Path, "unlink", refuse)
         with pytest.raises(InstallError, match="Cannot remove .*held"):
             target.uninstall()
+
+
+class TestWhetherZshReadsTheFolder:
+    """The completion read as installed in a folder that zsh never reads."""
+
+    def place(self, home: Path) -> Path:
+        return home / ".local" / "share" / "zsh" / "site-functions"
+
+    def test_a_folder_zsh_does_not_read_is_said(self, home: Path) -> None:
+        zsh = Zsh(Path("/usr/share/zsh/site-functions"), home / "other")
+        target = Completion("zsh", {}, home, zsh)
+        lines = target.install()
+        assert lines[1].startswith("zsh does not read that folder.")
+        assert lines[2] == f"  fpath=({self.place(home)} $fpath)"
+        state = target.state()
+        assert state.installed
+        assert not state.settled
+        assert state.said() == (
+            f"installed, {self.place(home)}, but zsh does not read that folder"
+        )
+
+    def test_a_folder_zsh_reads_needs_no_line(self, home: Path) -> None:
+        zsh = Zsh(Path("/usr/share/zsh/site-functions"), self.place(home))
+        target = Completion("zsh", {}, home, zsh)
+        assert target.install()[1:] == ["zsh reads that folder. Open a new shell."]
+        assert target.state() == State(True, str(self.place(home)))
+
+    def test_what_a_shell_prints_at_its_start_is_passed_over(self, home: Path) -> None:
+        zsh = Zsh(self.place(home), noise="\x1b[0mWelcome\nISH is not the mark\n")
+        assert Completion("zsh", {}, home, zsh).reads(self.place(home)) is True
+
+    def test_it_asks_an_interactive_zsh_with_no_input_and_a_limit(
+        self, home: Path
+    ) -> None:
+        zsh = Zsh()
+        Completion("zsh", {}, home, zsh).reads(self.place(home))
+        ((words, options),) = zsh.calls
+        assert words[:2] == ["zsh", "-ic"]
+        assert "fpath" in words[2]
+        assert options["stdin"] is subprocess.DEVNULL
+        assert options["timeout"] == 10
+
+    @pytest.mark.parametrize(
+        "zsh",
+        [
+            Zsh(fail=FileNotFoundError("zsh")),
+            Zsh(fail=subprocess.TimeoutExpired("zsh", 10)),
+            Zsh(silent=True),
+        ],
+    )
+    def test_a_zsh_that_cannot_answer_changes_nothing(self, home: Path, zsh) -> None:
+        target = Completion("zsh", {}, home, zsh)
+        assert target.reads(self.place(home)) is None
+        assert target.install()[1].startswith("zsh must read that folder.")
+        assert target.state() == State(True, str(self.place(home)))
+
+    def test_bash_asks_no_zsh(self, home: Path) -> None:
+        zsh = Zsh()
+        target = Completion("bash", {}, home, zsh)
+        target.install()
+        assert target.state().settled
+        assert zsh.calls == []
+
+    def test_a_completion_that_is_not_installed_asks_no_zsh(self, home: Path) -> None:
+        zsh = Zsh()
+        assert Completion("zsh", {}, home, zsh).state() == State(False)
+        assert zsh.calls == []
+
+
+class Code:
+    """Stand in for the ``code`` command of VS Code."""
+
+    def __init__(
+        self,
+        listed: tuple[str, ...] = (),
+        on_path: tuple[str, ...] = ("code",),
+        fail: str = "",
+        broken: bool = False,
+    ) -> None:
+        self.listed = list(listed)
+        self.on_path = on_path
+        self.fail = fail
+        self.broken = broken
+        self.calls: list[list[str]] = []
+
+    def which(self, name: str) -> str | None:
+        return f"/usr/bin/{name}" if name in self.on_path else None
+
+    def run(self, words, **options):
+        self.calls.append(words[1:])
+        if self.broken:
+            raise OSError("exec format error")
+        if words[1] == self.fail:
+            return subprocess.CompletedProcess(words, 1, "", "no network")
+        if words[1] == "--install-extension":
+            self.listed.append(f"{words[2]}@0.2.0")
+        if words[1] == "--uninstall-extension":
+            self.listed = [e for e in self.listed if not e.startswith(words[2])]
+        return subprocess.CompletedProcess(words, 0, "\n".join(self.listed), "")
+
+
+class TestVscode:
+    def target(self, code: Code) -> Vscode:
+        return Vscode(code.which, code.run)
+
+    def test_the_state_is_the_version_vs_code_lists(self) -> None:
+        code = Code(("ms-python.python@2026.1.0", "Davetothek.Ish@0.2.0"))
+        assert self.target(code).state() == State(True, "version 0.2.0")
+        assert code.calls == [["--list-extensions", "--show-versions"]]
+
+    def test_an_extension_vs_code_does_not_list_is_not_installed(self) -> None:
+        assert self.target(Code(("ms-python.python@1.0",))).state() == State(False)
+
+    def test_a_machine_with_no_code_command_says_so(self) -> None:
+        code = Code(on_path=())
+        target = self.target(code)
+        state = target.state()
+        assert not state.installed
+        assert "not on the PATH" in state.detail
+        with pytest.raises(InstallError, match="Install 'code' command in PATH"):
+            target.install()
+        assert code.calls == []
+
+    def test_a_listing_that_fails_reads_as_not_installed(self) -> None:
+        state = self.target(Code(fail="--list-extensions")).state()
+        assert not state.installed
+        assert "failed: no network" in state.detail
+
+    def test_install_takes_the_extension_from_the_marketplace(self) -> None:
+        code = Code(on_path=("code", "ish-mcp"))
+        target = self.target(code)
+        assert target.steps() == [
+            "run: code --install-extension davetothek.ish --force"
+        ]
+        assert code.calls == []
+        lines = target.install()
+        assert code.calls[0] == ["--install-extension", "davetothek.ish", "--force"]
+        assert lines[0] == "Installed davetothek.ish 0.2.0."
+        assert lines[-1] == "  /usr/bin/ish-mcp"
+        assert target.state() == State(True, "version 0.2.0")
+
+    def test_no_server_on_the_path_gives_no_line_for_it(self) -> None:
+        assert self.target(Code()).install() == ["Installed davetothek.ish 0.2.0."]
+
+    def test_a_refusal_of_vs_code_says_why(self) -> None:
+        with pytest.raises(InstallError, match="failed: no network"):
+            self.target(Code(fail="--install-extension")).install()
+        with pytest.raises(InstallError, match="Cannot run /usr/bin/code"):
+            self.target(Code(broken=True)).install()
+
+    def test_uninstall_removes_the_extension(self) -> None:
+        code = Code(("davetothek.ish@0.2.0",))
+        target = self.target(code)
+        assert target.uninstall() == ["Removed davetothek.ish from VS Code."]
+        assert code.calls[-1] == ["--uninstall-extension", "davetothek.ish"]
+        assert target.uninstall() == ["vscode is not installed."]
+        assert code.calls[-1] == ["--list-extensions", "--show-versions"]
 
 
 class TestNvim:

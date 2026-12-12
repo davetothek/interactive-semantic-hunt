@@ -3,8 +3,8 @@
 ## Use the window
 
 `ish gui PATH` opens a desktop window of a tree, with views for search,
-chat, the trees and their service, the health of the setup, and the
-settings. See [open the window](usage.md#open-the-window).
+chat, the trees and their service, what works beside ish, the health of
+the setup, and the settings. See [open the window](usage.md#open-the-window).
 
 ## Use from Neovim
 
@@ -139,8 +139,11 @@ VS Code, or `ish index` in a shell. A save refreshes only a tree that is searche
 
 ## Use from VS Code
 
-`contrib/vscode/` is an extension that drives the same `ish-mcp` server
-from a QuickPick. Press `Ctrl+Alt+I` and type. The highlighted chunk shows
+`ish install vscode` installs the extension `davetothek.ish` from the
+Marketplace, through the `code` command of VS Code. The Extensions view
+of VS Code finds it as `@id:davetothek.ish`. Its source is in
+`contrib/vscode/`. It drives the same `ish-mcp` server from a QuickPick.
+Press `Ctrl+Alt+I` and type. The highlighted chunk shows
 in the editor beside the picker, Enter opens it with its lines selected, and
 Tab finishes a filter word. While the index refreshes, the status bar shows
 `ish ███░░░░░ 38%`. `ish: Ask a question` runs `ish ask` and opens the
