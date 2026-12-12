@@ -7,7 +7,8 @@ remote`, because a tree you cloned would choose where your token goes. It
 also cannot set `prompt_dir`, `answer_notes`, or `rerank_notes`, because
 a tree you cloned would choose what the model is told. Set them in the
 user config file, `~/.config/ish/config.toml`, or in a file you name with
-`--config`. Put project settings in `.ish/config.toml` at the root
+`--config`. `ish --help-all` lists every option, grouped as the help shows
+them. Put project settings in `.ish/config.toml` at the root
 of your repository:
 
 ```toml

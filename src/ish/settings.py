@@ -80,6 +80,7 @@ class ConfigError(Exception):
 # one line and no edit to the command line interface.
 SEARCH = "search"
 ANSWERS = "answers (--ask, --brief)"
+ANSWER_TUNING = "tuning of answers"
 OUTPUT = "output"
 INDEXED = "what enters the index"
 EMBEDDING = "embedding"
@@ -88,9 +89,11 @@ MAINTENANCE = "maintenance"
 PICKER = "interactive picker (-i)"
 WINDOW = "graphical interface (ish gui)"
 SERVER = "server over HTTP (ish mcp --http)"
+AGENTS = "agents (ish mcp)"
 SECTIONS = (
     SEARCH,
     ANSWERS,
+    ANSWER_TUNING,
     OUTPUT,
     INDEXED,
     EMBEDDING,
@@ -98,6 +101,7 @@ SECTIONS = (
     MAINTENANCE,
     PICKER,
     WINDOW,
+    AGENTS,
     SERVER,
 )
 
@@ -366,7 +370,7 @@ class Settings:
     source_about: tuple[str, ...] = field(
         default=(),
         metadata=_opt(
-            SEARCH,
+            AGENTS,
             "Say in a sentence what a source holds, as 'NAME=TEXT', so an "
             "agent knows where to search. The about tool of ish mcp gives "
             "it. A [[sources]] table takes it as about.",
@@ -601,7 +605,7 @@ class Settings:
     link_base: str = field(
         default="",
         metadata=_opt(
-            ANSWERS,
+            ANSWER_TUNING,
             "Base URL where the tree is published. Empty links to files on disk.",
             metavar="URL",
         ),
@@ -609,7 +613,7 @@ class Settings:
     about: str = field(
         default="",
         metadata=_opt(
-            SEARCH,
+            AGENTS,
             "Say in a sentence what this tree holds, so an agent knows "
             "where to search. The about tool of ish mcp gives it, with "
             "the types, labels, and sources the index counts.",
@@ -619,7 +623,7 @@ class Settings:
     mcp_source: str = field(
         default="auto",
         metadata=_opt(
-            SEARCH,
+            AGENTS,
             "Where a tool of ish mcp reads when a call names no source: "
             "here, the tree on this machine, server, the server that "
             "remote names, or auto, the tree when it has an index and "
@@ -667,7 +671,7 @@ class Settings:
     rerank_candidates: int = field(
         default=50,
         metadata=_opt(
-            ANSWERS,
+            ANSWER_TUNING,
             "Chunks a search returns for the rerank model to choose from.",
             type=int,
             metavar="N",
@@ -676,7 +680,7 @@ class Settings:
     ask_chunks: int = field(
         default=10,
         metadata=_opt(
-            ANSWERS,
+            ANSWER_TUNING,
             "Chunks an answer reads in full: the best of the search, or the "
             "ones the rerank model chooses.",
             scope="query",
@@ -687,7 +691,7 @@ class Settings:
     ask_chars: int = field(
         default=60_000,
         metadata=_opt(
-            ANSWERS,
+            ANSWER_TUNING,
             "Characters of chunk text one answer may send to the model, over "
             "every turn. About four characters make one token.",
             scope="query",
@@ -698,7 +702,7 @@ class Settings:
     ask_search_chunks: int = field(
         default=5,
         metadata=_opt(
-            ANSWERS,
+            ANSWER_TUNING,
             "Chunks each follow-up search adds to what the model reads.",
             scope="query",
             type=int,
@@ -708,7 +712,7 @@ class Settings:
     ask_searches: int = field(
         default=3,
         metadata=_opt(
-            ANSWERS,
+            ANSWER_TUNING,
             "Searches the model may ask for in one turn, also against its first draft.",
             scope="query",
             type=int,
@@ -718,7 +722,7 @@ class Settings:
     rerank_preview_chars: int = field(
         default=300,
         metadata=_opt(
-            ANSWERS,
+            ANSWER_TUNING,
             "Characters of the start of each chunk that the rerank model "
             "reads to choose it.",
             scope="query",
@@ -729,7 +733,7 @@ class Settings:
     check_context_chars: int = field(
         default=400,
         metadata=_opt(
-            ANSWERS,
+            ANSWER_TUNING,
             "Characters of the source on each side of a quote that the check "
             "of a claim reads.",
             scope="query",
@@ -740,7 +744,7 @@ class Settings:
     ask_files: int = field(
         default=32,
         metadata=_opt(
-            ANSWERS,
+            ANSWER_TUNING,
             "Files an answer keeps parsed between questions. A server that "
             "answers from one tree can keep every file of it.",
             type=int,
@@ -750,7 +754,7 @@ class Settings:
     ask_warm: bool = field(
         default=False,
         metadata=_opt(
-            ANSWERS,
+            ANSWER_TUNING,
             "Parse the files of the tree when ish-mcp starts, up to "
             "ask_files, so the first answers read no file.",
             action="boolean_optional",
@@ -770,7 +774,7 @@ class Settings:
     answer_tools: bool = field(
         default=True,
         metadata=_opt(
-            ANSWERS,
+            ANSWER_TUNING,
             "Let the claude-cli model read the files of the tree with Read, "
             "Grep, and Glob before it answers, and of no other place. The "
             "ask tool of a local ish-mcp reads the tree too. An answer over "
@@ -781,7 +785,7 @@ class Settings:
     ask_read_usd: float = field(
         default=1.0,
         metadata=_opt(
-            ANSWERS,
+            ANSWER_TUNING,
             "What one call of claude-cli that reads the tree may cost, in US "
             "dollars at the prices of the API. A model that reads in circles "
             "stops there.",
@@ -792,7 +796,7 @@ class Settings:
     prompt_cache: str = field(
         default="5m",
         metadata=_opt(
-            ANSWERS,
+            ANSWER_TUNING,
             "How long claude-cli keeps the prompt of a call in its cache: 5m, "
             "1h, or off. A write costs 1.25 times an uncached token for 5m "
             "and 2 times for 1h, and a read costs a tenth. Each turn of an "
@@ -803,7 +807,7 @@ class Settings:
     resume_turns: bool = field(
         default=True,
         metadata=_opt(
-            ANSWERS,
+            ANSWER_TUNING,
             "Let each later turn of a claude-cli answer that reads the tree "
             "resume the session of the turn before, and send only the new "
             "sources and notes. The turn reads the rest from the cache. ish "
@@ -815,7 +819,7 @@ class Settings:
     autocompact: int = field(
         default=0,
         metadata=_opt(
-            ANSWERS,
+            ANSWER_TUNING,
             "Tokens at which claude summarizes a session that ish resumes, "
             "from 100000 to 1000000. 0 uses the default of claude.",
             type=int,
@@ -825,7 +829,7 @@ class Settings:
     chat_autocompact: int = field(
         default=100_000,
         metadata=_opt(
-            ANSWERS,
+            ANSWER_TUNING,
             "autocompact of ish chat and ish remote chat, which keep one "
             "session until the chat ends or /new starts another.",
             type=int,
@@ -835,7 +839,7 @@ class Settings:
     chat_prompt_cache: str = field(
         default="1h",
         metadata=_opt(
-            ANSWERS,
+            ANSWER_TUNING,
             "prompt_cache of ish chat and ish remote chat, where the next "
             "question can come more than 5 minutes after the last.",
             choices=["5m", "1h", "off"],
@@ -844,7 +848,7 @@ class Settings:
     chat_history_tokens: int = field(
         default=4_000,
         metadata=_opt(
-            ANSWERS,
+            ANSWER_TUNING,
             "Tokens of the history of a chat that each answer reads.",
             type=int,
             metavar="N",
@@ -853,7 +857,7 @@ class Settings:
     chat_query_tokens: int = field(
         default=1_000,
         metadata=_opt(
-            ANSWERS,
+            ANSWER_TUNING,
             "Tokens of the history of a chat that the model reads to write "
             "the search of a follow-up.",
             type=int,
@@ -863,7 +867,7 @@ class Settings:
     answer_effort: str = field(
         default="",
         metadata=_opt(
-            ANSWERS,
+            ANSWER_TUNING,
             "Effort of claude-cli for each turn of an answer. Empty uses the "
             "default of the model. Thinking counts as output tokens.",
             choices=["", "low", "medium", "high", "xhigh", "max"],
@@ -872,7 +876,7 @@ class Settings:
     rerank_effort: str = field(
         default="",
         metadata=_opt(
-            ANSWERS,
+            ANSWER_TUNING,
             "Effort of claude-cli for the rerank and for the search of a "
             "follow-up in a chat. Empty uses the default of the model.",
             choices=["", "low", "medium", "high", "xhigh", "max"],
@@ -881,7 +885,7 @@ class Settings:
     check_effort: str = field(
         default="",
         metadata=_opt(
-            ANSWERS,
+            ANSWER_TUNING,
             "Effort of claude-cli for the check of the claims. Empty uses the "
             "default of the model.",
             choices=["", "low", "medium", "high", "xhigh", "max"],
@@ -890,7 +894,7 @@ class Settings:
     claude_fallback_model: str = field(
         default="",
         metadata=_opt(
-            ANSWERS,
+            ANSWER_TUNING,
             "Model that claude-cli asks when the model of a call is "
             "overloaded. Empty asks no other model.",
             metavar="MODEL",
@@ -899,7 +903,7 @@ class Settings:
     claude_command: str = field(
         default="claude",
         metadata=_opt(
-            ANSWERS,
+            ANSWER_TUNING,
             "The command that runs Claude Code, for the claude-cli backend.",
             metavar="PATH",
         ),
@@ -907,7 +911,7 @@ class Settings:
     answer_timeout: float = field(
         default=0.0,
         metadata=_opt(
-            ANSWERS,
+            ANSWER_TUNING,
             "Seconds one call of a language model may take. 0 uses the "
             "default of the backend: 600 for claude-cli and ollama, 300 for "
             "anthropic.",
@@ -918,7 +922,7 @@ class Settings:
     check_claims: bool = field(
         default=False,
         metadata=_opt(
-            ANSWERS,
+            ANSWER_TUNING,
             "Check each claim of an answer: find its quote in the source, and "
             "let a model say whether the quote states it. A claim that fails "
             "is set apart as unconfirmed. Off by default, because the check "
@@ -930,7 +934,7 @@ class Settings:
     check_model: str = field(
         default="answer",
         metadata=_opt(
-            ANSWERS,
+            ANSWER_TUNING,
             "Model that checks the claims: answer, the model that wrote "
             "them, or rerank, the cheaper rerank model when one is set.",
             scope="query",
@@ -940,7 +944,7 @@ class Settings:
     repair_turns: int = field(
         default=1,
         metadata=_opt(
-            ANSWERS,
+            ANSWER_TUNING,
             "Turns the model gets to fix the claims that fail the check. "
             "0 sets them apart at once.",
             scope="query",
@@ -951,7 +955,7 @@ class Settings:
     challenge: bool = field(
         default=True,
         metadata=_opt(
-            ANSWERS,
+            ANSWER_TUNING,
             "With ask_turns of 2 or more, search for evidence against the "
             "first draft of an answer before the model answers.",
             scope="query",
@@ -961,7 +965,7 @@ class Settings:
     ask_trace: str = field(
         default="",
         metadata=_opt(
-            ANSWERS,
+            ANSWER_TUNING,
             "Directory where claude-cli writes one JSON file for each call: "
             "the instructions, the message, the reply, the tokens, and the "
             "cost. Empty writes none.",
@@ -971,7 +975,7 @@ class Settings:
     prompt_dir: str = field(
         default="",
         metadata=_opt(
-            ANSWERS,
+            ANSWER_TUNING,
             "Directory of instruction files that replace the ones a language "
             "model receives, file by file. Empty uses the shipped ones.",
             metavar="DIR",
@@ -980,7 +984,7 @@ class Settings:
     answer_notes: str = field(
         default="",
         metadata=_opt(
-            ANSWERS,
+            ANSWER_TUNING,
             "Text the answering model reads after its instructions, such as "
             "the language to answer in or what the names of a tree mean. It "
             "adds to the instructions and replaces none.",
@@ -990,7 +994,7 @@ class Settings:
     rerank_notes: str = field(
         default="",
         metadata=_opt(
-            ANSWERS,
+            ANSWER_TUNING,
             "Text the rerank model reads after its instructions, such as "
             "which directories hold the specifications. It adds to the "
             "instructions and replaces none.",

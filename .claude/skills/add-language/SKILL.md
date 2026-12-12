@@ -101,7 +101,7 @@ for c in p.parse(Path('sample.<ext>'), Path('sample.<ext>').read_text()):
 "
 ```
 
-Then confirm the vocabulary followed: `uv run ish --help | grep -A2 lang`
+Then confirm the vocabulary followed: `uv run ish search --help | grep -A2 lang`
 lists the new name and its aliases.
 
 ## 6. Finish
