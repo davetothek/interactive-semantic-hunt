@@ -57,6 +57,17 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Better defaults for an answer. `ask_turns` is 1, so the model may
+  search once more when the first search falls short. With `claude-cli`
+  and no `rerank_model`, Haiku reranks the candidates, which put the
+  expected source in reach for 21 questions of 21 against 16 without.
+  `rerank_model = "none"` turns it off. The `anthropic` backend still
+  takes only a model it was given, because each call costs on the key
+  of the person.
+- The picker and the chat of `ish chat` take `ansi-light` or `ansi-dark`
+  by the background of the terminal, so they paint with its colors.
+  `tui_theme` names another.
+
 - `ish --help` names every command, `gui`, `install`, `service`, and
   `doctor` among them. `ish COMMAND --help` shows the options that
   command reads: `ish chat --help` is 63 lines, where it was 367. The 33
@@ -97,6 +108,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   server stops.
 - `ish gui --browser` asked for port 8080 always, and failed when a
   program held it. The window takes a free port.
+- An answer with one follow-up search did not stream on a terminal,
+  because a challenge was taken to be able to run. A challenge needs two
+  turns after the draft, so an answer streams with fewer.
 
 - A source of a server no longer opens the page of the server, which
   asks a browser for a token it does not hold and gave 401. The window,

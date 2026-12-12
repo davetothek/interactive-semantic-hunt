@@ -124,6 +124,13 @@ class Model:
             covered=True,
         )
 
+    def step(self, question, sources, *_given, on_block=None, conversation="", **_rest):
+        # A model that asks for no further search answers at once.
+        named = {"conversation": conversation}
+        if on_block is not None:
+            named["on_block"] = on_block
+        return self.answer(question, sources, **named)
+
     def check(self, claims):
         self.checked += [c.text for c in claims]
         return Verdicts(tuple(STATED for _ in claims))

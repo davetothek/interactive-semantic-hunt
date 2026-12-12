@@ -644,9 +644,12 @@ class AnswerQuestion:
         """Say whether a block may show before the answer is final.
 
         A check can take out a claim, and a challenge can replace a whole
-        draft. A block shown before either would stay on the screen.
+        draft. A block shown before either would stay on the screen. A
+        challenge needs ``CHALLENGE_TURNS`` turns after the draft, so with
+        fewer turns none runs, and the answer streams.
         """
-        return self._judge is None and not (self._challenge and self._turns > 0)
+        challenged = self._challenge and self._turns >= CHALLENGE_TURNS
+        return self._judge is None and not challenged
 
     def _read_kept(self, chunk: Chunk) -> str | None:
         """Read *chunk* once, and add what its text defines to the glossary."""

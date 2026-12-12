@@ -53,6 +53,13 @@ class Silent:
     def answer(self, question, sources, conversation=""):
         raise AssertionError("the command asked the model")
 
+    def step(self, question, sources, *_given, on_block=None, conversation="", **_rest):
+        # A model that asks for no further search answers at once.
+        named = {"conversation": conversation}
+        if on_block is not None:
+            named["on_block"] = on_block
+        return self.answer(question, sources, **named)
+
 
 class TestSearch:
     def test_it_prints_the_lines_of_the_server(self, served: Served, capsys) -> None:
@@ -335,6 +342,21 @@ class TestAsk:
 
             def answer(self, question, sources, conversation=""):
                 raise KeyboardInterrupt
+
+            def step(
+                self,
+                question,
+                sources,
+                *_given,
+                on_block=None,
+                conversation="",
+                **_rest,
+            ):
+                # A model that asks for no further search answers at once.
+                named = {"conversation": conversation}
+                if on_block is not None:
+                    named["on_block"] = on_block
+                return self.answer(question, sources, **named)
 
         _model(monkeypatch, Interrupted())
         assert run(["remote", "ask", QUESTION]) == 130

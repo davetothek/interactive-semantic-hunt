@@ -580,8 +580,14 @@ or parsed is counted in one line; `-v` names them.
 
 ## Theme the picker
 
+The picker and the chat of `ish chat` ask the terminal for its background,
+and take `ansi-light` on a light one and `ansi-dark` on a dark one. Both
+paint with the colors of the terminal, so they match the scheme it
+already has. A terminal that does not answer is read from `COLORFGBG`,
+and else taken as dark.
+
 `ctrl+t` steps to the next theme while the picker runs and names the one it
-lands on. The choice lasts for that run. Say where the next run starts with
+lands on. The choice lasts for that run. Name a theme for each run with
 `tui_theme`, in the config file or as `--tui-theme NAME`:
 
 ```toml
