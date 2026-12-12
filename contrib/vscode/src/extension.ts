@@ -30,6 +30,7 @@ import { BuildAnswers, type Choice, choose, type Mode } from "./source";
 import { isFilterWord, takeCandidate } from "./completion";
 import { DONE, render as renderProgress } from "./progress";
 import { iconFor, parseResults, type Result } from "./results";
+import { ChatView } from "./chatView";
 import { IshServer } from "./server";
 import { find, installer, installLine, INSTALL_GUIDE, type Machine } from "./setup";
 
@@ -157,9 +158,14 @@ function settings(): Settings {
   };
 }
 
+/** How long one turn of a chat may take. A full answer takes about a minute. */
+const CHAT_TIMEOUT_MS = 10 * 60 * 1000;
+
 /** One server per workspace folder, and one for a server, started on first use. */
 class Servers implements vscode.Disposable {
   private readonly byRoot = new Map<string, IshServer>();
+  /** The servers that answer a chat, by the tree and the side they read. */
+  private readonly chats = new Map<string, IshServer>();
   private server: IshServer | undefined;
   /** Whether a server answered, asked once until the servers restart. */
   private serverUp: boolean | undefined;
@@ -235,12 +241,38 @@ class Servers implements vscode.Disposable {
     return server;
   }
 
+  /**
+   * The server that answers the chat of *root*. It is a process of its
+   * own, because a server answers one call at a time, and an answer
+   * that takes a minute must not hold a search.
+   */
+  chat(root: string, local: boolean): IshServer {
+    const key = `${local ? "local" : "remote"}:${root}`;
+    let server = this.chats.get(key);
+    if (server === undefined) {
+      const wanted = settings();
+      const log = (line: string) => this.output.appendLine(`[chat] ${line}`);
+      server = new IshServer({
+        command: local ? wanted.command : wanted.askCommand,
+        args: local ? wanted.args : ["remote", "mcp"],
+        cwd: root,
+        paths: local,
+        timeoutMs: CHAT_TIMEOUT_MS,
+        log,
+        onStopped: log,
+      });
+      this.chats.set(key, server);
+    }
+    return server;
+  }
+
   /** Stop every server. The next question starts a new one. */
   dispose(): void {
-    for (const server of this.byRoot.values()) {
+    for (const server of [...this.byRoot.values(), ...this.chats.values()]) {
       server.stop();
     }
     this.byRoot.clear();
+    this.chats.clear();
     this.server?.stop();
     this.server = undefined;
     this.serverUp = undefined;
@@ -796,6 +828,38 @@ export function activate(context: vscode.ExtensionContext): void {
   let saveTimer: NodeJS.Timeout | undefined;
   context.subscriptions.push({ dispose: () => clearTimeout(saveTimer) });
 
+  // The side each chat reads: this tree when it has an index, else the server.
+  const chatSide = new Map<string, boolean>();
+  const chatView = new ChatView({
+    root: () => rootFor(vscode.window.activeTextEditor),
+    local: (root) => chatSide.get(root) ?? true,
+    ask: async (root, args) => {
+      if (!installed()) {
+        return undefined;
+      }
+      let local = chatSide.get(root);
+      if (local === undefined) {
+        const choice = await pickSource(servers, root);
+        if (choice === undefined) {
+          return undefined;
+        }
+        local = choice.local;
+        chatSide.set(root, local);
+      }
+      const server = servers.chat(root, local);
+      return server.callTool("chat", local ? { ...args, path: root } : args);
+    },
+  });
+  context.subscriptions.push(
+    vscode.window.registerWebviewViewProvider(ChatView.id, chatView, {
+      webviewOptions: { retainContextWhenHidden: true },
+    }),
+    vscode.commands.registerCommand("ish.newChat", () => chatView.newChat()),
+    vscode.commands.registerCommand("ish.chat", () =>
+      vscode.commands.executeCommand(`${ChatView.id}.focus`),
+    ),
+  );
+
   const withRoot = (body: (root: string, editor: vscode.TextEditor | undefined) => void) => {
     return () => {
       const editor = vscode.window.activeTextEditor;
@@ -860,6 +924,7 @@ export function activate(context: vscode.ExtensionContext): void {
       saveTimer = setTimeout(() => watch.start(servers.for(root), root), SAVE_DEBOUNCE_MS);
     }),
     vscode.commands.registerCommand("ish.restart", () => {
+      chatSide.clear();
       servers.dispose();
       output.appendLine("Stopped every server. The next search starts one.");
     }),

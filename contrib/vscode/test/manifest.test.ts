@@ -61,3 +61,22 @@ test("a binding on a plain key is scoped to the open picker", () => {
     }
   }
 });
+
+test("the chat view has an icon, and the id the extension registers", () => {
+  const [container] = manifest.contributes.viewsContainers.activitybar;
+  assert.ok(existsSync(join(root, container.icon)), container.icon);
+  const [view] = manifest.contributes.views[container.id];
+  assert.equal(view.type, "webview");
+  const provider = readFileSync(join(root, "src", "chatView.ts"), "utf8");
+  assert.match(provider, new RegExp(`static readonly id = "${view.id}"`));
+});
+
+test("a button of a view title names a declared command", () => {
+  const declared = new Set(
+    manifest.contributes.commands.map((c: { command: string }) => c.command),
+  );
+  for (const entry of manifest.contributes.menus["view/title"]) {
+    assert.ok(declared.has(entry.command), entry.command);
+    assert.match(entry.when, /^view == ish\./);
+  }
+});

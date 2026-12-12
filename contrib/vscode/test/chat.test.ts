@@ -1,0 +1,160 @@
+import { strict as assert } from "node:assert";
+import { test } from "node:test";
+
+import {
+  bodyOf,
+  lacksChat,
+  linkCitations,
+  NEEDS_ISH,
+  page,
+  parseReply,
+  searchedElse,
+  sourceLabel,
+  type Turn,
+  turnsHtml,
+  updateAdvice,
+} from "../src/chat";
+
+/** A reply as the chat tool of ish-mcp writes one. */
+const REPLY = JSON.stringify({
+  covered: true,
+  chat: "4e77995ede6e",
+  searched: ["how is the watchdog configured"],
+  text: "# How is the watchdog set up?\n\nThe boot code arms it [1], and a test checks it [2].\n",
+  cited: [
+    {
+      n: 1,
+      path: "src/boot.c",
+      name: null,
+      type: "code",
+      location: { kind: "lines", start: 12, end: 27 },
+      kind: "function",
+      symbol: "arm_watchdog",
+      url: "file:///srv/fw/src/boot.c#L12-27",
+    },
+    {
+      n: 2,
+      path: "docs/plan.pptx",
+      type: "doc",
+      location: { kind: "slides", start: 3, end: 3 },
+      symbol: "Plan",
+      url: "https://docs.example.com/plan.pptx",
+    },
+  ],
+});
+
+test("a reply gives the chat, the text, and the source of each marker", () => {
+  const reply = parseReply(REPLY);
+  assert.equal(reply.chat, "4e77995ede6e");
+  assert.deepEqual(reply.searched, ["how is the watchdog configured"]);
+  assert.deepEqual(reply.cited[0], {
+    n: 1,
+    path: "src/boot.c",
+    symbol: "arm_watchdog",
+    type: "code",
+    url: "file:///srv/fw/src/boot.c#L12-27",
+    line: 12,
+    end: 27,
+  });
+  // A source with no lines, such as a slide, has a path and no line.
+  assert.equal(reply.cited[1].line, undefined);
+});
+
+test("a reply that is no reply is an error, not an answer", () => {
+  assert.throws(() => parseReply("the server broke"), /not JSON/);
+  assert.throws(() => parseReply("null"), /no chat/);
+  assert.throws(() => parseReply('{"text": "an answer"}'), /no chat/);
+  assert.throws(() => parseReply('{"chat": "", "text": "an answer"}'), /no chat/);
+});
+
+test("a reply with parts that are missing or wrong still reads", () => {
+  const reply = parseReply(
+    JSON.stringify({ chat: "c1", text: "Short.", cited: [3, { n: "1" }, null], searched: [7] }),
+  );
+  assert.deepEqual(reply, { chat: "c1", text: "Short.", cited: [], searched: [] });
+});
+
+test("the heading that repeats the question is left out", () => {
+  const text = parseReply(REPLY).text;
+  assert.equal(
+    bodyOf(text, "How is the watchdog set up?"),
+    "The boot code arms it [1], and a test checks it [2].\n",
+  );
+  // Another heading is part of the answer.
+  assert.equal(bodyOf("# Steps\n\nFirst.", "How?"), "# Steps\n\nFirst.");
+  assert.equal(bodyOf("It resets. [1]", "It resets. [1]"), "It resets. [1]");
+});
+
+test("a source reads as its path and its lines", () => {
+  const [code, slide] = parseReply(REPLY).cited;
+  assert.equal(sourceLabel(code), "src/boot.c:12-27");
+  assert.equal(sourceLabel({ ...code, end: 12 }), "src/boot.c:12");
+  assert.equal(sourceLabel(slide), "docs/plan.pptx");
+});
+
+test("each marker of a reply becomes a link to its source", () => {
+  const html = "<p>It arms it [1], and <em>checks</em> it [2]. See [3].</p>";
+  assert.equal(
+    linkCitations(html, 2),
+    '<p>It arms it <a class="cite" href="#" data-cite="1">[1]</a>, and <em>checks</em> it ' +
+      '<a class="cite" href="#" data-cite="2">[2]</a>. See [3].</p>',
+  );
+});
+
+test("a marker in code, or in a tag, stays as it is", () => {
+  const html = '<p title="[1]">a[1]</p><pre><code>x = y[1]</code></pre><p>b [1]</p>';
+  const linked = linkCitations(html, 1);
+  assert.equal(linked.match(/data-cite/g)?.length, 2);
+  assert.ok(linked.includes('<p title="[1]">'));
+  assert.ok(linked.includes("<pre><code>x = y[1]</code></pre>"));
+});
+
+test("a search for other words than the question is named", () => {
+  assert.equal(searchedElse({ question: "why?", searched: ["why?"] }), false);
+  assert.equal(searchedElse({ question: "why?", searched: [] }), false);
+  assert.equal(searchedElse({ question: "and then?", searched: ["the watchdog timeout"] }), true);
+});
+
+test("an ish with no chat tool gets the version to update to", () => {
+  assert.equal(lacksChat("Unknown tool: chat"), true);
+  assert.equal(lacksChat("No language model is set."), false);
+  assert.ok(updateAdvice().includes(NEEDS_ISH));
+});
+
+test("the turns show the question, the answer, and its sources", () => {
+  const reply = parseReply(REPLY);
+  const turn: Turn = {
+    question: "How is the <watchdog> set up?",
+    html: "<p>The boot code arms it [1].</p>",
+    cited: reply.cited,
+    searched: ["the watchdog setup"],
+  };
+  const html = turnsHtml([turn]);
+  assert.ok(html.includes('<div class="question">How is the &lt;watchdog&gt; set up?</div>'));
+  assert.ok(html.includes('<div class="searched">Searched for: the watchdog setup</div>'));
+  assert.ok(html.includes('<a class="cite" href="#" data-cite="1">[1]</a>'));
+  assert.ok(
+    html.includes(
+      '<li value="1"><a class="source" href="#" data-turn="0" data-cite="1">src/boot.c:12-27</a>' +
+        ' <span class="symbol">arm_watchdog</span></li>',
+    ),
+  );
+});
+
+test("a turn on its way, a turn that failed, and no turn each say so", () => {
+  const waiting: Turn = { question: "why?", cited: [], searched: [] };
+  assert.ok(turnsHtml([waiting]).includes('class="waiting"'));
+  const failed: Turn = { ...waiting, error: "No language <model> is set." };
+  assert.ok(turnsHtml([failed]).includes('<div class="error">No language &lt;model&gt; is set.</div>'));
+  assert.ok(turnsHtml([]).includes('class="empty"'));
+  // An answer with no source has no list.
+  assert.ok(!turnsHtml([{ ...waiting, html: "<p>Short.</p>" }]).includes("<ol"));
+});
+
+test("the page runs its own script alone, and loads nothing", () => {
+  const html = page("abc123");
+  assert.ok(html.includes("default-src 'none'"));
+  assert.ok(html.includes("script-src 'nonce-abc123'"));
+  assert.ok(html.includes('<script nonce="abc123">'));
+  assert.ok(!/src=|https?:\/\//.test(html));
+});

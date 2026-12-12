@@ -7,6 +7,13 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
 
 ## Unreleased
 
+### Added
+
+- A Chat view in the activity bar. It holds a chat about the tree, with
+  follow-up questions, and lists the sources of each reply. A click on a
+  source, or on a `[n]` marker, opens the file at its lines. It needs
+  ish 0.18.0 or later, and says so for an older ish.
+
 ## 0.3.0 - 2026-12-12
 
 ### Added
