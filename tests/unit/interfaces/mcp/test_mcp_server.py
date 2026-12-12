@@ -1455,6 +1455,15 @@ class TestChat:
         assert reply["citations"][0]["path"] == "app.py"
         assert len(reply["chat"]) == 12
         assert reply["searched"] == ["where is the config loaded?"]
+        # The reply as a chat shows it, and the source of each marker.
+        assert reply["text"] == (
+            "# where is the config loaded?\n\nIt loads the config [1].\n"
+        )
+        (cited,) = reply["cited"]
+        assert (cited["n"], cited["path"]) == (1, "app.py")
+        # A file of this machine needs no copy.
+        assert "copy" not in cited
+        assert cited["location"] == reply["citations"][0]["location"]
 
     def test_a_follow_up_carries_the_chat_to_the_model(
         self, tools: IshTools, project: Path, stub_backend, model
@@ -1487,6 +1496,9 @@ class TestChat:
         call = {"question": "config", "path": str(project), "brief": True}
         short = json.loads(tools.chat(call))
         assert "citations" not in short
+        # A brief reply names its sources too, so it stays checkable.
+        assert short["text"] == "It loads the config [1]."
+        assert [cited["path"] for cited in short["cited"]] == ["app.py"]
         full = json.loads(
             tools.chat({"more": True, "chat": short["chat"], "path": str(project)})
         )

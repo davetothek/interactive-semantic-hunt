@@ -34,6 +34,7 @@ from ish.interfaces.format import (
     display_path,
     format_answer,
     format_brief,
+    format_chat,
     layout_data,
     number_citations,
     quotes_by_chunk,
@@ -105,6 +106,10 @@ def agent_instructions(settings: Settings, *, over_http: bool = False) -> str:
 # How a search that found nothing begins its answer. A client that
 # prints results as lines reads this as prose, not as a result.
 NO_RESULTS = "No results for"
+
+# Return the file of this machine that holds the text of a chunk of a
+# server, or nothing.
+Copy = Callable[[Chunk], str]
 
 _PATH_PROPERTY = {
     "type": "string",
@@ -447,16 +452,10 @@ class IshTools:
         session = self._session_for(root)
         self._keep_current(root, session)
         named, turn = self._chats.turn(session, arguments, chat_narrowing(arguments))
-        reply = answer_data(
-            turn.answer,
-            turn.question,
-            turn.brief,
-            session.link,
-            session.kind_of,
-            base=root,
-            files=session.files,
+        reply = chat_reply(
+            named, turn, session.link, session.kind_of, base=root, files=session.files
         )
-        return json.dumps(chat_reply(reply, named, turn), ensure_ascii=False)
+        return json.dumps(reply, ensure_ascii=False)
 
     def sources(self, arguments: Mapping[str, Any]) -> str:
         """Return the chunks a search finds with the text of each, as JSON.
@@ -924,8 +923,10 @@ def chat_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
             "and code under a path. A follow-up is read in the light of "
             "the questions before it, so 'and its reset value?' finds "
             "what the last answer was about. Returns the JSON of ask, "
-            "with 'chat', the id to pass with the next question, and "
-            "'searched', the queries this turn searched for. Leave "
+            "with 'chat', the id to pass with the next question, "
+            "'searched', the queries this turn searched for, 'text', "
+            "the reply as Markdown with [n] markers, and 'cited', the "
+            "source of each marker by its number. Leave "
             "'chat' out to start a chat. With 'more', the reply is the "
             "full answer of the last question, from what that answer "
             "read. The server keeps the last "
@@ -989,9 +990,52 @@ def chat_narrowing(arguments: Mapping[str, Any]) -> dict[str, Any]:
     return given
 
 
-def chat_reply(reply: dict[str, Any], named: str, turn: Turn) -> dict[str, Any]:
-    """Return the reply of ``ask`` for *turn*, with the chat it belongs to."""
-    return reply | {"chat": named, "searched": list(turn.searched)}
+def chat_reply(
+    named: str,
+    turn: Turn,
+    link: Callable[[Chunk], str],
+    kind_of: Callable[[Chunk], str],
+    *,
+    base: Path | None = None,
+    files: Files | None = None,
+    copy: Copy | None = None,
+) -> dict[str, Any]:
+    """Return the reply of ``ask`` for *turn*, with what a chat adds.
+
+    ``chat`` is the id of the chat, and ``searched`` the queries of the
+    turn. ``text`` is the reply as ``ish chat`` shows it, Markdown with
+    ``[n]`` markers and no list of sources, and ``cited`` gives the
+    source of each marker. A brief reply has both too, so a client shows
+    a short reply and a full one the same way.
+    """
+    reply = answer_data(
+        turn.answer,
+        turn.question,
+        turn.brief,
+        link,
+        kind_of,
+        base=base,
+        files=files,
+        copy=copy,
+    )
+    text, cited = format_chat(
+        turn.answer,
+        turn.question,
+        link,
+        brief=turn.brief,
+        kind_of=kind_of,
+        files=files,
+        sources=False,
+    )
+    return reply | {
+        "chat": named,
+        "searched": list(turn.searched),
+        "text": text,
+        "cited": [
+            described(chunk, link, kind_of, base, files, number, copy)
+            for number, chunk in enumerate(cited, 1)
+        ],
+    }
 
 
 def narrowing_of(arguments: Mapping[str, Any]) -> dict[str, Any]:
@@ -1004,6 +1048,37 @@ def narrowing_of(arguments: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def described(
+    chunk: Chunk,
+    link: Callable[[Chunk], str],
+    kind_of: Callable[[Chunk], str],
+    base: Path | None = None,
+    files: Files | None = None,
+    number: int | None = None,
+    copy: Copy | None = None,
+) -> dict[str, Any]:
+    """Return one source as data: where it is, what it is, and its link.
+
+    With *copy*, add ``copy``: a file of this machine that holds the text
+    the server sent, which a client opens in place of the page of the
+    server. A browser does not hold the token that page asks for.
+    """
+    entry: dict[str, Any] = {} if number is None else {"n": number}
+    entry |= {
+        "path": str(display_path(chunk.path, base, files)),
+        "name": None if files is None else files.name_of(chunk.path),
+        "type": kind_of(chunk),
+        "location": chunk.location.to_dict(),
+        "kind": chunk.kind,
+        "symbol": symbol_of(chunk),
+        "url": link(chunk),
+    }
+    written = copy(chunk) if copy is not None else ""
+    if written:
+        entry["copy"] = written
+    return entry
+
+
 def answer_data(
     answer: Answer,
     question: str,
@@ -1013,6 +1088,7 @@ def answer_data(
     *,
     base: Path | None = None,
     files: Files | None = None,
+    copy: Copy | None = None,
 ) -> dict[str, Any]:
     """Return the reply of ``ask`` for *answer*, as data for JSON.
 
@@ -1023,18 +1099,8 @@ def answer_data(
     gets the closest sources in place of an answer.
     """
 
-    def described(chunk: Chunk, number: int | None = None) -> dict[str, Any]:
-        entry: dict[str, Any] = {} if number is None else {"n": number}
-        entry |= {
-            "path": str(display_path(chunk.path, base, files)),
-            "name": None if files is None else files.name_of(chunk.path),
-            "type": kind_of(chunk),
-            "location": chunk.location.to_dict(),
-            "kind": chunk.kind,
-            "symbol": symbol_of(chunk),
-            "url": link(chunk),
-        }
-        return entry
+    def one(chunk: Chunk, number: int | None = None) -> dict[str, Any]:
+        return described(chunk, link, kind_of, base, files, number, copy)
 
     # What the answer cost: the models, their tokens, and the seconds
     # of each stage, so a client can show where the time went.
@@ -1055,19 +1121,18 @@ def answer_data(
         reply["layout"] = layout
         reply["terms"] = terms
         reply["citations"] = [
-            described(c, n) | {"quotes": quoted.get(c, [])}
-            for n, c in enumerate(cited, 1)
+            one(c, n) | {"quotes": quoted.get(c, [])} for n, c in enumerate(cited, 1)
         ]
     else:
         reply["answer"] = NOT_COVERED_TEXT
-        reply["sources"] = [described(c) for c in answer.sources]
+        reply["sources"] = [one(c) for c in answer.sources]
     # The claims the model wrote that failed the check. They are no part
     # of the answer, and a client shows them apart, if at all.
     reply["unconfirmed"] = [
         {
             "text": part.text.strip(),
             "reason": part.note,
-            "sources": [described(c) for c in part.cites],
+            "sources": [one(c) for c in part.cites],
         }
         for part in answer.unconfirmed
     ]

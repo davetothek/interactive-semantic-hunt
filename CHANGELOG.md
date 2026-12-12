@@ -61,6 +61,15 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A source of a server no longer opens the page of the server, which
+  asks a browser for a token it does not hold and gave 401. The window,
+  the chat of the TUI, and the line chat open the copy of the text the
+  server sent, and say so when it sent none. The replies of `ish remote
+  mcp` name that copy for each source, as `copy`, so a client opens it.
+- Two sources of a server with one file name and one line range shared
+  one copy, so one showed the text of the other. Each copy now has a
+  short hash of the whole path in its name.
+
 - The picker no longer raises `NoMatches` when it closes as the results
   show. A highlight of the list, or a step of the index, that arrives
   after the picker closed now draws nothing.

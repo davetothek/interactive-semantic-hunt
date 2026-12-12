@@ -45,7 +45,7 @@ from ish.application.ports.language_model import LanguageModelError
 from ish.application.preview import load_text
 from ish.domain.chunk import Chunk
 from ish.interfaces.conversation import Conversation
-from ish.interfaces.copies import copy_of
+from ish.interfaces.copies import opening
 from ish.interfaces.format import display_path, lexer_of, preview_title
 from ish.interfaces.gui.editor import EditorError, start, system_default
 from ish.interfaces.tui.app import DARK_SYNTAX, LIGHT_SYNTAX
@@ -556,11 +556,14 @@ class ChatApp(App[None]):
         if chunk is None:
             self.notify("Mark a source in the list first.")
             return
-        if chunk.place is not None and not self._remote:
-            # An Office file has no lines for an editor. Its own program
-            # opens the document.
+        sent = self.conversation.text_of(chunk) or chunk.text if self._remote else None
+        found = opening(chunk, remote=self._remote, text=sent)
+        if found.file is None:
+            self.notify(found.missing, severity="warning")
+            return
+        if found.own_program:
             try:
-                self._open_default(system_default(chunk.path), chunk.path)
+                self._open_default(system_default(found.file), found.file)
             except EditorError as exc:
                 self.notify(str(exc), severity="error")
             return
@@ -568,11 +571,7 @@ class ChatApp(App[None]):
         if not editor:
             self.notify("Set $EDITOR to open a source.", severity="warning")
             return
-        if self._remote:
-            suffix = ".txt" if chunk.place else ""
-            path, line = copy_of(chunk, self.text_of(chunk), suffix), 1
-        else:
-            path, line = chunk.path, chunk.start_line
+        path, line = found.file, found.line
         try:
             with self._leave():
                 self._run([*shlex.split(editor), f"+{line}", str(path)], check=False)

@@ -40,7 +40,7 @@ from ish.interfaces import doctor, heartbeat
 from ish.interfaces import install as installs
 from ish.interfaces import service as services
 from ish.interfaces.conversation import Conversation
-from ish.interfaces.copies import copy_of
+from ish.interfaces.copies import opening
 from ish.interfaces.format import LEXERS, display_path, preview_title, symbol_of
 from ish.interfaces.gui import config, editor, launcher, theme
 from ish.interfaces.gui import state as gui_state
@@ -967,28 +967,20 @@ class Window:
             self.open_in_editor(self.results[self.selected].chunk)
 
     def open_in_editor(self, chunk: Chunk) -> None:
-        """Open *chunk* in the editor the settings name, or say why it cannot.
-
-        A chunk of a server has no file on this machine. Its text opens
-        from a copy that only this user can read, because the link of the
-        server asks a browser for the token it does not hold. A chunk the
-        server sent no text for opens its link.
-        """
-        file, line = chunk.path, chunk.start_line
+        """Open *chunk* where ``opening`` says it opens, or say why it cannot."""
+        text = None
         if self.remote_on:
             text = (
                 self._remote.text_of(chunk)
                 or self._source_texts.get(chunk)
                 or chunk.text
             )
-            if not text:
-                self._open_link(chunk)
-                return
-            # The text of an Office file is plain text, under any name.
-            file, line = copy_of(chunk, text, ".txt" if chunk.place else ""), 1
-        elif chunk.place is not None:
-            # An Office file has no lines for an editor. Its own program
-            # opens the document.
+        found = opening(chunk, remote=self.remote_on, text=text)
+        if found.file is None:
+            ui.notify(found.missing, type="warning", multi_line=True)
+            return
+        file, line = found.file, found.line
+        if found.own_program:
             try:
                 self._start(editor.system_default(file), file, file.parent)
             except editor.EditorError as exc:
@@ -1004,17 +996,6 @@ class Window:
             else:
                 folder = self.session.path
             self._start(words, file, folder)
-        except editor.EditorError as exc:
-            ui.notify(str(exc), type="negative", multi_line=True)
-
-    def _open_link(self, chunk: Chunk) -> None:
-        """Open the link the server gives for *chunk*, or say there is none."""
-        link = self._remote.link(chunk)
-        if not link:
-            ui.notify("The server gives no link for this chunk.", type="warning")
-            return
-        try:
-            self._start(editor.system_default(link), link)
         except editor.EditorError as exc:
             ui.notify(str(exc), type="negative", multi_line=True)
 

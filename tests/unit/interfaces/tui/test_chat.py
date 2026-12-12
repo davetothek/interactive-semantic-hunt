@@ -33,6 +33,7 @@ from ish.application.files import Files
 from ish.application.ports.language_model import LanguageModelError
 from ish.domain.chunk import Chunk
 from ish.domain.location import SlideRange
+from ish.interfaces.copies import NO_TEXT
 from ish.interfaces.gui.editor import EditorError
 from ish.interfaces.tui.chat import ChatApp
 from ish.settings import Settings
@@ -714,7 +715,34 @@ class TestOfficeFiles:
                 app.query_one("#sources", OptionList).highlighted = 1
                 app.action_open_source()
             ((_vi, _line, path),) = editor.calls
-            assert path.endswith("plan-1-3.txt")
+            assert Path(path).name.startswith("plan-1-3-")
+            assert path.endswith(".txt")
+
+        run(body)
+
+    def test_a_source_the_server_sent_no_text_for_opens_nothing(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        """A copy held the words that no text came, and opened in the editor."""
+        monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+        editor = Editor()
+        notices: list[str] = []
+
+        async def body() -> None:
+            app = ChatApp(
+                Session(),
+                remote=True,
+                environ={"EDITOR": "vi"},
+                run=editor,
+                leave=nullcontext,
+            )
+            async with app.run_test() as pilot:
+                app.notify = lambda message, **_kw: notices.append(message)  # type: ignore[method-assign]
+                await ask(app, pilot, "why?", 1)
+                app.query_one("#sources", OptionList).highlighted = 1
+                app.action_open_source()
+            assert editor.calls == []
+            assert notices == [NO_TEXT]
 
         run(body)
 

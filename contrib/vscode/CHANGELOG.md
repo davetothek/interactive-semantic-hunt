@@ -7,6 +7,28 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
 
 ## Unreleased
 
+### Added
+
+- A Chat view in the secondary side bar, beside the other chats of VS
+  Code. It holds a chat about the tree, with follow-up questions, and
+  lists the sources of each reply. A click on a source, or on a `[n]`
+  marker, opens the file at its lines. It needs ish 0.18.0 or later,
+  and says so for an older ish.
+- The view keeps the chats of the window, to go back to an earlier one.
+- `ish: Show or hide the chat` takes the view out of the side bar, tab
+  and all, and puts it back. The `ish.chat.show` setting keeps it.
+- The view narrows each question by type and label, and asks this tree
+  or the server. Both choices stay with the workspace.
+- When the server asks for a sign-in, the view offers to run `ish
+  remote login` in a terminal.
+- A source of a server opens the copy of its text that `ish remote mcp`
+  writes, not the page of the server, which gave 401 in a browser.
+
+### Changed
+
+- The extension needs VS Code 1.106 or later, for the secondary side
+  bar.
+
 ## 0.3.0 - 2026-12-12
 
 ### Added
