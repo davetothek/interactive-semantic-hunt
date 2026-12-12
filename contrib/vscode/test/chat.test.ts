@@ -11,6 +11,8 @@ import {
   needsLogin,
   parseListing,
   placeLine,
+  NO_TEXT,
+  targetOf,
   titleOf,
   lacksChat,
   linkCitations,
@@ -277,4 +279,39 @@ test("the view says where the next question goes", () => {
     placeLine({ local: false, host: "docs.example.com" }, "fw", "auto"),
     "the server docs.example.com",
   );
+});
+
+test("a source of this tree opens its file at its lines", () => {
+  const [code] = parseReply(REPLY).cited;
+  assert.deepEqual(targetOf(code, true, (relative) => `/srv/fw/${relative}`), {
+    kind: "file",
+    file: "/srv/fw/src/boot.c",
+    line: 12,
+    end: 27,
+  });
+});
+
+test("a source of a server opens its copy, and never its page", () => {
+  // The page of the server asked the browser for a token, and gave 401.
+  const reply = JSON.stringify({
+    chat: "c1",
+    text: "It arms it [1].",
+    cited: [
+      {
+        n: 1,
+        path: "apf/SYS/15-02.adoc",
+        location: { kind: "lines", start: 40, end: 60 },
+        url: "https://ish.example.com/docs/apf/SYS/15-02.adoc",
+        copy: "/run/user/1000/ish/open/15-02-40-60-1a2b3c4d.adoc",
+      },
+      { n: 2, path: "apf/SYS/16.adoc", url: "https://ish.example.com/docs/apf/SYS/16.adoc" },
+    ],
+  });
+  const [sent, bare] = parseReply(reply).cited;
+  const nowhere = () => assert.fail("a source of a server is no file of this tree");
+  assert.deepEqual(targetOf(sent, false, nowhere), {
+    kind: "file",
+    file: "/run/user/1000/ish/open/15-02-40-60-1a2b3c4d.adoc",
+  });
+  assert.deepEqual(targetOf(bare, false, nowhere), { kind: "none", reason: NO_TEXT });
 });

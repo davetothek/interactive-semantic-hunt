@@ -15,8 +15,14 @@ export interface Cited {
   path: string;
   symbol: string;
   type: string;
-  /** A link that opens the source: a file of this machine, or a page of a server. */
+  /** A link to the source: a file of this machine, or a page of a server. */
   url: string;
+  /**
+   * A file of this machine that holds the text a server sent, which
+   * opens in place of the page of the server. A browser does not hold
+   * the token that page asks for.
+   */
+  copy?: string;
   /** The first line of the source, when it has lines. */
   line?: number;
   /** The last line of the source, when it has lines. */
@@ -200,6 +206,33 @@ export function chatIsGone(message: string): boolean {
   return /No chat .* is open/.test(message);
 }
 
+/** Where a source of a chat opens. */
+export type Target =
+  | { kind: "file"; file: string; line?: number; end?: number }
+  | { kind: "none"; reason: string };
+
+/** What a person reads when a source of a server sent no text. */
+export const NO_TEXT = "The server sent no text of this source, so there is nothing to open.";
+
+/**
+ * Return where *cited* opens: a file of this tree at its lines, or the
+ * copy of the text a server sent. A source of a server never opens its
+ * page, which asks a browser for a token it does not hold.
+ */
+export function targetOf(
+  cited: Cited,
+  local: boolean,
+  resolve: (relative: string) => string,
+): Target {
+  if (local) {
+    return { kind: "file", file: resolve(cited.path), line: cited.line, end: cited.end };
+  }
+  if (cited.copy !== undefined) {
+    return { kind: "file", file: cited.copy };
+  }
+  return { kind: "none", reason: NO_TEXT };
+}
+
 /** Whether *message* says the server asks for a sign-in. */
 export function needsLogin(message: string): boolean {
   return message.includes("ish remote login");
@@ -224,6 +257,9 @@ function citedOf(value: unknown): Cited | undefined {
     type: text(entry.type),
     url: text(entry.url),
   };
+  if (typeof entry.copy === "string" && entry.copy !== "") {
+    cited.copy = entry.copy;
+  }
   const location = entry.location as Record<string, unknown> | null | undefined;
   if (
     location?.kind === "lines" &&

@@ -21,6 +21,8 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
   or the server. Both choices stay with the workspace.
 - When the server asks for a sign-in, the view offers to run `ish
   remote login` in a terminal.
+- A source of a server opens the copy of its text that `ish remote mcp`
+  writes, not the page of the server, which gave 401 in a browser.
 
 ### Changed
 

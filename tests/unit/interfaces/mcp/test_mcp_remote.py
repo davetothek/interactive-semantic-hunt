@@ -1,6 +1,7 @@
 """Test the stdio tools that read the tree of a server."""
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -135,6 +136,26 @@ class TestChat:
         with pytest.raises(ValueError, match="takes no path"):
             _tools().chat({"question": QUESTION, "path": "/srv/tree"})
         assert server.calls == []
+
+    def test_each_source_names_a_copy_of_the_text_the_server_sent(
+        self, server: Server, model: Model, tmp_path, monkeypatch
+    ) -> None:
+        """The page of the server asked a browser for a token, and gave 401."""
+        monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+        reply = json.loads(_tools().chat({"question": QUESTION}))
+        (cited,) = reply["cited"]
+        assert Path(cited["copy"]).read_text() == "Text of exposure.md."
+        assert reply["citations"][0]["copy"] == cited["copy"]
+        asked = json.loads(_tools().ask({"question": QUESTION}))
+        assert asked["citations"][0]["copy"] == cited["copy"]
+
+    def test_a_source_the_server_sent_no_text_for_names_no_copy(
+        self, server: Server, model: Model, monkeypatch
+    ) -> None:
+        tools = _tools()
+        monkeypatch.setattr(tools._remote, "text_of", lambda _chunk: None)
+        reply = json.loads(tools.chat({"question": QUESTION}))
+        assert "copy" not in reply["cited"][0]
 
 
 class TestAsk:

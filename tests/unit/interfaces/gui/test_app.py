@@ -1022,14 +1022,16 @@ class TestRemote:
             with user:
                 window.open_selected()
             ((words, file),) = opened.commands
-            assert Path(file).name == "plan-1-2.txt"
+            assert Path(file).name.startswith("plan-1-2-")
+            assert Path(file).suffix == ".txt"
             assert Path(file).read_text() == "server text of remote"
 
         simulate(with_server(), test, tmp_path, start=opened, connect=lambda: server)
 
-    def test_a_result_the_server_sent_no_text_for_opens_its_link(
+    def test_a_result_the_server_sent_no_text_for_opens_no_page(
         self, tmp_path: Path
     ) -> None:
+        """The page of the server asked a browser for a token, and gave 401."""
         opened = Opened()
         server = FakeRemote([replace(chunk("bare"), text="")])
         server.links[server._chunks[0]] = "https://docs.example.invalid/tree/r.py"
@@ -1040,40 +1042,10 @@ class TestRemote:
             await typed(window, "bar", "bare")
             with user:
                 window.open_selected()
-            link = "https://docs.example.invalid/tree/r.py"
-            assert opened.commands == [(["xdg-open", link], link)]
+            await user.should_see("sent no text of this source")
+            assert opened.commands == []
 
         simulate(with_server(), test, tmp_path, start=opened, connect=lambda: server)
-
-    def test_a_result_with_no_link_says_so(self, tmp_path: Path) -> None:
-        server = FakeRemote([replace(chunk("bare"), text="")])
-
-        async def test(user: User, window: app.Window) -> None:
-            with user:
-                window.toggle_remote()
-            await typed(window, "bar", "bare")
-            with user:
-                window.open_selected()
-            await user.should_see("no link")
-
-        simulate(with_server(), test, tmp_path, connect=lambda: server)
-
-    def test_a_link_that_cannot_open_says_why(self, tmp_path: Path) -> None:
-        server = FakeRemote([replace(chunk("bare"), text="")])
-        server.links[server._chunks[0]] = "https://x.invalid/r"
-
-        def fail(_words, _file) -> None:
-            raise editor.EditorError("Cannot run xdg-open")
-
-        async def test(user: User, window: app.Window) -> None:
-            with user:
-                window.toggle_remote()
-            await typed(window, "bar", "bare")
-            with user:
-                window.open_selected()
-            await user.should_see("Cannot run xdg-open")
-
-        simulate(with_server(), test, tmp_path, start=fail, connect=lambda: server)
 
     def test_a_chunk_the_server_sent_no_text_for_says_so(self, tmp_path: Path) -> None:
         bare = replace(chunk("other"), text="")
