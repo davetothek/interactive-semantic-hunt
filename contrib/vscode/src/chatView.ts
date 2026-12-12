@@ -23,6 +23,8 @@ import {
   page,
   parseListing,
   parseReply,
+  placeLine,
+  type Side,
   titleOf,
   type Turn,
   turnsHtml,
@@ -40,6 +42,8 @@ export interface ChatHost {
   side(root: string): Promise<boolean | undefined>;
   /** Call one tool of the chat server of *root*, and resolve its text. */
   call(root: string, local: boolean, tool: string, args: Record<string, unknown>): Promise<string>;
+  /** Where the person chose that a new chat asks. */
+  wanted(): Side;
   /** The filters the workspace keeps. */
   filters(): Filters;
   keepFilters(filters: Filters): Thenable<void>;
@@ -97,7 +101,7 @@ export class ChatView implements vscode.WebviewViewProvider {
       chats.map((chat) => ({
         label: titleOf(chat),
         description: `${chat.turns.length} ${chat.turns.length === 1 ? "question" : "questions"}`,
-        detail: `${path.basename(chat.root)}, ${chat.local ? "this tree" : "the server"}, ` +
+        detail: `${placeLine(chat, path.basename(chat.root), "auto")}, ` +
           new Date(chat.started).toLocaleTimeString(),
         chat,
       })),
@@ -173,9 +177,10 @@ export class ChatView implements vscode.WebviewViewProvider {
 
   private show(): void {
     const chat = this.book.current;
+    const folder = path.basename(chat?.root ?? this.host.root() ?? "");
     const scope = [
       filtersLine(this.host.filters()),
-      chat === undefined ? "" : `${path.basename(chat.root)}, ${chat.local ? "this tree" : "the server"}`,
+      placeLine(chat, folder, this.host.wanted()),
     ].filter((part) => part !== "");
     void this.view?.webview.postMessage({
       type: "turns",
@@ -245,6 +250,7 @@ export class ChatView implements vscode.WebviewViewProvider {
     }
     const read = parseReply(reply);
     chat.chat = read.chat;
+    chat.host = read.host;
     turn.cited = read.cited;
     turn.searched = read.searched;
     turn.html = await rendered(bodyOf(read.text, turn.question));

@@ -53,6 +53,11 @@
         "category": "ish"
       },
       {
+        "command": "ish.toggleChat",
+        "title": "Show or hide the chat",
+        "category": "ish"
+      },
+      {
         "command": "ish.newChat",
         "title": "New chat",
         "category": "ish",
@@ -106,7 +111,8 @@
         {
           "type": "webview",
           "id": "ish.chat",
-          "name": "Chat"
+          "name": "Chat",
+          "when": "config.ish.chat.show"
         }
       ]
     },
@@ -175,6 +181,11 @@
           ],
           "default": "auto",
           "description": "Where a search and a question go. With no index and no server, ish asks once a folder before it builds an index."
+        },
+        "ish.chat.show": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show the Chat view in the secondary side bar. `ish: Show or hide the chat` changes it."
         }
       }
     },

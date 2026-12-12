@@ -32,6 +32,8 @@ export interface ChatReply {
   cited: Cited[];
   /** The queries this turn searched for. */
   searched: string[];
+  /** The name of the server that searched, when a server did. */
+  host?: string;
 }
 
 /** One turn, as the view shows it. */
@@ -61,8 +63,38 @@ export interface Conversation {
   turns: Turn[];
   /** The id of the chat on the server, once the first reply gave it. */
   chat?: string;
+  /** The name of the server it asks, once a reply gave it. */
+  host?: string;
   /** When it started, in milliseconds. */
   started: number;
+}
+
+/** Where a new chat asks: as the search does, this tree, or the server. */
+export type Side = "auto" | "local" | "remote";
+
+/**
+ * Say where the next question goes. A chat in view names its own tree
+ * or server. With no chat, name what the person chose for a new one, so
+ * a change of the side shows before the first question.
+ */
+export function placeLine(
+  chat: Pick<Conversation, "local" | "host"> | undefined,
+  folder: string,
+  wanted: Side,
+): string {
+  if (chat !== undefined) {
+    if (chat.local) {
+      return `this tree: ${folder}`;
+    }
+    return chat.host === undefined ? "the server" : `the server ${chat.host}`;
+  }
+  if (wanted === "local") {
+    return "a new chat asks this tree";
+  }
+  if (wanted === "remote") {
+    return "a new chat asks the server";
+  }
+  return "a new chat asks this tree, or the server when the tree has no index";
 }
 
 /** How many chats the view keeps, which is how many the server keeps. */
@@ -221,12 +253,17 @@ export function parseReply(reply: string): ChatReply {
   }
   const cited = Array.isArray(data.cited) ? data.cited : [];
   const searched = Array.isArray(data.searched) ? data.searched : [];
-  return {
+  const read: ChatReply = {
     chat: data.chat,
     text: data.text,
     cited: cited.map(citedOf).filter((entry): entry is Cited => entry !== undefined),
     searched: searched.filter((query): query is string => typeof query === "string"),
   };
+  const host = (data.server as { host?: unknown } | null | undefined)?.host;
+  if (typeof host === "string" && host !== "") {
+    read.host = host;
+  }
+  return read;
 }
 
 /**

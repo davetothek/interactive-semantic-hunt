@@ -15,6 +15,8 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
   marker, opens the file at its lines. It needs ish 0.18.0 or later,
   and says so for an older ish.
 - The view keeps the chats of the window, to go back to an earlier one.
+- `ish: Show or hide the chat` takes the view out of the side bar, tab
+  and all, and puts it back. The `ish.chat.show` setting keeps it.
 - The view narrows each question by type and label, and asks this tree
   or the server. Both choices stay with the workspace.
 - When the server asks for a sign-in, the view offers to run `ish
