@@ -98,6 +98,9 @@ Ask = Callable[[str, Reading, bool], Answer]
 # Write one search query for a question, read in the light of the history.
 WriteQuery = Callable[[str, str], str]
 
+# Hear of each turn as it ends: the id of the chat, and every turn so far.
+OnTurn = Callable[[str, tuple[Turn, ...]], None]
+
 
 class Chat:
     """Hold one conversation, and answer each question of it."""
@@ -110,12 +113,17 @@ class Chat:
         budget_tokens: int = HISTORY_TOKENS,
         write_query: WriteQuery | None = None,
         query_tokens: int = QUERY_HISTORY_TOKENS,
+        on_turn: OnTurn | None = None,
+        prior: str = "",
+        conversation: str = "",
     ) -> None:
         """Answer through *ask*, briefly unless *brief* is False.
 
         Give each answer at most *budget_tokens* of the history. Search
         for a follow-up with the query *write_query* writes, when it is
-        given, from at most *query_tokens* of the history.
+        given, from at most *query_tokens* of the history. Give
+        *on_turn* each turn as it ends. *prior* is the history of a chat
+        that this one goes on with, under the id *conversation*.
         """
         self._ask = ask
         self._write_query = write_query
@@ -123,8 +131,15 @@ class Chat:
         self._budget = budget_tokens * CHARS_PER_TOKEN
         self._query_budget = query_tokens * CHARS_PER_TOKEN
         self._turns: list[Turn] = []
-        self._conversation = uuid.uuid4().hex
+        self._conversation = conversation or uuid.uuid4().hex
         self._numbers = SourceNumbers()
+        self._on_turn = on_turn
+        self._prior = prior
+
+    @property
+    def id(self) -> str:
+        """Return the id of the chat, which a store keeps it under."""
+        return self._conversation
 
     @property
     def last(self) -> Turn | None:
@@ -156,6 +171,7 @@ class Chat:
         answer = self._ask(asked, Reading(queries, carry, **self._same()), self.brief)
         turn = Turn(question, answer, asked, self.brief, queries)
         self._turns.append(turn)
+        self._heard()
         return turn
 
     def more(self) -> Turn:
@@ -174,7 +190,12 @@ class Chat:
         )
         turn = Turn(last.question, answer, last.asked, False)
         self._turns[-1] = turn
+        self._heard()
         return turn
+
+    def _heard(self) -> None:
+        if self._on_turn is not None:
+            self._on_turn(self._conversation, tuple(self._turns))
 
     def _queries(self, question: str, previous: Turn) -> tuple[str, ...]:
         """Return the searches of a follow-up *question*.
@@ -202,14 +223,23 @@ class Chat:
         self._turns.clear()
         self._conversation = uuid.uuid4().hex
         self._numbers = SourceNumbers()
+        self._prior = ""
 
     def _same(self) -> dict:
         """Return the conversation and the numbering every answer of the chat shares."""
         return {"conversation": self._conversation, "numbers": self._numbers}
 
     def _with_history(self, question: str) -> str:
-        """Return *question* with the history the budget holds above it."""
+        """Return *question* with the history the budget holds above it.
+
+        The history of a chat this one goes on with comes first, cut from
+        its start to what the budget leaves.
+        """
         history = history_text(self._turns, self._budget)
+        if self._prior:
+            room = max(self._budget - len(history), 0)
+            earlier = self._prior[-room:] if room else ""
+            history = "\n\n".join(p for p in (earlier, history) if p)
         if not history:
             return question
         return f"{HISTORY_HEADING}\n\n{history}\n\nQuestion: {question}"

@@ -41,9 +41,11 @@ from textual.widgets import (
 )
 from textual.widgets.option_list import Option, OptionDoesNotExist
 
+from ish.application.ports.chat_store import StoredChat
 from ish.application.ports.language_model import LanguageModelError
 from ish.application.preview import load_text
 from ish.domain.chunk import Chunk
+from ish.interfaces import chat_log
 from ish.interfaces.conversation import Conversation
 from ish.interfaces.copies import opening
 from ish.interfaces.format import display_path, lexer_of, preview_title
@@ -53,7 +55,7 @@ from ish.interfaces.worker import DaemonWorker
 
 PLACEHOLDER = "Ask about the files. /more for the full answer, /new to start again."
 
-COMMANDS = ("/more", "/new", "/quit")
+COMMANDS = ("/more", "/new", "/chats", "/resume", "/quit")
 
 # What the chat says to a new turn while a reply still runs.
 WAIT = "Wait for the reply to finish."
@@ -206,6 +208,8 @@ class ChatApp(App[None]):
         open_default: Callable[[list[str] | None, Path], None] = start,
     ) -> None:
         super().__init__()
+        # The kept chats that /chats listed last, which /resume numbers.
+        self._listed: list[StoredChat] = []
         self.session = session
         # The filters that stay as given, such as lang and under. A type
         # or a label starts ticked in its list, and can be unticked.
@@ -399,6 +403,10 @@ class ChatApp(App[None]):
             self.action_new_chat()
         elif line == "/more":
             self._start_reply("/more", self.conversation.more)
+        elif line == "/chats":
+            await self.show_kept()
+        elif line.split()[0] == "/resume":
+            await self.resume(line.split()[1:])
         elif line.startswith("/"):
             self.notify(f"{line} is no command. Use {', '.join(COMMANDS)}.")
         else:
@@ -517,6 +525,33 @@ class ChatApp(App[None]):
             word_wrap=True,
         )
         self.query_one("#preview", Static).update(syntax)
+
+    async def show_kept(self) -> None:
+        """List the chats kept of this tree, numbered for ``/resume N``."""
+        self._listed = chat_log.kept(self.conversation.session)
+        lines = [
+            f"{number}. {chat_log.summary(kept)}"
+            for number, kept in enumerate(self._listed, 1)
+        ]
+        text = "\n".join(lines) if lines else "No chat of this tree is kept."
+        messages = self.query_one("#messages", VerticalScroll)
+        await messages.mount(Static(text, classes="question"))
+        messages.scroll_end(animate=False)
+
+    async def resume(self, words: list[str]) -> None:
+        """Go on with the chat that ``/resume N`` names, and show its turns."""
+        number = int(words[0]) if len(words) == 1 and words[0].isdigit() else 0
+        if not 1 <= number <= len(self._listed):
+            self.notify("Name a chat by its number in /chats: /resume N")
+            return
+        kept = self._listed[number - 1]
+        self.action_new_chat()
+        self.conversation.resume(kept)
+        messages = self.query_one("#messages", VerticalScroll)
+        for turn in kept.turns:
+            await messages.mount(Static(turn.question, classes="question"))
+            await messages.mount(Markdown(turn.answer))
+        messages.scroll_end(animate=False)
 
     def action_new_chat(self) -> None:
         """Forget the chat so far, and clear the replies and the sources."""

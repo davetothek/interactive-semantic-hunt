@@ -16,6 +16,7 @@ from typing import Any
 
 from ish.application.ports.chunk_source import ChunkSourceError
 from ish.domain.chunk import Chunk
+from ish.interfaces import chat_log
 from ish.interfaces.copies import opening
 from ish.interfaces.mcp.chats import Chats
 from ish.interfaces.mcp.protocol import Tool
@@ -27,6 +28,7 @@ from ish.interfaces.mcp.server import (
     chat_narrowing,
     chat_reply,
     chat_tool,
+    chats_tool,
     complete_tool,
     list_tool,
     listing_tool,
@@ -99,6 +101,12 @@ class RemoteTools:
         )
         reply["server"] = {"host": self.host, "version": self._remote.version}
         return json.dumps(reply, ensure_ascii=False)
+
+    def chats(self, arguments: Mapping[str, Any]) -> str:
+        """List the chats kept of the server, or give one in full, as JSON."""
+        _no_path(arguments)
+        named = str(arguments.get("chat") or "").strip()
+        return json.dumps(chat_log.listing(self._remote, named), ensure_ascii=False)
 
     def chat(self, arguments: Mapping[str, Any]) -> str:
         """Answer one turn of a chat about the tree of the server, as JSON.
@@ -194,6 +202,7 @@ class RemoteTools:
             search_tool(self.search),
             ask_tool(self.ask),
             chat_tool(self.chat),
+            chats_tool(self.chats),
             list_tool(self.list_chunks),
             listing_tool(self.listing),
             status_tool(self.index_status),

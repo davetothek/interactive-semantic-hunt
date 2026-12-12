@@ -106,10 +106,72 @@ export function placeLine(
 /** How many chats the view keeps, which is how many the server keeps. */
 export const MAX_KEPT = 16;
 
+/** One chat that ish kept on this machine, as the `chats` tool lists it. */
+export interface Kept {
+  chat: string;
+  title: string;
+  questions: number;
+  updated: number;
+}
+
+/** One turn of a kept chat, as the `chats` tool gives it with a `chat`. */
+export interface KeptTurn {
+  question: string;
+  /** The answer as Markdown, with its sources at the end. */
+  answer: string;
+}
+
+/** Read the reply of the `chats` tool with no `chat`: each kept chat. */
+export function parseKept(reply: string): Kept[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(reply);
+  } catch {
+    return [];
+  }
+  const chats = (parsed as { chats?: unknown } | null)?.chats;
+  if (!Array.isArray(chats)) {
+    return [];
+  }
+  return chats
+    .filter((entry): entry is Kept =>
+      typeof entry === "object" && entry !== null &&
+      typeof (entry as { chat?: unknown }).chat === "string" &&
+      typeof (entry as { title?: unknown }).title === "string",
+    )
+    .map((entry) => ({
+      chat: entry.chat,
+      title: entry.title,
+      questions: typeof entry.questions === "number" ? entry.questions : 0,
+      updated: typeof entry.updated === "number" ? entry.updated : 0,
+    }));
+}
+
+/** Read the reply of the `chats` tool with a `chat`: its turns. */
+export function parseKeptTurns(reply: string): KeptTurn[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(reply);
+  } catch {
+    return [];
+  }
+  const turns = (parsed as { turns?: unknown } | null)?.turns;
+  if (!Array.isArray(turns)) {
+    return [];
+  }
+  return turns
+    .filter((turn): turn is KeptTurn =>
+      typeof turn === "object" && turn !== null &&
+      typeof (turn as { question?: unknown }).question === "string" &&
+      typeof (turn as { answer?: unknown }).answer === "string",
+    )
+    .map((turn) => ({ question: turn.question, answer: turn.answer }));
+}
+
 /**
  * The chats of one window, so a person can go back to an earlier one.
- * They are in memory alone: an answer can hold text of a tree, and the
- * history of a chat never reaches disk.
+ * ish keeps each chat on this machine as well, and the `chats` tool
+ * lists them, so a chat of an earlier window opens again here.
  */
 export class ChatBook {
   private kept: Conversation[] = [];
@@ -144,6 +206,18 @@ export class ChatBook {
     if (this.kept.includes(chat)) {
       this.shown = chat;
     }
+  }
+
+  /** The chat of this window with the id *id* that a server gave, if any. */
+  find(id: string): Conversation | undefined {
+    return this.kept.find((chat) => chat.chat === id);
+  }
+
+  /** Take *chat*, a kept chat read again, and show it. */
+  adopt(chat: Conversation): void {
+    this.kept.push(chat);
+    this.kept = this.kept.slice(-MAX_KEPT);
+    this.shown = chat;
   }
 }
 
