@@ -1083,6 +1083,15 @@ class TestAsk:
                 output_tokens=6,
             )
 
+        def step(
+            self, question, sources, *_given, on_block=None, conversation="", **_rest
+        ):
+            # A model that asks for no further search answers at once.
+            named = {"conversation": conversation}
+            if on_block is not None:
+                named["on_block"] = on_block
+            return self.answer(question, sources, **named)
+
     @pytest.fixture()
     def model(self, monkeypatch) -> "TestAsk.Model":
         made = self.Model()
@@ -1434,6 +1443,15 @@ class TestChat:
                 input_tokens=50,
                 output_tokens=6,
             )
+
+        def step(
+            self, question, sources, *_given, on_block=None, conversation="", **_rest
+        ):
+            # A model that asks for no further search answers at once.
+            named = {"conversation": conversation}
+            if on_block is not None:
+                named["on_block"] = on_block
+            return self.answer(question, sources, **named)
 
         def query(self, question, history):
             from ish.application.ports.language_model import Query

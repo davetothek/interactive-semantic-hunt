@@ -495,6 +495,15 @@ class TestAsk:
             self.sources = list(sources)
             return Reply(passages=(Passage("Yes.", ("1",)),), covered=True)
 
+        def step(
+            self, question, sources, *_given, on_block=None, conversation="", **_rest
+        ):
+            # A model that asks for no further search answers at once.
+            named = {"conversation": conversation}
+            if on_block is not None:
+                named["on_block"] = on_block
+            return self.answer(question, sources, **named)
+
     def test_the_model_is_built_once_on_the_first_question(
         self, project: Path, offline, monkeypatch
     ) -> None:
@@ -606,6 +615,21 @@ class TestAskWithRerank:
             def answer(self, question, sources, conversation=""):
                 return Reply(passages=(Passage("ok", ("1",)),), covered=True)
 
+            def step(
+                self,
+                question,
+                sources,
+                *_given,
+                on_block=None,
+                conversation="",
+                **_rest,
+            ):
+                # A model that asks for no further search answers at once.
+                named = {"conversation": conversation}
+                if on_block is not None:
+                    named["on_block"] = on_block
+                return self.answer(question, sources, **named)
+
             def select(self, question, candidates, limit):
                 shown.append(len(candidates))
                 return Selection(ids=tuple(c.id for c in candidates)[:limit])
@@ -698,6 +722,21 @@ class TestAskBrief:
             def answer(self, question, sources, conversation=""):
                 return Reply(passages=(Passage("ok", ("1",)),), covered=True)
 
+            def step(
+                self,
+                question,
+                sources,
+                *_given,
+                on_block=None,
+                conversation="",
+                **_rest,
+            ):
+                # A model that asks for no further search answers at once.
+                named = {"conversation": conversation}
+                if on_block is not None:
+                    named["on_block"] = on_block
+                return self.answer(question, sources, **named)
+
         def build(settings, *, brief=False, **_):
             built.append(brief)
             return Model(brief)
@@ -778,6 +817,15 @@ class TestWarmReader:
             from ish.application.ports.language_model import Passage, Reply
 
             return Reply(passages=(Passage("Yes.", ("1",)),), covered=True)
+
+        def step(
+            self, question, sources, *_given, on_block=None, conversation="", **_rest
+        ):
+            # A model that asks for no further search answers at once.
+            named = {"conversation": conversation}
+            if on_block is not None:
+                named["on_block"] = on_block
+            return self.answer(question, sources, **named)
 
     @pytest.fixture()
     def parses(self, monkeypatch) -> list[str]:
@@ -976,6 +1024,21 @@ class TestEachQuestionIsAConversation:
             def answer(self, question, sources, conversation=""):
                 named.append(conversation)
                 return Reply(passages=(Passage("Yes.", ("1",)),), covered=True)
+
+            def step(
+                self,
+                question,
+                sources,
+                *_given,
+                on_block=None,
+                conversation="",
+                **_rest,
+            ):
+                # A model that asks for no further search answers at once.
+                named = {"conversation": conversation}
+                if on_block is not None:
+                    named["on_block"] = on_block
+                return self.answer(question, sources, **named)
 
         monkeypatch.setattr(bootstrap, "build_language_model", lambda s, **_: Model())
         with _ish(project) as ish:

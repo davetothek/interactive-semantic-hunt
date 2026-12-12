@@ -916,6 +916,28 @@ class TestStreamedBlocks:
         assert shown == list(result.blocks)
         assert shown[0].parts[0].cites == (boot,)
 
+    @pytest.mark.parametrize(("turns", "streams"), [(1, True), (2, False)])
+    def test_a_challenge_stops_the_stream_only_when_it_can_run(
+        self, turns: int, streams: bool
+    ) -> None:
+        """With one turn no challenge can run, and the answer still did not stream."""
+
+        class Challenged(self.Streaming):
+            def step(self, question, sources, searched, turns_left, **named):
+                return super().step(
+                    question, sources, searched, turns_left, named.get("on_block")
+                )
+
+        shown: list = []
+        AnswerQuestion(
+            search=searching(make_chunk("boot")),
+            model=Challenged(),
+            turns=turns,
+            challenge=True,
+            on_block=shown.append,
+        ).answer("q")
+        assert bool(shown) is streams
+
     def test_no_reader_asks_the_model_for_no_stream(self) -> None:
         calls: list = []
 

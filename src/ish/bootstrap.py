@@ -325,16 +325,23 @@ def build_language_model(
     return _language_model(settings, settings.answer_model, brief=brief, tree=reads)
 
 
+# The rerank model that turns the rerank off.
+NO_RERANK = "none"
+
+
 def build_reranker(settings: Settings) -> LanguageModel | None:
     """Construct the model that picks which chunks an answer reads, or None.
 
     Run ``rerank_model`` on the same backend as the answer, behind the
     same allowlist, so choosing sends text nowhere that answering does
-    not. Return None when no rerank model is set.
+    not. With no rerank model set, take the default of the backend, and
+    return None when it has none or the setting says ``none``.
     """
-    if not settings.rerank_model:
+    backend = LANGUAGE_MODELS.get(settings.language_model)
+    model = settings.rerank_model or getattr(backend, "default_rerank_model", "")
+    if not model or model == NO_RERANK:
         return None
-    return _language_model(settings, settings.rerank_model)
+    return _language_model(settings, model)
 
 
 def _language_model(
