@@ -30,6 +30,8 @@ import { BuildAnswers, type Choice, choose, type Mode } from "./source";
 import { isFilterWord, takeCandidate } from "./completion";
 import { DONE, render as renderProgress } from "./progress";
 import { iconFor, parseResults, type Result } from "./results";
+import { type Filters, type Side as ChatSide } from "./chat";
+import { ChatView } from "./chatView";
 import { IshServer } from "./server";
 import { find, installer, installLine, INSTALL_GUIDE, type Machine } from "./setup";
 
@@ -143,6 +145,20 @@ async function offerInstall(command: string): Promise<void> {
   }
 }
 
+/**
+ * Show the Chat view, or hide it. The view reads the setting, so it
+ * stays hidden in the next window too, with no code of the extension
+ * run. Hidden, it leaves no tab in the side bar.
+ */
+async function showChat(show: boolean): Promise<void> {
+  await vscode.workspace
+    .getConfiguration("ish")
+    .update("chat.show", show, vscode.ConfigurationTarget.Global);
+  if (show) {
+    await vscode.commands.executeCommand(`${ChatView.id}.focus`);
+  }
+}
+
 function settings(): Settings {
   const read = vscode.workspace.getConfiguration("ish");
   return {
@@ -157,9 +173,18 @@ function settings(): Settings {
   };
 }
 
+/** The keys of what the workspace keeps for the chat. */
+const CHAT_SIDE = "ish.chat.side";
+const CHAT_FILTERS = "ish.chat.filters";
+
+/** How long one turn of a chat may take. A full answer takes about a minute. */
+const CHAT_TIMEOUT_MS = 10 * 60 * 1000;
+
 /** One server per workspace folder, and one for a server, started on first use. */
 class Servers implements vscode.Disposable {
   private readonly byRoot = new Map<string, IshServer>();
+  /** The servers that answer a chat, by the tree and the side they read. */
+  private readonly chats = new Map<string, IshServer>();
   private server: IshServer | undefined;
   /** Whether a server answered, asked once until the servers restart. */
   private serverUp: boolean | undefined;
@@ -235,12 +260,38 @@ class Servers implements vscode.Disposable {
     return server;
   }
 
+  /**
+   * The server that answers the chat of *root*. It is a process of its
+   * own, because a server answers one call at a time, and an answer
+   * that takes a minute must not hold a search.
+   */
+  chat(root: string, local: boolean): IshServer {
+    const key = `${local ? "local" : "remote"}:${root}`;
+    let server = this.chats.get(key);
+    if (server === undefined) {
+      const wanted = settings();
+      const log = (line: string) => this.output.appendLine(`[chat] ${line}`);
+      server = new IshServer({
+        command: local ? wanted.command : wanted.askCommand,
+        args: local ? wanted.args : ["remote", "mcp"],
+        cwd: root,
+        paths: local,
+        timeoutMs: CHAT_TIMEOUT_MS,
+        log,
+        onStopped: log,
+      });
+      this.chats.set(key, server);
+    }
+    return server;
+  }
+
   /** Stop every server. The next question starts a new one. */
   dispose(): void {
-    for (const server of this.byRoot.values()) {
+    for (const server of [...this.byRoot.values(), ...this.chats.values()]) {
       server.stop();
     }
     this.byRoot.clear();
+    this.chats.clear();
     this.server?.stop();
     this.server = undefined;
     this.serverUp = undefined;
@@ -795,6 +846,77 @@ export function activate(context: vscode.ExtensionContext): void {
   );
   let saveTimer: NodeJS.Timeout | undefined;
   context.subscriptions.push({ dispose: () => clearTimeout(saveTimer) });
+
+  // The side the chat reads and its filters stay with the workspace.
+  const state = context.workspaceState;
+  const chatView = new ChatView({
+    root: () => rootFor(vscode.window.activeTextEditor),
+    side: async (root) => {
+      if (!installed()) {
+        return undefined;
+      }
+      const wanted = state.get<ChatSide>(CHAT_SIDE, "auto");
+      if (wanted === "remote") {
+        if (await servers.remoteUp(root)) {
+          return false;
+        }
+        void vscode.window.showWarningMessage(
+          `ish: ${servers.remote(root).lastError || "no server answers"}`,
+        );
+        return undefined;
+      }
+      if (wanted === "local") {
+        const indexed = await servers.for(root).exists(root).catch(() => false);
+        return indexed || (await servers.builds.agree(root)) ? true : undefined;
+      }
+      return (await pickSource(servers, root))?.local;
+    },
+    call: (root, local, tool, args) =>
+      servers.chat(root, local).callTool(tool, local ? { ...args, path: root } : args),
+    wanted: () => state.get<ChatSide>(CHAT_SIDE, "auto"),
+    filters: () => state.get<Filters>(CHAT_FILTERS, { types: [], labels: [] }),
+    keepFilters: (filters) => state.update(CHAT_FILTERS, filters),
+    signIn: () => {
+      const terminal = vscode.window.createTerminal("ish sign-in");
+      terminal.show();
+      terminal.sendText("ish remote login");
+    },
+  });
+  context.subscriptions.push(
+    vscode.window.registerWebviewViewProvider(ChatView.id, chatView, {
+      webviewOptions: { retainContextWhenHidden: true },
+    }),
+    vscode.commands.registerCommand("ish.chat", () => showChat(true)),
+    vscode.commands.registerCommand("ish.toggleChat", () => {
+      const shown = vscode.workspace.getConfiguration("ish").get<boolean>("chat.show", true);
+      return showChat(!shown);
+    }),
+    vscode.commands.registerCommand("ish.newChat", () => chatView.newChat()),
+    vscode.commands.registerCommand("ish.chatHistory", () => chatView.history()),
+    vscode.commands.registerCommand("ish.chatFilters", () => chatView.chooseFilters()),
+    vscode.commands.registerCommand("ish.chatSide", async () => {
+      const sides: Array<vscode.QuickPickItem & { side: ChatSide }> = [
+        {
+          label: "Automatic",
+          detail: "This tree when it has an index, else the server",
+          side: "auto",
+        },
+        { label: "This tree", detail: "The index on this machine", side: "local" },
+        { label: "The server", detail: "The server that remote names", side: "remote" },
+      ];
+      const now = state.get<ChatSide>(CHAT_SIDE, "auto");
+      const picked = await vscode.window.showQuickPick(
+        sides.map((item) => ({ ...item, picked: item.side === now })),
+        { placeHolder: "Where a new chat asks" },
+      );
+      if (picked !== undefined && picked.side !== now) {
+        await state.update(CHAT_SIDE, picked.side);
+        // A chat stays with its side, so the next question starts a new
+        // one. The line above the question says where it goes.
+        chatView.newChat();
+      }
+    }),
+  );
 
   const withRoot = (body: (root: string, editor: vscode.TextEditor | undefined) => void) => {
     return () => {

@@ -53,6 +53,21 @@
 - Ask before adding a dependency. `uv add` prompts for confirmation.
 - Do not add a client package for Ollama. The standard library reaches it.
 
+## Generalize, then extend
+
+- When a change touches behavior that more than one interface has, find
+  each place that has it before you change one. Search the CLI, the TUI,
+  the GUI, the MCP server, and the VS Code and Neovim clients.
+- When two places decide the same thing, move the decision into one
+  function, then make each place call it. Fix the defect in that
+  function, once.
+- Put the shared function where the dependency rules allow: the domain,
+  the application, or a module of `interfaces/` that no interface owns.
+  A client in another language, such as the VS Code extension, gets the
+  answer from the server, in the reply of a tool.
+- A new interface extends the shared function. It does not copy it.
+- Name in the commit body each place that now calls the shared function.
+
 ## Scope
 
 - Do the task asked. Do not widen it, and do not narrow it without saying so.

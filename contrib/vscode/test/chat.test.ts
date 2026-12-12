@@ -1,0 +1,317 @@
+import { strict as assert } from "node:assert";
+import { test } from "node:test";
+
+import {
+  bodyOf,
+  ChatBook,
+  chatIsGone,
+  filterArgs,
+  filtersLine,
+  MAX_KEPT,
+  needsLogin,
+  parseListing,
+  placeLine,
+  NO_TEXT,
+  targetOf,
+  titleOf,
+  lacksChat,
+  linkCitations,
+  NEEDS_ISH,
+  page,
+  parseReply,
+  searchedElse,
+  sourceLabel,
+  type Turn,
+  turnsHtml,
+  updateAdvice,
+} from "../src/chat";
+
+/** A reply as the chat tool of ish-mcp writes one. */
+const REPLY = JSON.stringify({
+  covered: true,
+  chat: "4e77995ede6e",
+  searched: ["how is the watchdog configured"],
+  text: "# How is the watchdog set up?\n\nThe boot code arms it [1], and a test checks it [2].\n",
+  cited: [
+    {
+      n: 1,
+      path: "src/boot.c",
+      name: null,
+      type: "code",
+      location: { kind: "lines", start: 12, end: 27 },
+      kind: "function",
+      symbol: "arm_watchdog",
+      url: "file:///srv/fw/src/boot.c#L12-27",
+    },
+    {
+      n: 2,
+      path: "docs/plan.pptx",
+      type: "doc",
+      location: { kind: "slides", start: 3, end: 3 },
+      symbol: "Plan",
+      url: "https://docs.example.com/plan.pptx",
+    },
+  ],
+});
+
+test("a reply gives the chat, the text, and the source of each marker", () => {
+  const reply = parseReply(REPLY);
+  assert.equal(reply.chat, "4e77995ede6e");
+  assert.deepEqual(reply.searched, ["how is the watchdog configured"]);
+  assert.deepEqual(reply.cited[0], {
+    n: 1,
+    path: "src/boot.c",
+    symbol: "arm_watchdog",
+    type: "code",
+    url: "file:///srv/fw/src/boot.c#L12-27",
+    line: 12,
+    end: 27,
+  });
+  // A source with no lines, such as a slide, has a path and no line.
+  assert.equal(reply.cited[1].line, undefined);
+});
+
+test("a reply that is no reply is an error, not an answer", () => {
+  assert.throws(() => parseReply("the server broke"), /not JSON/);
+  assert.throws(() => parseReply("null"), /no chat/);
+  assert.throws(() => parseReply('{"text": "an answer"}'), /no chat/);
+  assert.throws(() => parseReply('{"chat": "", "text": "an answer"}'), /no chat/);
+});
+
+test("a reply with parts that are missing or wrong still reads", () => {
+  const reply = parseReply(
+    JSON.stringify({ chat: "c1", text: "Short.", cited: [3, { n: "1" }, null], searched: [7] }),
+  );
+  assert.deepEqual(reply, { chat: "c1", text: "Short.", cited: [], searched: [] });
+});
+
+test("the heading that repeats the question is left out", () => {
+  const text = parseReply(REPLY).text;
+  assert.equal(
+    bodyOf(text, "How is the watchdog set up?"),
+    "The boot code arms it [1], and a test checks it [2].\n",
+  );
+  // Another heading is part of the answer.
+  assert.equal(bodyOf("# Steps\n\nFirst.", "How?"), "# Steps\n\nFirst.");
+  assert.equal(bodyOf("It resets. [1]", "It resets. [1]"), "It resets. [1]");
+});
+
+test("a source reads as its path and its lines", () => {
+  const [code, slide] = parseReply(REPLY).cited;
+  assert.equal(sourceLabel(code), "src/boot.c:12-27");
+  assert.equal(sourceLabel({ ...code, end: 12 }), "src/boot.c:12");
+  assert.equal(sourceLabel(slide), "docs/plan.pptx");
+});
+
+test("each marker of a reply becomes a link to its source", () => {
+  const html = "<p>It arms it [1], and <em>checks</em> it [2]. See [3].</p>";
+  assert.equal(
+    linkCitations(html, 2),
+    '<p>It arms it <a class="cite" href="#" data-cite="1">[1]</a>, and <em>checks</em> it ' +
+      '<a class="cite" href="#" data-cite="2">[2]</a>. See [3].</p>',
+  );
+});
+
+test("a marker in code, or in a tag, stays as it is", () => {
+  const html = '<p title="[1]">a[1]</p><pre><code>x = y[1]</code></pre><p>b [1]</p>';
+  const linked = linkCitations(html, 1);
+  assert.equal(linked.match(/data-cite/g)?.length, 2);
+  assert.ok(linked.includes('<p title="[1]">'));
+  assert.ok(linked.includes("<pre><code>x = y[1]</code></pre>"));
+});
+
+test("a search for other words than the question is named", () => {
+  assert.equal(searchedElse({ question: "why?", searched: ["why?"] }), false);
+  assert.equal(searchedElse({ question: "why?", searched: [] }), false);
+  assert.equal(searchedElse({ question: "and then?", searched: ["the watchdog timeout"] }), true);
+});
+
+test("an ish with no chat tool gets the version to update to", () => {
+  assert.equal(lacksChat("Unknown tool: chat"), true);
+  assert.equal(lacksChat("No language model is set."), false);
+  assert.ok(updateAdvice().includes(NEEDS_ISH));
+});
+
+test("the turns show the question, the answer, and its sources", () => {
+  const reply = parseReply(REPLY);
+  const turn: Turn = {
+    question: "How is the <watchdog> set up?",
+    html: "<p>The boot code arms it [1].</p>",
+    cited: reply.cited,
+    searched: ["the watchdog setup"],
+  };
+  const html = turnsHtml([turn]);
+  assert.ok(html.includes('<div class="question">How is the &lt;watchdog&gt; set up?</div>'));
+  assert.ok(html.includes('<div class="searched">Searched for: the watchdog setup</div>'));
+  assert.ok(html.includes('<a class="cite" href="#" data-cite="1">[1]</a>'));
+  assert.ok(
+    html.includes(
+      '<li value="1"><a class="source" href="#" data-turn="0" data-cite="1">src/boot.c:12-27</a>' +
+        ' <span class="symbol">arm_watchdog</span></li>',
+    ),
+  );
+});
+
+test("a turn on its way, a turn that failed, and no turn each say so", () => {
+  const waiting: Turn = { question: "why?", cited: [], searched: [] };
+  assert.ok(turnsHtml([waiting]).includes('class="waiting"'));
+  const failed: Turn = { ...waiting, error: "No language <model> is set." };
+  assert.ok(turnsHtml([failed]).includes('<div class="error">No language &lt;model&gt; is set.</div>'));
+  assert.ok(turnsHtml([]).includes('class="empty"'));
+  // An answer with no source has no list.
+  assert.ok(!turnsHtml([{ ...waiting, html: "<p>Short.</p>" }]).includes("<ol"));
+});
+
+test("the page runs its own script alone, and loads nothing", () => {
+  const html = page("abc123");
+  assert.ok(html.includes("default-src 'none'"));
+  assert.ok(html.includes("script-src 'nonce-abc123'"));
+  assert.ok(html.includes('<script nonce="abc123">'));
+  assert.ok(!/src=|https?:\/\//.test(html));
+});
+
+test("the filters travel as arguments only when they name a value", () => {
+  assert.deepEqual(filterArgs({ types: [], labels: [] }), {});
+  assert.deepEqual(filterArgs({ types: ["doc"], labels: ["specs", "fw"] }), {
+    type: ["doc"],
+    label: ["specs", "fw"],
+  });
+  assert.equal(filtersLine({ types: ["doc"], labels: ["specs", "fw"] }), "type:doc label:specs label:fw");
+  assert.equal(filtersLine({ types: [], labels: [] }), "");
+});
+
+test("the list tool gives each value a filter can take", () => {
+  const reply = JSON.stringify({
+    kind: "types",
+    entries: [{ name: "code", chunks: 812 }, { name: "doc" }, { chunks: 3 }, "test"],
+  });
+  assert.deepEqual(parseListing(reply), [
+    { name: "code", chunks: 812 },
+    { name: "doc", chunks: 0 },
+  ]);
+  assert.deepEqual(parseListing("No index."), []);
+  assert.deepEqual(parseListing('{"entries": 3}'), []);
+  assert.deepEqual(parseListing("null"), []);
+});
+
+test("the window keeps its chats, and shows one of them again", () => {
+  const book = new ChatBook();
+  assert.equal(book.current, undefined);
+  const first = book.start("/srv/fw", true, 1000);
+  first.turns.push({ question: "why does it reset?", cited: [], searched: [] });
+  book.leave();
+  assert.equal(book.current, undefined);
+  const second = book.start("/srv/fw", false, 2000);
+  second.turns.push({ question: "and on the server?", cited: [], searched: [] });
+  // Newest first, as a person looks for the chat of a moment ago.
+  assert.deepEqual(book.list(), [second, first]);
+  book.open(first);
+  assert.equal(book.current, first);
+});
+
+test("a chat with no question is not in the list, and a stranger is not shown", () => {
+  const book = new ChatBook();
+  const empty = book.start("/srv/fw", true, 1000);
+  assert.deepEqual(book.list(), []);
+  book.open({ root: "/elsewhere", local: true, turns: [], started: 1 });
+  assert.equal(book.current, empty);
+});
+
+test("the oldest chat goes past the bound of the server", () => {
+  const book = new ChatBook();
+  const all = Array.from({ length: MAX_KEPT + 1 }, (_unused, index) => {
+    const chat = book.start("/srv/fw", true, index);
+    chat.turns.push({ question: `question ${index}`, cited: [], searched: [] });
+    return chat;
+  });
+  const kept = book.list();
+  assert.equal(kept.length, MAX_KEPT);
+  assert.ok(!kept.includes(all[0]));
+  assert.equal(kept[0], all[MAX_KEPT]);
+});
+
+test("a chat is named by its first question, cut to a line", () => {
+  const book = new ChatBook();
+  const chat = book.start("/srv/fw", true, 1);
+  assert.equal(titleOf(chat), "");
+  chat.turns.push({ question: "why does\n  it reset?", cited: [], searched: [] });
+  assert.equal(titleOf(chat), "why does it reset?");
+  assert.equal(titleOf(chat, 8), "why doe…");
+});
+
+test("a server that forgot the chat, and one that asks for a sign-in, are told apart", () => {
+  assert.equal(chatIsGone("No chat '4e77995ede6e' is open. Ask with no 'chat' to start one."), true);
+  assert.equal(chatIsGone("No language model is set."), false);
+  assert.equal(needsLogin("The server refused the token. Run: ish remote login"), true);
+  assert.equal(needsLogin("no answer in 600000 ms"), false);
+});
+
+test("a note of a turn shows above its answer", () => {
+  const turn: Turn = {
+    question: "and then?",
+    html: "<p>Short.</p>",
+    cited: [],
+    searched: [],
+    note: "The server no longer holds this chat, so this question starts a new one.",
+  };
+  assert.ok(turnsHtml([turn]).includes("starts a new one.</div>"));
+});
+
+test("a reply of a server names the server that searched", () => {
+  const reply = JSON.stringify({
+    chat: "c1",
+    text: "Short.",
+    server: { host: "docs.example.com", version: "0.18.0" },
+  });
+  assert.equal(parseReply(reply).host, "docs.example.com");
+  assert.equal(parseReply(REPLY).host, undefined);
+  assert.equal(parseReply('{"chat": "c1", "text": "x", "server": {"host": 3}}').host, undefined);
+});
+
+test("the view says where the next question goes", () => {
+  // The side a person chose showed nowhere until the first answer came.
+  assert.equal(placeLine(undefined, "fw", "remote"), "a new chat asks the server");
+  assert.equal(placeLine(undefined, "fw", "local"), "a new chat asks this tree");
+  assert.ok(placeLine(undefined, "fw", "auto").includes("when the tree has no index"));
+  assert.equal(placeLine({ local: true }, "fw", "remote"), "this tree: fw");
+  assert.equal(placeLine({ local: false }, "fw", "auto"), "the server");
+  assert.equal(
+    placeLine({ local: false, host: "docs.example.com" }, "fw", "auto"),
+    "the server docs.example.com",
+  );
+});
+
+test("a source of this tree opens its file at its lines", () => {
+  const [code] = parseReply(REPLY).cited;
+  assert.deepEqual(targetOf(code, true, (relative) => `/srv/fw/${relative}`), {
+    kind: "file",
+    file: "/srv/fw/src/boot.c",
+    line: 12,
+    end: 27,
+  });
+});
+
+test("a source of a server opens its copy, and never its page", () => {
+  // The page of the server asked the browser for a token, and gave 401.
+  const reply = JSON.stringify({
+    chat: "c1",
+    text: "It arms it [1].",
+    cited: [
+      {
+        n: 1,
+        path: "apf/SYS/15-02.adoc",
+        location: { kind: "lines", start: 40, end: 60 },
+        url: "https://ish.example.com/docs/apf/SYS/15-02.adoc",
+        copy: "/run/user/1000/ish/open/15-02-40-60-1a2b3c4d.adoc",
+      },
+      { n: 2, path: "apf/SYS/16.adoc", url: "https://ish.example.com/docs/apf/SYS/16.adoc" },
+    ],
+  });
+  const [sent, bare] = parseReply(reply).cited;
+  const nowhere = () => assert.fail("a source of a server is no file of this tree");
+  assert.deepEqual(targetOf(sent, false, nowhere), {
+    kind: "file",
+    file: "/run/user/1000/ish/open/15-02-40-60-1a2b3c4d.adoc",
+  });
+  assert.deepEqual(targetOf(bare, false, nowhere), { kind: "none", reason: NO_TEXT });
+});

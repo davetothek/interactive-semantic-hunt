@@ -16,7 +16,7 @@
   },
   "homepage": "https://github.com/davetothek/interactive-semantic-hunt/tree/main/contrib/vscode#readme",
   "engines": {
-    "vscode": "^1.90.0"
+    "vscode": "^1.106.0"
   },
   "categories": [
     "Other"
@@ -48,6 +48,40 @@
         "category": "ish"
       },
       {
+        "command": "ish.chat",
+        "title": "Open the chat",
+        "category": "ish"
+      },
+      {
+        "command": "ish.toggleChat",
+        "title": "Show or hide the chat",
+        "category": "ish"
+      },
+      {
+        "command": "ish.newChat",
+        "title": "New chat",
+        "category": "ish",
+        "icon": "$(add)"
+      },
+      {
+        "command": "ish.chatHistory",
+        "title": "Chats of this window",
+        "category": "ish",
+        "icon": "$(history)"
+      },
+      {
+        "command": "ish.chatFilters",
+        "title": "Narrow the chat by type and label",
+        "category": "ish",
+        "icon": "$(filter)"
+      },
+      {
+        "command": "ish.chatSide",
+        "title": "Ask this tree or the server",
+        "category": "ish",
+        "icon": "$(remote)"
+      },
+      {
         "command": "ish.refresh",
         "title": "Refresh the index",
         "category": "ish"
@@ -63,6 +97,25 @@
         "category": "ish"
       }
     ],
+    "viewsContainers": {
+      "secondarySidebar": [
+        {
+          "id": "ish",
+          "title": "ish",
+          "icon": "media/ish.svg"
+        }
+      ]
+    },
+    "views": {
+      "ish": [
+        {
+          "type": "webview",
+          "id": "ish.chat",
+          "name": "Chat",
+          "when": "config.ish.chat.show"
+        }
+      ]
+    },
     "keybindings": [
       {
         "command": "ish.search",
@@ -128,6 +181,11 @@
           ],
           "default": "auto",
           "description": "Where a search and a question go. With no index and no server, ish asks once a folder before it builds an index."
+        },
+        "ish.chat.show": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show the Chat view in the secondary side bar. `ish: Show or hide the chat` changes it."
         }
       }
     },
@@ -136,6 +194,28 @@
         {
           "command": "ish.complete",
           "when": "false"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "ish.newChat",
+          "when": "view == ish.chat",
+          "group": "navigation@1"
+        },
+        {
+          "command": "ish.chatHistory",
+          "when": "view == ish.chat",
+          "group": "navigation@2"
+        },
+        {
+          "command": "ish.chatFilters",
+          "when": "view == ish.chat",
+          "group": "navigation@3"
+        },
+        {
+          "command": "ish.chatSide",
+          "when": "view == ish.chat",
+          "group": "navigation@4"
         }
       ]
     }
