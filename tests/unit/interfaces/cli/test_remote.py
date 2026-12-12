@@ -203,6 +203,7 @@ class TestMcp:
         assert names == [
             "search_code",
             "ask",
+            "chat",
             "list_chunks",
             "list",
             "index_status",

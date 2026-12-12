@@ -156,10 +156,15 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   method. `/login` beside `/mcp` lists the sign-in methods and signs a
   user in. No log line holds its body. Over
   HTTP it offers
-  `sources` in place of `ask`. It returns chunks with their text, and the
-  server builds no language model. A transport in
+  `sources` in place of `ask` and `chat`. It returns chunks with their
+  text, and the server builds no language model. A transport in
   `interfaces/mcp/transport.py` frames messages and nothing else, so a new
   one changes no tool. A REST API stays out.
+
+- `chat` is one turn of the `Chat` use case in a call, on a server on
+  stdio alone. `interfaces/mcp/chats.py` holds the chats of a host by
+  the id the first reply gave, at most `MAX_CHATS` of them, in the
+  process and never on disk. A chat stays with the tree it started on.
 
 ## A server
 
@@ -177,7 +182,7 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 - A line without the word `remote` reads no server. `--remote URL` with
   `--ask` or `--brief` is the one exception, and it warns.
 - `ish remote mcp` offers every tool that reads the server, with the
-  schemas of the local tools: `search_code`, `ask`, `list_chunks`,
+  schemas of the local tools: `search_code`, `ask`, `chat`, `list_chunks`,
   `list`, `index_status`, and `complete_filter`. `refresh_index` changes the
   server, so it does not travel, and `ChunkSource.read` refuses it. A
   call with a `path` is refused. `ish mcp` takes no option that names a
