@@ -50,7 +50,8 @@ behind a bearer token, and a REST API stays out by decision.
 `ish ask` and the `ask` MCP tool answer a question from the chunks a
 search finds, with citations. A language model writes the answer, and
 only a backend that `allowed_language_models` names is ever built. Only
-the stdio server offers `ask`.
+the stdio server offers `ask`, and `chat`, which answers one turn of a
+chat in a call.
 
 `ish remote` searches the tree of an `ish-mcp --http` server, through
 the `RemoteIsh` session. For a question, the server returns chunks with
@@ -184,6 +185,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/mcp/protocol.py` | MCP JSON-RPC dispatch |
 | Interface | `src/ish/interfaces/mcp/transport.py` | MCP framing: stdio, and HTTP behind a token |
 | Interface | `src/ish/interfaces/mcp/server.py` | MCP tools (`ish-mcp`) |
+| Interface | `src/ish/interfaces/mcp/chats.py` | The chats of one MCP host, each continued by its id |
 | Interface | `src/ish/interfaces/mcp/remote.py` | The tools that read a server, on stdio (`ish remote mcp`) |
 
 Servers of a tree: `svn`, `git`.

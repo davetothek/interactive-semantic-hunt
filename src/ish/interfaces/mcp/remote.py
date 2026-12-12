@@ -3,7 +3,8 @@
 ``ish remote mcp`` starts this. ``search_code`` and ``ask`` behave as
 ``ish remote search`` and ``ish remote ask`` do: the server searches its
 own tree and returns chunks, and the language model of this machine
-writes the answer. ``list_chunks``, ``list``, ``index_status``, and
+writes the answer. ``chat`` is turns of ``ish remote chat``, with the
+history in this process. ``list_chunks``, ``list``, ``index_status``, and
 ``complete_filter`` pass the call to the server. An agent or an editor
 gets the tools of a server with the model login of the user. Only ``ish
 remote mcp`` imports this module.
@@ -13,11 +14,15 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
+from ish.interfaces.mcp.chats import Chats
 from ish.interfaces.mcp.protocol import Tool
 from ish.interfaces.mcp.server import (
     NO_RESULTS,
     answer_data,
     ask_tool,
+    chat_narrowing,
+    chat_reply,
+    chat_tool,
     complete_tool,
     list_tool,
     listing_tool,
@@ -47,6 +52,8 @@ class RemoteTools:
         """
         self._settings = settings
         self._remote = RemoteIsh(settings)
+        # The chats of the host, each by the id its first reply gave.
+        self._chats = Chats()
 
     @property
     def host(self) -> str:
@@ -83,6 +90,25 @@ class RemoteTools:
         )
         reply["server"] = {"host": self.host, "version": self._remote.version}
         return json.dumps(reply, ensure_ascii=False)
+
+    def chat(self, arguments: Mapping[str, Any]) -> str:
+        """Answer one turn of a chat about the tree of the server, as JSON.
+
+        The reply is the one a local ``chat`` gives, with ``server`` added.
+        """
+        _no_path(arguments)
+        named, turn = self._chats.turn(
+            self._remote, arguments, chat_narrowing(arguments)
+        )
+        reply = answer_data(
+            turn.answer,
+            turn.question,
+            turn.brief,
+            self._remote.link,
+            self._remote.kind_of,
+        )
+        reply["server"] = {"host": self.host, "version": self._remote.version}
+        return json.dumps(chat_reply(reply, named, turn), ensure_ascii=False)
 
     def list_chunks(self, arguments: Mapping[str, Any]) -> str:
         """Return the definitions the server lists, as lines."""
@@ -121,6 +147,7 @@ class RemoteTools:
         return [
             search_tool(self.search),
             ask_tool(self.ask),
+            chat_tool(self.chat),
             list_tool(self.list_chunks),
             listing_tool(self.listing),
             status_tool(self.index_status),
