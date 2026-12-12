@@ -174,7 +174,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/install.py` | The targets of `ish install`: the service, a launcher, the completion, the Neovim client, the VS Code extension, and the Claude Code plugin |
 | Interface | `src/ish/interfaces/cli/install.py` | `ish install` and `ish uninstall` entry point |
 | Interface | `src/ish/interfaces/clients/` | The files a target copies: the Lua modules of the Neovim client, the completions of zsh and bash, and the Claude Code plugin with its two skills |
-| Interface | `src/ish/interfaces/copies.py` | A private copy of the text of a source of a server, for an editor |
+| Interface | `src/ish/interfaces/copies.py` | Where a source opens: its file, its own program, or a private copy of the text a server sent |
 | Interface | `src/ish/interfaces/worker.py` | `DaemonWorker`, the one search thread of the TUI and the GUI |
 | Interface | `src/ish/interfaces/gui/app.py` | NiceGUI window (`ish gui`): the views |
 | Interface | `src/ish/interfaces/gui/editor.py` | Open a result in VS Code, a running Neovim, or a command |
@@ -672,6 +672,13 @@ Profiled against a real 7,834-chunk index across three federated indexes:
 
 ### Interfaces
 
+- Each interface opened a source of a server in its own way. The GUI
+  and the Chat view of VS Code fell back to the page of the server,
+  which asks for the token of the user, and a browser gave 401. The
+  TUI wrote a copy that held the words "no text came". Three fixes in
+  three places would have left the next interface to find the fault
+  again. Hence `interfaces/copies.py`, where `opening()` decides for
+  every interface, and the rule to generalize, then extend.
 - The Python that uv installs builds readline on libedit, which ignores
   the GNU binding "tab: complete". In a pseudo-terminal, "/mo" and Tab
   gave the line '/mo\t', and with "bind ^I rl_complete", '/more'.
