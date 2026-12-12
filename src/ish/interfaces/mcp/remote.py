@@ -14,12 +14,14 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
+from ish.application.ports.chunk_source import ChunkSourceError
 from ish.domain.chunk import Chunk
 from ish.interfaces.copies import opening
 from ish.interfaces.mcp.chats import Chats
 from ish.interfaces.mcp.protocol import Tool
 from ish.interfaces.mcp.server import (
     NO_RESULTS,
+    about_tool,
     answer_data,
     ask_tool,
     chat_narrowing,
@@ -113,6 +115,38 @@ class RemoteTools:
         reply["server"] = {"host": self.host, "version": self._remote.version}
         return json.dumps(reply, ensure_ascii=False)
 
+    def about(self) -> dict[str, Any]:
+        """Return what the server holds: its name, its version, and its about.
+
+        A server from before the about tool gives no sentence, so count
+        what it holds from its listings. Name the version after the first
+        call, which is the one that learns it.
+        """
+        try:
+            told = json.loads(self._remote.read("about", {}))
+        except ChunkSourceError as exc:
+            if "has no about tool" not in str(exc):
+                raise
+            told = self._counted()
+        return {"host": self.host, "version": self._remote.version, **told}
+
+    def _counted(self) -> dict[str, Any]:
+        """Return what the listings of the server count, with no sentence."""
+        counted: dict[str, Any] = {"about": ""}
+        for kind in ("types", "labels"):
+            entries = json.loads(self._remote.listing(kind)).get("entries", [])
+            counted[kind] = {e["name"]: e["chunks"] for e in entries if e.get("chunks")}
+        sources = json.loads(self._remote.listing("sources")).get("entries", [])
+        if sources:
+            counted["sources"] = sources
+        counted["chunks"] = sum(counted["types"].values())
+        return counted
+
+    def about_tool(self, arguments: Mapping[str, Any]) -> str:
+        """Say what the server holds, as JSON."""
+        _no_path(arguments)
+        return json.dumps(self.about(), ensure_ascii=False)
+
     def _copy(self, chunk: Chunk) -> str:
         """Write the text the server sent of *chunk* to a private copy. Return its path.
 
@@ -164,6 +198,7 @@ class RemoteTools:
             listing_tool(self.listing),
             status_tool(self.index_status),
             complete_tool(self.complete_filter),
+            about_tool(self.about_tool, both=False),
         ]
 
 

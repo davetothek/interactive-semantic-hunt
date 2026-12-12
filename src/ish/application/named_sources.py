@@ -72,6 +72,19 @@ def _scheme(url: str) -> str:
     return found.group(1).lower() if found else ""
 
 
+def parse_abouts(entries: Sequence[str]) -> dict[str, str]:
+    """Return the sentence of each source that ``NAME=TEXT`` entries give.
+
+    A later entry for one name wins, as a later file does.
+    """
+    found: dict[str, str] = {}
+    for entry in entries:
+        name, separator, text = entry.partition(SEPARATOR)
+        if separator and name.strip() and text.strip():
+            found[name.strip()] = text.strip()
+    return found
+
+
 def parse_sources(entries: Sequence[str]) -> tuple[NamedSource, ...]:
     """Return one source for each ``NAME=URL[=REVISION[=LINK]]`` or ``NAME=PATH``.
 

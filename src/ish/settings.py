@@ -363,6 +363,17 @@ class Settings:
             metavar="NAME=GLOB",
         ),
     )
+    source_about: tuple[str, ...] = field(
+        default=(),
+        metadata=_opt(
+            SEARCH,
+            "Say in a sentence what a source holds, as 'NAME=TEXT', so an "
+            "agent knows where to search. The about tool of ish mcp gives "
+            "it. A [[sources]] table takes it as about.",
+            nargs="+",
+            metavar="NAME=TEXT",
+        ),
+    )
     source_exclude: tuple[str, ...] = field(
         default=(),
         metadata=_opt(
@@ -593,6 +604,27 @@ class Settings:
             ANSWERS,
             "Base URL where the tree is published. Empty links to files on disk.",
             metavar="URL",
+        ),
+    )
+    about: str = field(
+        default="",
+        metadata=_opt(
+            SEARCH,
+            "Say in a sentence what this tree holds, so an agent knows "
+            "where to search. The about tool of ish mcp gives it, with "
+            "the types, labels, and sources the index counts.",
+            metavar="TEXT",
+        ),
+    )
+    mcp_source: str = field(
+        default="auto",
+        metadata=_opt(
+            SEARCH,
+            "Where a tool of ish mcp reads when a call names no source: "
+            "here, the tree on this machine, server, the server that "
+            "remote names, or auto, the tree when it has an index and "
+            "the server when it has none.",
+            choices=["auto", "here", "server"],
         ),
     )
     remote: str = field(
@@ -1250,7 +1282,7 @@ def _accept(source: str, raw: Mapping[str, Any]) -> dict[str, Any]:
 
 # The keys of a [[sources]] table that are options of their own, and
 # the keys of each of its [[sources.paths]] tables.
-_SPREAD = ("include", "exclude", "paths")
+_SPREAD = ("include", "exclude", "paths", "about")
 _PATH_KEYS = ("match", "labels", "type")
 
 
@@ -1258,7 +1290,8 @@ def _spread_sources(source: str, raw: Mapping[str, Any]) -> Mapping[str, Any]:
     """Move the path rules of each [[sources]] table into the options that hold them.
 
     ``include`` and ``exclude`` become ``source_include`` and
-    ``source_exclude`` entries of ``NAME=glob``. Each [[sources.paths]]
+    ``source_exclude`` entries of ``NAME=glob``, and ``about`` a
+    ``source_about`` entry of ``NAME=TEXT``. Each [[sources.paths]]
     table becomes a ``path_labels`` or a ``path_types`` entry, with its
     glob under the name of the source. The rules of a file come after
     those the file gives at the top level. Raise ``ConfigError`` for a
@@ -1281,6 +1314,10 @@ def _spread_sources(source: str, raw: Mapping[str, Any]) -> Mapping[str, Any]:
             for key in ("include", "exclude"):
                 for glob in _globs(table.get(key, [])):
                     added.setdefault(f"source_{key}", []).append(f"{name}={glob}")
+            if "about" in table:
+                added.setdefault("source_about", []).append(
+                    f"{name}={_sentence(table['about'])}"
+                )
             for rule in _path_tables(table.get("paths", [])):
                 glob = f"{name}/{_glob(rule['match']).strip('/')}"
                 if "labels" in rule:
@@ -1299,6 +1336,13 @@ def _spread_sources(source: str, raw: Mapping[str, Any]) -> Mapping[str, Any]:
         given = spread.get(key, [])
         spread[key] = [*(given if isinstance(given, list) else [given]), *entries]
     return spread
+
+
+def _sentence(value: Any) -> str:
+    """Return *value*, a text on one line, or raise ``TypeError``."""
+    if not isinstance(value, str) or not value.strip():
+        raise TypeError(f"about takes a text, not {value!r}")
+    return " ".join(value.split())
 
 
 def _globs(value: Any) -> list[str]:
@@ -1404,6 +1448,7 @@ NOT_FROM_A_TREE = (
     "sources",
     "source_include",
     "source_exclude",
+    "source_about",
     "trusted_proxy",
     "prompt_dir",
     "ask_trace",

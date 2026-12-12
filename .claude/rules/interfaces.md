@@ -165,6 +165,13 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   stdio alone. `interfaces/mcp/chats.py` holds the chats of a host by
   the id the first reply gave, at most `MAX_CHATS` of them, in the
   process and never on disk. A chat stays with the tree it started on.
+- With `remote` set, `ish mcp` on stdio reads the tree and the server.
+  Each tool of `ROUTED` takes `source`, and `IshTools.side()` alone
+  decides where a call goes. A call to the server goes to the tools of
+  `ish remote mcp`, built on the first such call, so a local server
+  imports no client of a server until a call needs one.
+- `about` says what each place holds, from the `about` settings and the
+  stored counts. It starts no index and no refresh.
 
 ## A server
 
@@ -186,7 +193,7 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   `list`, `index_status`, and `complete_filter`. `refresh_index` changes the
   server, so it does not travel, and `ChunkSource.read` refuses it. A
   call with a `path` is refused. `ish mcp` takes no option that names a
-  server.
+  server: it reads the one that `remote` names.
 - `ish remote login` asks for the password with no echo, only after
   `password_problem()` allows it, and keeps no password. A command of
   `ish remote` sends `ISH_MCP_TOKEN`, or else the login token of the URL.
