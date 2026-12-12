@@ -571,6 +571,10 @@ def main(argv: list[str] | None = None) -> int:
     problem = _problem(args, settings)
     if problem:
         log.error("%s", problem)
+        if not settings.remote:
+            from ish.interfaces.cli import setup
+
+            setup.offer("server")
         return 1
     # A filter travels only from this line. A filter in a config file of
     # this machine is for a tree of this machine.
