@@ -1,26 +1,50 @@
 [build-system]
-requires = ["setuptools>=77"]
-build-backend = "setuptools.build_meta"
+requires = ["uv_build>=0.13.15,<0.14"]
+build-backend = "uv_build"
 
 [project]
 name = "interactive-semantic-hunt"
 version = "0.17.0"
-description = "Interactive semantic search for code, inspired by fzf"
+description = "Search code and documents by meaning, and answer questions from them with citations, from a terminal, a desktop window, an editor, or an agent over MCP"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "David Kristiansen", email = "david@kristiansen.tech" }]
-keywords = ["search", "semantic", "embeddings", "code", "fzf", "tui", "mcp"]
+keywords = [
+    "search",
+    "semantic",
+    "embeddings",
+    "code",
+    "fzf",
+    "tui",
+    "mcp",
+    "rag",
+    "llm",
+    "claude",
+    "neovim",
+    "vscode",
+    "asciidoc",
+]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Environment :: Console",
+    # PyPI names a desktop of Linux X11 alone. The window runs on Wayland
+    # too, through Qt or GTK.
+    "Environment :: X11 Applications :: Qt",
+    "Environment :: X11 Applications :: GTK",
+    "Environment :: MacOS X",
+    "Environment :: Win32 (MS Windows)",
     "Intended Audience :: Developers",
-    "Operating System :: OS Independent",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
     "Programming Language :: Python :: 3.15",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Topic :: Software Development",
     "Topic :: Text Processing :: Indexing",
     "Typing :: Typed",
@@ -41,10 +65,11 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/davetothek/interactive-semantic-hunt"
-Changelog = "https://github.com/davetothek/interactive-semantic-hunt/blob/main/CHANGELOG.md"
+Homepage = "https://davetothek.github.io/interactive-semantic-hunt/"
+Documentation = "https://davetothek.github.io/interactive-semantic-hunt/"
 Repository = "https://github.com/davetothek/interactive-semantic-hunt"
 Issues = "https://github.com/davetothek/interactive-semantic-hunt/issues"
+Changelog = "https://github.com/davetothek/interactive-semantic-hunt/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 # Runs the model in this process. It builds llama.cpp on install.
@@ -93,6 +118,14 @@ ish-gui = "ish.interfaces.cli.gui:main"
 [tool.uv]
 package = true
 
+# The package is the module ish under src/. The backend ships every file
+# under it, so a prompt, an icon, or a client file needs no list of its
+# own. The Lua test of the Neovim client stays in the repository.
+[tool.uv.build-backend]
+module-name = "ish"
+source-include = ["CHANGELOG.md"]
+wheel-exclude = ["ish/interfaces/clients/nvim/tests"]
+
 [tool.ruff]
 target-version = "py312"
 line-length = 88
@@ -119,18 +152,6 @@ docstring-code-format = true
 [tool.pytest.ini_options]
 cache_dir = ".cache/pytest"
 addopts = "--cov=ish --cov-report=term-missing --cov-fail-under=100"
-
-[tool.setuptools.package-data]
-"ish.adapters.language_model" = ["prompts/*.md"]
-"ish.interfaces.gui" = ["assets/*.svg", "assets/*.icns", "assets/*.ico"]
-# The clients that ish install copies: the Neovim modules, the shell
-# completions, and the Claude Code plugin.
-"ish.interfaces" = [
-    "clients/nvim/*.lua",
-    "clients/shell/*",
-    "clients/claude/.claude-plugin/*.json",
-    "clients/claude/skills/*/SKILL.md",
-]
 
 [tool.coverage.run]
 source = ["ish"]
