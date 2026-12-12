@@ -172,7 +172,53 @@ class TestHelpSections:
         from ish.interfaces.cli.args import build_parser
         from ish.settings import SECTIONS
 
-        text = build_parser().format_help()
+        text = build_parser(everything=True).format_help()
         places = [text.index(f"\n{title}:\n") for title in SECTIONS]
         assert places == sorted(places)
         assert "--color WHEN" in text
+
+    @pytest.mark.parametrize(
+        ("command", "shown", "hidden"),
+        [
+            ("chat", ("--language-model", "--label"), ("--embedder", "--tui-theme")),
+            ("ask", ("--answer-model", "--format"), ("--embedder", "--prompt-cache")),
+            ("index", ("--embedder", "--include"), ("--answer-model", "--limit")),
+            ("pick", ("--tui-theme", "--label"), ("--answer-model", "--embedder")),
+            ("", ("--config",), ("--label", "--answer-model", "--embedder")),
+        ],
+    )
+    def test_a_command_shows_the_options_it_reads(
+        self, command: str, shown: tuple[str, ...], hidden: tuple[str, ...]
+    ) -> None:
+        """ish chat --help printed 367 lines, every option of every command."""
+        from ish.interfaces.cli.args import build_parser
+
+        text = build_parser(command).format_help()
+        assert all(flag in text for flag in shown), command
+        assert not any(flag in text for flag in hidden), command
+        assert "--help-all" in text
+
+    def test_a_command_takes_an_option_its_help_does_not_show(self) -> None:
+        from ish.interfaces.cli.args import build_parser
+
+        parsed = build_parser("chat").parse_args(["--embedder", "st", "."])
+        assert parsed.embedder == "st"
+
+    def test_help_all_shows_every_option_of_the_command(self, capsys) -> None:
+        from ish.interfaces.cli.args import build_parser
+
+        with pytest.raises(SystemExit) as stopped:
+            build_parser("chat").parse_args(["--help-all"])
+        assert stopped.value.code == 0
+        text = capsys.readouterr().out
+        assert text.startswith("usage: ish chat ")
+        assert "--embedder" in text
+        assert "tuning of answers:" in text
+
+    def test_the_help_with_no_command_names_every_program(self) -> None:
+        """ish --help named no gui, install, service, or doctor."""
+        from ish.interfaces.cli.args import build_parser
+
+        text = build_parser().format_help()
+        for word in ("gui", "install", "uninstall", "service", "doctor", "remote"):
+            assert f"\n  {word} " in text, word

@@ -8,6 +8,7 @@ import pytest
 
 from ish import bootstrap
 from ish.application.ports.chunk_source import ChunkSourceError
+from ish.interfaces.cli import remote as remote_program
 from ish.interfaces.cli import run
 from ish.interfaces.cli.remote import OPTIONS, build_parser
 from ish.settings import CONFIG_FILENAME, REMOTE_ENV_VAR
@@ -638,3 +639,19 @@ class TestList:
         monkeypatch.setattr(bootstrap, "build_chunk_source", lambda settings: Down())
         assert run(["remote", "list", "labels"]) == 1
         assert "has no list tool" in caplog.text
+
+
+class TestHelp:
+    """The help of ish remote showed the tuning of answers to every reader."""
+
+    def test_the_help_shows_the_options_a_person_sets(self) -> None:
+        text = remote_program.build_parser().format_help()
+        assert "--answer-model" in text
+        assert "--check-model" not in text
+        assert "--help-all" in text
+
+    def test_help_all_shows_every_option(self, capsys) -> None:
+        with pytest.raises(SystemExit) as stopped:
+            remote_program.build_parser().parse_args(["--help-all"])
+        assert stopped.value.code == 0
+        assert "--check-model" in capsys.readouterr().out

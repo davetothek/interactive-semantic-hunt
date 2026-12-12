@@ -31,6 +31,7 @@ from ish.settings import (
 # variable but never a key inside a file.
 NOT_OPTIONS = {
     "help",
+    "help_all",
     "version",
     "query",
     "path",

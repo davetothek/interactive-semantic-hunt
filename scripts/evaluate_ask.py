@@ -87,7 +87,7 @@ import yaml
 from ish.application.answer import Answer
 from ish.interfaces.python.api import Ish
 from ish.interfaces.python.remote import RemoteIsh
-from ish.settings import ANSWERS, ConfigError, Settings, load_settings
+from ish.settings import ANSWER_TUNING, ANSWERS, ConfigError, Settings, load_settings
 
 # The words of an error that says the model usage of the account is spent.
 # claude-cli writes "You've hit your 5-hour limit" or "weekly limit".
@@ -354,11 +354,15 @@ def parse_sets(words: list[str]) -> list[tuple[str, str]]:
 
 
 def answer_settings(settings: Settings) -> dict[str, object]:
-    """Return every answer setting of a run, as JSON can hold it."""
+    """Return every answer setting of a run, as JSON can hold it.
+
+    The help shows the answer settings in two sections, and a run is
+    told by all of them.
+    """
     return {
         f.name: list(value) if isinstance(value, tuple) else value
         for f in fields(Settings)
-        if f.metadata.get("section") == ANSWERS
+        if f.metadata.get("section") in (ANSWERS, ANSWER_TUNING)
         for value in [getattr(settings, f.name)]
     }
 
