@@ -81,7 +81,9 @@ says how to choose a model.
 
 The Chat view is a chat about the tree. It sits in the secondary side
 bar, on the right, beside the other chats of VS Code, and the activity
-bar gets no icon for it. `ish: Open the chat` shows it. No key opens it
+bar gets no icon for it. `ish: Open the chat` shows it, and `ish: Show
+or hide the chat` takes it out of the side bar or puts it back. The
+`ish.chat.show` setting keeps that choice. No key opens it
 until you bind one: in `Preferences: Open Keyboard Shortcuts`, search
 for `ish.chat`.
 
@@ -114,6 +116,7 @@ new one, and the view says so.
 | command | what it does |
 |---|---|
 | `ish: Open the chat` | show the Chat view |
+| `ish: Show or hide the chat` | take the Chat view out of the side bar, tab and all, or put it back |
 | `ish: New chat` | leave the chat of the view, and start a new one |
 | `ish: Chats of this window` | show an earlier chat again |
 | `ish: Narrow the chat by type and label` | choose the filters of each question |

@@ -95,3 +95,14 @@ test("no key opens the chat until a person binds one", () => {
     assert.doesNotMatch(binding.command, /^ish\.(chat|newChat)/, binding.command);
   }
 });
+
+test("the chat view shows by a setting, so a hidden view stays hidden", () => {
+  // A context key is set by code, which runs only once the extension
+  // starts. A setting holds in a window where it has not started.
+  const [container] = manifest.contributes.viewsContainers.secondarySidebar;
+  const [view] = manifest.contributes.views[container.id];
+  assert.equal(view.when, "config.ish.chat.show");
+  const setting = manifest.contributes.configuration.properties["ish.chat.show"];
+  assert.equal(setting.type, "boolean");
+  assert.equal(setting.default, true);
+});

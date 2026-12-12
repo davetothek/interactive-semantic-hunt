@@ -10,6 +10,7 @@ import {
   MAX_KEPT,
   needsLogin,
   parseListing,
+  placeLine,
   titleOf,
   lacksChat,
   linkCitations,
@@ -252,4 +253,28 @@ test("a note of a turn shows above its answer", () => {
     note: "The server no longer holds this chat, so this question starts a new one.",
   };
   assert.ok(turnsHtml([turn]).includes("starts a new one.</div>"));
+});
+
+test("a reply of a server names the server that searched", () => {
+  const reply = JSON.stringify({
+    chat: "c1",
+    text: "Short.",
+    server: { host: "docs.example.com", version: "0.18.0" },
+  });
+  assert.equal(parseReply(reply).host, "docs.example.com");
+  assert.equal(parseReply(REPLY).host, undefined);
+  assert.equal(parseReply('{"chat": "c1", "text": "x", "server": {"host": 3}}').host, undefined);
+});
+
+test("the view says where the next question goes", () => {
+  // The side a person chose showed nowhere until the first answer came.
+  assert.equal(placeLine(undefined, "fw", "remote"), "a new chat asks the server");
+  assert.equal(placeLine(undefined, "fw", "local"), "a new chat asks this tree");
+  assert.ok(placeLine(undefined, "fw", "auto").includes("when the tree has no index"));
+  assert.equal(placeLine({ local: true }, "fw", "remote"), "this tree: fw");
+  assert.equal(placeLine({ local: false }, "fw", "auto"), "the server");
+  assert.equal(
+    placeLine({ local: false, host: "docs.example.com" }, "fw", "auto"),
+    "the server docs.example.com",
+  );
 });

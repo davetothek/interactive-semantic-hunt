@@ -30,7 +30,7 @@ import { BuildAnswers, type Choice, choose, type Mode } from "./source";
 import { isFilterWord, takeCandidate } from "./completion";
 import { DONE, render as renderProgress } from "./progress";
 import { iconFor, parseResults, type Result } from "./results";
-import { type Filters } from "./chat";
+import { type Filters, type Side as ChatSide } from "./chat";
 import { ChatView } from "./chatView";
 import { IshServer } from "./server";
 import { find, installer, installLine, INSTALL_GUIDE, type Machine } from "./setup";
@@ -145,6 +145,20 @@ async function offerInstall(command: string): Promise<void> {
   }
 }
 
+/**
+ * Show the Chat view, or hide it. The view reads the setting, so it
+ * stays hidden in the next window too, with no code of the extension
+ * run. Hidden, it leaves no tab in the side bar.
+ */
+async function showChat(show: boolean): Promise<void> {
+  await vscode.workspace
+    .getConfiguration("ish")
+    .update("chat.show", show, vscode.ConfigurationTarget.Global);
+  if (show) {
+    await vscode.commands.executeCommand(`${ChatView.id}.focus`);
+  }
+}
+
 function settings(): Settings {
   const read = vscode.workspace.getConfiguration("ish");
   return {
@@ -159,8 +173,6 @@ function settings(): Settings {
   };
 }
 
-/** Where a new chat asks: as the search does, this tree, or the server. */
-type ChatSide = "auto" | "local" | "remote";
 /** The keys of what the workspace keeps for the chat. */
 const CHAT_SIDE = "ish.chat.side";
 const CHAT_FILTERS = "ish.chat.filters";
@@ -861,6 +873,7 @@ export function activate(context: vscode.ExtensionContext): void {
     },
     call: (root, local, tool, args) =>
       servers.chat(root, local).callTool(tool, local ? { ...args, path: root } : args),
+    wanted: () => state.get<ChatSide>(CHAT_SIDE, "auto"),
     filters: () => state.get<Filters>(CHAT_FILTERS, { types: [], labels: [] }),
     keepFilters: (filters) => state.update(CHAT_FILTERS, filters),
     signIn: () => {
@@ -873,9 +886,11 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.window.registerWebviewViewProvider(ChatView.id, chatView, {
       webviewOptions: { retainContextWhenHidden: true },
     }),
-    vscode.commands.registerCommand("ish.chat", () =>
-      vscode.commands.executeCommand(`${ChatView.id}.focus`),
-    ),
+    vscode.commands.registerCommand("ish.chat", () => showChat(true)),
+    vscode.commands.registerCommand("ish.toggleChat", () => {
+      const shown = vscode.workspace.getConfiguration("ish").get<boolean>("chat.show", true);
+      return showChat(!shown);
+    }),
     vscode.commands.registerCommand("ish.newChat", () => chatView.newChat()),
     vscode.commands.registerCommand("ish.chatHistory", () => chatView.history()),
     vscode.commands.registerCommand("ish.chatFilters", () => chatView.chooseFilters()),
@@ -896,7 +911,8 @@ export function activate(context: vscode.ExtensionContext): void {
       );
       if (picked !== undefined && picked.side !== now) {
         await state.update(CHAT_SIDE, picked.side);
-        // A chat stays with its side, so the next question starts a new one.
+        // A chat stays with its side, so the next question starts a new
+        // one. The line above the question says where it goes.
         chatView.newChat();
       }
     }),
