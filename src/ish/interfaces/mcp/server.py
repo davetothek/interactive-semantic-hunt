@@ -27,7 +27,7 @@ from ish.application.files import Files
 from ish.application.grepable import listing, parse_grepable
 from ish.application.progress import Progress
 from ish.domain.chunk import Chunk
-from ish.interfaces import heartbeat
+from ish.interfaces import chat_log, heartbeat
 from ish.interfaces.format import (
     NOT_COVERED_TEXT,
     answer_usage,
@@ -130,6 +130,7 @@ ROUTED = (
     "search_code",
     "ask",
     "chat",
+    "chats",
     "list_chunks",
     "list",
     "index_status",
@@ -610,6 +611,12 @@ class IshTools:
         )
         return json.dumps(reply, ensure_ascii=False)
 
+    def chats(self, arguments: Mapping[str, Any]) -> str:
+        """List the chats kept of a tree, or give one in full, as JSON."""
+        session = self._session_for(self._resolve(arguments.get("path")))
+        named = str(arguments.get("chat") or "").strip()
+        return json.dumps(chat_log.listing(session, named), ensure_ascii=False)
+
     def sources(self, arguments: Mapping[str, Any]) -> str:
         """Return the chunks a search finds with the text of each, as JSON.
 
@@ -818,6 +825,7 @@ class IshTools:
             offered.append(exists_tool(self.index_exists))
             # A chat is answers of the model of this machine, as ask is.
             offered.append(chat_tool(self.chat))
+            offered.append(chats_tool(self.chats))
             offered.append(about_tool(self.about, both=bool(self._settings.remote)))
             if self._settings.remote:
                 offered = [self._with_source(tool) for tool in offered]
@@ -1113,6 +1121,31 @@ def about_tool(handler: Callable[[Mapping[str, Any]], str], *, both: bool) -> To
             "is, before you search."
         ),
         schema={"type": "object", "properties": {"path": _PATH_PROPERTY}},
+        handler=handler,
+    )
+
+
+def chats_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
+    """Describe ``chats``, which *handler* answers."""
+    return Tool(
+        name="chats",
+        description=(
+            "List the chats this machine kept of a tree, the one updated "
+            "last first: 'chat', the id that chat takes to go on with it, "
+            "'title', 'questions', 'started', and 'updated'. With 'chat', "
+            "return that chat in full: each question, its answer as "
+            "Markdown, and its sources."
+        ),
+        schema={
+            "type": "object",
+            "properties": {
+                "path": _PATH_PROPERTY,
+                "chat": {
+                    "type": "string",
+                    "description": "The id of a kept chat, to read it in full.",
+                },
+            },
+        },
         handler=handler,
     )
 

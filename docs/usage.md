@@ -379,10 +379,31 @@ its lines, in a terminal that follows links. In the line mode:
 | `/sources` | the chunks the last answer read |
 | `/open N` | open source N of the last reply in `$VISUAL` or `$EDITOR`, at its first line, or show its link. A source of a server opens as a copy of the text the answer read, in a file only you can read under the run-time directory |
 | `/new` | forget the chat so far |
+| `/chats` | the chats kept of this tree, the one updated last first |
+| `/resume N` | show chat N of `/chats` again, and go on with it |
 | `/quit` | end the chat, as Ctrl-D does |
 
 On a terminal, Tab finishes a command, and the arrow keys reach the
-questions asked before. No question is written to a history file.
+questions asked before.
+
+### Kept chats
+
+ish keeps each chat on this machine, so you can read it again and go on
+with it: the chat of the terminal, the line chat, the Chat view of the
+window, and the Chat view of VS Code. A chat holds each question, its
+answer, and the path and lines of each source it cited. It holds no text
+of a source. A chat of a server is kept on this machine too, never on
+the server.
+
+ish keeps the last 200 chats, for 90 days, in the data directory of the
+user, as `chats/` beside the indexes. Only you can read the files. A
+chat goes on with the history it had: the next question reads it as the
+chat read it when it ran. Turn it off with `keep_chats = false`.
+
+In the window, the history button of the Chat view lists the kept chats.
+In VS Code, the history command of the Chat view lists the chats ish
+kept of the tree, also those of an earlier window. An agent reads them
+through the `chats` tool of `ish mcp`, and goes on with one by its id.
 
 The chat keeps what was asked and answered while it runs, so a follow-up
 can say "it" and "that register". The model reads that history as context

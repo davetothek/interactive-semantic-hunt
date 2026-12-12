@@ -243,6 +243,7 @@ class TestToolDefinitions:
             "complete_filter",
             "index_exists",
             "chat",
+            "chats",
             "about",
         ]
 
@@ -1323,9 +1324,12 @@ class TestSources:
         local = [t.name for t in tools.tools()]
         assert "sources" not in local
         offered = [t.name for t in tools.tools(over_http=True)]
-        # A server over HTTP runs no model, so it has no ask and no chat.
+        # A server over HTTP runs no model, so it has no ask and no chat,
+        # and it keeps no chat of a client.
         assert offered == [
-            name for name in local if name not in ("ask", "index_exists", "chat")
+            name
+            for name in local
+            if name not in ("ask", "index_exists", "chat", "chats")
         ] + ["sources"]
 
     def test_the_server_on_stdio_keeps_its_ask(self, tools: IshTools) -> None:
@@ -1484,6 +1488,44 @@ class TestChat:
         # A file of this machine needs no copy.
         assert "copy" not in cited
         assert cited["location"] == reply["citations"][0]["location"]
+
+    def test_a_chat_is_kept_and_goes_on_in_another_server(
+        self, tools: IshTools, project: Path, stub_backend, model
+    ) -> None:
+        """An editor opens a kept chat in a new window, with a new server."""
+        import json
+
+        first = json.loads(tools.chat({"question": "config", "path": str(project)}))
+        listed = json.loads(tools.chats({"path": str(project)}))
+        assert [c["chat"] for c in listed["chats"]] == [first["chat"]]
+        full = json.loads(tools.chats({"path": str(project), "chat": first["chat"]}))
+        assert full["turns"][0]["question"] == "config"
+        assert full["turns"][0]["sources"][0]["path"].endswith("app.py")
+        again = IshTools(tools._settings, project)
+        try:
+            call = {"question": "and who calls it?", "chat": first["chat"]}
+            reply = json.loads(again.chat(call | {"path": str(project)}))
+        finally:
+            again.close()
+        assert reply["chat"] == first["chat"]
+        assert "Q: config" in model.questions[-1]
+
+    def test_a_kept_chat_of_another_tree_is_refused(
+        self, tools: IshTools, project: Path, tmp_path: Path, stub_backend, model
+    ) -> None:
+        import json
+        import time
+
+        from ish.application.ports.chat_store import StoredChat
+
+        store = bootstrap.build_chat_store(Settings())
+        now = time.time()
+        store.save(StoredChat("elsewhere1", "/another/tree", now, now))
+        with pytest.raises(ValueError, match="about another tree"):
+            tools.chat({"question": "q", "chat": "elsewhere1", "path": str(project)})
+        with pytest.raises(ValueError, match="No chat 'gone"):
+            tools.chat({"question": "q", "chat": "gone", "path": str(project)})
+        assert json.loads(tools.chats({"path": str(project)})) == {"chats": []}
 
     def test_a_follow_up_carries_the_chat_to_the_model(
         self, tools: IshTools, project: Path, stub_backend, model
