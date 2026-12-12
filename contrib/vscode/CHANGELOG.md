@@ -9,6 +9,10 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
 
 ### Added
 
+- The history command of the Chat view lists the chats ish kept of the
+  tree, also those of an earlier window, and goes on with the one you
+  pick. It needs the `chats` tool of ish.
+
 - A Chat view in the secondary side bar, beside the other chats of VS
   Code. It holds a chat about the tree, with follow-up questions, and
   lists the sources of each reply. A click on a source, or on a `[n]`

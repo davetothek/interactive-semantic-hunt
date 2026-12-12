@@ -368,3 +368,54 @@ class TestOneConversation:
         first, second = (call[1] for call in asked.calls)
         assert first.conversation != second.conversation
         assert first.numbers is not second.numbers
+
+
+class TestAKeptChat:
+    """A chat says each turn as it ends, and goes on with a kept one."""
+
+    def test_each_turn_and_each_more_is_heard_with_the_id(self) -> None:
+        heard: list[tuple[str, int]] = []
+        chat = Chat(
+            Asked(_answer("A.", WATCHDOG), _answer("Longer.", WATCHDOG)),
+            on_turn=lambda chat_id, turns: heard.append((chat_id, len(turns))),
+        )
+        chat.ask("what does the watchdog do")
+        chat.more()
+        assert heard == [(chat.id, 1), (chat.id, 1)]
+
+    def test_a_kept_chat_keeps_its_id_and_its_history(self) -> None:
+        asked = Asked(_answer("It resets.", RESET))
+        chat = Chat(
+            asked,
+            prior="Q: what does the watchdog do\nA: It barks.",
+            conversation="abc",
+        )
+        assert chat.id == "abc"
+        chat.ask("and then?")
+        sent = asked.calls[0][0]
+        assert sent.startswith(HISTORY_HEADING)
+        assert "Q: what does the watchdog do\nA: It barks." in sent
+        assert sent.endswith("Question: and then?")
+
+    def test_the_history_of_a_kept_chat_keeps_its_end_within_the_budget(self) -> None:
+        asked = Asked(_answer("It resets.", RESET))
+        prior = "x" * 50 + "END"
+        Chat(asked, prior=prior, budget_tokens=10 // CHARS_PER_TOKEN + 1).ask("q")
+        sent = asked.calls[0][0]
+        assert "END" in sent
+        assert "x" * 50 not in sent
+
+    def test_a_full_budget_leaves_out_the_kept_history(self) -> None:
+        asked = Asked(_answer("A.", WATCHDOG), _answer("B.", RESET))
+        chat = Chat(asked, prior="EARLIER", budget_tokens=1)
+        chat.ask("first question that fills the budget")
+        chat.ask("second")
+        assert "EARLIER" not in asked.calls[1][0]
+
+    def test_a_new_chat_forgets_the_kept_history(self) -> None:
+        asked = Asked(_answer("A.", WATCHDOG))
+        chat = Chat(asked, prior="EARLIER", conversation="abc")
+        chat.new()
+        chat.ask("q")
+        assert chat.id != "abc"
+        assert asked.calls[0][0] == "q"

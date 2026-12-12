@@ -52,6 +52,12 @@ class Session:
             sources=(WATCHDOG,),
         )
 
+    # No test keeps a chat unless it gives a store.
+    place = "/tree"
+
+    def chat_store(self):
+        return None
+
     def query_for(self, question: str, history: str) -> str:
         self.queried.append((question, history))
         if self.query_failure is not None:
@@ -223,7 +229,20 @@ class TestCompletion:
         ("text", "line", "found"),
         [
             ("/mo", "/mo", ["/more"]),
-            ("/", "/", ["/more", "/sources", "/open", "/new", "/help", "/quit"]),
+            (
+                "/",
+                "/",
+                [
+                    "/more",
+                    "/sources",
+                    "/open",
+                    "/new",
+                    "/chats",
+                    "/resume",
+                    "/help",
+                    "/quit",
+                ],
+            ),
             ("/x", "/x", []),
             ("wat", "wat", []),
             ("/mo", "how /mo", []),
@@ -675,3 +694,44 @@ class TestACompactingChat:
 
         chosen = for_chat(Settings(autocompact=0, chat_autocompact=200_000))
         assert chosen.autocompact == 200_000
+
+
+class TestKeptChats:
+    """A chat is kept as it goes, and /chats and /resume go back to one."""
+
+    @staticmethod
+    def kept(tmp_path) -> Session:
+        from ish.adapters.chat_store import ChatFolder
+
+        session = Session()
+        store = ChatFolder(tmp_path)
+        session.chat_store = lambda: store
+        return session
+
+    def test_a_chat_is_kept_and_listed(self, tmp_path, capsys) -> None:
+        session = self.kept(tmp_path)
+        assert _chat(session, "what does the watchdog do", "/chats") == 0
+        out = capsys.readouterr().out
+        assert "  1  " in out
+        assert "1 question  what does the watchdog do" in out
+
+    def test_resume_goes_on_with_a_kept_chat(self, tmp_path, capsys) -> None:
+        session = self.kept(tmp_path)
+        _chat(session, "what does the watchdog do")
+        capsys.readouterr()
+        assert _chat(session, "/chats", "/resume 1", "and then?") == 0
+        captured = capsys.readouterr()
+        assert "Going on with: what does the watchdog do" in captured.err
+        asked = session.asked[-1][0]
+        assert "Q: what does the watchdog do" in asked
+        assert asked.endswith("Question: and then?")
+        assert len(session.chat_store().chats()) == 1
+
+    @pytest.mark.parametrize("typed", ["/resume", "/resume x", "/resume 9"])
+    def test_resume_needs_a_number_of_chats(self, tmp_path, capsys, typed) -> None:
+        _chat(self.kept(tmp_path), "/chats", typed)
+        assert "Name a chat by its number in /chats" in capsys.readouterr().err
+
+    def test_no_kept_chat_says_so(self, capsys) -> None:
+        _chat(Session(), "/chats")
+        assert "No chat of this tree is kept." in capsys.readouterr().err
