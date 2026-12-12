@@ -1,4 +1,4 @@
-"""Set up what works beside ish: the service, a launcher, completion, and Neovim.
+"""Set up what works beside ish: the service, a launcher, completion, and editors.
 
 ``ish install`` and ``ish uninstall`` go through the targets here. A
 target writes only below the home directory of the user, and needs no
@@ -13,6 +13,7 @@ this module, which the package ships.
 
 import os
 import shutil
+import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -31,6 +32,14 @@ NVIM_MODULES = ("ish.lua", "ish_server.lua", "ish_link.lua", "ish_ask.lua")
 
 CLIENT_GUIDE = "https://davetothek.github.io/interactive-semantic-hunt/clients/"
 
+# The VS Code extension, as the Marketplace names it.
+EXTENSION = "davetothek.ish"
+
+# The line an interactive zsh prints its folders of functions after.
+FPATH_MARK = "ISH_FPATH:"
+
+Run = Callable[..., subprocess.CompletedProcess]
+
 
 class InstallError(Exception):
     """Raise when a target cannot be installed or removed. The message says why."""
@@ -43,6 +52,13 @@ class State:
     installed: bool
     detail: str = ""
     current: bool = True
+    # Why the system does not use what is installed, when it does not.
+    unused: str = ""
+
+    @property
+    def settled(self) -> bool:
+        """Return True when the target is installed, current, and in use."""
+        return self.installed and self.current and not self.unused
 
     def said(self) -> str:
         """Return the state as a person reads it."""
@@ -53,6 +69,8 @@ class State:
             words.append(self.detail)
         if not self.current:
             words.append("not current")
+        if self.unused:
+            words.append(f"but {self.unused}")
         return ", ".join(words)
 
 
@@ -149,10 +167,49 @@ class Completion(Files):
         shell: str = "",
         environ: Mapping[str, str] | None = None,
         home: Path | None = None,
+        run: Run | None = None,
     ) -> None:
         self._environ = os.environ if environ is None else environ
         self._home = home or Path.home()
+        self._run = run or subprocess.run
         self.shell = shell or Path(self._environ.get("SHELL", "")).name
+
+    def reads(self, folder: Path) -> bool | None:
+        """Return whether zsh reads *folder* for functions, or None when unknown.
+
+        zsh has no folder of its own for the completions of a user, so a
+        file in *folder* does nothing until the config of the person
+        names it. Ask an interactive zsh, which reads that config.
+        """
+        if self.shell != "zsh":
+            return None
+        script = f'print -r -- "{FPATH_MARK}${{(j.:.)fpath}}"'
+        try:
+            done = self._run(
+                ["zsh", "-ic", script],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=10,
+                stdin=subprocess.DEVNULL,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+        for line in done.stdout.splitlines():
+            if line.startswith(FPATH_MARK):
+                return str(folder) in line.removeprefix(FPATH_MARK).split(":")
+        return None
+
+    def state(self) -> State:
+        state = super().state()
+        if not state.installed:
+            return state
+        ((_source, place),) = self.pairs()
+        if self.reads(place.parent) is False:
+            return State(
+                True, state.detail, state.current, "zsh does not read that folder"
+            )
+        return state
 
     def pairs(self) -> list[tuple[Path, Path]]:
         data = _data_home(self._environ, self._home)
@@ -170,10 +227,20 @@ class Completion(Files):
     def hints(self) -> list[str]:
         ((_source, place),) = self.pairs()
         if self.shell == "zsh":
+            reads = self.reads(place.parent)
+            if reads:
+                return ["zsh reads that folder. Open a new shell."]
+            line = f"  fpath=({place.parent} $fpath)"
+            if reads is False:
+                return [
+                    "zsh does not read that folder. Add this line to ~/.zshrc, "
+                    "before compinit, and open a new shell:",
+                    line,
+                ]
             return [
                 "zsh must read that folder. Add this line to ~/.zshrc, "
                 "before compinit, when it does not:",
-                f"  fpath=({place.parent} $fpath)",
+                line,
             ]
         return [
             "bash-completion reads that folder. Without bash-completion, "
@@ -362,11 +429,92 @@ class Launcher(Target):
         return [f"Removed {place}"]
 
 
+class Vscode(Target):
+    """The VS Code extension, from the Marketplace."""
+
+    name = "vscode"
+    summary = "the VS Code extension, from the Marketplace"
+
+    def __init__(
+        self,
+        which: Callable[[str], str | None] | None = None,
+        run: Run | None = None,
+    ) -> None:
+        self._which = which or shutil.which
+        self._run = run or subprocess.run
+
+    def _code(self, *arguments: str, seconds: int) -> str:
+        """Run the ``code`` command of VS Code, and return what it printed."""
+        code = self._which("code")
+        if code is None:
+            raise InstallError(
+                "The code command of VS Code is not on the PATH. In VS Code, "
+                "run: Shell Command: Install 'code' command in PATH"
+            )
+        words = [code, *arguments]
+        try:
+            done = self._run(
+                words, capture_output=True, text=True, check=False, timeout=seconds
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise InstallError(f"Cannot run {' '.join(words)}: {exc}") from exc
+        if done.returncode != 0:
+            said = (done.stderr or done.stdout).strip()
+            raise InstallError(f"{' '.join(words)} failed: {said}")
+        return done.stdout
+
+    def _version(self) -> str | None:
+        """Return the version of the extension in VS Code, or None when it has none."""
+        listed = self._code("--list-extensions", "--show-versions", seconds=30)
+        for line in listed.splitlines():
+            name, _at, version = line.strip().partition("@")
+            if name.lower() == EXTENSION:
+                return version
+        return None
+
+    def state(self) -> State:
+        if self._which("code") is None:
+            return State(False, "the code command of VS Code is not on the PATH")
+        try:
+            version = self._version()
+        except InstallError as exc:
+            return State(False, str(exc))
+        return State(True, f"version {version}") if version else State(False)
+
+    def steps(self) -> list[str]:
+        return [f"run: code --install-extension {EXTENSION} --force"]
+
+    def install(self) -> list[str]:
+        # With --force, VS Code takes the newest version over an older one.
+        self._code("--install-extension", EXTENSION, "--force", seconds=180)
+        lines = [f"Installed {EXTENSION} {self._version() or ''}".rstrip() + "."]
+        server = self._which("ish-mcp")
+        if server:
+            lines += [
+                "The extension starts ish-mcp. When VS Code cannot find it, set "
+                "ish.command in the settings of VS Code:",
+                f"  {server}",
+            ]
+        return lines
+
+    def uninstall(self) -> list[str]:
+        if self._version() is None:
+            return [f"{self.name} is not installed."]
+        self._code("--uninstall-extension", EXTENSION, seconds=60)
+        return [f"Removed {EXTENSION} from VS Code."]
+
+
 def targets(tree: Path, shell: str = "") -> dict[str, Target]:
     """Return every target by its name, in the order a person reads them.
 
     *tree* is the tree of the launcher, and *shell* the shell of the
     completion, or nothing for the shell of the user.
     """
-    found: list[Target] = [Service(), Launcher(tree), Completion(shell), Nvim()]
+    found: list[Target] = [
+        Service(),
+        Launcher(tree),
+        Completion(shell),
+        Nvim(),
+        Vscode(),
+    ]
     return {target.name: target for target in found}
