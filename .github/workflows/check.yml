@@ -112,9 +112,11 @@ jobs:
       # ish install copies files of the package, so the wheel must hold them.
       - name: Install the clients from the wheel
         run: |
-          HOME=/tmp/fresh-home /tmp/fresh/bin/ish install --shell zsh completion nvim
+          HOME=/tmp/fresh-home /tmp/fresh/bin/ish install --shell zsh completion nvim claude
           test -f /tmp/fresh-home/.local/share/zsh/site-functions/_ish
           test -f /tmp/fresh-home/.local/share/nvim/site/pack/ish/start/ish/lua/utils/ish.lua
+          test -f /tmp/fresh-home/.claude/skills/ish/.claude-plugin/plugin.json
+          test -f /tmp/fresh-home/.claude/skills/ish/skills/find/SKILL.md
 
       - uses: actions/upload-artifact@v7
         with:
