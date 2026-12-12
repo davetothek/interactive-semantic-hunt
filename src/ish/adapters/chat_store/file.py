@@ -1,0 +1,109 @@
+"""Keep the chats of a user as one JSON file each, in a folder only the user reads.
+
+A chat that no one updated for ``MAX_DAYS`` days goes, and so does each
+chat past the ``MAX_CHATS`` updated last. A file that cannot be read is
+left out of the list, and stays on the disk for the person to read.
+"""
+
+import json
+import logging
+import os
+import re
+import time
+from collections.abc import Callable
+from dataclasses import asdict
+from pathlib import Path
+
+from ish.application.ports.chat_store import StoredChat, StoredSource, StoredTurn
+
+log = logging.getLogger(__name__)
+
+MAX_CHATS = 200
+MAX_DAYS = 90
+DAY = 24 * 60 * 60
+
+FILE_MODE = 0o600
+DIRECTORY_MODE = 0o700
+
+# The id of a chat names its file, so it holds no path separator.
+_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+class ChatFolder:
+    """Keep each chat in ``<folder>/<id>.json``."""
+
+    def __init__(
+        self,
+        folder: Path,
+        *,
+        clock: Callable[[], float] = time.time,
+        max_chats: int = MAX_CHATS,
+        max_days: int = MAX_DAYS,
+    ) -> None:
+        """Keep the chats in *folder*. Create it at the first save."""
+        self._folder = folder
+        self._clock = clock
+        self._max_chats = max_chats
+        self._max_age = max_days * DAY
+
+    def save(self, chat: StoredChat) -> None:
+        """Write *chat* in place of its file, then drop the chats past the limits."""
+        path = self._path(chat.id)
+        self._folder.mkdir(parents=True, exist_ok=True, mode=DIRECTORY_MODE)
+        written = path.with_suffix(".tmp")
+        written.write_text(json.dumps(asdict(chat), ensure_ascii=False), "utf-8")
+        os.chmod(written, FILE_MODE)
+        os.replace(written, path)
+        self._prune()
+
+    def chats(self) -> list[StoredChat]:
+        """Return every chat that reads, the one updated last first."""
+        if not self._folder.is_dir():
+            return []
+        found = [self._read(p) for p in self._folder.glob("*.json")]
+        kept = [c for c in found if c is not None]
+        return sorted(kept, key=lambda c: c.updated, reverse=True)
+
+    def load(self, chat_id: str) -> StoredChat | None:
+        """Return the chat with *chat_id*, or None."""
+        if not _ID.match(chat_id):
+            return None
+        return self._read(self._path(chat_id))
+
+    def delete(self, chat_id: str) -> None:
+        """Remove the file of the chat with *chat_id*."""
+        if _ID.match(chat_id):
+            self._path(chat_id).unlink(missing_ok=True)
+
+    def _path(self, chat_id: str) -> Path:
+        if not _ID.match(chat_id):
+            raise ValueError(f"{chat_id!r} is no id of a chat.")
+        return self._folder / f"{chat_id}.json"
+
+    def _prune(self) -> None:
+        oldest = self._clock() - self._max_age
+        for index, chat in enumerate(self.chats()):
+            if index >= self._max_chats or chat.updated < oldest:
+                self.delete(chat.id)
+
+    @staticmethod
+    def _read(path: Path) -> StoredChat | None:
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            turns = tuple(
+                StoredTurn(
+                    t["question"],
+                    t["answer"],
+                    t.get("said", ""),
+                    tuple(StoredSource(**s) for s in t.get("sources", ())),
+                )
+                for t in raw["turns"]
+            )
+            return StoredChat(
+                raw["id"], raw["place"], raw["started"], raw["updated"], turns
+            )
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            log.warning("Cannot read the chat %s: %s", path, exc)
+            return None

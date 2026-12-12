@@ -2,7 +2,8 @@
 
 A host asks one question in a call. A follow-up is read in the light of
 the turns before it, through the ``Chat`` use case that ``ish chat``
-runs. The history is in this process alone and never reaches disk. Only
+runs. Each turn is kept on this machine through ``chat_log``, so an id
+that this process no longer holds goes on with the chat it kept. Only
 a server on stdio holds chats, because it runs on the machine of the
 person, with the language model of that machine. A server over HTTP
 writes no answer, so it has no chat.
@@ -15,6 +16,7 @@ from typing import Any
 
 from ish.application.answer import Answer
 from ish.application.chat import Chat, Reading, Turn
+from ish.interfaces import chat_log
 
 # The chats one host keeps. A chat past this count is the one used
 # longest ago, and it goes, so a host that never ends a chat cannot grow
@@ -25,7 +27,13 @@ MAX_CHATS = 16
 class _Held:
     """One chat, the session it reads, and the filters of the call under way."""
 
-    def __init__(self, session: Any, brief: bool) -> None:
+    def __init__(
+        self,
+        session: Any,
+        brief: bool,
+        named: str,
+        prior: str = "",
+    ) -> None:
         self.session = session
         self.narrowing: dict[str, Any] = {}
         settings = session.settings
@@ -35,6 +43,9 @@ class _Held:
             write_query=session.query_for,
             budget_tokens=settings.chat_history_tokens,
             query_tokens=settings.chat_query_tokens,
+            on_turn=chat_log.recorder(session),
+            prior=prior,
+            conversation=named,
         )
 
     def _ask(self, asked: str, reading: Reading, short: bool) -> Answer:
@@ -85,7 +96,7 @@ class Chats:
         # before the first search.
         brief = bool(arguments.get("brief"))
         session.prepare(brief)
-        held = _Held(session, brief)
+        held = _Held(session, brief, uuid.uuid4().hex[:12])
         held.narrowing = dict(narrowing)
         turn = held.chat.ask(question)
         # Keep a chat only once it has an answer. The host learns the id
@@ -93,23 +104,43 @@ class Chats:
         return self._keep(held), turn
 
     def _keep(self, held: _Held) -> str:
-        """Keep *held* under a new id, and let go of the chat used longest ago."""
-        named = uuid.uuid4().hex[:12]
+        """Keep *held* under its id, and let go of the chat used longest ago."""
+        named = held.chat.id
         with self._lock:
             self._held[named] = held
             while len(self._held) > MAX_CHATS:
                 del self._held[next(iter(self._held))]
         return named
 
+    def _kept(self, named: str, session: Any) -> _Held:
+        """Return a chat that goes on with the chat *named* that this machine kept.
+
+        Raise ``ValueError`` when no chat of that id is kept, or when it
+        read another place.
+        """
+        store = session.chat_store()
+        kept = store.load(named) if store is not None else None
+        if kept is None:
+            raise ValueError(
+                f"No chat {named!r} is open. Ask with no 'chat' to start one."
+            )
+        if kept.place != session.place:
+            raise ValueError(
+                f"The chat {named!r} is about another tree. Start a new chat."
+            )
+        session.prepare(False)
+        return _Held(session, False, named, chat_log.resumed(kept))
+
     def _open(self, named: str, session: Any) -> _Held:
         """Return the chat *named*, and count it as the one used last."""
         with self._lock:
             held = self._held.pop(named, None)
-            if held is None:
-                raise ValueError(
-                    f"No chat {named!r} is open. Ask with no 'chat' to start one."
-                )
+        if held is None:
+            held = self._kept(named, session)
+        with self._lock:
             self._held[named] = held
+            while len(self._held) > MAX_CHATS:
+                del self._held[next(iter(self._held))]
         if held.session is not session:
             raise ValueError(
                 f"The chat {named!r} is about another tree. Start a new chat."

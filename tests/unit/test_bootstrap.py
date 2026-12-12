@@ -2337,3 +2337,16 @@ class TestPathRules:
     def test_with_no_files_only_the_globs_give_labels(self) -> None:
         labels_of = bootstrap.build_labels(Settings(path_labels=("gen=gen",)))
         assert labels_of(Path("/p/gen/a.c")) == {"gen"}
+
+
+class TestChatStore:
+    def test_chats_are_kept_in_the_data_directory(self) -> None:
+        from ish import paths
+        from ish.adapters.chat_store import ChatFolder
+
+        store = bootstrap.build_chat_store(Settings())
+        assert isinstance(store, ChatFolder)
+        assert store._folder == paths.data_dir() / "chats"
+
+    def test_keep_chats_off_keeps_none(self) -> None:
+        assert bootstrap.build_chat_store(Settings(keep_chats=False)) is None

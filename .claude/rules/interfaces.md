@@ -45,7 +45,7 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   mode of `cli/chat.py` otherwise. Both run the `Chat` use case, and the
   window and the GUI share `interfaces/conversation.py`. Each reply goes through `ask` with a `Reading`, so the
   grounding of an answer holds for each turn. The history never reaches
-  disk, or the model as a source. Only the parts of an answer that cite a
+  the model as a source. Only the parts of an answer that cite a
   chunk enter it. A follow-up searches for the query the rerank model
   writes from the history, through `query_for()` of the session, and the
   last question with the new one when no model can write it. A server
@@ -106,6 +106,17 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   the config of Neovim. It prints the line to add.
 - A file that a target copies lives under `src/ish/interfaces/clients/`
   and ships in the package. `TestThePackageShipsItsClients` checks it.
+
+## Kept chats
+
+- Every chat keeps its turns through `chat_log.recorder()`, the one
+  place that writes a chat: the chat of the TUI, the line chat, the GUI,
+  and the `chat` tool. The store comes from the session, through
+  `bootstrap.build_chat_store()`.
+- A kept chat holds each question, its answer, and the path and lines of
+  each source. It holds no text of a source.
+- A chat of a server is kept on this machine. A server over HTTP keeps
+  no chat of a client, and offers no `chats` tool.
 
 ## Update
 
@@ -187,7 +198,8 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 - `chat` is one turn of the `Chat` use case in a call, on a server on
   stdio alone. `interfaces/mcp/chats.py` holds the chats of a host by
   the id the first reply gave, at most `MAX_CHATS` of them, in the
-  process and never on disk. A chat stays with the tree it started on.
+  process. A chat stays with the tree it started on. An id that is not
+  open goes on with the chat of that id that this machine kept.
 - With `remote` set, `ish mcp` on stdio reads the tree and the server.
   Each tool of `ROUTED` takes `source`, and `IshTools.side()` alone
   decides where a call goes. A call to the server goes to the tools of

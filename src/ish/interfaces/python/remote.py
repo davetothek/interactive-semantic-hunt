@@ -201,6 +201,15 @@ class RemoteIsh:
         self._texts = {c: t for c, t in self._texts.items() if c in read}
         return answer
 
+    @property
+    def place(self) -> str:
+        """Return the place a chat of this session reads: the URL of the server."""
+        return self.settings.remote
+
+    def chat_store(self) -> Any:
+        """Return the store of the chats of the user, or None when none are kept."""
+        return bootstrap.build_chat_store(self.settings)
+
     def query_for(self, question: str, history: str) -> str:
         """Return one search query for *question* of a chat, given its *history*.
 

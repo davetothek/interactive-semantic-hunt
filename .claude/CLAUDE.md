@@ -86,6 +86,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Port | `src/ish/application/ports/authenticator.py` | `Authenticator` and `SignIn` Protocols, `Identity`, and the two refusals of a sign-in |
 | Port | `src/ish/application/ports/login_store.py` | `LoginStore` Protocol and `Login`, the hash of a login token as a server keeps it |
 | Port | `src/ish/application/ports/login.py` | `Login` Protocol, `SignedIn`, and `LoginError`: sign this machine in to a server |
+| Port | `src/ish/application/ports/chat_store.py` | `ChatStore` Protocol and `StoredChat`: the chats a user keeps |
 | Application | `src/ish/application/files.py` | `Files`: read a file from the disk, or from the source whose root holds it, and name each source, place, and folder |
 | Application | `src/ish/application/named_sources.py` | `NamedSource`, `parse_sources()`: the places of the `sources` option |
 | Application | `src/ish/application/scan.py` | Scan use case: discover, accept, parse |
@@ -135,6 +136,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Adapter | `src/ish/adapters/authenticator/token.py` | The static token of the operator |
 | Adapter | `src/ish/adapters/authenticator/ldap.py` | A bind to an LDAP directory, by a name made from the user name or found by a service account, with python-ldap of the `ldap` extra |
 | Adapter | `src/ish/adapters/login_store/file.py` | The logins of a server, as a file of JSON lines in the data directory |
+| Adapter | `src/ish/adapters/chat_store/file.py` | The chats of a user, as one JSON file each in the data directory |
 | Adapter | `src/ish/adapters/login/http.py` | Sign in on the path beside `/mcp`, and keep the login token |
 | Adapter | `src/ish/adapters/_logins.py` | The login tokens of this machine, one for each server, in a file only the user can read |
 | Adapter | `src/ish/adapters/chunk_source/mcp.py` | Chunks from the index of an ish server, over MCP |
@@ -166,6 +168,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/tui/app.py` | Textual TUI (`ish -i`) |
 | Interface | `src/ish/interfaces/tui/chat.py` | The chat of `ish chat` on a terminal, with its sources beside it |
 | Interface | `src/ish/interfaces/conversation.py` | One chat as a window shows it: each reply, and its sources apart |
+| Interface | `src/ish/interfaces/chat_log.py` | Keep each chat of every front end, list the kept chats, and go on with one |
 | Interface | `src/ish/interfaces/service.py` | ish serve as a service of the user: systemd, launchd, and the Task Scheduler, and the trees of `serve_trees` |
 | Interface | `src/ish/interfaces/cli/service.py` | `ish service` entry point |
 | Interface | `src/ish/interfaces/config_file.py` | Write one option to a config file and keep its comments |

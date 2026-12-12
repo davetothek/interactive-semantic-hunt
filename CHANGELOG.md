@@ -10,6 +10,13 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- ish keeps each chat on this machine: the last 200, for 90 days. `/chats`
+  lists the chats of the tree in `ish chat`, and `/resume N` shows one
+  again and goes on with it. The window has a history button in its Chat
+  view, and `ish mcp` a `chats` tool that lists the chats and gives one
+  in full. A follow-up of a kept chat reads its history. A chat holds no
+  text of a source. `keep_chats = false` turns it off.
+
 - ish says when a newer version is out. It asks PyPI at most once a
   day, on a thread, so a search never waits. The window shows an Update
   button, the picker a notice, and `ish doctor` and `ish --version` a
