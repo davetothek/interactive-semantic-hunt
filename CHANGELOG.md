@@ -8,6 +8,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Fixed
+
+- The `chats` tool of `ish mcp` failed with the word `chats` for a call
+  to the server. The server handler of the tool was missing.
+
 ## 0.18.0 - 2026-12-13
 
 ### Added
