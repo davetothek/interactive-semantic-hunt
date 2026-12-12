@@ -37,6 +37,7 @@ from ish.domain.match import Match
 from ish.interfaces import doctor, heartbeat, updates
 from ish.interfaces import install as installs
 from ish.interfaces import service as services
+from ish.interfaces import setup as setups
 from ish.interfaces.gui import app, editor, launcher
 from ish.interfaces.gui import state as gui_state
 from ish.settings import WINDOW, Settings
@@ -253,6 +254,12 @@ def simulate(
     window.setdefault("install_targets", lambda _tree: {})
     # No test asks PyPI, or finds an update it did not set up.
     window.setdefault("find_update", lambda: None)
+    # No test reads the setup of the machine it runs on.
+    window.setdefault("setup_steps", [])
+    window.setdefault("load", Settings)
+    # A window with no state and no config opens on Setup. A test opens
+    # on the view it names, or on the default one.
+    window.setdefault("first_run", False)
     built = app.Window(
         session, config_path=tmp_path / "config.toml", debounce_ms=0, **window
     )
@@ -2872,3 +2879,91 @@ class TestUpdate:
             assert window.update is None
 
         simulate(FakeSession(), test, tmp_path, find_update=None)
+
+
+class TestSetupSteps:
+    """The Setup view takes the steps of ish setup, above the targets."""
+
+    @staticmethod
+    def steps(written: list) -> list[setups.Step]:
+        held: dict[str, str] = {}
+
+        def apply(s, c, typed):
+            if c.value == "boom":
+                raise ValueError("no way")
+            held["remote"] = typed
+            written.append((c.value, typed))
+            return [f"remote = {typed}"]
+
+        return [
+            setups.Step(
+                "server",
+                "Server",
+                "Does your team keep a tree on a server?",
+                lambda s: setups.Standing(bool(held), "done" if held else "No server."),
+                lambda s: [
+                    setups.Choice(setups.TYPED, "Name a server", "the URL", True),
+                    setups.Choice("boom", "Break"),
+                ],
+                apply,
+                typed_label="URL",
+            ),
+            setups.Step(
+                "broken",
+                "Broken",
+                "?",
+                lambda s: (_ for _ in ()).throw(OSError("down")),
+                lambda s: [],
+                lambda s, c, t: [],
+            ),
+        ]
+
+    def test_a_step_is_applied_and_shown_done(self, tmp_path: Path) -> None:
+        written: list = []
+
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                await window.show_setup()
+            await user.should_see("No server.")
+            await user.should_see("The check failed: down")
+            user.find(marker="step-typed-server").type("https://ish.example.com/mcp")
+            user.find(marker="step-apply-server").click()
+            for _ in range(100):
+                if written:
+                    break
+                await asyncio.sleep(0.02)
+            assert written == [(setups.TYPED, "https://ish.example.com/mcp")]
+            await user.should_see("remote = https://ish.example.com/mcp")
+            await user.should_not_see(marker="step-apply-server")
+
+        simulate(FakeSession(), test, tmp_path, setup_steps=self.steps(written))
+
+    def test_a_refused_choice_says_why(self, tmp_path: Path) -> None:
+        steps = self.steps([])
+        offer = steps[0].offer
+        steps[0].offer = lambda s: [
+            setups.Choice(c.value, c.label, c.note, c.value == "boom") for c in offer(s)
+        ]
+
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                await window.show_setup()
+            user.find(marker="step-apply-server").click()
+            await user.should_see("Not done: no way")
+
+        simulate(FakeSession(), test, tmp_path, setup_steps=steps)
+
+    def test_a_first_window_opens_on_setup(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            assert window.view == "setup"
+
+        simulate(FakeSession(), test, tmp_path, first_run=None)
+
+    def test_the_defaults_read_the_real_steps(self, tmp_path: Path) -> None:
+        window = app.Window(
+            FakeSession(),
+            config_path=tmp_path / "config.toml",
+            state_path=tmp_path / "gui.json",
+        )
+        assert [s.name for s in window._steps] == ["embedding", "answers", "server"]
+        assert window._load().remote == ""

@@ -73,6 +73,7 @@ _DESCRIPTION = {
         "                        Neovim, VS Code, or Claude Code.\n"
         "  uninstall TARGET ...  Remove what install set up.\n"
         "  service [ACTION]      Run ish serve as a service of the user.\n"
+        "  setup [STEP]          Set up search, answers, and a server.\n"
         "  doctor [PATH]         Check the setup, and say how to fix it.\n"
         "  update [--check]      Install the newest ish, as it was installed.\n"
         "\n"

@@ -40,6 +40,7 @@ from ish.domain.match import Match
 from ish.interfaces import doctor, heartbeat, updates
 from ish.interfaces import install as installs
 from ish.interfaces import service as services
+from ish.interfaces import setup as setups
 from ish.interfaces.conversation import Conversation
 from ish.interfaces.copies import opening
 from ish.interfaces.format import LEXERS, display_path, preview_title, symbol_of
@@ -174,6 +175,9 @@ class Window:
         install_targets: Callable[[Path], Mapping[str, Any]] | None = None,
         find_update: Callable[[], updates.Update | None] | None = None,
         apply_update: Callable[[updates.Update], bool] | None = None,
+        setup_steps: Sequence[Any] | None = None,
+        load: Callable[[], Any] | None = None,
+        first_run: bool | None = None,
         native: bool = False,
         desktop_dark: bool | None = None,
         debounce_ms: int | None = None,
@@ -192,6 +196,12 @@ class Window:
             self.view = settings.gui_view
         else:
             self.view = self.state.view if self.state.view in NAMES else "search"
+        # A first window, with no state and no config of the user, opens
+        # on the steps that set ish up.
+        if first_run is None:
+            first_run = not self._state_path.exists() and not config_path.exists()
+        if first_run:
+            self.view = "setup"
         self.sidebar = self.state.sidebar
         self.code_style = settings.gui_code_style
         # The code styles whose colors the page holds already.
@@ -253,6 +263,14 @@ class Window:
         self._apply_update = apply_update or updates.apply
         self._updater = DaemonWorker("ish-gui-update")
         self.update: updates.Update | None = None
+        # The steps of ish setup, which write to the config of the user,
+        # and the settings they read, read again after each step.
+        self._steps = (
+            list(setup_steps)
+            if setup_steps is not None
+            else setups.steps(path=config_path)
+        )
+        self._load = load or (lambda: _load_settings(session.path))
         self.native = native
         self.trees = [t for t in self.state.trees if t != str(session.path)]
         self.trees.insert(0, str(session.path))
@@ -605,8 +623,8 @@ class Window:
         with ui.column().classes("w-full max-w-4xl mx-auto gap-2"):
             ui.label("Setup").classes("text-xl")
             ui.label(
-                "What works beside ish, as ish install sets it up. Each one "
-                "writes below your home directory alone."
+                "Search, answers, and a server, as ish setup asks them, then "
+                "what works beside ish, as ish install sets it up."
             ).classes("ish-muted text-sm")
             self.setup_list = ui.column().classes("w-full gap-1").mark("setup")
 
@@ -1558,14 +1576,93 @@ class Window:
         found = self._targets(self.session.path)
         return [(target, target.state()) for target in found.values()]
 
+    def _read_steps(self) -> list[tuple[Any, Any, list[Any], Any]]:
+        """Return each step of ish setup, how it stands, and what it offers."""
+        settings = self._load()
+        read = []
+        for step in self._steps:
+            try:
+                stood = step.stand(settings)
+            except Exception as exc:
+                stood = setups.Standing(False, f"The check failed: {exc}")
+            read.append((step, stood, step.offer(settings), settings))
+        return read
+
     async def show_setup(self) -> None:
-        """List each target of ish install: its state, and what it can do."""
+        """List the steps of ish setup, then each target of ish install."""
         loop = asyncio.get_running_loop()
+        steps = await self._lister.submit(loop, self._read_steps)
         read = await self._lister.submit(loop, self._read_setup)
         self.setup_list.clear()
         with self.setup_list:
+            for step, stood, choices, settings in steps:
+                self._step_row(step, stood, choices, settings)
+            ui.separator()
             for target, state in read:
                 self._setup_row(target, state)
+
+    def _step_row(
+        self, step: Any, stood: Any, choices: list[Any], settings: Any
+    ) -> None:
+        name = step.name
+        with ui.row().classes("w-full items-start no-wrap gap-3 ish-setting"):
+            ui.icon(SETUP_ICONS[True, stood.done]).classes(
+                f"ish-level-{doctor.OK if stood.done else doctor.WARN} text-xl"
+            )
+            with ui.column().classes("grow gap-1 min-w-0"):
+                ui.label(step.title).classes("font-medium")
+                ui.label(stood.detail).classes("text-sm").mark(f"step-state-{name}")
+                said = self._setup_said.get(f"step:{name}")
+                if said:
+                    ui.label("\n".join(said)).classes("text-sm ish-said").mark(
+                        f"step-said-{name}"
+                    )
+                if stood.done:
+                    return
+                ui.label(step.prompt).classes("ish-muted text-sm")
+                options = {c.value: c.label for c in choices}
+                first = next((c.value for c in choices if c.recommended), None)
+                picked = (
+                    ui.radio(options, value=first)
+                    .props("dense")
+                    .mark(f"step-choice-{name}")
+                )
+                notes = {c.value: c.note for c in choices}
+                note = ui.label(notes.get(first or "", "")).classes("ish-muted text-sm")
+                picked.on_value_change(lambda e: note.set_text(notes.get(e.value, "")))
+                typed = (
+                    ui.input(placeholder=step.typed_label)
+                    .props("outlined dense")
+                    .classes("w-96")
+                    .mark(f"step-typed-{name}")
+                )
+                typed.bind_visibility_from(
+                    picked, "value", backward=lambda v: v == setups.TYPED
+                )
+
+                async def take() -> None:
+                    chosen = next((c for c in choices if c.value == picked.value), None)
+                    if chosen is not None:
+                        await self.take_step(step, chosen, typed.value or "", settings)
+
+                ui.button("Apply", on_click=take).props("no-caps").mark(
+                    f"step-apply-{name}"
+                )
+
+    async def take_step(
+        self, step: Any, chosen: Any, typed: str, settings: Any
+    ) -> None:
+        """Apply *chosen* for *step*, and show the steps again."""
+        loop = asyncio.get_running_loop()
+        try:
+            said = await self._lister.submit(loop, step.apply, settings, chosen, typed)
+        except Exception as exc:
+            # The list outlives the button, which a redraw may remove.
+            with self.setup_list:
+                ui.notify(f"Not done: {exc}", type="negative", multi_line=True)
+            return
+        self._setup_said[f"step:{step.name}"] = said
+        await self.show_setup()
 
     def _setup_row(self, target: Any, state: Any) -> None:
         name = target.name
@@ -1978,6 +2075,13 @@ def needs_login(exc: BaseException) -> bool:
     a sign-in mends: no token yet, and a login the server refused.
     """
     return "ish remote login" in str(exc)
+
+
+def _load_settings(path: Path) -> Any:
+    """Return the settings of the tree at *path*, read again from the files."""
+    from ish.settings import load_settings
+
+    return load_settings(start=path)
 
 
 def _login_desk(settings: Any) -> Any:

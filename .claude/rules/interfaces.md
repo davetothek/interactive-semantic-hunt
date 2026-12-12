@@ -119,6 +119,17 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 - Run a command only for a tool that installed ish from PyPI. For any
   other install, say what is out and run nothing.
 
+## Setup
+
+- `src/ish/interfaces/setup.py` alone defines the steps of the setup.
+  `ish setup`, the Setup view of the GUI, and `ish setup --status --json`
+  for the VS Code extension read them. A front end adds no step.
+- With no flag, a step takes its recommended choice and asks nothing.
+- The Answers step says where an answer sends text before it sets a
+  model.
+- No URL of a real server goes into the docs, the tests, or a commit.
+  Write `https://ish.example.com/mcp`.
+
 ## GUI
 
 - NiceGUI, pywebview, and tomlkit load only in `ish gui`. A search must
