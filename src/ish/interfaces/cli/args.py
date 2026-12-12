@@ -7,13 +7,28 @@ and ``ish.toml`` always accept the same option set.
 import argparse
 import os
 import sys
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
 from ish import bootstrap
-from ish.settings import CONFIG_OPTION, SECTIONS, Settings, load_settings
+from ish.settings import (
+    ANSWERS,
+    CONFIG_OPTION,
+    EMBEDDING,
+    INDEXED,
+    MAINTENANCE,
+    OUTPUT,
+    PICKER,
+    SECTIONS,
+    STORAGE,
+    Settings,
+    load_settings,
+)
+from ish.settings import (
+    SEARCH as SEARCHING,
+)
 
 # The commands of the search program. One of them as the first word says
 # what the run does. A line with no command is a search, or a listing when
@@ -42,21 +57,30 @@ _USAGE = {
 
 _DESCRIPTION = {
     "": (
-        "Search code and documents by meaning, or list what they hold.\n"
+        "Search code and documents by meaning, and answer questions from them.\n"
         "A command as the first word does one thing:\n"
         "\n"
         "  search QUERY [PATH]   Search, also for a query that names a command.\n"
         "  ask QUESTION [PATH]   Answer a question, with the sources it cites.\n"
-        "  pick [PATH]           Open the interactive picker.\n"
-        "  index [PATH]          Build or refresh the index of a tree.\n"
         "  chat [PATH]           Chat about the files, with the sources cited.\n"
+        "  pick [PATH]           Open the interactive picker.\n"
+        "  gui [PATH]            Open the desktop window. Also: ish-gui\n"
         "  list [KIND] [PATH]    List chunks, sources, labels, or types.\n"
-        "  remote COMMAND ...    Search, or ask, the tree of a server.\n"
+        "  index [PATH]          Build or refresh the index of a tree.\n"
+        "  remote COMMAND ...    Search, ask, or chat with the tree of a server.\n"
+        "\n"
+        "  install [TARGET ...]  Set up the service, a launcher, completion,\n"
+        "                        Neovim, VS Code, or Claude Code.\n"
+        "  uninstall TARGET ...  Remove what install set up.\n"
+        "  service [ACTION]      Run ish serve as a service of the user.\n"
+        "  doctor [PATH]         Check the setup, and say how to fix it.\n"
+        "\n"
         "  mcp                   Serve the tools over MCP. Also: ish-mcp\n"
         "  serve [TREE]          Keep the indexes of a tree current. Also: ish-serve\n"
         "  complete TEXT [PATH]  Finish a filter word. Also: ish-complete\n"
         "\n"
-        "`ish command --help` shows what a command accepts."
+        "`ish COMMAND --help` shows what a command accepts. With no command,\n"
+        "the line searches, as `ish search` does."
     ),
     SEARCH: (
         "Search code and documents by meaning. The first word is the query,\n"
@@ -85,10 +109,25 @@ _DESCRIPTION = {
 }
 
 _EPILOG = (
-    "Every option in the sections above can also be set in a config file:\n"
-    "~/.config/ish/config.toml, or .ish/config.toml in a tree, with the name\n"
-    "written in snake_case."
+    "The help shows the options of this command. `ish --help-all` shows\n"
+    "every option, and each command takes them all. Every option can also\n"
+    "be set in a config file: ~/.config/ish/config.toml, or .ish/config.toml\n"
+    "in a tree, with the name written in snake_case."
 )
+
+# The sections of the options each command shows in its help. A command
+# takes every option, and `--help-all` shows them, but a help of 360
+# lines hid the few that a command reads.
+_SHOWN = {
+    # The overview names the commands. `ish search --help` has the filters.
+    "": (),
+    SEARCH: (SEARCHING, OUTPUT),
+    ASK: (SEARCHING, ANSWERS, OUTPUT),
+    PICK: (SEARCHING, PICKER),
+    INDEX: (INDEXED, EMBEDDING, STORAGE, MAINTENANCE),
+    CHAT: (SEARCHING, ANSWERS),
+    LIST: (SEARCHING, OUTPUT),
+}
 
 # Options whose accepted values come from a registry rather than a literal.
 _DYNAMIC_CHOICES = {
@@ -128,6 +167,7 @@ def add_settings_options(
     *,
     renamed: Mapping[str, str] | None = None,
     any_value: Collection[str] = (),
+    shown: Collection[str] | None = None,
 ) -> None:
     """Add one command-line flag for every configurable setting, by section.
 
@@ -136,7 +176,8 @@ def add_settings_options(
     settings, for a command that most settings do not reach. *renamed*
     gives a setting the flag that this command calls it by. A setting in
     *any_value* takes every value, where another machine decides which
-    values are valid.
+    values are valid. With *shown*, the help shows the options of those
+    sections alone, and the parser still takes the others.
     """
     renamed = renamed or {}
     groups = {title: parser.add_argument_group(title) for title in SECTIONS}
@@ -163,18 +204,24 @@ def add_settings_options(
         help_text = meta["help"]
         if default:
             help_text = f"{help_text} (default: {default})"
+        if shown is not None and meta["section"] not in shown:
+            help_text = argparse.SUPPRESS
 
         # Default to None so the settings loader can tell "not supplied"
         # from "supplied the same value as the default".
         group.add_argument(*flags, dest=f.name, default=None, help=help_text, **kwargs)
 
 
-def build_parser(command: str = "") -> argparse.ArgumentParser:
+def build_parser(
+    command: str = "", *, everything: bool = False
+) -> argparse.ArgumentParser:
     """Return the parser for the whole command line of *command*.
 
     Keep every flag here, so one reader sees what the command accepts
     and a test can hold the parser to the option set. The line with no
-    command also takes the flags that ``ask`` and ``pick`` replace.
+    command also takes the flags that ``ask`` and ``pick`` replace. The
+    help shows the sections of the command, or every one with
+    *everything*.
     """
     parser = argparse.ArgumentParser(
         prog=f"ish {command}" if command else "ish",
@@ -247,7 +294,8 @@ def build_parser(command: str = "") -> argparse.ArgumentParser:
         metavar="PATH",
         help="Read options from this file instead of searching upward for one.",
     )
-    add_settings_options(parser)
+    add_settings_options(parser, shown=None if everything else _SHOWN[command])
+    add_help_all(parser, lambda: build_parser(command, everything=True))
     parser.add_argument(
         "-V",
         "--version",
@@ -255,6 +303,48 @@ def build_parser(command: str = "") -> argparse.ArgumentParser:
         help="show program's version number and exit",
     )
     return parser
+
+
+def add_help_all(
+    parser: argparse.ArgumentParser, everything: Callable[[], argparse.ArgumentParser]
+) -> None:
+    """Add ``--help-all``, which prints the help of the parser *everything* builds.
+
+    A program whose help shows the options of one command builds, with
+    *everything*, the same parser with every section shown.
+    """
+    parser.add_argument(
+        "--help-all",
+        action=_HelpAllAction,
+        everything=everything,
+        help="show every option, also those of other commands, and exit",
+    )
+
+
+class _HelpAllAction(argparse.Action):
+    """Print the help with every option, and exit."""
+
+    def __init__(
+        self,
+        option_strings: Sequence[str],
+        dest: str,
+        everything: Callable[[], argparse.ArgumentParser],
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(
+            option_strings, dest, nargs=0, default=argparse.SUPPRESS, **kwargs
+        )
+        self._everything = everything
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: Any,
+        option_string: str | None = None,
+    ) -> None:
+        self._everything().print_help()
+        parser.exit()
 
 
 class _VersionAction(argparse.Action):

@@ -62,8 +62,10 @@ _ish() {
 
   case $cur in
     -*)
+      # Every flag, which --help-all lists. An ish from before it lists
+      # them in --help.
       local flags
-      flags=$(ish --help 2>/dev/null | grep -oE -- '(^|[ ,[])--?[a-z][a-z-]*' | tr -d ' ,[' | sort -u)
+      flags=$({ ish --help-all || ish --help; } 2>/dev/null | grep -oE -- '(^|[ ,[])--?[a-z][a-z-]*' | tr -d ' ,[' | sort -u)
       COMPREPLY=($(compgen -W "$flags" -- "$cur"))
       return
       ;;
