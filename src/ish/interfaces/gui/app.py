@@ -15,6 +15,7 @@ query is answered from what the index already holds.
 import asyncio
 import json
 import logging
+import multiprocessing
 import os
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -1865,6 +1866,13 @@ class Window:
             box.set_value(bool(text) and any(text in n for n in names))
 
 
+def close_windows(children: Callable[[], list[Any]] | None = None) -> None:
+    """Stop each process this one started, the window of pywebview among them."""
+    for child in (children or multiprocessing.active_children)():
+        child.terminate()
+        child.join(timeout=2)
+
+
 def needs_login(exc: BaseException) -> bool:
     """Return True when *exc* says the person must sign in to the server.
 
@@ -1927,8 +1935,17 @@ def run(session: Any, *, config_path: Path, native: bool) -> None:
 
     With *native*, show a desktop window. Otherwise open a tab of the web
     browser of this machine. Either way, listen on the loopback address
-    alone.
+    alone, on a port that is free: a second window, or any program that
+    holds a port, made a fixed one fail.
     """
+    from nicegui import app as served
+    from nicegui import native as natively
+
+    # Close the window when the server stops. The server ends the process
+    # by its stop signal, which skips the exit hooks that would close it,
+    # and the window lived on, empty.
+    # NiceGUI hands a hook of one parameter the app, so it gets none.
+    served.on_shutdown(lambda: close_windows())
     window = Window(
         session,
         config_path=config_path,
@@ -1942,6 +1959,7 @@ def run(session: Any, *, config_path: Path, native: bool) -> None:
         dark=theme.dark_of(window.mode, window.desktop_dark),
         native=native,
         host="127.0.0.1",
+        port=natively.find_open_port(),
         reload=False,
         show_welcome_message=False,
         window_size=(1280, 800) if native else None,

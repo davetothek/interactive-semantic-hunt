@@ -2,6 +2,8 @@
 
 import builtins
 import logging
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -152,3 +154,226 @@ class TestInstallLauncher:
         with caplog.at_level(logging.ERROR, logger="ish"):
             assert gui.main([str(tmp_path), "--install-launcher"]) == 1
         assert "could not make the shortcut" in caplog.text
+
+
+class Asked:
+    """Answer the questions of the offer, and keep what it wrote."""
+
+    def __init__(self, *answers: str) -> None:
+        self.answers = list(answers)
+        self.lines: list[str] = []
+
+    def ask(self, question: str) -> str:
+        self.lines.append(question)
+        return self.answers.pop(0)
+
+    def write(self, text: str) -> None:
+        self.lines.append(text)
+
+
+class TestOffer:
+    """A machine with no window library said so, and installed nothing."""
+
+    @pytest.fixture()
+    def planned(self, monkeypatch) -> list[str]:
+        from ish.interfaces import extras
+
+        asked: list[str] = []
+
+        def plan(extra: str) -> extras.Plan:
+            asked.append(extra)
+            return extras.Plan(["pipx", "inject", "ish", extra], lasting=True)
+
+        monkeypatch.setattr(extras, "plan", plan)
+        return asked
+
+    @staticmethod
+    def worked(words, check):
+        return subprocess.CompletedProcess(words, 0)
+
+    @pytest.mark.parametrize(
+        ("answer", "extra"), [("", "gui-qt"), ("1", "gui-qt"), ("2", "gui-gtk")]
+    )
+    def test_linux_asks_for_qt_or_gtk(self, planned, answer: str, extra: str) -> None:
+        asked = Asked(answer)
+        done = gui.offer(
+            window_library=False,
+            platform="linux",
+            ask=asked.ask,
+            write=asked.write,
+            run=self.worked,
+        )
+        assert done is True
+        assert planned == [extra]
+        assert any("Qt:" in line for line in asked.lines)
+        assert any(line.startswith("Running: pipx inject") for line in asked.lines)
+
+    @pytest.mark.parametrize("answer", ["3", "x"])
+    def test_linux_can_say_no(self, planned, answer: str) -> None:
+        asked = Asked(answer)
+        assert (
+            gui.offer(
+                window_library=True, platform="linux", ask=asked.ask, write=asked.write
+            )
+            is False
+        )
+        assert planned == []
+        assert any("open it in the browser" in line for line in asked.lines)
+
+    def test_with_no_library_the_last_choice_is_not_now(self, planned) -> None:
+        asked = Asked("3")
+        gui.offer(
+            window_library=False, platform="linux", ask=asked.ask, write=asked.write
+        )
+        assert any("not now" in line for line in asked.lines)
+
+    @pytest.mark.parametrize(
+        ("answer", "done"), [("", True), ("yes", True), ("n", False)]
+    )
+    def test_macos_and_windows_ask_for_the_extra_alone(
+        self, planned, answer: str, done: bool
+    ) -> None:
+        asked = Asked(answer)
+        result = gui.offer(
+            window_library=False,
+            platform="darwin",
+            ask=asked.ask,
+            write=asked.write,
+            run=self.worked,
+        )
+        assert result is done
+        assert planned == (["gui"] if done else [])
+
+    def test_an_install_that_fails_gives_the_command_to_run(self, planned) -> None:
+        asked = Asked("1")
+
+        def failed(words, check):
+            return subprocess.CompletedProcess(words, 1)
+
+        assert (
+            gui.offer(
+                window_library=False,
+                platform="linux",
+                ask=asked.ask,
+                write=asked.write,
+                run=failed,
+            )
+            is False
+        )
+        assert any("Run it by hand: pipx inject" in line for line in asked.lines)
+
+    def test_an_install_an_upgrade_may_undo_says_so(self, monkeypatch) -> None:
+        from ish.interfaces import extras
+
+        monkeypatch.setattr(
+            extras, "plan", lambda extra: extras.Plan(["uv"], lasting=False)
+        )
+        asked = Asked("1")
+        gui.offer(
+            window_library=False,
+            platform="linux",
+            ask=asked.ask,
+            write=asked.write,
+            run=self.worked,
+        )
+        assert any("An upgrade of ish may remove it" in line for line in asked.lines)
+
+
+class TestStartAgain:
+    """After the install, the window starts in an interpreter that imports it."""
+
+    @staticmethod
+    def no_window_library(monkeypatch) -> None:
+        real = builtins.__import__
+
+        def refuse(name, globals_=None, locals_=None, fromlist=(), level=0):
+            if name == "ish.interfaces.gui" and "app" in (fromlist or ()):
+                raise ImportError("No module named 'nicegui'")
+            return real(name, globals_, locals_, fromlist, level)
+
+        monkeypatch.setattr(builtins, "__import__", refuse)
+
+    def test_with_no_library_the_offer_installs_and_starts_again(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        self.no_window_library(monkeypatch)
+        offered: list[bool] = []
+        started: list[list[str]] = []
+
+        def ask_first(*, window_library: bool) -> bool:
+            offered.append(window_library)
+            return True
+
+        code = gui.main(
+            [str(tmp_path)],
+            ask_first=ask_first,
+            interactive=lambda: True,
+            again=lambda program, words: started.append(words),
+        )
+        assert code == 0
+        assert offered == [False]
+        assert started == [[sys.executable, "-m", gui.MODULE, str(tmp_path)]]
+
+    def test_with_no_library_a_refusal_names_the_extra(
+        self, tmp_path: Path, monkeypatch, caplog
+    ) -> None:
+        self.no_window_library(monkeypatch)
+        with caplog.at_level(logging.ERROR, logger="ish"):
+            code = gui.main(
+                [str(tmp_path)],
+                ask_first=lambda **_kw: False,
+                interactive=lambda: True,
+            )
+        assert code == 1
+        assert "[gui]" in caplog.text
+
+    def test_linux_with_no_toolkit_offers_one(
+        self, tmp_path: Path, shown, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(gui, "toolkit", lambda: "")
+        monkeypatch.setattr(gui.sys, "platform", "linux")
+        offered: list[bool] = []
+        started: list[list[str]] = []
+
+        def ask_first(*, window_library: bool) -> bool:
+            offered.append(window_library)
+            return True
+
+        code = gui.main(
+            [str(tmp_path)],
+            ask_first=ask_first,
+            interactive=lambda: True,
+            again=lambda program, words: started.append(words),
+        )
+        assert (code, offered, shown) == (0, [True], [])
+        assert started[0][-1] == str(tmp_path)
+
+    def test_linux_with_no_toolkit_and_a_no_opens_a_tab(
+        self, tmp_path: Path, shown, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(gui, "toolkit", lambda: "")
+        monkeypatch.setattr(gui.sys, "platform", "linux")
+        code = gui.main(
+            [str(tmp_path)], ask_first=lambda **_kw: False, interactive=lambda: True
+        )
+        assert code == 0
+        assert shown[0]["native"] is False
+
+    def test_a_launcher_with_no_terminal_is_asked_nothing(
+        self, tmp_path: Path, shown, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(gui, "toolkit", lambda: "")
+        monkeypatch.setattr(gui.sys, "platform", "linux")
+
+        def never(**_kw) -> bool:
+            raise AssertionError("asked with no terminal")
+
+        assert (
+            gui.main([str(tmp_path)], ask_first=never, interactive=lambda: False) == 0
+        )
+        assert shown[0]["native"] is False
+
+    def test_a_terminal_is_one_that_reads_and_writes(self, monkeypatch) -> None:
+        monkeypatch.setattr(gui.sys.stdin, "isatty", lambda: True, raising=False)
+        monkeypatch.setattr(gui.sys.stdout, "isatty", lambda: False, raising=False)
+        assert gui._on_a_terminal() is False

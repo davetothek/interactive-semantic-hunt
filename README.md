@@ -19,8 +19,14 @@ Nothing in that install compiles: the default backend reaches Ollama over
 HTTP with the standard library. A backend that runs the model in this
 process is an extra — `[llama]` for llama.cpp, `[st]` for
 sentence-transformers. A server that signs users in to an LDAP directory
-needs `[ldap]`. The desktop window needs `[gui]`, and on Linux
-`[gui-qt]` or `[gui-gtk]` to draw it.
+needs `[ldap]`. The desktop window needs `[gui]`:
+
+```sh
+pipx install 'interactive-semantic-hunt[gui]'
+```
+
+On Linux the window draws with Qt or GTK. The first `ish gui` asks which
+one, and installs it.
 
 The default embedding backend is Ollama, which keeps the model resident so no
 run pays a model load. Start the daemon once:

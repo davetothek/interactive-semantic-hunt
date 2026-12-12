@@ -601,9 +601,11 @@ monochrome, the preview included, whatever theme is chosen.
 `ish gui` opens a desktop window of a tree. Install the `gui` extra first:
 
 ```sh
-pip install 'interactive-semantic-hunt[gui]'
+pipx install 'interactive-semantic-hunt[gui]'
 ish gui ~/src/firmware
 ```
+
+When the extra is missing, `ish gui` on a terminal offers to install it.
 
 The icon bar on the left changes the view:
 
@@ -670,16 +672,19 @@ each side, and the trees opened last in
 `~/.local/state/ish/gui.json`, not in the config file. `gui_view` opens a
 fixed view instead of the last one.
 
-On Linux, pywebview draws the window through Qt or GTK. Install one of
-them with the extra:
+On Linux, pywebview draws the window through Qt or GTK, and neither comes
+with `[gui]`: Qt takes about 540 MB. The first `ish gui` on a terminal
+asks which one, and installs it the way ish was installed: `uv tool
+install` again with the extra, `pipx inject`, or pip into the environment
+of ish. Then it starts the window. Install one yourself with its extra:
 
 ```sh
-pip install 'interactive-semantic-hunt[gui-qt]'   # pip installs all of it
-pip install 'interactive-semantic-hunt[gui-gtk]'  # needs libgirepository and cairo
+pipx install 'interactive-semantic-hunt[gui-qt]'   # pip installs all of it
+pipx install 'interactive-semantic-hunt[gui-gtk]'  # needs libgirepository and cairo
 ```
 
-Without them, the window opens in a tab of the web browser, and
-`--browser` asks for that tab. The system mode of the theme reads the
+Without them, and from a launcher with no terminal to ask in, the window
+opens in a tab of the web browser, and `--browser` asks for that tab. The system mode of the theme reads the
 dark preference of the desktop from `GTK_THEME`, gsettings, or the GTK
 settings file, so it follows the desktop under a window manager such as
 sway too.

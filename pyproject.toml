@@ -77,7 +77,8 @@ llama = ["llama-cpp-python>=0.2.75", "huggingface-hub>=0.23.0"]
 st = ["sentence-transformers"]
 # Signs users in to a server against an LDAP directory.
 ldap = ["python-ldap>=3.4"]
-# A desktop window on macOS and Windows, a browser tab elsewhere.
+# A desktop window on macOS and Windows. On Linux it needs Qt or GTK as
+# well, and ish gui asks which one, because Qt takes about 540 MB.
 gui = [
     "nicegui>=2.0",
     "pywebview>=5.0",
