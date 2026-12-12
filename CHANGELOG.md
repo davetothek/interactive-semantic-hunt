@@ -52,6 +52,14 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- `ish --help` names every command, `gui`, `install`, `service`, and
+  `doctor` among them. `ish COMMAND --help` shows the options that
+  command reads: `ish chat --help` is 63 lines, where it was 367. The 33
+  options that tune an answer, such as token budgets and timeouts, have
+  a section of their own. `--help-all` shows every option, and each
+  command still takes them all. The completions of zsh and bash read
+  every flag from `--help-all`.
+
 - The package says what it does on PyPI: a new description, keywords,
   the desktop systems it runs on, and the docs site as its homepage. It
   builds with the uv build backend, which ships every file of the

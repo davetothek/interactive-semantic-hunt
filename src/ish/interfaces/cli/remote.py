@@ -16,7 +16,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ish.interfaces.busy import Ticker
-from ish.interfaces.cli.args import LISTED, add_settings_options
+from ish.interfaces.cli.args import LISTED, add_help_all, add_settings_options
 from ish.interfaces.cli.main import report_step, show_answer, streamed, versions
 from ish.interfaces.format import (
     answer_usage,
@@ -28,13 +28,18 @@ from ish.interfaces.format import (
 from ish.interfaces.log import resolve_color, setup_logging
 from ish.interfaces.python.remote import RemoteIsh
 from ish.settings import (
+    ANSWERS,
     CONFIG_OPTION,
     MCP_TOKEN_ENV_VAR,
+    OUTPUT,
     REMOTE_ENV_VAR,
     Settings,
     load_settings,
     tree_files_naming_a_server,
     user_config_path,
+)
+from ish.settings import (
+    SEARCH as SEARCH_OPTIONS,
 )
 
 log = logging.getLogger("ish.cli")
@@ -119,8 +124,16 @@ _USE = (
 )
 
 
-def build_parser() -> argparse.ArgumentParser:
-    """Return the parser for the whole line after ``ish remote``."""
+# The sections of the options the help shows. --help-all shows them all.
+SHOWN = (SEARCH_OPTIONS, ANSWERS, OUTPUT)
+
+
+def build_parser(*, everything: bool = False) -> argparse.ArgumentParser:
+    """Return the parser for the whole line after ``ish remote``.
+
+    The help shows the options a person sets, or every one with
+    *everything*. The parser takes them all.
+    """
     parser = argparse.ArgumentParser(
         prog="ish remote",
         usage=_USAGE,
@@ -163,8 +176,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     # The server knows the languages of its tree, so `--lang` takes any name.
     add_settings_options(
-        parser, OPTIONS, renamed={"remote": "--url"}, any_value=("lang",)
+        parser,
+        OPTIONS,
+        renamed={"remote": "--url"},
+        any_value=("lang",),
+        shown=None if everything else SHOWN,
     )
+    add_help_all(parser, lambda: build_parser(everything=True))
     return parser
 
 
