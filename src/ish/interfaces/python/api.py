@@ -41,7 +41,7 @@ from ish.application.files import Files
 from ish.application.filters import Filters, parse_query
 from ish.application.glossary import Glossary
 from ish.application.grepable import parse_grepable
-from ish.application.named_sources import parse_sources
+from ish.application.named_sources import parse_abouts, parse_sources
 from ish.application.ports.language_model import LanguageModel
 from ish.application.ports.link import LinkResolver
 from ish.application.progress import ProgressCallback
@@ -841,12 +841,14 @@ class Ish:
     def _sources_listed(self, chunks: Sequence[Chunk]) -> list[dict[str, object]]:
         """Return each source of the configuration, with the chunks it holds."""
         named = [self.files.name_of(chunk.path) or "" for chunk in chunks]
+        abouts = parse_abouts(self.settings.source_about)
         found: list[dict[str, object]] = []
         for tree in parse_sources(self.settings.sources):
             inside = tree.name + "/"
             found.append(
                 {
                     "name": tree.name,
+                    "about": abouts.get(tree.name, ""),
                     "server": tree.kind if tree.url else "disk",
                     "where": tree.url or tree.path,
                     "revision": tree.revision,

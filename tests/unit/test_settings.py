@@ -1,6 +1,7 @@
 """Test settings resolution and the CLI/TOML option parity guarantee."""
 
 from dataclasses import fields
+from pathlib import Path
 
 import pytest
 
@@ -932,3 +933,41 @@ class TestOptionValue:
 
         with pytest.raises(KeyError):
             option_value("colour", "auto")
+
+
+class TestAboutASource:
+    """A [[sources]] table says in a sentence what its source holds."""
+
+    def test_a_table_gives_its_about_to_the_option(self, tmp_path: Path) -> None:
+        from ish.application.named_sources import parse_abouts
+
+        config = tmp_path / "config.toml"
+        config.write_text(
+            "[[sources]]\n"
+            'name = "fw"\n'
+            'url = "https://git.example.invalid/fw.git"\n'
+            'about = """IMX20A firmware,\n   the 30.Firmware folder"""\n'
+        )
+        settings = load_settings(start=tmp_path, environ={"ISH_CONFIG": str(config)})
+        assert settings.source_about == ("fw=IMX20A firmware, the 30.Firmware folder",)
+        assert parse_abouts(settings.source_about) == {
+            "fw": "IMX20A firmware, the 30.Firmware folder"
+        }
+
+    @pytest.mark.parametrize("value", ["3", '""', "[]"])
+    def test_an_about_that_is_no_text_is_refused(
+        self, tmp_path: Path, value: str
+    ) -> None:
+        config = tmp_path / "config.toml"
+        config.write_text(
+            '[[sources]]\nname = "fw"\nurl = "https://x.invalid/fw.git"\n'
+            f"about = {value}\n"
+        )
+        with pytest.raises(ConfigError, match="about takes a text"):
+            load_settings(start=tmp_path, environ={"ISH_CONFIG": str(config)})
+
+    def test_a_later_entry_for_one_name_wins_and_a_bare_one_is_skipped(self) -> None:
+        from ish.application.named_sources import parse_abouts
+
+        entries = ("fw=old", "fw=new", "noname", "=nameless", "empty=")
+        assert parse_abouts(entries) == {"fw": "new"}

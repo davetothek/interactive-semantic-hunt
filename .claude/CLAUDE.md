@@ -184,7 +184,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/cli/gui.py` | `ish gui` entry point |
 | Interface | `src/ish/interfaces/mcp/protocol.py` | MCP JSON-RPC dispatch |
 | Interface | `src/ish/interfaces/mcp/transport.py` | MCP framing: stdio, and HTTP behind a token |
-| Interface | `src/ish/interfaces/mcp/server.py` | MCP tools (`ish-mcp`) |
+| Interface | `src/ish/interfaces/mcp/server.py` | MCP tools (`ish-mcp`): this tree, and with `remote` set the server too, by the `source` of a call, and `about` |
 | Interface | `src/ish/interfaces/mcp/chats.py` | The chats of one MCP host, each continued by its id |
 | Interface | `src/ish/interfaces/mcp/remote.py` | The tools that read a server, on stdio (`ish remote mcp`) |
 
