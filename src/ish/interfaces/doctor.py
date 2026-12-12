@@ -39,7 +39,12 @@ LEVELS = (INFO, OK, WARN, FAIL)
 PACKAGE = "interactive-semantic-hunt"
 
 # The area of the report for each client that ish install copies.
-CLIENT_AREAS = {"completion": "Completion", "nvim": "Neovim", "vscode": "VS Code"}
+CLIENT_AREAS = {
+    "completion": "Completion",
+    "nvim": "Neovim",
+    "vscode": "VS Code",
+    "claude": "Claude Code",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -276,7 +281,12 @@ def check_clients(targets: Sequence[Any] | None = None) -> list[Check]:
     in a folder that the shell does not read.
     """
     report = []
-    found = targets or (installs.Completion(), installs.Nvim(), installs.Vscode())
+    found = targets or (
+        installs.Completion(),
+        installs.Nvim(),
+        installs.Vscode(),
+        installs.Claude(),
+    )
     for target in found:
         state = target.state()
         if not state.installed:
