@@ -239,9 +239,11 @@ class TestVersionNamesAnUpdate:
         path.write_text(json.dumps({"checked": time.time(), "latest": latest}))
 
     def test_a_newer_version_kept_is_named(self, capsys, monkeypatch) -> None:
-        from ish.interfaces import installed
+        """The notice compares with the version updates reads, whatever ish is."""
+        from ish.interfaces import installed, updates
 
         monkeypatch.setattr(installed, "version", lambda: "0.17.0")
+        monkeypatch.setattr(updates, "version", lambda: "0.17.0")
         self.kept("0.18.0")
         with pytest.raises(SystemExit):
             CliArgs.from_args(["--version"])
