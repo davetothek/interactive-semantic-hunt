@@ -10,6 +10,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `ish gui` offers to install what the window needs: on Linux it asks
+  for Qt or GTK, elsewhere for the `gui` extra. It installs it the way
+  ish was installed, uv, pipx, or pip, and starts the window again. The
+  docs name `[gui]` as the install of the window.
+
 - One MCP server reads this tree and the server. With `remote` set, each
   tool of `ish mcp` that reads takes `source`: `here`, `server`, or
   `auto`, the tree when it has an index and the server when it has none.
@@ -86,6 +91,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   the text of a source shows just below it.
 
 ### Fixed
+
+- A stopped `ish gui` left its window behind, empty, and a later window
+  of the same tree showed that one. The window now closes when its
+  server stops.
+- `ish gui --browser` asked for port 8080 always, and failed when a
+  program held it. The window takes a free port.
 
 - A source of a server no longer opens the page of the server, which
   asks a browser for a token it does not hold and gave 401. The window,
