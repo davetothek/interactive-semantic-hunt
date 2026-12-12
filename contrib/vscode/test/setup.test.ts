@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 
-import { find, installer, installLine, type Machine, toolFolders } from "../src/setup";
+import { find, installer, installLine, type Machine, setupLine, toolFolders } from "../src/setup";
 
 /** A machine that holds *files*, with *folders* on its PATH. */
 function machine(
@@ -89,4 +89,20 @@ test("pipx installs ish when the machine has no uv", () => {
 
 test("a machine with neither tool has no installer", () => {
   assert.equal(installer(machine(["/usr/bin/python3"], ["/usr/bin"])), undefined);
+});
+
+
+test("setup takes the defaults, or names the server of the team", () => {
+  assert.equal(setupLine(""), "ish setup");
+  assert.equal(setupLine("  "), "ish setup");
+  assert.equal(
+    setupLine(" https://ish.example.com/mcp "),
+    "ish setup --url 'https://ish.example.com/mcp'",
+  );
+});
+
+test("setup refuses a value a shell could read as more than a URL", () => {
+  assert.equal(setupLine("ish.example.com"), undefined);
+  assert.equal(setupLine("https://a.example.com/mcp; rm -rf ~"), undefined);
+  assert.equal(setupLine("https://a.example.com/'x"), undefined);
 });

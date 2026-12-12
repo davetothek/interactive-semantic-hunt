@@ -106,3 +106,16 @@ test("the chat view shows by a setting, so a hidden view stays hidden", () => {
   assert.equal(setting.type, "boolean");
   assert.equal(setting.default, true);
 });
+
+
+test("each step of the walkthrough names a declared command and a page that ships", () => {
+  const declared = new Set(manifest.contributes.commands.map((c: { command: string }) => c.command));
+  const [walkthrough] = manifest.contributes.walkthroughs;
+  const ignored = readFileSync(join(root, ".vscodeignore"), "utf8");
+  for (const step of walkthrough.steps) {
+    const named = /\(command:([\w.]+)\)/.exec(step.description);
+    assert.ok(named !== null && declared.has(named[1]), step.id);
+    assert.ok(existsSync(join(root, step.media.markdown)), step.media.markdown);
+    assert.ok(!ignored.includes(step.media.markdown.split("/")[0]), step.media.markdown);
+  }
+});

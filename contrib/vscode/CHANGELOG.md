@@ -9,6 +9,10 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
 
 ### Added
 
+- A walkthrough, Get started with ish, in four steps: install the ish
+  command line, set it up, search, and ask in the chat. The command
+  Set up ish runs `ish setup` in a terminal, with the server of your
+  team when you name one.
 - The history command of the Chat view lists the chats ish kept of the
   tree, also those of an earlier window, and goes on with the one you
   pick. It needs the `chats` tool of ish.
