@@ -11,7 +11,9 @@ and a plain answer never load it.
 import functools
 import io
 import logging
+import os
 import re
+from collections.abc import Callable, Mapping
 
 log = logging.getLogger(__name__)
 
@@ -242,3 +244,97 @@ def _prepared(markdown: str, linked: bool) -> list[tuple[str, bool]]:
             in_source = False
             out.append((_MARKER.sub(marker, line), False))
     return out
+
+
+# The themes of Textual that paint with the colors of the terminal, so a
+# picker matches the scheme a person already chose. A theme a setting
+# names wins.
+LIGHT_THEME = "ansi-light"
+DARK_THEME = "ansi-dark"
+
+# How long a terminal may take to say its background, in seconds. One
+# that does not answer costs this once, at the start of a picker.
+ASK_SECONDS = 0.1
+
+# The reply of a terminal to OSC 11: its background as rgb:R/G/B, with one
+# to four hex digits a color.
+_BACKGROUND = re.compile(
+    r"rgb:([0-9a-fA-F]{1,4})/([0-9a-fA-F]{1,4})/([0-9a-fA-F]{1,4})"
+)
+
+
+def tui_theme(
+    named: str,
+    *,
+    environ: Mapping[str, str] | None = None,
+    ask: Callable[[], str | None] | None = None,
+) -> str:
+    """Return the theme of a picker or a chat: the one *named*, or one for the terminal.
+
+    With no name, ask the terminal for its background, and take the light
+    theme of Textual for a light one and the dark theme otherwise.
+    """
+    if named:
+        return named
+    light = is_light(environ=environ, ask=ask)
+    return LIGHT_THEME if light else DARK_THEME
+
+
+def is_light(
+    *,
+    environ: Mapping[str, str] | None = None,
+    ask: Callable[[], str | None] | None = None,
+) -> bool:
+    """Return True when the terminal draws on a light background.
+
+    Ask the terminal with OSC 11, which most terminals answer at once. A
+    terminal that does not answer may set COLORFGBG, whose last number is
+    the color of the background, 7 or 15 for a light one. With neither,
+    take a dark one, which most terminals have.
+    """
+    environ = os.environ if environ is None else environ
+    reply = (ask or background_reply)()
+    found = _BACKGROUND.search(reply or "")
+    if found is not None:
+        red, green, blue = (
+            int(part, 16) / (16 ** len(part) - 1) for part in found.groups()
+        )
+        return 0.2126 * red + 0.7152 * green + 0.0722 * blue > 0.5
+    *_rest, background = (environ.get("COLORFGBG") or ";").split(";")
+    return background.strip() in ("7", "15")
+
+
+def background_reply(tty: str = "/dev/tty", seconds: float = ASK_SECONDS) -> str | None:
+    """Ask the terminal at *tty* for its background, and return what it said.
+
+    Return None where no terminal answers in *seconds*, and on a system
+    with no termios.
+    """
+    try:
+        import select
+        import termios
+        import tty as ttys
+    except ImportError:
+        return None
+    try:
+        handle = os.open(tty, os.O_RDWR | os.O_NOCTTY)
+    except OSError:
+        return None
+    try:
+        before = termios.tcgetattr(handle)
+    except termios.error:
+        os.close(handle)
+        return None
+    reply = b""
+    try:
+        ttys.setcbreak(handle)
+        os.write(handle, b"\x1b]11;?\x1b\\")
+        while not reply.endswith((b"\x07", b"\x1b\\")):
+            readable, _, _ = select.select([handle], [], [], seconds)
+            if not readable:
+                break
+            reply += os.read(handle, 64)
+    finally:
+        termios.tcsetattr(handle, termios.TCSADRAIN, before)
+        os.close(handle)
+    return reply.decode("ascii", "replace") or None

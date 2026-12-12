@@ -30,7 +30,7 @@ from ish.application.chat import Chat, Reading, Turn
 from ish.domain.chunk import Chunk
 from ish.interfaces.busy import Ticker
 from ish.interfaces.cli.stream import StreamedAnswer
-from ish.interfaces.cli.terminal import MAX_WIDTH, grey, rendered
+from ish.interfaces.cli.terminal import MAX_WIDTH, grey, rendered, tui_theme
 from ish.interfaces.copies import opening
 from ish.interfaces.format import display_path, format_chat
 from ish.settings import Settings
@@ -286,7 +286,7 @@ def in_a_window(
         narrowing=narrowing,
         chosen=chosen,
         remote=remote,
-        theme=session.settings.tui_theme,
+        theme=tui_theme(session.settings.tui_theme),
     ).run()
     return 0
 

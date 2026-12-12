@@ -537,7 +537,8 @@ class Settings:
         default="",
         metadata=_opt(
             PICKER,
-            "Theme for the TUI. Empty uses the Textual default.",
+            "Theme for the TUI. Empty takes ansi-light on a light terminal "
+            "and ansi-dark on a dark one, which paint with its colors.",
             metavar="NAME",
         ),
     )
@@ -664,7 +665,9 @@ class Settings:
         metadata=_opt(
             ANSWERS,
             "Model of the same backend that picks which chunks an answer reads, "
-            "from a wider search. Empty reads the best chunks as ranked.",
+            "from a wider search. Empty takes the default of the backend, haiku "
+            "for claude-cli and none for the others. none reads the best "
+            "chunks as ranked.",
             metavar="MODEL",
         ),
     )
@@ -761,7 +764,7 @@ class Settings:
         ),
     )
     ask_turns: int = field(
-        default=0,
+        default=1,
         metadata=_opt(
             ANSWERS,
             "Follow-up searches the model may ask for before it answers. "
