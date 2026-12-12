@@ -12,6 +12,8 @@
 // language model of the settings. The answer opens as a Markdown
 // document beside the editor.
 
+import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 
 import * as vscode from "vscode";
@@ -29,6 +31,7 @@ import { isFilterWord, takeCandidate } from "./completion";
 import { DONE, render as renderProgress } from "./progress";
 import { iconFor, parseResults, type Result } from "./results";
 import { IshServer } from "./server";
+import { find, installer, installLine, INSTALL_GUIDE, type Machine } from "./setup";
 
 /** How often to ask what the index is doing, while it is doing it. */
 const WATCH_MS = 700;
@@ -72,16 +75,84 @@ interface Settings {
   source: Mode;
 }
 
+/** This machine, as the search for a command sees it. */
+function machine(): Machine {
+  return {
+    platform: process.platform,
+    home: os.homedir(),
+    env: process.env,
+    isFile: (file) => {
+      try {
+        return fs.statSync(file).isFile();
+      } catch {
+        return false;
+      }
+    },
+  };
+}
+
+/**
+ * The file that *command* runs. VS Code started from a menu has no PATH
+ * of a shell, so a command of uv or pipx is looked for in its folder
+ * too. A command that is nowhere stays as it is, and its start fails
+ * with its name.
+ */
+function located(command: string): string {
+  return find(command, machine()) ?? command;
+}
+
+/**
+ * Return true when the server command is on this machine. When it is
+ * not, offer to install ish, and return false.
+ */
+function installed(): boolean {
+  const command = vscode.workspace.getConfiguration("ish").get<string>("command", "ish-mcp");
+  if (find(command, machine()) !== undefined) {
+    return true;
+  }
+  void offerInstall(command);
+  return false;
+}
+
+/**
+ * Say that ish is missing, and offer the tool that installs it. The
+ * install runs in a terminal, where the person sees each line of it.
+ * The next search finds the command, with no reload of the window.
+ */
+async function offerInstall(command: string): Promise<void> {
+  const found = installer(machine());
+  const guide = "How to install";
+  const install = found === undefined ? undefined : `Install with ${found.tool}`;
+  const detail =
+    found === undefined
+      ? "The extension needs the ish command line. Install it with uv or pipx, " +
+        "or name the command in the ish.command setting."
+      : "The extension needs the ish command line. This runs in a terminal:\n" +
+        installLine(found);
+  const answer = await vscode.window.showWarningMessage(
+    `ish is not installed, or VS Code cannot find ${command}.`,
+    { modal: true, detail },
+    ...(install === undefined ? [guide] : [install, guide]),
+  );
+  if (answer === guide) {
+    void vscode.env.openExternal(vscode.Uri.parse(INSTALL_GUIDE));
+  } else if (answer !== undefined && found !== undefined) {
+    const terminal = vscode.window.createTerminal("ish install");
+    terminal.show();
+    terminal.sendText(installLine(found));
+  }
+}
+
 function settings(): Settings {
   const read = vscode.workspace.getConfiguration("ish");
   return {
-    command: read.get<string>("command", "ish-mcp"),
+    command: located(read.get<string>("command", "ish-mcp")),
     args: read.get<string[]>("args", []),
     limit: read.get<number>("limit", 40),
     debounceMs: read.get<number>("debounceMs", 120),
     preview: read.get<boolean>("preview", true),
     refreshOnSave: read.get<boolean>("refreshOnSave", true),
-    askCommand: read.get<string>("askCommand", "ish"),
+    askCommand: located(read.get<string>("askCommand", "ish")),
     source: read.get<Mode>("source", "auto"),
   };
 }
@@ -731,6 +802,9 @@ export function activate(context: vscode.ExtensionContext): void {
       const root = rootFor(editor);
       if (root === undefined) {
         void vscode.window.showWarningMessage("ish: open a folder or a file first.");
+        return;
+      }
+      if (!installed()) {
         return;
       }
       body(root, editor);
