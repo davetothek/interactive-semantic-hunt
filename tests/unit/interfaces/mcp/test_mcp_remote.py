@@ -56,6 +56,7 @@ class TestTools:
         assert [tool.name for tool in _tools().tools()] == [
             "search_code",
             "ask",
+            "chat",
             "list_chunks",
             "list",
             "index_status",
@@ -114,6 +115,26 @@ class TestSearch:
     def test_an_empty_text_is_refused(self, name: str, text: str, server) -> None:
         with pytest.raises(ValueError, match=f"The '{text}' argument is required."):
             getattr(_tools(), name)({text: "  "})
+
+
+class TestChat:
+    """A chat about the tree of a server: the server searches, this machine answers."""
+
+    def test_a_turn_is_answered_by_the_model_of_this_machine(
+        self, server: Server, model: Model
+    ) -> None:
+        tools = _tools()
+        reply = json.loads(tools.chat({"question": QUESTION}))
+        assert reply["answer"] == "The exposure block runs first.[1]"
+        assert reply["server"] == {"host": "docs.example.invalid", "version": "1.2.3"}
+        assert len(reply["chat"]) == 12
+        again = json.loads(tools.chat({"more": True, "chat": reply["chat"]}))
+        assert again["chat"] == reply["chat"]
+
+    def test_a_path_is_refused(self, server: Server, model: Model) -> None:
+        with pytest.raises(ValueError, match="takes no path"):
+            _tools().chat({"question": QUESTION, "path": "/srv/tree"})
+        assert server.calls == []
 
 
 class TestAsk:

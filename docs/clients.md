@@ -200,7 +200,14 @@ It offers `search_code`, `ask`, `list_chunks`, `index_status`,
 a tree has an index and starts none. `ask` answers a question from the
 chunks a search finds and returns JSON: the answer with `[n]` markers, and
 for each citation the path, the location, and a link. It needs a language
-model, which [Answer questions](configuration.md#answer-questions) sets up. The server stays resident, so a query costs about 58 ms
+model, which [Answer questions](configuration.md#answer-questions) sets up.
+`chat` answers a question as one turn of a chat, the way `ish chat`
+does. Its reply is the JSON of `ask` with `chat`, an id, and `searched`,
+the queries of the turn. Pass the id with the next question, and the
+server reads it in the light of the turns before it. With `more`, the
+reply is the full answer of the last question of a brief chat. The
+server keeps the last 16 chats in memory and none on disk, and a server
+over HTTP has no `chat`, as it has no `ask`. The server stays resident, so a query costs about 58 ms
 rather than a process start, and a filter word completes from the registries
 the server already holds rather than through a fresh `ish-complete`.
 
