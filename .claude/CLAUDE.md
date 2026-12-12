@@ -170,6 +170,10 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/cli/service.py` | `ish service` entry point |
 | Interface | `src/ish/interfaces/config_file.py` | Write one option to a config file and keep its comments |
 | Interface | `src/ish/interfaces/doctor.py` | The checks of `ish doctor` and of the Health view of the GUI |
+| Interface | `src/ish/interfaces/installed.py` | The version of ish, and the tool that installed it: uv, pipx, mise, or another |
+| Interface | `src/ish/interfaces/extras.py` | Install an extra of ish the way ish was installed |
+| Interface | `src/ish/interfaces/updates.py` | A newer ish on PyPI, asked once a day, and the update command of the tool that installed ish |
+| Interface | `src/ish/interfaces/cli/update.py` | `ish update` entry point |
 | Interface | `src/ish/interfaces/cli/doctor.py` | `ish doctor` entry point |
 | Interface | `src/ish/interfaces/install.py` | The targets of `ish install`: the service, a launcher, the completion, the Neovim client, the VS Code extension, and the Claude Code plugin |
 | Interface | `src/ish/interfaces/cli/install.py` | `ish install` and `ish uninstall` entry point |

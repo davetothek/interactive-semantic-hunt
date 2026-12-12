@@ -4,23 +4,21 @@ The window needs the ``gui`` extra, and on Linux a toolkit to draw with,
 which the ``gui-qt`` and ``gui-gtk`` extras bring. A package cannot ask
 which one at install time, so ``ish gui`` asks when it runs.
 
-ish arrived through uv, pipx, or pip, and each adds a package its own
-way. uv keeps a receipt in each tool environment, and pipx a metadata
-file, so the environment says which one made it. The way that each
-tool keeps is the one an upgrade does not undo.
+ish arrived through uv, pipx, mise, or pip, and each adds a package its
+own way. ``installed`` reads which one made the environment. The way
+that each tool keeps is the one an upgrade does not undo.
 """
 
 import re
 import shutil
 import subprocess
 import sys
-import tomllib
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from importlib import metadata
 from pathlib import Path
 
-PACKAGE = "interactive-semantic-hunt"
+from ish.interfaces.installed import MISE, PACKAGE, PIPX, UV, installed
 
 # A requirement as the metadata of a package writes it, such as
 # "pywebview[qt]>=5.0 ; extra == 'gui-qt'": the name, its extras, the
@@ -78,40 +76,36 @@ def plan(
     executable: str | None = None,
     which: Callable[[str], str | None] = shutil.which,
     requires: Callable[[str], list[str] | None] = metadata.requires,
+    environ: Mapping[str, str] | None = None,
 ) -> Plan:
-    """Return the command that installs *extra* where ish runs."""
+    """Return the command that installs *extra* where ish runs.
+
+    mise builds the environment of a tool again on each upgrade, so an
+    extra added to it does not last.
+    """
     prefix = prefix or Path(sys.prefix)
     executable = executable or sys.executable
     wanted = specs(extra, requires)
-    receipt = prefix / "uv-receipt.toml"
-    if receipt.is_file():
-        named = _from_pypi(receipt, extra)
-        if named is not None:
-            return Plan(["uv", "tool", "install", "--force", named], lasting=True)
-        # A tool from a folder or a repository: add the packages in place.
-        return Plan(["uv", "pip", "install", "--python", executable, *wanted], False)
-    if (prefix / "pipx_metadata.json").is_file():
+    found = installed(prefix, environ)
+    in_place = ["uv", "pip", "install", "--python", executable, *wanted]
+    if found.kind == UV and found.from_pypi and found.requirement is not None:
+        named = _with_extra(found.requirement, extra)
+        return Plan(["uv", "tool", "install", "--force", named], lasting=True)
+    if found.kind in (UV, MISE):
+        # A tool from a folder or a repository, or one mise rebuilds.
+        return Plan(in_place, lasting=False)
+    if found.kind == PIPX:
         return Plan(["pipx", "inject", PACKAGE, *wanted], lasting=True)
     if which("uv") is not None:
-        return Plan(["uv", "pip", "install", "--python", executable, *wanted], True)
+        return Plan(in_place, lasting=True)
     return Plan([executable, "-m", "pip", "install", *wanted], lasting=True)
 
 
-def _from_pypi(receipt: Path, extra: str) -> str | None:
-    """Return the requirement that installs ish from PyPI with *extra* too.
-
-    Return None for a tool that came from a folder or a repository, whose
-    source the receipt holds in a form this does not rebuild.
-    """
-    try:
-        tool = tomllib.loads(receipt.read_text(encoding="utf-8"))["tool"]
-        (first, *_rest) = [r for r in tool["requirements"] if r["name"] == PACKAGE]
-    except (OSError, tomllib.TOMLDecodeError, KeyError, TypeError, ValueError):
-        return None
-    if set(first) - {"name", "extras", "specifier"}:
-        return None
-    extras = sorted({*first.get("extras", []), extra})
-    return f"{PACKAGE}[{','.join(extras)}]{first.get('specifier', '')}"
+def _with_extra(requirement: Mapping[str, object], extra: str) -> str:
+    """Return the requirement of a uv receipt for ish, with *extra* too."""
+    given = requirement.get("extras")
+    extras = sorted({*(given if isinstance(given, list) else []), extra})
+    return f"{PACKAGE}[{','.join(extras)}]{requirement.get('specifier', '')}"
 
 
 def install(chosen: Plan, run: Run = subprocess.run) -> bool:

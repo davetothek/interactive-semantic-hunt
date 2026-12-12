@@ -107,6 +107,18 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 - A file that a target copies lives under `src/ish/interfaces/clients/`
   and ships in the package. `TestThePackageShipsItsClients` checks it.
 
+## Update
+
+- `src/ish/interfaces/installed.py` alone decides which tool installed
+  ish, and reads the version. `extras.py` and `updates.py` call it.
+- Ask PyPI at most once a day, and never on the way to a search, an
+  answer, or a tool call. The window and the picker ask on a thread.
+  `ish --version` reads only what is kept.
+- Run an update only when a person asks: `ish update`, or the button of
+  the window. Show the command before it runs.
+- Run a command only for a tool that installed ish from PyPI. For any
+  other install, say what is out and run nothing.
+
 ## GUI
 
 - NiceGUI, pywebview, and tomlkit load only in `ish gui`. A search must

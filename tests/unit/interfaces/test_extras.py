@@ -159,3 +159,21 @@ class TestInstall:
     def test_the_module_reads_no_third_party_library(self) -> None:
         source = Path(extras.__file__).read_text()
         assert "packaging" not in source.split('"""', 2)[2].split("PACKAGE =")[0]
+
+
+class TestPlanUnderMise:
+    def test_mise_adds_the_packages_in_place_and_says_it_does_not_last(
+        self, tmp_path: Path
+    ) -> None:
+        """mise builds the environment again on each upgrade."""
+        prefix = tmp_path / "mise" / "installs" / f"pipx-{PACKAGE}" / "0.17.0"
+        receipt(prefix, f'{{ name = "{PACKAGE}" }}')
+        made = plan(
+            "gui",
+            prefix=prefix,
+            executable="/py",
+            requires=requires,
+            environ={"MISE_DATA_DIR": str(tmp_path / "mise")},
+        )
+        assert made.words[:5] == ["uv", "pip", "install", "--python", "/py"]
+        assert made.lasting is False

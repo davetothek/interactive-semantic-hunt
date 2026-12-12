@@ -10,12 +10,11 @@ import time
 import tomllib
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from importlib import metadata
 from pathlib import Path
 from typing import Any
 
 from ish import bootstrap
-from ish.interfaces import heartbeat
+from ish.interfaces import heartbeat, updates
 from ish.interfaces import install as installs
 from ish.interfaces import service as services
 from ish.interfaces.service import ago
@@ -35,8 +34,6 @@ INFO = "info"
 
 # The order of the levels, worst last, for the summary of a report.
 LEVELS = (INFO, OK, WARN, FAIL)
-
-PACKAGE = "interactive-semantic-hunt"
 
 # The area of the report for each client that ish install copies.
 CLIENT_AREAS = {
@@ -59,10 +56,23 @@ class Check:
 
 def version() -> str:
     """Return the installed version of ish, or ``unknown`` for a source tree."""
-    try:
-        return metadata.version(PACKAGE)
-    except metadata.PackageNotFoundError:
-        return "unknown"
+    return updates.version()
+
+
+def check_version(
+    settings: Settings, find: Callable[[bool], Any] | None = None
+) -> list[Check]:
+    """Name the version of ish, and say when a newer one is out.
+
+    Ask PyPI at most once a day, as the window does, and only when
+    ``check_updates`` is on.
+    """
+    report = [Check("ish", INFO, f"ish {version()}")]
+    found = (find or updates.available)(settings.check_updates)
+    if found is not None:
+        detail = f"ish {found.latest} is out, and this is {found.current}."
+        report.append(Check("ish", WARN, detail, found.advice()))
+    return report
 
 
 def check_config(start: Path) -> list[Check]:
@@ -335,7 +345,7 @@ def run(
     """
     settings = session.settings
     chosen = checks or {
-        "version": lambda: [Check("ish", INFO, f"ish {version()}")],
+        "version": lambda: check_version(settings),
         "config": lambda: check_config(path),
         "embedder": lambda: check_embedder(settings),
         "language model": lambda: check_language_model(settings),
