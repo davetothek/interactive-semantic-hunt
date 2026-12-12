@@ -11,6 +11,7 @@ own. The files of the shell and of Neovim come from ``clients/`` beside
 this module, which the package ships.
 """
 
+import json
 import os
 import shutil
 import subprocess
@@ -21,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from ish.interfaces import service as services
+from ish.settings import ConfigError, load_settings
 
 CLIENTS = Path(__file__).parent / "clients"
 
@@ -112,32 +114,50 @@ class Files(Target):
         """
         raise NotImplementedError
 
+    def contents(self) -> list[tuple[Path, bytes]]:
+        """Return each place a file goes to, with the bytes the file holds.
+
+        The default is each file of ``pairs``, as the package ships it.
+        """
+        return [(place, source.read_bytes()) for source, place in self.pairs()]
+
+    def where(self, places: Sequence[Path]) -> Path:
+        """Return the folder that the state names for the files at *places*."""
+        return places[0].parent
+
+    def root(self) -> Path | None:
+        """Return the folder that is the target's own, or None for a shared one.
+
+        Uninstall removes it, and each folder in it, when no file is left.
+        """
+        return None
+
     def hints(self) -> list[str]:
         """Return what the person does after an install, when anything."""
         return []
 
     def state(self) -> State:
         try:
-            pairs = self.pairs()
+            contents = self.contents()
         except InstallError as exc:
             return State(False, str(exc))
-        there = [(source, place) for source, place in pairs if place.is_file()]
+        there = [(place, data) for place, data in contents if place.is_file()]
         if not there:
             return State(False)
-        current = len(there) == len(pairs) and all(
-            source.read_bytes() == place.read_bytes() for source, place in there
+        current = len(there) == len(contents) and all(
+            place.read_bytes() == data for place, data in there
         )
-        return State(True, str(pairs[0][1].parent), current)
+        return State(True, str(self.where([p for p, _data in contents])), current)
 
     def steps(self) -> list[str]:
-        return [f"write {place}" for _source, place in self.pairs()]
+        return [f"write {place}" for place, _data in self.contents()]
 
     def install(self) -> list[str]:
         lines = []
-        for source, place in self.pairs():
+        for place, data in self.contents():
             try:
                 place.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(source, place)
+                place.write_bytes(data)
             except OSError as exc:
                 raise InstallError(f"Cannot write {place}: {exc}") from exc
             lines.append(f"Wrote {place}")
@@ -145,7 +165,8 @@ class Files(Target):
 
     def uninstall(self) -> list[str]:
         lines = []
-        for _source, place in self.pairs():
+        places = [place for place, _data in self.contents()]
+        for place in places:
             if not place.is_file():
                 continue
             try:
@@ -153,7 +174,20 @@ class Files(Target):
             except OSError as exc:
                 raise InstallError(f"Cannot remove {place}: {exc}") from exc
             lines.append(f"Removed {place}")
+        root = self.root()
+        if root is not None:
+            for place in places:
+                _prune(place.parent, root)
         return lines or [f"{self.name} is not installed."]
+
+
+def _prune(folder: Path, root: Path) -> None:
+    """Remove *folder*, and each folder above it up to *root*, while it is empty."""
+    while folder.is_dir() and (folder == root or root in folder.parents):
+        if any(folder.iterdir()):
+            return
+        folder.rmdir()
+        folder = folder.parent
 
 
 class Completion(Files):
@@ -301,18 +335,9 @@ class Nvim(Files):
             )
         return lines
 
-    def uninstall(self) -> list[str]:
-        lines = super().uninstall()
+    def root(self) -> Path:
         data, _config = self._directories()
-        # Remove the package when nothing else is in it.
-        package = data / "site" / "pack" / "ish"
-        folder = self.pairs()[0][1].parent
-        while folder != package.parent and folder.is_dir():
-            if any(folder.iterdir()):
-                break
-            folder.rmdir()
-            folder = folder.parent
-        return lines
+        return data / "site" / "pack" / "ish"
 
 
 class Service(Target):
@@ -429,6 +454,87 @@ class Launcher(Target):
         return [f"Removed {place}"]
 
 
+def _remote_of_the_user() -> str:
+    """Return the server that the config of the user names, or nothing."""
+    try:
+        return load_settings().remote
+    except ConfigError:
+        return ""
+
+
+class Claude(Files):
+    """The Claude Code plugin: the tools of ish, and two skills that use them.
+
+    Claude Code loads a plugin from a folder of its skills directory, so
+    the plugin is a copy of files, as the Neovim client is. Its MCP
+    config names the server only when the config of the user does, so
+    Claude Code starts no ``ish remote mcp`` that stops at once.
+    """
+
+    name = "claude"
+    summary = "the Claude Code plugin: the ish tools, and skills to find and to answer"
+
+    def __init__(
+        self,
+        environ: Mapping[str, str] | None = None,
+        home: Path | None = None,
+        remote: Callable[[], str] | None = None,
+    ) -> None:
+        self._environ = os.environ if environ is None else environ
+        self._home = home or Path.home()
+        self._remote = remote or _remote_of_the_user
+
+    def root(self) -> Path:
+        named = self._environ.get("CLAUDE_CONFIG_DIR")
+        return Path(named or self._home / ".claude") / "skills" / "ish"
+
+    def where(self, places: Sequence[Path]) -> Path:
+        return self.root()
+
+    def pairs(self) -> list[tuple[Path, Path]]:
+        shipped = CLIENTS / "claude"
+        files = sorted(path for path in shipped.rglob("*") if path.is_file())
+        return [(path, self.root() / path.relative_to(shipped)) for path in files]
+
+    def servers(self) -> dict[str, dict[str, object]]:
+        """Return the MCP servers of the plugin: this machine, and a server when set."""
+        found: dict[str, dict[str, object]] = {
+            "ish": {"command": "ish", "args": ["mcp"]}
+        }
+        if self._remote():
+            found["ish-remote"] = {"command": "ish", "args": ["remote", "mcp"]}
+        return found
+
+    def contents(self) -> list[tuple[Path, bytes]]:
+        config = json.dumps({"mcpServers": self.servers()}, indent=2) + "\n"
+        return [*super().contents(), (self.root() / ".mcp.json", config.encode())]
+
+    def _by_hand(self) -> list[str]:
+        """Return the servers of the plugin that the person registered by hand."""
+        named = self._environ.get("CLAUDE_CONFIG_DIR")
+        file = Path(named) / ".claude.json" if named else self._home / ".claude.json"
+        try:
+            registered = json.loads(file.read_text(encoding="utf-8"))["mcpServers"]
+        except (OSError, ValueError, KeyError, TypeError):
+            return []
+        if not isinstance(registered, dict):
+            return []
+        return [name for name in self.servers() if name in registered]
+
+    def hints(self) -> list[str]:
+        lines = [
+            "Claude Code loads the plugin at its next session, as ish@skills-dir. "
+            "In a session that runs, type /reload-plugins.",
+        ]
+        for name in self._by_hand():
+            lines += [
+                f"You registered the MCP server {name} by hand, and the plugin "
+                "brings it too. Remove yours:",
+                f"  claude mcp remove {name} -s user",
+            ]
+        return lines
+
+
 class Vscode(Target):
     """The VS Code extension, from the Marketplace."""
 
@@ -516,5 +622,6 @@ def targets(tree: Path, shell: str = "") -> dict[str, Target]:
         Completion(shell),
         Nvim(),
         Vscode(),
+        Claude(),
     ]
     return {target.name: target for target in found}

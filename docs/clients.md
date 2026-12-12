@@ -172,7 +172,20 @@ exactly as the other interfaces do.
 ## Use from an agent
 
 `ish-mcp` serves the same search over the Model Context Protocol, so an agent
-can query the index directly. Add it to a project with `.mcp.json`:
+can query the index directly.
+
+For Claude Code, `ish install claude` sets up a plugin in
+`~/.claude/skills/ish`, which Claude Code loads at its next session as
+`ish@skills-dir`. The plugin brings the server of this machine, and the
+server that `remote` names when your config has one. It also brings two
+skills. `find` tells Claude how to find where something is in a tree:
+search for the subject, narrow with a filter, and read a chunk before it
+says what the chunk holds. `answer` tells it to answer through `ask`,
+with a citation for each claim, and to say what the tree does not cover.
+A server that you registered by hand under the same name is then there
+twice. The install names it, with the command that removes yours.
+
+For another agent, or for one project, add the server with `.mcp.json`:
 
 ```json
 {
