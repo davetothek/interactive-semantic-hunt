@@ -244,6 +244,7 @@ class TestListing:
             [found] = ish.listing("sources")
         assert found == {
             "name": "app",
+            "about": "",
             "server": "disk",
             "where": str(project),
             "revision": "",

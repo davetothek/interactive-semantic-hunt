@@ -18,6 +18,8 @@ ish configuration writes it.
 
 1. Call `ask` with the question as the user wrote it. Add a `type` or a
    `label` only when the user names one. Set `brief` for a short answer.
+   When the tools take a `source`, call `about` first if you do not know
+   whether the tree or the server holds the subject, and name it.
 2. When the tool reports that no language model is allowed, do not stop.
    Use the find skill, read the chunks, and write the answer yourself,
    with a citation for each claim.

@@ -62,6 +62,7 @@ class TestTools:
             "list",
             "index_status",
             "complete_filter",
+            "about",
         ]
 
     def test_each_tool_takes_what_the_local_tool_takes(
@@ -257,3 +258,80 @@ class TestTheToolsThatRead:
         with pytest.raises(ValueError, match=NO_PATH):
             getattr(_tools(), name)({"path": "/srv/docs", "query": "x"})
         assert server.reads == []
+
+
+class TestAbout:
+    """The server says what it holds, so an agent knows where to search."""
+
+    def test_a_server_with_the_tool_gives_its_own_about(
+        self, server: Server, model: Model
+    ) -> None:
+        told = {"about": "IMX20A specifications", "chunks": 9, "types": {"doc": 9}}
+
+        def read(tool, arguments):
+            server.reads.append((tool, dict(arguments)))
+            return json.dumps(told)
+
+        server.read = read  # type: ignore[method-assign]
+        reply = json.loads(_tools().about_tool({}))
+        assert reply == {"host": "docs.example.invalid", "version": "1.2.3", **told}
+        assert server.reads == [("about", {})]
+
+    def test_an_older_server_is_counted_from_its_listings(
+        self, server: Server, model: Model, monkeypatch
+    ) -> None:
+        from ish.application.ports.chunk_source import ChunkSourceError
+
+        listed = {
+            "types": [{"name": "doc", "chunks": 40}, {"name": "code", "chunks": 0}],
+            "labels": [{"name": "imx20a", "chunks": 12}],
+            "sources": [{"name": "imx20a/FW", "labels": ["fw"], "chunks": 12}],
+        }
+
+        def read(tool, arguments):
+            if tool == "about":
+                raise ChunkSourceError("docs.example.invalid has no about tool. Update")
+            return json.dumps({"entries": listed[arguments["kind"]]})
+
+        server.read = read  # type: ignore[method-assign]
+        tools = _tools()
+        # The version is known once the first call has reached the server.
+        monkeypatch.setattr(
+            type(tools._remote), "version", property(lambda _s: "0.17.0")
+        )
+        reply = tools.about()
+        assert reply["version"] == "0.17.0"
+        assert reply["about"] == ""
+        assert reply["types"] == {"doc": 40}
+        assert reply["labels"] == {"imx20a": 12}
+        assert reply["sources"] == listed["sources"]
+        assert reply["chunks"] == 40
+
+    def test_an_older_server_with_no_sources_names_none(
+        self, server: Server, model: Model
+    ) -> None:
+        from ish.application.ports.chunk_source import ChunkSourceError
+
+        def read(tool, arguments):
+            if tool == "about":
+                raise ChunkSourceError("docs.example.invalid has no about tool. Update")
+            return json.dumps({"entries": []})
+
+        server.read = read  # type: ignore[method-assign]
+        assert "sources" not in _tools().about()
+
+    def test_a_server_that_fails_otherwise_says_so(
+        self, server: Server, model: Model
+    ) -> None:
+        from ish.application.ports.chunk_source import ChunkSourceError
+
+        def read(tool, arguments):
+            raise ChunkSourceError("Cannot reach docs.example.invalid")
+
+        server.read = read  # type: ignore[method-assign]
+        with pytest.raises(ChunkSourceError, match="Cannot reach"):
+            _tools().about()
+
+    def test_a_path_is_refused(self, server: Server, model: Model) -> None:
+        with pytest.raises(ValueError, match="takes no path"):
+            _tools().about_tool({"path": "/srv/tree"})

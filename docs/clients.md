@@ -211,7 +211,39 @@ markers, and `cited`, the source of each marker. Pass the id with the next quest
 server reads it in the light of the turns before it. With `more`, the
 reply is the full answer of the last question of a brief chat. The
 server keeps the last 16 chats in memory and none on disk, and a server
-over HTTP has no `chat`, as it has no `ask`. The server stays resident, so a query costs about 58 ms
+over HTTP has no `chat`, as it has no `ask`.
+
+### One server for this tree and a server
+
+When `remote` names a server, `ish mcp` reads both places, and no second
+server is needed. Each tool that reads takes `source`: `here`, the tree
+on this machine, `server`, the server, or `auto`, the tree when it has
+an index and the server when it has none. A call with no `source` takes
+the setting `mcp_source`, `auto` by default. A call to the server takes
+no `path`: the server searches its own tree. `refresh_index` and
+`index_exists` read this tree alone.
+
+`about` says what each place holds, so an agent knows where to search:
+the sentence of its owner, and what its index counts, the chunks, the
+types and labels with their counts, and each named source. Say in a
+sentence what a tree holds with `about`, in the config file of the tree,
+and what each source holds with `about` in its `[[sources]]` table:
+
+```toml
+about = "IMX20A specifications, register maps, and firmware"
+
+[[sources]]
+name = "imx20a/FW"
+url = "https://git.example.com/fw.git"
+about = "The firmware of IMX20A, the 30.Firmware folder"
+```
+
+The server over HTTP offers `about` for its own tree, so a client names
+the sentence of the operator. A server from before `about` gets its
+counts from its listings. The instructions of the server tell the agent
+to call `about` when it does not know where a subject is.
+
+The server stays resident, so a query costs about 58 ms
 rather than a process start, and a filter word completes from the registries
 the server already holds rather than through a fresh `ish-complete`.
 
@@ -442,6 +474,11 @@ certificate when the token crosses a network you do not trust.
 [Ask a server](usage.md#ask-a-server).
 
 ### Give an agent the tree of a server
+
+`ish mcp` with `remote` set reads the server too, as
+[One server for this tree and a server](#one-server-for-this-tree-and-a-server)
+says. `ish remote mcp` stays for a client that reads the server alone,
+such as the VS Code extension, and for an existing config.
 
 `ish remote mcp` serves the tools that read a server, on stdio. With
 `search_code` and `ask`, the server searches and returns chunks, and the language model of

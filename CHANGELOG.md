@@ -10,6 +10,17 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- One MCP server reads this tree and the server. With `remote` set, each
+  tool of `ish mcp` that reads takes `source`: `here`, `server`, or
+  `auto`, the tree when it has an index and the server when it has none.
+  The setting `mcp_source` gives the default, `auto`. A client no longer
+  needs `ish remote mcp` beside `ish mcp`, and `ish install claude` sets
+  up the one server.
+- An `about` tool says what each place holds, so an agent knows where to
+  search: the sentence of its owner and what its index counts. Write the
+  sentence with `about` for a tree, and with `about` in a `[[sources]]`
+  table for a source. The server over HTTP offers `about` for its tree.
+
 - `ish install` and `ish uninstall` set up what works beside ish: the
   service, a launcher of the window, the completion of zsh or bash, and
   the Neovim client. `ish install` with no target lists each one and its

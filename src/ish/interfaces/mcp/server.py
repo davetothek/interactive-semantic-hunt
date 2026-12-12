@@ -91,21 +91,67 @@ says what they hold, as the operator of the tree describes them:
 """
 
 
+# What a host gives its model when the server reads a tree and a server.
+# An agent that does not know which holds a subject searches the wrong
+# one, and reports that nothing covers it.
+SOURCE_INSTRUCTIONS = """\
+This server reads two places: the tree on this machine, as source "here", \
+and the server that the config names, as source "server". Call about when \
+you do not know where a subject is. It says what each holds. Name the \
+source of a call when you know it. With no source, a call reads the tree \
+when it has an index, and the server when it has none. Say from which \
+place each claim comes.
+"""
+
+
 def agent_instructions(settings: Settings, *, over_http: bool = False) -> str:
     """Return what a host gives its model before the first call.
 
     Name the files that the index leaves out, except over HTTP, where the
     client is on another machine and has no file of the tree to grep.
+    On stdio with a server set, say how to choose between the two.
     """
+    text = AGENT_INSTRUCTIONS
+    if settings.remote and not over_http:
+        text = f"{text}\n{SOURCE_INSTRUCTIONS}"
     entries = listing(parse_grepable(settings.grepable))
     if over_http or not entries:
-        return AGENT_INSTRUCTIONS
-    return f"{AGENT_INSTRUCTIONS}\n{GREPABLE_INSTRUCTIONS}\n{entries}"
+        return text
+    return f"{text}\n{GREPABLE_INSTRUCTIONS}\n{entries}"
 
 
 # How a search that found nothing begins its answer. A client that
 # prints results as lines reads this as prose, not as a result.
 NO_RESULTS = "No results for"
+
+# The places a call of a tool reads, and the tools that read either one.
+SOURCES = ("auto", "here", "server")
+ROUTED = (
+    "search_code",
+    "ask",
+    "chat",
+    "list_chunks",
+    "list",
+    "index_status",
+    "complete_filter",
+)
+
+# What a call that names the server is told when no server is set.
+NO_SERVER = (
+    "No server is set. Name one with remote in the config file of the user, "
+    "or with ISH_REMOTE."
+)
+
+_SOURCE_PROPERTY = {
+    "type": "string",
+    "enum": list(SOURCES),
+    "description": (
+        "Where to read: 'here', the tree on this machine, 'server', the "
+        "server that the config names, or 'auto', the tree when it has an "
+        "index and the server when it has none. Call about to learn what "
+        "each holds. Leave it out for the setting mcp_source."
+    ),
+}
 
 # Return the file of this machine that holds the text of a chunk of a
 # server, or nothing.
@@ -190,6 +236,9 @@ class IshTools:
         self._closing = threading.Event()
         # The chats of the host, each by the id its first reply gave.
         self._chats = Chats()
+        # The tools of the server that remote names, built on the first
+        # call that reads it, so a local search loads no client of it.
+        self._remote_tools: Any = None
         # The host's calls and the watch threads reach these at once,
         # and a tree must get one session and one watch however many ask.
         self._lock = threading.Lock()
@@ -442,6 +491,110 @@ class IshTools:
         )
         return json.dumps(reply, ensure_ascii=False)
 
+    def _with_source(self, tool: Tool) -> Tool:
+        """Return *tool* with a ``source`` argument, when it reads either place."""
+        if tool.name not in ROUTED:
+            return tool
+        schema = dict(tool.schema)
+        schema["properties"] = {**schema["properties"], "source": _SOURCE_PROPERTY}
+        return Tool(
+            tool.name, tool.description, schema, self._routed(tool.name, tool.handler)
+        )
+
+    def about(self, arguments: Mapping[str, Any]) -> str:
+        """Say what each place this server reads holds, as JSON.
+
+        Give the tree on this machine, and the server that ``remote``
+        names when one is set, each with the sentence of its owner and
+        what its index counts. An agent reads it to choose where to search.
+        """
+        root = self._resolve(arguments.get("path"))
+        reply: dict[str, Any] = {
+            "default": self._settings.mcp_source,
+            "answers": answers_here(self._settings),
+            "here": {"path": str(root), **self._held_by(root)},
+        }
+        if self._settings.remote:
+            try:
+                reply["server"] = self._server().about()
+            except Exception as exc:
+                reply["server"] = {"error": str(exc)}
+        return json.dumps(reply, ensure_ascii=False)
+
+    def about_here(self, arguments: Mapping[str, Any]) -> str:
+        """Say what the tree of this server holds, as JSON, for a client over HTTP."""
+        root = self._resolve(arguments.get("path"))
+        return json.dumps(self._held_by(root), ensure_ascii=False)
+
+    def _held_by(self, root: Path) -> dict[str, Any]:
+        """Return the sentence of the owner of *root*, and what its index counts.
+
+        Read what is stored, and start no index and no refresh.
+        """
+        session = self._session_for(root)
+        chunks = session.held() if session.stored() else 0
+        held: dict[str, Any] = {"about": session.settings.about, "chunks": chunks}
+        if chunks:
+            for kind in ("types", "labels"):
+                listed = session.listing(kind, stored=True)
+                held[kind] = {e["name"]: e["chunks"] for e in listed if e["chunks"]}
+            sources = session.listing("sources", stored=True)
+            if sources:
+                held["sources"] = sources
+        return held
+
+    def _server(self) -> Any:
+        """Return the tools of the server that remote names, built on first use."""
+        with self._lock:
+            if self._remote_tools is None:
+                # Import it here, so a local server loads no client of a server.
+                from ish.interfaces.mcp.remote import RemoteTools
+
+                self._remote_tools = RemoteTools(self._settings)
+            return self._remote_tools
+
+    def side(self, arguments: Mapping[str, Any]) -> str:
+        """Return where a call reads: ``here`` or ``server``.
+
+        Take the ``source`` of the call, or the setting ``mcp_source``.
+        ``auto`` reads the tree when it has an index, and the server when
+        it has none and one is set. Raise ``ValueError`` for an unknown
+        source, and for ``server`` when no server is set.
+        """
+        wanted = str(arguments.get("source") or self._settings.mcp_source)
+        if wanted not in SOURCES:
+            raise ValueError(f"'source' must be one of: {', '.join(SOURCES)}.")
+        if wanted == "here":
+            return "here"
+        if not self._settings.remote:
+            if wanted == "server":
+                raise ValueError(NO_SERVER)
+            return "here"
+        if wanted == "server":
+            return "server"
+        session = self._session_for(self._resolve(arguments.get("path")))
+        return "here" if session.stored() and session.held() > 0 else "server"
+
+    def _routed(
+        self, name: str, here: Callable[[Mapping[str, Any]], str]
+    ) -> Callable[[Mapping[str, Any]], str]:
+        """Return the handler of tool *name* that reads the place a call names."""
+
+        def route(arguments: Mapping[str, Any]) -> str:
+            given = {key: value for key, value in arguments.items() if key != "source"}
+            if self.side(arguments) == "here":
+                return here(given)
+            if arguments.get("source") == "server" and given.get("path"):
+                raise ValueError(
+                    "The server searches its own tree, so a call to it takes no "
+                    "path. Use under to narrow a search."
+                )
+            # With auto, the path chose the side, and the server takes none.
+            given.pop("path", None)
+            return getattr(self._server(), _REMOTE_HANDLERS[name])(given)
+
+        return route
+
     def chat(self, arguments: Mapping[str, Any]) -> str:
         """Answer one turn of a chat about a tree, as the JSON of ``ask``.
 
@@ -665,6 +818,11 @@ class IshTools:
             offered.append(exists_tool(self.index_exists))
             # A chat is answers of the model of this machine, as ask is.
             offered.append(chat_tool(self.chat))
+            offered.append(about_tool(self.about, both=bool(self._settings.remote)))
+            if self._settings.remote:
+                offered = [self._with_source(tool) for tool in offered]
+        else:
+            offered.append(about_tool(self.about_here, both=False))
         if over_http:
             offered = [tool for tool in offered if tool.name != "ask"]
             offered.append(
@@ -910,6 +1068,51 @@ def exists_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
             "type": "object",
             "properties": {"path": _PATH_PROPERTY},
         },
+        handler=handler,
+    )
+
+
+# The handler of a routed tool on the server, by the name of the tool.
+_REMOTE_HANDLERS = {
+    "search_code": "search",
+    "ask": "ask",
+    "chat": "chat",
+    "list_chunks": "list_chunks",
+    "list": "listing",
+    "index_status": "index_status",
+    "complete_filter": "complete_filter",
+}
+
+
+def answers_here(settings: Settings) -> bool:
+    """Return True when the settings allow a language model to answer here."""
+    return bool(settings.language_model) and (
+        settings.language_model in settings.allowed_language_models
+    )
+
+
+def about_tool(handler: Callable[[Mapping[str, Any]], str], *, both: bool) -> Tool:
+    """Describe ``about``, which *handler* answers.
+
+    With *both*, the reply names the tree on this machine and the server.
+    """
+    where = (
+        "the tree on this machine, as 'here', and the server, as 'server'"
+        if both
+        else "the tree of this server"
+    )
+    return Tool(
+        name="about",
+        description=(
+            f"Say what {where} holds, so you know where to search. Returns "
+            "JSON: for each place, 'about', a sentence of its owner, and "
+            "what its index counts: 'chunks', 'types' and 'labels' with "
+            "their counts, and 'sources', each named source with its own "
+            "'about', labels, and count. 'answers' says whether a model "
+            "may answer here. Call it when you do not know where a subject "
+            "is, before you search."
+        ),
+        schema={"type": "object", "properties": {"path": _PATH_PROPERTY}},
         handler=handler,
     )
 

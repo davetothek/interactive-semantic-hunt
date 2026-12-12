@@ -22,7 +22,6 @@ from pathlib import Path
 from typing import Any
 
 from ish.interfaces import service as services
-from ish.settings import ConfigError, load_settings
 
 CLIENTS = Path(__file__).parent / "clients"
 
@@ -33,6 +32,13 @@ SHELLS = ("zsh", "bash")
 NVIM_MODULES = ("ish.lua", "ish_server.lua", "ish_link.lua", "ish_ask.lua")
 
 CLIENT_GUIDE = "https://davetothek.github.io/interactive-semantic-hunt/clients/"
+
+# The MCP server of the Claude Code plugin. It reads this tree and the
+# server that remote names, so one server brings every tool.
+PLUGIN_SERVERS = {"ish": {"command": "ish", "args": ["mcp"]}}
+
+# The servers a person registered by hand whose tools the plugin brings.
+BY_HAND = ("ish", "ish-remote")
 
 # The VS Code extension, as the Marketplace names it.
 EXTENSION = "davetothek.ish"
@@ -454,21 +460,13 @@ class Launcher(Target):
         return [f"Removed {place}"]
 
 
-def _remote_of_the_user() -> str:
-    """Return the server that the config of the user names, or nothing."""
-    try:
-        return load_settings().remote
-    except ConfigError:
-        return ""
-
-
 class Claude(Files):
     """The Claude Code plugin: the tools of ish, and two skills that use them.
 
     Claude Code loads a plugin from a folder of its skills directory, so
     the plugin is a copy of files, as the Neovim client is. Its MCP
-    config names the server only when the config of the user does, so
-    Claude Code starts no ``ish remote mcp`` that stops at once.
+    config names one server, ``ish mcp``, which reads this tree and the
+    server that ``remote`` names.
     """
 
     name = "claude"
@@ -478,11 +476,9 @@ class Claude(Files):
         self,
         environ: Mapping[str, str] | None = None,
         home: Path | None = None,
-        remote: Callable[[], str] | None = None,
     ) -> None:
         self._environ = os.environ if environ is None else environ
         self._home = home or Path.home()
-        self._remote = remote or _remote_of_the_user
 
     def root(self) -> Path:
         named = self._environ.get("CLAUDE_CONFIG_DIR")
@@ -496,17 +492,8 @@ class Claude(Files):
         files = sorted(path for path in shipped.rglob("*") if path.is_file())
         return [(path, self.root() / path.relative_to(shipped)) for path in files]
 
-    def servers(self) -> dict[str, dict[str, object]]:
-        """Return the MCP servers of the plugin: this machine, and a server when set."""
-        found: dict[str, dict[str, object]] = {
-            "ish": {"command": "ish", "args": ["mcp"]}
-        }
-        if self._remote():
-            found["ish-remote"] = {"command": "ish", "args": ["remote", "mcp"]}
-        return found
-
     def contents(self) -> list[tuple[Path, bytes]]:
-        config = json.dumps({"mcpServers": self.servers()}, indent=2) + "\n"
+        config = json.dumps({"mcpServers": PLUGIN_SERVERS}, indent=2) + "\n"
         return [*super().contents(), (self.root() / ".mcp.json", config.encode())]
 
     def _by_hand(self) -> list[str]:
@@ -519,7 +506,7 @@ class Claude(Files):
             return []
         if not isinstance(registered, dict):
             return []
-        return [name for name in self.servers() if name in registered]
+        return [name for name in BY_HAND if name in registered]
 
     def hints(self) -> list[str]:
         lines = [
@@ -529,7 +516,7 @@ class Claude(Files):
         for name in self._by_hand():
             lines += [
                 f"You registered the MCP server {name} by hand, and the plugin "
-                "brings it too. Remove yours:",
+                "brings its tools too. Remove yours:",
                 f"  claude mcp remove {name} -s user",
             ]
         return lines

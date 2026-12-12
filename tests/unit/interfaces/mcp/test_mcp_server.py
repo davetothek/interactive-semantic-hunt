@@ -10,6 +10,7 @@ import pytest
 from ish import bootstrap
 from ish.application.progress import DISCOVER, READ, REFRESH, Progress
 from ish.interfaces import heartbeat
+from ish.interfaces.mcp import server as server_module
 from ish.interfaces.mcp.server import AGENT_INSTRUCTIONS, IshTools, main
 from ish.interfaces.python import api
 from ish.settings import Settings
@@ -242,6 +243,7 @@ class TestToolDefinitions:
             "complete_filter",
             "index_exists",
             "chat",
+            "about",
         ]
 
     def test_search_requires_a_query(self, tools: IshTools) -> None:
@@ -1651,3 +1653,261 @@ class TestATreeOnAServer:
         spec = next(e for e in found["sources"] if e["symbol"] == "watchdog")
         assert spec["path"] == "specs/docs/spec.py"
         assert spec["url"] == "https://svn.example.invalid/hw/trunk/docs/spec.py?p=7"
+
+
+class FakeServer:
+    """Stand in for the tools of the server that remote names."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict]] = []
+
+    def __getattr__(self, name: str):
+        if name.startswith("_"):
+            raise AttributeError(name)
+
+        def handler(arguments):
+            self.calls.append((name, dict(arguments)))
+            return f"the server answers {name}"
+
+        return handler
+
+    def about(self) -> dict:
+        return {"host": "docs.example.invalid", "about": "IMX20A specifications"}
+
+
+class TestOneServerForBothPlaces:
+    """Claude installed two servers, ish and ish-remote, with the same tools."""
+
+    URL = "https://docs.example.invalid/mcp"
+
+    @pytest.fixture()
+    def made(self, project: Path, tmp_path_factory, monkeypatch):
+        from dataclasses import replace
+
+        settings = replace(
+            Settings(),
+            git=False,
+            remote=self.URL,
+            cache_dir=str(tmp_path_factory.mktemp("idx")),
+        )
+        tools = IshTools(settings, project)
+        server = FakeServer()
+        monkeypatch.setattr(tools, "_server", lambda: server)
+        yield tools, server
+        tools.close()
+
+    @staticmethod
+    def handler(tools: IshTools, name: str):
+        return next(tool for tool in tools.tools() if tool.name == name).handler
+
+    def test_with_no_server_set_no_tool_takes_a_source(self, tools: IshTools) -> None:
+        assert all("source" not in t.schema["properties"] for t in tools.tools())
+
+    def test_with_a_server_set_each_tool_that_reads_takes_a_source(self, made) -> None:
+        tools, _server = made
+        taking = {t.name for t in tools.tools() if "source" in t.schema["properties"]}
+        assert taking == set(server_module.ROUTED)
+        # A refresh changes this tree alone, and about names both places.
+        assert {"refresh_index", "index_exists", "about"}.isdisjoint(taking)
+
+    def test_source_server_reads_the_server_and_sends_no_path(
+        self, made, project: Path
+    ) -> None:
+        tools, server = made
+        search = self.handler(tools, "search_code")
+        assert search({"query": "config", "source": "server"}) == (
+            "the server answers search"
+        )
+        assert server.calls == [("search", {"query": "config"})]
+        listing = self.handler(tools, "list")
+        listing({"kind": "labels", "source": "server"})
+        assert server.calls[-1] == ("listing", {"kind": "labels"})
+
+    def test_a_path_with_source_server_is_refused(self, made, project: Path) -> None:
+        tools, server = made
+        call = {"query": "config", "source": "server", "path": str(project)}
+        with pytest.raises(ValueError, match="takes no"):
+            self.handler(tools, "search_code")(call)
+        assert server.calls == []
+
+    def test_source_here_reads_this_tree(
+        self, made, project: Path, stub_backend
+    ) -> None:
+        tools, server = made
+        found = self.handler(tools, "search_code")(
+            {"query": "config", "source": "here", "path": str(project)}
+        )
+        assert "load_config" in found
+        assert server.calls == []
+
+    def test_auto_reads_the_server_until_the_tree_has_an_index(
+        self, made, project: Path, stub_backend
+    ) -> None:
+        tools, server = made
+        call = {"query": "config", "path": str(project)}
+        assert tools.side(call) == "server"
+        self.handler(tools, "search_code")(call)
+        assert server.calls == [("search", {"query": "config"})]
+        tools._session_for(project).index()
+        assert tools.side(call) == "here"
+
+    def test_the_setting_names_where_a_call_with_no_source_reads(
+        self, project: Path, tmp_path_factory
+    ) -> None:
+        from dataclasses import replace
+
+        settings = replace(
+            Settings(),
+            remote=self.URL,
+            mcp_source="server",
+            cache_dir=str(tmp_path_factory.mktemp("idx")),
+        )
+        tools = IshTools(settings, project)
+        assert tools.side({"path": str(project)}) == "server"
+        assert tools.side({"source": "here"}) == "here"
+        tools.close()
+
+    def test_with_no_server_set_auto_reads_here_and_server_is_refused(
+        self, tools: IshTools
+    ) -> None:
+        assert tools.side({}) == "here"
+        with pytest.raises(ValueError, match="No server is set"):
+            tools.side({"source": "server"})
+
+    def test_an_unknown_source_is_refused(self, made) -> None:
+        tools, _server = made
+        with pytest.raises(ValueError, match="'source' must be one of"):
+            tools.side({"source": "everywhere"})
+
+    def test_the_client_of_the_server_is_built_once_on_first_use(
+        self, project: Path, monkeypatch
+    ) -> None:
+        from ish.interfaces.mcp import remote
+
+        built: list[Settings] = []
+
+        class Built:
+            def __init__(self, settings: Settings) -> None:
+                built.append(settings)
+
+        monkeypatch.setattr(remote, "RemoteTools", Built)
+        tools = IshTools(Settings(remote=self.URL, no_cache=True), project)
+        assert built == []
+        assert tools._server() is tools._server()
+        assert len(built) == 1
+        tools.close()
+
+
+class TestAbout:
+    """An agent did not know which place holds a subject."""
+
+    def test_about_names_this_tree_and_the_server(
+        self, project: Path, tmp_path_factory, monkeypatch, stub_backend
+    ) -> None:
+        import json
+        from dataclasses import replace
+
+        settings = replace(
+            Settings(),
+            git=False,
+            remote="https://docs.example.invalid/mcp",
+            about="The tools of ish",
+            cache_dir=str(tmp_path_factory.mktemp("idx")),
+        )
+        tools = IshTools(settings, project)
+        monkeypatch.setattr(tools, "_server", lambda: FakeServer())
+        empty = json.loads(tools.about({"path": str(project)}))
+        assert empty["default"] == "auto"
+        assert empty["answers"] is False
+        assert empty["here"] == {
+            "path": str(project),
+            "about": "The tools of ish",
+            "chunks": 0,
+        }
+        assert empty["server"]["about"] == "IMX20A specifications"
+        tools._session_for(project).index()
+        full = json.loads(tools.about({"path": str(project)}))["here"]
+        assert full["chunks"] > 0
+        assert full["types"] == {"code": full["chunks"]}
+        assert "sources" not in full
+        tools.close()
+
+    def test_each_named_source_says_what_it_holds(
+        self, project: Path, tmp_path_factory, stub_backend
+    ) -> None:
+        import json
+        from dataclasses import replace
+
+        # A source of the disk names the tree the index reads.
+        settings = replace(
+            Settings(),
+            git=False,
+            sources=(f"notes:minutes={project}",),
+            source_about=("notes=Minutes of the weekly meeting",),
+            cache_dir=str(tmp_path_factory.mktemp("idx")),
+        )
+        tools = IshTools(settings, project)
+        tools._session_for(project).index()
+        (source,) = json.loads(tools.about({"path": str(project)}))["here"]["sources"]
+        assert source["name"] == "notes"
+        assert source["about"] == "Minutes of the weekly meeting"
+        assert source["labels"] == ["minutes"]
+        assert source["chunks"] > 0
+        tools.close()
+
+    def test_a_server_that_cannot_answer_is_named_with_why(
+        self, project: Path, monkeypatch
+    ) -> None:
+        import json
+
+        tools = IshTools(
+            Settings(remote="https://docs.example.invalid/mcp", no_cache=True),
+            project,
+        )
+
+        def unreachable():
+            raise RuntimeError("Cannot reach docs.example.invalid")
+
+        monkeypatch.setattr(tools, "_server", unreachable)
+        reply = json.loads(tools.about({"path": str(project)}))
+        assert reply["server"] == {"error": "Cannot reach docs.example.invalid"}
+        tools.close()
+
+    def test_with_no_server_set_about_names_this_tree_alone(
+        self, tools: IshTools, project: Path
+    ) -> None:
+        import json
+
+        reply = json.loads(tools.about({"path": str(project)}))
+        assert "server" not in reply
+        about = next(t for t in tools.tools() if t.name == "about")
+        assert "the tree of this server" in about.description
+
+    def test_a_model_allowed_here_answers(self, project: Path) -> None:
+        from ish.interfaces.mcp.server import answers_here
+
+        assert answers_here(Settings()) is False
+        named = Settings(language_model="claude-cli")
+        assert answers_here(named) is False
+        allowed = Settings(
+            language_model="claude-cli", allowed_language_models=("claude-cli",)
+        )
+        assert answers_here(allowed) is True
+
+    def test_a_server_over_http_says_what_its_tree_holds(
+        self, tools: IshTools, project: Path
+    ) -> None:
+        import json
+
+        about = next(t for t in tools.tools(over_http=True) if t.name == "about")
+        reply = json.loads(about.handler({"path": str(project)}))
+        assert reply == {"about": "", "chunks": 0}
+        assert "this server" in about.description
+
+    def test_the_instructions_say_how_to_choose_a_place(self) -> None:
+        from ish.interfaces.mcp.server import SOURCE_INSTRUCTIONS, agent_instructions
+
+        both = Settings(remote="https://docs.example.invalid/mcp")
+        assert SOURCE_INSTRUCTIONS in agent_instructions(both)
+        assert SOURCE_INSTRUCTIONS not in agent_instructions(both, over_http=True)
+        assert SOURCE_INSTRUCTIONS not in agent_instructions(Settings())
