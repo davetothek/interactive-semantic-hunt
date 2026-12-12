@@ -22,6 +22,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   the state of each one, and installs, updates, or removes it.
 - `ish install vscode` installs the VS Code extension from the
   Marketplace, and `ish doctor` names its version.
+- `ish install claude` sets up a Claude Code plugin: the MCP server of
+  this machine, the server that `remote` names when one is set, and two
+  skills that tell Claude how to find a place in a tree and how to
+  answer from it with citations.
 - `ish install`, the Setup view, and `ish doctor` say when zsh does not
   read the folder of the completion, with the line for `~/.zshrc`.
 

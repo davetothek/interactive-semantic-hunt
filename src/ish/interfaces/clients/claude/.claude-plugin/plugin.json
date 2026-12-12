@@ -1,0 +1,11 @@
+{
+  "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
+  "name": "ish",
+  "description": "Search a codebase or a specification tree by meaning, and answer from it with citations, through ish.",
+  "author": {
+    "name": "David Kristiansen"
+  },
+  "skills": [
+    "./skills"
+  ]
+}

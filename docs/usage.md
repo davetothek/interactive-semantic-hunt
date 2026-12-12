@@ -616,8 +616,8 @@ The icon bar on the left changes the view:
   it keeps. Install, start, and stop it there, and add or remove a tree.
   See [Run it as a service](indexing.md#run-it-as-a-service).
 - **Setup** lists what `ish install` sets up: the service, a launcher,
-  the completion of the shell, the Neovim client, and the VS Code
-  extension. Install, update,
+  the completion of the shell, the Neovim client, the VS Code
+  extension, and the Claude Code plugin. Install, update,
   or remove each one there. See
   [set up what works beside ish](#set-up-what-works-beside-ish).
 - **Health** runs the checks of `ish doctor`, below.
@@ -714,6 +714,7 @@ ish uninstall nvim                # remove it
 | `completion` | the shell finishes a filter word. `--shell zsh` or `--shell bash` names a shell other than yours |
 | `nvim` | the Neovim client, as [use from Neovim](clients.md#use-from-neovim) says |
 | `vscode` | the VS Code extension, from the Marketplace, through the `code` command of VS Code |
+| `claude` | the Claude Code plugin, as [use from an agent](clients.md#use-from-an-agent) says |
 
 Each target writes below your home directory alone, and needs no rights
 of an administrator. A second install changes nothing. The completion
