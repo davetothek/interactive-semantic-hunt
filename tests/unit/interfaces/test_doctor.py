@@ -390,6 +390,8 @@ class TestClients:
         monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
         monkeypatch.setenv("SHELL", "/bin/zsh")
         monkeypatch.delenv("NVIM_APPNAME", raising=False)
+        # The plugin of Claude Code on this machine is not the subject.
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
 
         def no_program(*_words, **_options):
             raise FileNotFoundError("no zsh and no code in a test")

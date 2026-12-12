@@ -123,8 +123,14 @@ addopts = "--cov=ish --cov-report=term-missing --cov-fail-under=100"
 [tool.setuptools.package-data]
 "ish.adapters.language_model" = ["prompts/*.md"]
 "ish.interfaces.gui" = ["assets/*.svg", "assets/*.icns", "assets/*.ico"]
-# The clients that ish install copies: the Neovim modules and the shell completions.
-"ish.interfaces" = ["clients/nvim/*.lua", "clients/shell/*"]
+# The clients that ish install copies: the Neovim modules, the shell
+# completions, and the Claude Code plugin.
+"ish.interfaces" = [
+    "clients/nvim/*.lua",
+    "clients/shell/*",
+    "clients/claude/.claude-plugin/*.json",
+    "clients/claude/skills/*/SKILL.md",
+]
 
 [tool.coverage.run]
 source = ["ish"]
