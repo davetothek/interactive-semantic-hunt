@@ -33,7 +33,7 @@ import { iconFor, parseResults, type Result } from "./results";
 import { type Filters, type Side as ChatSide } from "./chat";
 import { ChatView } from "./chatView";
 import { IshServer } from "./server";
-import { find, installer, installLine, INSTALL_GUIDE, type Machine } from "./setup";
+import { find, installer, installLine, INSTALL_GUIDE, type Machine, setupLine } from "./setup";
 
 /** How often to ask what the index is doing, while it is doing it. */
 const WATCH_MS = 700;
@@ -143,6 +143,31 @@ async function offerInstall(command: string): Promise<void> {
     terminal.show();
     terminal.sendText(installLine(found));
   }
+}
+
+/**
+ * Set ish up in a terminal: search, answers, and the server of the team
+ * when the person names one. The terminal shows each line, and asks for
+ * the password of the server.
+ */
+async function runSetup(): Promise<void> {
+  const url = await vscode.window.showInputBox({
+    title: "ish setup",
+    prompt: "The server of your team, if it has one. Leave it empty for none.",
+    placeHolder: "https://ish.example.com/mcp",
+    validateInput: (value) =>
+      setupLine(value) === undefined ? "A server URL starts with https://" : undefined,
+  });
+  if (url === undefined) {
+    return;
+  }
+  const line = setupLine(url);
+  if (line === undefined) {
+    return;
+  }
+  const terminal = vscode.window.createTerminal("ish setup");
+  terminal.show();
+  terminal.sendText(line);
 }
 
 /**
@@ -887,6 +912,12 @@ export function activate(context: vscode.ExtensionContext): void {
       webviewOptions: { retainContextWhenHidden: true },
     }),
     vscode.commands.registerCommand("ish.chat", () => showChat(true)),
+    vscode.commands.registerCommand("ish.setup", () => runSetup()),
+    vscode.commands.registerCommand("ish.install", () => {
+      if (installed()) {
+        void vscode.window.showInformationMessage("ish: the ish command line is installed.");
+      }
+    }),
     vscode.commands.registerCommand("ish.toggleChat", () => {
       const shown = vscode.workspace.getConfiguration("ish").get<boolean>("chat.show", true);
       return showChat(!shown);

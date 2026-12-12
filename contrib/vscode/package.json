@@ -95,6 +95,16 @@
         "command": "ish.restart",
         "title": "Restart the server",
         "category": "ish"
+      },
+      {
+        "command": "ish.setup",
+        "title": "Set up ish",
+        "category": "ish"
+      },
+      {
+        "command": "ish.install",
+        "title": "Install the ish command line",
+        "category": "ish"
       }
     ],
     "viewsContainers": {
@@ -173,7 +183,11 @@
         },
         "ish.source": {
           "type": "string",
-          "enum": ["auto", "local", "remote"],
+          "enum": [
+            "auto",
+            "local",
+            "remote"
+          ],
           "enumDescriptions": [
             "The index of this folder when there is one, the server when one is set, and both when both are.",
             "The index of this folder only.",
@@ -218,7 +232,60 @@
           "group": "navigation@4"
         }
       ]
-    }
+    },
+    "walkthroughs": [
+      {
+        "id": "start",
+        "title": "Get started with ish",
+        "description": "Install ish, set it up, and search and ask by meaning.",
+        "steps": [
+          {
+            "id": "install",
+            "title": "Install ish",
+            "description": "The extension runs the ish command line of this machine.\n[Install ish](command:ish.install)",
+            "media": {
+              "markdown": "media/walkthrough/install.md"
+            },
+            "completionEvents": [
+              "onCommand:ish.install"
+            ]
+          },
+          {
+            "id": "setup",
+            "title": "Set ish up",
+            "description": "Check search, let a model answer questions, and name the server of your team, if it has one.\n[Run ish setup](command:ish.setup)",
+            "media": {
+              "markdown": "media/walkthrough/setup.md"
+            },
+            "completionEvents": [
+              "onCommand:ish.setup"
+            ]
+          },
+          {
+            "id": "search",
+            "title": "Search by meaning",
+            "description": "Find where an idea is in the tree, by what it does and not by its name.\n[Search](command:ish.search)",
+            "media": {
+              "markdown": "media/walkthrough/search.md"
+            },
+            "completionEvents": [
+              "onCommand:ish.search"
+            ]
+          },
+          {
+            "id": "chat",
+            "title": "Ask in the chat",
+            "description": "Ask a question, and read the answer with a source for each claim.\n[Open the chat](command:ish.chat)",
+            "media": {
+              "markdown": "media/walkthrough/chat.md"
+            },
+            "completionEvents": [
+              "onCommand:ish.chat"
+            ]
+          }
+        ]
+      }
+    ]
   },
   "scripts": {
     "build": "tsc -p ./",

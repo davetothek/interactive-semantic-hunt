@@ -106,3 +106,19 @@ export function installer(machine: Machine): Installer | undefined {
 export function installLine(found: Installer): string {
   return [found.tool, ...found.args].join(" ");
 }
+
+/**
+ * Return the line that sets ish up, as a terminal runs it. With *url*,
+ * the line also names the server of the team and signs in to it. Return
+ * undefined for a URL that is no URL of a server.
+ */
+export function setupLine(url: string): string | undefined {
+  const given = url.trim();
+  if (given === "") {
+    return "ish setup";
+  }
+  if (!/^https?:\/\/[^\s'"]+$/.test(given)) {
+    return undefined;
+  }
+  return `ish setup --url '${given}'`;
+}

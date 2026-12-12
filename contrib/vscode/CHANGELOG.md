@@ -9,6 +9,11 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
 
 ### Added
 
+- A walkthrough, Get started with ish, in four steps: install the ish
+  command line, set it up, search, and ask in the chat. The command
+  Set up ish runs `ish setup` in a terminal, with the server of your
+  team when you name one.
+
 - A Chat view in the secondary side bar, beside the other chats of VS
   Code. It holds a chat about the tree, with follow-up questions, and
   lists the sources of each reply. A click on a source, or on a `[n]`
