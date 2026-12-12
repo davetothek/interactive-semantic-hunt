@@ -222,3 +222,52 @@ class TestHelpSections:
         text = build_parser().format_help()
         for word in ("gui", "install", "uninstall", "service", "doctor", "remote"):
             assert f"\n  {word} " in text, word
+
+
+class TestVersionNamesAnUpdate:
+    """--version names a newer ish from what is kept, and asks PyPI nothing."""
+
+    @staticmethod
+    def kept(latest: str) -> None:
+        import json
+        import time
+
+        from ish.interfaces import updates
+
+        path = updates.state_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"checked": time.time(), "latest": latest}))
+
+    def test_a_newer_version_kept_is_named(self, capsys, monkeypatch) -> None:
+        from ish.interfaces import installed
+
+        monkeypatch.setattr(installed, "version", lambda: "0.17.0")
+        self.kept("0.18.0")
+        with pytest.raises(SystemExit):
+            CliArgs.from_args(["--version"])
+        out = capsys.readouterr().out.splitlines()
+        assert out[0] == "ish 0.17.0"
+        assert out[1].startswith("ish 0.18.0 is out, and this is 0.17.0.")
+
+    def test_check_updates_off_names_nothing(
+        self, capsys, monkeypatch, tmp_path
+    ) -> None:
+        from ish.interfaces import installed
+
+        monkeypatch.setattr(installed, "version", lambda: "0.17.0")
+        monkeypatch.setenv("ISH_CHECK_UPDATES", "false")
+        self.kept("0.18.0")
+        with pytest.raises(SystemExit):
+            CliArgs.from_args(["--version"])
+        assert capsys.readouterr().out == "ish 0.17.0\n"
+
+    def test_a_config_that_cannot_be_read_names_the_version_alone(
+        self, capsys, monkeypatch, tmp_path
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "ish.toml").write_text("not toml [")
+        self.kept("99.0.0")
+        with pytest.raises(SystemExit) as stopped:
+            CliArgs.from_args(["--version"])
+        assert stopped.value.code == 0
+        assert len(capsys.readouterr().out.splitlines()) == 1

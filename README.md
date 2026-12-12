@@ -28,6 +28,9 @@ pipx install 'interactive-semantic-hunt[gui]'
 On Linux the window draws with Qt or GTK. The first `ish gui` asks which
 one, and installs it.
 
+`ish update` installs a newer ish with the tool that installed it: uv,
+pipx, or mise. The window and the picker say when one is out.
+
 The default embedding backend is Ollama, which keeps the model resident so no
 run pays a model load. Start the daemon once:
 

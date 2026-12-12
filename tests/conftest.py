@@ -37,6 +37,7 @@ def isolated_session(tmp_path_factory):
             "XDG_CACHE_HOME",
             "XDG_DATA_HOME",
             "XDG_RUNTIME_DIR",
+            "XDG_STATE_HOME",
         ):
             patch.setenv(name, str(base / name.lower()))
         yield
@@ -59,6 +60,20 @@ def isolated_config(tmp_path_factory, monkeypatch):
     # The status of a running ish-serve lives under the runtime
     # directory, and a test must never read the developer's server.
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(base / "run"))
+    # The window and the picker remember state, and the last answer of
+    # PyPI, under the state directory.
+    monkeypatch.setenv("XDG_STATE_HOME", str(base / "state"))
     for key in list(os.environ):
         if key.startswith("ISH_"):
             monkeypatch.delenv(key, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def offline_pypi(monkeypatch):
+    """Keep every test off PyPI: the question of a newer ish gets no answer.
+
+    A test of the question itself passes its own answer.
+    """
+    from ish.interfaces import updates
+
+    monkeypatch.setattr(updates, "pypi_version", lambda timeout=0: None)

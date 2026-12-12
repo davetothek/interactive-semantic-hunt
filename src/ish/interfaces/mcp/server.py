@@ -1391,12 +1391,9 @@ def _limit(value: Any, default: int) -> int:
 
 def installed_version() -> str:
     """Return the installed package version."""
-    import importlib.metadata
+    from ish.interfaces.installed import version
 
-    try:
-        return importlib.metadata.version("interactive-semantic-hunt")
-    except importlib.metadata.PackageNotFoundError:
-        return "unknown"
+    return version()
 
 
 def _parse(argv: list[str] | None, prog: str):

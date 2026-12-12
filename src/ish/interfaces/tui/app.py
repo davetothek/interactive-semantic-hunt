@@ -2,8 +2,9 @@
 
 import asyncio
 import threading
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import Any
 
 from rich.syntax import Syntax
 from textual import work
@@ -19,6 +20,7 @@ from ish.application.preview import load_text
 from ish.application.progress import Progress
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
+from ish.interfaces import updates
 from ish.interfaces.format import format_selection, symbol_of
 from ish.interfaces.python.api import Ish
 from ish.interfaces.worker import DaemonWorker
@@ -98,7 +100,13 @@ class IshApp(App[Match | None]):
         limit: int = 50,
         debounce_ms: int = 120,
         theme: str = "",
+        find_update: Callable[[], Any] | None = None,
     ) -> None:
+        """Pick from the tree at *root_path*, through *session*.
+
+        *find_update* returns a newer ish, or None. With it, the picker
+        asks on a thread at the start, and names what is out.
+        """
         super().__init__()
         # The session resolves filters, opens the index, and answers.
         # This interface only draws and asks.
@@ -109,6 +117,7 @@ class IshApp(App[Match | None]):
         # Take the theme at mount, not here. The app has no screen yet,
         # and a name nobody registered must reach the user.
         self._wanted_theme = theme
+        self._find_update = find_update
         # Which search is the current one. A cancelled task cannot stop
         # the thread it already handed work to, so the thread asks.
         self._generation = 0
@@ -158,6 +167,18 @@ class IshApp(App[Match | None]):
         self._take_theme(self._wanted_theme)
         self.query_one(Input).focus()
         self.build_index()
+        if self._find_update is not None:
+            threading.Thread(
+                target=self._look_for_update, name="ish-update", daemon=True
+            ).start()
+
+    def _look_for_update(self) -> None:
+        """Name a newer ish in a notice, asked on a thread at the start."""
+        found = self._find_update() if self._find_update is not None else None
+        if found is not None and self._still_here():
+            self.call_from_thread(
+                self.notify, updates.notice(found), title="Update", timeout=10
+            )
 
     def _take_theme(self, name: str) -> None:
         """Draw in the theme the settings name.

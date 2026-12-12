@@ -37,7 +37,7 @@ from ish.application.preview import load_text
 from ish.application.progress import Progress
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
-from ish.interfaces import doctor, heartbeat
+from ish.interfaces import doctor, heartbeat, updates
 from ish.interfaces import install as installs
 from ish.interfaces import service as services
 from ish.interfaces.conversation import Conversation
@@ -172,6 +172,8 @@ class Window:
         launcher_at: Callable[[Path], Path] | None = None,
         choose_folder: Callable[[Path], Any] | None = None,
         install_targets: Callable[[Path], Mapping[str, Any]] | None = None,
+        find_update: Callable[[], updates.Update | None] | None = None,
+        apply_update: Callable[[updates.Update], bool] | None = None,
         native: bool = False,
         desktop_dark: bool | None = None,
         debounce_ms: int | None = None,
@@ -243,6 +245,14 @@ class Window:
         self._targets = install_targets or installs.targets
         # What the last install or removal of each target said.
         self._setup_said: dict[str, list[str]] = {}
+        # A newer ish, asked of PyPI on a thread of its own, so a slow
+        # network holds back no other view.
+        self._find_update = find_update or (
+            lambda: updates.available(settings.check_updates)
+        )
+        self._apply_update = apply_update or updates.apply
+        self._updater = DaemonWorker("ish-gui-update")
+        self.update: updates.Update | None = None
         self.native = native
         self.trees = [t for t in self.state.trees if t != str(session.path)]
         self.trees.insert(0, str(session.path))
@@ -318,6 +328,13 @@ class Window:
                 .classes("ish-muted grow")
                 .mark("status")
             )
+            # Shown only when a newer ish is out.
+            self.update_button = (
+                ui.button(icon="upgrade", on_click=self.offer_update)
+                .props("flat dense no-caps")
+                .mark("update")
+            )
+            self.update_button.set_visibility(False)
             self.toggle = (
                 ui.button(
                     icon=theme.ICONS.get(self.mode, theme.ICONS["system"]),
@@ -336,6 +353,7 @@ class Window:
         ui.timer(0, self.open_index, once=True)
         ui.timer(1, self.offer_launcher, once=True)
         ui.timer(0, self.show_server, once=True)
+        ui.timer(0, self.look_for_update, once=True)
         # A window that opens on the Setup view reports no change of view.
         ui.timer(0, self.show_setup, once=True)
 
@@ -1450,6 +1468,86 @@ class Window:
             )
             return
         ui.notify(f"Added to the menu: {written}", multi_line=True)
+
+    # ------------------------------------------------------------------
+    # Update
+    # ------------------------------------------------------------------
+
+    async def look_for_update(self) -> None:
+        """Show the update button when a newer ish is out.
+
+        A question that fails shows nothing, as a network with no way to
+        PyPI does.
+        """
+        loop = asyncio.get_running_loop()
+        try:
+            found = await self._updater.submit(loop, self._find_update)
+        except Exception as exc:
+            log.debug("Cannot ask for a newer ish: %s", exc)
+            return
+        if found is None:
+            return
+        self.update = found
+        self.update_button.set_text(f"ish {found.latest}")
+        self.update_button.tooltip(updates.notice(found))
+        self.update_button.set_visibility(True)
+
+    def offer_update(self) -> None:
+        """Say what is out, and the command that updates ish, before it runs."""
+        found = self.update
+        if found is None:
+            return
+        with ui.dialog() as dialog, ui.card().classes("w-96"):
+            ui.label(f"ish {found.latest} is out").classes("text-lg")
+            ui.label(f"This window runs ish {found.current}.").classes("ish-muted")
+            if found.command:
+                ui.label("The window runs:").classes("ish-muted")
+                ui.code(found.line(), language="sh").classes("w-full")
+            else:
+                ui.label(
+                    "ish cannot tell which tool installed it. Update it the "
+                    "way you installed it."
+                ).classes("ish-muted")
+            with ui.row().classes("w-full justify-end"):
+                ui.button("Not now", on_click=dialog.close).props("flat no-caps").mark(
+                    "update-later"
+                )
+                if found.command:
+
+                    async def chosen() -> None:
+                        dialog.close()
+                        await self.run_update()
+
+                    ui.button("Update", on_click=chosen).props("no-caps").mark(
+                        "update-run"
+                    )
+        dialog.open()
+
+    async def run_update(self) -> None:
+        """Update ish on a thread, and say what to do when it is done."""
+        found = self.update
+        if found is None:
+            return
+        ui.notify(f"Running: {found.line()}")
+        loop = asyncio.get_running_loop()
+        try:
+            done = await self._updater.submit(loop, self._apply_update, found)
+        except Exception as exc:
+            done = False
+            log.warning("The update of ish failed: %s", exc)
+        if not done:
+            ui.notify(
+                f"The update failed. Run it by hand: {found.line()}",
+                type="negative",
+                multi_line=True,
+            )
+            return
+        self.update_button.set_visibility(False)
+        ui.notify(
+            f"Updated to ish {found.latest}. Close the window and open it again.",
+            type="positive",
+            multi_line=True,
+        )
 
     # ------------------------------------------------------------------
     # Setup
