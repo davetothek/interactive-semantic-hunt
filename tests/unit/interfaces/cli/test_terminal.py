@@ -9,6 +9,7 @@ import pytest
 
 from ish.application.answer import Answer, AnswerBlock, AnswerPart, AnswerRow
 from ish.domain.chunk import Chunk
+from ish.interfaces.cli import terminal as term
 from ish.interfaces.cli.terminal import GREY, THEMES, grey, rendered
 from ish.interfaces.format import format_answer
 
@@ -233,3 +234,103 @@ class TestRichLoadsOnlyToRender:
             [sys.executable, "-c", code], capture_output=True, text=True
         )
         assert result.returncode == 0, result.stderr
+
+
+class TestTheThemeOfAPicker:
+    """The picker drew the dark theme of Textual on every terminal."""
+
+    @pytest.mark.parametrize(
+        ("reply", "theme"),
+        [
+            ("\x1b]11;rgb:ffff/ffff/ffff\x1b\\", "ansi-light"),
+            ("\x1b]11;rgb:fdfd/f6f6/e3e3\x07", "ansi-light"),
+            ("\x1b]11;rgb:1d1d/2020/2121\x1b\\", "ansi-dark"),
+            ("\x1b]11;rgb:f/f/f\x07", "ansi-light"),
+        ],
+    )
+    def test_the_background_the_terminal_names_chooses(
+        self, reply: str, theme: str
+    ) -> None:
+        assert term.tui_theme("", environ={}, ask=lambda: reply) == theme
+
+    def test_a_theme_the_settings_name_wins(self) -> None:
+        def never() -> str:
+            raise AssertionError("asked the terminal")
+
+        assert term.tui_theme("gruvbox", ask=never) == "gruvbox"
+
+    @pytest.mark.parametrize(
+        ("colorfgbg", "theme"),
+        [
+            ("0;15", "ansi-light"),
+            ("0;default;7", "ansi-light"),
+            ("15;0", "ansi-dark"),
+            ("", "ansi-dark"),
+        ],
+    )
+    def test_a_terminal_that_does_not_answer_is_read_from_colorfgbg(
+        self, colorfgbg: str, theme: str
+    ) -> None:
+        environ = {"COLORFGBG": colorfgbg}
+        assert term.tui_theme("", environ=environ, ask=lambda: None) == theme
+
+    def test_with_neither_the_theme_is_dark(self) -> None:
+        assert term.tui_theme("", environ={}, ask=lambda: "garbage") == "ansi-dark"
+        assert term.is_light(environ={}, ask=lambda: None) is False
+
+
+class TestAskTheTerminal:
+    """A real terminal, made of a pseudo-terminal that answers as one does."""
+
+    @staticmethod
+    def answering(reply: bytes | None):
+        import os
+        import pty
+        import threading
+
+        main, side = pty.openpty()
+        name = os.ttyname(side)
+
+        def answer() -> None:
+            asked = os.read(main, 64)
+            if reply is not None and asked == b"\x1b]11;?\x1b\\":
+                os.write(main, reply)
+
+        thread = threading.Thread(target=answer, daemon=True)
+        thread.start()
+        return name, (main, side), thread
+
+    def test_the_reply_of_the_terminal_is_read(self) -> None:
+        import os
+
+        name, fds, thread = self.answering(b"\x1b]11;rgb:ffff/ffff/ffff\x1b\\")
+        try:
+            assert term.background_reply(name, seconds=2) == (
+                "\x1b]11;rgb:ffff/ffff/ffff\x1b\\"
+            )
+            thread.join(timeout=2)
+        finally:
+            for fd in fds:
+                os.close(fd)
+
+    def test_a_terminal_that_says_nothing_gives_nothing(self) -> None:
+        import os
+
+        name, fds, thread = self.answering(None)
+        try:
+            assert term.background_reply(name, seconds=0.05) is None
+        finally:
+            for fd in fds:
+                os.close(fd)
+
+    def test_a_file_that_is_no_terminal_gives_nothing(self, tmp_path) -> None:
+        plain = tmp_path / "plain"
+        plain.write_text("")
+        assert term.background_reply(str(plain)) is None
+        assert term.background_reply(str(tmp_path / "gone")) is None
+
+    def test_a_system_with_no_termios_gives_nothing(self, monkeypatch) -> None:
+        import sys
+
+        monkeypatch.setitem(sys.modules, "termios", None)
+        assert term.background_reply() is None

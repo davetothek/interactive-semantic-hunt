@@ -581,7 +581,10 @@ A search ranks the right source too low when other chunks share the
 wording of the question, such as test cases of the rule the question
 asks about. `rerank_model` lets a model of the same backend look at the
 start of each of `rerank_candidates` chunks, 50 by default, and pick the
-ten worth reading in full:
+ten worth reading in full. With `claude-cli` and no `rerank_model`, Haiku
+reranks, and `rerank_model = "none"` turns the rerank off. The `anthropic`
+backend takes no model it was not given, because each call costs on the
+key of the person, so name one:
 
 ```toml
 language_model = "anthropic"
@@ -608,7 +611,7 @@ tree the same way. An answer over HTTP, an answer from `ish remote`, and a
 brief answer read no file.
 
 `ask_turns` lets the model ask for follow-up searches before it answers,
-up to that many turns. It reads the first sources, and when they fall short
+up to that many turns, 1 by default. It reads the first sources, and when they fall short
 or name a term worth finding, it sends up to three new queries. ish runs
 them with the same filters, adds the best chunks it has not read, and asks
 again. The model still sees only what ish sends, so this works the same on
@@ -616,7 +619,7 @@ a tree of documents with no code at all. `ish ask` lists the follow-up
 searches below the sources.
 
 ```toml
-ask_turns = 1
+ask_turns = 2
 ```
 
 `--ask-turns N` sets it for one question. With `ish remote ask`, the model
@@ -741,7 +744,7 @@ code. Turn a stage off to see what it costs and what it finds:
 
 | Stage | Setting | Off |
 |---|---|---|
-| Choose what to read | `rerank_model` | `""` |
+| Choose what to read | `rerank_model` | `"none"` |
 | Search again | `ask_turns` | `0` |
 | Search against the draft | `challenge` | `false` |
 | Read the tree | `answer_tools` | `false` |

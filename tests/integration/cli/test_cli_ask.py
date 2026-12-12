@@ -59,6 +59,13 @@ class FakeModel:
             covered=self.covered,
         )
 
+    def step(self, question, sources, *_given, on_block=None, conversation="", **_rest):
+        # A model that asks for no further search answers at once.
+        named = {"conversation": conversation}
+        if on_block is not None:
+            named["on_block"] = on_block
+        return self.answer(question, sources, **named)
+
     def check(self, claims):
         """Find each claim stated, and note which claims a check read."""
         self.checked += [claim.text for claim in claims]
@@ -308,8 +315,9 @@ class TestProgressStaysOffStdout:
         argv = ["--ask", "what does the watchdog do", "--check-claims"]
         assert main([*argv, str(project), *FLAGS]) == 0
         assert shown[0] == "Searching"
+        # One follow-up search is the default, so the step names its turn.
         assert shown[-2:] == [
-            "fake-model writing the answer",
+            "fake-model writing the answer, turn 1 of 2",
             "fake-model checking the claims against their sources",
         ]
         assert stopped == [True]
@@ -335,6 +343,21 @@ class TestProgressStaysOffStdout:
             def answer(self, question, sources, conversation=""):
                 raise LanguageModelError("down")
 
+            def step(
+                self,
+                question,
+                sources,
+                *_given,
+                on_block=None,
+                conversation="",
+                **_rest,
+            ):
+                # A model that asks for no further search answers at once.
+                named = {"conversation": conversation}
+                if on_block is not None:
+                    named["on_block"] = on_block
+                return self.answer(question, sources, **named)
+
         monkeypatch.setattr(cli, "Ticker", Recorder)
         _model(monkeypatch, Broken())
         assert main(["--ask", "anything", str(project), *FLAGS]) == 1
@@ -352,6 +375,21 @@ class TestInterrupt:
 
             def answer(self, question, sources, conversation=""):
                 raise KeyboardInterrupt
+
+            def step(
+                self,
+                question,
+                sources,
+                *_given,
+                on_block=None,
+                conversation="",
+                **_rest,
+            ):
+                # A model that asks for no further search answers at once.
+                named = {"conversation": conversation}
+                if on_block is not None:
+                    named["on_block"] = on_block
+                return self.answer(question, sources, **named)
 
         _model(monkeypatch, Interrupted())
         code = main(["--ask", "anything", str(project), *FLAGS])
@@ -378,6 +416,21 @@ class TestInterrupt:
 
             def answer(self, question, sources, conversation=""):
                 raise KeyboardInterrupt
+
+            def step(
+                self,
+                question,
+                sources,
+                *_given,
+                on_block=None,
+                conversation="",
+                **_rest,
+            ):
+                # A model that asks for no further search answers at once.
+                named = {"conversation": conversation}
+                if on_block is not None:
+                    named["on_block"] = on_block
+                return self.answer(question, sources, **named)
 
         monkeypatch.setattr(cli, "Ticker", Recorder)
         _model(monkeypatch, Interrupted())
@@ -448,6 +501,21 @@ class TestBrief:
                     ),
                 )
 
+            def step(
+                self,
+                question,
+                sources,
+                *_given,
+                on_block=None,
+                conversation="",
+                **_rest,
+            ):
+                # A model that asks for no further search answers at once.
+                named = {"conversation": conversation}
+                if on_block is not None:
+                    named["on_block"] = on_block
+                return self.answer(question, sources, **named)
+
         def build(settings, *, brief=False, **_):
             kinds.append(brief)
             return Model()
@@ -505,6 +573,13 @@ class StreamingModel(FakeModel):
             covered=True,
             blocks=blocks,
         )
+
+    def step(self, question, sources, *_given, on_block=None, conversation="", **_rest):
+        # A model that asks for no further search answers at once.
+        named = {"conversation": conversation}
+        if on_block is not None:
+            named["on_block"] = on_block
+        return self.answer(question, sources, **named)
 
 
 class TestStreamedAnswer:

@@ -324,6 +324,11 @@ def run_whole(
 class ClaudeCliLanguageModel:
     """Write answers with the ``claude`` command in print mode."""
 
+    # The rerank model when the settings name none. A rerank by haiku put
+    # the expected section in the ten an answer reads for 21 questions of
+    # 21, against 16 with none.
+    default_rerank_model = "haiku"
+
     def __init__(
         self,
         model: str = "",

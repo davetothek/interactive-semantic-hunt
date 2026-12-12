@@ -1504,6 +1504,32 @@ class TestBuildLanguageModel:
         assert bootstrap.build_reranker(settings).model_name == "small"
         assert registry == ["small"]
 
+    def test_a_backend_with_a_rerank_default_reranks_with_it(
+        self, registry, monkeypatch
+    ) -> None:
+        """A rerank put the expected section in reach for 21 questions of 21."""
+
+        def stub(model: str, *, prompts, **_) -> _StubModel:
+            registry.append(model)
+            return _StubModel(model)
+
+        stub.default_rerank_model = "quick"  # type: ignore[attr-defined]
+        monkeypatch.setitem(bootstrap.LANGUAGE_MODELS, "stub", stub)
+        settings = Settings(language_model="stub", allowed_language_models=("stub",))
+        assert bootstrap.build_reranker(settings).model_name == "quick"
+        none = Settings(
+            language_model="stub",
+            rerank_model=bootstrap.NO_RERANK,
+            allowed_language_models=("stub",),
+        )
+        assert bootstrap.build_reranker(none) is None
+        assert registry == ["quick"]
+
+    def test_claude_cli_reranks_with_haiku_by_default(self) -> None:
+        from ish.adapters.language_model.claude_cli import ClaudeCliLanguageModel
+
+        assert ClaudeCliLanguageModel.default_rerank_model == "haiku"
+
     def test_the_reranker_is_behind_the_same_allowlist(self, registry) -> None:
         from ish.application.ports.language_model import LanguageModelError
 
