@@ -7,6 +7,8 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
 
 ## Unreleased
 
+## 0.4.0 - 2026-12-13
+
 ### Added
 
 - A walkthrough, Get started with ish, in four steps: install the ish
