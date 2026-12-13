@@ -230,12 +230,12 @@ sentence what a tree holds with `about`, in the config file of the tree,
 and what each source holds with `about` in its `[[sources]]` table:
 
 ```toml
-about = "IMX20A specifications, register maps, and firmware"
+about = "Board specifications, register maps, and firmware"
 
 [[sources]]
-name = "imx20a/FW"
+name = "board/FW"
 url = "https://git.example.com/fw.git"
-about = "The firmware of IMX20A, the 30.Firmware folder"
+about = "The firmware of the board"
 ```
 
 The server over HTTP offers `about` for its own tree, so a client names

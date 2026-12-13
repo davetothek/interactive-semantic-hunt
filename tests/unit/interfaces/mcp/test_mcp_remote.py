@@ -277,7 +277,7 @@ class TestAbout:
     def test_a_server_with_the_tool_gives_its_own_about(
         self, server: Server, model: Model
     ) -> None:
-        told = {"about": "IMX20A specifications", "chunks": 9, "types": {"doc": 9}}
+        told = {"about": "Board specifications", "chunks": 9, "types": {"doc": 9}}
 
         def read(tool, arguments):
             server.reads.append((tool, dict(arguments)))
@@ -295,8 +295,8 @@ class TestAbout:
 
         listed = {
             "types": [{"name": "doc", "chunks": 40}, {"name": "code", "chunks": 0}],
-            "labels": [{"name": "imx20a", "chunks": 12}],
-            "sources": [{"name": "imx20a/FW", "labels": ["fw"], "chunks": 12}],
+            "labels": [{"name": "board", "chunks": 12}],
+            "sources": [{"name": "board/FW", "labels": ["fw"], "chunks": 12}],
         }
 
         def read(tool, arguments):
@@ -314,7 +314,7 @@ class TestAbout:
         assert reply["version"] == "0.17.0"
         assert reply["about"] == ""
         assert reply["types"] == {"doc": 40}
-        assert reply["labels"] == {"imx20a": 12}
+        assert reply["labels"] == {"board": 12}
         assert reply["sources"] == listed["sources"]
         assert reply["chunks"] == 40
 

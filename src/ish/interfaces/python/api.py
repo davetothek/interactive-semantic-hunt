@@ -823,8 +823,10 @@ class Ish:
         narrowed by the filters as a search is. With *stored*, count it
         without refreshing it first. Name
         each source, label, and type the configuration gives, also one
-        that holds no chunk, so a rule that matches nothing shows.
-        Raise ``ValueError`` for another kind.
+        that holds no chunk, so a rule that matches nothing shows. A
+        listing that a filter narrows leaves out each one with no chunk,
+        because the filter left it out. Raise ``ValueError`` for another
+        kind.
         """
         if kind not in LISTINGS:
             raise ValueError(
@@ -842,10 +844,14 @@ class Ish:
             self._ensure_indexed()
         chunks = self._use_case.all_chunks(keep)
         if kind == "sources":
-            return self._sources_listed(chunks)
-        if kind == "labels":
-            return self._labels_listed(chunks)
-        return self._types_listed(chunks)
+            entries = self._sources_listed(chunks)
+        elif kind == "labels":
+            entries = self._labels_listed(chunks)
+        else:
+            entries = self._types_listed(chunks)
+        if query or lang or under or type or label:
+            return [entry for entry in entries if entry["chunks"]]
+        return entries
 
     def _sources_listed(self, chunks: Sequence[Chunk]) -> list[dict[str, object]]:
         """Return each source of the configuration, with the chunks it holds."""
