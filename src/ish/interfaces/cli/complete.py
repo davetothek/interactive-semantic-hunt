@@ -3,13 +3,21 @@
 Print the completed query and nothing else, so a picker can put the
 output straight back into its input. With ``--candidates``, print what
 the word could still become instead, for a picker to show beside it.
+With ``--words``, take a whole line after ``ish`` and print, one a line,
+what its last word could become: a command, a target, a filter key, or
+a flag that the help of the command names.
 """
 
+import contextlib
+import io
+import re
 import sys
 from pathlib import Path
 
-from ish.interfaces.completion import candidates, complete
-from ish.settings import Settings, load_settings
+from ish.interfaces.cli import PROGRAMS
+from ish.interfaces.cli.args import COMMANDS, LISTED
+from ish.interfaces.completion import KEYS, candidates, complete
+from ish.settings import REMOTE_COMMANDS, Settings, load_settings, user_config_path
 
 # How many choices to name before the line stops being readable.
 MOST_SHOWN = 12
@@ -18,6 +26,10 @@ MOST_SHOWN = 12
 def main(argv: list[str] | None = None) -> int:
     """Print the completion of the query given. Return an exit code."""
     arguments = list(sys.argv[1:] if argv is None else argv)
+    if arguments[:1] == ["--words"]:
+        line = arguments[1] if len(arguments) > 1 else ""
+        sys.stdout.writelines(f"{word}\n" for word in words(line))
+        return 0
     listing = "--candidates" in arguments
     rest = [item for item in arguments if item != "--candidates"]
     text = rest[0] if rest else ""
@@ -46,3 +58,84 @@ def _offered(text: str, settings: Settings, root: Path) -> str:
     if len(choices) > MOST_SHOWN:
         shown += f"  ... and {len(choices) - MOST_SHOWN} more"
     return shown
+
+
+def words(line: str) -> list[str]:
+    """Return what the last word of *line* could become, as a whole word.
+
+    *line* is what follows ``ish`` up to the cursor. Offer the programs
+    and the commands where a line names one, the names a command takes
+    after it, the filter keys where a query goes, and the flags of the
+    command. Leave a filter value to ``complete()``.
+    """
+    *before, word = line.split(" ")
+    named = [item for item in before if item and not item.startswith("-")]
+    if word.startswith("-"):
+        return [flag for flag in _flags(named) if flag.startswith(word)]
+    if ":" in word:
+        return []
+    offered = [*_names_after(named), *(KEYS if _takes_query(named) else ())]
+    return [item for item in offered if item.startswith(word)]
+
+
+def _names_after(named: list[str]) -> list[str]:
+    """Return the names that may follow the words *named*."""
+    if not named:
+        return list(PROGRAMS)
+    if named == ["remote"]:
+        return [name.removeprefix("remote ") for name in REMOTE_COMMANDS]
+    if named in (["list"], ["remote", "list"]):
+        return list(LISTED)
+    if named == ["service"]:
+        from ish.interfaces.cli.service import ACTIONS
+
+        return list(ACTIONS)
+    if named[0] in ("install", "uninstall"):
+        from ish.interfaces.install import targets
+
+        return [name for name in targets(Path.cwd()) if name not in named]
+    if named == ["setup"]:
+        from ish.interfaces.setup import steps
+
+        return [step.name for step in steps(path=user_config_path())]
+    return []
+
+
+def _takes_query(named: list[str]) -> bool:
+    """Say whether the next word of a line after *named* may be a query."""
+    if not named or named[0] not in PROGRAMS:
+        return True
+    if named[0] == "remote":
+        return len(named) > 1 and named[1] in ("search", "ask")
+    return named[0] in COMMANDS and named[0] not in ("index", "list")
+
+
+# An option line of a help: two spaces, then the flags, each with its value.
+_OPTION_LINE = re.compile(r"^  (-[^ ].*?)(?:  |$)")
+_FLAG = re.compile(r"(?:^|[ ,\[])(--?[a-zA-Z][a-z-]*)")
+
+
+def _flags(named: list[str]) -> list[str]:
+    """Return the flags the help of the command that *named* starts names.
+
+    Read the help each program prints, so that a flag follows the help
+    of its command and every program answers the same way. A line with
+    no command is a search.
+    """
+    from ish.interfaces.cli import run
+
+    if not named or named[0] not in PROGRAMS:
+        command = ["search"]
+    elif named[0] == "remote" and len(named) > 1:
+        command = named[:2]
+    else:
+        command = named[:1]
+    shown = io.StringIO()
+    with contextlib.redirect_stdout(shown), contextlib.suppress(SystemExit):
+        run([*command, "--help"])
+    found: list[str] = []
+    for text in shown.getvalue().splitlines():
+        option = _OPTION_LINE.match(text)
+        if option:
+            found += [f for f in _FLAG.findall(option.group(1)) if f not in found]
+    return found

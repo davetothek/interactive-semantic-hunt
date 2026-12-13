@@ -1,6 +1,7 @@
 #compdef ish
 # Zsh completion for ish.
 #
+# Offer the commands of ish, the names each one takes, and its flags.
 # Finish a filter word on the command line the way the picker does:
 # `ish ty<Tab>` becomes `ish type:`, `ish lang:cp<Tab>` becomes
 # `ish lang:cpp`, and a word with several answers is listed.
@@ -13,16 +14,25 @@
 _ish() {
   local cur=$words[CURRENT]
 
-  case $cur in
-    -*)
-      # Every flag, which --help-all lists. An ish from before it lists
-      # them in --help.
-      local -a flags
-      flags=(${(f)"$({ ish --help-all || ish --help; } 2>/dev/null | grep -oE -- '(^|[ ,[])--?[a-z][a-z-]*' | tr -d ' ,[' | sort -u)"})
-      compadd -- $flags
-      return
-      ;;
-  esac
+  if [[ $cur != *:* ]]; then
+    # A command, a target, a filter key, or a flag, which `ish-complete
+    # --words` reads from the line so far. A key takes its value right
+    # after its colon, so it gets no space. A word that fits none of them
+    # goes on below, which leaves it as it is.
+    local -a offered keys others
+    offered=(${(f)"$(ish-complete --words "${(j: :)words[2,CURRENT]}" 2>/dev/null)"})
+    if (( $#offered )); then
+      keys=(${(M)offered:#*:})
+      others=(${offered:#*:})
+      if (( $#keys )); then
+        compadd -S '' -- $keys
+      fi
+      if (( $#others )); then
+        compadd -- $others
+      fi
+      return 0
+    fi
+  fi
 
   local grown listed
   grown=$(ish-complete "$cur" 2>/dev/null) || return 1

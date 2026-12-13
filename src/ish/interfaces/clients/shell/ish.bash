@@ -1,5 +1,6 @@
 # Bash completion for ish.
 #
+# Offer the commands of ish, the names each one takes, and its flags.
 # Finish a filter word on the command line the way the picker does:
 # `ish ty<Tab>` becomes `ish type:`, `ish lang:cp<Tab>` becomes
 # `ish lang:cpp`, and a word with several answers is listed.
@@ -61,13 +62,24 @@ _ish() {
   local cur=${line##* }
 
   case $cur in
-    -*)
-      # Every flag, which --help-all lists. An ish from before it lists
-      # them in --help.
-      local flags
-      flags=$({ ish --help-all || ish --help; } 2>/dev/null | grep -oE -- '(^|[ ,[])--?[a-z][a-z-]*' | tr -d ' ,[' | sort -u)
-      COMPREPLY=($(compgen -W "$flags" -- "$cur"))
-      return
+    *:*) ;;
+    *)
+      # A command, a target, a filter key, or a flag, which `ish-complete
+      # --words` reads from the line so far. A key takes its value right
+      # after its colon, so only a word that is not a key gets a space.
+      # A word that fits none of them goes on below, which leaves it as
+      # it is.
+      local word offered=()
+      while IFS= read -r word; do
+        offered+=("$word")
+      done < <(ish-complete --words "${line#*ish }" 2>/dev/null)
+      if [ ${#offered[@]} -gt 0 ]; then
+        COMPREPLY=("${offered[@]}")
+        if [[ ${#offered[@]} -eq 1 && ${offered[0]} != *: ]]; then
+          compopt +o nospace 2>/dev/null
+        fi
+        return 0
+      fi
       ;;
   esac
 
