@@ -225,8 +225,14 @@ def check_index(path: Path, session: Any) -> list[Check]:
 def check_servers(
     found: Callable[[], Sequence[heartbeat.Status]] = heartbeat.statuses,
     clock: Callable[[], float] = time.time,
+    held: Callable[[Path], int] | None = None,
 ) -> list[Check]:
-    """Name each ish-serve that runs, what it does, and when it last finished."""
+    """Name each ish-serve that runs, what it does, and when it last finished.
+
+    Warn for a tree whose last refresh finished with no chunk stored. A
+    server that finds nothing to index still reads as alive, so only the
+    count shows that a search of the tree finds nothing.
+    """
     now = clock()
     live = [s for s in found() if s.fresh(now)]
     if not live:
@@ -238,6 +244,7 @@ def check_servers(
                 "Run: ish serve PATH, to keep a tree current.",
             )
         ]
+    count = held or _held
     checks = []
     for status in live:
         doing = status.refreshing or "waiting"
@@ -246,12 +253,28 @@ def check_servers(
             if status.last_finished
             else ""
         )
-        checks.append(
-            Check(
-                "Servers", OK, f"ish-serve {status.pid}: {status.tree}, {doing}{last}"
+        named = f"ish-serve {status.pid}: {status.tree}"
+        if status.last_finished and not status.refreshing and not count(status.tree):
+            checks.append(
+                Check(
+                    "Servers",
+                    WARN,
+                    f"{named} holds no chunk after its last refresh.",
+                    f"Run: ish list chunks {status.tree}, to see what a scan "
+                    "finds, and read the log of the service.",
+                )
             )
-        )
+            continue
+        checks.append(Check("Servers", OK, f"{named}, {doing}{last}"))
     return checks
+
+
+def _held(tree: Path) -> int:
+    """Return how many chunks the stored indexes of *tree* hold, read only."""
+    from ish.interfaces.python.api import Ish
+
+    with Ish(tree, settings=load_settings(start=tree)) as session:
+        return session.held()
 
 
 def check_remote(
