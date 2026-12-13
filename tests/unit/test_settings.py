@@ -983,12 +983,12 @@ class TestAboutASource:
             "[[sources]]\n"
             'name = "fw"\n'
             'url = "https://git.example.invalid/fw.git"\n'
-            'about = """Board firmware,\n   the Firmware folder"""\n'
+            'about = """Board firmware,\n   the firmware folder"""\n'
         )
         settings = load_settings(start=tmp_path, environ={"ISH_CONFIG": str(config)})
-        assert settings.source_about == ("fw=Board firmware, the Firmware folder",)
+        assert settings.source_about == ("fw=Board firmware, the firmware folder",)
         assert parse_abouts(settings.source_about) == {
-            "fw": "Board firmware, the Firmware folder"
+            "fw": "Board firmware, the firmware folder"
         }
 
     @pytest.mark.parametrize("value", ["3", '""', "[]"])

@@ -301,12 +301,12 @@ test("a source of a server opens its copy, and never its page", () => {
     cited: [
       {
         n: 1,
-        path: "board/SYS/15-02.adoc",
+        path: "specs/SYS/15-02.adoc",
         location: { kind: "lines", start: 40, end: 60 },
-        url: "https://ish.example.com/docs/board/SYS/15-02.adoc",
+        url: "https://ish.example.com/docs/specs/SYS/15-02.adoc",
         copy: "/run/user/1000/ish/open/15-02-40-60-1a2b3c4d.adoc",
       },
-      { n: 2, path: "board/SYS/16.adoc", url: "https://ish.example.com/docs/board/SYS/16.adoc" },
+      { n: 2, path: "specs/SYS/16.adoc", url: "https://ish.example.com/docs/specs/SYS/16.adoc" },
     ],
   });
   const [sent, bare] = parseReply(reply).cited;

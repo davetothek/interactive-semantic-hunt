@@ -235,7 +235,7 @@ about = "Board specifications, register maps, and firmware"
 [[sources]]
 name = "board/FW"
 url = "https://git.example.com/fw.git"
-about = "The firmware of Board, the Firmware folder"
+about = "The firmware of the board"
 ```
 
 The server over HTTP offers `about` for its own tree, so a client names
