@@ -1114,6 +1114,34 @@ class TestRefreshIndexes:
         after.close()
         assert "three" in symbols
 
+    def test_a_tree_with_a_config_keeps_its_own_index(
+        self, nested: Path, offline
+    ) -> None:
+        """An old index of src/ish kept a repository from an index of its own.
+
+        The service refreshed the nested index alone, for days, and a
+        search of the repository found nothing.
+        """
+        settings = self._settings()
+        search = bootstrap.build_search(replace(settings, federate=False), nested / "a")
+        search.build_index(nested / "a")
+        search.close()
+        (nested / ".ish").mkdir()
+        (nested / ".ish" / "config.toml").write_text("git = false\n")
+
+        refreshed = bootstrap.refresh_indexes(settings, nested)
+        assert refreshed == [nested, nested / "a"]
+
+    def test_a_folder_of_indexes_gets_no_index_of_its_own(
+        self, nested: Path, offline
+    ) -> None:
+        """A parent with no config of its own stays a folder of its indexes."""
+        settings = self._settings()
+        search = bootstrap.build_search(replace(settings, federate=False), nested / "a")
+        search.build_index(nested / "a")
+        search.close()
+        assert bootstrap.refresh_indexes(settings, nested) == [nested / "a"]
+
     def test_a_tree_with_no_index_refreshes_itself(self, nested: Path, offline) -> None:
         """Naming a tree that has none builds one, rather than doing nothing."""
         assert bootstrap.refresh_indexes(self._settings(), nested) == [nested]

@@ -16,6 +16,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A tree with a config file of its own gets an index of its own, also
+  when it holds the index of a folder inside it. An old index of one
+  folder kept a whole repository from being indexed, and its server
+  refreshed that one folder alone.
 - An `include` pattern is matched from the folder of the config file
   that sets it. A tree inside that folder matched the patterns from its
   own root, found no file, and stayed empty.

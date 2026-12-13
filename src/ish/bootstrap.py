@@ -64,6 +64,7 @@ from ish.settings import (
     LDAP_PASSWORD_FILE_ENV_VAR,
     MCP_TOKEN_ENV_VAR,
     Settings,
+    config_names,
     include_root,
     user_config_path,
 )
@@ -1309,7 +1310,14 @@ def refresh_indexes(
                 if e.present and e.repository == identity[0] and e.tree not in visited
             ]
         identities = {e.tree: (e.repository, e.checkout) for e in entries}
-        local = sorted(t for t in identities if files.mount_of(t) is None) or [resolved]
+        local = sorted(t for t in identities if files.mount_of(t) is None)
+        # A tree with a config file of its own is a tree, not a folder of
+        # indexes, so it keeps an index of its own beside those below it.
+        if not local or (
+            resolved not in local
+            and any(path.is_file() for path in config_names(resolved))
+        ):
+            local = sorted([resolved, *local])
         trees = [
             *local,
             *(t for t in files.places if t not in local),
