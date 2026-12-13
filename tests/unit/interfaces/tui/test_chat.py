@@ -12,6 +12,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+import pytest
 from textual.containers import VerticalScroll
 from textual.widgets import (
     Collapsible,
@@ -251,11 +252,12 @@ class TestCommands:
 
         run(body)
 
-    def test_quit_ends_the_chat(self) -> None:
+    @pytest.mark.parametrize("typed", ["/quit", ":q"])
+    def test_quit_ends_the_chat(self, typed: str) -> None:
         async def body() -> None:
             app = ChatApp(Session())
             async with app.run_test() as pilot:
-                app.query_one("#question", Input).value = "/quit"
+                app.query_one("#question", Input).value = typed
                 await pilot.press("enter")
                 await pilot.pause()
             assert app.return_code == 0
@@ -872,5 +874,45 @@ class TestKeptChats:
                 await pilot.press("enter")
                 await pilot.pause()
                 assert "No chat of this tree is kept." in lines(app, ".question")
+
+        run(body)
+
+
+class TestTheStepsOfAReply:
+    """One line that named the last step read as stuck for half a minute."""
+
+    def test_the_steps_show_with_their_time_until_the_answer(self) -> None:
+        import threading
+
+        session = Session()
+        gate = threading.Event()
+        answer = session.ask
+
+        def slow(question, **kw):
+            kw["on_step"](AnswerStep(SEARCHING))
+            gate.wait(timeout=5)
+            return answer(question, **kw)
+
+        session.ask = slow
+
+        async def body() -> None:
+            app = ChatApp(session)
+            async with app.run_test() as pilot:
+                app.query_one("#question", Input).value = "why?"
+                await pilot.press("enter")
+                for _ in range(50):
+                    await asyncio.sleep(0.05)
+                    if any("Searching ·" in r for r in replies(app)):
+                        break
+                shown = replies(app)[-1]
+                assert "Searching ·" in shown
+                assert "s in all" in shown
+                gate.set()
+                for _ in range(100):
+                    if not app.answering:
+                        break
+                    await asyncio.sleep(0.02)
+                await pilot.pause(0.3)
+                assert "watchdog resets the board" in replies(app)[-1]
 
         run(body)

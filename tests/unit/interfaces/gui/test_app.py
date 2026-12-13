@@ -1557,10 +1557,13 @@ class TestSteps:
         async def test(user: User, window: app.Window) -> None:
             window.question.set_value("why?")
             asking = asyncio.create_task(window.ask())
-            await user.should_see("Choosing 10 of 50 chunks...", retries=50)
+            # The step shows with its time, and the time in all moves.
+            await user.should_see("Choosing 10 of 50 chunks ·", retries=50)
+            await user.should_see("s in all")
             held.set()
             await asking
-            await user.should_not_see("Choosing 10 of 50 chunks...")
+            await user.should_not_see("Choosing 10 of 50 chunks ·")
+            await user.should_not_see("s in all")
 
         simulate(session, test, tmp_path)
 
