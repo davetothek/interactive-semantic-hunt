@@ -8,6 +8,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.18.1 - 2026-12-13
+
 ### Fixed
 
 - The `chats` tool of `ish mcp` failed with the word `chats` for a call
