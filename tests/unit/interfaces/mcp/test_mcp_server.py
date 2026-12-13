@@ -302,7 +302,11 @@ class TestListing:
 
     def test_a_filter_narrows_the_count(self, listed: IshTools) -> None:
         reply = json.loads(listed.listing({"kind": "labels", "type": ["doc"]}))
-        assert reply["entries"] == [{"name": "fw", "chunks": 0}]
+        assert reply["entries"] == []
+
+    def test_no_filter_names_a_label_that_holds_nothing(self, listed: IshTools) -> None:
+        reply = json.loads(listed.listing({"kind": "labels"}))
+        assert {e["name"] for e in reply["entries"]} == {"fw"}
 
     def test_another_kind_is_refused(self, listed: IshTools) -> None:
         with pytest.raises(ValueError, match="Cannot list"):
