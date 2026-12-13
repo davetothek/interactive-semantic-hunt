@@ -8,6 +8,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.18.6 - 2026-12-13
+
 ### Changed
 
 - `ish doctor` and the Health view warn when an ish-serve finished a
