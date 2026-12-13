@@ -14,20 +14,10 @@ from typing import Any
 
 from ish import bootstrap
 from ish.settings import (
-    ANSWERS,
     CONFIG_OPTION,
-    EMBEDDING,
-    INDEXED,
-    MAINTENANCE,
-    OUTPUT,
-    PICKER,
     SECTIONS,
-    STORAGE,
     Settings,
     load_settings,
-)
-from ish.settings import (
-    SEARCH as SEARCHING,
 )
 
 # The commands of the search program. One of them as the first word says
@@ -117,20 +107,6 @@ _EPILOG = (
     "in a tree, with the name written in snake_case."
 )
 
-# The sections of the options each command shows in its help. A command
-# takes every option, and `--help-all` shows them, but a help of 360
-# lines hid the few that a command reads.
-_SHOWN = {
-    # The overview names the commands. `ish search --help` has the filters.
-    "": (),
-    SEARCH: (SEARCHING, OUTPUT),
-    ASK: (SEARCHING, ANSWERS, OUTPUT),
-    PICK: (SEARCHING, PICKER),
-    INDEX: (INDEXED, EMBEDDING, STORAGE, MAINTENANCE),
-    CHAT: (SEARCHING, ANSWERS),
-    LIST: (SEARCHING, OUTPUT),
-}
-
 # Options whose accepted values come from a registry rather than a literal.
 _DYNAMIC_CHOICES = {
     "embedder": lambda: sorted(bootstrap.EMBEDDERS),
@@ -169,7 +145,7 @@ def add_settings_options(
     *,
     renamed: Mapping[str, str] | None = None,
     any_value: Collection[str] = (),
-    shown: Collection[str] | None = None,
+    command: str | None = None,
 ) -> None:
     """Add one command-line flag for every configurable setting, by section.
 
@@ -178,8 +154,8 @@ def add_settings_options(
     settings, for a command that most settings do not reach. *renamed*
     gives a setting the flag that this command calls it by. A setting in
     *any_value* takes every value, where another machine decides which
-    values are valid. With *shown*, the help shows the options of those
-    sections alone, and the parser still takes the others.
+    values are valid. With *command*, the help shows the options that
+    name it in their ``commands``, and the parser still takes the others.
     """
     renamed = renamed or {}
     groups = {title: parser.add_argument_group(title) for title in SECTIONS}
@@ -206,7 +182,7 @@ def add_settings_options(
         help_text = meta["help"]
         if default:
             help_text = f"{help_text} (default: {default})"
-        if shown is not None and meta["section"] not in shown:
+        if command is not None and command not in meta["commands"]:
             help_text = argparse.SUPPRESS
 
         # Default to None so the settings loader can tell "not supplied"
@@ -296,7 +272,7 @@ def build_parser(
         metavar="PATH",
         help="Read options from this file instead of searching upward for one.",
     )
-    add_settings_options(parser, shown=None if everything else _SHOWN[command])
+    add_settings_options(parser, command=None if everything else command)
     add_help_all(parser, lambda: build_parser(command, everything=True))
     parser.add_argument(
         "-V",

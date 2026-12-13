@@ -90,6 +90,7 @@ PICKER = "interactive picker (-i)"
 WINDOW = "graphical interface (ish gui)"
 SERVER = "server over HTTP (ish mcp --http)"
 AGENTS = "agents (ish mcp)"
+REMOTE = "server of ish remote"
 SECTIONS = (
     SEARCH,
     ANSWERS,
@@ -102,8 +103,55 @@ SECTIONS = (
     PICKER,
     WINDOW,
     AGENTS,
+    REMOTE,
     SERVER,
 )
+
+# The commands whose help shows an option. A command takes every option,
+# and `--help-all` shows them all, but its help names the few it reads.
+# A command of `ish remote` is named with the program before it.
+REMOTE_SEARCH = "remote search"
+REMOTE_ASK = "remote ask"
+REMOTE_CHAT = "remote chat"
+REMOTE_LIST = "remote list"
+REMOTE_COMMANDS = (
+    REMOTE_SEARCH,
+    REMOTE_ASK,
+    "remote mcp",
+    "remote login",
+    "remote logout",
+    REMOTE_CHAT,
+    REMOTE_LIST,
+)
+_FINDS = (
+    "search",
+    "ask",
+    "chat",
+    "list",
+    REMOTE_SEARCH,
+    REMOTE_ASK,
+    REMOTE_CHAT,
+    REMOTE_LIST,
+)
+_ANSWERS = ("ask", "chat", REMOTE_ASK, REMOTE_CHAT)
+_INDEXES = ("index",)
+
+# The commands of the options of each section, unless an option names its own.
+SECTION_COMMANDS: Mapping[str, tuple[str, ...]] = {
+    SEARCH: ("pick", *_FINDS),
+    ANSWERS: _ANSWERS,
+    ANSWER_TUNING: (),
+    OUTPUT: ("index", *_FINDS),
+    INDEXED: _INDEXES,
+    EMBEDDING: _INDEXES,
+    STORAGE: _INDEXES,
+    MAINTENANCE: _INDEXES,
+    PICKER: ("pick",),
+    WINDOW: (),
+    AGENTS: (),
+    REMOTE: REMOTE_COMMANDS,
+    SERVER: (),
+}
 
 
 def _opt(
@@ -114,13 +162,16 @@ def _opt(
     flag: str | None = None,
     table: tuple[str, ...] = (),
     split: str = ",",
+    commands: tuple[str, ...] | None = None,
     **cli: Any,
 ):
     """Describe one option for both the CLI and the TOML file.
 
     *section* is the part of the help the option belongs to, one of
-    ``SECTIONS``. *scope* says whether an option decides what enters the index or only
-    what a search returns. An index-scope option must never be settable
+    ``SECTIONS``. *commands* names the commands whose help shows the
+    option, and defaults to those of its section in ``SECTION_COMMANDS``.
+    *scope* says whether an option decides what enters the index or
+    only what a search returns. An index-scope option must never be settable
     per call, because the next refresh would prune whatever it excluded.
 
     A list option with *table* also takes, in a file, a table for each
@@ -142,6 +193,7 @@ def _opt(
         "flag": flag,
         "table": table,
         "split": split,
+        "commands": SECTION_COMMANDS[section] if commands is None else commands,
         "cli": cli,
     }
 
@@ -172,7 +224,11 @@ class Settings:
     limit: int = field(
         default=5,
         metadata=_opt(
-            SEARCH, "Maximum number of search results.", scope="query", type=int
+            SEARCH,
+            "Maximum number of search results.",
+            scope="query",
+            commands=("search", "ask", "chat", REMOTE_SEARCH, REMOTE_ASK, REMOTE_CHAT),
+            type=int,
         ),
     )
     tui_limit: int = field(
@@ -446,6 +502,7 @@ class Settings:
             "Output shape. Use grep for an editor picker, and text to show "
             "the start of each chunk under its line.",
             scope="query",
+            commands=("search", "list", REMOTE_SEARCH, REMOTE_LIST),
             choices=["plain", "grep", "text"],
         ),
     )
@@ -466,6 +523,7 @@ class Settings:
             "Render an answer on a terminal: tables, lists, and links in "
             "place of the Markdown. A pipe always gets the Markdown. "
             "--no-render shows the Markdown on a terminal too.",
+            commands=_ANSWERS,
             action="boolean_optional",
         ),
     )
@@ -474,6 +532,7 @@ class Settings:
         metadata=_opt(
             OUTPUT,
             "Theme of a rendered answer: quiet, accent, glow, or rich.",
+            commands=_ANSWERS,
             metavar="NAME",
         ),
     )
@@ -635,7 +694,7 @@ class Settings:
     remote: str = field(
         default="",
         metadata=_opt(
-            ANSWERS,
+            REMOTE,
             "URL of the MCP server that `ish remote` searches. Also: ISH_REMOTE. "
             "A config file in a tree cannot set it.",
             metavar="URL",

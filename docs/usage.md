@@ -1,8 +1,9 @@
 # Use
 
 `ish --help` names every command, and `ish COMMAND --help`, such as `ish
-chat --help`, shows the options that command reads. Each command takes
-every option, and `ish --help-all` shows them all.
+chat --help` or `ish remote list --help`, shows the options that command
+reads. Each command takes every option, and `ish --help-all` shows them
+all.
 
 List every chunk under a path:
 
