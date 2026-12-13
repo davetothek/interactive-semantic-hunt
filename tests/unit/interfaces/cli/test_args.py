@@ -186,7 +186,11 @@ class TestHelpSections:
                 ("--answer-model", "--render"),
                 ("--embedder", "--prompt-cache", "--format"),
             ),
-            ("list", ("--label", "--format"), ("--limit", "--render")),
+            (
+                "list",
+                ("filters:", "--label", "--format"),
+                ("--limit", "--render", "--federate", "--no-hybrid", "\nsearch:"),
+            ),
             ("index", ("--embedder", "--include"), ("--answer-model", "--limit")),
             ("pick", ("--tui-theme", "--label"), ("--answer-model", "--embedder")),
             ("", ("--config",), ("--label", "--answer-model", "--embedder")),

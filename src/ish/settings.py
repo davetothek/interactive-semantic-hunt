@@ -79,6 +79,7 @@ class ConfigError(Exception):
 # option names its section where it is declared, so a new option takes
 # one line and no edit to the command line interface.
 SEARCH = "search"
+FILTERS = "filters"
 ANSWERS = "answers (--ask, --brief)"
 ANSWER_TUNING = "tuning of answers"
 OUTPUT = "output"
@@ -93,6 +94,7 @@ AGENTS = "agents (ish mcp)"
 REMOTE = "server of ish remote"
 SECTIONS = (
     SEARCH,
+    FILTERS,
     ANSWERS,
     ANSWER_TUNING,
     OUTPUT,
@@ -138,7 +140,8 @@ _INDEXES = ("index",)
 
 # The commands of the options of each section, unless an option names its own.
 SECTION_COMMANDS: Mapping[str, tuple[str, ...]] = {
-    SEARCH: ("pick", *_FINDS),
+    SEARCH: ("pick", "search", "ask", "chat", REMOTE_SEARCH, REMOTE_ASK, REMOTE_CHAT),
+    FILTERS: ("pick", *_FINDS),
     ANSWERS: _ANSWERS,
     ANSWER_TUNING: (),
     OUTPUT: ("index", *_FINDS),
@@ -260,7 +263,7 @@ class Settings:
     lang: tuple[str, ...] = field(
         default=(),
         metadata=_opt(
-            SEARCH,
+            FILTERS,
             "Return results only from these languages.",
             scope="query",
             nargs="+",
@@ -270,7 +273,7 @@ class Settings:
     under: str = field(
         default="",
         metadata=_opt(
-            SEARCH,
+            FILTERS,
             "Return results only from paths matching this expression.",
             scope="query",
             metavar="REGEX",
@@ -309,7 +312,7 @@ class Settings:
     type: tuple[str, ...] = field(
         default=(),
         metadata=_opt(
-            SEARCH,
+            FILTERS,
             "Return results only of these kinds: code, doc, test, config, "
             "or a type the rules name.",
             scope="query",
@@ -320,7 +323,7 @@ class Settings:
     hidden_types: tuple[str, ...] = field(
         default=(),
         metadata=_opt(
-            SEARCH,
+            FILTERS,
             "Leave these types out of a search and a listing of chunks, "
             "unless type: names them. An answer still reads the best of each.",
             scope="query",
@@ -331,7 +334,7 @@ class Settings:
     label: tuple[str, ...] = field(
         default=(),
         metadata=_opt(
-            SEARCH,
+            FILTERS,
             "Return results only from sources with these labels. A,B "
             "takes a source with either label, and two values take one "
             "with both. A directory with no [[sources]] entry has no label.",
