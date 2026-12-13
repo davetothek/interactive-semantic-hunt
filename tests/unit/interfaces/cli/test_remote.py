@@ -646,10 +646,51 @@ class TestHelp:
     """The help of ish remote showed the tuning of answers to every reader."""
 
     def test_the_help_shows_the_options_a_person_sets(self) -> None:
-        text = remote_program.build_parser().format_help()
+        text = remote_program.build_parser("ask").format_help()
         assert "--answer-model" in text
         assert "--check-model" not in text
         assert "--help-all" in text
+
+    @pytest.mark.parametrize(
+        ("command", "shown", "hidden"),
+        [
+            (
+                "list",
+                ("--label", "--format", "--url"),
+                ("--limit", "--answer-model", "--render", "--brief", "--method"),
+            ),
+            ("login", ("--method", "--user", "--url"), ("--label", "--brief")),
+            ("ask", ("--brief", "--render", "--limit"), ("--format", "--full")),
+            ("chat", ("--full", "--language-model"), ("--method", "--format")),
+            ("search", ("--limit", "--format"), ("--answer-model", "--brief")),
+        ],
+    )
+    def test_a_command_shows_the_options_it_reads(
+        self, command: str, shown: tuple[str, ...], hidden: tuple[str, ...]
+    ) -> None:
+        """ish remote list --help showed the options of all seven commands."""
+        text = remote_program.build_parser(command).format_help()
+        assert text.startswith(f"usage: ish remote {command} ")
+        assert all(flag in text for flag in shown), command
+        assert not any(flag in text for flag in hidden), command
+
+    def test_the_overview_names_every_command(self) -> None:
+        text = remote_program.build_parser().format_help()
+        assert all(f"ish remote {name}" in text for name in remote_program.COMMANDS)
+        assert "ish remote COMMAND --help" in text
+        assert "--brief" in text
+
+    def test_the_line_gets_the_help_of_its_command(self, capsys) -> None:
+        with pytest.raises(SystemExit):
+            run(["remote", "list", "--help"])
+        text = capsys.readouterr().out
+        assert text.startswith("usage: ish remote list ")
+        assert "--answer-model" not in text
+
+    def test_help_all_of_a_command_shows_every_option(self, capsys) -> None:
+        with pytest.raises(SystemExit):
+            remote_program.build_parser("list").parse_args(["--help-all"])
+        assert "--answer-model" in capsys.readouterr().out
 
     def test_help_all_shows_every_option(self, capsys) -> None:
         with pytest.raises(SystemExit) as stopped:

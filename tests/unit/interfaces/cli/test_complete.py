@@ -228,3 +228,79 @@ class TestTheCommand:
         """Nothing to choose between means nothing to show."""
         assert main(["--candidates", "type:doc", str(project)]) == 0
         assert capsys.readouterr().out == ""
+
+
+class TestWords:
+    """`ish <Tab>` offered the four filter keys and no command."""
+
+    @pytest.mark.parametrize(
+        ("line", "offered"),
+        [
+            ("re", ["remote"]),
+            ("remote l", ["login", "logout", "list"]),
+            ("remote list ", ["chunks", "sources", "labels", "types"]),
+            ("list s", ["sources"]),
+            ("setup ", ["embedding", "answers", "server"]),
+            ("service st", ["status", "start", "stop"]),
+            ("ty", ["type:"]),
+            ("search ", list(KEYS)),
+            ("remote search watchdog ", list(KEYS)),
+            ("state machine lab", ["label:"]),
+        ],
+    )
+    def test_the_last_word_is_offered_what_fits_it(
+        self, line: str, offered: list[str]
+    ) -> None:
+        from ish.interfaces.cli.complete import words
+
+        assert words(line) == offered
+
+    def test_an_empty_line_offers_each_program_and_key(self) -> None:
+        from ish.interfaces.cli import PROGRAMS
+        from ish.interfaces.cli.complete import words
+
+        assert words("") == [*PROGRAMS, *KEYS]
+
+    @pytest.mark.parametrize(
+        "line", ["index ", "remote login ", "doctor ", "remote ", "exposure:x"]
+    )
+    def test_no_key_where_no_query_goes(self, line: str) -> None:
+        from ish.interfaces.cli.complete import words
+
+        assert not set(words(line)) & set(KEYS)
+
+    def test_a_target_is_offered_once(self) -> None:
+        from ish.interfaces.cli.complete import words
+
+        offered = words("install vscode ")
+        assert "vscode" not in offered
+        assert "nvim" in offered
+
+    @pytest.mark.parametrize(
+        ("line", "shown", "hidden"),
+        [
+            ("--li", ["--limit"], []),
+            ("-", ["-V", "--label"], ["--url"]),
+            ("remote list --", ["--label", "--url"], ["--limit", "--brief"]),
+            ("remote login -", ["--method", "--user"], ["--label"]),
+            ("remote -", ["--brief", "--method"], ["--label"]),
+            ("install -", ["--dry-run"], ["--label"]),
+            ("search watchdog --l", ["--limit", "--lang", "--label"], ["--url"]),
+        ],
+    )
+    def test_a_flag_is_one_the_help_of_its_command_names(
+        self, line: str, shown: list[str], hidden: list[str]
+    ) -> None:
+        from ish.interfaces.cli.complete import words
+
+        offered = words(line)
+        assert all(flag in offered for flag in shown), offered
+        assert not any(flag in offered for flag in hidden), offered
+
+    def test_the_command_prints_one_word_a_line(self, capsys) -> None:
+        assert main(["--words", "remote list "]) == 0
+        assert capsys.readouterr().out == "chunks\nsources\nlabels\ntypes\n"
+
+    def test_the_command_takes_an_empty_line(self, capsys) -> None:
+        assert main(["--words"]) == 0
+        assert capsys.readouterr().out.startswith("search\nask\n")

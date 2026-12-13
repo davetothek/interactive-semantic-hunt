@@ -181,7 +181,12 @@ class TestHelpSections:
         ("command", "shown", "hidden"),
         [
             ("chat", ("--language-model", "--label"), ("--embedder", "--tui-theme")),
-            ("ask", ("--answer-model", "--format"), ("--embedder", "--prompt-cache")),
+            (
+                "ask",
+                ("--answer-model", "--render"),
+                ("--embedder", "--prompt-cache", "--format"),
+            ),
+            ("list", ("--label", "--format"), ("--limit", "--render")),
             ("index", ("--embedder", "--include"), ("--answer-model", "--limit")),
             ("pick", ("--tui-theme", "--label"), ("--answer-model", "--embedder")),
             ("", ("--config",), ("--label", "--answer-model", "--embedder")),

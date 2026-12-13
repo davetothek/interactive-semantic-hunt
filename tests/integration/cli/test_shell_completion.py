@@ -79,6 +79,19 @@ class TestBashCompletion:
     def test_a_flag_is_finished(self, project: Path) -> None:
         assert "--limit" in replies("ish --li", project)
 
+    def test_a_command_is_offered(self, project: Path) -> None:
+        assert replies("ish remote l", project) == ["login", "logout", "list"]
+
+    def test_the_programs_and_keys_are_offered(self, project: Path) -> None:
+        offered = replies("ish ", project)
+        assert "remote" in offered
+        assert "type:" in offered
+
+    def test_a_flag_follows_its_command(self, project: Path) -> None:
+        offered = replies("ish remote login --", project)
+        assert "--method" in offered
+        assert "--label" not in offered
+
 
 def zsh_replies(words: list[str], project: Path) -> list[str]:
     """Return what zsh would offer for *words*, with the cursor on the last.
@@ -145,3 +158,12 @@ class TestZshCompletion:
 
     def test_a_flag_is_finished(self, project: Path) -> None:
         assert "--limit" in zsh_replies(["ish", "--li"], project)
+
+    def test_a_command_is_offered(self, project: Path) -> None:
+        offered = zsh_replies(["ish", "remote", "l"], project)
+        assert offered == ["login", "logout", "list"]
+
+    def test_the_programs_and_keys_are_offered(self, project: Path) -> None:
+        offered = zsh_replies(["ish", ""], project)
+        assert "remote" in offered
+        assert "type:" in offered

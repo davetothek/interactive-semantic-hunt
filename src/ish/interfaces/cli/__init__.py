@@ -11,6 +11,28 @@ import sys
 # The exit code a shell gives a command that SIGINT stopped.
 STOPPED = 130
 
+# The words that start a line of ish, in the order the help names them.
+# The search program takes the first six, and each other one is a program.
+PROGRAMS = (
+    "search",
+    "ask",
+    "chat",
+    "pick",
+    "list",
+    "index",
+    "gui",
+    "remote",
+    "install",
+    "uninstall",
+    "service",
+    "setup",
+    "doctor",
+    "update",
+    "mcp",
+    "serve",
+    "complete",
+)
+
 
 def run(argv: list[str] | None = None) -> int:
     """Run the program the first word names. Return an exit code.
