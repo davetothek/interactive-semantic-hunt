@@ -8,6 +8,13 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+
+- The Health view of the window shows a button for a finding that one
+  command of ish fixes, such as `ish update` for a newer ish or `ish
+  install nvim` for an old client. The button runs the command, says
+  whether it worked, and checks again.
+
 ## 0.18.4 - 2026-12-13
 
 ### Changed
