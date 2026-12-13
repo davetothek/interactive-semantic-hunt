@@ -1085,6 +1085,7 @@ _REMOTE_HANDLERS = {
     "search_code": "search",
     "ask": "ask",
     "chat": "chat",
+    "chats": "chats",
     "list_chunks": "list_chunks",
     "list": "listing",
     "index_status": "index_status",
