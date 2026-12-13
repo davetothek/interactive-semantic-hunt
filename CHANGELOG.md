@@ -8,6 +8,13 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Changed
+
+- The help shows `--lang`, `--under`, `--type`, `--hidden-types`, and
+  `--label` under a section of their own, "filters". `ish list --help`
+  and `ish remote list --help` show the filters and no option of a
+  search, such as `--limit`.
+
 ## 0.18.4 - 2026-12-13
 
 ### Changed
