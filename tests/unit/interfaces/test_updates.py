@@ -254,3 +254,47 @@ class TestApply:
             lambda words, check: subprocess.CompletedProcess(words, 0),
         )
         assert updates.apply(Update("1", "2", ("true",))) is True
+
+
+class TestAPinnedUvTool:
+    """A tool installed with one version was chosen so, and ish keeps it."""
+
+    @staticmethod
+    def tool(specifier: str) -> Installed:
+        return Installed(
+            "uv",
+            from_pypi=True,
+            requirement={"name": updates.PACKAGE, "specifier": specifier},
+        )
+
+    def test_a_pinned_tool_gets_no_command_and_says_why(self) -> None:
+        found = self.tool("==0.18.0")
+        assert updates.pinned(found) == "==0.18.0"
+        assert updates.command(found) == ()
+        update = Update("0.18.0", "0.18.1", (), "==0.18.0")
+        assert update.advice() == "ish is pinned to ==0.18.0, so ish update leaves it."
+
+    def test_a_range_upgrades_within_it(self) -> None:
+        found = self.tool(">=0.17")
+        assert updates.pinned(found) == ""
+        assert updates.command(found)[:3] == ("uv", "tool", "upgrade")
+
+    def test_only_a_uv_tool_is_read_for_a_pin(self) -> None:
+        assert updates.pinned(Installed("pipx", from_pypi=True)) == ""
+
+    def test_the_notice_of_a_pinned_tool_names_the_pin(self, tmp_path) -> None:
+        (tmp_path / "uv-receipt.toml").write_text(
+            "[tool]\nrequirements = [{ name = "
+            f'"{updates.PACKAGE}", specifier = "==0.17.0" }}]\n'
+        )
+        found = updates.available(
+            True,
+            current="0.17.0",
+            prefix=tmp_path,
+            environ={},
+            path=tmp_path / "update.json",
+            ask=lambda: "0.18.0",
+        )
+        assert found is not None
+        assert (found.command, found.pinned) == ((), "==0.17.0")
+        assert "pinned to ==0.17.0" in updates.notice(found)
