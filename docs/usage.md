@@ -826,7 +826,11 @@ current. It asks
 the embedding backend one query, and pulls no model. It builds the
 language model and asks it nothing. It exits with 1 when a check fails,
 so a script can run it. The Health view of `ish gui` shows the same
-checks.
+checks. When one command of ish fixes a finding with no prompt, Health
+shows a button that runs it, and then checks again: `ish update`, `ish
+index PATH`, `ish setup embedding`, `ish service start`, `ish install
+service`, or `ish install CLIENT`. A fix that needs a password or a
+choice, such as a sign-in or an answer model, stays a line of text.
 
 ## Update ish
 

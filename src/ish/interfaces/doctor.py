@@ -3,9 +3,12 @@
 ``ish doctor`` prints the checks, and the Health view of the GUI shows
 them. Each check reads a state and changes nothing: it builds no index,
 pulls no model, and asks a language model nothing. A check that cannot
-run says why, and the next one runs.
+run says why, and the next one runs. A finding that one command of ish
+fixes with no prompt names that command, and ``repair()`` runs it.
 """
 
+import subprocess
+import sys
 import time
 import tomllib
 from collections.abc import Callable, Mapping, Sequence
@@ -46,12 +49,41 @@ CLIENT_AREAS = {
 
 @dataclass(frozen=True, slots=True)
 class Check:
-    """One finding: where, how it stands, what it found, and how to fix it."""
+    """One finding: where, how it stands, what it found, and how to fix it.
+
+    *repair* holds the words after ``ish`` of a command that fixes the
+    finding with no prompt and no choice, or nothing when the fix needs
+    a person.
+    """
 
     area: str
     level: str
     detail: str
     fix: str = ""
+    repair: tuple[str, ...] = ()
+
+
+# The repair of a newer ish.
+UPDATE = ("update",)
+
+# Run the command line of ish with the interpreter of this process, so
+# a repair reaches the install that runs it.
+_ISH = "import sys; from ish.interfaces.cli import run; sys.exit(run())"
+
+Run = Callable[..., subprocess.CompletedProcess]
+
+
+def repair(words: Sequence[str], run: Run | None = None) -> bool:
+    """Run ``ish`` with *words*, with no input. Return True when it worked."""
+    try:
+        done = (run or subprocess.run)(
+            [sys.executable, "-c", _ISH, *words],
+            stdin=subprocess.DEVNULL,
+            check=False,
+        )
+    except OSError:
+        return False
+    return done.returncode == 0
 
 
 def version() -> str:
@@ -71,7 +103,8 @@ def check_version(
     found = (find or updates.available)(settings.check_updates)
     if found is not None:
         detail = f"ish {found.latest} is out, and this is {found.current}."
-        report.append(Check("ish", WARN, detail, found.advice()))
+        fixed = UPDATE if found.command and not found.pinned else ()
+        report.append(Check("ish", WARN, detail, found.advice(), fixed))
     return report
 
 
@@ -132,6 +165,7 @@ def check_embedder(
                 FAIL,
                 f"{settings.embedder}: {exc}",
                 "Start the backend, and pull the model it names.",
+                ("setup", "embedding"),
             )
         ]
     name = getattr(embedder, "model_name", settings.embedder)
@@ -165,7 +199,15 @@ def check_index(path: Path, session: Any) -> list[Check]:
     try:
         status = session.status()
     except Exception as exc:
-        return [Check("Index", FAIL, f"{path}: {exc}", "Refresh the index.")]
+        return [
+            Check(
+                "Index",
+                FAIL,
+                f"{path}: {exc}",
+                "Refresh the index.",
+                ("index", str(path)),
+            )
+        ]
     if not status["chunks"]:
         return [
             Check(
@@ -173,6 +215,7 @@ def check_index(path: Path, session: Any) -> list[Check]:
                 WARN,
                 f"{path} has no index yet.",
                 f"Run: ish index {path}, or Refresh in the GUI.",
+                ("index", str(path)),
             )
         ]
     detail = f"{path}: {status['chunks']} chunks in {status['files']} files."
@@ -259,6 +302,7 @@ def check_service(manager: Any = None) -> list[Check]:
                 WARN,
                 f"The service does not start at login, {named}.",
                 "Run: ish install service",
+                ("install", "service"),
             )
         ]
     if state.running:
@@ -270,6 +314,7 @@ def check_service(manager: Any = None) -> list[Check]:
                 WARN,
                 f"The service is installed and stopped, {named}.",
                 "Run: ish service start",
+                ("service", "start"),
             )
         ]
     return [
@@ -320,6 +365,7 @@ def check_clients(targets: Sequence[Any] | None = None) -> list[Check]:
                     WARN,
                     f"The files in {state.detail} are not the ones this ish ships.",
                     f"Run: ish install {target.name}",
+                    ("install", target.name),
                 )
             )
     return report
