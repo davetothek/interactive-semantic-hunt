@@ -14,6 +14,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   `--label` under a section of their own, "filters". `ish list --help`
   and `ish remote list --help` show the filters and no option of a
   search, such as `--limit`.
+- `ish list` and `ish remote list` with a filter leave out each source,
+  label, or type that holds no chunk under the filter. With no filter,
+  they still name one that holds no chunk, so a rule that matches
+  nothing shows.
 
 ## 0.18.4 - 2026-12-13
 
