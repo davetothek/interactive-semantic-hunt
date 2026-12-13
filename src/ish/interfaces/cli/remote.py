@@ -125,7 +125,7 @@ _DESCRIPTION = {
         "Print the results of the server for QUERY. The server searches its\n"
         "own tree, so the line takes no path. Use --under to narrow it.\n"
         "\n"
-        '  ish remote search "watchdog window mode" --label imx20a\n'
+        '  ish remote search "watchdog window mode" --label board\n'
         "\n"
         f"{_SERVER}"
     ),
@@ -133,7 +133,7 @@ _DESCRIPTION = {
         "Answer QUESTION from the chunks of the server, with the language\n"
         "model of this machine. The server runs no model.\n"
         "\n"
-        '  ish remote ask "Which registers control the watchdog?" --label imx20a\n'
+        '  ish remote ask "Which registers control the watchdog?" --label board\n'
         "\n"
         f"{_SERVER}"
     ),
@@ -164,7 +164,7 @@ _DESCRIPTION = {
         "holds. --type, --label, --lang, and --under narrow the count.\n"
         "\n"
         "  ish remote list labels\n"
-        "  ish remote list sources --label imx20a\n"
+        "  ish remote list sources --label board\n"
         "\n"
         f"{_SERVER}"
     ),

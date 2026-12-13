@@ -1736,7 +1736,7 @@ class FakeServer:
         return handler
 
     def about(self) -> dict:
-        return {"host": "docs.example.invalid", "about": "IMX20A specifications"}
+        return {"host": "docs.example.invalid", "about": "Board specifications"}
 
 
 class TestOneServerForBothPlaces:
@@ -1888,7 +1888,7 @@ class TestAbout:
             "about": "The tools of ish",
             "chunks": 0,
         }
-        assert empty["server"]["about"] == "IMX20A specifications"
+        assert empty["server"]["about"] == "Board specifications"
         tools._session_for(project).index()
         full = json.loads(tools.about({"path": str(project)}))["here"]
         assert full["chunks"] > 0
