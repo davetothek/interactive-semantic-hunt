@@ -343,9 +343,9 @@ something broke. This is that record, so a rule is never argued from taste.
   swapping the vectors behind two chunks leaves every count the same, and
   SQLite's own change counter does not move in WAL mode. Hence the
   `generation` row in `meta`, bumped by every write transaction.
-- On /srv/mono, the firmware tree of two worktrees, 6260 and 6266 chunks,
-  shares 100 % of its chunk hashes with the main index: 0 to embed, 0.9 s
-  to parse. A vector was shared only inside one index file, so each would
+- On a monorepo, a tree of two worktrees, 6260 and 6266 chunks, shares
+  100 % of its chunk hashes with the main index: 0 to embed, 0.9 s to
+  parse. A vector was shared only inside one index file, so each would
   have embedded for hours. Hence one vectors store per repository, keyed by
   the common directory every worktree reports alike. Moving 81,958 vectors
   of the 7 main indexes into it took one query of 2.4 s, and the
@@ -356,7 +356,7 @@ something broke. This is that record, so a rule is never argued from taste.
   patterns that name the tree, such as `core/include/gen`, stopped
   matching when that tree was the one scanned. Hence the top of the
   checkout as the anchor, which gives 6260 and 6266.
-- A worktree index under /srv/mono joined every root search and nested
+- A worktree index under that monorepo joined every root search and nested
   under the main tree, which put the count of a root query back on the
   listing path. Hence a search reads the indexes of its own checkout.
 - A server of 4 vCPUs with no GPU, 2,799 files of specifications. The
@@ -634,8 +634,8 @@ Profiled against a real 7,834-chunk index across three federated indexes:
 - MCP: ~58 ms per `search_code`, against ~190 ms for the same query through
   the CLI. A resident server answers in about 130 ms. `build_index` per call
   once cost 390 ms through Neovim against 135 now.
-- On /srv/mono, 7 sibling indexes, 9,231 files, 72,995 chunks, 224 MB of
-  vectors, a root query through the CLI, cold, median of 5: 1110 ms → 629 ms
+- On the same monorepo, 7 sibling indexes, 9,231 files, 72,995 chunks,
+  224 MB of vectors, a root query through the CLI, cold, median of 5: 1110 ms → 629 ms
   when the federated count became a sum of counts rather than a listing of
   73,000 chunks; 670 ms → 213 ms when the matrix came from a mapped file
   beside each index rather than from the blobs. The mapped file loads in
@@ -705,7 +705,7 @@ Profiled against a real 7,834-chunk index across three federated indexes:
   as code until `type_patterns` let a repository say what its paths hold.
 - Reading only the nearest config file made a `git = false` for one tree
   drop the `type_patterns` the repository above had set.
-- One socket server for every client of /srv/mono serialized them. A
+- One socket server for every client of that monorepo serialized them. A
   refresh asked for by one client embedded 696 chunks inside the server,
   342 s in all, while the picker polled `index_status` every second at
   1.2 to 1.9 s a call, and each query embedding waited behind a document
