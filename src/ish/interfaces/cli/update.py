@@ -42,11 +42,13 @@ def main(
     if not updates.newer(out, current):
         print(f"ish {current} is the newest version.")
         return 0
-    found = updates.Update(
-        current, out, updates.command(installed(prefix or Path(sys.prefix)))
-    )
+    tool = installed(prefix or Path(sys.prefix))
+    found = updates.Update(current, out, updates.command(tool), updates.pinned(tool))
     print(f"ish {out} is out, and this is {current}.")
     if args.check:
+        print(found.advice())
+        return 0
+    if found.pinned:
         print(found.advice())
         return 0
     if not found.command:

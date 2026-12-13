@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from importlib import metadata
 from pathlib import Path
 
-from ish.interfaces.installed import MISE, PACKAGE, PIPX, UV, installed
+from ish.interfaces.installed import MISE, PACKAGE, PIPX, UV, installed, typed
 
 # A requirement as the metadata of a package writes it, such as
 # "pywebview[qt]>=5.0 ; extra == 'gui-qt'": the name, its extras, the
@@ -40,11 +40,7 @@ class Plan:
 
     def line(self) -> str:
         """Return the command as a person types it."""
-        return " ".join(_quoted(word) for word in self.words)
-
-
-def _quoted(word: str) -> str:
-    return f"'{word}'" if any(c in word for c in "[]<>=; ") else word
+        return typed(self.words)
 
 
 def specs(

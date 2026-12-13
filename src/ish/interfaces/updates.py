@@ -32,6 +32,7 @@ from ish.interfaces.installed import (
     UV,
     Installed,
     installed,
+    typed,
     version,
 )
 
@@ -58,15 +59,19 @@ class Update:
     current: str
     latest: str
     command: tuple[str, ...] = ()
+    # The exact version the tool was installed with, which ish keeps.
+    pinned: str = ""
 
     def line(self) -> str:
         """Return the update command as a person types it, or empty."""
-        return " ".join(self.command)
+        return typed(self.command)
 
     def advice(self) -> str:
         """Return one sentence that says how to update."""
         if self.command:
             return "Run: ish update"
+        if self.pinned:
+            return f"ish is pinned to {self.pinned}, so ish update leaves it."
         return "Update ish the way you installed it."
 
 
@@ -78,9 +83,22 @@ def newer(latest: str, current: str) -> bool:
     return tuple(map(int, new.groups())) > tuple(map(int, old.groups()))
 
 
+def pinned(found: Installed) -> str:
+    """Return the exact version a uv tool of ish was installed with, or empty.
+
+    A person who names one version chose it, so ish updates no such tool.
+    """
+    given = str((found.requirement or {}).get("specifier", ""))
+    return given if found.kind == UV and given.startswith("==") else ""
+
+
 def command(found: Installed) -> tuple[str, ...]:
-    """Return the command that updates ish for the tool *found*, or nothing."""
-    if not found.from_pypi:
+    """Return the command that updates ish for the tool *found*, or nothing.
+
+    Give nothing for a tool pinned to one version. ``uv tool upgrade``
+    keeps a range, such as ``>=0.17``, and moves within it.
+    """
+    if not found.from_pypi or pinned(found):
         return ()
     if found.kind == UV:
         return ("uv", "tool", "upgrade", PACKAGE)
@@ -172,7 +190,7 @@ def available(
     if not newer(out, running):
         return None
     found = installed(prefix or Path(sys.prefix), environ)
-    return Update(running, out, command(found))
+    return Update(running, out, command(found), pinned(found))
 
 
 def notice(update: Update) -> str:
