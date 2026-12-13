@@ -14,6 +14,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   refresh of its tree with no chunk stored. Before, such a tree read as
   `ok`, and every search of it found nothing.
 
+### Fixed
+
+- An `include` pattern is matched from the folder of the config file
+  that sets it. A tree inside that folder matched the patterns from its
+  own root, found no file, and stayed empty.
+
 ## 0.18.5 - 2026-12-13
 
 ### Added

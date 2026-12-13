@@ -25,9 +25,10 @@ exclude = ["/vendor/", "_pb2\\.py$", "(_test|_spec)\\.py$"]
 alternation works. `exclude` is searched against the path from the top of the
 checkout the tree belongs to, written with a leading slash, so `/vendor/`
 matches at any depth and `^/vendor/` only at the top. Outside a repository it
-is searched against the whole path. `include` is anchored at the root of the
-tree, so `core/` indexes that directory and not
-`artifacts/core/`. Write `(?:.*/)?core/` to take the name at
+is searched against the whole path. `include` is anchored at the folder of
+the config file that sets it, so `core/` indexes that directory and not
+`artifacts/core/`, and a tree inside that folder reads the same files. An
+`include` from a flag or a variable is anchored at the root of the tree. Write `(?:.*/)?core/` to take the name at
 any depth. `exclude` wins over `include`.
 
 Both `ignore` and `exclude` judge only what lies inside the checkout, never
