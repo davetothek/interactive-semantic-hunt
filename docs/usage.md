@@ -72,8 +72,11 @@ names the rest. `ish-complete` does the work from the command line, and
 
 The shell finishes the same words on the command line. `ish install
 completion` sets it up for zsh or bash, and `ish lang:cp<Tab>` becomes
-`ish lang:cpp`. Both call `ish-complete`, so the shell learns nothing about
-the languages. See [set up what works beside ish](#set-up-what-works-beside-ish).
+`ish lang:cpp`. The shell also offers the commands, the names that a
+command takes, and the flags that the help of the command shows: `ish
+remote <Tab>` names the commands of `ish remote`, and `ish install <Tab>`
+names the targets. Both shells call `ish-complete`, so the shell learns
+nothing about the languages or the commands. See [set up what works beside ish](#set-up-what-works-beside-ish).
 
 `lang:`, `under:`, `type:`, and `label:` work in the query line of every interface —
 the command line, the picker, Neovim, and MCP. The words are taken out
