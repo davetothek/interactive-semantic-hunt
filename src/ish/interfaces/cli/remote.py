@@ -28,18 +28,14 @@ from ish.interfaces.format import (
 from ish.interfaces.log import resolve_color, setup_logging
 from ish.interfaces.python.remote import RemoteIsh
 from ish.settings import (
-    ANSWERS,
     CONFIG_OPTION,
     MCP_TOKEN_ENV_VAR,
-    OUTPUT,
+    REMOTE_COMMANDS,
     REMOTE_ENV_VAR,
     Settings,
     load_settings,
     tree_files_naming_a_server,
     user_config_path,
-)
-from ish.settings import (
-    SEARCH as SEARCH_OPTIONS,
 )
 
 log = logging.getLogger("ish.cli")
@@ -51,7 +47,7 @@ LOGIN = "login"
 LOGOUT = "logout"
 CHAT = "chat"
 LIST = "list"
-COMMANDS = (SEARCH, ASK, MCP, LOGIN, LOGOUT, CHAT, LIST)
+COMMANDS = tuple(name.removeprefix("remote ") for name in REMOTE_COMMANDS)
 
 # The commands that take no text, no filter, and no --brief.
 _BARE = (MCP, LOGIN, LOGOUT, CHAT)
@@ -88,35 +84,91 @@ OPTIONS = (
     "allowed_language_models",
 )
 
-_USAGE = (
-    "%(prog)s search QUERY [options]\n"
-    "       %(prog)s ask QUESTION [--brief] [options]\n"
-    "       %(prog)s mcp [options]\n"
-    "       %(prog)s login [--method NAME] [--user NAME] [options]\n"
-    "       %(prog)s logout [options]\n"
-    "       %(prog)s chat [--full] [options]\n"
-    "       %(prog)s list [chunks|sources|labels|types] [options]"
+# The usage line of each command. The line with no command shows them all.
+_LINES = {
+    SEARCH: "%(prog)s search QUERY [options]",
+    ASK: "%(prog)s ask QUESTION [--brief] [options]",
+    MCP: "%(prog)s mcp [options]",
+    LOGIN: "%(prog)s login [--method NAME] [--user NAME] [options]",
+    LOGOUT: "%(prog)s logout [options]",
+    CHAT: "%(prog)s chat [--full] [options]",
+    LIST: "%(prog)s list [chunks|sources|labels|types] [options]",
+}
+
+_SERVER = (
+    f"--url, {REMOTE_ENV_VAR}, or `remote` in the user config file names the\n"
+    "server, in that order. A config file in a tree names no server."
 )
 
-_DESCRIPTION = (
-    "Search the tree of a server, or answer a question from it.\n"
-    "\n"
-    "  search QUERY    Print the results of the server.\n"
-    "  ask QUESTION    Answer from the chunks of the server, with the\n"
-    "                  language model of this machine.\n"
-    "  mcp             Serve search_code and ask on stdio, the same way,\n"
-    "                  for an agent or an editor.\n"
-    "  login           Sign in to the server, and keep its login token.\n"
-    "  logout          Delete the login token of the server.\n"
-    "  chat            Chat about the tree of the server, with the language\n"
-    "                  model of this machine.\n"
-    "  list [KIND]     List the chunks, sources, labels, or types of the\n"
-    "                  server, each with how many chunks it holds.\n"
-    "\n"
-    f"--url, {REMOTE_ENV_VAR}, or `remote` in the user config file names the\n"
-    "server, in that order. A config file in a tree names no server. The\n"
-    "server searches its own tree, so the line takes no path."
-)
+_DESCRIPTION = {
+    "": (
+        "Search the tree of a server, or answer a question from it.\n"
+        "\n"
+        "  search QUERY    Print the results of the server.\n"
+        "  ask QUESTION    Answer from the chunks of the server, with the\n"
+        "                  language model of this machine.\n"
+        "  mcp             Serve search_code and ask on stdio, the same way,\n"
+        "                  for an agent or an editor.\n"
+        "  login           Sign in to the server, and keep its login token.\n"
+        "  logout          Delete the login token of the server.\n"
+        "  chat            Chat about the tree of the server, with the language\n"
+        "                  model of this machine.\n"
+        "  list [KIND]     List the chunks, sources, labels, or types of the\n"
+        "                  server, each with how many chunks it holds.\n"
+        "\n"
+        "ish remote COMMAND --help shows the options of one command.\n"
+        "\n"
+        f"{_SERVER} The\n"
+        "server searches its own tree, so the line takes no path."
+    ),
+    SEARCH: (
+        "Print the results of the server for QUERY. The server searches its\n"
+        "own tree, so the line takes no path. Use --under to narrow it.\n"
+        "\n"
+        '  ish remote search "watchdog window mode" --label imx20a\n'
+        "\n"
+        f"{_SERVER}"
+    ),
+    ASK: (
+        "Answer QUESTION from the chunks of the server, with the language\n"
+        "model of this machine. The server runs no model.\n"
+        "\n"
+        '  ish remote ask "Which registers control the watchdog?" --label imx20a\n'
+        "\n"
+        f"{_SERVER}"
+    ),
+    MCP: (
+        "Serve search_code and ask on stdio, for an agent or an editor. Each\n"
+        "call of a tool brings its own query and filters.\n"
+        "\n"
+        f"{_SERVER}"
+    ),
+    LOGIN: (
+        "Sign in to the server, and keep its login token on this machine.\n"
+        "ish keeps the token, not the password.\n"
+        "\n"
+        f"{_SERVER}"
+    ),
+    LOGOUT: (f"Delete the login token of the server from this machine.\n\n{_SERVER}"),
+    CHAT: (
+        "Chat about the tree of the server, with the language model of this\n"
+        "machine. A filter of the line applies to each question. Type /more\n"
+        "for the full answer, /chats and /resume N for a kept chat, and :q to\n"
+        "end.\n"
+        "\n"
+        f"{_SERVER}"
+    ),
+    LIST: (
+        "List what the index of the server holds. chunks lists each chunk.\n"
+        "sources, labels, and types give each name with how many chunks it\n"
+        "holds. --type, --label, --lang, and --under narrow the count.\n"
+        "\n"
+        "  ish remote list labels\n"
+        "  ish remote list sources --label imx20a\n"
+        "\n"
+        f"{_SERVER}"
+    ),
+}
 
 _USE = (
     "Use: ish remote search QUERY, ish remote ask QUESTION, ish remote chat, "
@@ -124,20 +176,30 @@ _USE = (
 )
 
 
-# The sections of the options the help shows. --help-all shows them all.
-SHOWN = (SEARCH_OPTIONS, ANSWERS, OUTPUT)
+# The options of this program, and the commands each one is for.
+_OWN = {"brief": (ASK,), "full": (CHAT,), "method": (LOGIN,), "user": (LOGIN,)}
 
 
-def build_parser(*, everything: bool = False) -> argparse.ArgumentParser:
+def build_parser(
+    command: str = "", *, everything: bool = False
+) -> argparse.ArgumentParser:
     """Return the parser for the whole line after ``ish remote``.
 
-    The help shows the options a person sets, or every one with
-    *everything*. The parser takes them all.
+    The help shows the options of *command*, or of every command when it
+    is empty, or every option with *everything*. The parser takes them
+    all, so that a misplaced option gets an error that names its command.
     """
+
+    def shown(name: str) -> str | None:
+        """Return None to show the option *name* in the help, or SUPPRESS."""
+        if everything or not command or command in _OWN[name]:
+            return None
+        return argparse.SUPPRESS
+
     parser = argparse.ArgumentParser(
         prog="ish remote",
-        usage=_USAGE,
-        description=_DESCRIPTION,
+        usage=_LINES[command] if command else "\n       ".join(_LINES.values()),
+        description=_DESCRIPTION[command],
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     # Read the command as a plain word, so that a line with a query and
@@ -147,24 +209,26 @@ def build_parser(*, everything: bool = False) -> argparse.ArgumentParser:
     parser.add_argument(
         "--brief",
         action="store_true",
-        help="Answer in a sentence or two, with no sources.",
+        help=shown("brief") or "Answer in a sentence or two, with no sources.",
     )
     parser.add_argument(
         "--full",
         action="store_true",
-        help="In a chat, reply with the full answer. A reply is short by default.",
+        help=shown("full")
+        or "In a chat, reply with the full answer. A reply is short by default.",
     )
     parser.add_argument(
         "--method",
         default="",
         metavar="NAME",
-        help="Sign in with this method of the server, with no prompt.",
+        help=shown("method")
+        or "Sign in with this method of the server, with no prompt.",
     )
     parser.add_argument(
         "--user",
         default="",
         metavar="NAME",
-        help="Sign in as this user, with no prompt for the name.",
+        help=shown("user") or "Sign in as this user, with no prompt for the name.",
     )
     parser.add_argument(
         "-c",
@@ -180,9 +244,9 @@ def build_parser(*, everything: bool = False) -> argparse.ArgumentParser:
         OPTIONS,
         renamed={"remote": "--url"},
         any_value=("lang",),
-        shown=None if everything else SHOWN,
+        command=None if everything else f"remote {command}",
     )
-    add_help_all(parser, lambda: build_parser(everything=True))
+    add_help_all(parser, lambda: build_parser(command, everything=True))
     return parser
 
 
@@ -548,7 +612,9 @@ def main(argv: list[str] | None = None) -> int:
     Accept *argv* for testability. Default to ``sys.argv[1:]``.
     """
     # An option may stand between the command and its text, or after both.
-    args = build_parser().parse_intermixed_args(argv)
+    words = sys.argv[1:] if argv is None else argv
+    command = words[0] if words and words[0] in COMMANDS else ""
+    args = build_parser(command).parse_intermixed_args(words)
     overrides = {name: getattr(args, name) for name in OPTIONS}
     overrides[CONFIG_OPTION] = args.config
     try:
