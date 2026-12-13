@@ -8,6 +8,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.18.2 - 2026-12-13
+
 ### Fixed
 
 - `ish update` ran `uv tool upgrade` for a uv tool installed with one
