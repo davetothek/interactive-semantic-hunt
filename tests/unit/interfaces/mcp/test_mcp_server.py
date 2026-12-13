@@ -1971,3 +1971,15 @@ class TestAbout:
         assert SOURCE_INSTRUCTIONS in agent_instructions(both)
         assert SOURCE_INSTRUCTIONS not in agent_instructions(both, over_http=True)
         assert SOURCE_INSTRUCTIONS not in agent_instructions(Settings())
+
+
+class TestEveryRoutedToolReachesTheServer:
+    """chats was routed with no handler on the server, and failed with 'chats'."""
+
+    def test_each_routed_tool_names_a_handler_of_the_server_tools(self) -> None:
+        from ish.interfaces.mcp.remote import RemoteTools
+        from ish.interfaces.mcp.server import _REMOTE_HANDLERS, ROUTED
+
+        assert set(_REMOTE_HANDLERS) == set(ROUTED)
+        for handler in _REMOTE_HANDLERS.values():
+            assert callable(getattr(RemoteTools, handler, None)), handler
