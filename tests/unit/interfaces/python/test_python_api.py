@@ -257,7 +257,18 @@ class TestListing:
     ) -> None:
         with Ish(project, settings=settings) as ish:
             found = {e["name"]: e["chunks"] for e in ish.listing("labels", "type:code")}
-        assert found == {"fw": 1, "guides": 0, "board": 1}
+        assert found == {"fw": 1, "board": 1}
+
+    def test_a_filter_leaves_out_what_holds_nothing(
+        self, project: Path, settings: Settings, offline
+    ) -> None:
+        """A filtered listing named every other label with a count of 0."""
+        with Ish(project, settings=settings) as ish:
+            whole = ish.listing("labels", stored=True)
+            narrowed = ish.listing("labels", type=["code"], stored=True)
+        assert {e["name"] for e in whole} == {"board", "fw", "guides"}
+        assert all(e["chunks"] == 0 for e in whole)
+        assert narrowed == []
 
     def test_a_stored_listing_refreshes_nothing(
         self, project: Path, settings: Settings, offline
