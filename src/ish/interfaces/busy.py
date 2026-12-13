@@ -238,3 +238,50 @@ def _can_show(text: str) -> bool:
     except (UnicodeEncodeError, LookupError):
         return False
     return True
+
+
+# How often a window draws the step log again, in seconds, so the clock of
+# the step under way moves.
+STEP_LOG_SECONDS = 0.2
+
+
+class StepLog:
+    """The steps of a reply before its first block, as a chat window shows them.
+
+    A search, a rerank, and the first words of a model can take half a
+    minute, and one line that names the last step reads as stuck. The log
+    keeps each step: a done step with a check and its time, and the step
+    under way with a spinner and a clock that moves each time it is drawn.
+    """
+
+    def __init__(
+        self, clock: Callable[[], float] = time.monotonic, frames: str = FRAMES
+    ) -> None:
+        """Start the clock of the reply now."""
+        self._clock = clock
+        self._frames = frames
+        self._begun = clock()
+        self._steps: list[tuple[str, float]] = []
+        self._drawn = 0
+
+    def step(self, text: str) -> None:
+        """Begin the step *text*, which ends the step before it."""
+        if not self._steps or self._steps[-1][0] != text:
+            self._steps.append((text, self._clock()))
+
+    def markdown(self) -> str:
+        """Return the log as Markdown, one line a step, and the time in all."""
+        now = self._clock()
+        frame = self._frames[self._drawn % len(self._frames)]
+        self._drawn += 1
+        lines = []
+        for index, (text, started) in enumerate(self._steps):
+            under_way = index == len(self._steps) - 1
+            ended = now if under_way else self._steps[index + 1][1]
+            mark = frame if under_way else "✓"
+            lines.append(f"{mark} {text} · {ended - started:.1f} s")
+        if not lines:
+            lines.append(f"{frame} Starting")
+        lines.append(f"*{now - self._begun:.1f} s in all*")
+        # Two spaces end a line of Markdown with a break, not a paragraph.
+        return "  \n".join(lines)

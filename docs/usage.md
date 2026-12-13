@@ -330,7 +330,7 @@ just below the list, so a reply lists no sources of its own:
 
 | key | what it does |
 |---|---|
-| Enter | ask the question of the field, or run `/more`, `/new`, or `/quit` |
+| Enter | ask the question of the field, or run `/more`, `/new`, `/chats`, `/resume N`, or `/quit` (also `:q`) |
 | Tab | move between the question field and the list of sources |
 | ctrl+o | open the marked source in `$VISUAL` or `$EDITOR`, at its first line |
 | ctrl+s | fold the list of sources away, or open it again |

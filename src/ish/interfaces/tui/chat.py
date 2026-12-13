@@ -46,6 +46,7 @@ from ish.application.ports.language_model import LanguageModelError
 from ish.application.preview import load_text
 from ish.domain.chunk import Chunk
 from ish.interfaces import chat_log
+from ish.interfaces.busy import STEP_LOG_SECONDS, StepLog
 from ish.interfaces.conversation import Conversation
 from ish.interfaces.copies import opening
 from ish.interfaces.format import display_path, lexer_of, preview_title
@@ -56,6 +57,9 @@ from ish.interfaces.worker import DaemonWorker
 PLACEHOLDER = "Ask about the files. /more for the full answer, /new to start again."
 
 COMMANDS = ("/more", "/new", "/chats", "/resume", "/quit")
+
+# The lines that end the chat: the command, and the word of Vim.
+QUIT = ("/quit", ":q")
 
 # What the chat says to a new turn while a reply still runs.
 WAIT = "Wait for the reply to finish."
@@ -391,7 +395,7 @@ class ChatApp(App[None]):
         line = event.value.strip()
         if not line:
             return
-        if line == "/quit":
+        if line in QUIT:
             self.exit()
             return
         if self.answering:
@@ -429,23 +433,32 @@ class ChatApp(App[None]):
     async def _show_reply(self, asked: str, run: Callable[..., Any]) -> None:
         messages = self.query_one("#messages", VerticalScroll)
         await messages.mount(Static(asked, classes="question"))
-        reply = Markdown("*Searching...*")
+        log = StepLog()
+        reply = Markdown(log.markdown())
         await messages.mount(reply)
         # A question goes to the end, which also takes the anchor again.
         messages.scroll_end(animate=False)
+        # The steps show, and their clock moves, until the first block.
+        stepping = self.set_interval(
+            STEP_LOG_SECONDS, lambda: reply.update(log.markdown())
+        )
 
         async def shown(text: str) -> None:
+            stepping.stop()
             await reply.update(text)
 
         def show(text: str) -> None:
             self.call_from_thread(shown, text)
 
         def step(done: str) -> None:
-            self.call_from_thread(shown, f"*{done}...*")
+            self.call_from_thread(log.step, done)
 
         loop = asyncio.get_running_loop()
         try:
-            answered = await self._asker.submit(loop, run, show, step)
+            try:
+                answered = await self._asker.submit(loop, run, show, step)
+            finally:
+                stepping.stop()
         except LanguageModelError as exc:
             await reply.update(
                 f"{exc}\n\nName a language model: `language_model` and "
