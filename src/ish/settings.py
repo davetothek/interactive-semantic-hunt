@@ -1651,6 +1651,25 @@ def find_project_config(start: Path) -> Path | None:
     return found[-1] if found else None
 
 
+def include_root(start: Path, include: Sequence[str]) -> Path | None:
+    """Return the folder of the config file that set *include*, or None.
+
+    Look from *start* upward, as ``project_configs`` does, for the
+    nearest file that names ``include``. A pattern of that file is
+    written from its folder, so a tree below it reads the same files.
+    Return None when that file does not hold *include*, because a flag
+    or a variable set it, or when no file names it.
+    """
+    for directory in [start, *start.parents]:
+        for candidate in config_names(directory):
+            if candidate.is_file():
+                named = _file_options(candidate).get("include")
+                if named is not None:
+                    return directory if tuple(named) == tuple(include) else None
+                break
+    return None
+
+
 def project_configs(start: Path) -> list[Path]:
     """Return every project config from *start* upward, outermost first.
 

@@ -2350,3 +2350,46 @@ class TestChatStore:
 
     def test_keep_chats_off_keeps_none(self) -> None:
         assert bootstrap.build_chat_store(Settings(keep_chats=False)) is None
+
+
+class TestIncludeOfANestedTree:
+    """A tree inside a repository read its include from its own root.
+
+    The repository set include = ["src/", "tests/", "docs/"]. An index
+    of src/ish matched those from src/ish, found no file, and stayed
+    empty.
+    """
+
+    @pytest.fixture()
+    def repo(self, tmp_path: Path) -> Path:
+        root = tmp_path / "repo"
+        (root / "src" / "pkg").mkdir(parents=True)
+        (root / "docs").mkdir()
+        (root / "src" / "pkg" / "mod.py").write_text("def f():\n    pass\n")
+        (root / "docs" / "guide.md").write_text("# Guide\n")
+        (root / ".ish").mkdir()
+        (root / ".ish" / "config.toml").write_text('git = false\ninclude = ["src/"]\n')
+        return root
+
+    def test_a_nested_tree_reads_the_files_of_the_pattern(self, repo: Path) -> None:
+        from ish.settings import load_settings
+
+        nested = repo / "src" / "pkg"
+        scan = bootstrap.build_scan(load_settings(start=nested), nested)
+        assert scan.accepts(nested / "mod.py")
+
+    def test_the_root_reads_the_same_files(self, repo: Path) -> None:
+        from ish.settings import load_settings
+
+        scan = bootstrap.build_scan(load_settings(start=repo), repo)
+        assert scan.accepts(repo / "src" / "pkg" / "mod.py")
+        assert not scan.accepts(repo / "docs" / "guide.md")
+
+    def test_an_include_of_the_line_is_matched_from_the_tree(self, repo: Path) -> None:
+        """A flag is not written from a config file, so the tree anchors it."""
+        from ish.settings import load_settings
+
+        nested = repo / "src" / "pkg"
+        settings = load_settings({"include": ["pkg/"]}, start=nested)
+        scan = bootstrap.build_scan(settings, nested)
+        assert not scan.accepts(nested / "mod.py")

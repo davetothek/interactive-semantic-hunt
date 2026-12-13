@@ -64,6 +64,7 @@ from ish.settings import (
     LDAP_PASSWORD_FILE_ENV_VAR,
     MCP_TOKEN_ENV_VAR,
     Settings,
+    include_root,
     user_config_path,
 )
 
@@ -1151,6 +1152,9 @@ def build_scan(
     *files* reads each file. A tree on a server is judged from its root,
     and git is not asked about it, because it lists only what its
     repository holds.
+
+    An include pattern is matched from the folder of the config file
+    that set it, so a tree inside that folder reads the same files.
     """
     files = files if files is not None else build_files(settings)
     mount = files.mount_of(root.resolve())
@@ -1167,7 +1171,7 @@ def build_scan(
         ignored_by=None if mount else build_ignored_by(settings, root, checkout),
         unignore=settings.unignore,
         grepable=[entry.path for entry in parse_grepable(settings.grepable)],
-        root=root,
+        root=root if mount else include_root(root, settings.include) or root,
         anchor=checkout,
         encodings=settings.encodings,
         files=files,

@@ -1008,3 +1008,44 @@ class TestAboutASource:
 
         entries = ("fw=old", "fw=new", "noname", "=nameless", "empty=")
         assert parse_abouts(entries) == {"fw": "new"}
+
+
+class TestIncludeRoot:
+    """The folder that an include pattern is written from."""
+
+    def test_the_folder_of_the_file_that_sets_it(self, tmp_path: Path) -> None:
+        from ish.settings import include_root
+
+        (tmp_path / ".ish").mkdir()
+        (tmp_path / ".ish" / "config.toml").write_text('include = ["src/"]\n')
+        (tmp_path / "src" / "pkg").mkdir(parents=True)
+        assert include_root(tmp_path / "src" / "pkg", ("src/",)) == tmp_path
+
+    def test_a_nearer_file_without_include_is_passed_over(self, tmp_path: Path) -> None:
+        from ish.settings import include_root
+
+        (tmp_path / "ish.toml").write_text('include = ["src/"]\n')
+        inner = tmp_path / "src"
+        inner.mkdir()
+        (inner / "ish.toml").write_text("git = false\n")
+        assert include_root(inner, ("src/",)) == tmp_path
+
+    def test_the_nearest_file_that_names_it_decides(self, tmp_path: Path) -> None:
+        from ish.settings import include_root
+
+        (tmp_path / "ish.toml").write_text('include = ["src/"]\n')
+        inner = tmp_path / "src"
+        inner.mkdir()
+        (inner / "ish.toml").write_text('include = ["pkg/"]\n')
+        assert include_root(inner, ("pkg/",)) == inner
+
+    def test_a_value_no_file_holds_has_no_folder(self, tmp_path: Path) -> None:
+        from ish.settings import include_root
+
+        (tmp_path / "ish.toml").write_text('include = ["src/"]\n')
+        assert include_root(tmp_path, ("lib/",)) is None
+
+    def test_no_file_has_no_folder(self, tmp_path: Path) -> None:
+        from ish.settings import include_root
+
+        assert include_root(tmp_path, ()) is None
