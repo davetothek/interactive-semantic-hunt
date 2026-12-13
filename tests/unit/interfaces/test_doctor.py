@@ -431,8 +431,92 @@ class TestVersion:
             doctor.WARN,
             "ish 0.18.0 is out, and this is 0.17.0.",
             "Run: ish update",
+            doctor.UPDATE,
         )
+
+    def test_a_pinned_ish_has_no_repair(self) -> None:
+        """ish update leaves a pin, so a button would do nothing."""
+        from ish.interfaces.updates import Update
+
+        found = Update("0.17.0", "0.18.0", ("uv", "tool", "x"), pinned="==0.17.0")
+        assert doctor.check_version(Settings(), lambda _on: found)[1].repair == ()
+
+    def test_an_ish_of_an_unknown_tool_has_no_repair(self) -> None:
+        from ish.interfaces.updates import Update
+
+        found = Update("0.17.0", "0.18.0")
+        assert doctor.check_version(Settings(), lambda _on: found)[1].repair == ()
 
     def test_the_default_asks_the_update_module(self) -> None:
         # The conftest leaves PyPI silent, so no update is found.
         assert len(doctor.check_version(Settings())) == 1
+
+
+class TestRepair:
+    """The Health view could say what was wrong, and could not fix it."""
+
+    def test_each_fix_of_one_command_names_its_repair(self, home: Path) -> None:
+        from ish.interfaces import service as services
+
+        (embedder,) = doctor.check_embedder(Settings(), lambda _s: Embedder("no"))
+        (empty,) = doctor.check_index(Path("/fw"), Session(0))
+        (broken,) = doctor.check_index(Path("/fw"), Session(fail="locked"))
+        (disabled,) = doctor.check_service(
+            TestService.Manager(services.State(True, False, True))
+        )
+        (stopped,) = doctor.check_service(
+            TestService.Manager(services.State(True, True, False))
+        )
+        (old,) = doctor.check_clients(
+            [Client("nvim", installs.State(True, "/data/nvim", current=False))]
+        )
+        assert embedder.repair == ("setup", "embedding")
+        assert empty.repair == broken.repair == ("index", "/fw")
+        assert disabled.repair == ("install", "service")
+        assert stopped.repair == ("service", "start")
+        assert old.repair == ("install", "nvim")
+
+    def test_a_fix_that_needs_a_person_has_no_repair(self, home: Path) -> None:
+        """A sign-in asks for a password, and an answer needs consent."""
+        state = installs.State(True, "/data/zsh", unused="zsh does not read it")
+        (unused,) = doctor.check_clients([Client("completion", state)])
+        (model,) = doctor.check_language_model(Settings())
+        (remote,) = doctor.check_remote(
+            Settings(remote="https://ish.example.com/mcp"),
+            lambda _s: (_ for _ in ()).throw(RuntimeError("401")),
+        )
+        assert unused.repair == model.repair == remote.repair == ()
+
+    def test_it_runs_ish_with_this_interpreter_and_no_input(self) -> None:
+        import subprocess
+        import sys
+
+        seen: list[tuple[list[str], dict]] = []
+
+        def run(command, **options):
+            seen.append((command, options))
+            return subprocess.CompletedProcess(command, 0)
+
+        assert doctor.repair(("index", "/fw"), run) is True
+        command, options = seen[0]
+        assert command[0] == sys.executable
+        assert command[-2:] == ["index", "/fw"]
+        assert options["stdin"] == subprocess.DEVNULL
+
+    def test_a_command_that_fails_is_false(self) -> None:
+        import subprocess
+
+        assert (
+            doctor.repair(("update",), lambda c, **o: subprocess.CompletedProcess(c, 1))
+            is False
+        )
+
+    def test_a_command_that_cannot_start_is_false(self) -> None:
+        def run(command, **options):
+            raise OSError("no interpreter")
+
+        assert doctor.repair(("update",), run) is False
+
+    def test_the_command_runs_the_line_of_ish(self, tmp_path: Path) -> None:
+        """The command is the real one, so a typo in it cannot pass."""
+        assert doctor.repair(("--version",)) is True

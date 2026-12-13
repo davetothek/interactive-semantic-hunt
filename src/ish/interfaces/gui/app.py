@@ -177,6 +177,7 @@ class Window:
         install_targets: Callable[[Path], Mapping[str, Any]] | None = None,
         find_update: Callable[[], updates.Update | None] | None = None,
         apply_update: Callable[[updates.Update], bool] | None = None,
+        repair: Callable[[Sequence[str]], bool] | None = None,
         setup_steps: Sequence[Any] | None = None,
         load: Callable[[], Any] | None = None,
         first_run: bool | None = None,
@@ -264,6 +265,10 @@ class Window:
         )
         self._apply_update = apply_update or updates.apply
         self._updater = DaemonWorker("ish-gui-update")
+        # The command that fixes a finding of Health, on a thread of its
+        # own, because an index or an update takes minutes.
+        self._repair = repair or doctor.repair
+        self._repairer = DaemonWorker("ish-gui-repair")
         self.update: updates.Update | None = None
         # The steps of ish setup, which write to the config of the user,
         # and the settings they read, read again after each step.
@@ -1784,6 +1789,45 @@ class Window:
                         )
                         if check.fix and check.level != doctor.OK:
                             ui.label(check.fix).classes("ish-muted text-sm")
+                    if check.repair and check.level != doctor.OK:
+                        ui.button(
+                            "ish " + " ".join(check.repair),
+                            icon="build",
+                            on_click=lambda c=check: self.run_repair(c),
+                        ).props("no-caps outline dense").classes("shrink-0").mark(
+                            "health-repair"
+                        )
+
+    async def run_repair(self, check: doctor.Check) -> None:
+        """Run the command that fixes *check*, then check again.
+
+        An update replaces the code this window runs, so after one the
+        window asks to be opened again.
+        """
+        line = "ish " + " ".join(check.repair)
+        ui.notify(f"Running: {line}")
+        loop = asyncio.get_running_loop()
+        try:
+            done = await self._repairer.submit(loop, self._repair, check.repair)
+        except Exception as exc:
+            done = False
+            log.warning("%s failed: %s", line, exc)
+        if not done:
+            ui.notify(
+                f"{line} failed. Run it in a terminal to see why.",
+                type="negative",
+                multi_line=True,
+            )
+        elif check.repair == doctor.UPDATE:
+            self.update_button.set_visibility(False)
+            ui.notify(
+                "Updated ish. Close the window and open it again.",
+                type="positive",
+                multi_line=True,
+            )
+        else:
+            ui.notify(f"Done: {line}", type="positive")
+        await self.check_health()
 
     # ------------------------------------------------------------------
     # Trees of this machine
