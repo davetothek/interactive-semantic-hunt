@@ -8,6 +8,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.18.4 - 2026-12-13
+
 ### Changed
 
 - `ish remote COMMAND --help` shows the options of that command. The
