@@ -8,6 +8,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.18.5 - 2026-12-13
+
 ### Added
 
 - The Health view of the window shows a button for a finding that one
