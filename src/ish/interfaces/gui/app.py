@@ -42,6 +42,7 @@ from ish.interfaces import chat_log, doctor, heartbeat, updates
 from ish.interfaces import install as installs
 from ish.interfaces import service as services
 from ish.interfaces import setup as setups
+from ish.interfaces.busy import STEP_LOG_SECONDS, StepLog
 from ish.interfaces.conversation import Conversation
 from ish.interfaces.copies import opening
 from ish.interfaces.format import LEXERS, display_path, preview_title, symbol_of
@@ -1057,11 +1058,16 @@ class Window:
         if not question:
             return
         self.question.set_value("")
+        steps = StepLog()
         with self.messages:
             ui.chat_message(question, name="You", sent=True).classes("w-full")
             with ui.chat_message(name="ish").classes("w-full"):
-                reply = ui.markdown("*Searching...*", extras=MARKDOWN).classes(
+                reply = ui.markdown(steps.markdown(), extras=MARKDOWN).classes(
                     "ish-answer"
+                )
+                # The steps show, and their clock moves, until the first block.
+                stepping = ui.timer(
+                    STEP_LOG_SECONDS, lambda: reply.set_content(steps.markdown())
                 )
         self.follow(always=True)
         loop = asyncio.get_running_loop()
@@ -1070,6 +1076,7 @@ class Window:
         conversation = self.conversation
 
         def shown(text: str) -> None:
+            stepping.cancel()
             reply.set_content(text)
             self.follow()
 
@@ -1077,12 +1084,15 @@ class Window:
             loop.call_soon_threadsafe(shown, text)
 
         def step(done: str) -> None:
-            loop.call_soon_threadsafe(shown, f"*{done}...*")
+            loop.call_soon_threadsafe(steps.step, done)
 
         try:
-            answered = await self._asker.submit(
-                loop, conversation.reply, question, show, step
-            )
+            try:
+                answered = await self._asker.submit(
+                    loop, conversation.reply, question, show, step
+                )
+            finally:
+                stepping.cancel()
         except LanguageModelError as exc:
             reply.set_content(
                 f"{exc}\n\nName a language model in Settings: "

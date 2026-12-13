@@ -9,7 +9,7 @@ import pytest
 
 from ish.application.progress import EMBED, READY, REFRESH, Progress
 from ish.interfaces import busy
-from ish.interfaces.busy import Pacer, ProgressLine
+from ish.interfaces.busy import Pacer, ProgressLine, StepLog
 
 
 def _tty(monkeypatch, on: bool) -> None:
@@ -322,3 +322,24 @@ class TestAbove:
         monkeypatch.setattr(sys, "stdout", out)
         Ticker().above("text\n")
         assert (out.getvalue(), errors.getvalue()) == ("text\n", "")
+
+
+class TestStepLog:
+    def test_each_step_with_its_time_and_the_one_under_way_turns(self) -> None:
+        now = [10.0]
+        log = StepLog(clock=lambda: now[0], frames="ab")
+        assert log.markdown() == "a Starting  \n*0.0 s in all*"
+        log.step("Searching")
+        now[0] = 11.5
+        log.step("haiku choosing what to read from 50 chunks")
+        log.step("haiku choosing what to read from 50 chunks")
+        now[0] = 14.0
+        assert log.markdown() == (
+            "✓ Searching · 1.5 s  \n"
+            # The spinner moves one frame each time the log is drawn.
+            "b haiku choosing what to read from 50 chunks · 2.5 s  \n"
+            "*4.0 s in all*"
+        )
+
+    def test_the_default_clock_runs(self) -> None:
+        assert "s in all" in StepLog().markdown()
