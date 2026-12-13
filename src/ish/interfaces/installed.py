@@ -106,3 +106,8 @@ def _requirement(receipt: Path) -> Mapping[str, object] | None:
     except (OSError, tomllib.TOMLDecodeError, KeyError, TypeError, ValueError):
         return None
     return first
+
+
+def typed(words: tuple[str, ...] | list[str]) -> str:
+    """Return a command as a person types it, each word a shell reads apart quoted."""
+    return " ".join(f"'{w}'" if any(c in w for c in "[]<>=; ") else w for w in words)

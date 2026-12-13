@@ -86,3 +86,15 @@ class TestUpdate:
     def test_the_defaults_read_this_environment_and_pypi(self, capsys) -> None:
         # The conftest leaves PyPI silent.
         assert program.main([]) == 1
+
+
+class TestAPin:
+    def test_a_pinned_tool_is_left_as_it_is(self, tmp_path, capsys) -> None:
+        (tmp_path / "uv-receipt.toml").write_text(
+            "[tool]\nrequirements = [{ name = "
+            f'"{PACKAGE}", specifier = "==0.17.0" }}]\n'
+        )
+        recorder = Recorder()
+        code = program.main([], ask=lambda: "0.18.0", prefix=tmp_path, run=recorder)
+        assert (code, recorder.ran) == (0, [])
+        assert "pinned to ==0.17.0, so ish update leaves it" in capsys.readouterr().out
