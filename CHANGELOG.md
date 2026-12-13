@@ -8,6 +8,13 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Fixed
+
+- `ish update` ran `uv tool upgrade` for a uv tool installed with one
+  version, such as `==0.18.0`, which keeps that version and printed a
+  hint of uv. ish now keeps a pin as chosen: the notice says the tool is
+  pinned, and `ish update` runs nothing.
+
 ## 0.18.1 - 2026-12-13
 
 ### Fixed
