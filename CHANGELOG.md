@@ -1182,8 +1182,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - The vectors of a repository live in one shared store, which every index
   of the repository attaches. A vector is keyed by the text it stands for,
   so a second checkout, such as a git worktree, finds the vectors of the
-  first and embeds only what differs. Measured on /srv/mono, the firmware
-  tree of two worktrees shares 100 % of its chunk hashes with the main
+  first and embeds only what differs. Measured on a monorepo, a tree of two
+  worktrees shares 100 % of its chunk hashes with the main
   index. An index from the release before moves its vectors into the
   shared store on its first opening and embeds nothing again. Chunk rows
   and file stamps stay in the index of each tree, because a result names
