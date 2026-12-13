@@ -8,6 +8,17 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Changed
+
+- The chat of the terminal and of the window shows each step of a reply
+  until its first words: each step done with a check and its time, the
+  step under way with a spinner and a clock that moves, and the time in
+  all. One line that named the last step read as stuck.
+
+### Added
+
+- `:q` ends the chat of the terminal, as `/quit` does.
+
 ## 0.18.2 - 2026-12-13
 
 ### Fixed
