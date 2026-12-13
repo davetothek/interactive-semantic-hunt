@@ -372,3 +372,107 @@ class TestExtensionTagPush:
         )
         assert decision.kind == DENY
         assert "Marketplace" in decision.reason
+
+
+def _commit_text(
+    where: Path, name: str, text: str, message: str = "Add a file"
+) -> None:
+    (where / name).write_text(text)
+    _git(where, "add", name)
+    _git(where, "commit", "-q", "-m", message)
+
+
+# Each secret is built from parts, so this file holds none whole.
+FAKE_TOKEN = "gh" + "p_" + "a1B2" * 9
+FAKE_KEY = "-----BEGIN " + "RSA PRIVATE KEY-----"
+
+
+class TestContentOfAPush:
+    """The repository is public, and a push once carried internal names."""
+
+    @pytest.fixture(autouse=True)
+    def words(self, tmp_path: Path, monkeypatch) -> Path:
+        listed = tmp_path / "private-words"
+        listed.write_text("# names that stay inside\nacme-board\n\nproject\\s*x\n(\n")
+        monkeypatch.setenv("ISH_PRIVATE_WORDS", str(listed))
+        return listed
+
+    @pytest.fixture
+    def branch(self, released: Path) -> Path:
+        _git(released, "switch", "-q", "-c", "feature")
+        return released
+
+    def judge(self, where: Path, command: str = "git push -u origin feature"):
+        return guard_git.judge(command, str(where))
+
+    def test_a_clean_branch_is_allowed(self, branch: Path) -> None:
+        _commit_text(branch, "a.py", "def a():\n    return 1\n")
+        assert self.judge(branch).kind == ALLOW
+
+    @pytest.mark.parametrize(
+        ("text", "kind"),
+        [
+            (f"TOKEN = '{FAKE_TOKEN}'\n", "GitHub token"),
+            (f"{FAKE_KEY}\n", "private key"),
+            ("pass" + "word = 'hunter2hunter2'\n", "password"),
+        ],
+    )
+    def test_a_secret_in_an_added_line_is_denied(
+        self, branch: Path, text: str, kind: str
+    ) -> None:
+        _commit_text(branch, "a.py", text)
+        decision = self.judge(branch)
+        assert decision.kind == DENY
+        assert kind in decision.reason
+        assert FAKE_TOKEN not in decision.reason
+
+    def test_a_private_word_is_denied_in_any_case(self, branch: Path) -> None:
+        _commit_text(branch, "a.md", "The ACME-Board spec.\n")
+        decision = self.judge(branch)
+        assert decision.kind == DENY
+        assert "word 2 of the private list" in decision.reason
+
+    def test_a_private_word_in_a_message_is_denied(self, branch: Path) -> None:
+        _commit_text(branch, "a.md", "Plain text.\n", "Measure on Project  X")
+        assert self.judge(branch).kind == DENY
+
+    def test_a_removed_line_is_not_judged(self, released: Path) -> None:
+        _commit_text(released, "a.md", "acme-board\n")
+        _git(released, "push", "-q", "origin", "main")
+        _git(released, "fetch", "-q", "origin")
+        _git(released, "switch", "-q", "-c", "feature")
+        _commit_text(released, "a.md", "neutral\n")
+        assert self.judge(released).kind == ALLOW
+
+    def test_the_source_of_a_refspec_is_read(self, branch: Path) -> None:
+        _commit_text(branch, "a.md", "acme-board\n")
+        _git(branch, "switch", "-q", "main")
+        command = "git push origin feature:other"
+        assert self.judge(branch, command).kind == DENY
+
+    def test_a_bare_push_reads_the_branch_checked_out(self, branch: Path) -> None:
+        _commit_text(branch, "a.md", "acme-board\n")
+        assert self.judge(branch, "git push").kind == DENY
+
+    def test_no_list_still_finds_a_secret(self, branch: Path, monkeypatch) -> None:
+        monkeypatch.setenv("ISH_PRIVATE_WORDS", str(branch / "absent"))
+        _commit_text(branch, "a.md", "acme-board\n")
+        assert self.judge(branch).kind == ALLOW
+        _commit_text(branch, "b.py", f"{FAKE_KEY}\n")
+        assert self.judge(branch).kind == DENY
+
+    def test_a_push_git_cannot_read_is_allowed(self, tmp_path: Path) -> None:
+        """A broken check must never stop the work it guards."""
+        assert self.judge(tmp_path).kind == ALLOW
+
+    def test_a_scan_that_cannot_run_is_allowed(self, branch: Path, monkeypatch) -> None:
+        def fail(*args, **kwargs):
+            raise OSError("no git")
+
+        _commit_text(branch, "a.md", "acme-board\n")
+        monkeypatch.setattr(guard_git.subprocess, "run", fail)
+        assert self.judge(branch).kind == ALLOW
+
+    def test_the_default_list_is_outside_the_repository(self) -> None:
+        repository = Path(guard_git.__file__).resolve().parents[2]
+        assert repository not in guard_git.PRIVATE_WORDS.parents
