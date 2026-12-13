@@ -8,6 +8,15 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Changed
+
+- `ish remote COMMAND --help` shows the options of that command. The
+  help of each command, also of `ish`, comes from the commands that each
+  option names, so `ish list --help` no longer shows `--limit`.
+- Shell completion offers the commands, the names that a command takes,
+  such as the targets of `ish install`, and the flags of the command on
+  the line. Before, `ish <Tab>` offered only the four filter keys.
+
 ## 0.18.3 - 2026-12-13
 
 ### Changed

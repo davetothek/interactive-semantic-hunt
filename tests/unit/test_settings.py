@@ -48,6 +48,42 @@ def _write(path, body: str):
     return path
 
 
+class TestCommandsOfAnOption:
+    """The help of a command shows the options that name it."""
+
+    def test_every_option_names_known_commands(self) -> None:
+        from dataclasses import fields
+
+        from ish.interfaces.cli.args import COMMANDS
+        from ish.settings import REMOTE_COMMANDS, Settings
+
+        known = {*COMMANDS, *REMOTE_COMMANDS}
+        for f in fields(Settings):
+            assert set(f.metadata["commands"]) <= known, f.name
+
+    def test_an_option_takes_the_commands_of_its_section(self) -> None:
+        from dataclasses import fields
+
+        from ish.settings import PICKER, SECTION_COMMANDS, Settings
+
+        tui = next(f for f in fields(Settings) if f.name == "tui_limit")
+        assert tui.metadata["commands"] == SECTION_COMMANDS[PICKER]
+
+    def test_an_option_can_name_its_own_commands(self) -> None:
+        from dataclasses import fields
+
+        from ish.settings import Settings
+
+        limit = next(f for f in fields(Settings) if f.name == "limit")
+        assert "list" not in limit.metadata["commands"]
+        assert "search" in limit.metadata["commands"]
+
+    def test_every_section_names_its_commands(self) -> None:
+        from ish.settings import SECTION_COMMANDS, SECTIONS
+
+        assert set(SECTION_COMMANDS) == set(SECTIONS)
+
+
 class TestOptionParity:
     """Verify that the CLI and ish.toml accept the same option set."""
 
