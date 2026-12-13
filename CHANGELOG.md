@@ -8,6 +8,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Changed
+
+- `ish doctor` and the Health view warn when an ish-serve finished a
+  refresh of its tree with no chunk stored. Before, such a tree read as
+  `ok`, and every search of it found nothing.
+
 ## 0.18.5 - 2026-12-13
 
 ### Added

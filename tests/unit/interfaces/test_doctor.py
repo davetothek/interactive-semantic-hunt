@@ -165,13 +165,50 @@ class TestServers:
             self.status(pid=10),
             self.status(pid=11, updated=0.0),
         ]
-        checks = doctor.check_servers(lambda: live, lambda: 1000.0)
+        checks = doctor.check_servers(lambda: live, lambda: 1000.0, lambda _t: 5)
         assert [c.detail for c in checks] == [
             "ish-serve 7: /fw, embedding, last refresh 40 s ago",
             "ish-serve 8: /fw, waiting, last refresh 10 min ago",
             "ish-serve 9: /fw, waiting, last refresh 2 h ago",
             "ish-serve 10: /fw, waiting",
         ]
+
+    def test_a_tree_with_no_chunk_after_a_refresh_warns(self) -> None:
+        """ish-serve refreshed a tree to nothing for days, and read as ok."""
+        live = [
+            self.status(tree=Path("/empty"), last_finished=990.0),
+            self.status(pid=8, tree=Path("/full"), last_finished=990.0),
+        ]
+        counts = {Path("/empty"): 0, Path("/full"): 12}
+        checks = doctor.check_servers(lambda: live, lambda: 1000.0, counts.__getitem__)
+        assert [c.level for c in checks] == [doctor.WARN, doctor.OK]
+        assert checks[0].detail == (
+            "ish-serve 7: /empty holds no chunk after its last refresh."
+        )
+        assert "ish list chunks /empty" in checks[0].fix
+
+    def test_a_tree_not_yet_refreshed_is_not_judged(self) -> None:
+        asked: list[Path] = []
+
+        def held(tree: Path) -> int:
+            asked.append(tree)
+            return 0
+
+        live = [
+            self.status(),
+            self.status(pid=8, refreshing="embedding", last_finished=990.0),
+        ]
+        checks = doctor.check_servers(lambda: live, lambda: 1000.0, held)
+        assert [c.level for c in checks] == [doctor.OK, doctor.OK]
+        assert asked == []
+
+    def test_the_count_reads_the_stored_index_of_the_tree(
+        self, home: Path, tmp_path: Path, monkeypatch
+    ) -> None:
+        monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        assert doctor._held(tree) == 0
 
     def test_the_statuses_of_the_runtime_directory_are_the_default(
         self, home: Path
