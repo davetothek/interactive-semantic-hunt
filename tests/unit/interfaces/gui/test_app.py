@@ -260,6 +260,8 @@ def simulate(
     window.setdefault("install_targets", lambda _tree: {})
     # No test asks PyPI, or finds an update it did not set up.
     window.setdefault("find_update", lambda: None)
+    # No test runs a command of ish to repair what Health found.
+    window.setdefault("repair", lambda _words: False)
     # No test reads the setup of the machine it runs on.
     window.setdefault("setup_steps", [])
     window.setdefault("load", Settings)
@@ -2546,6 +2548,90 @@ class TestHealth:
             assert len(runs) == 2
 
         simulate(FakeSession(), test, tmp_path, checks=checks)
+
+
+class TestRepair:
+    """Health said how to fix a finding, and had no way to do it."""
+
+    @staticmethod
+    def checks(repair: tuple[str, ...]):
+        runs: list[int] = []
+
+        def checks(path: Path, session: Any) -> list[doctor.Check]:
+            runs.append(1)
+            level = doctor.OK if len(runs) > 1 else doctor.WARN
+            return [doctor.Check("Index", level, "no index", "Run it.", repair)]
+
+        return checks, runs
+
+    def test_a_repair_runs_its_command_and_checks_again(self, tmp_path: Path) -> None:
+        checks, runs = self.checks(("index", "/tree"))
+        ran: list[tuple[str, ...]] = []
+
+        def repair(words) -> bool:
+            ran.append(tuple(words))
+            return True
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("health")
+            await user.should_see("ish index /tree", retries=50)
+            user.find(marker="health-repair").click()
+            await user.should_see("Done: ish index /tree", retries=50)
+            for _ in range(50):
+                if len(runs) == 2:
+                    break
+                await asyncio.sleep(0.02)
+            assert ran == [("index", "/tree")]
+            assert len(runs) == 2
+            await user.should_see(marker="health-ok", retries=50)
+            await user.should_not_see(marker="health-repair")
+
+        simulate(FakeSession(), test, tmp_path, checks=checks, repair=repair)
+
+    def test_a_repair_that_fails_says_so(self, tmp_path: Path) -> None:
+        checks, _runs = self.checks(("service", "start"))
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("health")
+            await user.should_see("ish service start", retries=50)
+            user.find(marker="health-repair").click()
+            await user.should_see("ish service start failed", retries=50)
+
+        simulate(
+            FakeSession(), test, tmp_path, checks=checks, repair=lambda words: False
+        )
+
+    def test_a_repair_that_raises_says_so(self, tmp_path: Path) -> None:
+        checks, _runs = self.checks(("service", "start"))
+
+        def repair(words) -> bool:
+            raise RuntimeError("gone")
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("health")
+            await user.should_see("ish service start", retries=50)
+            user.find(marker="health-repair").click()
+            await user.should_see("ish service start failed", retries=50)
+
+        simulate(FakeSession(), test, tmp_path, checks=checks, repair=repair)
+
+    def test_an_update_asks_to_open_the_window_again(self, tmp_path: Path) -> None:
+        checks, _runs = self.checks(doctor.UPDATE)
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("health")
+            await user.should_see("ish update", retries=50)
+            user.find(marker="health-repair").click()
+            await user.should_see("Close the window and open it again", retries=50)
+            assert not window.update_button.visible
+
+        simulate(
+            FakeSession(), test, tmp_path, checks=checks, repair=lambda words: True
+        )
+
+    def test_the_repair_of_doctor_is_the_default(self, tmp_path: Path) -> None:
+        window = app.Window(FakeSession(), config_path=tmp_path / "c.toml")
+        assert window._repair is doctor.repair
 
 
 class TestSettings:
