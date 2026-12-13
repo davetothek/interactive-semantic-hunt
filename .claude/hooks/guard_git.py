@@ -12,6 +12,10 @@ PreToolUse on Bash. Three groups of commands are judged:
   alone, when its commit is on ``origin/main`` and the manifest of the
   extension declares ``X.Y.Z``. Every other tag push is denied, and so
   is one the hook cannot check.
+- A push of a branch is denied when a commit it adds holds what looks
+  like a secret, or a word of the private list, in an added line or in
+  its message. The repository is public. The list is a file outside the
+  repository, ``PRIVATE_WORDS``, so the words it holds stay private.
 - A command that discards uncommitted work is denied. A model once
   reverted its own unfinished rewrite with ``git checkout -- file``.
 - A command that adds a dependency asks first. The repository's ground
@@ -27,6 +31,7 @@ import re
 import shlex
 import subprocess
 import sys
+from pathlib import Path
 
 from _common import Decision, allow, answer, ask, deny, read_input
 
@@ -48,6 +53,28 @@ EXTENSION_MANIFEST = "contrib/vscode/package.json"
 
 # The version a ``pyproject.toml`` declares.
 _VERSION_LINE = re.compile(r'^version\s*=\s*"([^"]+)"', re.MULTILINE)
+
+# What a secret looks like, by kind. A match names the kind and the
+# commit, never the text, so the deny holds no copy of the secret.
+SECRETS = {
+    "private key": re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
+    "GitHub token": re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_\w{22,})"),
+    "Anthropic key": re.compile(r"\bsk-ant-[A-Za-z0-9_-]{20,}"),
+    "OpenAI key": re.compile(r"\bsk-(?:proj-)?[A-Za-z0-9]{32,}"),
+    "AWS key": re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+    "Slack token": re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}"),
+    "JSON web token": re.compile(r"\beyJ[\w-]{10,}\.eyJ[\w-]{10,}\."),
+    "password": re.compile(
+        r"(?i)\b(?:password|passwd|secret|api_?key)\s*[:=]\s*[\"'][^\"'\s]{12,}[\"']"
+    ),
+}
+
+# The words of the private list, one expression a line, matched in any
+# case. ``#`` starts a comment. ISH_PRIVATE_WORDS names another file.
+PRIVATE_WORDS = Path("~/.config/ish/private-words").expanduser()
+
+# How long the scan of a push may take, at most, before it gives up.
+SCAN_TIMEOUT = 20
 
 RELEASE_REMOTE = "origin"
 RELEASED_FROM = "origin/main"
@@ -161,7 +188,76 @@ def _judge_push(args: list[str], repository: str | None) -> Decision:
 
     if any(a.startswith("--force-with-lease") for a in args):
         return ask("a lease push still rewrites the branch on the remote")
+    if repository is not None:
+        source = positional[1].split(":", 1)[0] if len(positional) > 1 else "HEAD"
+        return _judge_content(repository, source or "HEAD")
     return allow()
+
+
+def _judge_content(repository: str, source: str) -> Decision:
+    """Deny a push whose new commits add a secret or a private word.
+
+    Read every commit on *source* that ``RELEASED_FROM`` lacks: its
+    message and the lines it adds. Allow when git cannot say, because a
+    broken check must not stop the work.
+    """
+    try:
+        found = subprocess.run(
+            [
+                "git",
+                "-C",
+                repository,
+                "log",
+                "-p",
+                "--no-color",
+                "--format=@@commit %h%n%B",
+                f"{RELEASED_FROM}..{source}",
+            ],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=SCAN_TIMEOUT,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return allow()
+    if found.returncode != 0:
+        return allow()
+    checks = {**SECRETS, **_private_words()}
+    commit = ""
+    for line in found.stdout.splitlines():
+        if line.startswith("@@commit "):
+            commit = line.split(" ", 1)[1]
+            continue
+        if line.startswith(("-", " ", "+++", "diff ", "index ", "@@")):
+            continue
+        for kind, pattern in checks.items():
+            if pattern.search(line):
+                return deny(
+                    f"Commit {commit} adds {kind}, and the repository is public. "
+                    "Remove it from the commit, then push."
+                )
+    return allow()
+
+
+def _private_words() -> dict[str, re.Pattern[str]]:
+    """Return each expression of the private list, by the name a deny gives it."""
+    path = Path(os.environ.get("ISH_PRIVATE_WORDS") or PRIVATE_WORDS)
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return {}
+    words: dict[str, re.Pattern[str]] = {}
+    for number, line in enumerate(lines, start=1):
+        word = line.split("#", 1)[0].strip()
+        if not word:
+            continue
+        try:
+            pattern = re.compile(word, re.IGNORECASE)
+        except re.error:
+            continue
+        words[f"word {number} of the private list {path}"] = pattern
+    return words
 
 
 def _judge_tag_push(positional: list[str], repository: str | None) -> Decision:
