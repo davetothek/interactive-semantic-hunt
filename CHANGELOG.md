@@ -8,6 +8,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.18.3 - 2026-12-13
+
 ### Changed
 
 - The chat of the terminal and of the window shows each step of a reply
