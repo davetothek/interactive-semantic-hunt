@@ -1114,6 +1114,34 @@ class TestRefreshIndexes:
         after.close()
         assert "three" in symbols
 
+    def test_a_tree_with_a_config_keeps_its_own_index(
+        self, nested: Path, offline
+    ) -> None:
+        """An old index of src/ish kept a repository from an index of its own.
+
+        The service refreshed the nested index alone, for days, and a
+        search of the repository found nothing.
+        """
+        settings = self._settings()
+        search = bootstrap.build_search(replace(settings, federate=False), nested / "a")
+        search.build_index(nested / "a")
+        search.close()
+        (nested / ".ish").mkdir()
+        (nested / ".ish" / "config.toml").write_text("git = false\n")
+
+        refreshed = bootstrap.refresh_indexes(settings, nested)
+        assert refreshed == [nested, nested / "a"]
+
+    def test_a_folder_of_indexes_gets_no_index_of_its_own(
+        self, nested: Path, offline
+    ) -> None:
+        """A parent with no config of its own stays a folder of its indexes."""
+        settings = self._settings()
+        search = bootstrap.build_search(replace(settings, federate=False), nested / "a")
+        search.build_index(nested / "a")
+        search.close()
+        assert bootstrap.refresh_indexes(settings, nested) == [nested / "a"]
+
     def test_a_tree_with_no_index_refreshes_itself(self, nested: Path, offline) -> None:
         """Naming a tree that has none builds one, rather than doing nothing."""
         assert bootstrap.refresh_indexes(self._settings(), nested) == [nested]
@@ -2350,3 +2378,46 @@ class TestChatStore:
 
     def test_keep_chats_off_keeps_none(self) -> None:
         assert bootstrap.build_chat_store(Settings(keep_chats=False)) is None
+
+
+class TestIncludeOfANestedTree:
+    """A tree inside a repository read its include from its own root.
+
+    The repository set include = ["src/", "tests/", "docs/"]. An index
+    of src/ish matched those from src/ish, found no file, and stayed
+    empty.
+    """
+
+    @pytest.fixture()
+    def repo(self, tmp_path: Path) -> Path:
+        root = tmp_path / "repo"
+        (root / "src" / "pkg").mkdir(parents=True)
+        (root / "docs").mkdir()
+        (root / "src" / "pkg" / "mod.py").write_text("def f():\n    pass\n")
+        (root / "docs" / "guide.md").write_text("# Guide\n")
+        (root / ".ish").mkdir()
+        (root / ".ish" / "config.toml").write_text('git = false\ninclude = ["src/"]\n')
+        return root
+
+    def test_a_nested_tree_reads_the_files_of_the_pattern(self, repo: Path) -> None:
+        from ish.settings import load_settings
+
+        nested = repo / "src" / "pkg"
+        scan = bootstrap.build_scan(load_settings(start=nested), nested)
+        assert scan.accepts(nested / "mod.py")
+
+    def test_the_root_reads_the_same_files(self, repo: Path) -> None:
+        from ish.settings import load_settings
+
+        scan = bootstrap.build_scan(load_settings(start=repo), repo)
+        assert scan.accepts(repo / "src" / "pkg" / "mod.py")
+        assert not scan.accepts(repo / "docs" / "guide.md")
+
+    def test_an_include_of_the_line_is_matched_from_the_tree(self, repo: Path) -> None:
+        """A flag is not written from a config file, so the tree anchors it."""
+        from ish.settings import load_settings
+
+        nested = repo / "src" / "pkg"
+        settings = load_settings({"include": ["pkg/"]}, start=nested)
+        scan = bootstrap.build_scan(settings, nested)
+        assert not scan.accepts(nested / "mod.py")
