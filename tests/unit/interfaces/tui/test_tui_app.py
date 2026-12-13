@@ -927,7 +927,7 @@ class TestStaleWorkIsDropped:
             return None
 
     def _type(
-        self, text: str, gap: float, debounce_ms: int = 60
+        self, text: str, gap: float, debounce_ms: int = 60, settle: float = 1.5
     ) -> "TestStaleWorkIsDropped.Slow":
         slow = self.Slow()
         app = IshApp(slow, Path("."), limit=5, debounce_ms=debounce_ms)
@@ -938,14 +938,18 @@ class TestStaleWorkIsDropped:
                 for character in text:
                     await pilot.press(character)
                     await asyncio.sleep(gap)
-                await asyncio.sleep(1.5)
+                await asyncio.sleep(settle)
 
         run(body())
         return slow
 
     def test_typing_faster_than_the_debounce_searches_once(self) -> None:
-        """A burst inside one debounce is one search, not eight."""
-        slow = self._type("abcdefgh", gap=0.0, debounce_ms=600)
+        """A burst inside one debounce is one search, not eight.
+
+        The debounce is far longer than the burst. At 600 ms, a slow runner
+        took longer than that to press eight keys, and searched for 'a'.
+        """
+        slow = self._type("abcdefgh", gap=0.0, debounce_ms=2500, settle=3.5)
         assert slow.begun == ["abcdefgh"]
 
     def test_most_overlapping_work_is_dropped(self) -> None:
