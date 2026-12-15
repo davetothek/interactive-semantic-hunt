@@ -436,6 +436,28 @@ class TestContentOfAPush:
         _commit_text(branch, "a.md", "Plain text.\n", "Measure on Project  X")
         assert self.judge(branch).kind == DENY
 
+    @pytest.mark.parametrize(
+        "message",
+        [
+            "Add a file\n\n- Measure on the acme-board\n- Keep the rest",
+            "Add a file\n\n    project x holds the numbers\n",
+            "Add a file\n\n * a bullet that names Project X",
+        ],
+        ids=["dash bullet", "indented line", "star bullet"],
+    )
+    def test_each_line_of_a_message_is_read(self, branch: Path, message: str) -> None:
+        """A diff filter dropped a message line that starts with a dash or a space."""
+        _commit_text(branch, "a.md", "Plain text.\n", message)
+        commit = _git(branch, "rev-parse", "--short", "HEAD")
+        decision = self.judge(branch)
+        assert decision.kind == DENY
+        assert f"Commit {commit} adds word" in decision.reason
+
+    def test_a_clean_message_with_bullets_is_allowed(self, branch: Path) -> None:
+        message = "Add a file\n\n- Measure on a laptop\n    with an indent\n"
+        _commit_text(branch, "a.md", "Plain text.\n", message)
+        assert self.judge(branch).kind == ALLOW
+
     def test_a_removed_line_is_not_judged(self, released: Path) -> None:
         _commit_text(released, "a.md", "acme-board\n")
         _git(released, "push", "-q", "origin", "main")

@@ -197,22 +197,42 @@ def _judge_push(args: list[str], repository: str | None) -> Decision:
 def _judge_content(repository: str, source: str) -> Decision:
     """Deny a push whose new commits add a secret or a private word.
 
-    Read every commit on *source* that ``RELEASED_FROM`` lacks: its
-    message and the lines it adds. Allow when git cannot say, because a
+    Read every commit on *source* that ``RELEASED_FROM`` lacks: each
+    line of its message, and the lines it adds. The messages come from a
+    pass of their own, because a diff filter drops a message line that
+    starts with a dash or a space. Allow when git cannot say, because a
     broken check must not stop the work.
     """
+    span = f"{RELEASED_FROM}..{source}"
+    messages = _log(repository, ["-z", "--format=%h%n%B", span])
+    diffs = _log(repository, ["-p", "--no-color", "--format=@@commit %h", span])
+    if messages is None or diffs is None:
+        return allow()
+    checks = {**SECRETS, **_private_words()}
+    for record in messages.split("\0"):
+        commit, _, body = record.lstrip("\n").partition("\n")
+        for line in body.splitlines():
+            kind = _match(line, checks)
+            if kind is not None:
+                return _deny_push(commit, kind)
+    commit = ""
+    for line in diffs.splitlines():
+        if line.startswith("@@commit "):
+            commit = line.split(" ", 1)[1]
+            continue
+        if line.startswith(("-", " ", "+++", "diff ", "index ", "@@")):
+            continue
+        kind = _match(line, checks)
+        if kind is not None:
+            return _deny_push(commit, kind)
+    return allow()
+
+
+def _log(repository: str, args: list[str]) -> str | None:
+    """Return what ``git log`` prints, or None when it fails or cannot run."""
     try:
         found = subprocess.run(
-            [
-                "git",
-                "-C",
-                repository,
-                "log",
-                "-p",
-                "--no-color",
-                "--format=@@commit %h%n%B",
-                f"{RELEASED_FROM}..{source}",
-            ],
+            ["git", "-C", repository, "log", *args],
             capture_output=True,
             text=True,
             errors="replace",
@@ -220,24 +240,23 @@ def _judge_content(repository: str, source: str) -> Decision:
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
-        return allow()
-    if found.returncode != 0:
-        return allow()
-    checks = {**SECRETS, **_private_words()}
-    commit = ""
-    for line in found.stdout.splitlines():
-        if line.startswith("@@commit "):
-            commit = line.split(" ", 1)[1]
-            continue
-        if line.startswith(("-", " ", "+++", "diff ", "index ", "@@")):
-            continue
-        for kind, pattern in checks.items():
-            if pattern.search(line):
-                return deny(
-                    f"Commit {commit} adds {kind}, and the repository is public. "
-                    "Remove it from the commit, then push."
-                )
-    return allow()
+        return None
+    return found.stdout if found.returncode == 0 else None
+
+
+def _match(line: str, checks: dict[str, re.Pattern[str]]) -> str | None:
+    """Return the kind of the first check that *line* matches, or None."""
+    for kind, pattern in checks.items():
+        if pattern.search(line):
+            return kind
+    return None
+
+
+def _deny_push(commit: str, kind: str) -> Decision:
+    return deny(
+        f"Commit {commit} adds {kind}, and the repository is public. "
+        "Remove it from the commit, then push."
+    )
 
 
 def _private_words() -> dict[str, re.Pattern[str]]:
