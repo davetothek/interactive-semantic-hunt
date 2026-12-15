@@ -1,8 +1,12 @@
 """Test reading the source a chunk points at."""
 
+import threading
+import time
 from pathlib import Path
 
-from ish.application.preview import load_text
+import pytest
+
+from ish.application.preview import Reader, load_text
 from ish.domain.chunk import Chunk
 
 
@@ -171,3 +175,109 @@ class TestATreeFromASource:
         chunk = Chunk(root / "a.md", "", "section", "markdown", "A", 2, 3)
         assert read_lines(chunk, files=files) == "two\nthree\n"
         assert load_text(chunk, files=files) == "two\nthree\n"
+
+
+def _until(ready, seconds: float = 5.0) -> bool:
+    """Wait for *ready* to hold, and say whether it did in time."""
+    deadline = time.monotonic() + seconds
+    while not ready() and time.monotonic() < deadline:
+        time.sleep(0.001)
+    return ready()
+
+
+class TestAQuestionGoesBeforeTheWarmUp:
+    """A question waits for one read of the warm-up at most.
+
+    A warm-up read chunk after chunk and took the lock again at once, so
+    a question seldom got it. On a tree from a git server, one read holds
+    a fetch of 6 to 7 s, and questions failed at 60 s for minutes.
+
+    The clock of each reader stands still until a test moves it, so the
+    quiet time after a question ends only when the test says so. The
+    tests read the count of questions to know that one waits.
+    """
+
+    def _chunk(self, name: str) -> Chunk:
+        return Chunk(Path(name), "", "section", "markdown", name, 1, 1)
+
+    def test_the_reads_of_a_question_go_before_the_next_warm_up_read(
+        self,
+    ) -> None:
+        now = [0.0]
+        order: list[str] = []
+        started, release = threading.Event(), threading.Event()
+
+        def read(chunk: Chunk) -> str:
+            order.append(chunk.symbol)
+            if chunk.symbol == "w1":
+                started.set()
+                release.wait(5)
+            return chunk.symbol
+
+        reader = Reader(read, quiet=0.01, clock=lambda: now[0])
+        plan = [self._chunk(name) for name in ("w1", "w2", "w3")]
+        warm = threading.Thread(
+            target=lambda: [reader.idle(c) for c in plan], daemon=True
+        )
+        warm.start()
+        # Free the warm-up when an assertion fails, so the test fails and
+        # does not hang.
+        try:
+            assert started.wait(5)
+
+            texts: list[str | None] = []
+            asked = [self._chunk("q1"), self._chunk("q2")]
+            question = threading.Thread(target=lambda: texts.extend(map(reader, asked)))
+            question.start()
+            assert _until(lambda: reader._questions == 1)
+            release.set()
+            question.join(5)
+            assert texts == ["q1", "q2"]
+            assert order == ["w1", "q1", "q2"]
+        finally:
+            release.set()
+            now[0] = 1.0
+
+        warm.join(5)
+        assert order == ["w1", "q1", "q2", "w2", "w3"]
+
+    def test_a_warm_up_alone_reads_at_once(self) -> None:
+        reader = Reader(lambda chunk: chunk.symbol)
+        assert reader.idle(self._chunk("w1")) == "w1"
+        assert reader(self._chunk("q1")) == "q1"
+
+    def test_one_read_runs_at_a_time(self) -> None:
+        """The reads share one cache, so two questions never read at once."""
+        order: list[str] = []
+        started, release = threading.Event(), threading.Event()
+
+        def read(chunk: Chunk) -> str:
+            order.append(chunk.symbol)
+            if chunk.symbol == "q1":
+                started.set()
+                release.wait(5)
+            return chunk.symbol
+
+        reader = Reader(read)
+        first = threading.Thread(target=reader, args=(self._chunk("q1"),))
+        second = threading.Thread(target=reader, args=(self._chunk("q2"),))
+        first.start()
+        assert started.wait(5)
+        second.start()
+        assert _until(lambda: reader._questions == 2)
+        assert order == ["q1"]
+        release.set()
+        first.join(5)
+        second.join(5)
+        assert order == ["q1", "q2"]
+
+    def test_a_read_that_fails_gives_the_turn_back(self) -> None:
+        def read(chunk: Chunk) -> str:
+            if chunk.symbol == "q1":
+                raise OSError("gone")
+            return chunk.symbol
+
+        reader = Reader(read, quiet=0.0)
+        with pytest.raises(OSError, match="gone"):
+            reader(self._chunk("q1"))
+        assert reader.idle(self._chunk("w1")) == "w1"

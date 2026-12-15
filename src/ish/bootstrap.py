@@ -53,6 +53,7 @@ from ish.application.ports.vector_store import (
     VectorReader,
     VectorStore,
 )
+from ish.application.preview import Reader, read_lines
 from ish.application.progress import REFRESH, Progress, ProgressCallback
 from ish.application.ranking import ResultFilter
 from ish.application.scan import Scan
@@ -169,10 +170,8 @@ def build_parsers(settings: Settings, files: Files | None = None) -> list[Parser
     return parsers
 
 
-def build_reader(
-    settings: Settings, files: Files | None = None
-) -> Callable[[Chunk], str | None]:
-    """Return a function that reads the text of a chunk as it was indexed.
+def build_reader(settings: Settings, files: Files | None = None) -> Reader:
+    """Return the reader of the text of a chunk as it was indexed.
 
     A parser may give a chunk text that the file does not hold line for
     line: an AsciiDoc section has its includes resolved. Parse the file
@@ -184,15 +183,14 @@ def build_reader(
     Keep the chunks of the last ``ask_files`` files parsed. An answer reads
     ten chunks, most of them from a few files, and a follow-up search adds
     five more. A server keeps more, because an AsciiDoc file with large
-    includes takes seconds to parse. One lock serializes the reads, so a
-    warm-up on one thread and a question on another share the cache.
-    Read through *files*, so a tree from a source reads from there.
+    includes takes seconds to parse. The ``Reader`` runs one read at a
+    time, so a warm-up on one thread and a question on another share the
+    cache, and a question reads before the warm-up. Read through *files*,
+    so a tree from a source reads from there.
     """
-    import threading
     from collections import OrderedDict
 
     from ish.application.ports.parser import is_binary
-    from ish.application.preview import read_lines
     from ish.domain.text import decode
 
     reader = files or Files()
@@ -201,13 +199,8 @@ def build_reader(
     }
     parsed: OrderedDict[tuple[Path, object], dict[tuple[int, int], str]] = OrderedDict()
     keep = max(1, settings.ask_files)
-    lock = threading.Lock()
 
     def read(chunk: Chunk) -> str | None:
-        with lock:
-            return _read(chunk)
-
-    def _read(chunk: Chunk) -> str | None:
         parser = parsers.get(chunk.language)
         try:
             stamp = reader.version(chunk.path)
@@ -235,7 +228,7 @@ def build_reader(
             return text
         return read_lines(chunk, settings.encodings, reader)
 
-    return read
+    return Reader(read)
 
 
 def context_window(settings: Settings) -> int | None:

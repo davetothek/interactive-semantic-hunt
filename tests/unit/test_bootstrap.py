@@ -1687,6 +1687,31 @@ class TestReader:
             doc.write_text(f"= D{n}\ntext {n}\n")
             assert read(self._chunk(doc, 1, 2)) == f"= D{n}\ntext {n}\n"
 
+    def test_a_warm_up_and_a_question_share_one_cache(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        parsed: list[str] = []
+        real = bootstrap.build_parsers
+
+        def counting(settings, files=None):
+            parsers = real(settings, files)
+            for parser in parsers:
+                parse = parser.parse
+
+                def counted(path, source, parse=parse):
+                    parsed.append(path.name)
+                    return parse(path, source)
+
+                parser.parse = counted
+            return parsers
+
+        monkeypatch.setattr(bootstrap, "build_parsers", counting)
+        doc = self._doc(tmp_path)
+        read = bootstrap.build_reader(Settings())
+        assert read.idle(self._chunk(doc, 3, 4)) == "== Regs\n|REG |0x1\n"
+        assert read(self._chunk(doc, 3, 4)) == "== Regs\n|REG |0x1\n"
+        assert parsed == ["spec.adoc"]
+
 
 class TestBuildAccess:
     """What admits each request of a server over HTTP."""

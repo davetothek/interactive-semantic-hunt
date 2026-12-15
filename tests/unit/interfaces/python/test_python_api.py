@@ -887,6 +887,33 @@ class TestWarmReader:
         with _ish(project) as ish:
             assert ish.warm_reader_plan() == []
 
+    def test_a_question_goes_before_the_warm_up(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """A question waited for minutes behind the reads of a warm-up."""
+        from ish.domain.chunk import Chunk
+
+        calls: list[tuple[str, str]] = []
+
+        class Reader:
+            def __call__(self, chunk: Chunk) -> str:
+                calls.append(("question", chunk.symbol))
+                return chunk.symbol
+
+            def idle(self, chunk: Chunk) -> str:
+                calls.append(("warm-up", chunk.symbol))
+                return chunk.symbol
+
+        monkeypatch.setattr(
+            bootstrap, "build_reader", lambda settings, files=None: Reader()
+        )
+        plan = [Chunk(tmp_path / "a.md", "", "section", "markdown", "a", 1, 1)]
+        asked = Chunk(tmp_path / "b.md", "", "section", "markdown", "b", 1, 1)
+        with Ish(tmp_path, settings=Settings(no_cache=True, git=False)) as ish:
+            assert ish.warm_reader(plan) == 1
+            assert ish.text_of(asked) == "b"
+        assert calls == [("warm-up", "a"), ("question", "b")]
+
 
 class TestStored:
     """Say whether a stored index reaches a tree, and open none to say it."""
