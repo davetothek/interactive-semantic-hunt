@@ -281,3 +281,37 @@ class TestAQuestionGoesBeforeTheWarmUp:
         with pytest.raises(OSError, match="gone"):
             reader(self._chunk("q1"))
         assert reader.idle(self._chunk("w1")) == "w1"
+
+
+class TestAQuestionThatStopsWaiting:
+    """A question that stops waiting for the turn leaves no count behind.
+
+    A wait for the turn can raise, for example on an interrupt. The
+    question then takes back its count, so the warm-up does not wait for
+    it.
+    """
+
+    def test_the_warm_up_reads_after_a_wait_that_raises(self) -> None:
+        class Interrupted(threading.Condition):
+            def wait(self, timeout: float | None = None) -> bool:
+                raise KeyboardInterrupt
+
+        reader = Reader(lambda chunk: chunk.symbol, quiet=0.0)
+        reader._turn = Interrupted()
+        reader._reading = True
+        with pytest.raises(KeyboardInterrupt):
+            reader(Chunk(Path("q"), "", "section", "markdown", "q", 1, 1))
+        assert reader._questions == 0
+        reader._turn = threading.Condition()
+        reader._reading = False
+
+        texts: list[str | None] = []
+        warm = threading.Thread(
+            target=lambda: texts.append(
+                reader.idle(Chunk(Path("w"), "", "section", "markdown", "w", 1, 1))
+            ),
+            daemon=True,
+        )
+        warm.start()
+        warm.join(5)
+        assert texts == ["w"]
