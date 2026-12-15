@@ -53,8 +53,15 @@ class Reader:
         """Read *chunk* for a question, before the next read of a warm-up."""
         with self._turn:
             self._questions += 1
-            while self._reading:
-                self._turn.wait()
+            try:
+                while self._reading:
+                    self._turn.wait()
+            except BaseException:
+                # Stop counting a question that no longer waits, so the
+                # warm-up does not wait for it.
+                self._questions -= 1
+                self._turn.notify_all()
+                raise
             self._reading = True
         try:
             return self._read(chunk)
