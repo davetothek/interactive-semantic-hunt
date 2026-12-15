@@ -20,6 +20,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   as "not an Office Open XML package". When the server cannot send the
   object, the read fails with a message that names Git LFS and the
   reason.
+- A server that reads a tree from a git server during the warm-up of
+  `ask_warm` gives each question the text of its files. Before, a
+  question could fail with "sent no content" when the warm-up fetched
+  other files at the same time. Two reads of one file now fetch it once.
 
 ## 0.18.6 - 2026-12-13
 
