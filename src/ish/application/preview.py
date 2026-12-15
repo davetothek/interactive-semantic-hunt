@@ -7,13 +7,82 @@ when it was indexed.
 """
 
 import logging
-from collections.abc import Sequence
+import math
+import threading
+import time
+from collections.abc import Callable, Sequence
 
 from ish.application.files import Files
 from ish.domain.chunk import Chunk
 from ish.domain.text import decode
 
 log = logging.getLogger(__name__)
+
+# The time a warm-up waits after the last read of a question. A question
+# reads its chunks one after another, and the warm-up must not take a
+# turn in the short gap between two of them.
+QUIET_SECONDS = 0.5
+
+
+class Reader:
+    """Read the text of a chunk, and let a question read before a warm-up.
+
+    Run one read at a time, so every read shares the cache of *read*. A
+    question reads through a call. A warm-up reads through ``idle``: it
+    waits while a question reads or waits to read, and for *quiet*
+    seconds after the last read of a question. A question then waits for
+    the one read of the warm-up in progress at most. Each read of a tree
+    from a server can hold a fetch of seconds, so this order matters.
+    """
+
+    def __init__(
+        self,
+        read: Callable[[Chunk], str | None],
+        quiet: float = QUIET_SECONDS,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._read = read
+        self._quiet = quiet
+        self._clock = clock
+        self._turn = threading.Condition()
+        self._reading = False
+        self._questions = 0
+        self._last = -math.inf
+
+    def __call__(self, chunk: Chunk) -> str | None:
+        """Read *chunk* for a question, before the next read of a warm-up."""
+        with self._turn:
+            self._questions += 1
+            while self._reading:
+                self._turn.wait()
+            self._reading = True
+        try:
+            return self._read(chunk)
+        finally:
+            with self._turn:
+                self._reading = False
+                self._questions -= 1
+                self._last = self._clock()
+                self._turn.notify_all()
+
+    def idle(self, chunk: Chunk) -> str | None:
+        """Read *chunk* for a warm-up, when no question reads or will soon."""
+        with self._turn:
+            # Look again each quiet time, because the quiet time ends with
+            # no read to wake this thread.
+            while (
+                self._reading
+                or self._questions
+                or self._clock() < self._last + self._quiet
+            ):
+                self._turn.wait(self._quiet or None)
+            self._reading = True
+        try:
+            return self._read(chunk)
+        finally:
+            with self._turn:
+                self._reading = False
+                self._turn.notify_all()
 
 
 def read_lines(

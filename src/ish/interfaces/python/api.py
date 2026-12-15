@@ -44,6 +44,7 @@ from ish.application.grepable import parse_grepable
 from ish.application.named_sources import parse_abouts, parse_sources
 from ish.application.ports.language_model import LanguageModel
 from ish.application.ports.link import LinkResolver
+from ish.application.preview import Reader
 from ish.application.progress import ProgressCallback
 from ish.application.search import Search
 from ish.application.sources import Sources, read_sources
@@ -158,7 +159,7 @@ class Ish:
         self._suffixes: dict[str, str] | None = None
         self._built = False
         self._reranker: LanguageModel | None = None
-        self._reader: Callable[[Chunk], str | None] | None = None
+        self._reader: Reader | None = None
         # What the acronyms of the tree stand for, from every text read.
         self._glossary = Glossary()
         self._links: LinkResolver | None = None
@@ -626,7 +627,7 @@ class Ish:
         part = self._use_case.passage(replace(chunk, text=text), words)
         return (part, True) if part is not None else (text, False)
 
-    def _reader_for_answers(self) -> Callable[[Chunk], str | None]:
+    def _reader_for_answers(self) -> Reader:
         """Return the reader answers share, and build it on the first call.
 
         The reader parses each file again, so the text a model reads is
@@ -657,10 +658,11 @@ class Ish:
         reader every answer shares, so the first questions find their
         files parsed, and add what each defines to the glossary of the
         session. A file parses once, and its other chunks come from the
-        cache. Read what is stored, and refresh nothing.
+        cache. Read when no question reads, so a question does not wait
+        for the warm-up. Read what is stored, and refresh nothing.
         """
         chunks = self.warm_reader_plan() if plan is None else plan
-        read = self._reader_for_answers()
+        read = self._reader_for_answers().idle
         # A server of a tree can take seconds for each request. Name the
         # files in their order, so each request fetches a batch of them.
         self.files.prepare(list(dict.fromkeys(chunk.path for chunk in chunks)))
