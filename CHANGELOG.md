@@ -8,6 +8,13 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Fixed
+
+- A question to a server with `ask_warm` no longer waits behind the
+  warm-up. It waits at most for the one read of the warm-up already
+  running. On a tree from a git server, that read can be one fetch of
+  several seconds.
+
 ## 0.18.6 - 2026-12-13
 
 ### Changed
