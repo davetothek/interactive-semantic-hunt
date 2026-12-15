@@ -359,6 +359,14 @@ that does not allow one gives an error that says so.
   store, or a keychain that `git` already uses serves ish too. ish runs
   it with no prompt, so a missing credential fails at once. Save one
   with `git` first, such as with a clone over HTTP.
+- ish reads a file that the repository keeps in Git LFS through the LFS
+  batch API of the server, with the same credential. It does not read
+  an object larger than 512 MB, the size of the cache of fetched files.
+  When the server cannot send objects, ish logs one warning for each
+  reason in one fetch, with the count of files. The reason for an
+  object that is too large names its size, so each such file gets a
+  warning of its own. The read of each such file fails with a message
+  that names the file, Git LFS, and the reason.
 
 A file in a tree cannot set `sources`, because a tree that names a server
 chooses where the credentials of the user go. Name trees in the user

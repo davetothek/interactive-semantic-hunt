@@ -7,15 +7,18 @@ keeps no credential of its own. git runs with no prompt, so a missing
 credential fails at once.
 
 A request follows no redirect. A redirect would send the credential
-again, to an address the server chose.
+again, to an address the server chose. A request outside the git
+protocol, such as a download of a Git LFS object, gets the credential
+only at the scheme, host, and port of the repository.
 """
 
 import base64
+import http.client
 import os
 import subprocess
 import urllib.error
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from urllib.parse import urlsplit
 
 from ish.adapters._http import REDIRECTS, open_without_redirects
@@ -27,12 +30,17 @@ REQUEST_SECONDS = 600
 AGENT = "git/ish"
 
 Credentials = Callable[[str], tuple[str, str] | None]
-Opener = Callable[[urllib.request.Request, float], bytes]
+# Open a request with a timeout, and read at most a number of bytes of
+# the answer, or all of it for None.
+Opener = Callable[[urllib.request.Request, float, int | None], bytes]
+_PORTS = {"http": 80, "https": 443}
 
 
-def _open(request: urllib.request.Request, timeout: float) -> bytes:
+def _open(
+    request: urllib.request.Request, timeout: float, limit: int | None = None
+) -> bytes:
     with open_without_redirects(request, timeout) as answer:
-        return answer.read()
+        return answer.read() if limit is None else answer.read(limit)
 
 
 def git_credentials(url: str) -> tuple[str, str] | None:
@@ -80,11 +88,64 @@ class HttpGit:
 
     def __call__(self, path: str, body: bytes | None = None) -> bytes:
         """Return the answer to a GET of *path*, or to a POST of *body* to it."""
+        headers = {"Git-Protocol": "version=2"}
+        if body is not None:
+            headers["Content-Type"] = "application/x-git-upload-pack-request"
+            headers["Accept"] = "application/x-git-upload-pack-result"
         try:
-            return self._send(path, body)
+            return self._exchange(f"{self._url}/{path}", body, headers)
         except urllib.error.HTTPError as exc:
-            if exc.code != 401 or self._authorization is not None:
-                raise self._failure(path, exc) from exc
+            raise self._failure(path, exc) from exc
+
+    def send(
+        self,
+        url: str,
+        body: bytes | None,
+        headers: Mapping[str, str],
+        limit: int | None = None,
+    ) -> bytes:
+        """Return the answer to a request of the full *url*, with *headers*.
+
+        Read at most *limit* bytes of the answer, or all of it for None.
+        Add the credential only when *url* has the scheme, host, and port
+        of the repository, and *headers* hold no ``Authorization``. A
+        message names *url* with no query, because a query can hold a
+        token.
+        """
+        try:
+            scheme = urlsplit(url).scheme
+        except ValueError as exc:
+            raise FileSourceError(
+                f"{self._url} sent an address that is not valid"
+            ) from exc
+        if scheme not in _PORTS:
+            raise FileSourceError(f"{self._url} sent an address that is not HTTP")
+        try:
+            return self._exchange(url, body, headers, limit)
+        except urllib.error.HTTPError as exc:
+            raise FileSourceError(
+                f"{_shown(url)} answered {exc.code} {exc.reason}"
+            ) from exc
+
+    def _exchange(
+        self,
+        url: str,
+        body: bytes | None,
+        headers: Mapping[str, str],
+        limit: int | None = None,
+    ) -> bytes:
+        """Send one request, and send it again with the credential after a 401."""
+        origin = _origin(url)
+        signed = (
+            origin is not None
+            and origin == _origin(self._url)
+            and not any(name.lower() == "authorization" for name in headers)
+        )
+        try:
+            return self._send(url, body, headers, signed, limit)
+        except urllib.error.HTTPError as exc:
+            if exc.code != 401 or self._authorization is not None or not signed:
+                raise
         found = self._credentials(self._url)
         if found is None:
             raise FileSourceError(
@@ -94,27 +155,44 @@ class HttpGit:
         user, password = found
         token = base64.b64encode(f"{user}:{password}".encode()).decode()
         self._authorization = f"Basic {token}"
-        try:
-            return self._send(path, body)
-        except urllib.error.HTTPError as exc:
-            raise self._failure(path, exc) from exc
+        return self._send(url, body, headers, signed, limit)
 
-    def _send(self, path: str, body: bytes | None) -> bytes:
-        headers = {"Git-Protocol": "version=2", "User-Agent": AGENT}
-        if body is not None:
-            headers["Content-Type"] = "application/x-git-upload-pack-request"
-            headers["Accept"] = "application/x-git-upload-pack-result"
-        if self._authorization is not None:
-            headers["Authorization"] = self._authorization
-        request = urllib.request.Request(
-            f"{self._url}/{path}", data=body, headers=headers
-        )
+    def _send(
+        self,
+        url: str,
+        body: bytes | None,
+        headers: Mapping[str, str],
+        signed: bool,
+        limit: int | None,
+    ) -> bytes:
+        sent = {"User-Agent": AGENT, **headers}
+        if signed and self._authorization is not None:
+            sent["Authorization"] = self._authorization
+        request = urllib.request.Request(url, data=body, headers=sent)
         try:
-            return self._opener(request, REQUEST_SECONDS)
+            return self._opener(request, REQUEST_SECONDS, limit)
         except urllib.error.HTTPError:
             raise
-        except (OSError, ValueError) as exc:
-            raise FileSourceError(f"Cannot reach {self._url}: {exc}") from exc
+        except OSError as exc:
+            # RemoteDisconnected is an OSError and an HTTPException. It is
+            # a lost connection, so it comes here first.
+            raise FileSourceError(f"Cannot reach {self._named(url)}: {exc}") from exc
+        except http.client.HTTPException as exc:
+            # An answer that breaks off raises IncompleteRead, which is no
+            # OSError. Name the type alone, as its text can quote the body.
+            raise FileSourceError(
+                f"{self._named(url)} sent a broken answer: {type(exc).__name__}"
+            ) from exc
+        except ValueError as exc:
+            # The text of the error can quote a header, and a header can
+            # hold a token, so name only the address.
+            raise FileSourceError(
+                f"Cannot reach {self._named(url)}: the request is not valid"
+            ) from exc
+
+    def _named(self, url: str) -> str:
+        """Return the repository for its own address, and the origin for another."""
+        return self._url if url.startswith(f"{self._url}/") else _place(url)
 
     def _failure(self, path: str, exc: urllib.error.HTTPError) -> FileSourceError:
         if exc.code == 401:
@@ -128,3 +206,32 @@ class HttpGit:
                 f"the tree."
             )
         return FileSourceError(f"{self._url}/{path} answered {exc.code} {exc.reason}")
+
+
+def _origin(url: str) -> tuple[str, str, int | None] | None:
+    """Return the scheme, the host, and the port of *url*, to compare two origins.
+
+    Fill in the default port of the scheme. Return None for an address
+    that cannot be read, and for a host part that holds a backslash.
+    Parsers differ on where such a host ends, so it is never the origin
+    of the repository.
+    """
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return None
+    if "\\" in parts.netloc or not parts.hostname:
+        return None
+    return parts.scheme, parts.hostname, port or _PORTS.get(parts.scheme)
+
+
+def _place(url: str) -> str:
+    """Return the scheme and the host part of *url*, with no user name."""
+    parts = urlsplit(url)
+    return f"{parts.scheme}://{parts.netloc.rpartition('@')[2].lower()}"
+
+
+def _shown(url: str) -> str:
+    """Return *url* with no user name, no query, and no fragment, for a message."""
+    return _place(url) + urlsplit(url).path
