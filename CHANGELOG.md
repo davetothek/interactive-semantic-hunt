@@ -14,6 +14,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   warm-up. It waits at most for the one read of the warm-up already
   running. On a tree from a git server, that read can be one fetch of
   several seconds.
+- A tree on a git server reads a file that the repository keeps in Git
+  LFS as its content, through the LFS batch API of the server. Before,
+  ish read the pointer of the file, and each Office file in LFS failed
+  as "not an Office Open XML package". When the server cannot send the
+  object, the read fails with a message that names Git LFS and the
+  reason.
 
 ## 0.18.6 - 2026-12-13
 

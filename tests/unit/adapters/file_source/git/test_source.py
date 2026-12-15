@@ -1,16 +1,23 @@
 """Test the git file source against git upload-pack on this machine."""
 
+import hashlib
+import http.client
+import json
+import logging
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 
 from ish.adapters.file_source.git import GitSource
 from ish.adapters.file_source.git import source as source_module
 from ish.adapters.file_source.git._protocol import pkt
+from ish.adapters.file_source.git._transport import AGENT, HttpGit
 from ish.application.ports.file_source import FileSource, FileSourceError
 from ish.application.ports.vector_store import FileStamp
 from tests.unit.adapters.file_source.git.local_server import LocalServer, Repository
 from tests.unit.adapters.file_source.git.test_pack import pack_of_objects
+from tests.unit.adapters.file_source.git.test_transport import basic, refusal
 
 URL = "https://git.example.invalid/hw/specs.git"
 
@@ -391,3 +398,497 @@ class TestDefaults:
         made.listing()
         made.prepare(["b.md", "copy.md"])
         assert made.read("b.md") == made.read("copy.md") == b"# B\n"
+
+
+def lfs_pointer(content: bytes) -> str:
+    """Return the pointer that Git LFS stores in the blob of *content*."""
+    oid = hashlib.sha256(content).hexdigest()
+    return (
+        f"version https://git-lfs.github.com/spec/v1\n"
+        f"oid sha256:{oid}\nsize {len(content)}\n"
+    )
+
+
+class LfsServer:
+    """Answer the batch API of Git LFS and each download, and record each request.
+
+    *objects* holds the content of each object by its SHA-256. *errors*
+    gives the error of the batch answer for an object.
+    """
+
+    def __init__(
+        self,
+        objects: dict[str, bytes],
+        errors: dict[str, dict] | None = None,
+    ) -> None:
+        self.objects = objects
+        self.errors = errors or {}
+        self.requests: list[tuple[str, bytes | None, dict[str, str]]] = []
+        self.limits: list[int | None] = []
+
+    def __call__(
+        self, url: str, body: bytes | None, headers, limit: int | None
+    ) -> bytes:
+        self.requests.append((url, body, dict(headers)))
+        self.limits.append(limit)
+        if url.endswith("/info/lfs/objects/batch"):
+            answers = []
+            for asked in json.loads(body or b"")["objects"]:
+                oid = asked["oid"]
+                if oid in self.errors:
+                    answers.append({"oid": oid, "error": self.errors[oid]})
+                    continue
+                download = {
+                    "href": f"https://media.example.com/lfs/{oid}?token=t",
+                    "header": {"Authorization": "RemoteAuth t"},
+                }
+                answers.append({**asked, "actions": {"download": download}})
+            return json.dumps({"transfer": "basic", "objects": answers}).encode()
+        oid = urlsplit(url).path.rsplit("/", 1)[1]
+        data = self.objects[oid]
+        return data if limit is None else data[:limit]
+
+    @property
+    def batches(self) -> list[dict]:
+        return [
+            json.loads(body or b"")
+            for url, body, _headers in self.requests
+            if url.endswith("/info/lfs/objects/batch")
+        ]
+
+
+SLIDES = b"PK\x03\x04" + bytes(range(256)) * 4
+SHEET = b"PK\x03\x04" + b"cells" * 100
+
+
+class TestAFileKeptInGitLfs:
+    """Verify a file that a tree keeps in Git LFS reads as its object.
+
+    A blob of such a file holds a pointer of about 130 bytes, not the
+    file. A parser must get the object, as a checkout holds it.
+    """
+
+    def source(self, repository, lfs: LfsServer) -> tuple[GitSource, LocalServer]:
+        server = LocalServer(repository)
+        made = GitSource(URL, request=server, send=lfs)
+        made.listing()
+        return made, server
+
+    def test_a_pointer_reads_as_its_object(self, kept) -> None:
+        lfs = LfsServer({hashlib.sha256(SLIDES).hexdigest(): SLIDES})
+        made, _server = self.source(kept, lfs)
+        assert made.read("deck.pptx") == SLIDES
+        batch_url, body, headers = lfs.requests[0]
+        assert batch_url == f"{URL}/info/lfs/objects/batch"
+        assert json.loads(body or b"") == {
+            "operation": "download",
+            "transfers": ["basic"],
+            "objects": [
+                {"oid": hashlib.sha256(SLIDES).hexdigest(), "size": len(SLIDES)}
+            ],
+        }
+        assert headers == {
+            "Accept": "application/vnd.git-lfs+json",
+            "Content-Type": "application/vnd.git-lfs+json",
+        }
+        href, nobody, given = lfs.requests[1]
+        assert href.startswith("https://media.example.com/lfs/")
+        assert nobody is None
+        assert given == {"Authorization": "RemoteAuth t"}
+
+    def test_the_pointers_of_one_fetch_go_in_one_batch_request(self, kept) -> None:
+        lfs = LfsServer(
+            {
+                hashlib.sha256(SLIDES).hexdigest(): SLIDES,
+                hashlib.sha256(SHEET).hexdigest(): SHEET,
+            }
+        )
+        made, server = self.source(kept, lfs)
+        made.prepare(["deck.pptx", "b.md", "sheet.xlsx"])
+        server.requests.clear()
+        assert made.read("deck.pptx") == SLIDES
+        assert made.read("b.md") == b"# B\n"
+        assert made.read("sheet.xlsx") == SHEET
+        assert server.requests == ["fetch"]
+        assert len(lfs.batches) == 1
+        assert len(lfs.batches[0]["objects"]) == 2
+        assert len(lfs.requests) == 3
+
+    def test_an_object_that_does_not_agree_with_its_pointer_fails(self, kept) -> None:
+        lfs = LfsServer({hashlib.sha256(SLIDES).hexdigest(): SLIDES[:-1] + b"?"})
+        made, _server = self.source(kept, lfs)
+        with pytest.raises(FileSourceError) as caught:
+            made.read("deck.pptx")
+        assert str(caught.value) == (
+            f"{URL} keeps deck.pptx in Git LFS, and ish cannot read it: "
+            f"{URL} sent an object that does not agree with its pointer"
+        )
+
+    def test_an_object_of_another_size_fails(self, kept) -> None:
+        lfs = LfsServer({hashlib.sha256(SLIDES).hexdigest(): SLIDES[:-1]})
+        made, _server = self.source(kept, lfs)
+        with pytest.raises(FileSourceError, match="does not agree with its pointer"):
+            made.read("deck.pptx")
+
+    def test_a_server_without_lfs_fails_with_the_reason(self, kept) -> None:
+        def no_lfs(url: str, body: bytes | None, headers, limit) -> bytes:
+            raise FileSourceError(f"{url} answered 404 Not Found")
+
+        server = LocalServer(kept)
+        made = GitSource(URL, request=server, send=no_lfs)
+        made.listing()
+        with pytest.raises(FileSourceError) as caught:
+            made.read("deck.pptx")
+        assert str(caught.value) == (
+            f"{URL} keeps deck.pptx in Git LFS, and ish cannot read it: "
+            f"{URL}/info/lfs/objects/batch answered 404 Not Found"
+        )
+        assert not isinstance(caught.value, FileNotFoundError)
+
+    def test_an_object_error_fails_that_file_and_keeps_the_others(self, kept) -> None:
+        slides = hashlib.sha256(SLIDES).hexdigest()
+        lfs = LfsServer(
+            {hashlib.sha256(SHEET).hexdigest(): SHEET},
+            errors={slides: {"code": 404, "message": "Object does not exist"}},
+        )
+        made, server = self.source(kept, lfs)
+        made.prepare(["deck.pptx", "sheet.xlsx"])
+        server.requests.clear()
+        with pytest.raises(FileSourceError) as caught:
+            made.read("deck.pptx")
+        assert str(caught.value) == (
+            f"{URL} keeps deck.pptx in Git LFS, and ish cannot read it: "
+            f"{URL} cannot send the object: 404 Object does not exist"
+        )
+        assert made.read("sheet.xlsx") == SHEET
+        assert server.requests == ["fetch"]
+
+    def test_a_failed_object_is_asked_for_again_on_the_next_read(self, kept) -> None:
+        slides = hashlib.sha256(SLIDES).hexdigest()
+        lfs = LfsServer({slides: SLIDES}, errors={slides: {"code": 500}})
+        made, _server = self.source(kept, lfs)
+        with pytest.raises(FileSourceError, match="cannot send the object: 500"):
+            made.read("deck.pptx")
+        lfs.errors.clear()
+        assert made.read("deck.pptx") == SLIDES
+        assert len(lfs.batches) == 2
+
+    def test_a_new_run_asks_again_for_a_queued_object_that_failed(self, kept) -> None:
+        slides = hashlib.sha256(SLIDES).hexdigest()
+        lfs = LfsServer({slides: SLIDES}, errors={slides: {"code": 500}})
+        made, _server = self.source(kept, lfs)
+        made.prepare(["b.md", "deck.pptx"])
+        assert made.read("b.md") == b"# B\n"
+        lfs.errors.clear()
+        made.prepare(["deck.pptx"])
+        assert made.read("deck.pptx") == SLIDES
+        assert len(lfs.batches) == 2
+
+    def test_a_blob_that_only_starts_like_a_pointer_stays(self, repository) -> None:
+        text = "version https://git-lfs.github.com/spec/v1\nnot a pointer\n"
+        repository.write("notes.md", text)
+        repository.commit("notes")
+        lfs = LfsServer({})
+        made, _server = self.source(repository, lfs)
+        assert made.read("notes.md") == text.encode()
+        assert lfs.requests == []
+
+    def test_the_cache_holds_the_object_by_its_own_size(
+        self, kept, monkeypatch
+    ) -> None:
+        # The pointer holds about 130 bytes and the object 1,028. A cache
+        # of the object and 2 bytes keeps the object alone.
+        monkeypatch.setattr(source_module, "CACHE_BYTES", len(SLIDES) + 2)
+        lfs = LfsServer({hashlib.sha256(SLIDES).hexdigest(): SLIDES})
+        made, server = self.source(kept, lfs)
+        server.requests.clear()
+        made.read("deck.pptx")
+        made.read("b.md")
+        assert made.read("deck.pptx") == SLIDES
+        assert server.requests == ["fetch", "fetch", "fetch"]
+
+    def test_the_failed_files_of_a_fetch_give_one_counted_warning(
+        self, kept, caplog
+    ) -> None:
+        """A scan reports each unreadable file at INFO, so the warning names LFS.
+
+        One counted line stands for every file of one reason.
+        """
+        notes = b"PK\x03\x04 notes"
+        kept.write("notes.docx", lfs_pointer(notes))
+        kept.commit("notes")
+
+        def no_lfs(url: str, body: bytes | None, headers, limit) -> bytes:
+            raise FileSourceError(f"{url} answered 404 Not Found")
+
+        made = GitSource(URL, request=LocalServer(kept), send=no_lfs)
+        made.listing()
+        names = ["deck.pptx", "notes.docx", "sheet.xlsx"]
+        made.prepare(names)
+        with caplog.at_level(logging.WARNING, logger=source_module.__name__):
+            for name in names:
+                with pytest.raises(FileSourceError) as caught:
+                    made.read(name)
+                assert str(caught.value) == (
+                    f"{URL} keeps {name} in Git LFS, and ish cannot read it: "
+                    f"{URL}/info/lfs/objects/batch answered 404 Not Found"
+                )
+        warned = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert [r.getMessage() for r in warned] == [
+            f"3 file(s) of {URL} are in Git LFS and ish cannot read them: "
+            f"{URL}/info/lfs/objects/batch answered 404 Not Found"
+        ]
+
+
+@pytest.fixture()
+def kept(repository) -> Repository:
+    repository.write("deck.pptx", lfs_pointer(SLIDES))
+    repository.write("sheet.xlsx", lfs_pointer(SHEET))
+    repository.commit("lfs")
+    return repository
+
+
+class TestLfsEndpointAddsDotGit:
+    """Verify the batch API is asked under the URL with ``.git`` at its end.
+
+    git-lfs finds the API so. GitHub and GitLab answer 422 to the
+    address with no ``.git``.
+    """
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "https://git.example.com/hw/specs.git",
+            "https://git.example.com/hw/specs",
+            "https://git.example.com/hw/specs/",
+        ],
+    )
+    def test_the_one_batch_request_goes_to_the_dot_git_address(self, kept, url) -> None:
+        lfs = LfsServer({hashlib.sha256(SLIDES).hexdigest(): SLIDES})
+        made = GitSource(url, request=LocalServer(kept), send=lfs)
+        made.listing()
+        assert made.read("deck.pptx") == SLIDES
+        posted = [sent for sent, body, _headers in lfs.requests if body is not None]
+        assert posted == ["https://git.example.com/hw/specs.git/info/lfs/objects/batch"]
+
+
+class TestLfsObjectTooLarge:
+    """Verify an object larger than the cache is refused before any request."""
+
+    def test_no_request_goes_out(self, kept, monkeypatch) -> None:
+        monkeypatch.setattr(source_module, "CACHE_BYTES", len(SLIDES) - 1)
+        lfs = LfsServer({hashlib.sha256(SLIDES).hexdigest(): SLIDES})
+        made = GitSource(URL, request=LocalServer(kept), send=lfs)
+        made.listing()
+        with pytest.raises(FileSourceError) as caught:
+            made.read("deck.pptx")
+        assert str(caught.value) == (
+            f"{URL} keeps deck.pptx in Git LFS, and ish cannot read it: the "
+            f"object holds {len(SLIDES)} bytes, more than the {len(SLIDES) - 1} "
+            f"bytes that a source keeps"
+        )
+        assert lfs.requests == []
+
+
+class TestCacheStaysWithinBudget:
+    """Keep the cache within ``CACHE_BYTES``, plus the files that one fetch adds.
+
+    A pointer never enters the cache, so only the blobs and the objects
+    that a fetch adds are kept from the drop.
+    """
+
+    def test_each_read_leaves_the_cache_within_its_size(
+        self, repository, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(source_module, "CACHE_BYTES", 1500)
+        objects: dict[str, bytes] = {}
+        contents: dict[str, bytes] = {}
+        for n in range(6):
+            content = bytes([n]) * 1000
+            objects[hashlib.sha256(content).hexdigest()] = content
+            contents[f"deck{n}.pptx"] = content
+            repository.write(f"deck{n}.pptx", lfs_pointer(content))
+            contents[f"note{n}.md"] = f"# Note {n}\n".encode()
+            repository.write(f"note{n}.md", f"# Note {n}\n")
+        repository.commit("many")
+        made = GitSource(URL, request=LocalServer(repository), send=LfsServer(objects))
+        made.listing()
+        names = sorted(contents)
+        made.prepare(names)
+        for name in names:
+            assert made.read(name) == contents[name]
+            assert made._held <= 1500 + len(contents[name])
+
+
+class TestLfsBatchByteBudget:
+    """Verify one batch gets no more than the cache size of objects."""
+
+    def test_the_rest_comes_with_the_read_that_asks_for_it(
+        self, kept, monkeypatch
+    ) -> None:
+        # Each object fits the cache alone, and the two together do not.
+        monkeypatch.setattr(source_module, "CACHE_BYTES", len(SLIDES) + 10)
+        lfs = LfsServer(
+            {
+                hashlib.sha256(SLIDES).hexdigest(): SLIDES,
+                hashlib.sha256(SHEET).hexdigest(): SHEET,
+            }
+        )
+        server = LocalServer(kept)
+        made = GitSource(URL, request=server, send=lfs)
+        made.listing()
+        made.prepare(["deck.pptx", "sheet.xlsx"])
+        server.requests.clear()
+        assert made.read("deck.pptx") == SLIDES
+        assert made.read("sheet.xlsx") == SHEET
+        assert [batch["objects"] for batch in lfs.batches] == [
+            [{"oid": hashlib.sha256(SLIDES).hexdigest(), "size": len(SLIDES)}],
+            [{"oid": hashlib.sha256(SHEET).hexdigest(), "size": len(SHEET)}],
+        ]
+        assert server.requests == ["fetch", "fetch"]
+
+
+BATCH_URL = f"{URL}/info/lfs/objects/batch"
+HREF = "https://media.example.com/lfs/object?token=t"
+
+
+def batch_answer(href: object = HREF, oid: object = None) -> bytes:
+    """Return a batch answer that gives *href* for the object of SLIDES."""
+    download = {"href": href, "header": {"Authorization": "RemoteAuth t"}}
+    entry = {
+        "oid": hashlib.sha256(SLIDES).hexdigest() if oid is None else oid,
+        "size": len(SLIDES),
+        "actions": {"download": download},
+    }
+    return json.dumps({"objects": [entry]}).encode()
+
+
+class Opener:
+    """Answer each request of HttpGit at its opener, and record each request.
+
+    *answers* gives the answers to each address in turn. The answer to a
+    request with a limit holds no more bytes than the limit.
+    """
+
+    def __init__(self, answers: dict[str, list[bytes | Exception]]) -> None:
+        self.answers = answers
+        self.requests: list[tuple[str, str, dict[str, str], int | None]] = []
+
+    def __call__(self, request, timeout: float, limit: int | None) -> bytes:
+        headers = dict(request.header_items())
+        self.requests.append((request.get_method(), request.full_url, headers, limit))
+        answer = self.answers[request.full_url].pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer if limit is None else answer[:limit]
+
+
+def through_http(monkeypatch, repository: Repository, opener: Opener) -> GitSource:
+    """Return a source whose LFS requests go through HttpGit to *opener*."""
+    monkeypatch.setattr(
+        source_module,
+        "HttpGit",
+        lambda url: HttpGit(url, credentials=lambda _url: ("u", "p"), opener=opener),
+    )
+    made = GitSource(URL, request=LocalServer(repository))
+    made.listing()
+    return made
+
+
+class TestLfsThroughTheTransport:
+    """Verify a source with no send asks for LFS objects through HttpGit."""
+
+    def test_the_requests_reach_the_opener(self, kept, monkeypatch) -> None:
+        opener = Opener(
+            {
+                BATCH_URL: [refusal(401), batch_answer()],
+                HREF: [SLIDES],
+            }
+        )
+        made = through_http(monkeypatch, kept, opener)
+        assert made.read("deck.pptx") == SLIDES
+        lfs_type = "application/vnd.git-lfs+json"
+        assert opener.requests == [
+            (
+                "POST",
+                BATCH_URL,
+                {"Accept": lfs_type, "Content-type": lfs_type, "User-agent": AGENT},
+                None,
+            ),
+            (
+                "POST",
+                BATCH_URL,
+                {
+                    "Accept": lfs_type,
+                    "Content-type": lfs_type,
+                    "User-agent": AGENT,
+                    "Authorization": basic("u", "p"),
+                },
+                None,
+            ),
+            (
+                "GET",
+                HREF,
+                {"Authorization": "RemoteAuth t", "User-agent": AGENT},
+                len(SLIDES) + 1,
+            ),
+        ]
+
+
+class TestLfsBodyLongerThanPointer:
+    """Verify a download reads one byte past the size, and fails when it gets it."""
+
+    def test_a_longer_body_fails(self, kept, monkeypatch) -> None:
+        opener = Opener({BATCH_URL: [batch_answer()], HREF: [SLIDES + b"x" * 100_000]})
+        made = through_http(monkeypatch, kept, opener)
+        with pytest.raises(FileSourceError) as caught:
+            made.read("deck.pptx")
+        assert str(caught.value).endswith(
+            f"{URL} sent an object longer than its pointer"
+        )
+        assert opener.requests[-1][3] == len(SLIDES) + 1
+
+
+class TestLfsBadAnswerFailsOneFile:
+    """Verify a bad answer of an LFS server fails one file, not the refresh.
+
+    A scan goes on past an OSError alone. So each of these answers gives
+    a ``FileSourceError``, which is an OSError.
+    """
+
+    @pytest.mark.parametrize(
+        ("answers", "reason"),
+        [
+            (
+                {
+                    BATCH_URL: [batch_answer()],
+                    HREF: [http.client.IncompleteRead(b"PK", 1000)],
+                },
+                "https://media.example.com sent a broken answer: IncompleteRead",
+            ),
+            (
+                {BATCH_URL: [batch_answer(oid=["a"])]},
+                f"{URL} sent no batch answer for the object",
+            ),
+            (
+                {BATCH_URL: [b"[" * 100_000]},
+                f"{URL} sent a batch answer that is not JSON",
+            ),
+            (
+                {BATCH_URL: [batch_answer(href="https://[x/o")]},
+                f"{URL} sent an address that is not valid",
+            ),
+        ],
+        ids=["broken-body", "oid-not-text", "deep-json", "bad-href"],
+    )
+    def test_the_read_fails_and_the_next_file_reads(
+        self, kept, monkeypatch, answers, reason
+    ) -> None:
+        made = through_http(monkeypatch, kept, Opener(answers))
+        made.prepare(["deck.pptx", "b.md"])
+        with pytest.raises(FileSourceError) as caught:
+            made.read("deck.pptx")
+        assert str(caught.value) == (
+            f"{URL} keeps deck.pptx in Git LFS, and ish cannot read it: {reason}"
+        )
+        assert made.read("b.md") == b"# B\n"
