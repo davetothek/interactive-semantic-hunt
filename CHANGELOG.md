@@ -8,6 +8,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.18.7 - 2026-12-15
+
 ### Fixed
 
 - A question to a server with `ask_warm` no longer waits behind the
