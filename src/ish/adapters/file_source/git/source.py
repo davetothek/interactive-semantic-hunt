@@ -9,6 +9,10 @@ clone serves it, with no knowledge of the host.
 
 A blob that holds a pointer of Git LFS gives way to its object, which
 the batch API of the server sends. ``_lfs.py`` reads the pointers.
+
+Several threads of one server can read one source at the same time.
+One fetch brings each blob, and each read that waits for the blob gets
+it from that fetch.
 """
 
 import logging
@@ -16,6 +20,7 @@ import re
 import time
 from collections import Counter, OrderedDict
 from collections.abc import Callable, Mapping, Sequence
+from threading import Event, Lock
 
 from ish.adapters.file_source.git import _lfs as lfs
 from ish.adapters.file_source.git import _protocol as protocol
@@ -62,6 +67,26 @@ def stamp_of(oid: str) -> FileStamp:
     return FileStamp(int(oid[:15], 16), int(oid[15:30], 16), oid)
 
 
+class _Wait:
+    """One blob that a fetch brings, for each read that waits for it."""
+
+    def __init__(self) -> None:
+        self.done = Event()
+        # The content, or why its object of Git LFS failed, or the error
+        # of the fetch. A fetch that left the object of Git LFS for its
+        # own read, or that a BaseException stopped, gives none of them.
+        self.data: bytes | None = None
+        self.reason: str | None = None
+        self.error: Exception | None = None
+
+
+def _unreadable(url: str, path: str, reason: str) -> FileSourceError:
+    """Return the error of a read of *path*, whose object of Git LFS failed."""
+    return FileSourceError(
+        f"{url} keeps {path} in Git LFS, and ish cannot read it: {reason}"
+    )
+
+
 class GitSource:
     """List and read the files of one git repository at one commit."""
 
@@ -96,6 +121,16 @@ class GitSource:
         self._held = 0
         # Why each blob that holds a pointer of Git LFS gave no object.
         self._lost: dict[str, str] = {}
+        # The blobs that a fetch brings now, by blob id.
+        self._pending: dict[str, _Wait] = {}
+        # Lock order: _settling, then _lock. _settling lets one thread
+        # settle a commit, and holds during the requests of the listing.
+        # _lock keeps the cache and the queue, and no request runs under
+        # it, so a read of a kept file never waits for the server. A
+        # source calls no code above it, so a caller can hold its own
+        # lock across a read.
+        self._settling = Lock()
+        self._lock = Lock()
 
     @property
     def url(self) -> str:
@@ -104,10 +139,11 @@ class GitSource:
 
     def listing(self) -> Mapping[str, FileStamp]:
         """Return each file of the commit with a stamp made from its blob id."""
-        commit = self._resolve()
-        files = self._files_of(commit)
-        self._settled = (commit, files, self._clock())
-        self._listed = True
+        with self._settling:
+            commit = self._resolve()
+            files = self._files_of(commit)
+            self._settled = (commit, files, self._clock())
+            self._listed = True
         log.info("Listed %d files of %s at %s", len(files), self._url, commit[:12])
         return {path: stamp_of(oid) for path, oid in files.items()}
 
@@ -117,27 +153,67 @@ class GitSource:
         Fetch the blob *stamp* names when it names one, with no listing,
         so a reader gets the text the index was built from.
         """
+        ids: Mapping[str, str] | None = None
         if stamp is not None and _OBJECT_ID.fullmatch(stamp.version):
-            oid, ids = stamp.version, self._queued
+            oid = stamp.version
         else:
             ids = self._current()
             found_id = ids.get(path)
             if found_id is None:
                 raise FileNotFoundError(f"{path} is not in {self._url}")
             oid = found_id
-        if oid not in self._blobs and oid not in self._lost:
-            self._fetch_blobs(path, oid, ids)
-        # Forget the reason, so the next read asks the server again.
-        reason = self._lost.pop(oid, None)
-        if reason is not None:
-            raise FileSourceError(
-                f"{self._url} keeps {path} in Git LFS, and ish cannot read it: {reason}"
-            )
-        found = self._blobs.get(oid)
-        if found is None:
-            raise FileSourceError(f"{self._url} sent no content for {path}")
-        self._blobs.move_to_end(oid)
-        return found
+        # Ask again after a fetch that gave this read nothing: it left the
+        # object of Git LFS for the read that asks for it, or it stopped.
+        while True:
+            # The waits of the blobs that this read fetches.
+            waits: dict[str, _Wait] = {}
+            try:
+                with self._lock:
+                    found = self._blobs.get(oid)
+                    if found is not None:
+                        self._blobs.move_to_end(oid)
+                        return found
+                    # Forget the reason, so the next read asks the server again.
+                    reason = self._lost.pop(oid, None)
+                    if reason is not None:
+                        raise _unreadable(self._url, path, reason)
+                    waiting = self._pending.get(oid)
+                    if waiting is None:
+                        queued = self._queued if ids is None else ids
+                        self._claim(path, oid, queued, waits)
+                if waiting is None:
+                    self._fetch_ids(waits)
+                    found = self._outcome(path, oid, waits[oid])
+                    if found is None:
+                        raise FileSourceError(f"{self._url} sent no content for {path}")
+                    return found
+                waiting.done.wait()
+                found = self._outcome(path, oid, waiting)
+                if found is not None:
+                    return found
+            finally:
+                # End each wait after any exception too, so no read waits for ever.
+                if waits:
+                    with self._lock:
+                        for wanted, wait in waits.items():
+                            self._end(wanted, wait)
+
+    def _outcome(self, path: str, oid: str, wait: _Wait) -> bytes | None:
+        """Return the content that *wait* got for *path*, or None for no content.
+
+        Raise the error of a failed object of Git LFS, and forget its
+        reason, so the next read asks the server again. Raise the error
+        of a failed fetch, so each read that waits fails with it at once.
+        """
+        if wait.data is not None:
+            return wait.data
+        if wait.reason is not None:
+            with self._lock:
+                self._lost.pop(oid, None)
+            raise _unreadable(self._url, path, wait.reason)
+        if wait.error is not None:
+            raise FileSourceError(str(wait.error)) from wait.error
+        return None
 
     def prepare(
         self, paths: Sequence[str], stamps: Mapping[str, FileStamp] | None = None
@@ -148,14 +224,15 @@ class GitSource:
         an index holds come in batches as well. Forget each object of
         Git LFS that failed, so a new run asks the server again.
         """
-        self._lost.clear()
-        self._queue = list(paths)
-        self._place = {path: n for n, path in enumerate(self._queue)}
-        self._queued = {
-            path: stamp.version
-            for path, stamp in (stamps or {}).items()
-            if _OBJECT_ID.fullmatch(stamp.version)
-        }
+        with self._lock:
+            self._lost.clear()
+            self._queue = list(paths)
+            self._place = {path: n for n, path in enumerate(self._queue)}
+            self._queued = {
+                path: stamp.version
+                for path, stamp in (stamps or {}).items()
+                if _OBJECT_ID.fullmatch(stamp.version)
+            }
 
     def _current(self) -> dict[str, str]:
         """Return the files of the settled commit, and settle one first if needed.
@@ -163,8 +240,26 @@ class GitSource:
         A source that listed keeps the commit of its listing, so a run
         reads every file at the commit it stamped. A source that never
         listed asks again after ``SETTLE_SECONDS``, unless its revision
-        is a commit id.
+        is a commit id. One thread settles a commit, and the others use it.
         """
+        files = self._still_settled()
+        if files is not None:
+            return files
+        with self._settling:
+            files = self._still_settled()
+            if files is not None:
+                return files
+            settled = self._settled
+            commit = self._resolve()
+            if settled is not None and settled[0] == commit:
+                self._settled = (commit, settled[1], self._clock())
+                return settled[1]
+            files = self._files_of(commit)
+            self._settled = (commit, files, self._clock())
+            return files
+
+    def _still_settled(self) -> dict[str, str] | None:
+        """Return the files of the settled commit while it holds, or None."""
         settled = self._settled
         if settled is not None and (
             self._listed
@@ -172,19 +267,18 @@ class GitSource:
             or self._clock() - settled[2] < SETTLE_SECONDS
         ):
             return settled[1]
-        commit = self._resolve()
-        if settled is not None and settled[0] == commit:
-            self._settled = (commit, settled[1], self._clock())
-            return settled[1]
-        files = self._files_of(commit)
-        self._settled = (commit, files, self._clock())
-        return files
+        return None
 
-    def _fetch_blobs(self, path: str, oid: str, ids: Mapping[str, str]) -> None:
-        """Fetch the blob *oid* of *path*, and the blobs of the next queued paths.
+    def _claim(
+        self, path: str, oid: str, ids: Mapping[str, str], waits: dict[str, _Wait]
+    ) -> None:
+        """Add to *waits* a wait for the blob *oid* of *path*, and for the next blobs.
 
         *ids* gives the blob id of each queued path. Leave out a blob
-        this source already holds.
+        this source holds, and a blob that another fetch brings. Hold
+        ``_lock`` for the call. Fill *waits* before ``_pending``, so the
+        caller can end each wait that ``_pending`` holds after any
+        exception.
         """
         wanted = [oid]
         place = self._place.get(path)
@@ -192,34 +286,87 @@ class GitSource:
         for later in later_paths:
             later_id = ids.get(later)
             if later_id is not None and later_id not in wanted:
-                if later_id not in self._blobs and later_id not in self._lost:
+                if (
+                    later_id not in self._blobs
+                    and later_id not in self._lost
+                    and later_id not in self._pending
+                ):
                     wanted.append(later_id)
             if len(wanted) >= BATCH:
                 break
-        self._fetch_ids(wanted)
+        waits.update((wanted_id, _Wait()) for wanted_id in wanted)
+        self._pending.update(waits)
 
-    def _fetch_ids(self, wanted: Sequence[str]) -> None:
-        """Fetch the blobs *wanted* names, and keep them within ``CACHE_BYTES``.
+    def _fetch_ids(self, waits: Mapping[str, _Wait]) -> None:
+        """Fetch the blobs of *waits*, and keep them within ``CACHE_BYTES``.
 
-        Keep the object of Git LFS in place of a blob that holds its
-        pointer. Ask for the objects of one fetch in one batch request.
-        Refuse an object larger than ``CACHE_BYTES``. Get no more objects
-        in one batch than the cache has room for, but always the object
-        of the read. Each object the batch leaves out comes with the read
-        that asks for it.
+        Give each wait its content or the reason it failed. Give each
+        open wait the error of a failed fetch, so each read that waits
+        fails at once and none asks the server again. The caller ends
+        each wait. Run no request under ``_lock``.
         """
-        objects = read_pack(self._fetch([f"want {oid}" for oid in wanted]))
         # The blobs this fetch adds, which the reads after it are about to use.
         added: set[str] = set()
+        try:
+            wanted = [f"want {oid}" for oid in waits]
+            objects = read_pack(self._fetch(wanted))
+            with self._lock:
+                chosen, lost = self._take(objects, waits, added)
+            if chosen:
+                unique = list(dict.fromkeys(chosen.values()))
+                found, failed = lfs.download(self._url, unique, self._send)
+                with self._lock:
+                    for oid, pointer in chosen.items():
+                        if pointer.oid in found:
+                            waits[oid].data = found[pointer.oid]
+                            self._keep(oid, found[pointer.oid], added)
+                        else:
+                            waits[oid].reason = lost[oid] = failed[pointer.oid]
+                    self._lost.update(lost)
+                    self._drop_older(added)
+            # A scan reports each file it cannot read at INFO. Warn once for
+            # each reason, so the reader learns that the files are in Git LFS.
+            for reason, count in Counter(lost.values()).items():
+                log.warning(
+                    "%d file(s) of %s are in Git LFS and ish cannot read them: %s",
+                    count,
+                    self._url,
+                    reason,
+                )
+        except Exception as exc:
+            for wait in waits.values():
+                if not wait.done.is_set():
+                    wait.error = exc
+            raise
+
+    def _take(
+        self,
+        objects: Mapping[str, GitObject],
+        waits: Mapping[str, _Wait],
+        added: set[str],
+    ) -> tuple[dict[str, lfs.Pointer], dict[str, str]]:
+        """Keep the blobs of a fetch, and end the wait of each that is done.
+
+        Keep the object of Git LFS in place of a blob that holds its
+        pointer. Return the objects to ask for in one batch request, and
+        why each refused object fails. Refuse an object larger than
+        ``CACHE_BYTES``. Get no more objects in one batch than the cache
+        has room for, but always the object of the read. Each object the
+        batch leaves out comes with the read that asks for it. Hold
+        ``_lock`` for the call.
+        """
         pointers: dict[str, lfs.Pointer] = {}
         for oid, made in objects.items():
             if made.kind == BLOB and oid not in self._blobs:
                 pointer = lfs.pointer_of(made.data)
                 if pointer is None:
                     self._keep(oid, made.data, added)
+                    if oid in waits:
+                        waits[oid].data = made.data
                 else:
                     pointers[oid] = pointer
         self._drop_older(added)
+        wanted = list(waits)
         first = pointers.get(wanted[0])
         read_size = first.size if first and first.size <= CACHE_BYTES else 0
         budget = max(CACHE_BYTES - self._held, read_size)
@@ -231,32 +378,29 @@ class GitSource:
             if pointer is None:
                 continue
             if pointer.size > CACHE_BYTES:
-                lost[oid] = (
+                waits[oid].reason = lost[oid] = (
                     f"the object holds {pointer.size} bytes, more than the "
                     f"{CACHE_BYTES} bytes that a source keeps"
                 )
             elif pointer.size <= budget:
                 chosen[oid] = pointer
                 budget -= pointer.size
-        if chosen:
-            unique = list(dict.fromkeys(chosen.values()))
-            found, failed = lfs.download(self._url, unique, self._send)
-            for oid, pointer in chosen.items():
-                if pointer.oid in found:
-                    self._keep(oid, found[pointer.oid], added)
-                else:
-                    lost[oid] = failed[pointer.oid]
         self._lost.update(lost)
-        # A scan reports each file it cannot read at INFO. Warn once for
-        # each reason, so the reader learns that the files are in Git LFS.
-        for reason, count in Counter(lost.values()).items():
-            log.warning(
-                "%d file(s) of %s are in Git LFS and ish cannot read them: %s",
-                count,
-                self._url,
-                reason,
-            )
-        self._drop_older(added)
+        # A read that waits for a plain blob of this fetch gets it now.
+        # The read that fetches still waits for each object of Git LFS.
+        for oid, wait in waits.items():
+            if oid not in chosen:
+                self._end(oid, wait)
+        return chosen, lost
+
+    def _end(self, oid: str, wait: _Wait) -> None:
+        """End the wait for the blob *oid*. Hold ``_lock`` for the call.
+
+        Leave a later wait for the same blob to the fetch that made it.
+        """
+        if self._pending.get(oid) is wait:
+            del self._pending[oid]
+        wait.done.set()
 
     def _keep(self, oid: str, data: bytes, added: set[str]) -> None:
         """Keep the content *data* of the blob *oid*, and note it in *added*."""
@@ -267,12 +411,15 @@ class GitSource:
     def _drop_older(self, added: set[str]) -> None:
         """Drop the least recently read blobs until the cache fits ``CACHE_BYTES``.
 
-        Keep the blobs in *added*. They come last in the cache, so the
-        blobs before them are the older ones.
+        Keep the blobs in *added*. Another fetch can add blobs after
+        them, so look past each one.
         """
-        while self._held > CACHE_BYTES and len(self._blobs) > len(added):
-            _oid, dropped = self._blobs.popitem(last=False)
-            self._held -= len(dropped)
+        if self._held <= CACHE_BYTES:
+            return
+        for oid in [oid for oid in self._blobs if oid not in added]:
+            self._held -= len(self._blobs.pop(oid))
+            if self._held <= CACHE_BYTES:
+                return
 
     def _offers(self) -> dict[str, str]:
         """Return what the server can do, asked once."""
