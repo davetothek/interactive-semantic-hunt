@@ -4,6 +4,7 @@ import hashlib
 import http.client
 import json
 import logging
+import threading
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -892,3 +893,322 @@ class TestLfsBadAnswerFailsOneFile:
             f"{URL} keeps deck.pptx in Git LFS, and ish cannot read it: {reason}"
         )
         assert made.read("b.md") == b"# B\n"
+
+
+# How long a test waits for a thread. A read that never ends fails the
+# test at this limit and does not hang the suite.
+WAIT_SECONDS = 10
+
+
+class Gate:
+    """Hold the first call that reaches the gate until the test opens it.
+
+    Set *moved* for each later call, so a test learns that a second
+    thread went to the server.
+    """
+
+    def __init__(self) -> None:
+        self.entered = threading.Event()
+        self.opened = threading.Event()
+        self.moved = threading.Event()
+        self.calls: list[str] = []
+
+    def hold(self, name: str) -> None:
+        self.calls.append(name)
+        if len(self.calls) > 1:
+            self.moved.set()
+            return
+        self.entered.set()
+        assert self.opened.wait(WAIT_SECONDS)
+
+
+class Reading:
+    """Read one file on a daemon thread, and keep the content or the error."""
+
+    def __init__(self, made: GitSource, name: str) -> None:
+        self.content: bytes | None = None
+        self.error: BaseException | None = None
+        self._thread = threading.Thread(
+            target=self._run, args=(made, name), daemon=True
+        )
+        self._thread.start()
+
+    def _run(self, made: GitSource, name: str) -> None:
+        try:
+            self.content = made.read(name)
+        except BaseException as exc:
+            self.error = exc
+
+    def result(self) -> bytes | None:
+        """Return the content, or raise the error of the read."""
+        self._thread.join(WAIT_SECONDS)
+        assert not self._thread.is_alive(), "the read did not end"
+        if self.error is not None:
+            raise self.error
+        return self.content
+
+
+def held_lfs(gate: Gate, lfs: LfsServer):
+    """Return a send that holds the first batch request of Git LFS at *gate*."""
+
+    def send(url: str, body: bytes | None, headers, limit: int | None) -> bytes:
+        if url.endswith("/info/lfs/objects/batch"):
+            gate.hold(url)
+        return lfs(url, body, headers, limit)
+
+    return send
+
+
+def fetches_blobs(body: bytes | None) -> bool:
+    """Return True for the body of a fetch of blobs, and False for all else."""
+    return body is not None and b"want " in body and b"deepen" not in body
+
+
+def parked_waits(monkeypatch, moved: threading.Event, readers: int = 1) -> None:
+    """Set *moved* when *readers* reads wait for the fetch of another read."""
+    parked: list[int] = []
+    counting = threading.Lock()
+
+    class Parked(threading.Event):
+        def wait(self, timeout: float | None = None) -> bool:
+            with counting:
+                parked.append(1)
+                if len(parked) >= readers:
+                    moved.set()
+            return super().wait(timeout)
+
+    monkeypatch.setattr(source_module, "Event", Parked)
+
+
+class TestTwoThreadsReadOneSource:
+    """Verify that any number of threads can read one git source.
+
+    A server reads one source from several threads: the warm-up of the
+    answers, and each question that reads past the reader of the answers.
+    With Git LFS, one fetch can take minutes.
+    """
+
+    def test_a_fetch_of_another_file_drops_no_file_that_a_read_waits_for(
+        self, kept, monkeypatch
+    ) -> None:
+        big = b"x" * 2000
+        kept.write("big.md", big.decode())
+        kept.commit("big")
+        monkeypatch.setattr(source_module, "CACHE_BYTES", len(big))
+        gate = Gate()
+        lfs = LfsServer({hashlib.sha256(SLIDES).hexdigest(): SLIDES})
+        made = GitSource(URL, request=LocalServer(kept), send=held_lfs(gate, lfs))
+        made.listing()
+        made.prepare(["b.md", "deck.pptx"])
+
+        first = Reading(made, "b.md")
+        assert gate.entered.wait(WAIT_SECONDS)
+        assert Reading(made, "big.md").result() == big
+        gate.opened.set()
+        assert first.result() == b"# B\n"
+
+    def test_two_reads_of_one_file_fetch_it_once(self, kept, monkeypatch) -> None:
+        gate = Gate()
+        parked_waits(monkeypatch, gate.moved)
+        lfs = LfsServer({hashlib.sha256(SLIDES).hexdigest(): SLIDES})
+        server = LocalServer(kept)
+        made = GitSource(URL, request=server, send=held_lfs(gate, lfs))
+        made.listing()
+        server.requests.clear()
+
+        first = Reading(made, "deck.pptx")
+        assert gate.entered.wait(WAIT_SECONDS)
+        second = Reading(made, "deck.pptx")
+        assert gate.moved.wait(WAIT_SECONDS)
+        gate.opened.set()
+        assert first.result() == SLIDES
+        assert second.result() == SLIDES
+        assert server.requests == ["fetch"]
+        assert len(lfs.batches) == 1
+
+    def test_a_kept_file_reads_while_a_fetch_waits_on_the_server(self, kept) -> None:
+        gate = Gate()
+        lfs = LfsServer({hashlib.sha256(SLIDES).hexdigest(): SLIDES})
+        server = LocalServer(kept)
+        made = GitSource(URL, request=server, send=held_lfs(gate, lfs))
+        made.listing()
+        assert made.read("b.md") == b"# B\n"
+        server.requests.clear()
+
+        slow = Reading(made, "deck.pptx")
+        assert gate.entered.wait(WAIT_SECONDS)
+        assert Reading(made, "b.md").result() == b"# B\n"
+        gate.opened.set()
+        assert slow.result() == SLIDES
+        assert server.requests == ["fetch"]
+
+    def test_a_read_that_waits_gets_the_reason_of_the_failed_object(
+        self, kept, monkeypatch
+    ) -> None:
+        slides = hashlib.sha256(SLIDES).hexdigest()
+        gate = Gate()
+        parked_waits(monkeypatch, gate.moved)
+        lfs = LfsServer({}, errors={slides: {"code": 404, "message": "Gone"}})
+        made = GitSource(URL, request=LocalServer(kept), send=held_lfs(gate, lfs))
+        made.listing()
+
+        first = Reading(made, "deck.pptx")
+        assert gate.entered.wait(WAIT_SECONDS)
+        second = Reading(made, "deck.pptx")
+        assert gate.moved.wait(WAIT_SECONDS)
+        gate.opened.set()
+        reason = f"{URL} cannot send the object: 404 Gone"
+        for reading in (first, second):
+            with pytest.raises(FileSourceError, match=reason):
+                reading.result()
+        assert len(lfs.batches) == 1
+        assert made._lost == {}
+
+    def test_a_read_that_waits_for_an_object_left_out_fetches_it_itself(
+        self, kept, monkeypatch
+    ) -> None:
+        # Each object fits the cache alone, and the two together do not.
+        monkeypatch.setattr(source_module, "CACHE_BYTES", len(SLIDES) + 10)
+        slides = hashlib.sha256(SLIDES).hexdigest()
+        sheet = hashlib.sha256(SHEET).hexdigest()
+        gate = Gate()
+        parked_waits(monkeypatch, gate.moved)
+        lfs = LfsServer({slides: SLIDES, sheet: SHEET})
+        server = LocalServer(kept)
+
+        def request(path: str, body: bytes | None) -> bytes:
+            if fetches_blobs(body):
+                gate.hold(path)
+            return server(path, body)
+
+        made = GitSource(URL, request=request, send=lfs)
+        made.listing()
+        made.prepare(["deck.pptx", "sheet.xlsx"])
+        server.requests.clear()
+
+        first = Reading(made, "deck.pptx")
+        assert gate.entered.wait(WAIT_SECONDS)
+        second = Reading(made, "sheet.xlsx")
+        assert gate.moved.wait(WAIT_SECONDS)
+        gate.opened.set()
+        assert first.result() == SLIDES
+        assert second.result() == SHEET
+        asked = sorted(o["oid"] for batch in lfs.batches for o in batch["objects"])
+        assert len(lfs.batches) == 2
+        assert asked == sorted([slides, sheet])
+        assert server.requests == ["fetch", "fetch"]
+        assert made._pending == {}
+
+    def test_a_read_that_waits_asks_again_after_the_fetch_stops(
+        self, repository, monkeypatch
+    ) -> None:
+        class Stop(BaseException):
+            """Stop a thread as an exception that is not an error does."""
+
+        gate = Gate()
+        parked_waits(monkeypatch, gate.moved)
+        server = LocalServer(repository)
+        stopped: list[str] = []
+
+        def request(path: str, body: bytes | None) -> bytes:
+            if fetches_blobs(body):
+                gate.hold(path)
+                if not stopped:
+                    stopped.append(path)
+                    raise Stop
+            return server(path, body)
+
+        made = GitSource(URL, request=request)
+        made.listing()
+        server.requests.clear()
+
+        first = Reading(made, "b.md")
+        assert gate.entered.wait(WAIT_SECONDS)
+        second = Reading(made, "b.md")
+        assert gate.moved.wait(WAIT_SECONDS)
+        gate.opened.set()
+        with pytest.raises(Stop):
+            first.result()
+        assert second.result() == b"# B\n"
+        assert server.requests == ["fetch"]
+        assert made._pending == {}
+
+    def test_two_reads_before_a_listing_settle_one_commit(
+        self, repository, monkeypatch
+    ) -> None:
+        gate = Gate()
+
+        class Noting:
+            """A lock that sets *moved* when a thread must wait for it."""
+
+            def __init__(self) -> None:
+                self._lock = threading.Lock()
+
+            def __enter__(self) -> "Noting":
+                if not self._lock.acquire(blocking=False):
+                    gate.moved.set()
+                    self._lock.acquire()
+                return self
+
+            def __exit__(self, *_exc: object) -> None:
+                self._lock.release()
+
+        monkeypatch.setattr(source_module, "Lock", Noting)
+        server = LocalServer(repository)
+
+        def request(path: str, body: bytes | None) -> bytes:
+            if body is None:
+                gate.hold(path)
+            return server(path, body)
+
+        made = GitSource(URL, request=request)
+        first = Reading(made, "b.md")
+        assert gate.entered.wait(WAIT_SECONDS)
+        second = Reading(made, "docs/a.adoc")
+        assert gate.moved.wait(WAIT_SECONDS)
+        gate.opened.set()
+        assert first.result() == b"# B\n"
+        assert second.result() == b"= A\n"
+        assert server.requests.count("info/refs?service=git-upload-pack") == 1
+        assert server.requests.count("ls-refs") == 1
+        # One fetch of the trees, and one fetch for the blob of each read.
+        assert server.requests.count("fetch") == 3
+
+
+class TestWaitersShareAFailure:
+    """Verify that each read that waits for a failed fetch fails with it at once.
+
+    A server that hangs fails a request after ``REQUEST_SECONDS``. A read
+    that asked the server again after such a fetch would wait that long
+    again, and each read that waits would follow the one before it.
+    """
+
+    def test_each_read_gets_the_error_of_the_one_request(
+        self, repository, monkeypatch
+    ) -> None:
+        three_wait = threading.Event()
+        parked_waits(monkeypatch, three_wait, readers=3)
+        server = LocalServer(repository)
+        entered = threading.Event()
+        asked: list[str] = []
+
+        def request(path: str, body: bytes | None) -> bytes:
+            if fetches_blobs(body):
+                asked.append(path)
+                entered.set()
+                assert three_wait.wait(WAIT_SECONDS)
+                raise FileSourceError(f"Cannot reach {URL}: timed out")
+            return server(path, body)
+
+        made = GitSource(URL, request=request)
+        made.listing()
+
+        first = Reading(made, "b.md")
+        assert entered.wait(WAIT_SECONDS)
+        waiters = [Reading(made, "b.md") for _ in range(3)]
+        for reading in [first, *waiters]:
+            with pytest.raises(FileSourceError) as caught:
+                reading.result()
+            assert str(caught.value) == f"Cannot reach {URL}: timed out"
+        assert asked == ["git-upload-pack"]
+        assert made._pending == {}
