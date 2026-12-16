@@ -21,14 +21,19 @@ root. Read `src/` before a substantial change.
 | rewrite prose into the house style | `/ste-writing` |
 
 Three hooks run on every matching tool call: `route_model` picks the cheapest
-model for a subtask, `guard_git` blocks a push to `main`, a tag push other
-than one merged release, a forced push, a `gh api` write to the refs,
-a merge, or a branch protection, a push whose new commits add a
+model for a subtask, `guard_git` stops an honest mistake with git or gh, and
+`guard_version` blocks a version bump outside a release branch. `guard_git`
+blocks a push to `main`, a push with `--force`, `-f`, or a `+` refspec, a
+tag push other than one merged release, a push whose new commits add a
 secret or a word of `~/.config/ish/private-words`, a commit that skips the
-git hooks below, and every command that discards uncommitted work, and
-`guard_version` blocks a version bump outside a release branch. `poe hooks`
-tests them. The `secrets` workflow runs gitleaks on every push, so the
-public repository gets no secret that skipped the hook.
+git hooks below, `git checkout -- <path>`, `git restore <path>`,
+`git reset --hard`, `git stash drop`, `git clean -f`, and a `gh api` write
+to the refs, a merge, or a branch protection. It asks before
+`--force-with-lease`. It reads the plain form of each command. It is not a
+sandbox, and a command that tries to get past it can.
+`poe hooks` tests the hooks. The git hooks below scan each commit, and the
+`secrets` workflow runs gitleaks on every push, so the public repository
+gets no secret that skipped the guard.
 
 Two git hooks in `.githooks/` scan each commit, from a session or from a
 terminal. Run `git config core.hooksPath .githooks` once in each clone.
@@ -774,6 +779,24 @@ Profiled against a real 7,834-chunk index across three federated indexes:
   three rounds. With the rules in `.claude/hooks/_guard_git.py` and a
   script that imports them: 32.9 to 35.1 ms and 46.4 to 54.9 ms. Hence
   the short script.
+- Most of those 1,515 lines read a command that tries to get past the
+  guard: wrappers such as `env` and `timeout`, `sh -c` and `eval`, git
+  aliases, exported variables, `chmod` of a hook, and each heredoc body
+  as a command. The guard denied a commit whose message, given as
+  `-m "$(cat <<'EOF' ... EOF)"`, named `git push origin main` on a line.
+  With the plain form of each rule and each heredoc body read as text,
+  the rules took 928 lines. The process took 32.5 to 32.8 ms against
+  32.7 to 33.5 ms on `ls -la`, and 50.9 to 55.6 ms against 51.4 to
+  57.0 ms on a push of a branch, median of 9 in three rounds. Interpreter
+  start is most of it. Hence a guard against an honest mistake, with the
+  git hooks, the push scan, and gitleaks behind it.
+- shlex reads a command in about 2 µs a character. On `echo` with a
+  single-quoted argument of 200 KB, the guard took 395 ms in `judge()`,
+  median of 5. A segment that starts with no command the guard judges
+  now skips shlex, and the scan jumps to the end of a single quote:
+  under 0.1 ms. The scan also tested each open quote and group for each
+  character, so 200 KB of nested `$(` took 30.2 s for the process. With a
+  running count of the open groups: 89.4 ms, median of 3.
 
 ### Interfaces
 
