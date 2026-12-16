@@ -7,7 +7,7 @@ A fake search use case keeps the tests free of a model and a daemon.
 import asyncio
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import pytest
@@ -23,6 +23,7 @@ from ish.application.progress import EMBED, Progress
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 from ish.interfaces import completion
+from ish.interfaces.tui import app as tui_app
 from ish.interfaces.tui.app import DARK_SYNTAX, LIGHT_SYNTAX, IshApp
 from ish.settings import Settings
 
@@ -133,6 +134,65 @@ async def _ready(app: IshApp, pilot, timeout: float = 5.0) -> None:
     raise AssertionError("index never became ready")
 
 
+async def _until(condition: Callable[[], object], timeout: float = 5.0) -> None:
+    """Wait until *condition* holds. Fail after *timeout* seconds."""
+    waited = 0.0
+    while not condition():
+        if waited >= timeout:
+            raise AssertionError("the condition never held")
+        await asyncio.sleep(0.02)
+        waited += 0.02
+
+
+class HeldDebounce:
+    """Stand in for asyncio in the picker module, with a debounce the test ends.
+
+    The debounce of the picker waits on `asyncio.sleep`. Here a sleep of
+    the debounce waits on a gate, so the test decides when the debounce
+    ends, not the clock. A slow runner then cannot end the debounce
+    between two keys. A sleep of another length sleeps as asyncio does,
+    and every other name comes from asyncio.
+    """
+
+    def __init__(self, debounce: float) -> None:
+        self.debounce = debounce
+        self.gate = asyncio.Event()
+
+    async def sleep(self, delay: float) -> None:
+        if delay != self.debounce:
+            await asyncio.sleep(delay)
+            return
+        await self.gate.wait()
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(asyncio, name)
+
+
+def hold_debounce(monkeypatch: pytest.MonkeyPatch, app: IshApp) -> HeldDebounce:
+    """Hold the debounce of *app* until the test opens the gate."""
+    held = HeldDebounce(app.debounce)
+    monkeypatch.setattr(tui_app, "asyncio", held)
+    return held
+
+
+def record_searches(app: IshApp, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Record each query that the picker gives to its search worker.
+
+    A query reaches the worker after the picker handles its key. The
+    worker cancels the one before it at that time, so the list tells
+    when the last key has arrived.
+    """
+    asked: list[str] = []
+    search = app.do_search
+
+    def recording(query: str):
+        asked.append(query)
+        return search(query)
+
+    monkeypatch.setattr(app, "do_search", recording)
+    return asked
+
+
 def preview_content(app: IshApp):
     """Read whatever the preview pane currently holds."""
     return app.query_one("#preview-pane", Static).content
@@ -200,25 +260,30 @@ class TestStartup:
 class TestSearching:
     """Verify the typing path."""
 
-    def test_typing_runs_one_debounced_search(self) -> None:
+    def test_typing_runs_one_debounced_search(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """Five keystrokes make one search.
 
-        Hold the debounce open while the keys arrive, and read it
-        twice: nothing is searched while it runs, and the whole word is
-        searched once it ends. At the default of 120 ms a slow machine
-        takes longer than that between two keys, and the assertion then
-        reads the machine rather than the debounce.
+        Hold the debounce while the keys arrive, and read it twice:
+        nothing is searched while it holds, and the whole word is
+        searched once it ends. The test ends the debounce, so the speed
+        of the runner does not change the result.
         """
         fake = FakeSession()
-        app = IshApp(fake, Path("."), debounce_ms=800)
+        app = IshApp(fake, Path("."))
+        debounce = hold_debounce(monkeypatch, app)
+        asked = record_searches(app, monkeypatch)
 
         async def body():
             async with app.run_test() as pilot:
                 await _ready(app, pilot)
                 await pilot.press(*"alpha")
+                await _until(lambda: asked[-1:] == ["alpha"])
                 assert fake.queries == []
 
-                await asyncio.sleep(1.0)
+                debounce.gate.set()
+                await asyncio.wait_for(app.workers.wait_for_complete(), 5.0)
                 assert fake.queries == ["alpha"]
 
         run(body())
@@ -943,13 +1008,29 @@ class TestStaleWorkIsDropped:
         run(body())
         return slow
 
-    def test_typing_faster_than_the_debounce_searches_once(self) -> None:
+    def test_typing_faster_than_the_debounce_searches_once(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """A burst inside one debounce is one search, not eight.
 
-        The debounce is far longer than the burst. At 600 ms, a slow runner
-        took longer than that to press eight keys, and searched for 'a'.
+        Hold the debounce until the last key reaches the search worker.
+        The test ends the debounce, so a slow runner cannot end it
+        between two keys.
         """
-        slow = self._type("abcdefgh", gap=0.0, debounce_ms=2500, settle=3.5)
+        slow = self.Slow()
+        app = IshApp(slow, Path("."), limit=5)
+        debounce = hold_debounce(monkeypatch, app)
+        asked = record_searches(app, monkeypatch)
+
+        async def body() -> None:
+            async with app.run_test() as pilot:
+                await _ready(app, pilot)
+                await pilot.press(*"abcdefgh")
+                await _until(lambda: asked[-1:] == ["abcdefgh"])
+                debounce.gate.set()
+                await asyncio.wait_for(app.workers.wait_for_complete(), 5.0)
+
+        run(body())
         assert slow.begun == ["abcdefgh"]
 
     def test_most_overlapping_work_is_dropped(self) -> None:
