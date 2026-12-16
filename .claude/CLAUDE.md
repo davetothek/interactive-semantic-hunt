@@ -161,7 +161,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Adapter | `src/ish/adapters/vector_store/_catalog.py` | Which index file describes which tree |
 | Adapter | `src/ish/adapters/file_source/__init__.py` | `FILE_SOURCES` — every server a tree is read from, and the recipe for adding one |
 | Adapter | `src/ish/adapters/file_source/svn.py` | A tree of a Subversion repository, through `svn list` and `svn cat` |
-| Adapter | `src/ish/adapters/file_source/git/` | A tree of a git repository over HTTP, as a partial clone in memory: `source.py`, the protocol in `_protocol.py`, packs in `_pack.py`, requests and credentials in `_transport.py` |
+| Adapter | `src/ish/adapters/file_source/git/` | A tree of a git repository over HTTP, as a partial clone in memory: `source.py`, the protocol in `_protocol.py`, packs in `_pack.py`, requests and credentials in `_transport.py`, the kept connections in `_connections.py` |
 | Adapter | `src/ish/adapters/vcs/git.py` | Ask git what it ignores |
 | Interface | `src/ish/interfaces/python/api.py` | `Ish`, the session every interface shares |
 | Interface | `src/ish/interfaces/python/remote.py` | `RemoteIsh`, the session for the tree of a server |
@@ -418,6 +418,12 @@ something broke. This is that record, so a rule is never argued from taste.
   and the directory of the tree stayed empty. The listing of 357 files
   took 0.58 s, and 175 files read in 0.42 s. git gives a link as a blob
   of its target name, hence the walk keeps only the modes of a file.
+- urllib opens a new connection for each request. On a server, 21 s of
+  45 s of fetches went to `connect` and the TLS handshake, about 1 s for
+  each of 44 requests. The asciidoctor tree over HTTPS from GitHub, a
+  listing and 20 reads of one file each, median of 5: 23 connections
+  and 5.97 s with urllib, 1 connection and 4.02 s with the connections
+  kept. Hence `_connections.py`.
 
 ### Answering
 

@@ -27,6 +27,7 @@ from collections.abc import Callable, Mapping
 from urllib.parse import urljoin, urlsplit
 
 from ish.adapters._http import REDIRECTS, open_without_redirects
+from ish.adapters.file_source.git._connections import Connections
 from ish.application.ports.file_source import FileSourceError
 
 # How long one request may take. A pack of every tree of a large
@@ -49,6 +50,12 @@ def _open(
 ) -> bytes:
     with open_without_redirects(request, timeout) as answer:
         return answer.read() if limit is None else answer.read(limit)
+
+
+# The connections that every repository of this process shares, by origin.
+CONNECTIONS = Connections(_open)
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=CONNECTIONS.forget)
 
 
 def git_credentials(url: str) -> tuple[str, str] | None:
@@ -87,7 +94,7 @@ class HttpGit:
         url: str,
         *,
         credentials: Credentials = git_credentials,
-        opener: Opener = _open,
+        opener: Opener = CONNECTIONS,
     ) -> None:
         self._url = url.rstrip("/")
         self._credentials = credentials
