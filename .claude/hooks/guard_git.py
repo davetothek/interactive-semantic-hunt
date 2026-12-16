@@ -18,7 +18,8 @@ PreToolUse on Bash. The hook judges these commands:
 - A command that stops the git hooks of ``.githooks``, which scan each
   commit for a secret: ``commit --no-verify``, a ``core.hooksPath`` that
   points away from ``<top>/.githooks``, and a commit in a clone that has
-  no such ``core.hooksPath``. The hook judges these only in a clone whose
+  no such ``core.hooksPath``. In a worktree, ``.githooks`` at the top of
+  the main checkout counts too. The hook judges these only in a clone whose
   top holds ``.githooks/pre-commit``, so another repository keeps its
   own hooks.
 - A command that discards uncommitted work. A model once reverted its
@@ -70,6 +71,20 @@ _VERSION_LINE = re.compile(r'^version\s*=\s*"([^"]+)"', re.MULTILINE)
 # and the one command that sets it up in a clone.
 HOOKS_DIR = ".githooks"
 HOOKS_SETUP = "git config core.hooksPath .githooks"
+
+# The files that the hooks of the main checkout need to scan a commit
+# made in a worktree: both git hooks, and the scan they run.
+_MAIN_SCAN = (
+    f"{HOOKS_DIR}/pre-commit",
+    f"{HOOKS_DIR}/commit-msg",
+    ".claude/hooks/secret_scan.py",
+)
+
+# The arguments of ``git rev-parse`` that read the top of the checkout
+# and the hooks path, and the ones that read the absolute common git
+# directory. ``--path-format`` needs git 2.31.
+_REV_PARSE = ("rev-parse", "--show-toplevel", "--git-path", "hooks")
+_COMMON_DIR = ("--path-format=absolute", "--git-common-dir")
 
 # The short options of ``git commit`` whose value can follow in the
 # next word, and the ones whose value can only follow in the same word.
@@ -260,7 +275,7 @@ def _judge_segment(segment: str, cwd: str | None) -> Decision:
     hooks = _hooks_path_option(options)
     if sets_hooks or hooks is not None:
         clone = _clone(repository)
-        if clone is not None and (sets_hooks or not _at_hooks(hooks, clone[0])):
+        if clone is not None and (sets_hooks or not _at_hooks(hooks, clone)):
             return _deny_hooks_path()
     if not rest:
         return allow()
@@ -353,8 +368,7 @@ def _judge_commit(
             "git commit --no-verify skips the secret scan of .githooks. "
             "Commit without it."
         )
-    top, hooks = clone
-    if hooks_given or _at_hooks(hooks, top, base=repository):
+    if hooks_given or _at_hooks(clone.hooks, clone, base=repository):
         return allow()
     return deny(
         "The git hooks of .githooks do not run in this clone, so nothing "
@@ -362,35 +376,83 @@ def _judge_commit(
     )
 
 
-def _clone(repository: str | None) -> tuple[str, str] | None:
-    """Return the top of the clone and where git finds its hooks.
+@dataclass(frozen=True)
+class _Clone:
+    """The checkout that runs git, and the hooks that guard its commits.
+
+    *main* is the top of the main checkout of the clone, or None when the
+    hook cannot find one that holds each file of ``_MAIN_SCAN``. Claude
+    Code writes the absolute path of its ``.githooks`` to the shared
+    ``core.hooksPath`` when it makes a worktree. git then runs the scan
+    of the main checkout in each worktree. That scan comes from the branch
+    of the main checkout, which can differ from the branch of the worktree.
+    """
+
+    top: str
+    hooks: str
+    main: str | None
+
+
+def _clone(repository: str | None) -> _Clone | None:
+    """Return the checkout of *repository* and where git finds its hooks.
 
     Return None when git cannot say, or when the top holds no
     ``.githooks/pre-commit``. Git gives the hooks path relative to
-    *repository*.
+    *repository*. One call of git reads all three paths, because the
+    hook runs on every Bash command. A git older than 2.31 does not know
+    ``--path-format`` and gives another count of lines. Then a second
+    call reads the top and the hooks path alone, and the clone has no
+    main checkout.
     """
     if repository is None:
         return None
-    found = _git(repository, "rev-parse", "--show-toplevel", "--git-path", "hooks")
+    found = _git(repository, *_REV_PARSE, *_COMMON_DIR)
     lines = (found or "").splitlines()
-    if len(lines) != 2:
+    if len(lines) == 3:
+        top, hooks, common = lines
+        main = _main_checkout(common)
+    else:
+        lines = (_git(repository, *_REV_PARSE) or "").splitlines()
+        if len(lines) != 2:
+            return None
+        (top, hooks), main = lines, None
+    if not _holds_hooks(top):
         return None
-    top, hooks = lines
-    if not os.path.isfile(os.path.join(top, HOOKS_DIR, "pre-commit")):
+    return _Clone(top, hooks, main)
+
+
+def _main_checkout(common: str) -> str | None:
+    """Return the top of the main checkout whose git directory is *common*.
+
+    Only a ``.git`` directory has a checkout around it. A bare clone or a
+    separate git directory has no such top, so return None. Return None
+    also when the main checkout lacks a file of ``_MAIN_SCAN``, because
+    its hooks then do not scan each commit for a secret.
+    """
+    if os.path.basename(common) != ".git":
         return None
-    return top, hooks
+    main = os.path.dirname(common)
+    held = all(os.path.isfile(os.path.join(main, name)) for name in _MAIN_SCAN)
+    return main if held else None
 
 
-def _at_hooks(path: str | None, top: str, base: str | None = None) -> bool:
-    """Return True when *path* names ``HOOKS_DIR`` at the top of the clone.
+def _holds_hooks(top: str) -> bool:
+    """Return True when *top* holds the secret scan of ``HOOKS_DIR``."""
+    return os.path.isfile(os.path.join(top, HOOKS_DIR, "pre-commit"))
 
-    A relative *path* starts at *base*, or at *top*, where git runs a
-    hook. git expands a leading ``~`` of ``core.hooksPath``.
+
+def _at_hooks(path: str | None, clone: _Clone, base: str | None = None) -> bool:
+    """Return True when *path* names ``HOOKS_DIR`` at a top of the clone.
+
+    A top is the checkout that runs git, or the main checkout. A relative
+    *path* starts at *base*, or at the top, where git runs a hook. git
+    expands a leading ``~`` of ``core.hooksPath``.
     """
     if path is None or not path:
         return False
-    where = os.path.join(base or top, os.path.expanduser(path))
-    return os.path.realpath(where) == os.path.realpath(os.path.join(top, HOOKS_DIR))
+    where = os.path.realpath(os.path.join(base or clone.top, os.path.expanduser(path)))
+    tops = (clone.top,) if clone.main is None else (clone.top, clone.main)
+    return any(where == os.path.realpath(os.path.join(t, HOOKS_DIR)) for t in tops)
 
 
 def _skips_hooks(args: list[str]) -> bool:
@@ -439,7 +501,7 @@ def _judge_config(args: list[str], repository: str | None) -> Decision:
     if any(word in _CONFIG_REMOVES for word in args[:key]):
         return _deny_hooks_path()
     value = next((word for word in args[key + 1 :] if not word.startswith("-")), None)
-    if value is None or _at_hooks(value, clone[0]):
+    if value is None or _at_hooks(value, clone):
         return allow()
     return _deny_hooks_path()
 
