@@ -840,17 +840,20 @@ def _judge_config(args: list[str], repository: str | None) -> Decision:
     removes or renames the ``core`` section that holds it, or defines an
     alias of ``git commit``, which hides the options of each later commit.
     A ``core.hooksPath`` of the global or the system scope is allowed,
-    because the setting of the clone wins. Judge only a clone that holds
-    the git hooks, so another repository may set its own hooks.
+    because the setting of the clone wins. Only an option before the key
+    names the scope. git reads a later word as a value pattern, and
+    writes the setting of the clone. Judge only a clone that holds the
+    git hooks, so another repository may set its own hooks.
     """
-    outer = any(word in _CONFIG_OUTER for word in args)
-    if not outer and _moves_core(args):
+    moves = _moves_core(args)
+    if moves is not None and not _CONFIG_OUTER.intersection(args[:moves]):
         return _deny_hooks_path() if _clone(repository) is not None else allow()
     key = next((i for i, word in enumerate(args) if _guarded_key(word)), None)
     if key is None or any(word in _CONFIG_READS for word in args[:key]):
         return allow()
     alias = args[key].lower().startswith("alias.")
     removes = any(word in _CONFIG_REMOVES for word in args[:key])
+    outer = bool(_CONFIG_OUTER.intersection(args[:key]))
     if (alias and removes) or (outer and not alias):
         return allow()
     clone = _clone(repository)
@@ -866,15 +869,18 @@ def _judge_config(args: list[str], repository: str | None) -> Decision:
             "A git alias of commit hides the options of each later commit, such "
             "as --no-verify, from guard_git. Run git commit by its name."
         )
-    value = next((word for word in args[key + 1 :] if not word.startswith("-")), None)
-    if value is None or _at_hooks(value, clone):
+    # git stops at the key for options, so a value such as ``--global`` is
+    # the path it stores.
+    value = args[key + 1] if key + 1 < len(args) else None
+    if value is None or (not value.startswith("-") and _at_hooks(value, clone)):
         return allow()
     return _deny_hooks_path()
 
 
-def _moves_core(args: list[str]) -> bool:
-    """Return True when ``git config`` *args* remove or rename the ``core`` section.
+def _moves_core(args: list[str]) -> int | None:
+    """Return where ``git config`` *args* remove or rename the ``core`` section.
 
+    Return the index of the word that does it, or None when no word does.
     A rename to ``core`` counts too, because the section it renames can
     hold a ``hooksPath`` that comes after the one of ``core``.
     """
@@ -882,8 +888,8 @@ def _moves_core(args: list[str]) -> bool:
         if word in _CONFIG_SECTION_MOVES:
             names = args[index + 1 : index + 3 if "rename" in word else index + 2]
             if any(name.lower() == "core" for name in names):
-                return True
-    return False
+                return index
+    return None
 
 
 def _guarded_key(word: str) -> bool:
