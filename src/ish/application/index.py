@@ -7,6 +7,7 @@ files that no longer exist.
 
 import hashlib
 import logging
+import time
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -35,6 +36,15 @@ log = logging.getLogger(__name__)
 # landed only at the end left a reader seeing 0 files for a 2 h 43 m
 # run.
 EMBED_BATCH = 64
+
+# Parse for at most this many seconds before the run embeds and writes
+# the files it parsed. A tree that parses inside it runs as one parse
+# and one embedding, so the progress line knows the whole total and the
+# time left: 10,000 files of a firmware tree parse in 14 s. docling
+# reads a PDF at 2 to 3 s a page, and a run that parsed every PDF first
+# wrote no vector for hours. The bound adds no write transaction: a run
+# still writes one for each file and one for each batch of vectors.
+PARSE_SECONDS = 30.0
 
 
 def embed_text(chunk: Chunk) -> str:
@@ -107,6 +117,7 @@ class Index:
         chunking: str = "",
         windowed: Callable[[Chunk], bool] = _no_windows,
         after_refresh: Callable[[Path, Collection[Path]], None] | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._scanner = scan
         self._embedder = embedder
@@ -128,6 +139,11 @@ class Index:
         # every path the store holds. A parser that keeps what it read of
         # a file uses it to forget the files the store let go.
         self._after_refresh = after_refresh
+        # Measure how long the run has parsed since it last embedded.
+        self._clock = clock
+        # The vectors this run embedded, the texts it had to embed, and
+        # the texts it reused, over every batch of files so far.
+        self._embedded = self._to_embed = self._reused = 0
         self._report: ProgressCallback = lambda _step: None
 
     def refresh(
@@ -275,47 +291,69 @@ class Index:
     ) -> tuple[dict[Path, list[tuple[Chunk, str]]], int]:
         """Parse stale files, embed unseen texts, and write the result.
 
+        Embed and write the files parsed so far each time the run has
+        parsed for ``PARSE_SECONDS``. A slow parser then holds back no
+        file before it, a search finds each batch as it lands, and a run
+        that stops keeps every batch it wrote.
+
         Stamp a file that yields no chunks, so that a file holding
         nothing to index is read once rather than on every refresh.
         Skip only a file that could not be read, because nothing was
         learned about it and the next run must ask again.
         """
         parsed: dict[Path, list[tuple[Chunk, str]]] = {}
+        batch: dict[Path, list[tuple[Chunk, str]]] = {}
         texts: dict[str, str] = {}
         self._windows = {}
+        self._embedded = self._to_embed = self._reused = 0
         self._scanner.prepare(stale)
+        began = self._clock()
 
         for number, path in enumerate(stale, 1):
             if number % 25 == 0 or number == len(stale):
                 self._report(Progress(READ, done=number, total=len(stale)))
             chunks = self._scanner.parse_file(path)
-            if chunks is None:
-                continue
-            entries: list[tuple[Chunk, str]] = []
-            for chunk in chunks:
-                text = embed_text(chunk)
-                digest = content_hash(text)
-                texts[digest] = text
-                entries.append((chunk, digest))
-                if self._windowed(chunk):
-                    window_digests = []
-                    for window in window_texts(chunk):
-                        window_digest = content_hash(window)
-                        texts[window_digest] = window
-                        window_digests.append(window_digest)
-                    if window_digests:
-                        self._windows[digest] = tuple(window_digests)
-            parsed[path] = entries
+            if chunks is not None:
+                parsed[path] = batch[path] = self._entries(chunks, texts)
+            if batch and self._clock() - began >= PARSE_SECONDS:
+                self._embed_and_write(batch, texts, found)
+                batch, texts = {}, {}
+                began = self._clock()
 
-        embedded = self._embed_and_write(parsed, texts, found)
-        return parsed, embedded
+        if batch:
+            self._embed_and_write(batch, texts, found)
+        return parsed, self._embedded
+
+    def _entries(
+        self, chunks: Sequence[Chunk], texts: dict[str, str]
+    ) -> list[tuple[Chunk, str]]:
+        """Return each chunk with its content hash, and add its texts to *texts*.
+
+        Note the window hashes of each windowed chunk, so its file is
+        written only once its windows are stored too.
+        """
+        entries: list[tuple[Chunk, str]] = []
+        for chunk in chunks:
+            text = embed_text(chunk)
+            digest = content_hash(text)
+            texts[digest] = text
+            entries.append((chunk, digest))
+            if self._windowed(chunk):
+                window_digests = []
+                for window in window_texts(chunk):
+                    window_digest = content_hash(window)
+                    texts[window_digest] = window
+                    window_digests.append(window_digest)
+                if window_digests:
+                    self._windows[digest] = tuple(window_digests)
+        return entries
 
     def _embed_and_write(
         self,
         parsed: Mapping[Path, list[tuple[Chunk, str]]],
         texts: Mapping[str, str],
         found: Mapping[Path, FileStamp],
-    ) -> int:
+    ) -> None:
         """Embed the texts the store has never seen, and write as it goes.
 
         Store each batch of vectors as it completes, and write the rows
@@ -323,29 +361,29 @@ class Index:
         index of a large tree runs for hours. Rows that landed only at
         the end left a reader seeing 0 files and 0 chunks for the whole
         of a 2 h 43 m run, and one failed request discarded every row
-        the run had earned. Return how many vectors were embedded.
+        the run had earned. Count the vectors in ``_embedded``, and
+        report the counts of every batch of files of the run so far.
         """
         waiting = self._store.missing_vectors(texts.keys())
-        total = len(waiting)
-        reused = len(texts) - total
+        reused = len(texts) - len(waiting)
+        self._to_embed += len(waiting)
+        self._reused += reused
         if waiting:
-            log.info("Embedding %d new chunks (%d reused)", total, reused)
-            self._report(Progress(EMBED, total=total, reused=reused))
+            log.info("Embedding %d new chunks (%d reused)", len(waiting), reused)
+            self._report(self._embed_step())
 
-        done = 0
         batch: list[str] = []
         unwritten: list[Path] = []
         queued: set[str] = set()
 
         def embed(digests: list[str]) -> None:
-            nonlocal done
             vectors = self._embedder.embed_documents([texts[d] for d in digests])
             self._store.add_vectors(dict(zip(digests, vectors, strict=True)))
             waiting.difference_update(digests)
-            done += len(digests)
-            if total > EMBED_BATCH:
-                log.info("  embedded %d of %d", done, total)
-            self._report(Progress(EMBED, done=done, total=total, reused=reused))
+            self._embedded += len(digests)
+            if self._to_embed > EMBED_BATCH:
+                log.info("  embedded %d of %d", self._embedded, self._to_embed)
+            self._report(self._embed_step())
 
         def needed(path: Path) -> list[str]:
             """Return each hash the rows of *path* need: chunks and windows."""
@@ -385,4 +423,9 @@ class Index:
         if batch:
             embed(batch)
         write_ready()
-        return done
+
+    def _embed_step(self) -> Progress:
+        """Return the embedding step, counted over every batch of the run."""
+        return Progress(
+            EMBED, done=self._embedded, total=self._to_embed, reused=self._reused
+        )
