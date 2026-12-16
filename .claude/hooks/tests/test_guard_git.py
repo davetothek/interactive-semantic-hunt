@@ -12,6 +12,10 @@ from _common import ALLOW, ASK, DENY
 
 HOOK = Path(guard_git.__file__)
 
+# A repository on GitHub, and the endpoint of its refs.
+REPO = "repos/OWNER/REPO"
+REFS = f"{REPO}/git/refs"
+
 
 @pytest.mark.parametrize(
     ("command", "kind", "why"),
@@ -71,6 +75,52 @@ HOOK = Path(guard_git.__file__)
         ("pip install requests", ASK, "dependency"),
         ("uv sync --dev", ALLOW, ""),
         ("uv run poe check", ALLOW, ""),
+        # A gh api write that moves a branch with no push, beside a GET of
+        # the same path.
+        (f"gh api -X PATCH {REFS}/heads/main -f sha=abc", DENY, "gh api"),
+        (f"gh api --method=PATCH /{REFS}/heads/main -f sha=abc", DENY, "gh api"),
+        (f"gh api --method DELETE {REFS}/heads/x", DENY, "gh api"),
+        (f"gh api -XDELETE {REFS}/heads/x", DENY, "gh api"),
+        (f"gh api -iX patch {REFS}/heads/main", DENY, "gh api"),
+        (f"gh api {REFS}/heads/main -f sha=abc", DENY, "gh api"),
+        (f"gh api {REFS} -F ref=refs/heads/x -F sha=abc", DENY, "gh api"),
+        (f"gh api {REFS}/heads/main --input ref.json", DENY, "gh api"),
+        (f"gh api --raw-field=sha=abc {REPO}/git/ref/heads/main", DENY, "gh api"),
+        (f"gh api {REFS}/heads/main --input - <<'EOF'\n{{}}\nEOF", DENY, "gh api"),
+        (f"gh api {REPO}/issues --input - <<'EOF'\n{{}}\nEOF", ALLOW, ""),
+        (f"gh api https://api.github.com/{REFS}/heads/main -X PATCH", DENY, ""),
+        (f"gh api api/v3/{REFS}/heads/main -X PATCH", DENY, "gh api"),
+        (f"gh api {REPO}/issues/1/../../git/refs/heads/main -X PATCH", DENY, ""),
+        ("gh api repos/{owner}/{repo}/git/refs/heads/main -X PATCH", DENY, ""),
+        (f"gh api -H 'Accept: x' -X PATCH {REFS}/heads/main 2>&1", DENY, ""),
+        (f"cd /tmp && gh api -X PATCH {REFS}/heads/main", DENY, "gh api"),
+        (f"gh api {REFS}/heads/main", ALLOW, ""),
+        (f"gh api -X GET {REFS}/heads/main", ALLOW, ""),
+        (f"gh api -X get {REFS}/heads/main", ALLOW, ""),
+        (f"gh api --method PATCH -X GET {REFS}/heads/main", ALLOW, ""),
+        (f"gh api -X GET {REFS} -f per_page=100", ALLOW, ""),
+        (f"gh api --paginate {REFS}/heads --jq '.[].ref'", ALLOW, ""),
+        (f"gh api {REPO}/git/ref/heads/main?x=1", ALLOW, ""),
+        (f"gh api -X POST {REPO}/merges -f base=main -f head=x", DENY, "gh api"),
+        (f"gh api {REPO}/merges -f base=main -f head=x", DENY, "gh api"),
+        (f"gh api {REPO}/merges", ALLOW, ""),
+        (f"gh api -X PUT {REPO}/pulls/7/merge", DENY, "gh api"),
+        (f"gh api {REPO}/pulls/7/merge -f merge_method=merge", DENY, "gh api"),
+        (f"gh api {REPO}/pulls/7/merge", ALLOW, ""),
+        (f"gh api -X PUT {REPO}/branches/main/protection --input p.json", DENY, ""),
+        (f"gh api -X DELETE {REPO}/branches/main/protection", DENY, "gh api"),
+        (f"gh api -X POST {REPO}/branches/a/b/protection/enforce_admins", DENY, ""),
+        (f"gh api {REPO}/branches/main/protection", ALLOW, ""),
+        (f"gh api {REPO}/branches/main/protection/enforce_admins", ALLOW, ""),
+        # A write to another endpoint, and the gh commands of the workflow.
+        (f"gh api -X POST {REPO}/issues -f title=x", ALLOW, ""),
+        (f"gh api {REPO}/pulls/7/comments -f body=x", ALLOW, ""),
+        (f"gh api -X PATCH {REPO}/pulls/7 -f title=x", ALLOW, ""),
+        (f"gh api -X POST {REPO}/merge-queue -f x=y", ALLOW, ""),
+        ("gh api", ALLOW, ""),
+        ("gh pr merge 7 --merge", ALLOW, ""),
+        ("gh pr update-branch 7", ALLOW, ""),
+        ("gh pr create --body-file - < body.md", ALLOW, ""),
         # Not git at all.
         ("ls -la", ALLOW, ""),
         ("echo 'git push origin main'", ALLOW, ""),

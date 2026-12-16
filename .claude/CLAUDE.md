@@ -22,7 +22,8 @@ root. Read `src/` before a substantial change.
 
 Three hooks run on every matching tool call: `route_model` picks the cheapest
 model for a subtask, `guard_git` blocks a push to `main`, a tag push other
-than one merged release, a forced push, a push whose new commits add a
+than one merged release, a forced push, a `gh api` write to the refs,
+a merge, or a branch protection, a push whose new commits add a
 secret or a word of `~/.config/ish/private-words`, a commit that skips the
 git hooks below, and every command that discards uncommitted work, and
 `guard_version` blocks a version bump outside a release branch. `poe hooks`
