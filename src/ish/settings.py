@@ -468,6 +468,17 @@ class Settings:
             metavar="N",
         ),
     )
+    pdf_parser: str = field(
+        default="text",
+        metadata=_opt(
+            INDEXED,
+            "How to read a PDF: text reads the text of each page, in "
+            "milliseconds. docling reads the layout and the cells of each "
+            "table, in seconds a page, and needs the pdf extra. Changing it "
+            "reads every file again.",
+            choices=["text", "docling"],
+        ),
+    )
     doc_windows: bool = field(
         default=False,
         metadata=_opt(

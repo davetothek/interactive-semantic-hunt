@@ -19,6 +19,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from ish.domain.chunk import Chunk
+from ish.domain.location import Location
 
 log = logging.getLogger(__name__)
 
@@ -67,6 +68,11 @@ class SizeLimited:
         ahead = getattr(self._inner, "prefetch", None)
         if ahead is not None:
             ahead(paths)
+
+    def read_place(self, path: Path, data: bytes, place: Location) -> str | None:
+        """Return the text the parser reads at *place* of *data*, if it can."""
+        reader = getattr(self._inner, "read_place", None)
+        return None if reader is None else reader(path, data, place)
 
     def _fit(self, path: Path, chunks: Sequence[Chunk]) -> list[Chunk]:
         out: list[Chunk] = []
@@ -177,6 +183,11 @@ class CountLimited:
         ahead = getattr(self._inner, "prefetch", None)
         if ahead is not None:
             ahead(paths)
+
+    def read_place(self, path: Path, data: bytes, place: Location) -> str | None:
+        """Return the text the parser reads at *place* of *data*, if it can."""
+        reader = getattr(self._inner, "read_place", None)
+        return None if reader is None else reader(path, data, place)
 
     def _collapse(
         self, path: Path, chunks: Sequence[Chunk], source: str

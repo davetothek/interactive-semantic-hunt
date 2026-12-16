@@ -13,7 +13,7 @@ from ish.application.index import (
     embed_text,
     window_texts,
 )
-from ish.application.ports.parser import ParseError
+from ish.application.ports.parser import ParseError, ParserUnavailable
 from ish.application.scan import Scan
 from ish.domain.chunk import Chunk
 
@@ -1103,3 +1103,213 @@ class TestAMovedFileIsFoundThroughTheRefresh:
         stats = build(embedder, store).refresh(tmp_path)
         assert stats.files_removed == 1
         assert set(store.file_stamps()) == {tmp_path / "other.py"}
+
+
+class TestAfterRefresh:
+    """A refresh that changed the store tells what the store holds after it.
+
+    A PDF parser keeps what docling made of each file, and forgets the
+    files the store let go.
+    """
+
+    def _index(self, embedder, store, told: list) -> Index:
+        return Index(
+            scan=Scan(parsers=[LineParser()]),
+            embedder=embedder,
+            vector_store=store,
+            after_refresh=lambda root, stored: told.append((root, set(stored))),
+        )
+
+    def test_a_refresh_that_writes_tells_the_root_and_every_stored_path(
+        self, embedder, store, tmp_path: Path
+    ) -> None:
+        told: list = []
+        (tmp_path / "a.py").write_text("alpha\n")
+        (tmp_path / "b.py").write_text("beta\n")
+        self._index(embedder, store, told).refresh(tmp_path)
+        assert told == [(tmp_path, {tmp_path / "a.py", tmp_path / "b.py"})]
+
+    def test_a_refresh_that_only_removes_tells_too(
+        self, embedder, store, tmp_path: Path
+    ) -> None:
+        told: list = []
+        (tmp_path / "a.py").write_text("alpha\n")
+        (tmp_path / "b.py").write_text("beta\n")
+        index = self._index(embedder, store, told)
+        index.refresh(tmp_path)
+        (tmp_path / "b.py").unlink()
+        index.refresh(tmp_path)
+        assert told[-1] == (tmp_path, {tmp_path / "a.py"})
+
+    def test_a_refresh_that_changed_nothing_tells_nothing(
+        self, embedder, store, tmp_path: Path
+    ) -> None:
+        told: list = []
+        (tmp_path / "a.py").write_text("alpha\n")
+        index = self._index(embedder, store, told)
+        index.refresh(tmp_path)
+        index.refresh(tmp_path)
+        assert len(told) == 1
+
+
+class Waiting:
+    """A parser that cannot run here now, as docling with no extra."""
+
+    language = "pdf"
+    suffixes = frozenset({".pdf"})
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def parse(self, path: Path, source: str) -> Sequence[Chunk]:
+        self.calls += 1
+        raise ParserUnavailable("The pdf extra is not installed.")
+
+
+class Counted(LineParser):
+    """Note each file it reads."""
+
+    def __init__(self) -> None:
+        self.read: list[str] = []
+
+    def parse(self, path: Path, source: str) -> Sequence[Chunk]:
+        self.read.append(path.name)
+        return super().parse(path, source)
+
+
+class TestAParserThatCannotRunDoesNotHoldTheStamp:
+    """A new stamp with a parser that cannot run read every file on every refresh.
+
+    With docling chosen and no extra, 471 files took 0.31 s a refresh
+    against 0.03 s, and each refresh moved the generation of the index,
+    which drops the matrix of every reader. The waiting files stay stale
+    on their own.
+    """
+
+    def _refresh(self, tmp_path: Path, stamp: str, counted, waiting):
+        from ish.adapters.vector_store.sqlite import SqliteVectorStore
+
+        store = SqliteVectorStore(tmp_path / "i.db", model_id="m", root=tmp_path)
+        try:
+            stats = Index(
+                scan=Scan(parsers=[counted, waiting]),
+                embedder=RecordingEmbedder(),
+                vector_store=store,
+                chunking=stamp,
+            ).refresh(tmp_path)
+            return stats, store.chunking(), _generation(tmp_path / "i.db")
+        finally:
+            store.close()
+
+    def test_the_stamp_is_kept_and_a_refresh_after_writes_nothing(
+        self, tmp_path: Path
+    ) -> None:
+        (tmp_path / "a.py").write_text("alpha\n")
+        (tmp_path / "b.py").write_text("beta\n")
+        (tmp_path / "spec.pdf").write_text("%PDF")
+        counted, waiting = Counted(), Waiting()
+        self._refresh(tmp_path, "1", counted, waiting)
+        counted.read.clear()
+
+        stats, stamp, generation = self._refresh(tmp_path, "2", counted, waiting)
+        assert (stats.files_parsed, stamp) == (2, "2")
+        assert sorted(counted.read) == ["a.py", "b.py"]
+
+        counted.read.clear()
+        stats, stamp, again = self._refresh(tmp_path, "2", counted, waiting)
+        assert (stats.files_parsed, stamp, counted.read) == (0, "2", [])
+        assert again == generation
+        # The waiting file is asked about again on each refresh.
+        assert waiting.calls == 3
+
+    def test_an_unreadable_file_still_holds_the_stamp(self, tmp_path: Path) -> None:
+        """A file nobody could read may be the one the new division changes."""
+        (tmp_path / "a.py").write_text("alpha\n")
+        self._refresh(tmp_path, "1", Counted(), Waiting())
+        (tmp_path / "b.py").write_text("beta\n")
+        (tmp_path / "b.py").chmod(0)
+        try:
+            _stats, stamp, _gen = self._refresh(tmp_path, "2", Counted(), Waiting())
+        finally:
+            (tmp_path / "b.py").chmod(0o644)
+        assert stamp == "1"
+
+
+def _generation(db_path: Path) -> int:
+    import sqlite3
+
+    with sqlite3.connect(db_path) as db:
+        row = db.execute("SELECT value FROM meta WHERE key = 'generation'").fetchone()
+    return int(row[0])
+
+
+class Docling(Waiting):
+    """docling: it cannot run until the extra arrives, then it reads."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.ready = False
+
+    def parse(self, path: Path, source: str) -> Sequence[Chunk]:
+        if not self.ready:
+            return super().parse(path, source)
+        self.calls += 1
+        return [Chunk(path, "by docling\n", "section", "pdf", "1 Scope", 1, 1)]
+
+
+class TextPdf(LineParser):
+    language = "pdf"
+    suffixes = frozenset({".pdf"})
+
+
+class TestASwitchedPdfIsReadOnceItsParserRuns:
+    """text, then docling with no extra, then the extra: the PDF is read again.
+
+    The deferring pass recorded the new stamp, and the PDF kept the stamp
+    of its text pass. It was never stale again, and kept its text chunks
+    under the docling stamp until the file changed.
+    """
+
+    def _refresh(self, tmp_path: Path, stamp: str, pdf_parser):
+        from ish.adapters.vector_store.sqlite import SqliteVectorStore
+
+        store = SqliteVectorStore(tmp_path / "i.db", model_id="m", root=tmp_path)
+        try:
+            stats = Index(
+                scan=Scan(parsers=[LineParser(), pdf_parser]),
+                embedder=RecordingEmbedder(),
+                vector_store=store,
+                chunking=stamp,
+            ).refresh(tmp_path)
+            texts = sorted(
+                c.symbol or "" for c in store.chunks() if c.path.suffix == ".pdf"
+            )
+            return stats, _generation(tmp_path / "i.db"), texts
+        finally:
+            store.close()
+
+    def test_the_next_refresh_with_docling_replaces_the_text_chunks(
+        self, tmp_path: Path
+    ) -> None:
+        (tmp_path / "a.py").write_text("alpha\n")
+        (tmp_path / "spec.pdf").write_text("from text\n")
+        self._refresh(tmp_path, "8", TextPdf())
+
+        docling = Docling()
+        stats, switched, texts = self._refresh(tmp_path, "8:pdf=docling", docling)
+        # Search still finds the PDF by its text chunks meanwhile.
+        assert (stats.files_parsed, texts) == (1, ["from text"])
+        for _ in range(2):
+            stats, generation, texts = self._refresh(tmp_path, "8:pdf=docling", docling)
+            assert (stats.files_parsed, generation, texts) == (
+                0,
+                switched,
+                ["from text"],
+            )
+
+        docling.ready = True
+        stats, generation, texts = self._refresh(tmp_path, "8:pdf=docling", docling)
+        assert (stats.files_parsed, texts) == (1, ["1 Scope"])
+        assert generation > switched
+        stats, again, _texts = self._refresh(tmp_path, "8:pdf=docling", docling)
+        assert (stats.files_parsed, again) == (0, generation)

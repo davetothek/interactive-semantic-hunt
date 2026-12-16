@@ -41,6 +41,10 @@ class FileStamp:
     version: str = ""
 
 
+STALE = FileStamp(mtime_ns=-1, size=-1)
+"""A stamp no file has. A file stored under it is read on the next refresh."""
+
+
 @runtime_checkable
 class VectorReader(Protocol):
     """Contract for listing and searching stored chunks."""
@@ -142,6 +146,14 @@ class VectorStore(VectorReader, Protocol):
 
     def remove_files(self, paths: Collection[Path]) -> None:
         """Drop everything held for *paths*, for files that no longer exist."""
+        ...
+
+    def forget_stamps(self, paths: Collection[Path]) -> None:
+        """Store ``STALE`` as the stamp of each of *paths* the store holds.
+
+        Keep the chunks, so a search still finds the file, and the next
+        refresh reads it again.
+        """
         ...
 
     def clear(self) -> None:

@@ -844,8 +844,8 @@ class TestWarmReader:
         seen: list[str] = []
         real = bootstrap.build_parsers
 
-        def counting(settings, files=None):
-            parsers = real(settings, files)
+        def counting(settings, files=None, **options):
+            parsers = real(settings, files, **options)
             for parser in parsers:
                 parse = parser.parse
 
@@ -1504,6 +1504,31 @@ class TestATreeOnAServer:
         assert cited is not None
         assert cited[1] == "# a new first line\n"
         assert "as the index holds it" in caplog.text
+
+    def test_a_file_that_waits_to_be_read_again_reads_the_newest(
+        self, world, caplog
+    ) -> None:
+        """A file stored under STALE holds no version. Asking for one wastes a read."""
+        import sqlite3
+
+        from tests.unit.interfaces.tree_world import WATCHDOG
+
+        with Ish(world.project, settings=world.settings) as ish:
+            ish.index()
+        world.source.put("docs/spec.py", b"# a new first line\n" + WATCHDOG)
+        for index in bootstrap.index_dir(world.settings).glob("*.db"):
+            with sqlite3.connect(index) as db:
+                db.execute(
+                    "UPDATE files SET mtime_ns = -1, size = -1 WHERE path LIKE ?",
+                    ("%/docs/spec.py",),
+                )
+        world.source.reads.clear()
+        with Ish(world.project, settings=world.settings) as ish:
+            cited = ish.cited_lines("specs/docs/spec.py:1")
+        assert cited is not None
+        assert cited[1] == "# a new first line\n"
+        assert world.source.reads == ["docs/spec.py"]
+        assert "as the index holds it" not in caplog.text
 
     def test_the_status_names_the_index_of_the_tree(self, world) -> None:
         with Ish(world.project, settings=world.settings) as ish:

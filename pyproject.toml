@@ -54,6 +54,7 @@ classifiers = [
 # it as an extra.
 dependencies = [
     "numpy>=2.5.2",
+    "pypdfium2>=5.0",
     "pyyaml>=6.0",
     "rich>=13.3.3",
     "textual>=0.70.0",
@@ -94,7 +95,12 @@ gui-gtk = [
     "interactive-semantic-hunt[gui]",
     "pywebview[gtk]>=5.0",
 ]
-
+# Reads a PDF with its tables, through a layout model on the CPU. It
+# brings torch: about 1.6 GB, and about 500 MB of model weights on the
+# first conversion. torch and torchvision are named here only so that
+# the sources below take both from the CPU index of PyTorch. A
+# torchvision built for the CUDA torch fails to load beside the CPU one.
+pdf = ["docling>=2.159,<3", "torch", "torchvision"]
 
 [dependency-groups]
 dev = [
@@ -118,6 +124,22 @@ ish-gui = "ish.interfaces.cli.gui:main"
 
 [tool.uv]
 package = true
+conflicts = [[{ extra = "pdf" }, { extra = "st" }]]
+
+# The default wheels of torch on Linux bring CUDA, about 4 GB more. For
+# the pdf extra, the lock of this repository takes torch and torchvision
+# from the CPU index of PyTorch. The st extra keeps the wheels of PyPI,
+# so the two extras resolve apart and cannot install together. A source
+# does not travel with the package, so docs/configuration.md names the
+# index for an install from PyPI.
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", extra = "pdf" }]
+torchvision = [{ index = "pytorch-cpu", extra = "pdf" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
 
 # The package is the module ish under src/. The backend ships every file
 # under it, so a prompt, an icon, or a client file needs no list of its
@@ -186,6 +208,9 @@ include = [
     "src/ish/adapters/embedder/llama_cpp.py",
     "src/ish/adapters/embedder/sentence_transformer.py",
     "src/ish/adapters/authenticator/ldap.py",
+    # docling comes with the pdf extra, and only its child process
+    # imports it.
+    "src/ish/adapters/parser/pdf/_child.py",
     # pywebview comes with the gui-qt and gui-gtk extras alone.
     "src/ish/interfaces/gui/app.py",
     # cairosvg and Pillow come through uvx, for this one script.
