@@ -6,10 +6,12 @@ to get past it can do so. The git hooks of ``.githooks`` and the
 ``secrets`` workflow of CI back it up. The guard denies these commands:
 
 - A push to ``main`` or ``master``: a target or a refspec that names the
-  branch, or a push of ``HEAD`` or a bare ``git push`` while the branch
-  is checked out.
-- A forced push: ``--force``, ``-f``, or a refspec that starts with
-  ``+``. The guard asks before ``--force-with-lease``.
+  branch, with or without ``refs/heads/``, a push of ``HEAD`` or a bare
+  ``git push`` while the branch is checked out, and ``--all`` or
+  ``--mirror``.
+- A forced push with ``--force``, ``-f``, or a refspec that starts with
+  ``+``. The guard asks before ``--force-with-lease``, and does not deny
+  it.
 - A push of a tag, which publishes to PyPI or to the Marketplace. One
   release tag ``vX.Y.Z`` may go alone, when its commit is on
   ``origin/main`` and its ``pyproject.toml`` declares ``X.Y.Z``. One tag
@@ -28,8 +30,11 @@ to get past it can do so. The git hooks of ``.githooks`` and the
   the top of the main checkout counts too. The guard judges these only
   in a clone whose top holds ``.githooks/pre-commit``, so another
   repository keeps its own hooks.
-- A command that discards uncommitted work. A model once reverted its
-  own unfinished rewrite with ``git checkout -- file``.
+- These commands, which discard uncommitted work: ``git checkout --
+  <path>``, ``git checkout .``, ``git restore <path>`` without
+  ``--staged`` alone, ``git reset --hard``, ``git stash drop`` and
+  ``clear``, and ``git clean -f`` or ``--force``. A model once reverted its own
+  unfinished rewrite with ``git checkout -- file``.
 - A ``gh api`` call that writes the refs, a merge, or a branch
   protection. Such a call can move ``main`` with no push.
 
@@ -37,12 +42,17 @@ The guard asks before a command that adds a dependency, as the rule of
 the repository says.
 
 The guard splits a line into commands at ``;``, ``&&``, ``||``, ``|``,
-``&``, and each new line, outside quotes and parentheses. It drops each
-comment and each heredoc body, because a body is text, such as a commit
-message. It judges the git or gh command at the start of each command,
-after any ``NAME=value``. ``git -C dir`` names the repository. After a
-``cd``, the repository of a later command is unknown. A command that the
-guard cannot read, or whose check fails, is allowed.
+``&``, each new line, and the parentheses of a subshell, outside quotes
+and substitutions. It drops each comment and each heredoc body, because
+a body is text, such as a commit message. It judges the git or gh
+command at the start of each command, after any shell word such as
+``then`` or ``{`` and any ``NAME=value``. ``git -C dir`` names the
+repository. A ``cd`` with one literal path moves the directory of each
+later command. After any other ``cd``, the repository is unknown.
+
+A command that the guard cannot read is allowed. When a check fails, or
+the repository is unknown, the guard allows the command, except a tag
+push. The guard denies each tag push that it cannot check.
 """
 
 import json
@@ -126,6 +136,9 @@ _CONFIG_OUTER = frozenset({"--global", "--system"})
 # A ``git config`` word that removes a key.
 _CONFIG_REMOVES = frozenset({"--unset", "--unset-all", "unset"})
 
+# The options of ``git push`` whose value can follow in the next word.
+_PUSH_VALUES = frozenset({"-o", "--push-option", "--repo", "--receive-pack"})
+
 # The options of git before the subcommand whose value is the next word.
 _GIT_VALUES = frozenset(
     {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"}
@@ -196,10 +209,22 @@ _GH_API_GUARDED = re.compile(
 DEPENDENCY_COMMANDS = (
     ("uv", "add"),
     ("uv", "remove"),
-    ("uv", "pip"),
+    ("uv", "pip", "install"),
     ("pip", "install"),
     ("pip3", "install"),
     ("poetry", "add"),
+)
+
+# The words of the shell that can come before a command.
+_LEADING = frozenset({"do", "then", "else", "if", "elif", "while", "until", "{", "!"})
+
+# A command that the guard can judge: its first word, after any leading
+# word of ``_LEADING`` or ``NAME=value``. A segment that does not match
+# skips shlex, which is slow on a long argument.
+_JUDGED = re.compile(
+    r"(?:(?:do|then|else|if|elif|while|until|\{|!"
+    r"|[A-Za-z_]\w*=(?:\"[^\"]*\"|'[^']*'|[^\s'\"])*)\s+)*"
+    r"(?:git|gh|uv|pip3?|poetry|cd|pushd|popd)(?:\s|$)"
 )
 
 
@@ -208,7 +233,9 @@ def judge(command: str, cwd: str | None = None) -> Decision:
     where: str | None = cwd or os.getcwd()
     worst = allow()
     for segment in _segments(command):
-        words = _words(segment)
+        if not _JUDGED.match(segment):
+            continue
+        words = _command(_words(segment))
         try:
             verdict = _judge_words(words, where)
         except Exception:
@@ -217,8 +244,30 @@ def judge(command: str, cwd: str | None = None) -> Decision:
             verdict = allow()
         worst = _stricter(worst, verdict)
         if words[:1] and words[0] in _MOVES:
-            where = None
+            where = _moved(where, words)
     return worst
+
+
+def _command(words: list[str]) -> list[str]:
+    """Return the words of a command without a leading shell word or assignment."""
+    while words and (words[0] in _LEADING or _ASSIGNMENT.match(words[0])):
+        words = words[1:]
+    return words
+
+
+def _moved(where: str | None, words: list[str]) -> str | None:
+    """Return the directory after a ``cd``, or None when the guard cannot tell.
+
+    The guard resolves only ``cd`` with one literal path, absolute or
+    relative to *where*. A path with ``$``, ``~``, or a backtick, and each
+    other move, leaves the directory unknown.
+    """
+    if where is None or words[0] != "cd" or len(words) != 2:
+        return None
+    path = words[1]
+    if path == "-" or any(char in path for char in "$~`"):
+        return None
+    return os.path.normpath(os.path.join(where, path))
 
 
 def _stricter(first: Decision, second: Decision) -> Decision:
@@ -230,12 +279,16 @@ def _stricter(first: Decision, second: Decision) -> Decision:
 def _segments(line: str) -> list[str]:
     """Split *line* into its commands, without comments and heredoc bodies.
 
-    A separator splits only outside quotes and parentheses, so the text
-    of ``"$(cat <<'EOF' ... EOF)"`` stays one word of its command. Inside
+    A separator splits only outside quotes and substitutions, so the text
+    of ``"$(cat <<'EOF' ... EOF)"`` stays one word of its command. The
+    parentheses of a subshell split like a separator. ``<<`` inside
+    ``$((...))`` or ``((...))`` is a shift, not a heredoc. Inside
     ``$'...'`` a backslash escapes the next character.
     """
     segments: list[str] = []
     current: list[str] = []
+    # Each open quote or group: a quote, "(" for a substitution, "a" for
+    # arithmetic, and "s" for a subshell.
     stack: list[str] = []
     pending: list[tuple[str, bool]] = []
     boundary = True
@@ -250,9 +303,15 @@ def _segments(line: str) -> list[str]:
     while index < len(line):
         char = line[index]
         top = stack[-1] if stack else ""
+        free = all(entry == "s" for entry in stack)
         step = 1
-        if top in ("'", "$'"):
-            if char == "\\" and top == "$'":
+        if top == "'":
+            end = line.find("'", index)
+            step = (len(line) if end < 0 else end + 1) - index
+            if end >= 0:
+                stack.pop()
+        elif top == "$'":
+            if char == "\\":
                 step = 2
             elif char == "'":
                 stack.pop()
@@ -261,6 +320,9 @@ def _segments(line: str) -> list[str]:
         elif top == '"':
             if char == '"':
                 stack.pop()
+            elif line.startswith("$((", index):
+                stack.append("a")
+                step = 3
             elif line.startswith("$(", index):
                 stack.append("(")
                 step = 2
@@ -271,27 +333,47 @@ def _segments(line: str) -> list[str]:
         elif char in "'\"":
             dollar = current[-1:] == ["$"]
             stack.append("$'" if char == "'" and dollar else char)
+        elif line.startswith("((", index) and (boundary or current[-1:] == ["$"]):
+            stack.append("a")
+            step = 2
+        elif top == "a" and line.startswith("))", index):
+            stack.pop()
+            step = 2
+        elif char == "(" and boundary and free and current[-1:] not in (["<"], [">"]):
+            cut()
+            stack.append("s")
+            index += 1
+            continue
         elif char == "(":
             stack.append("(")
+        elif char == ")" and top == "s":
+            stack.pop()
+            cut()
+            index += 1
+            continue
         elif char == ")" and top == "(":
             stack.pop()
-        elif line.startswith("<<", index) and not line.startswith("<<<", index):
+        elif (
+            "a" not in stack
+            and line.startswith("<<", index)
+            and not line.startswith("<<<", index)
+        ):
             step = _heredoc(line, index, pending)
         elif char == "\n" and pending:
-            if stack:
-                current.append(char)
-            else:
+            if free:
                 cut()
+            else:
+                current.append(char)
             index = _after_bodies(line, index + 1, pending)
             pending = []
             boundary = True
             continue
-        elif not stack and _separates(line, index, current):
+        elif free and _separates(line, index, current):
             cut()
             boundary = True
             index += 1
             continue
-        boundary = not stack and char in _WORD_BREAKS
+        boundary = char in _WORD_BREAKS and all(entry == "s" for entry in stack)
         if top in ("'", "$'", '"') or char == "\\":
             boundary = False
         current.append(line[index : index + step])
@@ -372,10 +454,6 @@ def _words(segment: str) -> list[str]:
 
 def _judge_words(words: list[str], cwd: str | None) -> Decision:
     """Judge the words of one command. A *cwd* of None means it is unknown."""
-    while words and _ASSIGNMENT.match(words[0]):
-        words = words[1:]
-    if not words:
-        return allow()
     for prefix in DEPENDENCY_COMMANDS:
         if tuple(words[: len(prefix)]) == prefix:
             return ask("ask before adding a dependency")
@@ -449,24 +527,26 @@ def _hooks_path_option(options: list[str]) -> str | None:
 
 
 def _judge_push(args: list[str], repository: str | None) -> Decision:
-    positional = [a for a in args if not a.startswith("-")]
+    positional = _push_positional(args)
     targets = positional[1:]
     forced = "--force" in args or any(_FORCE_SHORT.match(a) for a in args)
     if forced or any(target.startswith("+") for target in targets):
         return deny("git push --force rewrites history. Push without it.")
+    if "--all" in args or "--mirror" in args:
+        return deny("git push --all or --mirror also pushes main. Push one branch.")
     if "--tags" in args or "--follow-tags" in args:
         return deny(
             "Pushing tags publishes to PyPI or to the Marketplace. "
             f"Push one release tag alone: git push {RELEASE_REMOTE} vX.Y.Z"
         )
-    for target in targets:
-        # A refspec is ``src:dst``. The destination is what is written.
-        destination = target.rsplit(":", 1)[-1]
+    # A refspec is ``src:dst``. The destination is what is written.
+    destinations = [t.rsplit(":", 1)[-1].removeprefix("refs/heads/") for t in targets]
+    for destination in destinations:
         if destination in PROTECTED_BRANCHES:
             return _deny_protected(destination)
         if _TAG_LIKE.match(destination):
             return _judge_tag_push(positional, repository)
-    pushes_head = not targets or "HEAD" in (t.rsplit(":", 1)[-1] for t in targets)
+    pushes_head = not targets or "HEAD" in destinations
     if pushes_head and repository is not None:
         branch = _git(repository, "symbolic-ref", "--quiet", "--short", "HEAD")
         if branch in PROTECTED_BRANCHES:
@@ -477,6 +557,20 @@ def _judge_push(args: list[str], repository: str | None) -> Decision:
         source = targets[0].split(":", 1)[0] if targets else "HEAD"
         return _judge_content(repository, source or "HEAD")
     return allow()
+
+
+def _push_positional(args: list[str]) -> list[str]:
+    """Return the remote and the refspecs of ``git push`` *args*."""
+    positional: list[str] = []
+    skip = False
+    for word in args:
+        if skip:
+            skip = False
+        elif word in _PUSH_VALUES:
+            skip = True
+        elif not word.startswith("-"):
+            positional.append(word)
+    return positional
 
 
 def _deny_protected(branch: str) -> Decision:
@@ -771,7 +865,9 @@ def _git(repository: str, *args: str) -> str | None:
 
 
 def _judge_checkout(args: list[str]) -> Decision:
-    if "--" in args or "." in args:
+    """Deny a checkout of paths: ``.``, or a path after ``--``."""
+    paths = "--" in args and args.index("--") < len(args) - 1
+    if paths or "." in args:
         return deny(
             "git checkout -- <path> discards uncommitted work. "
             "Use git stash to keep it, or commit first."
@@ -794,7 +890,8 @@ def main() -> int:
     data = read_input()
     if data is None or data.get("tool_name") != "Bash":
         return 0
-    command = data.get("tool_input", {}).get("command", "")
+    tool_input = data.get("tool_input")
+    command = tool_input.get("command") if isinstance(tool_input, dict) else ""
     if not isinstance(command, str):
         return 0
     cwd = data.get("cwd")
