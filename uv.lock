@@ -1025,7 +1025,7 @@ wheels = [
 
 [[package]]
 name = "interactive-semantic-hunt"
-version = "0.18.7"
+version = "0.18.8"
 source = { editable = "." }
 dependencies = [
     { name = "numpy" },
