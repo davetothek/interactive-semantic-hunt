@@ -286,6 +286,183 @@ class TestARequestOutsideTheProtocol:
         assert "token" not in str(caught.value).replace(URL, "")
 
 
+HREF = "https://lfs.example.com/hw/o"
+STORAGE = "https://storage.example.net/bucket/o?signature=secret"
+
+
+def moved(location: str | None, code: int = 302) -> urllib.error.HTTPError:
+    headers = Message()
+    if location is not None:
+        headers["Location"] = location
+    return urllib.error.HTTPError(HREF, code, "Found", headers, io.BytesIO())
+
+
+class TestADownloadFollowsARedirect:
+    """A server can redirect the href of an LFS object, as to object storage.
+
+    A download follows the redirect, as git-lfs does. It sends no
+    credential to an origin other than the one it leaves.
+    """
+
+    def signed(self, server: Server) -> HttpGit:
+        made = HttpGit(URL, credentials=lambda url: ("user", "secret"), opener=server)
+        made._authorization = basic("user", "secret")
+        return made
+
+    @pytest.mark.parametrize("code", [301, 302, 303, 307, 308])
+    def test_each_redirect_code_is_followed(self, code) -> None:
+        server = Server(moved(STORAGE, code), b"object")
+        assert HttpGit(URL, opener=server).send(HREF, None, {}) == b"object"
+        assert [r.full_url for r in server.requests] == [HREF, STORAGE]
+        assert server.requests[1].get_method() == "GET"
+
+    def test_another_origin_gets_no_authorization_of_the_header_map(self) -> None:
+        server = Server(moved(STORAGE), b"object")
+        named = {"authorization": "Bearer token", "X-Kept": "yes"}
+        HttpGit(URL, opener=server).send(HREF, None, named)
+        first, second = server.requests
+        assert first.get_header("Authorization") == "Bearer token"
+        assert second.get_header("Authorization") is None
+        assert second.get_header("X-kept") == "yes"
+
+    def test_another_origin_gets_no_stored_credential(self) -> None:
+        server = Server(moved(STORAGE), b"object")
+        self.signed(server).send(f"{URL}/o", None, {})
+        assert [r.get_header("Authorization") for r in server.requests] == [
+            basic("user", "secret"),
+            None,
+        ]
+
+    def test_the_same_origin_keeps_the_credential(self) -> None:
+        server = Server(moved(f"{URL}/moved/o"), b"object")
+        self.signed(server).send(f"{URL}/o", None, {})
+        assert [r.get_header("Authorization") for r in server.requests] == [
+            basic("user", "secret"),
+            basic("user", "secret"),
+        ]
+
+    def test_the_same_origin_keeps_the_authorization_of_the_header_map(self) -> None:
+        server = Server(moved("https://lfs.example.com:443/other"), b"object")
+        HttpGit(URL, opener=server).send(HREF, None, {"Authorization": "Bearer t"})
+        assert server.requests[1].get_header("Authorization") == "Bearer t"
+
+    def test_an_authorization_dropped_once_stays_dropped(self) -> None:
+        server = Server(moved(STORAGE), moved(HREF), b"object")
+        HttpGit(URL, opener=server).send(HREF, None, {"Authorization": "Bearer t"})
+        assert [r.get_header("Authorization") for r in server.requests] == [
+            "Bearer t",
+            None,
+            None,
+        ]
+
+    def test_a_return_to_the_repository_gets_the_stored_credential(self) -> None:
+        """The token of the header map is gone after another origin.
+
+        The repository origin always gets the credential that git keeps,
+        so a redirect back to it signs the request with that credential.
+        """
+        server = Server(moved(STORAGE), moved(f"{URL}/back"), b"object")
+        made = self.signed(server)
+        assert made.send(f"{URL}/o", None, {"Authorization": "Bearer t"}) == b"object"
+        assert [r.full_url for r in server.requests] == [
+            f"{URL}/o",
+            STORAGE,
+            f"{URL}/back",
+        ]
+        assert [r.get_header("Authorization") for r in server.requests] == [
+            "Bearer t",
+            None,
+            basic("user", "secret"),
+        ]
+
+    @pytest.mark.parametrize(
+        ("location", "reached"),
+        [
+            ("/objects/o2", "https://lfs.example.com/objects/o2"),
+            ("o2?part=1", "https://lfs.example.com/hw/o2?part=1"),
+            ("//storage.example.net/o", "https://storage.example.net/o"),
+        ],
+    )
+    def test_a_relative_location_reads_against_the_address(
+        self, location, reached
+    ) -> None:
+        server = Server(moved(location), b"object")
+        HttpGit(URL, opener=server).send(HREF, None, {})
+        assert server.requests[1].full_url == reached
+
+    def test_a_redirect_from_https_to_http_is_refused(self) -> None:
+        server = Server(moved("http://storage.example.net/o?signature=secret"))
+        with pytest.raises(FileSourceError) as caught:
+            HttpGit(URL, opener=server).send(HREF, None, {"Authorization": "t"})
+        assert str(caught.value) == (
+            "https://lfs.example.com/hw/o redirects from https to plain http"
+        )
+        assert len(server.requests) == 1
+
+    def test_a_redirect_from_http_to_https_is_followed(self) -> None:
+        server = Server(moved(STORAGE), b"object")
+        made = HttpGit(URL, opener=server)
+        assert made.send("http://lfs.example.com/o", None, {}) == b"object"
+
+    def test_five_redirects_are_followed(self) -> None:
+        server = Server(*[moved(HREF)] * 5, b"object")
+        assert HttpGit(URL, opener=server).send(HREF, None, {}) == b"object"
+        assert len(server.requests) == 6
+
+    def test_a_redirect_loop_stops(self) -> None:
+        server = Server(*[moved(HREF)] * 6)
+        with pytest.raises(FileSourceError) as caught:
+            HttpGit(URL, opener=server).send(HREF, None, {})
+        assert str(caught.value) == (
+            "https://lfs.example.com/hw/o sends more than 5 redirects"
+        )
+        assert len(server.requests) == 6
+
+    def test_a_redirect_to_an_address_that_is_not_http_is_refused(self) -> None:
+        server = Server(moved("file:///etc/passwd"))
+        with pytest.raises(FileSourceError) as caught:
+            HttpGit(URL, opener=server).send(HREF, None, {})
+        assert str(caught.value) == (
+            "https://lfs.example.com/hw/o sent an address that is not HTTP"
+        )
+        assert len(server.requests) == 1
+
+    def test_a_redirect_to_an_address_that_cannot_be_read_is_refused(self) -> None:
+        server = Server(moved("https://[x/o"))
+        with pytest.raises(FileSourceError) as caught:
+            HttpGit(URL, opener=server).send(HREF, None, {})
+        assert str(caught.value) == (
+            "https://lfs.example.com/hw/o sent an address that is not valid"
+        )
+        assert len(server.requests) == 1
+
+    def test_a_redirect_with_no_location_fails(self) -> None:
+        server = Server(moved(None))
+        with pytest.raises(FileSourceError, match="hw/o answered 302 Found"):
+            HttpGit(URL, opener=server).send(HREF, None, {})
+
+    def test_a_post_follows_no_redirect(self) -> None:
+        """A redirect of a POST can change the method or send the body again."""
+        server = Server(moved(STORAGE, 307))
+        batch = f"{URL}/info/lfs/objects/batch"
+        with pytest.raises(FileSourceError, match="batch answered 307 Found"):
+            HttpGit(URL, opener=server).send(batch, b"{}", {})
+        assert len(server.requests) == 1
+
+    def test_a_failure_after_a_redirect_names_that_address_with_no_query(self) -> None:
+        server = Server(moved(STORAGE), refusal(403, "Forbidden"))
+        with pytest.raises(FileSourceError) as caught:
+            HttpGit(URL, opener=server).send(HREF, None, {})
+        assert str(caught.value) == (
+            "https://storage.example.net/bucket/o answered 403 Forbidden"
+        )
+
+    def test_the_limit_reaches_each_request(self) -> None:
+        server = Server(moved(STORAGE), b"object")
+        HttpGit(URL, opener=server).send(HREF, None, {}, 7)
+        assert server.limits == [7, 7]
+
+
 class TestARedirectKeepsTheCredential:
     """A redirect never sends the credential to an address the server chose."""
 
@@ -326,6 +503,45 @@ class TestARedirectKeepsTheCredential:
                 server.shutdown()
                 server.server_close()
         assert reached == []
+
+    def test_a_download_follows_a_redirect_with_no_authorization(self) -> None:
+        import threading
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+
+        reached: list[tuple[str, str | None]] = []
+
+        class Storage(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                reached.append((self.path, self.headers.get("Authorization")))
+                self.send_response(200)
+                self.send_header("Content-Length", "6")
+                self.end_headers()
+                self.wfile.write(b"object")
+
+        storage = HTTPServer(("127.0.0.1", 0), Storage)
+        target = f"http://127.0.0.1:{storage.server_address[1]}/bucket/o"
+
+        class Lfs(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                reached.append((self.path, self.headers.get("Authorization")))
+                self.send_response(302)
+                self.send_header("Location", target)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+        lfs = HTTPServer(("127.0.0.1", 0), Lfs)
+        servers = (storage, lfs)
+        for server in servers:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+        href = f"http://127.0.0.1:{lfs.server_address[1]}/lfs/o"
+        made = HttpGit(f"http://127.0.0.1:{lfs.server_address[1]}/repo.git")
+        try:
+            assert made.send(href, None, {"Authorization": "Bearer t"}) == b"object"
+        finally:
+            for server in servers:
+                server.shutdown()
+                server.server_close()
+        assert reached == [("/lfs/o", "Bearer t"), ("/bucket/o", None)]
 
 
 class TestGitCredentials:
