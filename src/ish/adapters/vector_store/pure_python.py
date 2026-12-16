@@ -10,7 +10,7 @@ import re
 from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 
-from ish.application.ports.vector_store import FileStamp
+from ish.application.ports.vector_store import STALE, FileStamp
 from ish.application.ranking import ResultFilter, rank, split_identifier
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
@@ -95,6 +95,12 @@ class PurePythonVectorStore:
             self._stamps.pop(path, None)
             self._chunks.pop(path, None)
             self._windows.pop(path, None)
+
+    def forget_stamps(self, paths: Collection[Path]) -> None:
+        """Store ``STALE`` as the stamp of *paths*, and keep their chunks."""
+        for path in paths:
+            if path in self._stamps:
+                self._stamps[path] = STALE
 
     def clear(self) -> None:
         """Discard every indexed file. Keep the vectors, which are reusable."""

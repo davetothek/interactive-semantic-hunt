@@ -298,3 +298,19 @@ class TestVectorsByHash:
         store = PurePythonVectorStore()
         store.add_vectors({"a": [1.0, 0.0]})
         assert store.vectors(["a", "missing"]) == {"a": [1.0, 0.0]}
+
+
+class TestForgetStamps:
+    """A forgotten stamp keeps the chunks, so a search still finds the file."""
+
+    def test_the_file_keeps_its_chunks_under_the_stale_stamp(self, store) -> None:
+        from ish.application.ports.vector_store import STALE
+
+        store.set_file(Path("a.py"), STAMP, [(make_chunk("f", "a.py"), "h")])
+        store.forget_stamps([Path("a.py"), Path("gone.py")])
+        assert store.file_stamps() == {Path("a.py"): STALE}
+        assert [c.symbol for c in store.chunks()] == ["f"]
+
+    def test_nothing_to_forget_writes_nothing(self, store) -> None:
+        store.forget_stamps([])
+        assert store.file_stamps() == {}

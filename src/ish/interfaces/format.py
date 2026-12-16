@@ -78,12 +78,14 @@ def format_chunk_line(
 
 
 # The Pygments lexer of a language Pygments has no lexer of its own for.
-# AsciiDoc marks text much as Markdown does. An Office file shows its text.
+# AsciiDoc marks text much as Markdown does. An Office file and a PDF show
+# their text.
 LEXERS = {
     "asciidoc": "markdown",
     "docx": "text",
     "pptx": "text",
     "xlsx": "text",
+    "pdf": "text",
 }
 
 

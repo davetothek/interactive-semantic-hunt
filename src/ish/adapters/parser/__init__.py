@@ -48,6 +48,7 @@ from ish.adapters.parser.cpp import cpp_parser
 from ish.adapters.parser.docx import DocxParser
 from ish.adapters.parser.json import json_parser
 from ish.adapters.parser.markdown import markdown_parser
+from ish.adapters.parser.pdf import PdfParser
 from ish.adapters.parser.pptx import PptxParser
 from ish.adapters.parser.python import PythonParser
 from ish.adapters.parser.systemverilog import systemverilog_parser
@@ -101,6 +102,8 @@ PARSERS: dict[str, Language] = {
     "docx": Language(DocxParser, frozenset({"word"}), DOC),
     "pptx": Language(PptxParser, frozenset({"powerpoint"}), DOC),
     "xlsx": Language(XlsxParser, frozenset({"excel"}), CONFIG),
+    # A PDF is read as text by default, or through docling: pdf_parser.
+    "pdf": Language(PdfParser, category=DOC),
     "yaml": Language(yaml_parser, frozenset({"yml"}), CONFIG),
     "json": Language(json_parser, category=CONFIG),
 }
