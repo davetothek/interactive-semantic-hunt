@@ -301,13 +301,16 @@ class AnswerQuestion:
         check_context_chars: int = CONTEXT_CHARS,
         conversation: str = "",
         numbers: SourceNumbers | None = None,
+        prefetch: Callable[[Sequence[Chunk]], None] | None = None,
     ) -> None:
         """Answer from what *search* returns, written by *model*.
 
         Take the search as a function, so the answer reads the same
         indexes, filters, and ranking as every other query. Read the text
         of each chunk through *read*, because a stored index holds where
-        a chunk is and not what it says.
+        a chunk is and not what it says. Name the chunks of each search
+        to *prefetch* before the first read, so a tree on a server sends
+        their files together.
 
         With a *reranker*, let it choose at most *pick* of the chunks the
         search returned, from the start of each, before any is read in
@@ -367,6 +370,7 @@ class AnswerQuestion:
         self._model = model
         self._budget = budget_chars
         self._read = read
+        self._prefetch = prefetch
         self._reranker = reranker
         self._pick = pick
         self._search_chunks = search_chunks
@@ -669,6 +673,9 @@ class AnswerQuestion:
         a copy. Keep a chunk with no readable text: the budget leaves it
         out later and says so.
         """
+        unread = [chunk for chunk in chunks if chunk not in self._texts]
+        if self._prefetch is not None and unread:
+            self._timed(READING, self._prefetch, unread)
         kept: list[Chunk] = []
         for chunk in chunks:
             text = self._read_kept(chunk)

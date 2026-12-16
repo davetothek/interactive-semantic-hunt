@@ -124,6 +124,11 @@ class TestRead:
         made.prepare(["b @x.md"])
         assert len(fake.calls) == 4
 
+    def test_a_prefetch_runs_no_command(self) -> None:
+        made, fake = source()
+        made.prefetch(["a.md", "b.md"], {"a.md": FileStamp(mtime_ns=17, size=1)})
+        assert fake.calls == []
+
     def test_a_read_before_a_listing_uses_the_configured_revision(self) -> None:
         made, fake = source(cat=(0, b"x", b""))
         made.read("a.md")

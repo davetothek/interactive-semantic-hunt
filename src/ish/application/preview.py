@@ -33,6 +33,10 @@ class Reader:
     seconds after the last read of a question. A question then waits for
     the one read of the warm-up in progress at most. Each read of a tree
     from a server can hold a fetch of seconds, so this order matters.
+
+    A question that reads several chunks names them first through
+    ``prefetch``, which calls *prefetch* in the turn of a question, so
+    a tree from a server sends their files in a few requests.
     """
 
     def __init__(
@@ -40,8 +44,10 @@ class Reader:
         read: Callable[[Chunk], str | None],
         quiet: float = QUIET_SECONDS,
         clock: Callable[[], float] = time.monotonic,
+        prefetch: Callable[[Sequence[Chunk]], None] | None = None,
     ) -> None:
         self._read = read
+        self._prefetch = prefetch
         self._quiet = quiet
         self._clock = clock
         self._turn = threading.Condition()
@@ -51,6 +57,15 @@ class Reader:
 
     def __call__(self, chunk: Chunk) -> str | None:
         """Read *chunk* for a question, before the next read of a warm-up."""
+        return self._question(self._read, chunk)
+
+    def prefetch(self, chunks: Sequence[Chunk]) -> None:
+        """Get the files of *chunks* for a question, which reads them next."""
+        if self._prefetch is not None and chunks:
+            self._question(self._prefetch, chunks)
+
+    def _question[T, R](self, call: Callable[[T], R], given: T) -> R:
+        """Run *call* with *given* in the turn of a question."""
         with self._turn:
             self._questions += 1
             try:
@@ -64,7 +79,7 @@ class Reader:
                 raise
             self._reading = True
         try:
-            return self._read(chunk)
+            return call(given)
         finally:
             with self._turn:
                 self._reading = False

@@ -267,20 +267,50 @@ class Files:
         Give the stamp the index holds for each, when Files read that
         way, so a source fetches those versions together.
         """
+        for source, names, stamps in self._by_source(paths):
+            if stamps is None:
+                source.prepare(names)
+            else:
+                source.prepare(names, stamps)
+
+    def prefetch(self, paths: Sequence[Path]) -> None:
+        """Let each source get its files of *paths* now, in as few requests as it can.
+
+        A question reads these files next. Ask for the version the index
+        holds, when Files read that way. Do nothing for a file on the
+        disk. A read of a file that the source did not get fails as it
+        does with no prefetch.
+        """
+        for source, names, stamps in self._by_source(paths):
+            if stamps is None:
+                source.prefetch(names)
+            else:
+                source.prefetch(names, stamps)
+
+    def _by_source(
+        self, paths: Sequence[Path]
+    ) -> list[tuple[FileSource, list[str], dict[str, FileStamp] | None]]:
+        """Return each source with its names of *paths*, in order, and their stamps.
+
+        Give the stamps the index holds, or None when Files do not read
+        the indexed versions.
+        """
+        found: list[tuple[FileSource, list[str], dict[str, FileStamp] | None]] = []
         for root, source in self._mounts.items():
             mine = [p for p in paths if p != root and root in p.parents]
             if not mine:
                 continue
             names = [p.relative_to(root).as_posix() for p in mine]
             if self._indexed is None:
-                source.prepare(names)
+                found.append((source, names, None))
                 continue
             stamps = {}
             for path, name in zip(mine, names, strict=True):
                 stamp = self._indexed(path)
                 if stamp is not None:
                     stamps[name] = stamp
-            source.prepare(names, stamps)
+            found.append((source, names, stamps))
+        return found
 
     def url_of(self, root: Path) -> str:
         """Return the address of the source at *root*."""

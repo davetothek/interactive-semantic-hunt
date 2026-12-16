@@ -66,6 +66,8 @@ class FileReader(Protocol):
 
     A parser that reads other files takes a reader in a ``files``
     attribute, so a tree from a source reads its includes from there.
+    Such a parser can also offer ``prefetch(paths)``, which gets the files
+    that a parse of *paths* reads, in as few requests as the reader can.
     """
 
     def read_bytes(self, path: Path) -> bytes:
@@ -76,6 +78,15 @@ class FileReader(Protocol):
         """Return a value that changes when *path* changes, or None when unknown.
 
         Raise ``OSError`` when the file is not there.
+        """
+        ...
+
+    def prefetch(self, paths: Sequence[Path]) -> None:
+        """Get the files at *paths* before the reads that ask for them.
+
+        A reader of a file on the disk does nothing. Raise no error: a
+        read of a file that the prefetch did not get fails as it does
+        with no prefetch.
         """
         ...
 

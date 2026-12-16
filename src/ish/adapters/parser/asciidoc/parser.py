@@ -9,6 +9,7 @@ between lines of the file and keeps each table piece readable.
 
 import logging
 import re
+from collections.abc import Sequence
 from pathlib import Path
 
 from ish.adapters.parser._limits import MAX_CHUNK_CHARS
@@ -66,6 +67,10 @@ class AsciiDocParser(SectionParser):
     def files(self, reader: FileReader) -> None:
         # build_parsers() sets the reader of the session here.
         self._expander.reader = reader
+
+    def prefetch(self, paths: Sequence[Path]) -> None:
+        """Get the files that the includes of *paths* read, one level a request."""
+        self._expander.prefetch(paths)
 
     def _blocks(
         self, lines: list[str], expanded: list[str], start: int, end: int
