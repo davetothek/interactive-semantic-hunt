@@ -198,6 +198,9 @@ _FORCE_SHORT = re.compile(r"^-[a-zA-Z]*f[a-zA-Z]*$")
 # Where one shell command ends and the next starts.
 _SEGMENT = re.compile(r"\s*(?:&&|\|\||;|\||\n)\s*")
 
+# The characters after which a ``#`` starts a word, and so a comment.
+_WORD_BREAKS = frozenset(" \t\n;&|()<>")
+
 # A leading ``NAME=value`` that sets an environment variable.
 _ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
@@ -1351,11 +1354,43 @@ def _read_bodies(
 
 
 def _tokens(segment: str) -> list[str]:
+    segment = _without_comment(segment)
     try:
         return shlex.split(segment)
     except ValueError:
         # An unbalanced quote. Judge the words as they stand.
         return segment.split()
+
+
+def _without_comment(segment: str) -> str:
+    """Return *segment* without the comment that the shell drops.
+
+    A ``#`` starts a comment only at the start of a word, outside quotes
+    and not after a backslash. In ``a#b`` or ``$#`` it is part of a word.
+    shlex starts a comment at each ``#``, so it cannot do this.
+    """
+    if "#" not in segment:
+        return segment
+    quote = ""
+    escaped = False
+    boundary = True
+    for index, char in enumerate(segment):
+        literal = escaped or bool(quote)
+        if escaped:
+            escaped = False
+        elif quote:
+            if char == quote:
+                quote = ""
+            elif char == "\\" and quote == '"':
+                escaped = True
+        elif char == "\\":
+            escaped = True
+        elif char in "'\"":
+            quote = char
+        elif char == "#" and boundary:
+            return segment[:index]
+        boundary = not literal and not quote and char in _WORD_BREAKS
+    return segment
 
 
 def main() -> int:
