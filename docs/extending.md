@@ -27,6 +27,10 @@ A parser of a file that is not text, such as an Office file, sets
 the bytes of the file. Its chunks set `place` to the location a reader
 knows, such as a slide, and the line ranges only tell the chunks apart.
 
+A parser whose parse of one file can take many seconds sets `slow = True`.
+An index run then writes the files it parsed before each parse of that
+parser. A parser that does not set `slow` is not slow.
+
 A parser that belongs to one project rather than to ish goes in
 `~/.config/ish/parsers/` as a module with a `parser()` function. It joins the
 same table at run time, may declare `aliases` and a `category` of its own, and

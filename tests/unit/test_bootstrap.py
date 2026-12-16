@@ -2611,6 +2611,31 @@ class TestThePdfParser:
         assert parser.pdf_parser == "docling"
         assert parser.kept.folder == tmp_path / "docling"
 
+    def test_the_scan_reads_docling_as_slow_through_the_wrappers(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        from ish.adapters.parser.pdf import _convert
+        from ish.adapters.parser.pdf import parser as parser_module
+
+        # docling is installed, and its reader does not rest.
+        monkeypatch.setattr(_convert.importlib.util, "find_spec", lambda n: object())
+        monkeypatch.setattr(parser_module, "OUTAGES", parser_module.Outages())
+        pdf = tmp_path / "spec.pdf"
+        for reader, slow in (("text", False), ("docling", True)):
+            settings = Settings(
+                pdf_parser=reader, cache_dir=str(tmp_path), languages=("pdf",)
+            )
+            assert bootstrap.build_scan(settings, tmp_path).slow(pdf) is slow
+
+    def test_a_parser_that_answers_is_not_slow(self, tmp_path) -> None:
+        from ish.application.ports.parser import is_slow
+
+        settings = Settings(
+            pdf_parser="docling", cache_dir=str(tmp_path), languages=("pdf",)
+        )
+        (wrapped,) = bootstrap.build_parsers(settings, answering=True)
+        assert is_slow(wrapped) is False
+
     def test_a_refresh_prunes_the_kept_documents(self, tmp_path) -> None:
         """A document that no indexed PDF names any more is deleted."""
         from ish.adapters.parser.pdf._kept import KeptDocuments

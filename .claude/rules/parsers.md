@@ -12,7 +12,9 @@ paths:
    `architecture.md`. The parser declares `language`, `suffixes` with the leading dot, and
    `parse(path, source) -> Sequence[Chunk]`. That is the whole `Parser` port.
    A parser of a file that is not text also sets `binary = True` and
-   defines `parse_bytes(path, data)`, the `BinaryParser` port.
+   defines `parse_bytes(path, data)`, the `BinaryParser` port. A parser
+   whose parse of one file can take many seconds sets `slow = True`.
+   `SizeLimited` and `CountLimited` pass both on.
 2. Add one `PARSERS` entry in `__init__.py`. The entry carries the aliases a
    reader may type and the category the language holds: `code`, `doc`, or
    `config`.
