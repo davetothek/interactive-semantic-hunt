@@ -38,12 +38,14 @@ log = logging.getLogger(__name__)
 EMBED_BATCH = 64
 
 # Parse for at most this many seconds before the run embeds and writes
-# the files it parsed. A tree that parses inside it runs as one parse
-# and one embedding. The progress line then knows the whole total and
-# the time left. 10,000 files of a firmware tree parse in 14 s. docling
-# reads a PDF at 2 to 3 s a page. A run writes one transaction for each
-# file and one for each batch of vectors. Each bound can add one more,
-# for a partial batch of vectors.
+# the files it parsed. The run also writes them before each file of a
+# parser that sets ``slow``. A tree that parses inside the bound runs as
+# one parse and one embedding. The progress line then knows the whole
+# total and the time left. 10,000 files of a firmware tree parse in
+# 14 s. docling reads a PDF at 2 to 3 s a page. A run writes one
+# transaction for each file and one for each batch of vectors. Each
+# write before the bound or a slow file can add one more, for a partial
+# batch of vectors.
 PARSE_SECONDS = 30.0
 
 
@@ -291,10 +293,11 @@ class Index:
     ) -> tuple[dict[Path, list[tuple[Chunk, str]]], int]:
         """Parse stale files, embed unseen texts, and write the result.
 
-        Embed and write the files parsed so far each time the run has
-        parsed for ``PARSE_SECONDS``. A slow parser then holds back no
-        file before it, a search finds each batch as it lands, and a run
-        that stops keeps every batch it wrote.
+        Before each parse, embed and write the files parsed so far when
+        the run has parsed for ``PARSE_SECONDS``. Also write them before
+        the parse of a file whose parser is slow. No parse then holds
+        back a file parsed before it. A search finds each batch as it
+        lands, and a run that stops keeps every batch it wrote.
 
         Stamp a file that yields no chunks, so that a file holding
         nothing to index is read once rather than on every refresh.
@@ -310,19 +313,19 @@ class Index:
         began = self._clock()
 
         for number, path in enumerate(stale, 1):
-            if number % 25 == 0 or number == len(stale):
+            due = self._clock() - began >= PARSE_SECONDS or self._scanner.slow(path)
+            wrote = bool(batch) and due
+            if wrote:
+                self._embed_and_write(batch, texts, found)
+                batch, texts = {}, {}
+                began = self._clock()
+            # Report a read step after each write too, so the busy line
+            # does not count the next parse as time spent to embed.
+            if wrote or number % 25 == 0 or number == len(stale):
                 self._report(Progress(READ, done=number, total=len(stale)))
             chunks = self._scanner.parse_file(path)
             if chunks is not None:
                 parsed[path] = batch[path] = self._entries(chunks, texts)
-            if batch and self._clock() - began >= PARSE_SECONDS:
-                self._embed_and_write(batch, texts, found)
-                batch, texts = {}, {}
-                began = self._clock()
-                # Say that the run reads again, so the busy line does
-                # not count the next parse as time spent to embed.
-                if number < len(stale):
-                    self._report(Progress(READ, done=number, total=len(stale)))
 
         if batch:
             self._embed_and_write(batch, texts, found)

@@ -55,6 +55,11 @@ class SizeLimited:
         self.suffixes = inner.suffixes
         self.binary = getattr(inner, "binary", False)
 
+    @property
+    def slow(self) -> bool:
+        """Return True when a parse of one file by the parser can take many seconds."""
+        return bool(getattr(self._inner, "slow", False))
+
     def parse(self, path: Path, source: str) -> Sequence[Chunk]:
         """Parse, then divide whatever came back too large to read."""
         return self._fit(path, self._inner.parse(path, source))
@@ -165,6 +170,11 @@ class CountLimited:
         self.language = inner.language
         self.suffixes = inner.suffixes
         self.binary = getattr(inner, "binary", False)
+
+    @property
+    def slow(self) -> bool:
+        """Return True when a parse of one file by the parser can take many seconds."""
+        return bool(getattr(self._inner, "slow", False))
 
     def parse(self, path: Path, source: str) -> Sequence[Chunk]:
         """Parse, and collapse a file that yields more than the limit."""

@@ -32,6 +32,11 @@ class Parser(Protocol):
     """Accept source text and produce Chunk objects.
 
     Any concrete parser adapter must satisfy this interface.
+
+    A parser may also set ``slow`` to True when a parse of one file can
+    take many seconds, such as docling on a PDF. An index run then
+    writes the files it parsed before it starts such a parse. A parser
+    that does not set ``slow`` is not slow. Read it with ``is_slow()``.
     """
 
     language: str
@@ -103,3 +108,8 @@ class FileReader(Protocol):
 def is_binary(parser: Parser) -> bool:
     """Return True when *parser* reads the bytes of a file, not its text."""
     return bool(getattr(parser, "binary", False))
+
+
+def is_slow(parser: Parser) -> bool:
+    """Return True when a parse of one file by *parser* can take many seconds."""
+    return bool(getattr(parser, "slow", False))

@@ -73,3 +73,21 @@ class TestBinaryParser:
         from ish.application.ports.parser import is_binary
 
         assert not is_binary(FakeParser())
+
+
+class TestSlowParser:
+    """Verify a parser may say that a parse of one file can take long."""
+
+    class Slow(FakeParser):
+        slow = True
+
+    def test_a_parser_that_sets_slow_is_slow(self) -> None:
+        from ish.application.ports.parser import Parser, is_slow
+
+        assert isinstance(self.Slow(), Parser)
+        assert is_slow(self.Slow())
+
+    def test_a_parser_with_no_hint_is_not_slow(self) -> None:
+        from ish.application.ports.parser import is_slow
+
+        assert not is_slow(FakeParser())

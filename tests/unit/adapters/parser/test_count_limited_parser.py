@@ -211,3 +211,17 @@ class TestAReadOfAPlaceReachesTheParser:
 
     def test_a_parser_without_one_has_no_text(self) -> None:
         assert CountLimited(Fake()).read_place(Path("/p/a.pdf"), b"x", "here") is None
+
+
+class Slow(Fake):
+    """A parser whose parse of one file can take long."""
+
+    slow = True
+
+
+class TestTheSlowHintReachesTheScan:
+    """Verify the count cap passes on whether the parser is slow."""
+
+    def test_a_slow_parser_stays_slow(self) -> None:
+        assert CountLimited(Slow()).slow is True
+        assert CountLimited(Fake()).slow is False
