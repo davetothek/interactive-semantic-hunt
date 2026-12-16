@@ -110,6 +110,10 @@ class TestCategories:
         holds = categories(PARSERS)
         assert (holds["docx"], holds["pptx"], holds["xlsx"]) == ("doc", "doc", "config")
 
+    def test_a_pdf_is_prose(self) -> None:
+        """A specification or a datasheet, as a Word document is."""
+        assert categories(PARSERS)["pdf"] == "doc"
+
     def test_a_programming_language_holds_code(self) -> None:
         holds = categories(PARSERS)
         assert holds["python"] == "code"

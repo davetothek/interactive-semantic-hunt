@@ -551,6 +551,15 @@ class TestChunkingStamp:
             replace(Settings(), max_chunks=5)
         ) != bootstrap.chunking_stamp(Settings())
 
+    def test_the_default_reader_of_a_pdf_keeps_the_stamp(self) -> None:
+        """An index made before PDFs were read is not read again for them."""
+        assert ":pdf" not in bootstrap.chunking_stamp(Settings(pdf_parser="text"))
+
+    def test_a_change_of_pdf_parser_reads_every_pdf_again(self) -> None:
+        assert bootstrap.chunking_stamp(Settings(pdf_parser="docling")) == (
+            bootstrap.chunking_stamp(Settings()) + ":pdf=docling"
+        )
+
     def test_the_index_is_built_with_the_stamp(self, tmp_path) -> None:
         settings = replace(Settings(), no_cache=True)
         search = bootstrap.build_search(settings, tmp_path)
@@ -1667,10 +1676,15 @@ class TestReader:
         deck = tmp_path / "deck.pptx"
         deck.write_bytes(b"\xffslide one")
         monkeypatch.setattr(
-            bootstrap, "build_parsers", lambda settings, files=None: [Deck()]
+            bootstrap,
+            "build_parsers",
+            lambda settings, files=None, answering=False: [Deck()],
         )
         read = bootstrap.build_reader(Settings())
         assert read(self._chunk(deck, 1, 1, "pptx")) == "\xffslide one"
+        # A chunk the parse no longer has, of a parser that reads no place.
+        gone = Chunk(deck, "", "slide", "pptx", "s", 7, 7, SlideRange(7, 7))
+        assert read(gone) is None
 
     def test_a_file_that_fails_to_parse_reads_its_lines(self, tmp_path: Path) -> None:
         bad = tmp_path / "bad.py"
@@ -1693,8 +1707,8 @@ class TestReader:
         parsed: list[str] = []
         real = bootstrap.build_parsers
 
-        def counting(settings, files=None):
-            parsers = real(settings, files)
+        def counting(settings, files=None, answering=False):
+            parsers = real(settings, files, answering=answering)
             for parser in parsers:
                 parse = parser.parse
 
@@ -2577,3 +2591,122 @@ class TestIncludeOfANestedTree:
         settings = load_settings({"include": ["pkg/"]}, start=nested)
         scan = bootstrap.build_scan(settings, nested)
         assert not scan.accepts(nested / "mod.py")
+
+
+class TestThePdfParser:
+    """The option reaches the parser, and docling keeps its documents."""
+
+    def _pdf(self, settings: Settings):
+        (wrapped,) = bootstrap.build_parsers(replace(settings, languages=("pdf",)))
+        return wrapped._inner._inner
+
+    def test_text_reads_a_pdf_and_keeps_nothing(self) -> None:
+        parser = self._pdf(Settings())
+        assert (parser.pdf_parser, parser.kept) == ("text", None)
+        assert bootstrap.kept_documents(Settings()) is None
+
+    def test_docling_keeps_its_documents_beside_the_indexes(self, tmp_path) -> None:
+        settings = Settings(pdf_parser="docling", cache_dir=str(tmp_path))
+        parser = self._pdf(settings)
+        assert parser.pdf_parser == "docling"
+        assert parser.kept.folder == tmp_path / "docling"
+
+    def test_a_refresh_prunes_the_kept_documents(self, tmp_path) -> None:
+        """A document that no indexed PDF names any more is deleted."""
+        from ish.adapters.parser.pdf._kept import KeptDocuments
+
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        (tree / "a.md").write_text("# A\n\ntext\n")
+        kept = KeptDocuments(tmp_path / "cache" / "docling")
+        kept.keep(tree / "gone.pdf", "gone", b"{}")
+        settings = Settings(
+            pdf_parser="docling", cache_dir=str(tmp_path / "cache"), no_cache=True
+        )
+        search = bootstrap.build_search(settings, tree)
+        try:
+            search._index._embedder = _Fixed()
+            search._index.refresh(tree)
+        finally:
+            search.close()
+        assert kept.load("gone") is None
+
+    def test_text_prunes_every_kept_document_of_the_tree(self, tmp_path) -> None:
+        """A document holds the text of its PDF. Back on text, nothing names it."""
+        from ish.adapters.parser.pdf._kept import KeptDocuments
+
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        (tree / "a.md").write_text("# A\n\ntext\n")
+        kept = KeptDocuments(tmp_path / "cache" / "docling")
+        kept.keep(tree / "a.pdf", "mine", b"{}")
+        kept.keep(tmp_path / "other" / "b.pdf", "theirs", b"{}")
+        settings = Settings(cache_dir=str(tmp_path / "cache"), no_cache=True)
+        search = bootstrap.build_search(settings, tree)
+        try:
+            search._index._embedder = _Fixed()
+            search._index.refresh(tree)
+        finally:
+            search.close()
+        assert kept.load("mine") is None
+        assert kept.load("theirs") == b"{}"
+
+    def test_text_creates_no_folder_of_kept_documents(self, tmp_path) -> None:
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        (tree / "a.md").write_text("# A\n\ntext\n")
+        settings = Settings(cache_dir=str(tmp_path / "cache"), no_cache=True)
+        search = bootstrap.build_search(settings, tree)
+        try:
+            search._index._embedder = _Fixed()
+            search._index.refresh(tree)
+        finally:
+            search.close()
+        assert not (tmp_path / "cache" / "docling").exists()
+
+
+class TestAnAnswerReadsAPdfWithoutDocling:
+    """A question never waits for a conversion. The text of the pages stands in."""
+
+    def _chunk(self, path: Path):
+        from ish.domain.chunk import Chunk
+        from ish.domain.location import PageRange
+
+        return Chunk(path, "", "section", "pdf", "1 Scope", 1, 3, PageRange(2, 2))
+
+    def test_no_kept_document_reads_the_pages_as_text(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        from ish.adapters.parser.pdf import _convert
+        from tests.unit.adapters.parser.pdf.pdf_files import pdf
+
+        real = _convert.read
+        asked: list[str] = []
+
+        def read(mode, data, limits, command=None):
+            asked.append(mode)
+            return real(mode, data, limits, command)
+
+        monkeypatch.setattr(_convert, "read", read)
+        doc = tmp_path / "spec.pdf"
+        doc.write_bytes(pdf([["cover"], ["1 Scope", "words"]]))
+        settings = Settings(pdf_parser="docling", cache_dir=str(tmp_path / "cache"))
+        reader = bootstrap.build_reader(settings)
+        assert reader(self._chunk(doc)) == "1 Scope\nwords\n"
+        assert "docling" not in asked
+
+    def test_a_place_that_cannot_be_read_falls_back(self, tmp_path) -> None:
+        doc = tmp_path / "spec.pdf"
+        doc.write_bytes(b"no pdf at all")
+        settings = Settings(pdf_parser="docling", cache_dir=str(tmp_path / "cache"))
+        assert bootstrap.build_reader(settings)(self._chunk(doc)) is None
+
+
+class _Fixed:
+    model_name = "fixed"
+
+    def embed_documents(self, texts):
+        return [[1.0] for _ in texts]
+
+    def embed_query(self, text):
+        return [1.0]

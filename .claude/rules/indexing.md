@@ -62,7 +62,12 @@ paths:
 - A pass that reads every file again, for a new stamp or `--reindex`,
   never clears the store. Each file keeps its rows until `set_file`
   replaces them. Record the new stamp only after the pass has read every
-  file, so a pass that stops or meets an unreadable file runs again.
+  file, so a pass that stops or meets an unreadable file runs again. A
+  file whose parser cannot run now, `Scan.deferred()`, does not hold the
+  stamp back. `forget_stamps()` stores `STALE` as its stamp and keeps its
+  chunks, so it stays stale on its own and a search still finds it. A
+  `STALE` file of a tree on a server holds no version, so a session
+  reads its newest.
 
 ## The SQLite store
 
@@ -120,7 +125,8 @@ paths:
 
 - The tree of a source of the `sources` option has a root beside the indexes,
   `index_dir/trees/NAME`. The directory stays empty. Never write the text
-  of a file of the tree to disk.
+  of a file of the tree to disk. A docling document in
+  `index_dir/docling/` is the one exception, readable by the user alone.
 - Read every file through `Files`. A path under the root of a tree reads
   from its `FileSource`. Every other path reads from the disk.
 - A session reads a file of a tree at the version its index holds,

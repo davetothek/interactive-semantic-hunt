@@ -12,7 +12,7 @@ recipe for adding one. This module only selects from them.
 
 import logging
 import os
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -48,6 +48,7 @@ from ish.application.ports.language_model import LanguageModel, LanguageModelErr
 from ish.application.ports.link import LinkResolver
 from ish.application.ports.parser import Parser
 from ish.application.ports.vector_store import (
+    STALE,
     FileStamp,
     StoreBusy,
     VectorReader,
@@ -122,13 +123,16 @@ def build_vocabulary(settings: Settings) -> Vocabulary:
     )
 
 
-def build_parsers(settings: Settings, files: Files | None = None) -> list[Parser]:
+def build_parsers(
+    settings: Settings, files: Files | None = None, *, answering: bool = False
+) -> list[Parser]:
     """Return the enabled source parsers.
 
     Build every registered parser when the ``languages`` option is empty.
     Otherwise build only the languages it names, in that order. A parser
     that reads other files reads them through *files*, so a tree from a
-    source reads its includes from there.
+    source reads its includes from there. A parser *answering* a
+    question converts no PDF.
     """
     available = all_parsers(settings)
     # Accept the same spellings the query line accepts, so `--languages c`
@@ -162,12 +166,33 @@ def build_parsers(settings: Settings, files: Files | None = None) -> list[Parser
             cast(Any, built).encodings = settings.encodings
         if files is not None and hasattr(built, "files"):
             cast(Any, built).files = files
+        # A PDF is read as the pdf_parser option says, and docling keeps
+        # what it made of each PDF beside the indexes.
+        if hasattr(built, "pdf_parser"):
+            cast(Any, built).pdf_parser = settings.pdf_parser
+        if hasattr(built, "kept"):
+            cast(Any, built).kept = kept_documents(settings)
+        if answering and hasattr(built, "converts"):
+            cast(Any, built).converts = False
         parsers.append(
             CountLimited(
                 SizeLimited(built, limit=cap), limit=settings.max_chunks, head=cap
             )
         )
     return parsers
+
+
+def kept_documents(settings: Settings) -> Any:
+    """Return the documents docling made of each PDF, or None to keep none.
+
+    Keep them only when docling reads a PDF. They sit beside the
+    indexes, because a document is read again for each answer.
+    """
+    if settings.pdf_parser != "docling":
+        return None
+    from ish.adapters.parser.pdf._kept import KeptDocuments
+
+    return KeptDocuments(index_dir(settings) / "docling")
 
 
 def build_reader(settings: Settings, files: Files | None = None) -> Reader:
@@ -199,7 +224,8 @@ def build_reader(settings: Settings, files: Files | None = None) -> Reader:
 
     reader = files or Files()
     parsers = {
-        parser.language: parser for parser in build_parsers(settings, files=reader)
+        parser.language: parser
+        for parser in build_parsers(settings, files=reader, answering=True)
     }
     parsed: OrderedDict[tuple[Path, object], dict[tuple[int, int], str]] = OrderedDict()
     keep = max(1, settings.ask_files)
@@ -230,6 +256,13 @@ def build_reader(settings: Settings, files: Files | None = None) -> Reader:
         text = (texts or {}).get((chunk.start_line, chunk.end_line))
         if text is not None:
             return text
+        if chunk.place is not None and parser is not None:
+            # A file with no lines whose parse has no such chunk, such as
+            # a PDF with no kept docling document: its parser may still
+            # read the text at the place of the chunk.
+            text = _read_place(parser, chunk, reader)
+            if text is not None:
+                return text
         return read_lines(chunk, settings.encodings, reader)
 
     def prefetch(chunks: Sequence[Chunk]) -> None:
@@ -259,6 +292,18 @@ def build_reader(settings: Settings, files: Files | None = None) -> Reader:
                 log.debug("Could not prefetch the includes of %s", paths, exc_info=True)
 
     return Reader(read, prefetch=prefetch)
+
+
+def _read_place(parser: Parser, chunk: Chunk, files: Files) -> str | None:
+    """Return the text *parser* reads at the place of *chunk*, or None."""
+    reader = getattr(parser, "read_place", None)
+    if reader is None or chunk.place is None:
+        return None
+    try:
+        return reader(chunk.path, files.read_bytes(chunk.path), chunk.place)
+    except Exception:
+        log.debug("Could not read %s at its place", chunk.path, exc_info=True)
+        return None
 
 
 def context_window(settings: Settings) -> int | None:
@@ -305,13 +350,17 @@ def chunking_stamp(settings: Settings) -> str:
     """Name how the settings divide a file into chunks.
 
     Carry every input to the division: the parsers' version, the size
-    cap, and the count cap. An index read under another stamp is read
-    again in full on its next refresh.
+    cap, the count cap, and the reader of a PDF. An index read under
+    another stamp is read again in full on its next refresh.
     """
     from ish.adapters.parser._limits import chars_for
 
     cap = chars_for(settings.context_tokens)
     stamp = f"{CHUNKING_VERSION}:{cap}:{settings.max_chunks}"
+    # docling divides a PDF where text does not, so a change of reader
+    # reads every file again. The default keeps the stamp it had.
+    if settings.pdf_parser != "text":
+        stamp = f"{stamp}:pdf={settings.pdf_parser}"
     # Windows are more vectors of the same chunks, so turning them on or
     # off reads every file again, as a new division would.
     return f"{stamp}:windows" if settings.doc_windows else stamp
@@ -789,7 +838,9 @@ def build_files(settings: Settings, *, indexed: bool = False) -> Files:
     def stamp_in_index(path: Path) -> FileStamp | None:
         # Files ask only about a file under the root of a tree.
         root = next(root for root in indexes if root in path.parents)
-        return SqliteVectorStore.read_stamp(indexes[root], path)
+        stamp = SqliteVectorStore.read_stamp(indexes[root], path)
+        # A file that waits to be read again holds no version to ask for.
+        return None if stamp == STALE else stamp
 
     return Files(sources, stamp_in_index, base=base, places=places, labels=labels)
 
@@ -1258,6 +1309,7 @@ def build_search(
             rebuild=settings.reindex,
             chunking=chunking_stamp(settings),
             windowed=windowed(settings),
+            after_refresh=_kept_prune(settings),
         )
     return Search(
         embedder=embedder,
@@ -1266,6 +1318,24 @@ def build_search(
         hybrid=not settings.no_hybrid,
         keep=keep,
     )
+
+
+def _kept_prune(settings: Settings) -> Callable[[Path, Collection[Path]], None]:
+    """Return what drops the kept documents that no indexed PDF names.
+
+    With the text reader no PDF of the tree names one, so the prune
+    drops every kept document of the tree. A document holds the text of
+    its PDF, and stays on disk no longer than docling reads that PDF.
+    """
+    from ish.adapters.parser.pdf._kept import KeptDocuments
+
+    kept = KeptDocuments(index_dir(settings) / "docling")
+    docling = settings.pdf_parser == "docling"
+
+    def prune(root: Path, stored: Collection[Path]) -> None:
+        kept.prune(root, stored if docling else ())
+
+    return prune
 
 
 def _inside(root: Path, keep: ResultFilter, trees: Sequence[Path] = ()) -> ResultFilter:

@@ -18,6 +18,15 @@ class ParseError(Exception):
     """
 
 
+class ParserUnavailable(Exception):
+    """Raise when a parser cannot run here now, whatever the file holds.
+
+    A missing extra, or a model that did not download, is no fault of
+    the file. The scan does not mark the file as read, so the next
+    refresh reads it again.
+    """
+
+
 @runtime_checkable
 class Parser(Protocol):
     """Accept source text and produce Chunk objects.

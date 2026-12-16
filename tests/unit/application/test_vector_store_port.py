@@ -27,6 +27,9 @@ class FakeVectorStore:
     def remove_files(self, paths: Collection[Path]) -> None:
         return None
 
+    def forget_stamps(self, paths: Collection[Path]) -> None:
+        return None
+
     def chunks(self) -> Sequence[Chunk]:
         return []
 

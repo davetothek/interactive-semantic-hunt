@@ -8,7 +8,13 @@ from typing import cast
 
 from ish.application.files import Files
 from ish.application.globs import SourceGlobs, glob_pattern
-from ish.application.ports.parser import BinaryParser, ParseError, Parser, is_binary
+from ish.application.ports.parser import (
+    BinaryParser,
+    ParseError,
+    Parser,
+    ParserUnavailable,
+    is_binary,
+)
 from ish.application.ports.vector_store import FileStamp
 from ish.domain.chunk import Chunk
 from ish.domain.text import check_encodings, decode
@@ -104,6 +110,8 @@ class Scan:
         self._ignored_by = ignored_by
         self._unreadable: list[Path] = []
         self._unparsed: list[Path] = []
+        # The files the last parse left for a parser that cannot run now.
+        self._deferred: set[Path] = set()
         self._by_suffix: dict[str, Parser] = {}
         for parser in parsers:
             for suffix in parser.suffixes:
@@ -246,10 +254,12 @@ class Scan:
         parser can use, and None when the file could not be read at
         all. The two answers differ for the index: a file that yields
         nothing is described by that answer and is stamped, while a
-        file nobody could read is unknown and is asked about again.
+        file nobody could read is unknown and is asked about again. A
+        parser that cannot run here now leaves the file unknown too.
         Report the reason for either, and continue.
         """
         log.debug("Parsing %s", path)
+        self._deferred.discard(path)
         parser = self._by_suffix[path.suffix]
         binary = is_binary(parser)
         try:
@@ -268,6 +278,20 @@ class Scan:
             self._unparsed.append(path)
             log.info("Cannot parse %s: %s", path, exc)
             return ()
+        except ParserUnavailable as exc:
+            self._unreadable.append(path)
+            self._deferred.add(path)
+            log.info("Cannot parse %s now: %s", path, exc)
+            return None
+
+    def deferred(self, path: Path) -> bool:
+        """Return True when the last parse of *path* waits for a parser to run.
+
+        Such a file is unknown, as a file nobody could read is, but no
+        fault of the file or the disk: a missing extra, a model that did
+        not load.
+        """
+        return path in self._deferred
 
     def discover(self, root: Path) -> list[Path]:
         """Recursively find parseable files, skipping ignored directories.

@@ -279,6 +279,29 @@ class TestTheGuiStaysOutOfASearch:
         )
         assert done.stdout.splitlines()[-1] == ""
 
+    def test_a_search_imports_no_pdf_library(self) -> None:
+        """pypdfium2 and the machinery of docling load only to read a PDF."""
+        done = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import sys\n"
+                "from ish.interfaces.cli import run\n"
+                "try:\n"
+                "    run(['search', 'query', '--version'])\n"
+                "except SystemExit:\n"
+                "    pass\n"
+                "import ish.adapters.parser\n"
+                "heavy = ('pypdfium2', 'docling', 'torch', "
+                "'ish.adapters.parser.pdf._')\n"
+                "print(*sorted(m for m in sys.modules if m.startswith(heavy)))",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert done.stdout.splitlines()[-1] == ""
+
     def test_gui_runs_the_gui_program(self, monkeypatch) -> None:
         from ish.interfaces.cli import gui
 

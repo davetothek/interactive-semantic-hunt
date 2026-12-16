@@ -58,7 +58,7 @@ from ish.adapters.vector_store.sqlite._schema import (
     VECTORS_VERSION,
     WINDOWS_SCHEMA,
 )
-from ish.application.ports.vector_store import FileStamp, StoreBusy
+from ish.application.ports.vector_store import STALE, FileStamp, StoreBusy
 from ish.application.ranking import ResultFilter, rank, split_identifier
 from ish.domain.chunk import Chunk
 from ish.domain.location import location_from_dict
@@ -741,6 +741,18 @@ class SqliteVectorStore:
             self._mark_written()
             self._db.executemany(
                 "DELETE FROM files WHERE path = ?", [(str(p),) for p in paths]
+            )
+
+    def forget_stamps(self, paths: Collection[Path]) -> None:
+        """Store ``STALE`` as the stamp of *paths*, and keep their chunks."""
+        if not paths:
+            return
+        with self._lock, self._db:
+            self._mark_written()
+            self._db.executemany(
+                "UPDATE files SET mtime_ns = ?, size = ?, version = NULL "
+                "WHERE path = ?",
+                [(STALE.mtime_ns, STALE.size, str(p)) for p in paths],
             )
 
     def prune_vectors(self) -> int:

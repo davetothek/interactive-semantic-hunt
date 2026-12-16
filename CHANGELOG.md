@@ -8,6 +8,19 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+
+- ish reads PDF files. A section of the outline of a PDF is one chunk,
+  with the pages it covers, and a PDF with no outline is one chunk a
+  page. The PDF files a tree already holds enter its index on the next
+  refresh. pypdfium2 is a new dependency of every install.
+- `pdf_parser = "docling"` reads the layout of a PDF with docling: each
+  table is a chunk of its own, in Markdown. It needs the `pdf` extra.
+  ish keeps what docling made of each PDF beside the indexes, so an
+  answer reads it again in milliseconds.
+- Each PDF is read in a process of its own, with a limit of memory and
+  time, so a PDF that expands as it is read cannot fill the memory.
+
 ## 0.18.8 - 2026-12-16
 
 ### Fixed
