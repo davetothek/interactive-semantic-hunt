@@ -677,8 +677,11 @@ def _writes_a_branch(args: list[str]) -> bool:
 
     A write is any method other than GET. gh sends GET by default, and
     POST when an option adds a parameter and no option names the method.
+    gh sends the last method it is given. Any method other than GET
+    counts, wherever it stands, so a word that the hook reads in another
+    way cannot hide it.
     """
-    method = None
+    methods: set[str] = set()
     parameters = False
     endpoint = None
     index = 0
@@ -706,11 +709,11 @@ def _writes_a_branch(args: list[str]) -> bool:
             endpoint = word if endpoint is None else endpoint
             continue
         if name in ("-X", "--method"):
-            method = value.upper()
+            methods.add(value.upper())
         parameters = parameters or name in _GH_API_PARAMETERS
     if endpoint is None:
         return False
-    if (method or ("POST" if parameters else "GET")) == "GET":
+    if methods <= {"GET"} and (methods or not parameters):
         return False
     return _GH_API_GUARDED.match(_api_path(endpoint)) is not None
 
@@ -1464,29 +1467,33 @@ def _without_comment(segment: str) -> str:
 
     A ``#`` starts a comment only at the start of a word, outside quotes
     and not after a backslash. In ``a#b`` or ``$#`` it is part of a word.
-    shlex starts a comment at each ``#``, so it cannot do this.
+    shlex starts a comment at each ``#``, so it cannot do this. Inside
+    ``$'...'`` a backslash escapes the next character, so ``$'\\''`` is
+    one word that holds a quote.
     """
     if "#" not in segment:
         return segment
     quote = ""
     escaped = False
     boundary = True
+    dollar = False
     for index, char in enumerate(segment):
         literal = escaped or bool(quote)
         if escaped:
             escaped = False
         elif quote:
-            if char == quote:
-                quote = ""
-            elif char == "\\" and quote == '"':
+            if char == "\\" and quote in ('"', "$'"):
                 escaped = True
+            elif char == quote[-1]:
+                quote = ""
         elif char == "\\":
             escaped = True
         elif char in "'\"":
-            quote = char
+            quote = "$'" if dollar and char == "'" else char
         elif char == "#" and boundary:
             return segment[:index]
         boundary = not literal and not quote and char in _WORD_BREAKS
+        dollar = not literal and char == "$"
     return segment
 
 
