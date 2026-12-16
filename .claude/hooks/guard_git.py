@@ -20,11 +20,14 @@ PreToolUse on Bash. The hook judges these commands:
 - A command that stops the git hooks of ``.githooks``, which scan each
   commit for a secret: ``commit --no-verify``, a ``core.hooksPath`` that
   points away from ``<top>/.githooks``, a commit in a clone that has no
-  such ``core.hooksPath``, a commit with ``GIT_INDEX_FILE``, and an alias
-  of ``git commit``. In a worktree, ``.githooks`` at the top of
-  the main checkout counts too. The hook judges these only in a clone whose
-  top holds ``.githooks/pre-commit``, so another repository keeps its
-  own hooks.
+  such ``core.hooksPath``, a commit with ``GIT_INDEX_FILE``, an alias of
+  ``git commit``, ``git config`` that removes or renames the ``core``
+  section, and ``chmod`` that takes the execute bit from a hook. A
+  ``core.hooksPath`` of the global or the system scope is allowed,
+  because the setting of the clone wins. In a worktree, ``.githooks`` at
+  the top of the main checkout counts too. The hook judges these only in
+  a clone whose top holds ``.githooks/pre-commit``, so another repository
+  keeps its own hooks.
 - A command that discards uncommitted work. A model once reverted its
   own unfinished rewrite with ``git checkout -- file``.
 - A command that adds a dependency. The hook asks first, as the rule of
@@ -35,7 +38,9 @@ git push origin main`` is still a push to main. When the check of one
 segment fails, the hook allows that segment and still judges the others.
 It reads the command that ``env``, ``command``, ``exec``, ``nice``,
 ``nohup``, ``time``, or ``timeout`` runs, the script of ``sh -c`` and of
-``eval``, git by any path, and a git alias that ``-c`` sets.
+``eval``, git by any path, and a git alias that ``-c`` sets. A variable
+that ``export`` or a command of assignments alone sets holds for each
+later command of the line.
 
 The hook does not judge the body of a heredoc that ``git`` or ``gh``
 reads as a message. This is one narrow shape, and ``_data_bodies`` names
@@ -120,6 +125,15 @@ _COMMIT_LONG_VALUES = frozenset(
 # A ``git config`` word that reads a key and writes nothing.
 _CONFIG_READS = frozenset({"--get", "--get-all", "--get-regexp", "get", "list"})
 
+# A ``git config`` word that removes or renames a whole section.
+_CONFIG_SECTION_MOVES = frozenset(
+    {"--remove-section", "--rename-section", "remove-section", "rename-section"}
+)
+
+# A ``git config`` word that names a scope the config of the clone
+# overrides.
+_CONFIG_OUTER = frozenset({"--global", "--system"})
+
 # A ``git config`` word that removes a key.
 _CONFIG_REMOVES = frozenset({"--unset", "--unset-all", "unset", "--remove-section"})
 
@@ -166,10 +180,17 @@ _WRAPPER_LONG_VALUES = frozenset(
 _SHELLS = frozenset({"sh", "bash", "dash", "zsh", "ksh", "mksh", "ash"})
 _SHELL_LONG_VALUES = frozenset({"-o", "+o", "-O", "+O", "--rcfile", "--init-file"})
 
+# The builtins that set a variable for each later command of the line.
+_DECLARES = frozenset({"export", "declare", "typeset", "local", "readonly"})
+
 # How many shells, ``eval`` calls, and git aliases may hold a command.
 # A deeper command is denied, because its reading costs more than it is
 # worth.
 _MAX_DEPTH = 4
+
+# An option cluster of ``chmod``. Any other word that starts with ``-``,
+# such as ``-x``, is a mode.
+_CHMOD_OPTIONS = re.compile(r"^-[Rcfv]+$")
 
 # A short option cluster that carries ``-f``, such as ``-f`` or ``-fu``.
 _FORCE_SHORT = re.compile(r"^-[a-zA-Z]*f[a-zA-Z]*$")
@@ -330,6 +351,7 @@ def _judge_line(
             verdict = allow()
         worst = _stricter(worst, verdict)
         moved = moved or _moves(tokens)
+        env = {**env, **_exported(tokens)}
     return worst
 
 
@@ -337,6 +359,21 @@ def _stricter(first: Decision, second: Decision) -> Decision:
     """Return the decision that constrains more. Deny beats ask beats allow."""
     order = {"allow": 0, "ask": 1, "deny": 2}
     return second if order[second.kind] > order[first.kind] else first
+
+
+def _exported(tokens: list[str]) -> dict[str, str]:
+    """Return the variables that a command gives each later command of the line.
+
+    ``export``, ``declare``, and their kind set a variable for the rest of
+    the line. A command of assignments alone sets a shell variable, which
+    a later ``export`` or ``set -a`` passes on, so it counts too.
+    """
+    if tokens and tokens[0] in _DECLARES:
+        tokens = tokens[1:]
+    elif not all(_ASSIGNMENT.match(word) for word in tokens):
+        return {}
+    pairs = (word.partition("=") for word in tokens if _ASSIGNMENT.match(word))
+    return {name: value for name, _, value in pairs}
 
 
 def _moves(tokens: list[str]) -> bool:
@@ -373,6 +410,12 @@ def _judge_words(
         return deny(
             "gh api writes the refs, a merge, or a branch protection of the "
             "repository. Push a branch and open a PR, or merge with gh pr merge."
+        )
+
+    if program == "chmod" and _stops_a_hook(tokens[1:], cwd):
+        return deny(
+            "chmod takes the execute bit from a git hook of .githooks, and git "
+            "then skips the secret scan of each commit. Keep the hooks executable."
         )
 
     if program != "git":
@@ -793,17 +836,22 @@ def _skips_hooks(args: list[str]) -> bool:
 def _judge_config(args: list[str], repository: str | None) -> Decision:
     """Deny a ``git config`` that stops the secret scan of each commit.
 
-    Such a command moves ``core.hooksPath`` away from ``HOOKS_DIR``, or it
-    defines an alias of ``git commit``, which hides the options of each
-    later commit. Judge only a clone that holds the git hooks, so another
-    repository may set its own hooks.
+    Such a command moves ``core.hooksPath`` away from ``HOOKS_DIR``,
+    removes or renames the ``core`` section that holds it, or defines an
+    alias of ``git commit``, which hides the options of each later commit.
+    A ``core.hooksPath`` of the global or the system scope is allowed,
+    because the setting of the clone wins. Judge only a clone that holds
+    the git hooks, so another repository may set its own hooks.
     """
+    outer = any(word in _CONFIG_OUTER for word in args)
+    if not outer and _moves_core(args):
+        return _deny_hooks_path() if _clone(repository) is not None else allow()
     key = next((i for i, word in enumerate(args) if _guarded_key(word)), None)
     if key is None or any(word in _CONFIG_READS for word in args[:key]):
         return allow()
     alias = args[key].lower().startswith("alias.")
     removes = any(word in _CONFIG_REMOVES for word in args[:key])
-    if alias and removes:
+    if (alias and removes) or (outer and not alias):
         return allow()
     clone = _clone(repository)
     if clone is None:
@@ -822,6 +870,20 @@ def _judge_config(args: list[str], repository: str | None) -> Decision:
     if value is None or _at_hooks(value, clone):
         return allow()
     return _deny_hooks_path()
+
+
+def _moves_core(args: list[str]) -> bool:
+    """Return True when ``git config`` *args* remove or rename the ``core`` section.
+
+    A rename to ``core`` counts too, because the section it renames can
+    hold a ``hooksPath`` that comes after the one of ``core``.
+    """
+    for index, word in enumerate(args):
+        if word in _CONFIG_SECTION_MOVES:
+            names = args[index + 1 : index + 3 if "rename" in word else index + 2]
+            if any(name.lower() == "core" for name in names):
+                return True
+    return False
 
 
 def _guarded_key(word: str) -> bool:
@@ -893,6 +955,85 @@ def _deny_hooks_path() -> Decision:
         "core.hooksPath must point at .githooks, where the secret scan of each "
         f"commit runs. Keep it there: {HOOKS_SETUP}"
     )
+
+
+def _stops_a_hook(args: list[str], cwd: str | None) -> bool:
+    """Return True when ``chmod`` *args* take the execute bit from a git hook.
+
+    A hook is a file in the ``HOOKS_DIR`` of a checkout that holds the
+    secret scan. ``chmod -R`` of such a checkout counts too. A mode from
+    ``--reference`` counts, because the hook cannot read it. A relative
+    path after a ``cd`` cannot be found, so it does not count.
+    """
+    mode = None
+    recursive = False
+    targets: list[str] = []
+    index = 0
+    while index < len(args):
+        word = args[index]
+        index += 1
+        if word == "--":
+            targets.extend(args[index:])
+            break
+        if word.startswith("--reference"):
+            mode = mode if mode is not None else ""
+            if "=" not in word:
+                index += 1
+        elif word.startswith("--"):
+            recursive = recursive or word == "--recursive"
+        elif _CHMOD_OPTIONS.match(word):
+            recursive = recursive or "R" in word
+        elif mode is None:
+            mode = word
+        else:
+            targets.append(word)
+    if mode is None or not _removes_execute(mode):
+        return False
+    for target in targets:
+        if cwd is None and not os.path.isabs(target):
+            continue
+        path = os.path.realpath(os.path.join(cwd or "", target))
+        parts = path.split(os.sep)
+        if HOOKS_DIR in parts:
+            top = os.sep.join(parts[: parts.index(HOOKS_DIR)]) or os.sep
+        elif recursive:
+            top = path
+        else:
+            continue
+        if _holds_hooks(top):
+            return True
+    return False
+
+
+def _removes_execute(mode: str) -> bool:
+    """Return True when a ``chmod`` mode can leave the owner without execute.
+
+    An octal mode counts when it lacks the execute bit of the owner. A
+    symbolic mode counts when its clauses for the owner end without
+    execute. A mode that the hook cannot read counts.
+    """
+    if re.fullmatch(r"[0-7]{1,4}", mode):
+        return not int(mode, 8) & 0o100
+    executes = True
+    for clause in mode.split(","):
+        found = re.fullmatch(r"([ugoa]*)((?:[-+=](?:[ugo]|[rwxXst]*))+)", clause)
+        if found is None:
+            return True
+        who, actions = found.groups()
+        if who and not set(who) & set("ua"):
+            continue
+        for operator, permissions in re.findall(r"([-+=])([ugo]|[rwxXst]*)", actions):
+            given = bool(set(permissions) & set("xX"))
+            if permissions in ("u", "g", "o"):
+                # A copy of other bits can hold execute or not.
+                executes = executes and operator == "+"
+            elif operator == "+":
+                executes = executes or given
+            elif operator == "-":
+                executes = executes and not given
+            else:
+                executes = given
+    return not executes
 
 
 def _judge_tag_push(positional: list[str], repository: str | None) -> Decision:

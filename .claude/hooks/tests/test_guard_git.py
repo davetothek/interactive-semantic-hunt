@@ -732,6 +732,11 @@ class TestScanThatFails:
         assert decision.kind == ALLOW
 
 
+# The variables that point core.hooksPath away from .githooks.
+CONFIG_HOOKS = (
+    "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/x"
+)
+
 # Each rule of a clone that holds the git hooks, beside its nearest
 # allowed neighbor. ``{top}`` stands for the top of the clone.
 HOOK_ROWS = [
@@ -784,7 +789,6 @@ HOOK_ROWS = [
     ("GIT_TRACE=1 git commit -m x", ALLOW, ""),
     ("git config core.hooksPath /tmp/hooks", DENY, "git config core.hooksPath"),
     ("git config core.hooksPath /tmp/.githooks", DENY, "hooksPath"),
-    ("git config --global core.hooksPath ~/hooks", DENY, "hooksPath"),
     ("git config --unset core.hooksPath", DENY, "hooksPath"),
     ("git config unset core.hooksPath", DENY, "hooksPath"),
     ("git config set core.hooksPath /x", DENY, "hooksPath"),
@@ -879,6 +883,77 @@ HOOK_ROWS = [
     ("GIT_INDEX_FILE=/tmp/index sh -c 'git commit -m x'", DENY, "GIT_INDEX_FILE"),
     ("GIT_INDEX_FILE=/tmp/index git add a.py", ALLOW, ""),
     ("GIT_INDEX_FILE=/tmp/index git status", ALLOW, ""),
+    # git config that removes or renames the section of core.hooksPath.
+    ("git config --remove-section core", DENY, "hooksPath"),
+    ("git config remove-section core", DENY, "hooksPath"),
+    ("git config --local --remove-section CORE", DENY, "hooksPath"),
+    ("git config --rename-section core old", DENY, "hooksPath"),
+    ("git config rename-section core old", DENY, "hooksPath"),
+    ("git config --rename-section old core", DENY, "hooksPath"),
+    ("git config --remove-section user", ALLOW, ""),
+    ("git config --rename-section user person", ALLOW, ""),
+    ("git config --rename-section user person core", ALLOW, ""),
+    ("git config --global --remove-section core", ALLOW, ""),
+    # The setting of the clone wins over the global and the system scope.
+    ("git config --global core.hooksPath ~/hooks", ALLOW, ""),
+    ("git config --system core.hooksPath /x", ALLOW, ""),
+    ("git config set --global core.hooksPath /x", ALLOW, ""),
+    ("git config --global --unset core.hooksPath", ALLOW, ""),
+    ("git config --worktree core.hooksPath /x", DENY, "hooksPath"),
+    ("git config --file .git/config core.hooksPath /x", DENY, "hooksPath"),
+    # GIT_CONFIG_* that env sets, or that an earlier command exports.
+    (f"env {CONFIG_HOOKS} git commit -m x", DENY, "hooksPath"),
+    ("env GIT_CONFIG_PARAMETERS=\"'core.hooksPath'='/x'\" git commit", DENY, "hooks"),
+    (f"env {CONFIG_HOOKS} make", DENY, "hooksPath"),
+    ("env GIT_CONFIG_KEY_0=user.name git commit -m x", ALLOW, ""),
+    (f"export {CONFIG_HOOKS} && git commit -m x", DENY, "hooksPath"),
+    (f"export {CONFIG_HOOKS}; git commit -m x", DENY, "hooksPath"),
+    (f"export {CONFIG_HOOKS}\ngit commit -m x", DENY, "hooksPath"),
+    (f"{CONFIG_HOOKS}; export GIT_CONFIG_KEY_0; git commit", DENY, "hooksPath"),
+    ("declare -x GIT_CONFIG_KEY_0=core.hooksPath; git log", DENY, "hooksPath"),
+    ("export GIT_CONFIG_KEY_0=core.hooksPath; sh -c 'git log'", DENY, "hooksPath"),
+    ("export GIT_INDEX_FILE=/tmp/index; git commit -m x", DENY, "GIT_INDEX_FILE"),
+    ("export GIT_CONFIG_KEY_0=alias.ci; git ci -n", DENY, "alias"),
+    ("export GIT_CONFIG_KEY_0=user.name; git commit -m x", ALLOW, ""),
+    ("export GIT_TRACE=1; git commit -m x", ALLOW, ""),
+    ("export NAME=core.hooksPath; git commit -m x", ALLOW, ""),
+    (f"git commit -m x; export {CONFIG_HOOKS}", ALLOW, ""),
+    (f"sh -c 'export {CONFIG_HOOKS}'; git commit -m x", ALLOW, ""),
+    # chmod that takes the execute bit from a git hook.
+    ("chmod -x .githooks/pre-commit", DENY, "chmod"),
+    ("chmod a-x .githooks/commit-msg", DENY, "chmod"),
+    ("chmod u-x,g+x .githooks/pre-commit", DENY, "chmod"),
+    ("chmod 644 .githooks/pre-commit", DENY, "chmod"),
+    ("chmod 0600 .githooks/pre-commit", DENY, "chmod"),
+    ("chmod u=rw .githooks/pre-commit", DENY, "chmod"),
+    ("chmod =r .githooks/pre-commit", DENY, "chmod"),
+    ("chmod u=g .githooks/pre-commit", DENY, "chmod"),
+    ("chmod -v -x .githooks/pre-commit", DENY, "chmod"),
+    ("chmod -x -- .githooks/pre-commit", DENY, "chmod"),
+    ("chmod -x README.md .githooks/pre-commit", DENY, "chmod"),
+    ("chmod -x .githooks/*", DENY, "chmod"),
+    ("chmod -R -x .githooks", DENY, "chmod"),
+    ("chmod -R a-x .", DENY, "chmod"),
+    ("chmod --recursive -x .", DENY, "chmod"),
+    ("chmod -x {top}/.githooks/pre-commit", DENY, "chmod"),
+    ("chmod --reference=README.md .githooks/pre-commit", DENY, "chmod"),
+    ("chmod --reference README.md .githooks/pre-commit", DENY, "chmod"),
+    ("chmod u+rwx,u-x .githooks/pre-commit", DENY, "chmod"),
+    ("chmod 12345 .githooks/pre-commit", DENY, "chmod"),
+    ("env chmod -x .githooks/pre-commit", DENY, "chmod"),
+    ("chmod +x .githooks/pre-commit", ALLOW, ""),
+    ("chmod 755 .githooks/pre-commit", ALLOW, ""),
+    ("chmod -x,+x .githooks/pre-commit", ALLOW, ""),
+    ("chmod u-x,u+x .githooks/pre-commit", ALLOW, ""),
+    ("chmod u+g .githooks/pre-commit", ALLOW, ""),
+    ("chmod go-x .githooks/pre-commit", ALLOW, ""),
+    ("chmod -w .githooks/pre-commit", ALLOW, ""),
+    ("chmod -x scripts/run.sh", ALLOW, ""),
+    ("chmod -x .githooks/../README.md", ALLOW, ""),
+    ("chmod -x .", ALLOW, ""),
+    ("chmod -R -x scripts", ALLOW, ""),
+    ("chmod -x", ALLOW, ""),
+    ("cd /tmp && chmod -x .githooks/pre-commit", ALLOW, ""),
 ]
 
 
@@ -938,6 +1013,9 @@ class TestHooksOfAClone:
             "git config alias.ci commit",
             "GIT_CONFIG_KEY_0=alias.ci git ci",
             "GIT_INDEX_FILE=/tmp/index git commit -m x",
+            "git config --remove-section core",
+            "export GIT_CONFIG_KEY_0=core.hooksPath; git commit -m x",
+            "chmod -x .githooks/pre-commit",
         ],
     )
     def test_a_repository_without_the_hooks_keeps_its_own(
