@@ -1,28 +1,34 @@
-"""Stop a shell command that cannot be undone.
+"""Stop a shell command that cannot be undone, or that publishes a secret.
 
-PreToolUse on Bash. Three groups of commands are judged:
+PreToolUse on Bash. The hook judges these commands:
 
-- A push to the default branch and a forced push are denied. The first
-  breaks the repository's own rule, and the second rewrites history.
-- A push of a tag publishes to PyPI. It is allowed for one release tag
-  ``vX.Y.Z`` alone, when its commit is on ``origin/main`` and its
-  ``pyproject.toml`` declares ``X.Y.Z``. That is the last step of
-  ``/release``, after its pull request merged. A tag ``vscode-vX.Y.Z``
-  publishes the VS Code extension to the Marketplace. It is allowed
-  alone, when its commit is on ``origin/main`` and the manifest of the
-  extension declares ``X.Y.Z``. Every other tag push is denied, and so
-  is one the hook cannot check.
-- A push of a branch is denied when a commit it adds holds what looks
-  like a secret, or a word of the private list, in an added line or in
-  its message. The repository is public. The list is a file outside the
-  repository, ``PRIVATE_WORDS``, so the words it holds stay private.
-- A command that discards uncommitted work is denied. A model once
-  reverted its own unfinished rewrite with ``git checkout -- file``.
-- A command that adds a dependency asks first. The repository's ground
-  rule says so.
+- A push to the default branch, and a forced push. The first breaks the
+  rule of the repository. The second rewrites history.
+- A push of a tag, which publishes to PyPI. One release tag ``vX.Y.Z``
+  may go alone, when its commit is on ``origin/main`` and its
+  ``pyproject.toml`` declares ``X.Y.Z``. This is the last step of
+  ``/release``.
+- A push of a tag ``vscode-vX.Y.Z``, which publishes the VS Code
+  extension to the Marketplace. It may go alone, when its commit is on
+  ``origin/main`` and the manifest of the extension declares ``X.Y.Z``.
+  The hook denies every other tag push, and each one it cannot check.
+- A push of a branch whose new commits add a secret or a word of the
+  private list. ``secret_scan`` reads each message, each added line, and
+  the name of each added file. The repository is public.
+- A command that stops the git hooks of ``.githooks``, which scan each
+  commit for a secret: ``commit --no-verify``, a ``core.hooksPath`` that
+  points away from ``<top>/.githooks``, and a commit in a clone that has
+  no such ``core.hooksPath``. The hook judges these only in a clone whose
+  top holds ``.githooks/pre-commit``, so another repository keeps its
+  own hooks.
+- A command that discards uncommitted work. A model once reverted its
+  own unfinished rewrite with ``git checkout -- file``.
+- A command that adds a dependency. The hook asks first, as the rule of
+  the repository says.
 
-A compound command is judged one segment at a time, so ``cd x && git
-push origin main`` is still a push to main.
+The hook judges a compound command one segment at a time, so ``cd x &&
+git push origin main`` is still a push to main. When the check of one
+segment fails, the hook allows that segment and still judges the others.
 """
 
 import json
@@ -31,7 +37,6 @@ import re
 import shlex
 import subprocess
 import sys
-from pathlib import Path
 
 from _common import Decision, allow, answer, ask, deny, read_input
 
@@ -54,27 +59,40 @@ EXTENSION_MANIFEST = "contrib/vscode/package.json"
 # The version a ``pyproject.toml`` declares.
 _VERSION_LINE = re.compile(r'^version\s*=\s*"([^"]+)"', re.MULTILINE)
 
-# What a secret looks like, by kind. A match names the kind and the
-# commit, never the text, so the deny holds no copy of the secret.
-SECRETS = {
-    "private key": re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
-    "GitHub token": re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_\w{22,})"),
-    "Anthropic key": re.compile(r"\bsk-ant-[A-Za-z0-9_-]{20,}"),
-    "OpenAI key": re.compile(r"\bsk-(?:proj-)?[A-Za-z0-9]{32,}"),
-    "AWS key": re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
-    "Slack token": re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}"),
-    "JSON web token": re.compile(r"\beyJ[\w-]{10,}\.eyJ[\w-]{10,}\."),
-    "password": re.compile(
-        r"(?i)\b(?:password|passwd|secret|api_?key)\s*[:=]\s*[\"'][^\"'\s]{12,}[\"']"
-    ),
-}
+# The directory of the git hooks that scan each commit for a secret,
+# and the one command that sets it up in a clone.
+HOOKS_DIR = ".githooks"
+HOOKS_SETUP = "git config core.hooksPath .githooks"
 
-# The words of the private list, one expression a line, matched in any
-# case. ``#`` starts a comment. ISH_PRIVATE_WORDS names another file.
-PRIVATE_WORDS = Path("~/.config/ish/private-words").expanduser()
+# The short options of ``git commit`` whose value can follow in the
+# next word, and the ones whose value can only follow in the same word.
+_COMMIT_SHORT_VALUES = frozenset("mFCct")
+_COMMIT_SHORT_OPTIONAL = frozenset("Su")
 
-# How long the scan of a push may take, at most, before it gives up.
-SCAN_TIMEOUT = 20
+# The long options of ``git commit`` whose value can follow in the next
+# word.
+_COMMIT_LONG_VALUES = frozenset(
+    {
+        "--message",
+        "--file",
+        "--trailer",
+        "--author",
+        "--date",
+        "--template",
+        "--reuse-message",
+        "--reedit-message",
+        "--fixup",
+        "--squash",
+        "--cleanup",
+        "--pathspec-from-file",
+    }
+)
+
+# A ``git config`` word that reads a key and writes nothing.
+_CONFIG_READS = frozenset({"--get", "--get-all", "--get-regexp", "get", "list"})
+
+# A ``git config`` word that removes a key.
+_CONFIG_REMOVES = frozenset({"--unset", "--unset-all", "unset", "--remove-section"})
 
 RELEASE_REMOTE = "origin"
 RELEASED_FROM = "origin/main"
@@ -116,7 +134,12 @@ def judge(command: str, cwd: str | None = None) -> Decision:
     moved = False
     worst = allow()
     for segment in _SEGMENT.split(command):
-        verdict = _judge_segment(segment, None if moved else where)
+        try:
+            verdict = _judge_segment(segment, None if moved else where)
+        except Exception:
+            # A broken check must not stop the work, and the other
+            # segments of the line are still judged.
+            verdict = allow()
         worst = _stricter(worst, verdict)
         tokens = _tokens(segment)
         moved = moved or bool(tokens and tokens[0] in _MOVES)
@@ -132,7 +155,9 @@ def _stricter(first: Decision, second: Decision) -> Decision:
 def _judge_segment(segment: str, cwd: str | None) -> Decision:
     """Judge one command. A *cwd* of None means the directory is unknown."""
     tokens = _without_redirections(_tokens(segment))
+    sets_hooks = False
     while tokens and _ASSIGNMENT.match(tokens[0]):
+        sets_hooks = sets_hooks or _sets_hooks_path(tokens[0])
         tokens = tokens[1:]
     if not tokens:
         return allow()
@@ -142,17 +167,28 @@ def _judge_segment(segment: str, cwd: str | None) -> Decision:
             return ask("ask before adding a dependency")
 
     if tokens[0] != "git":
-        return allow()
+        guarded = sets_hooks and _clone(cwd) is not None
+        return _deny_hooks_path() if guarded else allow()
 
     # Skip ``git -C dir`` and other options before the subcommand.
     rest = _after_git_options(tokens[1:])
+    options = tokens[1 : len(tokens) - len(rest)]
+    repository = _repository(options, cwd)
+    hooks = _hooks_path_option(options)
+    if sets_hooks or hooks is not None:
+        clone = _clone(repository)
+        if clone is not None and (sets_hooks or not _at_hooks(hooks, clone[0])):
+            return _deny_hooks_path()
     if not rest:
         return allow()
     subcommand, args = rest[0], rest[1:]
 
     if subcommand == "push":
-        options = tokens[1 : len(tokens) - len(rest)]
-        return _judge_push(args, _repository(options, cwd))
+        return _judge_push(args, repository)
+    if subcommand == "commit":
+        return _judge_commit(args, repository, hooks is not None)
+    if subcommand == "config":
+        return _judge_config(args, repository)
     if subcommand == "checkout":
         return _judge_checkout(args)
     if subcommand == "restore":
@@ -197,86 +233,171 @@ def _judge_push(args: list[str], repository: str | None) -> Decision:
 def _judge_content(repository: str, source: str) -> Decision:
     """Deny a push whose new commits add a secret or a private word.
 
-    Read every commit on *source* that ``RELEASED_FROM`` lacks: each
-    line of its message, and the lines it adds. The messages come from a
-    pass of their own, because a diff filter drops a message line that
-    starts with a dash or a space. Allow when git cannot say, because a
-    broken check must not stop the work.
+    ``secret_scan`` reads every commit on *source* that ``RELEASED_FROM``
+    lacks. Allow when the scan fails, because a broken check must not
+    stop the work. The other segments of the line are still judged.
     """
-    span = f"{RELEASED_FROM}..{source}"
-    messages = _log(repository, ["-z", "--format=%h%n%B", span])
-    diffs = _log(repository, ["-p", "--no-color", "--format=@@commit %h", span])
-    if messages is None or diffs is None:
-        return allow()
-    checks = {**SECRETS, **_private_words()}
-    for record in messages.split("\0"):
-        commit, _, body = record.lstrip("\n").partition("\n")
-        for line in body.splitlines():
-            kind = _match(line, checks)
-            if kind is not None:
-                return _deny_push(commit, kind)
-    commit = ""
-    for line in diffs.splitlines():
-        if line.startswith("@@commit "):
-            commit = line.split(" ", 1)[1]
-            continue
-        if line.startswith(("-", " ", "+++", "diff ", "index ", "@@")):
-            continue
-        kind = _match(line, checks)
-        if kind is not None:
-            return _deny_push(commit, kind)
-    return allow()
-
-
-def _log(repository: str, args: list[str]) -> str | None:
-    """Return what ``git log`` prints, or None when it fails or cannot run."""
     try:
-        found = subprocess.run(
-            ["git", "-C", repository, "log", *args],
-            capture_output=True,
-            text=True,
-            errors="replace",
-            timeout=SCAN_TIMEOUT,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    return found.stdout if found.returncode == 0 else None
+        import secret_scan
 
-
-def _match(line: str, checks: dict[str, re.Pattern[str]]) -> str | None:
-    """Return the kind of the first check that *line* matches, or None."""
-    for kind, pattern in checks.items():
-        if pattern.search(line):
-            return kind
-    return None
-
-
-def _deny_push(commit: str, kind: str) -> Decision:
+        found = secret_scan.push_finding(repository, f"{RELEASED_FROM}..{source}")
+    except Exception:
+        return allow()
+    if found is None:
+        return allow()
+    commit, what = found
     return deny(
-        f"Commit {commit} adds {kind}, and the repository is public. "
+        f"Commit {commit} adds {what}, and the repository is public. "
         "Remove it from the commit, then push."
     )
 
 
-def _private_words() -> dict[str, re.Pattern[str]]:
-    """Return each expression of the private list, by the name a deny gives it."""
-    path = Path(os.environ.get("ISH_PRIVATE_WORDS") or PRIVATE_WORDS)
-    try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except (OSError, UnicodeDecodeError):
-        return {}
-    words: dict[str, re.Pattern[str]] = {}
-    for number, line in enumerate(lines, start=1):
-        word = line.split("#", 1)[0].strip()
-        if not word:
+def _judge_commit(
+    args: list[str], repository: str | None, hooks_given: bool
+) -> Decision:
+    """Deny a commit that the git hooks of ``HOOKS_DIR`` do not scan.
+
+    Judge only a clone whose top holds ``.githooks/pre-commit``, so a
+    commit in another repository, or on an old branch of this one, is
+    allowed. Allow when git cannot say, because a broken check must not
+    stop the work.
+    """
+    clone = _clone(repository)
+    if clone is None or repository is None:
+        return allow()
+    if _skips_hooks(args):
+        return deny(
+            "git commit --no-verify skips the secret scan of .githooks. "
+            "Commit without it."
+        )
+    top, hooks = clone
+    if hooks_given or _at_hooks(hooks, top, base=repository):
+        return allow()
+    return deny(
+        "The git hooks of .githooks do not run in this clone, so nothing "
+        f"scans the commit for a secret. Run this once: {HOOKS_SETUP}"
+    )
+
+
+def _clone(repository: str | None) -> tuple[str, str] | None:
+    """Return the top of the clone and where git finds its hooks.
+
+    Return None when git cannot say, or when the top holds no
+    ``.githooks/pre-commit``. Git gives the hooks path relative to
+    *repository*.
+    """
+    if repository is None:
+        return None
+    found = _git(repository, "rev-parse", "--show-toplevel", "--git-path", "hooks")
+    lines = (found or "").splitlines()
+    if len(lines) != 2:
+        return None
+    top, hooks = lines
+    if not os.path.isfile(os.path.join(top, HOOKS_DIR, "pre-commit")):
+        return None
+    return top, hooks
+
+
+def _at_hooks(path: str | None, top: str, base: str | None = None) -> bool:
+    """Return True when *path* names ``HOOKS_DIR`` at the top of the clone.
+
+    A relative *path* starts at *base*, or at *top*, where git runs a
+    hook. git expands a leading ``~`` of ``core.hooksPath``.
+    """
+    if path is None or not path:
+        return False
+    where = os.path.join(base or top, os.path.expanduser(path))
+    return os.path.realpath(where) == os.path.realpath(os.path.join(top, HOOKS_DIR))
+
+
+def _skips_hooks(args: list[str]) -> bool:
+    """Return True when the options of ``git commit`` hold ``--no-verify`` or ``-n``."""
+    index = 0
+    while index < len(args):
+        word = args[index]
+        index += 1
+        if word == "--":
+            return False
+        if word.startswith("--"):
+            name, equals, _ = word.partition("=")
+            if name.startswith("--no-v") and "--no-verify".startswith(name):
+                return True
+            if name in _COMMIT_LONG_VALUES and not equals:
+                index += 1
             continue
-        try:
-            pattern = re.compile(word, re.IGNORECASE)
-        except re.error:
+        if not word.startswith("-"):
             continue
-        words[f"word {number} of the private list {path}"] = pattern
-    return words
+        for position, letter in enumerate(word[1:], start=2):
+            if letter == "n":
+                return True
+            if letter in _COMMIT_SHORT_OPTIONAL:
+                break
+            if letter in _COMMIT_SHORT_VALUES:
+                if not word[position:]:
+                    index += 1
+                break
+    return False
+
+
+def _judge_config(args: list[str], repository: str | None) -> Decision:
+    """Deny a ``git config`` that moves ``core.hooksPath`` away from ``HOOKS_DIR``.
+
+    Judge only a clone that holds the git hooks, so another repository
+    may set its own hooks.
+    """
+    key = next(
+        (i for i, word in enumerate(args) if word.lower() == "core.hookspath"), None
+    )
+    if key is None or any(word in _CONFIG_READS for word in args[:key]):
+        return allow()
+    clone = _clone(repository)
+    if clone is None:
+        return allow()
+    if any(word in _CONFIG_REMOVES for word in args[:key]):
+        return _deny_hooks_path()
+    value = next((word for word in args[key + 1 :] if not word.startswith("-")), None)
+    if value is None or _at_hooks(value, clone[0]):
+        return allow()
+    return _deny_hooks_path()
+
+
+def _hooks_path_option(options: list[str]) -> str | None:
+    """Return the ``core.hooksPath`` that a ``-c`` before the subcommand sets.
+
+    A ``--config-env`` takes the value from the environment, which the
+    hook cannot read, so it counts as a path elsewhere.
+    """
+    found = None
+    for index, option in enumerate(options):
+        given = options[index + 1] if index + 1 < len(options) else ""
+        if option == "-c":
+            setting = given
+        elif option.startswith("-c") and option[2:3] != "-":
+            setting = option[2:]
+        elif option == "--config-env" or option.startswith("--config-env="):
+            setting = option.partition("=")[2] or given
+            if setting.partition("=")[0].lower() == "core.hookspath":
+                found = ""
+            continue
+        else:
+            continue
+        name, _, value = setting.partition("=")
+        if name.lower() == "core.hookspath":
+            found = value
+    return found
+
+
+def _sets_hooks_path(assignment: str) -> bool:
+    """Return True when an environment assignment gives git a ``core.hooksPath``."""
+    name, _, value = assignment.partition("=")
+    return name.startswith("GIT_CONFIG") and "hookspath" in value.lower()
+
+
+def _deny_hooks_path() -> Decision:
+    return deny(
+        "core.hooksPath must point at .githooks, where the secret scan of each "
+        f"commit runs. Keep it there: {HOOKS_SETUP}"
+    )
 
 
 def _judge_tag_push(positional: list[str], repository: str | None) -> Decision:
@@ -336,7 +457,8 @@ def _git(repository: str, *args: str) -> str | None:
             timeout=GIT_TIMEOUT,
             check=False,
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        # A NUL or a lone surrogate in an argument raises ValueError.
         return None
     return result.stdout.strip() if result.returncode == 0 else None
 
@@ -375,7 +497,14 @@ def _judge_restore(args: list[str]) -> Decision:
 def _after_git_options(tokens: list[str]) -> list[str]:
     """Return the tokens from the subcommand on."""
     index = 0
-    takes_value = {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}
+    takes_value = {
+        "-C",
+        "-c",
+        "--git-dir",
+        "--work-tree",
+        "--namespace",
+        "--config-env",
+    }
     while index < len(tokens) and tokens[index].startswith("-"):
         step = 2 if tokens[index] in takes_value else 1
         index += step
