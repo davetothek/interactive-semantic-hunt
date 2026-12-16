@@ -1313,3 +1313,138 @@ class TestASwitchedPdfIsReadOnceItsParserRuns:
         assert generation > switched
         stats, again, _texts = self._refresh(tmp_path, "8:pdf=docling", docling)
         assert (stats.files_parsed, again) == (0, generation)
+
+
+class FakeClock:
+    """A clock that moves only when a fake parser moves it."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+class SlowParser(LineParser):
+    """Take a fixed time of the fake clock for each file, as docling does."""
+
+    def __init__(self, clock: FakeClock, seconds: float, events: list[str]) -> None:
+        self.clock = clock
+        self.seconds = seconds
+        self.events = events
+
+    def parse(self, path: Path, source: str) -> Sequence[Chunk]:
+        self.clock.now += self.seconds
+        if "STOP" in source:
+            raise KeyboardInterrupt
+        self.events.append(f"parse:{path.name}")
+        return super().parse(path, source)
+
+
+class EventStore(PurePythonVectorStore):
+    """Add each vector batch and each file to the list the parser adds to."""
+
+    def __init__(self, events: list[str]) -> None:
+        super().__init__()
+        self.events = events
+
+    def add_vectors(self, vectors):
+        self.events.append(f"vectors:{len(vectors)}")
+        super().add_vectors(vectors)
+
+    def set_file(self, path, stamp, chunks):
+        self.events.append(f"file:{path.name}")
+        super().set_file(path, stamp, chunks)
+
+
+class TestASlowParserDoesNotHoldBackTheFilesBeforeIt:
+    """An index run parsed every stale file before it embedded any.
+
+    docling reads a PDF at 2 to 3 s a page. A tree of a few thousand
+    pages then wrote no vector for hours, a run that stopped kept
+    nothing, and a search found none of the new text until the end.
+    """
+
+    def _refresh(self, tree: Path, store, seconds: float, steps=None) -> IndexStats:
+        """Refresh *tree* with a parser that takes *seconds* for each file."""
+        clock = FakeClock()
+        events = getattr(store, "events", [])
+        return Index(
+            scan=Scan(parsers=[SlowParser(clock, seconds, events)]),
+            embedder=RecordingEmbedder(),
+            vector_store=store,
+            clock=clock,
+        ).refresh(tree, steps)
+
+    def test_the_first_vector_is_written_before_the_last_file_is_parsed(
+        self, tmp_path: Path
+    ) -> None:
+        from ish.application.index import PARSE_SECONDS
+
+        for name in ("a", "b", "c"):
+            (tmp_path / f"{name}.py").write_text(f"{name}\n")
+        store = EventStore([])
+        self._refresh(tmp_path, store, PARSE_SECONDS)
+
+        assert store.events == [
+            "parse:a.py",
+            "vectors:1",
+            "file:a.py",
+            "parse:b.py",
+            "vectors:1",
+            "file:b.py",
+            "parse:c.py",
+            "vectors:1",
+            "file:c.py",
+        ]
+
+    def test_fast_files_are_parsed_together_before_they_are_embedded(
+        self, tmp_path: Path
+    ) -> None:
+        """A tree that parses inside the bound embeds once, with its whole total."""
+        from ish.application.index import PARSE_SECONDS
+
+        for name in ("a", "b", "c"):
+            (tmp_path / f"{name}.py").write_text(f"{name}\n")
+        store = EventStore([])
+        self._refresh(tmp_path, store, PARSE_SECONDS / 4)
+
+        assert store.events == [
+            "parse:a.py",
+            "parse:b.py",
+            "parse:c.py",
+            "vectors:3",
+            "file:a.py",
+            "file:b.py",
+            "file:c.py",
+        ]
+
+    def test_a_run_stopped_in_a_parse_keeps_the_files_before_it(
+        self, tmp_path: Path
+    ) -> None:
+        from ish.application.index import PARSE_SECONDS
+
+        (tmp_path / "a.py").write_text("a\n")
+        (tmp_path / "b.py").write_text("b\n")
+        (tmp_path / "c.py").write_text("STOP\n")
+        store = EventStore([])
+        with pytest.raises(KeyboardInterrupt):
+            self._refresh(tmp_path, store, PARSE_SECONDS)
+
+        assert {p.name for p in store.file_stamps()} == {"a.py", "b.py"}
+        assert len(store.chunks()) == 2
+
+    def test_progress_counts_every_batch_of_the_run(self, tmp_path: Path) -> None:
+        from ish.application.index import PARSE_SECONDS
+        from ish.application.progress import EMBED
+
+        (tmp_path / "a.py").write_text("one\ntwo\n")
+        (tmp_path / "b.py").write_text("three\n")
+        steps = []
+        stats = self._refresh(
+            tmp_path, PurePythonVectorStore(), PARSE_SECONDS, steps.append
+        )
+
+        embeds = [(s.done, s.total) for s in steps if s.stage == EMBED]
+        assert embeds == [(0, 2), (2, 2), (2, 3), (3, 3)]
+        assert stats.vectors_embedded == 3

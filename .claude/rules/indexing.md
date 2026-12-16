@@ -75,6 +75,8 @@ paths:
   only a different one.
 - Persist vectors every 64 chunks, and write the rows of every file whose
   vectors are all stored right after. A reader sees the run as it goes.
+- Embed and write the files a run parsed after each `PARSE_SECONDS` of
+  parsing. Never parse every stale file before the first vector.
 - A change to the tables bumps `SCHEMA_VERSION`. The rebuild keeps the
   vectors while `VECTORS_VERSION` stays, and vacuums. Dropping a table
   without a vacuum leaves its pages readable on disk.

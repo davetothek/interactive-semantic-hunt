@@ -446,6 +446,15 @@ something broke. This is that record, so a rule is never argued from taste.
   copied into the new tables: 0 embedded, 0.2 s. At the 1.5 a second of
   the server above, 41,156 vectors are 7.6 hours. Hence
   `VECTORS_VERSION` apart from `SCHEMA_VERSION`.
+- An index run parsed every stale file before it embedded any. A tree
+  of three PDFs, FIPS 197 and its two halves, read by docling with a
+  stub embedder of 2 ms a text, wrote its first PDF chunk at the end
+  of the run, 194.2 s, median of 5. With the parsed files embedded and
+  written after each 30 s of parsing: 98.5 s, after the first PDF, and
+  the whole run took 196.0 s against 194.3 s. A bound of time and not
+  of chunks keeps a tree that parses in seconds to one parse and one
+  embedding, so the progress line keeps its total. Hence
+  `PARSE_SECONDS`.
 
 ### Trees on a server
 
