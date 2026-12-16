@@ -2612,8 +2612,14 @@ class TestThePdfParser:
         assert parser.kept.folder == tmp_path / "docling"
 
     def test_the_scan_reads_docling_as_slow_through_the_wrappers(
-        self, tmp_path
+        self, tmp_path, monkeypatch
     ) -> None:
+        from ish.adapters.parser.pdf import _convert
+        from ish.adapters.parser.pdf import parser as parser_module
+
+        # docling is installed, and its reader does not rest.
+        monkeypatch.setattr(_convert.importlib.util, "find_spec", lambda n: object())
+        monkeypatch.setattr(parser_module, "OUTAGES", parser_module.Outages())
         pdf = tmp_path / "spec.pdf"
         for reader, slow in (("text", False), ("docling", True)):
             settings = Settings(
