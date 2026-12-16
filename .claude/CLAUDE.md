@@ -23,11 +23,22 @@ root. Read `src/` before a substantial change.
 Three hooks run on every matching tool call: `route_model` picks the cheapest
 model for a subtask, `guard_git` blocks a push to `main`, a tag push other
 than one merged release, a forced push, a push whose new commits add a
-secret or a word of `~/.config/ish/private-words`, and every command that
-discards uncommitted work, and `guard_version` blocks a version bump
-outside a release branch. `poe hooks` tests them. The `secrets` workflow
-runs gitleaks on every push, so the public repository gets no secret
-that skipped the hook.
+secret or a word of `~/.config/ish/private-words`, a commit that skips the
+git hooks below, and every command that discards uncommitted work, and
+`guard_version` blocks a version bump outside a release branch. `poe hooks`
+tests them. The `secrets` workflow runs gitleaks on every push, so the
+public repository gets no secret that skipped the hook.
+
+Two git hooks in `.githooks/` scan each commit, from a session or from a
+terminal. Run `git config core.hooksPath .githooks` once in each clone.
+Each worktree of the clone then uses them too. `pre-commit` reads the
+name and the added lines of each staged file. `commit-msg` reads each
+line of the message, except a line that starts with the comment
+character of git. Each stops a commit that adds a secret or a private
+word. The push scan of `guard_git` uses the same scan,
+`.claude/hooks/secret_scan.py`. `guard_git` judges the hooks only in a
+clone whose top holds `.githooks/pre-commit`, so another repository
+keeps its own hooks.
 
 ## The five interfaces
 
@@ -681,6 +692,17 @@ Profiled against a real 7,834-chunk index across three federated indexes:
   of 15, run by run in turn at a load average of 5, and a search loaded
   the same 268 modules on both. Hence these imports stay inside the
   programs that use them, and a test in a fresh interpreter checks it.
+- A leading `\b` or IGNORECASE stops the fast search of re for a
+  literal start. On 5,000 new files of 40 lines, 200,000 added lines,
+  about 16 MB of diff and near the byte cap of the scan, with the
+  private list, `pre-commit` took 1,378.9 ms, median of 7.
+  Each `\b` tested by hand, the password pattern read on a folded copy,
+  a literal start for each private word, and one regex for the added
+  lines of each file took it to 584.9 ms, with the same match on each
+  text of a test corpus. `git diff` spends about 300 ms of it. A whole
+  commit took 621.7 ms against 12.9 ms with no hooks. On a change of 9
+  files, 123.4 ms against 55.9 ms. `guard_git` stays at about 38 ms a
+  call.
 
 ### Interfaces
 
