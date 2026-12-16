@@ -7,6 +7,7 @@ from pathlib import Path
 
 import guard_git
 import pytest
+import secret_scan
 from _common import ALLOW, ASK, DENY
 
 HOOK = Path(guard_git.__file__)
@@ -436,6 +437,28 @@ class TestContentOfAPush:
         _commit_text(branch, "a.md", "Plain text.\n", "Measure on Project  X")
         assert self.judge(branch).kind == DENY
 
+    @pytest.mark.parametrize(
+        "message",
+        [
+            "Add a file\n\n- Measure on the acme-board\n- Keep the rest",
+            "Add a file\n\n    project x holds the numbers\n",
+            "Add a file\n\n * a bullet that names Project X",
+        ],
+        ids=["dash bullet", "indented line", "star bullet"],
+    )
+    def test_each_line_of_a_message_is_read(self, branch: Path, message: str) -> None:
+        """A diff filter dropped a message line that starts with a dash or a space."""
+        _commit_text(branch, "a.md", "Plain text.\n", message)
+        commit = _git(branch, "rev-parse", "--short", "HEAD")
+        decision = self.judge(branch)
+        assert decision.kind == DENY
+        assert f"Commit {commit} adds word" in decision.reason
+
+    def test_a_clean_message_with_bullets_is_allowed(self, branch: Path) -> None:
+        message = "Add a file\n\n- Measure on a laptop\n    with an indent\n"
+        _commit_text(branch, "a.md", "Plain text.\n", message)
+        assert self.judge(branch).kind == ALLOW
+
     def test_a_removed_line_is_not_judged(self, released: Path) -> None:
         _commit_text(released, "a.md", "acme-board\n")
         _git(released, "push", "-q", "origin", "main")
@@ -475,4 +498,262 @@ class TestContentOfAPush:
 
     def test_the_default_list_is_outside_the_repository(self) -> None:
         repository = Path(guard_git.__file__).resolve().parents[2]
-        assert repository not in guard_git.PRIVATE_WORDS.parents
+        assert repository not in secret_scan.PRIVATE_WORDS.parents
+
+    def test_a_private_file_name_is_denied(self, branch: Path) -> None:
+        _commit_text(branch, "acme-board.md", "Plain text.\n")
+        decision = self.judge(branch)
+        assert decision.kind == DENY
+        assert "in the name of a file" in decision.reason
+        assert "acme-board" not in decision.reason.lower()
+
+    def test_a_deleted_private_file_name_is_allowed(self, released: Path) -> None:
+        _commit_text(released, "acme-board.md", "Plain text.\n")
+        _git(released, "push", "-q", "origin", "main")
+        _git(released, "fetch", "-q", "origin")
+        _git(released, "switch", "-q", "-c", "feature")
+        _git(released, "rm", "-q", "acme-board.md")
+        _git(released, "commit", "-q", "-m", "Drop the file")
+        assert self.judge(released).kind == ALLOW
+
+    def test_a_binary_file_is_not_read(self, branch: Path) -> None:
+        (branch / "blob.bin").write_bytes(b"\0acme-board\0")
+        _git(branch, "add", "blob.bin")
+        _git(branch, "commit", "-q", "-m", "Add a blob")
+        assert self.judge(branch).kind == ALLOW
+
+
+def _raise(*args, **kwargs):
+    raise RuntimeError("broken scan")
+
+
+class TestScanThatFails:
+    """An error in the scan allows its segment, and the rest is still judged."""
+
+    @pytest.fixture
+    def branch(self, released: Path) -> Path:
+        _git(released, "switch", "-q", "-c", "feature")
+        _commit_text(released, "a.py", f"{FAKE_KEY}\n")
+        return released
+
+    def test_an_error_in_the_scan_allows_the_push(
+        self, branch: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(secret_scan, "push_finding", _raise)
+        decision = guard_git.judge("git push -u origin feature", str(branch))
+        assert decision.kind == ALLOW
+
+    def test_a_forced_push_after_it_is_still_denied(
+        self, branch: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(secret_scan, "push_finding", _raise)
+        command = "git push -u origin feature && git push --force origin main"
+        decision = guard_git.judge(command, str(branch))
+        assert decision.kind == DENY
+        assert "force" in decision.reason
+
+    def test_a_scan_that_cannot_load_allows(
+        self, branch: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setitem(sys.modules, "secret_scan", None)
+        decision = guard_git.judge("git push -u origin feature", str(branch))
+        assert decision.kind == ALLOW
+
+
+# Each rule of a clone that holds the git hooks, beside its nearest
+# allowed neighbor. ``{top}`` stands for the top of the clone.
+HOOK_ROWS = [
+    # A commit that skips the secret scan of the git hooks.
+    ("git commit --no-verify -m 'Add b'", DENY, "no-verify"),
+    ("git commit --no-ver -m 'Add b'", DENY, "no-verify"),
+    ("git commit -n -m 'Add b'", DENY, "no-verify"),
+    ("git commit -anm 'Add b'", DENY, "no-verify"),
+    ("git commit -m 'Add b' -n", DENY, "no-verify"),
+    ("git commit a.py -n -m 'Add b'", DENY, "no-verify"),
+    ("git commit -av -n -m 'Add b'", DENY, "no-verify"),
+    ("git commit -m 'Add b'", ALLOW, ""),
+    ("git commit --no-edit", ALLOW, ""),
+    ("git commit -m -n", ALLOW, ""),
+    ("git commit -m'-n'", ALLOW, ""),
+    ("git commit -F -n", ALLOW, ""),
+    ("git commit --author -n -m 'Add b'", ALLOW, ""),
+    ("git commit --author=-n -m 'Add b'", ALLOW, ""),
+    ("git commit -S -m 'Add b'", ALLOW, ""),
+    ("git commit -m 'Add b' -- -n", ALLOW, ""),
+    ("git commit a.py -m 'Add b'", ALLOW, ""),
+    ("git commit -av -m 'Add b'", ALLOW, ""),
+    ("git push --no-verify origin feature", ALLOW, ""),
+    # A core.hooksPath that points away from .githooks.
+    ("git -c core.hooksPath=/dev/null commit -m x", DENY, "hooksPath"),
+    ("git -c core.hooksPath=/tmp/.githooks commit -m x", DENY, "hooksPath"),
+    ("git -c core.hookspath= commit -m x", DENY, "hooksPath"),
+    ("git -ccore.hooksPath=/x commit -m x", DENY, "hooksPath"),
+    ("git -c core.hooksPath=/x status", DENY, "hooksPath"),
+    ("git -c core.hooksPath=/x", DENY, "hooksPath"),
+    ("git --config-env=core.hooksPath=HOOKS commit -m x", DENY, "hooksPath"),
+    ("git --config-env core.hooksPath=HOOKS status", DENY, "hooksPath"),
+    ("git -c core.hooksPath=.githooks commit -m x", ALLOW, ""),
+    ("git -c core.hooksPath=./.githooks/ commit -m x", ALLOW, ""),
+    ("git -c core.hooksPath={top}/.githooks commit -m x", ALLOW, ""),
+    ("git -c user.name=x commit -m x", ALLOW, ""),
+    ("git --config-env=user.name=NAME status", ALLOW, ""),
+    ("git -c", ALLOW, ""),
+    ("GIT_CONFIG_PARAMETERS=\"'core.hooksPath'='/x'\" git commit", DENY, "hooks"),
+    ("GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/x git log", DENY, ""),
+    ("GIT_CONFIG_KEY_0=core.hooksPath make", DENY, ""),
+    ("GIT_CONFIG_KEY_0=user.name git log", ALLOW, ""),
+    ("GIT_CONFIG_KEY_0=user.name make", ALLOW, ""),
+    ("GIT_TRACE=1 git commit -m x", ALLOW, ""),
+    ("git config core.hooksPath /tmp/hooks", DENY, "git config core.hooksPath"),
+    ("git config core.hooksPath /tmp/.githooks", DENY, "hooksPath"),
+    ("git config --global core.hooksPath ~/hooks", DENY, "hooksPath"),
+    ("git config --unset core.hooksPath", DENY, "hooksPath"),
+    ("git config unset core.hooksPath", DENY, "hooksPath"),
+    ("git config set core.hooksPath /x", DENY, "hooksPath"),
+    ("git config core.hooksPath .githooks", ALLOW, ""),
+    ("git config --local core.hooksPath ./.githooks/", ALLOW, ""),
+    ("git config core.hooksPath {top}/.githooks", ALLOW, ""),
+    ("git config --get core.hooksPath", ALLOW, ""),
+    ("git config get core.hooksPath", ALLOW, ""),
+    ("git config core.hooksPath", ALLOW, ""),
+    ("git config user.name x", ALLOW, ""),
+]
+
+
+def _with_hooks(where: Path) -> None:
+    """Commit the git hooks that mark a clone of this repository."""
+    hook = where / ".githooks" / "pre-commit"
+    hook.parent.mkdir(parents=True, exist_ok=True)
+    hook.write_text("#!/bin/sh\nexit 0\n")
+    _git(where, "config", "user.email", "test@example.com")
+    _git(where, "config", "user.name", "Test")
+    _git(where, "add", ".githooks")
+    _git(where, "commit", "-q", "-m", "Add the git hooks")
+
+
+class TestHooksOfAClone:
+    """A commit runs the secret scan only where core.hooksPath names .githooks.
+
+    The rules hold only in a clone whose top holds .githooks/pre-commit,
+    so another repository keeps its own hooks.
+    """
+
+    @pytest.fixture
+    def clone(self, tmp_path: Path) -> Path:
+        where = tmp_path / "clone"
+        _git(tmp_path, "init", "-q", "-b", "main", str(where))
+        _with_hooks(where)
+        return where
+
+    @pytest.fixture
+    def guarded(self, clone: Path) -> Path:
+        _git(clone, "config", "core.hooksPath", ".githooks")
+        return clone
+
+    def judge(self, where: Path, command: str = "git commit -m 'Add b'"):
+        return guard_git.judge(command, str(where))
+
+    @pytest.mark.parametrize(("command", "kind", "why"), HOOK_ROWS)
+    def test_one_command_in_the_clone(
+        self, guarded: Path, command: str, kind: str, why: str
+    ) -> None:
+        decision = self.judge(guarded, command.format(top=guarded))
+        assert decision.kind == kind, decision.reason
+        assert why.lower() in decision.reason.lower()
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "git commit --no-verify -m 'Add b'",
+            "git -c core.hooksPath=/x commit -m x",
+            "git config core.hooksPath .husky",
+            "git config --unset core.hooksPath",
+            "GIT_CONFIG_KEY_0=core.hooksPath git log",
+            "git commit -m 'Add b'",
+        ],
+    )
+    def test_a_repository_without_the_hooks_keeps_its_own(
+        self, tmp_path: Path, command: str
+    ) -> None:
+        """A commit in another repository, such as a dotfiles tree, is allowed."""
+        other = tmp_path / "other"
+        _git(tmp_path, "init", "-q", "-b", "main", str(other))
+        assert self.judge(other, command).kind == ALLOW
+
+    def test_an_old_branch_without_the_hooks_is_allowed(self, clone: Path) -> None:
+        _git(clone, "switch", "-q", "--orphan", "old")
+        assert not (clone / ".githooks").exists()
+        assert self.judge(clone).kind == ALLOW
+        _git(clone, "switch", "-q", "main")
+        assert self.judge(clone).kind == DENY
+
+    def test_a_clone_with_the_hooks_is_allowed(self, guarded: Path) -> None:
+        assert self.judge(guarded).kind == ALLOW
+        (guarded / "sub").mkdir()
+        assert self.judge(guarded / "sub").kind == ALLOW
+
+    def test_a_clone_without_the_hooks_is_denied(self, clone: Path) -> None:
+        decision = self.judge(clone)
+        assert decision.kind == DENY
+        assert "git config core.hooksPath .githooks" in decision.reason
+
+    def test_hooks_elsewhere_are_denied(self, clone: Path, tmp_path: Path) -> None:
+        for elsewhere in ("/srv/hooks", str(tmp_path / ".githooks")):
+            _git(clone, "config", "core.hooksPath", elsewhere)
+            assert self.judge(clone).kind == DENY, elsewhere
+
+    def test_the_absolute_path_of_the_hooks_is_allowed(self, clone: Path) -> None:
+        _git(clone, "config", "core.hooksPath", str(clone / ".githooks"))
+        assert self.judge(clone).kind == ALLOW
+
+    def test_a_dash_c_to_the_hooks_counts(self, clone: Path) -> None:
+        command = "git -c core.hooksPath=.githooks commit -m 'Add b'"
+        assert self.judge(clone, command).kind == ALLOW
+
+    def test_dash_capital_c_names_the_clone(self, clone: Path) -> None:
+        command = f"git -C {clone} commit -m 'Add b'"
+        assert self.judge(clone.parent, command).kind == DENY
+
+    def test_a_worktree_reads_the_config_of_its_clone(self, clone: Path) -> None:
+        worktree = clone.parent / "worktree"
+        _git(clone, "worktree", "add", "-q", "-b", "agent", str(worktree))
+        assert self.judge(worktree).kind == DENY
+        _git(clone, "config", "core.hooksPath", ".githooks")
+        assert self.judge(worktree).kind == ALLOW
+
+    def test_after_a_cd_the_clone_is_unknown(self, clone: Path) -> None:
+        """The git hooks still run there. Only this check cannot read it."""
+        command = f"cd {clone} && git commit -m 'Add b'"
+        assert self.judge(clone, command).kind == ALLOW
+
+    def test_outside_a_repository_the_commit_is_allowed(self, tmp_path) -> None:
+        assert self.judge(tmp_path).kind == ALLOW
+
+    def test_git_that_cannot_run_allows(
+        self, clone: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def missing(*args, **kwargs):
+            raise OSError("no git")
+
+        monkeypatch.setattr(guard_git.subprocess, "run", missing)
+        assert self.judge(clone).kind == ALLOW
+
+    @pytest.mark.parametrize("bad", ["\0", "\ud800"], ids=["nul", "surrogate"])
+    def test_a_broken_directory_still_lets_the_force_rule_judge(
+        self, clone: Path, bad: str
+    ) -> None:
+        """git cannot take a NUL or a lone surrogate in an argument."""
+        decision = self.judge(clone, f"git -C x{bad} commit -m 'Add b'")
+        assert decision.kind == ALLOW
+        command = f"git -C x{bad} commit -m 'Add b' && git push --force origin main"
+        decision = self.judge(clone, command)
+        assert decision.kind == DENY
+        assert "force" in decision.reason
+
+    def test_an_error_in_one_segment_allows_that_segment(
+        self, clone: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(guard_git, "_judge_commit", _raise)
+        assert self.judge(clone).kind == ALLOW
+        command = "git commit -m 'Add b' && git push --force origin main"
+        assert self.judge(clone, command).kind == DENY
