@@ -982,6 +982,12 @@ HOOK_ROWS = [
     ("git config --file --global --remove-section core", DENY, "hooksPath"),
     ("git config --file alias.cfg core.hooksPath .githooks", ALLOW, ""),
     ("git config --file=--global --global core.hooksPath /x", ALLOW, ""),
+    # git 2.45 reads the word after --comment as its text.
+    ("git config --comment --global core.hooksPath /dev/null", DENY, "hooksPath"),
+    ("git config --comm --system core.hooksPath /dev/null", DENY, "hooksPath"),
+    ("git config --comment --global --remove-section core", DENY, "hooksPath"),
+    ("git config --comment x --global core.hooksPath /x", ALLOW, ""),
+    ("git config --comment=x --global core.hooksPath /x", ALLOW, ""),
     # The shell drops a comment, so a word in it counts for nothing.
     ("git config core.hooksPath /dev/null # --global", DENY, "hooksPath"),
     ("git config core.hooksPath /dev/null #--global", DENY, "hooksPath"),

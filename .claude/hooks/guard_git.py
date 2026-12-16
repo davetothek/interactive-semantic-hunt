@@ -169,7 +169,10 @@ _CONFIG_LONG = (
     "--default",
     "--comment",
 )
-_CONFIG_VALUES = frozenset({"--file", "-f", "--blob", "--type", "-t", "--default"})
+# git 2.45 adds ``--comment``, whose text follows in the next word.
+_CONFIG_VALUES = frozenset(
+    {"--file", "-f", "--blob", "--type", "-t", "--default", "--comment"}
+)
 
 # A ``git config`` word that names a scope the config of the clone
 # overrides.
