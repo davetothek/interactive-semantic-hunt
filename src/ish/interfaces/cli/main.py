@@ -54,10 +54,14 @@ def _run_query(args: CliArgs) -> int:
         if kept is not None and kept.refreshing:
             line.note(f"ish-serve: {kept.refreshing}")
         shape = args.settings.format
-        for chunk, score in ish.search(args.query):
-            text, matched = (
-                ish.excerpt(chunk, args.query) if shape == "text" else (None, False)
-            )
+        results = ish.search(args.query)
+        found = [chunk for chunk, _ in results]
+        excerpts = (
+            ish.excerpts(found, args.query)
+            if shape == "text"
+            else [(None, False)] * len(found)
+        )
+        for (chunk, score), (text, matched) in zip(results, excerpts, strict=True):
             line = render(
                 chunk,
                 shape,

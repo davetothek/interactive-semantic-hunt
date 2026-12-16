@@ -50,6 +50,29 @@ class TestText:
         assert (found.chunks, found.terms) == ((), ())
 
 
+class TestTheChunksAreNamedBeforeTheyAreRead:
+    """A tree on a server sends the files of the chunks together, not one a read."""
+
+    def test_the_prefetch_gets_every_chunk_before_the_first_read(self) -> None:
+        first, second = make_chunk("a"), make_chunk("b")
+        calls: list[str] = []
+
+        def prefetch(chunks) -> None:
+            calls.append("prefetch " + " ".join(c.symbol for c in chunks))
+
+        def read(chunk: Chunk) -> str:
+            calls.append("read " + chunk.symbol)
+            return chunk.symbol
+
+        read_sources([Match(first, 0.9), Match(second, 0.4)], read, None, prefetch)
+        assert calls == ["prefetch a b", "read a", "read b"]
+
+    def test_no_match_names_nothing(self) -> None:
+        calls: list[object] = []
+        read_sources([], prefetch=calls.append)
+        assert calls == []
+
+
 class TestTerms:
     def test_a_definition_elsewhere_in_the_tree_names_the_acronym(self) -> None:
         glossary = Glossary()

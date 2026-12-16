@@ -84,6 +84,25 @@ class TestExcerpt:
             text, matched = ish.excerpt(guide)
         assert matched is False and text is not None and "Sentence 00" in text
 
+    def test_the_excerpts_of_results_name_their_chunks_first(
+        self, project: Path, offline
+    ) -> None:
+        """Each excerpt of a result read one file a fetch from a tree on a server."""
+        with _ish(project) as ish:
+            found = [c for c, _ in ish.search("register", 10)]
+            reader = ish._reader_for_answers()
+            named: list[list[Chunk]] = []
+            prefetch = reader.prefetch
+
+            def noting(chunks) -> None:
+                named.append(list(chunks))
+                prefetch(chunks)
+
+            reader.prefetch = noting
+            excerpts = ish.excerpts(found, "register")
+            assert named == [found]
+            assert excerpts == [ish.excerpt(chunk, "register") for chunk in found]
+
     def test_a_chunk_whose_file_is_gone_gives_none(
         self, project: Path, offline
     ) -> None:

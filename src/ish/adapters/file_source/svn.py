@@ -104,6 +104,11 @@ class SvnSource:
     ) -> None:
         """Do nothing. ``svn cat`` reads one file a call."""
 
+    def prefetch(
+        self, paths: Sequence[str], stamps: Mapping[str, FileStamp] | None = None
+    ) -> None:
+        """Do nothing. ``svn cat`` reads one file a call, so a read costs the same."""
+
     def _info(self) -> tuple[str, str]:
         """Return the number of the revision the tree is read at, and its URL.
 

@@ -442,11 +442,14 @@ class IshTools:
         # another directory resolves it against that one, and the
         # working directory of a shared server means nothing to it.
         shape = str(arguments.get("format") or self._settings.format)
+        found = [chunk for chunk, _ in results]
+        excerpts = (
+            session.excerpts(found, query)
+            if shape == "text"
+            else [(None, False)] * len(found)
+        )
         lines = []
-        for chunk, score in results:
-            text, matched = (
-                session.excerpt(chunk, query) if shape == "text" else (None, False)
-            )
+        for (chunk, score), (text, matched) in zip(results, excerpts, strict=True):
             lines.append(
                 render(
                     chunk,

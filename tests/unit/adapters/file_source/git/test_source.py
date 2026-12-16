@@ -1212,3 +1212,195 @@ class TestWaitersShareAFailure:
             assert str(caught.value) == f"Cannot reach {URL}: timed out"
         assert asked == ["git-upload-pack"]
         assert made._pending == {}
+
+
+def wanted_ids(body: bytes | None) -> list[str]:
+    """Return the blob ids that the body of a fetch asks for."""
+    lines = (body or b"").split(b"want ")[1:]
+    return [line[:40].decode() for line in lines]
+
+
+class Recording:
+    """Answer from a repository, and keep the ids that each fetch of blobs wants."""
+
+    def __init__(self, repository: Repository) -> None:
+        self.server = LocalServer(repository)
+        self.fetches: list[list[str]] = []
+
+    def __call__(self, path: str, body: bytes | None) -> bytes:
+        if fetches_blobs(body):
+            self.fetches.append(wanted_ids(body))
+        return self.server(path, body)
+
+
+class TestAPrefetch:
+    """Verify a prefetch gets the files a question names in one request.
+
+    The first question after a server started sent one fetch for each
+    file and each include it read, 44 fetches in 45 s, and each fetch
+    took 63 blobs of the warm-up order that the question did not need.
+    """
+
+    def test_the_named_files_come_in_one_request_and_read_with_none(
+        self, repository
+    ) -> None:
+        server = Recording(repository)
+        made = GitSource(URL, request=server)
+        made.listing()
+        made.prefetch(["b.md", "docs/a.adoc", "gone.md"])
+        assert len(server.fetches) == 1
+        assert made.read("b.md") == b"# B\n"
+        assert made.read("docs/a.adoc") == b"= A\n"
+        assert len(server.fetches) == 1
+        with pytest.raises(FileNotFoundError):
+            made.read("gone.md")
+
+    def test_a_prefetch_takes_no_blob_of_the_queue(self, repository) -> None:
+        server = Recording(repository)
+        made = GitSource(URL, request=server)
+        listed = made.listing()
+        made.prepare(["b.md", "docs/a.adoc", "tools/run.sh"])
+        made.prefetch(["docs/a.adoc"])
+        assert server.fetches == [[listed["docs/a.adoc"].version]]
+
+    def test_a_held_file_is_not_fetched_again(self, repository) -> None:
+        server = Recording(repository)
+        made = GitSource(URL, request=server)
+        made.listing()
+        made.read("b.md")
+        made.prefetch(["b.md"])
+        made.prefetch(["b.md", "tools/run.sh"])
+        assert [len(ids) for ids in server.fetches] == [1, 1]
+
+    def test_a_stamp_names_the_blob_with_no_listing(self, repository) -> None:
+        stamp = opened(repository).listing()["b.md"]
+        repository.write("b.md", "# B, again\n")
+        repository.commit("two")
+        server = LocalServer(repository)
+        made = GitSource(URL, request=server)
+        made.prefetch(["b.md"], {"b.md": stamp})
+        assert server.requests == ["fetch"]
+        assert made.read("b.md", stamp) == b"# B\n"
+        assert server.requests == ["fetch"]
+
+    def test_the_request_stops_at_the_batch_size(self, repository, monkeypatch) -> None:
+        monkeypatch.setattr(source_module, "BATCH", 2)
+        server = Recording(repository)
+        made = GitSource(URL, request=server)
+        made.listing()
+        made.prefetch(["b.md", "docs/a.adoc", "tools/run.sh"])
+        assert [len(ids) for ids in server.fetches] == [2, 1]
+
+    def test_an_object_of_git_lfs_comes_with_the_prefetch(self, kept) -> None:
+        lfs = LfsServer({hashlib.sha256(SLIDES).hexdigest(): SLIDES})
+        server = Recording(kept)
+        made = GitSource(URL, request=server, send=lfs)
+        made.listing()
+        made.prefetch(["deck.pptx"])
+        assert made.read("deck.pptx") == SLIDES
+        assert len(server.fetches) == 1
+        assert len(lfs.batches) == 1
+
+    def test_a_failed_object_of_git_lfs_is_not_asked_for_again(self, kept) -> None:
+        slides = hashlib.sha256(SLIDES).hexdigest()
+        lfs = LfsServer({}, errors={slides: {"code": 404, "message": "Gone"}})
+        server = Recording(kept)
+        made = GitSource(URL, request=server, send=lfs)
+        made.listing()
+        made.prefetch(["deck.pptx"])
+        made.prefetch(["deck.pptx"])
+        assert len(server.fetches) == 1
+        with pytest.raises(FileSourceError, match="404 Gone"):
+            made.read("deck.pptx")
+
+
+class TestAFailedPrefetch:
+    """Verify a prefetch that fails raises nothing, and each read fails as before."""
+
+    def test_a_source_that_cannot_list_raises_nothing(self, repository) -> None:
+        server = LocalServer(repository, partial=False)
+        made = GitSource(URL, request=server)
+        made.prefetch(["b.md"])
+        assert server.requests == ["info/refs?service=git-upload-pack"]
+        assert made._pending == {}
+
+    def test_a_read_after_a_failed_fetch_asks_again(self, repository) -> None:
+        server = LocalServer(repository)
+        failed: list[str] = []
+
+        def request(path: str, body: bytes | None) -> bytes:
+            if fetches_blobs(body) and not failed:
+                failed.append(path)
+                raise FileSourceError(f"Cannot reach {URL}: timed out")
+            return server(path, body)
+
+        made = GitSource(URL, request=request)
+        made.listing()
+        made.prefetch(["b.md", "docs/a.adoc"])
+        assert failed == ["git-upload-pack"]
+        assert made._pending == {}
+        assert made.read("b.md") == b"# B\n"
+
+    def test_a_read_that_waits_fails_with_the_prefetch(
+        self, repository, monkeypatch
+    ) -> None:
+        reader_waits = threading.Event()
+        parked_waits(monkeypatch, reader_waits)
+        server = LocalServer(repository)
+        entered = threading.Event()
+        asked: list[str] = []
+
+        def request(path: str, body: bytes | None) -> bytes:
+            if fetches_blobs(body):
+                asked.append(path)
+                entered.set()
+                assert reader_waits.wait(WAIT_SECONDS)
+                raise FileSourceError(f"Cannot reach {URL}: timed out")
+            return server(path, body)
+
+        made = GitSource(URL, request=request)
+        made.listing()
+        prefetching = threading.Thread(
+            target=made.prefetch, args=(["b.md"],), daemon=True
+        )
+        prefetching.start()
+        assert entered.wait(WAIT_SECONDS)
+        waiting = Reading(made, "b.md")
+        with pytest.raises(FileSourceError) as caught:
+            waiting.result()
+        assert str(caught.value) == f"Cannot reach {URL}: timed out"
+        prefetching.join(WAIT_SECONDS)
+        assert asked == ["git-upload-pack"]
+        assert made._pending == {}
+
+
+class TestAReadWaitsForThePrefetch:
+    """Verify a read of a file that a prefetch fetches waits for that fetch."""
+
+    def test_the_read_and_the_prefetch_share_one_request(
+        self, repository, monkeypatch
+    ) -> None:
+        gate = Gate()
+        parked_waits(monkeypatch, gate.moved)
+        server = Recording(repository)
+
+        def request(path: str, body: bytes | None) -> bytes:
+            if fetches_blobs(body):
+                gate.hold(path)
+            return server(path, body)
+
+        made = GitSource(URL, request=request)
+        made.listing()
+        prefetching = threading.Thread(
+            target=made.prefetch, args=(["b.md", "docs/a.adoc"],), daemon=True
+        )
+        prefetching.start()
+        assert gate.entered.wait(WAIT_SECONDS)
+        waiting = Reading(made, "docs/a.adoc")
+        assert gate.moved.wait(WAIT_SECONDS)
+        gate.opened.set()
+        assert waiting.result() == b"= A\n"
+        prefetching.join(WAIT_SECONDS)
+        assert len(server.fetches) == 1
+        assert made.read("b.md") == b"# B\n"
+        assert len(server.fetches) == 1

@@ -483,6 +483,7 @@ class Ish:
             reranker=reranker,
             turns=self.settings.ask_turns if turns is None else turns,
             read=read,
+            prefetch=read.prefetch,
             glossary=self._glossary,
             kind_of=self.kind_of,
             on_block=on_block,
@@ -601,7 +602,8 @@ class Ish:
         matches = self.search(
             query, limit, lang=lang, under=under, type=type, label=label
         )
-        return read_sources(matches, self._reader_for_answers(), self._glossary)
+        reader = self._reader_for_answers()
+        return read_sources(matches, reader, self._glossary, reader.prefetch)
 
     def text_of(self, chunk: Chunk) -> str | None:
         """Return the text of *chunk* as the index parsed it, or None.
@@ -626,6 +628,17 @@ class Ish:
         words, _typed = parse_query(query)
         part = self._use_case.passage(replace(chunk, text=text), words)
         return (part, True) if part is not None else (text, False)
+
+    def excerpts(
+        self, chunks: Sequence[Chunk], query: str = ""
+    ) -> list[tuple[str | None, bool]]:
+        """Return the excerpt of each of *chunks*, as ``excerpt`` gives it.
+
+        Name the chunks to the reader first, so a tree on a server sends
+        their files together and not one fetch for each result.
+        """
+        self._reader_for_answers().prefetch(chunks)
+        return [self.excerpt(chunk, query) for chunk in chunks]
 
     def _reader_for_answers(self) -> Reader:
         """Return the reader answers share, and build it on the first call.

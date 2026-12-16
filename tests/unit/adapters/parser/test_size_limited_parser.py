@@ -155,3 +155,26 @@ class TestAFileThatIsNotText:
         assert inner.data == b"PK"
         assert len(pieces) > 1
         assert {piece.place for piece in pieces} == {SlideRange(4, 4)}
+
+
+class Ahead(Fake):
+    """Note each prefetch, as a parser that reads other files does."""
+
+    def __init__(self) -> None:
+        super().__init__([])
+        self.asked: list[list[Path]] = []
+
+    def prefetch(self, paths) -> None:
+        self.asked.append(list(paths))
+
+
+class TestAPrefetchReachesTheParser:
+    """Verify the wrapper passes a prefetch to a parser that offers one."""
+
+    def test_a_parser_with_a_prefetch_gets_it(self) -> None:
+        inner = Ahead()
+        SizeLimited(inner).prefetch([Path("/p/a.fake")])
+        assert inner.asked == [[Path("/p/a.fake")]]
+
+    def test_a_parser_without_one_is_left_alone(self) -> None:
+        SizeLimited(Fake([])).prefetch([Path("/p/a.fake")])
