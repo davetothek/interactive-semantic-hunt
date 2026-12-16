@@ -19,8 +19,9 @@ PreToolUse on Bash. The hook judges these commands:
   the name of each added file. The repository is public.
 - A command that stops the git hooks of ``.githooks``, which scan each
   commit for a secret: ``commit --no-verify``, a ``core.hooksPath`` that
-  points away from ``<top>/.githooks``, and a commit in a clone that has
-  no such ``core.hooksPath``. In a worktree, ``.githooks`` at the top of
+  points away from ``<top>/.githooks``, a commit in a clone that has no
+  such ``core.hooksPath``, a commit with ``GIT_INDEX_FILE``, and an alias
+  of ``git commit``. In a worktree, ``.githooks`` at the top of
   the main checkout counts too. The hook judges these only in a clone whose
   top holds ``.githooks/pre-commit``, so another repository keeps its
   own hooks.
@@ -32,6 +33,9 @@ PreToolUse on Bash. The hook judges these commands:
 The hook judges a compound command one segment at a time, so ``cd x &&
 git push origin main`` is still a push to main. When the check of one
 segment fails, the hook allows that segment and still judges the others.
+It reads the command that ``env``, ``command``, ``exec``, ``nice``,
+``nohup``, ``time``, or ``timeout`` runs, the script of ``sh -c`` and of
+``eval``, git by any path, and a git alias that ``-c`` sets.
 
 The hook does not judge the body of a heredoc that ``git`` or ``gh``
 reads as a message. This is one narrow shape, and ``_data_bodies`` names
@@ -128,6 +132,44 @@ GIT_TIMEOUT = 5
 # A command that moves the shell to another directory. After it, the
 # hook cannot tell which repository a tag push reads.
 _MOVES = frozenset({"cd", "pushd", "popd"})
+
+# The commands that run the rest of their words as a command: the short
+# options that take a value, and the count of operands before the
+# command, such as the duration of ``timeout``.
+_WRAPPERS = {
+    "command": ("", 0),
+    "env": ("uCSP", 0),
+    "exec": ("a", 0),
+    "nice": ("n", 0),
+    "nohup": ("", 0),
+    "time": ("fo", 0),
+    "timeout": ("sk", 1),
+}
+
+# The long options of the commands of ``_WRAPPERS`` whose value can
+# follow in the next word.
+_WRAPPER_LONG_VALUES = frozenset(
+    {
+        "--unset",
+        "--chdir",
+        "--split-string",
+        "--adjustment",
+        "--format",
+        "--output",
+        "--signal",
+        "--kill-after",
+    }
+)
+
+# The shells whose ``-c`` runs a script, and their options whose value
+# follows in the next word.
+_SHELLS = frozenset({"sh", "bash", "dash", "zsh", "ksh", "mksh", "ash"})
+_SHELL_LONG_VALUES = frozenset({"-o", "+o", "-O", "+O", "--rcfile", "--init-file"})
+
+# How many shells, ``eval`` calls, and git aliases may hold a command.
+# A deeper command is denied, because its reading costs more than it is
+# worth.
+_MAX_DEPTH = 4
 
 # A short option cluster that carries ``-f``, such as ``-f`` or ``-fu``.
 _FORCE_SHORT = re.compile(r"^-[a-zA-Z]*f[a-zA-Z]*$")
@@ -259,20 +301,35 @@ DEPENDENCY_COMMANDS = (
 
 def judge(command: str, cwd: str | None = None) -> Decision:
     """Return the decision for one Bash command line run in *cwd*."""
-    where = cwd or os.getcwd()
+    return _judge_line(command, cwd or os.getcwd(), {}, 0)
+
+
+def _judge_line(
+    command: str, cwd: str | None, env: dict[str, str], depth: int
+) -> Decision:
+    """Judge each command of a line run in *cwd* with the variables *env*.
+
+    *depth* counts the shells, ``eval`` calls, and git aliases that hold
+    the line. A *cwd* of None means the directory is unknown.
+    """
+    if depth > _MAX_DEPTH:
+        return deny(
+            "The command nests shells, eval, or git aliases too deep for "
+            "guard_git to read. Run the inner command by itself."
+        )
     command = _without_data_bodies(command)
     moved = False
     worst = allow()
     for segment in _SEGMENT.split(command):
+        tokens = _without_redirections(_tokens(segment))
         try:
-            verdict = _judge_segment(segment, None if moved else where)
+            verdict = _judge_words(tokens, None if moved else cwd, env, depth)
         except Exception:
             # A broken check must not stop the work, and the other
             # segments of the line are still judged.
             verdict = allow()
         worst = _stricter(worst, verdict)
-        tokens = _tokens(segment)
-        moved = moved or bool(tokens and tokens[0] in _MOVES)
+        moved = moved or _moves(tokens)
     return worst
 
 
@@ -282,13 +339,21 @@ def _stricter(first: Decision, second: Decision) -> Decision:
     return second if order[second.kind] > order[first.kind] else first
 
 
-def _judge_segment(segment: str, cwd: str | None) -> Decision:
-    """Judge one command. A *cwd* of None means the directory is unknown."""
-    tokens = _without_redirections(_tokens(segment))
-    sets_hooks = False
-    while tokens and _ASSIGNMENT.match(tokens[0]):
-        sets_hooks = sets_hooks or _sets_hooks_path(tokens[0])
+def _moves(tokens: list[str]) -> bool:
+    """Return True when the command moves the shell to another directory."""
+    while tokens and tokens[0] in ("builtin", "command"):
         tokens = tokens[1:]
+    return bool(tokens) and tokens[0] in _MOVES
+
+
+def _judge_words(
+    tokens: list[str], cwd: str | None, env: dict[str, str], depth: int
+) -> Decision:
+    """Judge the words of one command. A *cwd* of None means it is unknown."""
+    assigned, tokens, cwd = _unwrapped(tokens, cwd)
+    env = {**env, **assigned}
+    sets_hooks = any(_sets_hooks_path(name, value) for name, value in env.items())
+    sets_alias = any(_sets_alias(name, value) for name, value in env.items())
     if not tokens:
         return allow()
 
@@ -296,33 +361,57 @@ def _judge_segment(segment: str, cwd: str | None) -> Decision:
         if tuple(tokens[: len(prefix)]) == prefix:
             return ask("ask before adding a dependency")
 
-    if tokens[:2] == ["gh", "api"] and _writes_a_branch(tokens[2:]):
+    program = os.path.basename(tokens[0])
+    if program in _SHELLS:
+        script = _shell_script(tokens[1:])
+        if script is not None:
+            return _judge_line(script, cwd, env, depth + 1)
+    if program == "eval":
+        return _judge_line(" ".join(tokens[1:]), cwd, env, depth + 1)
+
+    if program == "gh" and tokens[1:2] == ["api"] and _writes_a_branch(tokens[2:]):
         return deny(
             "gh api writes the refs, a merge, or a branch protection of the "
             "repository. Push a branch and open a PR, or merge with gh pr merge."
         )
 
-    if tokens[0] != "git":
-        guarded = sets_hooks and _clone(cwd) is not None
-        return _deny_hooks_path() if guarded else allow()
+    if program != "git":
+        guarded = (sets_hooks or sets_alias) and _clone(cwd) is not None
+        if not guarded:
+            return allow()
+        return _deny_hooks_path() if sets_hooks else _deny_alias()
 
     # Skip ``git -C dir`` and other options before the subcommand.
     rest = _after_git_options(tokens[1:])
     options = tokens[1 : len(tokens) - len(rest)]
     repository = _repository(options, cwd)
-    hooks = _hooks_path_option(options)
-    if sets_hooks or hooks is not None:
+    settings = _settings(options)
+    hooks = _hooks_path_option(settings)
+    if sets_hooks or sets_alias or hooks is not None:
         clone = _clone(repository)
-        if clone is not None and (sets_hooks or not _at_hooks(hooks, clone)):
-            return _deny_hooks_path()
+        if clone is not None:
+            if sets_hooks or (hooks is not None and not _at_hooks(hooks, clone)):
+                return _deny_hooks_path()
+            if sets_alias:
+                return _deny_alias()
     if not rest:
         return allow()
     subcommand, args = rest[0], rest[1:]
 
+    alias = settings.get(f"alias.{subcommand.lower()}", False)
+    if alias is None:
+        return deny(
+            f"git {subcommand} runs an alias from the environment, which "
+            "guard_git cannot read. Run the git command by its name."
+        )
+    if alias:
+        git = ["git", *options]
+        return _judge_alias(alias, git, args, (cwd, repository), env, depth)
+
     if subcommand == "push":
         return _judge_push(args, repository)
     if subcommand == "commit":
-        return _judge_commit(args, repository, hooks is not None)
+        return _judge_commit(args, repository, hooks is not None, env)
     if subcommand == "config":
         return _judge_config(args, repository)
     if subcommand == "checkout":
@@ -336,6 +425,125 @@ def _judge_segment(segment: str, cwd: str | None) -> Decision:
     if subcommand == "clean" and any(_FORCE_SHORT.match(a) for a in args):
         return deny("git clean -f deletes files that are not committed.")
     return allow()
+
+
+def _unwrapped(
+    tokens: list[str], cwd: str | None
+) -> tuple[dict[str, str], list[str], str | None]:
+    """Return the variables a command sets, the words that run, and the directory.
+
+    Remove each leading ``NAME=value`` and each command of ``_WRAPPERS``
+    that runs the rest of its words, such as ``env`` or ``command``.
+    """
+    assigned: dict[str, str] = {}
+    while tokens:
+        if _ASSIGNMENT.match(tokens[0]):
+            name, _, value = tokens[0].partition("=")
+            assigned[name] = value
+            tokens = tokens[1:]
+            continue
+        program = os.path.basename(tokens[0])
+        if program not in _WRAPPERS:
+            break
+        tokens, cwd = _wrapped(program, tokens[1:], cwd)
+    return assigned, tokens, cwd
+
+
+def _wrapped(
+    program: str, args: list[str], cwd: str | None
+) -> tuple[list[str], str | None]:
+    """Return the words that *program* of ``_WRAPPERS`` runs, and their directory.
+
+    ``env -C`` moves the directory, and ``env -S`` splits its value into
+    words. ``command -v`` and ``command -V`` run nothing.
+    """
+    values, operands = _WRAPPERS[program]
+    index = 0
+    while index < len(args):
+        word = args[index]
+        if word == "--":
+            index += 1
+            break
+        if program == "env" and word == "-":
+            index += 1
+            continue
+        if not word.startswith("-") or word == "-":
+            break
+        index += 1
+        letter, value = "", ""
+        if word.startswith("--"):
+            name, equals, value = word.partition("=")
+            if name in _WRAPPER_LONG_VALUES and not equals:
+                value = args[index] if index < len(args) else ""
+                index += 1
+            letter = {"--chdir": "C", "--split-string": "S"}.get(name, "")
+        else:
+            for position, char in enumerate(word[1:], start=2):
+                if program == "command" and char in "vV":
+                    return [], cwd
+                if char in values:
+                    letter, value = char, word[position:]
+                    if not value:
+                        value = args[index] if index < len(args) else ""
+                        index += 1
+                    break
+        if program == "env" and letter == "C":
+            cwd = os.path.join(cwd, value) if cwd is not None else None
+        elif program == "env" and letter == "S":
+            args = [*args[:index], *_tokens(value), *args[index:]]
+    return args[index + operands :], cwd
+
+
+def _shell_script(args: list[str]) -> str | None:
+    """Return the script that a shell runs with ``-c``, or None when it has none.
+
+    The script is the first word after the options, when an option
+    cluster such as ``-c`` or ``-lc`` holds ``c``.
+    """
+    given = False
+    index = 0
+    while index < len(args):
+        word = args[index]
+        index += 1
+        if word in ("--", "-"):
+            break
+        if word in _SHELL_LONG_VALUES:
+            index += 1
+        elif word.startswith("--"):
+            continue
+        elif word[:1] in "-+" and len(word) > 1:
+            given = given or (word[0] == "-" and "c" in word)
+            # The value of ``-o`` or ``-O`` follows in the next word.
+            index += sum(1 for letter in word[1:] if letter in "oO")
+        else:
+            return word if given else None
+    return args[index] if given and index < len(args) else None
+
+
+def _judge_alias(
+    alias: str,
+    git: list[str],
+    args: list[str],
+    where: tuple[str | None, str | None],
+    env: dict[str, str],
+    depth: int,
+) -> Decision:
+    """Judge a git alias that a ``-c`` sets, run with *args*.
+
+    *where* holds the directory of the command and the directory git runs
+    in. A shell alias, ``!script``, runs in the checkout with *args* after
+    the script. Another alias stands for git with its options in *git*,
+    then the words of the alias, then *args*.
+    """
+    cwd, repository = where
+    if alias.startswith("!"):
+        script = " ".join([alias[1:], *map(shlex.quote, args)])
+        return _judge_line(script, repository, env, depth + 1)
+    try:
+        words = shlex.split(alias)
+    except ValueError:
+        return _deny_alias()
+    return _judge_words([*git, *words, *args], cwd, env, depth + 1)
 
 
 def _judge_push(args: list[str], repository: str | None) -> Decision:
@@ -444,14 +652,14 @@ def _judge_content(repository: str, source: str) -> Decision:
 
 
 def _judge_commit(
-    args: list[str], repository: str | None, hooks_given: bool
+    args: list[str], repository: str | None, hooks_given: bool, env: dict[str, str]
 ) -> Decision:
     """Deny a commit that the git hooks of ``HOOKS_DIR`` do not scan.
 
     Judge only a clone whose top holds ``.githooks/pre-commit``, so a
     commit in another repository, or on an old branch of this one, is
     allowed. Allow when git cannot say, because a broken check must not
-    stop the work.
+    stop the work. *env* holds the variables that the command sets.
     """
     clone = _clone(repository)
     if clone is None or repository is None:
@@ -460,6 +668,11 @@ def _judge_commit(
         return deny(
             "git commit --no-verify skips the secret scan of .githooks. "
             "Commit without it."
+        )
+    if "GIT_INDEX_FILE" in env:
+        return deny(
+            "GIT_INDEX_FILE gives git commit an index that the secret scan of "
+            ".githooks may not read. Commit without it."
         )
     if hooks_given or _at_hooks(clone.hooks, clone, base=repository):
         return allow()
@@ -578,57 +791,101 @@ def _skips_hooks(args: list[str]) -> bool:
 
 
 def _judge_config(args: list[str], repository: str | None) -> Decision:
-    """Deny a ``git config`` that moves ``core.hooksPath`` away from ``HOOKS_DIR``.
+    """Deny a ``git config`` that stops the secret scan of each commit.
 
-    Judge only a clone that holds the git hooks, so another repository
-    may set its own hooks.
+    Such a command moves ``core.hooksPath`` away from ``HOOKS_DIR``, or it
+    defines an alias of ``git commit``, which hides the options of each
+    later commit. Judge only a clone that holds the git hooks, so another
+    repository may set its own hooks.
     """
-    key = next(
-        (i for i, word in enumerate(args) if word.lower() == "core.hookspath"), None
-    )
+    key = next((i for i, word in enumerate(args) if _guarded_key(word)), None)
     if key is None or any(word in _CONFIG_READS for word in args[:key]):
+        return allow()
+    alias = args[key].lower().startswith("alias.")
+    removes = any(word in _CONFIG_REMOVES for word in args[:key])
+    if alias and removes:
         return allow()
     clone = _clone(repository)
     if clone is None:
         return allow()
-    if any(word in _CONFIG_REMOVES for word in args[:key]):
+    if removes:
         return _deny_hooks_path()
+    if alias:
+        value = args[key + 1] if key + 1 < len(args) else None
+        if value is None or not _runs_commit(value):
+            return allow()
+        return deny(
+            "A git alias of commit hides the options of each later commit, such "
+            "as --no-verify, from guard_git. Run git commit by its name."
+        )
     value = next((word for word in args[key + 1 :] if not word.startswith("-")), None)
     if value is None or _at_hooks(value, clone):
         return allow()
     return _deny_hooks_path()
 
 
-def _hooks_path_option(options: list[str]) -> str | None:
-    """Return the ``core.hooksPath`` that a ``-c`` before the subcommand sets.
+def _guarded_key(word: str) -> bool:
+    """Return True when a ``git config`` word names a key that guard_git judges."""
+    lowered = word.lower()
+    return lowered == "core.hookspath" or lowered.startswith("alias.")
 
-    A ``--config-env`` takes the value from the environment, which the
-    hook cannot read, so it counts as a path elsewhere.
+
+def _runs_commit(alias: str) -> bool:
+    """Return True when a git alias runs ``git commit``.
+
+    A shell alias, ``!script``, counts when its script names ``commit``.
     """
-    found = None
+    if alias.startswith("!"):
+        return re.search(r"\bcommit\b", alias) is not None
+    return _after_git_options(_tokens(alias))[:1] == ["commit"]
+
+
+def _settings(options: list[str]) -> dict[str, str | None]:
+    """Return each setting of a ``-c`` or ``--config-env`` before the subcommand.
+
+    A name is in lower case. A ``--config-env`` takes the value from the
+    environment, which the hook cannot read, so its value is None.
+    """
+    found: dict[str, str | None] = {}
     for index, option in enumerate(options):
         given = options[index + 1] if index + 1 < len(options) else ""
         if option == "-c":
-            setting = given
+            name, _, value = given.partition("=")
+            found[name.lower()] = value
         elif option.startswith("-c") and option[2:3] != "-":
-            setting = option[2:]
+            name, _, value = option[2:].partition("=")
+            found[name.lower()] = value
         elif option == "--config-env" or option.startswith("--config-env="):
             setting = option.partition("=")[2] or given
-            if setting.partition("=")[0].lower() == "core.hookspath":
-                found = ""
-            continue
-        else:
-            continue
-        name, _, value = setting.partition("=")
-        if name.lower() == "core.hookspath":
-            found = value
+            found[setting.partition("=")[0].lower()] = None
     return found
 
 
-def _sets_hooks_path(assignment: str) -> bool:
-    """Return True when an environment assignment gives git a ``core.hooksPath``."""
-    name, _, value = assignment.partition("=")
+def _hooks_path_option(settings: dict[str, str | None]) -> str | None:
+    """Return the ``core.hooksPath`` of *settings*, or None when they set none.
+
+    A value from the environment counts as a path elsewhere.
+    """
+    if "core.hookspath" not in settings:
+        return None
+    return settings["core.hookspath"] or ""
+
+
+def _sets_hooks_path(name: str, value: str) -> bool:
+    """Return True when an environment variable gives git a ``core.hooksPath``."""
     return name.startswith("GIT_CONFIG") and "hookspath" in value.lower()
+
+
+def _sets_alias(name: str, value: str) -> bool:
+    """Return True when an environment variable gives git an alias."""
+    return name.startswith("GIT_CONFIG") and "alias." in value.lower()
+
+
+def _deny_alias() -> Decision:
+    return deny(
+        "A git alias that guard_git cannot read hides the git command it runs, "
+        "such as a commit with --no-verify. Run the git command by its name."
+    )
 
 
 def _deny_hooks_path() -> Decision:
