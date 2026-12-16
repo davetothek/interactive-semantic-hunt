@@ -15,6 +15,9 @@ paths:
 - Each rule in a hook has a test row in `.claude/hooks/tests/`. A blocked
   command sits beside its nearest allowed neighbor. Run `poe hooks`.
 - Keep each hook under 100 ms. `guard_git` runs on every Bash command.
+- Keep the script that `.claude/settings.json` names short. Put the rules of
+  a large hook in a module that the script imports, such as
+  `.claude/hooks/_guard_git.py`.
 - Claude Code snapshots hooks at session start. A change to
   `.claude/settings.json` or to a hook takes effect in the next session, or
   after review in the `/hooks` menu.

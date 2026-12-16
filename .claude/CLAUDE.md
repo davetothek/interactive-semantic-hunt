@@ -766,8 +766,14 @@ Profiled against a real 7,834-chunk index across three federated indexes:
   lines of each file took it to 584.9 ms, with the same match on each
   text of a test corpus. `git diff` spends about 300 ms of it. A whole
   commit took 621.7 ms against 12.9 ms with no hooks. On a change of 9
-  files, 123.4 ms against 55.9 ms. `guard_git` stays at about 38 ms a
-  call.
+  files, 123.4 ms against 55.9 ms.
+- Python compiles a script on each run, and keeps the bytecode of an
+  imported module only. With its 1,515 lines in the script, the
+  `guard_git` process took 41.5 to 43.8 ms on `ls -la` and 56.8 to
+  63.4 ms on `git push -u origin claude/x`, median of 9 warm runs in
+  three rounds. With the rules in `.claude/hooks/_guard_git.py` and a
+  script that imports them: 32.9 to 35.1 ms and 46.4 to 54.9 ms. Hence
+  the short script.
 
 ### Interfaces
 
