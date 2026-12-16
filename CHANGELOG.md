@@ -16,6 +16,13 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   It sends no credential to another server, and it refuses a redirect
   from https to plain http.
 
+### Changed
+
+- A tree on a git server reads faster. ish keeps the connection to the
+  server open across requests, so each request after the first makes no
+  new connection and no new TLS handshake. A request through a proxy of
+  the environment opens a new connection, as before.
+
 ## 0.18.7 - 2026-12-15
 
 ### Fixed
