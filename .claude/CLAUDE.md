@@ -31,7 +31,12 @@ public repository gets no secret that skipped the hook.
 
 Two git hooks in `.githooks/` scan each commit, from a session or from a
 terminal. Run `git config core.hooksPath .githooks` once in each clone.
-Each worktree of the clone then uses them too. `pre-commit` reads the
+Each worktree of the clone then uses them too. Claude Code writes the
+absolute path of `.githooks` in the main checkout to `core.hooksPath`
+when it makes a worktree. git then runs the scan of the main checkout,
+which can differ from the scan on the branch of the worktree.
+`guard_git` accepts that path in each worktree when the main checkout
+holds both git hooks and `.claude/hooks/secret_scan.py`. `pre-commit` reads the
 name and the added lines of each staged file. `commit-msg` reads each
 line of the message, except a line that starts with the comment
 character of git. Each stops a commit that adds a secret or a private
