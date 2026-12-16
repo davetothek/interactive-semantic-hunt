@@ -8,6 +8,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.18.8 - 2026-12-16
+
 ### Fixed
 
 - A tree on a git server reads a file in Git LFS when the server
