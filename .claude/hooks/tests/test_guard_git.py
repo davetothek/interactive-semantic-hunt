@@ -1,16 +1,18 @@
 """Test the git guard: each blocked command beside its nearest allowed one."""
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
 
-import guard_git
+import _guard_git as guard_git
 import pytest
 import secret_scan
 from _common import ALLOW, ASK, DENY
 
-HOOK = Path(guard_git.__file__)
+# The script that Claude Code runs. It imports the rules from _guard_git.
+HOOK = Path(guard_git.__file__).with_name("guard_git.py")
 
 # A repository on GitHub, and the endpoint of its refs.
 REPO = "repos/OWNER/REPO"
@@ -353,6 +355,73 @@ class TestProcess:
         )
         assert result.returncode == 0
         assert result.stdout == ""
+
+
+# The files that the hook script loads.
+_HOOK_FILES = ("guard_git.py", "_guard_git.py", "_common.py", "secret_scan.py")
+
+
+def _copy_of_the_hook(where: Path) -> Path:
+    """Copy the hook script and each module it loads to *where*."""
+    where.mkdir()
+    for name in _HOOK_FILES:
+        (where / name).write_bytes((HOOK.parent / name).read_bytes())
+    return where / "guard_git.py"
+
+
+def _run_copy(script: Path, command: str) -> subprocess.CompletedProcess:
+    """Run a copy of the hook in an environment that lets Python write bytecode."""
+    env = {
+        name: value
+        for name, value in os.environ.items()
+        if name not in ("PYTHONDONTWRITEBYTECODE", "PYTHONPYCACHEPREFIX")
+    }
+    payload = {"tool_name": "Bash", "tool_input": {"command": command}}
+    return subprocess.run(
+        [sys.executable, str(script)],
+        input=json.dumps(payload),
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+    )
+
+
+class TestBytecodeCache:
+    """The script imports the rules, so Python keeps their bytecode.
+
+    Python compiles a script on each run, which cost 6.5 ms for each Bash
+    command. A cache that Python cannot write must not change a decision.
+    """
+
+    def test_the_rules_load_from_the_cache(self, tmp_path: Path) -> None:
+        script = _copy_of_the_hook(tmp_path / "hooks")
+        assert _run_copy(script, "ls -la").returncode == 0
+        cached = list((script.parent / "__pycache__").glob("_guard_git.*.pyc"))
+        assert cached, "Python wrote no bytecode for _guard_git"
+        assert _run_copy(script, PUSH).returncode == 2
+
+    @pytest.mark.parametrize("blocked", ["file", "read-only directory"])
+    def test_a_cache_python_cannot_write_still_judges(
+        self, tmp_path: Path, blocked: str
+    ) -> None:
+        script = _copy_of_the_hook(tmp_path / "hooks")
+        cache = script.parent / "__pycache__"
+        if blocked == "file":
+            cache.write_text("")
+        else:
+            cache.mkdir()
+            cache.chmod(0o555)
+        try:
+            denied = _run_copy(script, PUSH)
+            allowed = _run_copy(script, "git status")
+        finally:
+            if cache.is_dir():
+                cache.chmod(0o755)
+        assert denied.returncode == 2, denied.stderr
+        assert "guard_git" in denied.stderr
+        assert allowed.returncode == 0, allowed.stderr
+        assert allowed.stdout == ""
 
 
 def _git(where: Path, *args: str) -> str:
