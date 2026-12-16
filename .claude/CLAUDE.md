@@ -22,13 +22,25 @@ root. Read `src/` before a substantial change.
 
 Three hooks run on every matching tool call: `route_model` picks the cheapest
 model for a subtask, `guard_git` blocks a push to `main`, a tag push other
-than one merged release, a forced push, a `gh api` write to the refs,
-a merge, or a branch protection, a push whose new commits add a
+than one merged release, a forced push, a `gh api` write or a GraphQL
+mutation that moves a branch, a push whose new commits add a
 secret or a word of `~/.config/ish/private-words`, a commit that skips the
 git hooks below, and every command that discards uncommitted work, and
 `guard_version` blocks a version bump outside a release branch. `poe hooks`
 tests them. The `secrets` workflow runs gitleaks on every push, so the
 public repository gets no secret that skipped the hook.
+
+`guard_git` judges what the command line shows. It reads a command
+through each runner, shell, substitution, function, alias, and variable
+of the line, as bash reads them. It denies a change of a git hook, of
+`.claude/hooks/secret_scan.py`, or of `.git/config`. It reads a script of
+`python -c` and its kind only by its words. It leaves to the push scan
+and to gitleaks what the line does not show. That is a script file, a
+program that it cannot read, an editor, the input of `xargs` from
+another source, a value from a variable that the line does not set, a
+commit of `merge`, `cherry-pick`, `am`, or `rebase`, and a git directory
+with no work tree. The docstring of `.claude/hooks/_guard_git.py` names
+each form.
 
 Two git hooks in `.githooks/` scan each commit, from a session or from a
 terminal. Run `git config core.hooksPath .githooks` once in each clone.
@@ -773,7 +785,16 @@ Profiled against a real 7,834-chunk index across three federated indexes:
   63.4 ms on `git push -u origin claude/x`, median of 9 warm runs in
   three rounds. With the rules in `.claude/hooks/_guard_git.py` and a
   script that imports them: 32.9 to 35.1 ms and 46.4 to 54.9 ms. Hence
-  the short script.
+  the short script. With the rules that read each runner, substitution,
+  and function of a line: 36.5 to 41.4 ms and 51.8 to 58.8 ms.
+- Shell functions that call each other made the work of `guard_git`
+  grow as a power of the depth. A line of 31 characters took 31 s, and
+  a hook that its timeout stops lets the command run. With a budget of
+  2000 nested commands for each line, such a line stops in about 35 ms
+  with a denial. A line of 50,000 spaces took 11.9 s, and one of 50,000
+  digits 7.2 s, in patterns that backtrack. With each segment stripped
+  after the split and the digits of a redirection anchored: 30 ms and
+  57 ms.
 
 ### Interfaces
 

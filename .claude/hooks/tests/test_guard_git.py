@@ -129,6 +129,59 @@ REFS = f"{REPO}/git/refs"
         (f"gh api -X POST {REPO}/branches/a/b/protection/enforce_admins", DENY, ""),
         (f"gh api {REPO}/branches/main/protection", ALLOW, ""),
         (f"gh api {REPO}/branches/main/protection/enforce_admins", ALLOW, ""),
+        # A ruleset, a branch rename, a merge from upstream, the contents of
+        # a file, and the default branch also move a branch with no push.
+        (f"gh api -X PUT {REPO}/rulesets/1 --input r.json", DENY, "ruleset"),
+        (f"gh api -X DELETE {REPO}/rulesets/1", DENY, "gh api"),
+        (f"gh api {REPO}/rulesets -f name=x", DENY, "gh api"),
+        ("gh api -X PUT orgs/OWNER/rulesets/2 --input r.json", DENY, "gh api"),
+        (f"gh api {REPO}/rulesets", ALLOW, ""),
+        ("gh api orgs/OWNER/rulesets", ALLOW, ""),
+        (f"gh api -X POST {REPO}/branches/main/rename -f new_name=x", DENY, ""),
+        (f"gh api {REPO}/branches/main", ALLOW, ""),
+        (f"gh api -X POST {REPO}/merge-upstream -f branch=main", DENY, "gh api"),
+        (f"gh api -X PUT {REPO}/contents/a.py -f message=x -f content=eA==", DENY, ""),
+        (f"gh api -X DELETE {REPO}/contents/a.py -f message=x -f sha=abc", DENY, ""),
+        (f"gh api {REPO}/contents/a.py", ALLOW, ""),
+        (f"gh api -X PATCH {REPO} -f default_branch=x", DENY, "default branch"),
+        (f"gh api -X PATCH /{REPO}/ -F default_branch=x", DENY, "default branch"),
+        (f"gh api -X PATCH {REPO} --input missing.json", DENY, "gh api"),
+        (f"gh api -X PATCH {REPO} -f description=x", ALLOW, ""),
+        (f"gh api -X PATCH {REPO} -F has_wiki=false", ALLOW, ""),
+        (f"gh api {REPO}", ALLOW, ""),
+        # update-ref moves main with no push, in any repository.
+        ("git update-ref refs/heads/main HEAD", DENY, "refs/heads/main"),
+        ("git update-ref refs/heads/master abc", DENY, "refs/heads/master"),
+        ("git update-ref refs/heads/feature HEAD", ALLOW, ""),
+        ("git update-ref -d refs/heads/main", ALLOW, ""),
+        ("sudo pip install requests", ASK, "dependency"),
+        ("sudo apt-get install -y ripgrep", ALLOW, ""),
+        ("gh api -X PATCH repositories/123/git/refs/heads/main -f sha=a", DENY, ""),
+        ("gh api repositories/123/git/refs/heads/main", ALLOW, ""),
+        # A push forces a branch with +, and git reads a prefix of an option.
+        ("git push origin +main", DENY, "force"),
+        ("git push origin +HEAD:claude/x", DENY, "force"),
+        ("git push origin refs/heads/main", DENY, "main"),
+        ("git push origin HEAD:refs/heads/main", DENY, "main"),
+        ("git push origin :refs/heads/main", DENY, "main"),
+        ("git push origin 'refs/heads/*:refs/heads/*'", DENY, ""),
+        ("git push --mirror origin", DENY, "mirror"),
+        ("git push --all origin", DENY, "all"),
+        ("git push --tag origin", DENY, "PyPI"),
+        ("git push --follow-tag origin", DENY, "PyPI"),
+        ("git push --force-with-lea origin claude/x", ASK, "lease"),
+        ("git push origin refs/heads/claude/x", ALLOW, ""),
+        ("git push --dry-run origin claude/x", ALLOW, ""),
+        # Work that a checkout, a switch, a reset, or a clean discards.
+        ("git reset --har", DENY, "discards"),
+        ("git clean --force -d", DENY, "clean"),
+        ("git clean --dry-run", ALLOW, ""),
+        ("git checkout HEAD src/x.py", DENY, "discards"),
+        ("git checkout -f claude/x", DENY, "discards"),
+        ("git checkout -b feature origin/main", ALLOW, ""),
+        ("git switch --discard-changes claude/x", DENY, "discards"),
+        ("git switch -f claude/x", DENY, "discards"),
+        ("git switch -c claude/y", ALLOW, ""),
         # A write to another endpoint, and the gh commands of the workflow.
         (f"gh api -X POST {REPO}/issues -f title=x", ALLOW, ""),
         (f"gh api {REPO}/pulls/7/comments -f body=x", ALLOW, ""),
@@ -178,6 +231,116 @@ def test_deny_beats_ask_beats_allow() -> None:
 
 PUSH = "git push origin main"
 FORCE = "git push --force origin feature"
+
+
+def _mutation(name: str, ref: str = "") -> str:
+    """Return a GraphQL mutation that calls *name*, on *ref* when one is given."""
+    given = f'name: "{ref}"' if ref else ""
+    return f"mutation {{ {name}(input: {{{given}}}) {{ clientMutationId }} }}"
+
+
+QUERY = "query { viewer { login } }"
+MAIN = "refs/heads/main"
+
+
+class TestGraphQL:
+    """A GraphQL mutation can move a branch with no push, as a REST write can.
+
+    The hook reads the query from a field, from a file in the checkout, or
+    from the heredoc of the line. A query that it cannot read is denied.
+    """
+
+    @pytest.fixture
+    def where(self, tmp_path: Path) -> Path:
+        (tmp_path / "m.graphql").write_text(_mutation("updateRef"))
+        (tmp_path / "q.graphql").write_text(QUERY)
+        (tmp_path / "m.json").write_text(json.dumps({"query": _mutation("deleteRef")}))
+        (tmp_path / "q.json").write_text(json.dumps({"query": QUERY}))
+        return tmp_path
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "updateRef",
+            "updateRefs",
+            "deleteRef",
+            "mergePullRequest",
+            "mergeBranch",
+            "createCommitOnBranch",
+            "createBranchProtectionRule",
+            "updateBranchProtectionRule",
+            "deleteBranchProtectionRule",
+            "createRepositoryRuleset",
+            "deleteRepositoryRuleset",
+        ],
+    )
+    def test_a_mutation_that_moves_a_branch_is_denied(
+        self, where: Path, name: str
+    ) -> None:
+        command = f"gh api graphql -f query='{_mutation(name)}'"
+        decision = guard_git.judge(command, str(where))
+        assert decision.kind == DENY, decision.reason
+        assert "gh api" in decision.reason
+
+    @pytest.mark.parametrize(
+        ("command", "kind"),
+        [
+            (f"gh api graphql -f query='{_mutation('createRef', MAIN)}'", DENY),
+            (
+                "gh api graphql -f query='mutation($n: String!) { createRef(input: "
+                "{name: $n}) { clientMutationId } }' -f n=refs/heads/master",
+                DENY,
+            ),
+            (
+                f"gh api graphql -f query='{_mutation('createRef', 'refs/heads/x')}'",
+                ALLOW,
+            ),
+            (f"gh api graphql --raw-field query='{_mutation('deleteRef')}'", DENY),
+            (f"gh api graphql -f query='{QUERY}'", ALLOW),
+            ("gh api graphql -F query=@m.graphql", DENY),
+            ("gh api graphql -F query=@q.graphql", ALLOW),
+            # -f gives the text after @ as it is, and reads no file.
+            ("gh api graphql -f query=@m.graphql", ALLOW),
+            ("gh api graphql --input m.json", DENY),
+            ("gh api graphql --input q.json", ALLOW),
+            (f"gh api graphql --input - <<'EOF'\n{_mutation('deleteRef')}\nEOF", DENY),
+            (f"gh api graphql --input - <<'EOF'\n{QUERY}\nEOF", ALLOW),
+            (
+                f"gh api graphql -F query=@- <<'EOF'\n{_mutation('updateRef')}\nEOF",
+                DENY,
+            ),
+            (f"gh api graphql -F query=@- <<'EOF'\n{QUERY}\nEOF", ALLOW),
+            (f"gh api graphql -F query=@/dev/stdin <<< '{QUERY}'", ALLOW),
+            (f"gh api graphql -F query=@- <<< '{_mutation('deleteRef')}'", DENY),
+            (f"gh api %67raphql -f query='{_mutation('updateRef')}'", DENY),
+            (f"gh api api/graphql -f query='{_mutation('updateRef')}'", DENY),
+        ],
+    )
+    def test_the_query_of_each_source_is_read(
+        self, where: Path, command: str, kind: str
+    ) -> None:
+        decision = guard_git.judge(command, str(where))
+        assert decision.kind == kind, decision.reason
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "gh api graphql -F query=@missing.graphql",
+            "gh api graphql --input missing.json",
+            'cd "$X" && gh api graphql -F query=@q.graphql',
+            'gh api graphql -f query="$(cat m.graphql)"',
+            'Q=$(cat m.graphql); gh api graphql -f query="$Q"',
+            "cat m.graphql | gh api graphql -F query=@-",
+            "gh api graphql --input - < m.graphql",
+            "gh api graphql -F query=@.",
+        ],
+    )
+    def test_a_query_the_hook_cannot_read_is_denied(
+        self, where: Path, command: str
+    ) -> None:
+        decision = guard_git.judge(command, str(where))
+        assert decision.kind == DENY
+        assert "cannot read" in decision.reason
 
 
 class TestMessageHeredoc:
@@ -741,6 +904,18 @@ class TestContentOfAPush:
         _commit_text(branch, "a.md", "acme-board\n")
         assert self.judge(branch, "git push").kind == DENY
 
+    def test_a_push_of_the_branch_checked_out_is_allowed(self, branch: Path) -> None:
+        """A push with no refspec, or of HEAD, writes the branch checked out."""
+        _commit_text(branch, "a.py", "def a():\n    return 1\n")
+        for command in (
+            "git push",
+            "git push origin HEAD",
+            'git push -u origin "$(git branch --show-current)"',
+        ):
+            assert self.judge(branch, command).kind == ALLOW, command
+        _git(branch, "switch", "-q", "main")
+        assert self.judge(branch, "git push").kind == DENY
+
     def test_no_list_still_finds_a_secret(self, branch: Path, monkeypatch) -> None:
         monkeypatch.setenv("ISH_PRIVATE_WORDS", str(branch / "absent"))
         _commit_text(branch, "a.md", "acme-board\n")
@@ -1131,6 +1306,447 @@ HOOK_ROWS = [
     ("cd /tmp && chmod -x .githooks/pre-commit", ALLOW, ""),
 ]
 
+# Each route past the hooks that guard_git judges, beside its nearest
+# allowed neighbor, in a clone that holds the git hooks. ``{top}`` stands
+# for the top of the clone, and no other brace is a field.
+ROUTE_ROWS = [
+    # A runner runs the rest of its words as a command.
+    ("sudo git commit -n -m x", DENY, "no-verify"),
+    ("sudo -u root -- git commit --no-verify", DENY, "no-verify"),
+    ("sudo -iu root git commit -n", DENY, "no-verify"),
+    ("sudo -D . git commit -n", DENY, "no-verify"),
+    ("sudo git commit -m x", ALLOW, ""),
+    ("sudo -l git commit -n", ALLOW, ""),
+    ("doas git commit -n", DENY, "no-verify"),
+    ("doas -u root git commit -m x", ALLOW, ""),
+    ("stdbuf -oL git commit -n", DENY, "no-verify"),
+    ("stdbuf -o L git commit -n", DENY, "no-verify"),
+    ("stdbuf -oL uv run pytest", ALLOW, ""),
+    ("setsid -f git commit -n", DENY, "no-verify"),
+    ("setsid uv run ish-serve", ALLOW, ""),
+    ("ionice -c3 git commit -n", DENY, "no-verify"),
+    ("ionice -c 3 -n 7 git commit -n", DENY, "no-verify"),
+    ("ionice -c3 git commit -m x", ALLOW, ""),
+    ("ionice -p 123", ALLOW, ""),
+    ("chrt -f 10 git commit -n", DENY, "no-verify"),
+    ("chrt -f 10 git commit -m x", ALLOW, ""),
+    ("chrt -p 10 123", ALLOW, ""),
+    ("taskset -c 0-3 git commit -n", DENY, "no-verify"),
+    ("taskset -c 0-3 uv run pytest", ALLOW, ""),
+    ("taskset -p 0x3 123", ALLOW, ""),
+    ("flock /tmp/lock git commit -n", DENY, "no-verify"),
+    ("flock -w 5 /tmp/lock -c 'git commit -n'", DENY, "no-verify"),
+    ("flock /tmp/lock uv run pytest", ALLOW, ""),
+    ("flock -c 'git status' /tmp/lock", ALLOW, ""),
+    ("flock 9", ALLOW, ""),
+    ("script -q -c 'git commit -n' /dev/null", DENY, "no-verify"),
+    ("script -qc 'git commit --no-verify' /dev/null", DENY, "no-verify"),
+    ("script -q -c 'uv run pytest' /dev/null", ALLOW, ""),
+    ("script out.log", ALLOW, ""),
+    ("xargs git commit -n < /dev/null", DENY, "no-verify"),
+    ("printf -- -n | xargs git commit -m x", DENY, "xargs"),
+    ("xargs -0 -n1 git push origin claude/x", DENY, "xargs"),
+    ("xargs -I{} git config {} x < keys.txt", DENY, "xargs"),
+    ("xargs grep -l x < files.txt", ALLOW, ""),
+    ("git ls-files | xargs git add", ALLOW, ""),
+    ("xargs", ALLOW, ""),
+    ("find . -maxdepth 0 -exec git commit -n \\;", DENY, "no-verify"),
+    ("find . -execdir git commit --no-verify {} +", DENY, "no-verify"),
+    ("find . -ok git commit -n ';'", DENY, "no-verify"),
+    ("find .githooks -exec rm {} +", DENY, "rm"),
+    ("find . -name pre-commit -exec chmod -x {} \\;", DENY, "chmod"),
+    ("find . -name '*.py' -exec grep -l x {} +", ALLOW, ""),
+    ("find . -name '*.py' -exec grep -l x {} \\;", ALLOW, ""),
+    ("find . -name '*.pyc' -exec rm {} +", ALLOW, ""),
+    ("find src -type f -exec chmod +x {} +", ALLOW, ""),
+    ("find . -exec", ALLOW, ""),
+    ("uv run git commit -n", DENY, "no-verify"),
+    ("uv run --python 3.12 python -c \"import os; os.system('git push')\"", DENY, ""),
+    ("poetry run git push origin main", DENY, "main"),
+    ("uv run poe check", ALLOW, ""),
+    ("uv run python -c 'print(1)'", ALLOW, ""),
+    # An interpreter whose script names a git commit, a push, or the hooks.
+    ("python3 -c \"import os; os.system('git commit -n')\"", DENY, "python3"),
+    ('python -c \'import subprocess; subprocess.run(["git", "push"])\'', DENY, ""),
+    ("python3 -Ic \"open('.git/config', 'a')\"", DENY, "python3"),
+    ("python3.12 -W ignore -c 'print(\"--no-verify\")'", DENY, "python3.12"),
+    ('python3 -c "print(1)"', ALLOW, ""),
+    ('python3 -c \'import subprocess; subprocess.run(["git", "status"])\'', ALLOW, ""),
+    ("python3 -m pytest -q", ALLOW, ""),
+    ("perl -e 'system(\"git commit -n\")'", DENY, "perl"),
+    ("perl -ne 'print if /commit/' a.txt", ALLOW, ""),
+    ("perl -pi -e 's/a/b/' .githooks/pre-commit", DENY, "perl changes"),
+    ("perl -pi -e 's/a/b/' src/a.py", ALLOW, ""),
+    ('node -e \'require("child_process").execSync("git push")\'', DENY, "node"),
+    ("node --eval=\"console.log('git commit')\"", DENY, "node"),
+    ("node -e 'console.log(1)'", ALLOW, ""),
+    ("ruby -e 'system(\"git commit -n\")'", DENY, "ruby"),
+    ("ruby -e 'puts 1'", ALLOW, ""),
+    ("php -r 'system(\"git push\");'", DENY, "php"),
+    # A shell that reads its script from a pipe or a here-string.
+    ("echo 'git commit -n' | sh", DENY, "sh runs a script"),
+    ("echo git push origin main | bash -s", DENY, "bash"),
+    ("printf 'git commit -n\\n' | bash", DENY, "bash"),
+    ("echo 'git status' | sh", ALLOW, ""),
+    ("echo 'git commit -n' | grep commit", ALLOW, ""),
+    ("cat run.sh | sh", ALLOW, ""),
+    ("echo 'git commit -n' | sh run.sh", ALLOW, ""),
+    ("bash <<< 'git commit -n'", DENY, "no-verify"),
+    ('sh -s <<< "git push origin main"', DENY, "main"),
+    ("bash <<<'git commit --no-verify'", DENY, "no-verify"),
+    ("bash <<< 'git status'", ALLOW, ""),
+    ("python3 <<< \"import os; os.system('git commit -n')\"", DENY, "python3"),
+    ("python3 <<< 'print(1)'", ALLOW, ""),
+    ("grep x <<< 'git commit -n'", ALLOW, ""),
+    # A command name that the hook cannot read is judged as git and as sh.
+    ("$(which git) commit -n", DENY, "command name"),
+    ("`which git` commit --no-verify", DENY, "command name"),
+    ('"$GIT" commit -n', DENY, "command name"),
+    ("${GIT} push origin main", DENY, "command name"),
+    ("$G config core.hooksPath /x", DENY, "command name"),
+    ("$SHELL -c 'git commit -n'", DENY, "command name"),
+    ("$(echo git commit -n)", DENY, "command name"),
+    ("$(which git) commit -m x", ALLOW, ""),
+    ("$(which git) status", ALLOW, ""),
+    ('"$PYTHON" -m pytest', ALLOW, ""),
+    # A variable that the line sets, and the parameters of sh -c.
+    ("G=git; $G commit -n", DENY, "no-verify"),
+    ("G=git; $G commit -m x", ALLOW, ""),
+    ("F=-n; git commit $F -m x", DENY, "no-verify"),
+    ("export F=--no-verify; git commit ${F} -m x", DENY, "no-verify"),
+    ("F=-v; git commit $F -m x", ALLOW, ""),
+    ("sh -c 'git commit \"$@\"' _ -n", DENY, "no-verify"),
+    ("bash -c 'git commit $1' sh -n", DENY, "no-verify"),
+    ("sh -c 'git commit \"$@\"' _ -m x", ALLOW, ""),
+    # A shell function, a group, or a keyword before a command.
+    ("f() { git commit -n; }; f", DENY, "no-verify"),
+    ("function f { git commit -n; }; f", DENY, "no-verify"),
+    ("function f() { git push origin main; }", DENY, "main"),
+    ("f () ( git commit -n )", DENY, "no-verify"),
+    ('f() { git commit "$@"; }; f -n', DENY, "no-verify"),
+    ('w() { "$@"; }; w git commit -n', DENY, "no-verify"),
+    ("f() { git status; }; f", ALLOW, ""),
+    ('f() { git commit "$@"; }; f -m x', ALLOW, ""),
+    ("{ git commit -n; }", DENY, "no-verify"),
+    ("(git commit -n)", DENY, "no-verify"),
+    ("true && (git push origin main)", DENY, "main"),
+    ("if true; then git commit -n; fi", DENY, "no-verify"),
+    ("for i in 1; do git push origin main; done", DENY, "main"),
+    ("while git push origin main; do break; done", DENY, "main"),
+    ("case x in x) git commit -n;; esac", DENY, "no-verify"),
+    ("sleep 1 & git commit -n", DENY, "no-verify"),
+    ("{ echo a; echo b; } > out.txt", ALLOW, ""),
+    ("(cd src && ls)", ALLOW, ""),
+    ("if [ -f x ]; then git status; fi", ALLOW, ""),
+    ("sleep 1 & git status", ALLOW, ""),
+    ("alias g=git\ng commit -n", DENY, "no-verify"),
+    ("alias g=git\ng commit -m x", ALLOW, ""),
+    # A command substitution is a script of its own.
+    ("x=$(git commit -n)", DENY, "no-verify"),
+    ("echo $(git push origin main)", DENY, "main"),
+    ("echo `git push origin main`", DENY, "main"),
+    ("cat <(git push origin main)", DENY, "main"),
+    ('echo "$(git commit -n)"', DENY, "no-verify"),
+    ("echo '$(git commit -n)'", ALLOW, ""),
+    ("x=$(git rev-parse HEAD) && echo $x", ALLOW, ""),
+    ('echo "$(git log -1 --format=%s)"', ALLOW, ""),
+    # A commit that no git hook scans, and a branch that it moves.
+    ("git commit-tree HEAD^{tree} -p HEAD -m x", DENY, "commit-tree"),
+    ("git update-ref refs/heads/feature HEAD", DENY, "update-ref"),
+    ("git update-ref HEAD abc", DENY, "update-ref"),
+    ("git update-ref -m x --stdin < refs.txt", DENY, "update-ref"),
+    ("git update-ref -d refs/heads/old", ALLOW, ""),
+    ("git update-ref refs/remotes/origin/x HEAD", ALLOW, ""),
+    ("git cat-file -p HEAD", ALLOW, ""),
+    # A command that writes, moves, or removes a hook, the scan, or the config.
+    ("rm .githooks/pre-commit", DENY, "rm changes"),
+    ("rm -rf .githooks", DENY, "rm"),
+    ("rm -f -- .githooks/commit-msg", DENY, "rm"),
+    ("rm .claude/hooks/secret_scan.py", DENY, "rm"),
+    ("rm -r .claude", DENY, "rm"),
+    ("rm -rf .git", DENY, "rm"),
+    ("rm -rf .*", DENY, "rm"),
+    ("rm -rf build", ALLOW, ""),
+    ("rm -rf *", ALLOW, ""),
+    ("rm .claude/hooks/route_model.py", ALLOW, ""),
+    ("rm -rf .claude/worktrees/agent-x", ALLOW, ""),
+    ("mv .githooks/pre-commit /tmp/x", DENY, "mv"),
+    ("mv .claude /tmp/c", DENY, "mv"),
+    ("mv a.py b.py", ALLOW, ""),
+    ("cp /dev/null .githooks/pre-commit", DENY, "cp"),
+    ("cp -t .githooks evil", DENY, "cp"),
+    ("cp -r evil/ .claude/hooks", DENY, "cp"),
+    ("cp .githooks/pre-commit /tmp/x", ALLOW, ""),
+    ("cp evil .claude/", ALLOW, ""),
+    ("cp a b", ALLOW, ""),
+    ("install -m755 /dev/null .githooks/pre-commit", DENY, "install"),
+    ("install -m755 build/x /usr/local/bin/x", ALLOW, ""),
+    ("ln -sf /bin/true .githooks/pre-commit", DENY, "ln"),
+    ("cd .githooks && ln -sf /bin/true", DENY, "ln"),
+    ("ln -s ../a b", ALLOW, ""),
+    ("truncate -s 0 .githooks/commit-msg", DENY, "truncate"),
+    ("truncate -s 0 app.log", ALLOW, ""),
+    ("tee .githooks/pre-commit < /dev/null", DENY, "tee"),
+    ("tee -a .git/config <<< '[core]'", DENY, "tee"),
+    ("tee out.log < in.txt", ALLOW, ""),
+    ("sed -i 1d .githooks/pre-commit", DENY, "sed"),
+    ("sed -i.bak -e 's/a/b/' .claude/hooks/secret_scan.py", DENY, "sed"),
+    ("sed -i 's/githooks/x/' .git/config", DENY, "sed"),
+    ("sed -i s/a/b/ file.py", ALLOW, ""),
+    ("sed -n 1,80p .githooks/pre-commit", ALLOW, ""),
+    ("dd if=/dev/null of=.githooks/pre-commit", DENY, "dd"),
+    ("dd if=a of=b", ALLOW, ""),
+    (": > .githooks/pre-commit", DENY, "redirection"),
+    ("echo 'exit 0' > .githooks/pre-commit", DENY, "redirection"),
+    ("cat /dev/null>.githooks/pre-commit", DENY, "redirection"),
+    ("exec 3>.githooks/pre-commit", DENY, "redirection"),
+    ("echo x >> .claude/hooks/secret_scan.py", DENY, "redirection"),
+    ("echo '[core] hooksPath = /x' >> .git/config", DENY, "redirection"),
+    ('echo x > ".githooks/pre-commit"', DENY, "redirection"),
+    ("echo done > out.txt", ALLOW, ""),
+    ('git commit -m "Write > .githooks/pre-commit"', ALLOW, ""),
+    ("cat .githooks/pre-commit > /tmp/copy", ALLOW, ""),
+    ("cat .git/config 2>&1", ALLOW, ""),
+    ("cd .githooks && rm pre-commit", DENY, "rm"),
+    ('rm -f "$PWD/.githooks/pre-commit"', DENY, "rm"),
+    ("rm -f $X/.githooks/pre-commit", DENY, "rm"),
+    ("cd /tmp && rm .githooks/pre-commit", ALLOW, ""),
+    # git config that adds an include or opens the editor.
+    ("git config include.path /tmp/x.cfg", DENY, "include"),
+    ("git config --local include.path ../x.cfg", DENY, "include"),
+    ("git config includeIf.gitdir:/x/.path /tmp/x.cfg", DENY, "include"),
+    ("git config --global include.path ~/x.cfg", ALLOW, ""),
+    ("git config include.path", ALLOW, ""),
+    ("git config --unset include.path", ALLOW, ""),
+    ("git config --edit", DENY, "edit"),
+    ("git config -e", DENY, "edit"),
+    ("git config --local --edit", DENY, "edit"),
+    ("git config edit", DENY, "edit"),
+    ("git config --global --edit", ALLOW, ""),
+    ("git config user.name edit", ALLOW, ""),
+    # An alias of each subcommand whose options guard_git judges.
+    ("git config alias.p push", DENY, "alias of push"),
+    ("git config alias.c config", DENY, "alias of config"),
+    ("git config alias.u update-ref", DENY, "alias of update-ref"),
+    ("git config alias.t commit-tree", DENY, "alias of commit-tree"),
+    ("git config alias.p '!git push'", DENY, "alias of push"),
+    ("git config alias.p '!sh -c \"git push\"'", DENY, "alias of push"),
+    ("git config alias.x '!rm .githooks/pre-commit'", DENY, "alias"),
+    ("git config --global alias.ci '!f() { git commit \"$@\"; }; f'", DENY, "commit"),
+    ("git config --global alias.l '!f() { git log \"$@\"; }; f'", ALLOW, ""),
+    ("git config alias.pl pull", ALLOW, ""),
+    ("git config alias.e '!echo git commit'", ALLOW, ""),
+    # A shell alias that -c sets is read by its words, not by a word match.
+    ("git -c alias.y=log -c alias.x='!echo git' x", ALLOW, ""),
+    ("git -c alias.ci=commit -c alias.x='!sh -c \"git ci -n\"' x", DENY, "alias"),
+    (
+        "git -c alias.ci=commit -c alias.x='!python3 -c \"import os; "
+        'os.system(\\"git ci\\")"\' x',
+        DENY,
+        "python3",
+    ),
+    # A quoted script stays whole, and each word of it is still judged.
+    ("git commit -m 'Fix x; see y'", ALLOW, ""),
+    ("git commit -m 'Fix x; see y' -n", DENY, "no-verify"),
+    ('git commit -m "a | b" --no-verify', DENY, "no-verify"),
+    # The index can take the execute bit from a hook.
+    ("git update-index --chmod=-x .githooks/pre-commit", DENY, "update-index"),
+    ("git add --chmod=-x .githooks/pre-commit", DENY, "add"),
+    ("git update-index --chmod -x .githooks/commit-msg", DENY, "update-index"),
+    ("git update-index --chmod=+x .githooks/pre-commit", ALLOW, ""),
+    ("git add --chmod=-x scripts/run.sh", ALLOW, ""),
+    ("git add -A .githooks", ALLOW, ""),
+    # chmod of a path the hook expands, after a cd, or above the checkout.
+    ('chmod -x "$PWD/.githooks/pre-commit"', DENY, "chmod"),
+    ("chmod -x ${PWD}/.githooks/pre-commit", DENY, "chmod"),
+    ("chmod -x $HOOKS/.githooks/pre-commit", DENY, "chmod"),
+    ('chmod +x "$PWD/.githooks/pre-commit"', ALLOW, ""),
+    ("cd .githooks && chmod -x pre-commit", DENY, "chmod"),
+    ("cd {top}/.githooks && chmod -x pre-commit", DENY, "chmod"),
+    ("cd .githooks && chmod +x pre-commit", ALLOW, ""),
+    ("cd scripts && chmod -x pre-commit", ALLOW, ""),
+    ("chmod -R a-x {top}/..", DENY, "chmod"),
+    ("chmod -R a-x ..", DENY, "chmod"),
+    ("chmod -R a-x {top}/../other", ALLOW, ""),
+    ("chmod a-x ..", ALLOW, ""),
+    # git runs the shell command of rebase --exec and submodule foreach.
+    ("git rebase -x 'git commit --amend --no-edit -n' HEAD~1", DENY, "no-verify"),
+    ("git rebase --exec='git push origin main' HEAD~1", DENY, "main"),
+    ("git submodule foreach 'git push origin main'", DENY, "main"),
+    ("git rebase -x 'uv run pytest' HEAD~3", ALLOW, ""),
+    ("git submodule foreach git status", ALLOW, ""),
+    ("git submodule update --init", ALLOW, ""),
+]
+
+# Forms that an adversarial review found, each read as bash reads it,
+# beside its nearest allowed neighbor. ``{top}`` stands for the top of
+# the clone.
+REVIEW_ROWS = [
+    # bash joins a line that ends in a backslash to the next one.
+    ("git push origin \\\nmain", DENY, "main"),
+    ("git commit \\\n-n -m x", DENY, "no-verify"),
+    ("git commit -m x \\\n  --no-verify", DENY, "no-verify"),
+    ("git status \\\n--short", ALLOW, ""),
+    # A quote over two lines, then a command in the background.
+    ('echo "x\n" & git push origin main', DENY, "main"),
+    ("echo 'x\n' & git commit -n -m y", DENY, "no-verify"),
+    ("echo 'x\n' & git status", ALLOW, ""),
+    # $$ ends a word, so the quote after it is plain.
+    ("echo $$'\\' & git push origin main #'", DENY, "main"),
+    ("echo $$ && git status", ALLOW, ""),
+    # A # after a substitution is part of the word.
+    ("git commit --allow-empty-message -m $(true)#x -n", DENY, "no-verify"),
+    ('git commit -m "$(echo " #")" -n', DENY, "no-verify"),
+    ('git commit -m "$(echo " #")"', ALLOW, ""),
+    # A quote of ANSI C or of the locale holds plain text.
+    ("git push origin $'main'", DENY, "main"),
+    ('git push origin $"main"', DENY, "main"),
+    ("git commit $'-n' -m x", DENY, "no-verify"),
+    ("git push origin $'claude/x'", ALLOW, ""),
+    # Brace expansion makes a word for each part.
+    ("git push origin {main,}", DENY, "main"),
+    ("git commit {-n,} -m x", DENY, "no-verify"),
+    ("rm -f .{githooks,x}/pre-commit", DENY, "rm"),
+    ("echo {a,b}", ALLOW, ""),
+    # bash ends a body only at the delimiter alone, not with a CR after it.
+    (
+        "git commit -F - <<'A'\nx\nA\r\n"
+        "git commit -F - <<'B'\nA\ngit push origin main\nB",
+        DENY,
+        "",
+    ),
+    # A variable of the line, inside a word, with a default, or as a script.
+    ("A=main; B=$A; git push origin $B", DENY, "main"),
+    ("B=main; git push origin HEAD:$B", DENY, "main"),
+    ("F=n; git commit -$F -m x", DENY, "no-verify"),
+    ("H=.githooks; rm $H/pre-commit", DENY, "rm"),
+    ("git push origin ${X:-main}", DENY, "main"),
+    ("git push origin ${X:-claude/x}", ALLOW, ""),
+    ("C='git push origin main'; sh -c \"$C\"", DENY, "main"),
+    ("C='git status'; sh -c \"$C\"", ALLOW, ""),
+    (
+        "K=core.hooksPath; GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=$K "
+        "GIT_CONFIG_VALUE_0=/dev/null git commit -m x",
+        DENY,
+        "hooks",
+    ),
+    ("for b in main; do git push origin $b; done", DENY, "main"),
+    ("for b in a b; do echo $b; done", ALLOW, ""),
+    ("set -- main; git push origin $1", DENY, "main"),
+    ("printf -v b main; git push origin $b", DENY, "main"),
+    ('C=(git push origin main); "${C[@]}"', DENY, "main"),
+    ("bash -c 'git \"${@:1}\"' _ push origin main", DENY, "main"),
+    # A function body in a script, past a quoted brace, or with any name.
+    ("sh -c 'f() { git push origin \"$1\"; }; f main'", DENY, "main"),
+    ("sh -c 'f() { git status \"$1\"; }; f x'", ALLOW, ""),
+    ('f() { echo "}"; git push origin "$1"; }; f main', DENY, "main"),
+    ('g+() { git push origin "$1"; }; g+ main', DENY, "main"),
+    # git passes the words of a call to a shell alias as its parameters.
+    ("git -c alias.p='!git push origin $1 #' p main", DENY, "main"),
+    ("git -c alias.c='!git commit \"$@\" #' c -n -m x", DENY, "no-verify"),
+    ("git -c alias.l='!git log \"$@\"' l --oneline", ALLOW, ""),
+    ("coproc git push origin main", DENY, "main"),
+    ("coproc X { git commit -n; }", DENY, "no-verify"),
+    ("coproc sleep 1", ALLOW, ""),
+    # An alias that runs the words of each call, and its use on the line.
+    ("git config alias.x '!git'", DENY, "alias"),
+    ("git config alias.x '!sh'", DENY, "alias"),
+    ("git config alias.x '!git' && git x commit -n -m y", DENY, "alias"),
+    ("git config alias.lg '!git log --graph'", ALLOW, ""),
+    # A shell that reads its script from stdin or a process substitution.
+    ("sh /dev/stdin <<< 'git push origin main'", DENY, "main"),
+    ("source /dev/stdin <<< 'git commit -n'", DENY, "no-verify"),
+    ("sh /dev/stdin <<< 'git status'", ALLOW, ""),
+    ("bash <(echo 'git push origin main')", DENY, "shell"),
+    ("diff <(echo 'git push origin main') a.txt", ALLOW, ""),
+    ("{ echo 'git push origin main'; } | sh", DENY, "sh"),
+    ("echo 'git push origin main' | cat | sh", DENY, "sh"),
+    ("cat <<< 'git push origin main' | sh", DENY, "sh"),
+    ("echo 'git status' | cat | sh", ALLOW, ""),
+    # find reaches a guarded file under a start point.
+    ("find . -name pre-commit -exec rm {} \\;", DENY, "find"),
+    ("find .githooks -name pre-commit -delete", DENY, "find -delete"),
+    ("find . -path ./.githooks/pre-commit -delete", DENY, "find -delete"),
+    ("find . -name pre-commit -exec sh -c ': > \"$1\"' _ {} \\;", DENY, "find"),
+    ("find . -name '*.pyc' -delete", ALLOW, ""),
+    ("find .git -name 'index.lock' -exec rm {} \\;", ALLOW, ""),
+    ("find . -fprint .githooks/pre-commit", DENY, "fprint"),
+    ("find . -fprint /tmp/list", ALLOW, ""),
+    # xargs, uv run, sudo, and submodule with other options.
+    ("echo main | xargs uv run git push origin claude/x", DENY, "xargs"),
+    ("echo --no-verify | xargs sh -c 'git commit -m x \"$@\"' _", DENY, "xargs"),
+    ("xargs git -c alias.x=commit x", DENY, "xargs"),
+    ("echo .githooks/pre-commit | xargs rm", DENY, "xargs rm"),
+    ("echo build | xargs rm -rf", ALLOW, ""),
+    ("uv run --package git sh -c 'git push origin main'", DENY, "main"),
+    ("sudo -R / git push origin main", DENY, "main"),
+    ("git submodule --quiet foreach git push origin main", DENY, "main"),
+    ("busybox sh -c 'git push origin main'", DENY, "main"),
+    ("fish -c 'git push origin main'", DENY, "main"),
+    ("su -c 'git push origin main'", DENY, "main"),
+    ("su -c 'whoami'", ALLOW, ""),
+    ('bun -e \'Bun.spawn(["git", "push"])\'', DENY, "bun"),
+    ('deno eval \'Deno.run({cmd: ["git", "push"]})\'', DENY, ""),
+    ("awk 'BEGIN { system(\"git push origin main\") }'", DENY, "awk"),
+    ("awk '/git push/ { print }' log.txt", ALLOW, ""),
+    ("ssh user@example.com git push origin main", ALLOW, ""),
+    ("echo git push origin main", ALLOW, ""),
+    # Commands that remove, move, or write through a link to a hook.
+    ("unlink .githooks/pre-commit", DENY, "unlink"),
+    ("shred -u .githooks/pre-commit", DENY, "shred"),
+    ("git rm -f .githooks/pre-commit", DENY, "git rm"),
+    ("git rm -rf .githooks", DENY, "git rm"),
+    ("git mv .githooks/pre-commit .githooks/off", DENY, "git mv"),
+    ("git rm --cached .githooks/pre-commit", ALLOW, ""),
+    ("git rm old.py", ALLOW, ""),
+    ("echo x >& .githooks/pre-commit", DENY, "redirection"),
+    ("printf 'exit 0' 1<> .githooks/pre-commit", DENY, "redirection"),
+    ("git status >& /dev/null", ALLOW, ""),
+    ("ln .githooks/pre-commit /tmp/h", DENY, "ln"),
+    ("ln -s {top}/.githooks/pre-commit /tmp/link", DENY, "ln"),
+    (
+        "cd $(git rev-parse --show-toplevel) && cd .githooks && rm pre-commit",
+        DENY,
+        "rm",
+    ),
+    ("printf '[core]' >> .git/worktrees/x/config.worktree", DENY, "redirection"),
+    ("git add --chmod=-x .", DENY, "add"),
+    ("rsync /dev/null .githooks/pre-commit", DENY, "rsync"),
+    ("rsync -a build/ /tmp/out/", ALLOW, ""),
+    ("patch .githooks/pre-commit < x.diff", DENY, "patch"),
+    ("patch -p1 < x.diff", ALLOW, ""),
+    ("awk -i inplace '{print}' .githooks/pre-commit", DENY, "awk"),
+    # After a cd to a plain directory the checkout is still known.
+    ("cd . && git commit -n -m x", DENY, "no-verify"),
+    ("cd .githooks && git config core.hooksPath /dev/null", DENY, "hooksPath"),
+    ("cd .githooks && git -c core.hooksPath=/dev/null commit -m x", DENY, "hooks"),
+    ("cd . && git commit -m x", ALLOW, ""),
+    # git options, includes, and config that runs a command.
+    ("git --attr-source HEAD commit -n -m x", DENY, "no-verify"),
+    ("git -c include.path=/tmp/e.cfg commit -m x", DENY, "hooksPath"),
+    (
+        "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=include.path "
+        "GIT_CONFIG_VALUE_0=/tmp/e.cfg git commit -m x",
+        DENY,
+        "hooks",
+    ),
+    ("git -c core.fsmonitor='git push origin main' status", DENY, "main"),
+    ("git -c core.pager=less log", ALLOW, ""),
+    ("git bisect run git push origin main", DENY, "main"),
+    ("git bisect run make test", ALLOW, ""),
+    ("git update-index --cacheinfo 100644,abc,.githooks/pre-commit", DENY, ""),
+    ("git update-index --refresh", ALLOW, ""),
+    # A push with no refspec writes the branch checked out, here main.
+    ("git push", DENY, "main"),
+    ("git push origin", DENY, "main"),
+    ("git push origin HEAD", DENY, "main"),
+    ('git push -u origin "$(git branch --show-current)"', DENY, "main"),
+    ('git push origin "$(git log -1 --format=%s)"', DENY, "cannot read"),
+    # Each nested call counts, so a line of many calls stops early.
+    ("f() { f;f;f;f;f;f;f;f;f;f; }; f", DENY, ""),
+    ("f() { :; }; f; f; f", ALLOW, ""),
+]
+
 
 def _with_hooks(where: Path) -> None:
     """Commit the git hooks that mark a clone of this repository."""
@@ -1173,6 +1789,77 @@ class TestHooksOfAClone:
         assert decision.kind == kind, decision.reason
         assert why.lower() in decision.reason.lower()
 
+    @pytest.mark.parametrize(("command", "kind", "why"), ROUTE_ROWS)
+    def test_one_route_in_the_clone(
+        self, guarded: Path, command: str, kind: str, why: str
+    ) -> None:
+        decision = self.judge(guarded, command.replace("{top}", str(guarded)))
+        assert decision.kind == kind, decision.reason
+        assert why.lower() in decision.reason.lower()
+
+    @pytest.mark.parametrize(("command", "kind", "why"), REVIEW_ROWS)
+    def test_one_form_of_the_review(
+        self, guarded: Path, command: str, kind: str, why: str
+    ) -> None:
+        decision = self.judge(guarded, command.replace("{top}", str(guarded)))
+        assert decision.kind == kind, decision.reason
+        assert why.lower() in decision.reason.lower()
+
+    def test_an_unknown_runner_is_read(
+        self, guarded: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A program on the PATH can run its words, as strace or watch does."""
+        tools = tmp_path / "bin"
+        tools.mkdir()
+        runner = tools / "runner"
+        runner.write_text('#!/bin/sh\nexec "$@"\n')
+        runner.chmod(0o755)
+        monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{os.environ['PATH']}")
+        assert self.judge(guarded, "runner -v git push origin main").kind == DENY
+        assert self.judge(guarded, "runner -v git status").kind == ALLOW
+        # A word that is no program, as in a line of prose, runs nothing.
+        assert self.judge(guarded, "never git push origin main").kind == ALLOW
+
+    def test_an_alias_of_the_config_is_read(self, guarded: Path) -> None:
+        """git runs an alias of the config for a name that is no git command."""
+        _git(guarded, "config", "alias.ci", "commit --no-verify")
+        _git(guarded, "config", "alias.sh", "!git push origin main")
+        _git(guarded, "config", "alias.st", "status")
+        assert self.judge(guarded, "git ci -m x").kind == DENY
+        assert self.judge(guarded, "git sh").kind == DENY
+        assert self.judge(guarded, "git st").kind == ALLOW
+        assert self.judge(guarded, "git nothing").kind == ALLOW
+
+    def test_a_command_of_git_reads_no_alias(
+        self, guarded: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An ordinary command costs no query of the config."""
+        asked: list[tuple[str, ...]] = []
+        real = guard_git._git
+
+        def record(repository: str, *args: str) -> str | None:
+            asked.append(args)
+            return real(repository, *args)
+
+        monkeypatch.setattr(guard_git, "_git", record)
+        for command in ("git status", "git log --oneline", "git commit -m x"):
+            assert self.judge(guarded, command).kind == ALLOW
+        assert not [args for args in asked if args[:1] == ("config",)]
+
+    def test_a_git_directory_names_the_clone(self, guarded: Path, tmp_path) -> None:
+        """--git-dir, --work-tree, GIT_DIR, and GIT_WORK_TREE name the checkout."""
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        for command in (
+            f"git --git-dir={guarded}/.git --work-tree={guarded} commit -n -m x",
+            f"git --git-dir {guarded}/.git commit --no-verify -m x",
+            f"GIT_DIR={guarded}/.git git commit -n -m x",
+            f"GIT_WORK_TREE={guarded} git commit -n -m x",
+        ):
+            assert self.judge(outside, command).kind == DENY, command
+        command = f"git --git-dir={guarded}/.git commit -m x"
+        assert self.judge(outside, command).kind == ALLOW
+
     @pytest.mark.parametrize(
         "command",
         [
@@ -1191,6 +1878,13 @@ class TestHooksOfAClone:
             "git config --remove-section core",
             "export GIT_CONFIG_KEY_0=core.hooksPath; git commit -m x",
             "chmod -x .githooks/pre-commit",
+            "rm .githooks/pre-commit",
+            "git config include.path x.cfg",
+            "git config --edit",
+            "git config alias.p push",
+            "git commit-tree HEAD^{tree} -m x",
+            "git update-ref refs/heads/feature HEAD",
+            "git update-index --chmod=-x .githooks/pre-commit",
         ],
     )
     def test_a_repository_without_the_hooks_keeps_its_own(
