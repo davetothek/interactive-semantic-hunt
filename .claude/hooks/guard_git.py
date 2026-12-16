@@ -36,8 +36,8 @@ PreToolUse on Bash. The hook judges these commands:
 The hook judges a compound command one segment at a time, so ``cd x &&
 git push origin main`` is still a push to main. When the check of one
 segment fails, the hook allows that segment and still judges the others.
-It reads the command that ``env``, ``command``, ``exec``, ``nice``,
-``nohup``, ``time``, or ``timeout`` runs, the script of ``sh -c`` and of
+It reads the command that ``env``, ``builtin``, ``command``, ``exec``,
+``nice``, ``nohup``, ``time``, or ``timeout`` runs, the script of ``sh -c`` and of
 ``eval``, git by any path, and a git alias that ``-c`` sets. A variable
 that ``export`` or a command of assignments alone sets holds for each
 later command of the line.
@@ -151,6 +151,7 @@ _MOVES = frozenset({"cd", "pushd", "popd"})
 # options that take a value, and the count of operands before the
 # command, such as the duration of ``timeout``.
 _WRAPPERS = {
+    "builtin": ("", 0),
     "command": ("", 0),
     "env": ("uCSP", 0),
     "exec": ("a", 0),
