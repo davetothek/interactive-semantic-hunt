@@ -8,6 +8,7 @@ import pytest
 from ish.adapters.embedder._prefixes import PrefixingEmbedder
 from ish.adapters.parser.pdf import PdfParser
 from ish.adapters.parser.pdf import _convert as convert_module
+from ish.adapters.parser.pdf import parser as parser_module
 from ish.adapters.parser.pdf._convert import (
     ChildFailed,
     DocumentFailed,
@@ -169,3 +170,75 @@ class TestAnAnswerNeverConverts:
 
     def test_a_place_that_is_no_page_range_has_no_text(self) -> None:
         assert PdfParser().read_place(PATH, b"", Section("1", "One")) is None
+
+
+class TestOnlyDoclingIsSlow:
+    """docling takes 2 to 3 s a page. The text reader reads 46 pages in 0.157 s."""
+
+    @staticmethod
+    def _docling(monkeypatch, installed: bool = True) -> PdfParser:
+        found = object() if installed else None
+        monkeypatch.setattr(convert_module.importlib.util, "find_spec", lambda n: found)
+        parser = PdfParser()
+        parser.pdf_parser = "docling"
+        return parser
+
+    def test_the_text_reader_is_not_slow(self) -> None:
+        assert PdfParser().slow is False
+
+    def test_docling_is_slow(self, monkeypatch) -> None:
+        assert self._docling(monkeypatch).slow is True
+
+    def test_docling_for_an_answer_converts_nothing_and_is_not_slow(
+        self, monkeypatch
+    ) -> None:
+        parser = self._docling(monkeypatch)
+        parser.converts = False
+        assert parser.slow is False
+
+
+class TestADeferredPdfIsNotSlow:
+    """A PDF that waits for a later refresh converts nothing, so it is not slow.
+
+    An index run then writes no batch before such a PDF. The fast files
+    of a tree beside deferred PDF files share one embedding and one
+    write of vectors.
+    """
+
+    def test_docling_with_no_extra_is_not_slow(self, monkeypatch) -> None:
+        parser = TestOnlyDoclingIsSlow._docling(monkeypatch, installed=False)
+        assert parser.slow is False
+
+    def test_a_resting_docling_reader_is_not_slow(self, monkeypatch, clock) -> None:
+        parser = TestOnlyDoclingIsSlow._docling(monkeypatch)
+        parser_module.OUTAGES.failed("docling", ChildFailed("no model"))
+        assert parser.slow is False
+        clock.now += BACKOFF_SECONDS
+        assert parser.slow is True
+
+    def test_the_fast_files_are_written_together(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """No write before a PDF that defers: one embedding for every file."""
+        from ish.adapters.parser.markdown import markdown_parser
+
+        parser = TestOnlyDoclingIsSlow._docling(monkeypatch, installed=False)
+        calls: list[int] = []
+
+        class Counting(PrefixingEmbedder):
+            def _embed(self, texts):
+                calls.append(len(texts))
+                return [[1.0] for _ in texts]
+
+        for name in ("a", "b", "c"):
+            folder = tmp_path / name
+            folder.mkdir()
+            (folder / "notes.md").write_text(f"# {name}\n\ntext {name}\n")
+            (folder / "spec.pdf").write_bytes(pdf([["text"]]))
+        Index(
+            scan=Scan(parsers=[parser, markdown_parser()]),
+            embedder=Counting("fake"),
+            vector_store=PurePythonVectorStore(),
+        ).refresh(tmp_path)
+
+        assert calls == [3]

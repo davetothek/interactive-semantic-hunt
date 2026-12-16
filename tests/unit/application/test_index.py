@@ -1313,3 +1313,300 @@ class TestASwitchedPdfIsReadOnceItsParserRuns:
         assert generation > switched
         stats, again, _texts = self._refresh(tmp_path, "8:pdf=docling", docling)
         assert (stats.files_parsed, again) == (0, generation)
+
+
+class FakeClock:
+    """A clock that moves only when a fake parser moves it."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+class SlowParser(LineParser):
+    """Take a fixed time of the fake clock for each file, as docling does."""
+
+    def __init__(self, clock: FakeClock, seconds: float, events: list[str]) -> None:
+        self.clock = clock
+        self.seconds = seconds
+        self.events = events
+
+    def parse(self, path: Path, source: str) -> Sequence[Chunk]:
+        self.clock.now += self.seconds
+        if "STOP" in source:
+            raise KeyboardInterrupt
+        self.events.append(f"parse:{path.name}")
+        return super().parse(path, source)
+
+
+class EventStore(PurePythonVectorStore):
+    """Add each vector batch and each file to the list the parser adds to."""
+
+    def __init__(self, events: list[str]) -> None:
+        super().__init__()
+        self.events = events
+
+    def add_vectors(self, vectors):
+        self.events.append(f"vectors:{len(vectors)}")
+        super().add_vectors(vectors)
+
+    def set_file(self, path, stamp, chunks):
+        self.events.append(f"file:{path.name}")
+        super().set_file(path, stamp, chunks)
+
+
+class TestARunWritesWhatItParsedAfterEachBound:
+    """A run writes the files it parsed after each ``PARSE_SECONDS`` of parsing.
+
+    A tree of a few thousand pages of PDF must not wait for hours before
+    its first vector. A run that stops keeps what it wrote, and a search
+    finds each batch of files as it lands.
+    """
+
+    def _refresh(self, tree: Path, store, seconds: float, steps=None) -> IndexStats:
+        """Refresh *tree* with a parser that takes *seconds* for each file."""
+        clock = FakeClock()
+        events = getattr(store, "events", [])
+        return Index(
+            scan=Scan(parsers=[SlowParser(clock, seconds, events)]),
+            embedder=RecordingEmbedder(),
+            vector_store=store,
+            clock=clock,
+        ).refresh(tree, steps)
+
+    def test_the_first_vector_is_written_before_the_last_file_is_parsed(
+        self, tmp_path: Path
+    ) -> None:
+        from ish.application.index import PARSE_SECONDS
+
+        for name in ("a", "b", "c"):
+            (tmp_path / f"{name}.py").write_text(f"{name}\n")
+        store = EventStore([])
+        self._refresh(tmp_path, store, PARSE_SECONDS)
+
+        assert store.events == [
+            "parse:a.py",
+            "vectors:1",
+            "file:a.py",
+            "parse:b.py",
+            "vectors:1",
+            "file:b.py",
+            "parse:c.py",
+            "vectors:1",
+            "file:c.py",
+        ]
+
+    def test_fast_files_are_parsed_together_before_they_are_embedded(
+        self, tmp_path: Path
+    ) -> None:
+        """A tree that parses inside the bound embeds once, with its whole total."""
+        from ish.application.index import PARSE_SECONDS
+
+        for name in ("a", "b", "c"):
+            (tmp_path / f"{name}.py").write_text(f"{name}\n")
+        store = EventStore([])
+        self._refresh(tmp_path, store, PARSE_SECONDS / 4)
+
+        assert store.events == [
+            "parse:a.py",
+            "parse:b.py",
+            "parse:c.py",
+            "vectors:3",
+            "file:a.py",
+            "file:b.py",
+            "file:c.py",
+        ]
+
+    def test_a_run_stopped_in_a_parse_keeps_the_files_before_it(
+        self, tmp_path: Path
+    ) -> None:
+        from ish.application.index import PARSE_SECONDS
+
+        (tmp_path / "a.py").write_text("a\n")
+        (tmp_path / "b.py").write_text("b\n")
+        (tmp_path / "c.py").write_text("STOP\n")
+        store = EventStore([])
+        with pytest.raises(KeyboardInterrupt):
+            self._refresh(tmp_path, store, PARSE_SECONDS)
+
+        assert {p.name for p in store.file_stamps()} == {"a.py", "b.py"}
+        assert len(store.chunks()) == 2
+
+    def test_progress_counts_every_batch_of_the_run(self, tmp_path: Path) -> None:
+        from ish.application.index import PARSE_SECONDS
+        from ish.application.progress import EMBED
+
+        (tmp_path / "a.py").write_text("one\ntwo\n")
+        (tmp_path / "b.py").write_text("three\n")
+        steps = []
+        stats = self._refresh(
+            tmp_path, PurePythonVectorStore(), PARSE_SECONDS, steps.append
+        )
+
+        embeds = [(s.done, s.total) for s in steps if s.stage == EMBED]
+        assert embeds == [(0, 2), (2, 2), (2, 3), (3, 3)]
+        assert stats.vectors_embedded == 3
+
+
+class SlowPdf(SlowParser):
+    """A parser that sets ``slow``, as the PDF parser does with docling."""
+
+    language = "pdf"
+    suffixes = frozenset({".pdf"})
+    slow = True
+
+
+class TimedStore(EventStore):
+    """Note the time of the clock at each write, and each ask for vectors."""
+
+    def __init__(self, events: list[str], clock: FakeClock) -> None:
+        super().__init__(events)
+        self.clock = clock
+
+    def missing_vectors(self, hashes):
+        self.events.append(f"missing:{len(hashes)}")
+        return super().missing_vectors(hashes)
+
+    def set_file(self, path, stamp, chunks):
+        self.events.append(f"at:{self.clock.now:g}")
+        super().set_file(path, stamp, chunks)
+
+
+class TestASlowParserDoesNotHoldBackTheFilesBeforeIt:
+    """A run writes what it parsed before the parse of a file of a slow parser.
+
+    A fast file parsed before a slow one is written before the slow
+    parse starts, inside the bound of 30 s too. A run stopped in the
+    slow parse keeps it.
+    """
+
+    def _refresh(self, tree: Path, store: TimedStore) -> IndexStats:
+        """Refresh *tree*: a .py file takes 1 s, a .pdf file takes 3000 s."""
+        return Index(
+            scan=Scan(
+                parsers=[
+                    SlowParser(store.clock, 1, store.events),
+                    SlowPdf(store.clock, 3000, store.events),
+                ]
+            ),
+            embedder=RecordingEmbedder(),
+            vector_store=store,
+            clock=store.clock,
+        ).refresh(tree)
+
+    def test_a_fast_file_is_written_before_the_slow_parse_starts(
+        self, tmp_path: Path
+    ) -> None:
+        (tmp_path / "a.py").write_text("a\n")
+        (tmp_path / "b.pdf").write_text("b\n")
+        (tmp_path / "c.py").write_text("c\n")
+        store = TimedStore([], FakeClock())
+        self._refresh(tmp_path, store)
+
+        assert store.events == [
+            "parse:a.py",
+            "missing:1",
+            "vectors:1",
+            "at:1",
+            "file:a.py",
+            "parse:b.pdf",
+            "missing:1",
+            "vectors:1",
+            "at:3001",
+            "file:b.pdf",
+            "parse:c.py",
+            "missing:1",
+            "vectors:1",
+            "at:3002",
+            "file:c.py",
+        ]
+
+    def test_a_run_stopped_in_the_slow_parse_keeps_the_fast_file(
+        self, tmp_path: Path
+    ) -> None:
+        (tmp_path / "a.py").write_text("a\n")
+        (tmp_path / "b.pdf").write_text("STOP\n")
+        store = TimedStore([], FakeClock())
+        with pytest.raises(KeyboardInterrupt):
+            self._refresh(tmp_path, store)
+
+        assert {p.name for p in store.file_stamps()} == {"a.py"}
+
+    def test_two_slow_files_in_a_row_write_no_empty_batch(self, tmp_path: Path) -> None:
+        (tmp_path / "a.pdf").write_text("a\n")
+        (tmp_path / "b.pdf").write_text("b\n")
+        store = TimedStore([], FakeClock())
+        self._refresh(tmp_path, store)
+
+        assert store.events == [
+            "parse:a.pdf",
+            "missing:1",
+            "vectors:1",
+            "at:3000",
+            "file:a.pdf",
+            "parse:b.pdf",
+            "missing:1",
+            "vectors:1",
+            "at:6000",
+            "file:b.pdf",
+        ]
+
+    def test_a_parser_with_no_hint_is_not_slow(self, tmp_path: Path) -> None:
+        """A parser of a plugin, or a fake, that does not set ``slow``."""
+        scan = Scan(parsers=[LineParser(), SlowPdf(FakeClock(), 1, [])])
+        assert (scan.slow(tmp_path / "a.py"), scan.slow(tmp_path / "a.pdf")) == (
+            False,
+            True,
+        )
+
+
+class TimedEmbedder(RecordingEmbedder):
+    """Take 10 ms of the fake clock for each text, 100 chunks a second."""
+
+    def __init__(self, clock: FakeClock) -> None:
+        super().__init__()
+        self.clock = clock
+
+    def embed_documents(self, texts: Sequence[str]) -> Sequence[Sequence[float]]:
+        self.clock.now += 0.01 * len(texts)
+        return super().embed_documents(texts)
+
+
+class TestTheBusyLineCountsNoParseAsEmbedding:
+    """A batch embedded in the middle of a run is followed by a read step.
+
+    The read step resets the rate of the busy line. The line then gives
+    the rate of the embedding alone, and says that the run reads while
+    it parses.
+    """
+
+    def test_the_rate_is_that_of_the_embedding_alone(self, tmp_path: Path) -> None:
+        from ish.application.index import PARSE_SECONDS
+        from ish.interfaces.busy import Pacer
+
+        for name in ("a", "b", "c"):
+            lines = "".join(f"{name}{n}\n" for n in range(10))
+            (tmp_path / f"{name}.py").write_text(lines)
+        clock = FakeClock()
+        pacer = Pacer(clock)
+        shown: list[str] = []
+        Index(
+            scan=Scan(parsers=[SlowParser(clock, PARSE_SECONDS, [])]),
+            embedder=TimedEmbedder(clock),
+            vector_store=PurePythonVectorStore(),
+            clock=clock,
+        ).refresh(tmp_path, lambda step: shown.append(pacer.describe(step)))
+
+        assert shown == [
+            "Looking for source files",
+            "Embedding 10 chunks (0 reused)",
+            "Embedded 10 of 10 chunks, 100.0 chunks/s, about 1 s left",
+            "Reading 2 of 3 files",
+            "Embedded 10 of 20 chunks",
+            "Embedded 20 of 20 chunks, 100.0 chunks/s, about 1 s left",
+            "Reading 3 of 3 files",
+            "Embedded 20 of 30 chunks",
+            "Embedded 30 of 30 chunks, 100.0 chunks/s, about 1 s left",
+        ]

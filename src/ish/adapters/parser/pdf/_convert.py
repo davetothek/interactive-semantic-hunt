@@ -123,6 +123,15 @@ DOCLING_LIMITS = Limits(
 to load the models, and to fetch their weights on the first run."""
 
 
+def docling_installed() -> bool:
+    """Return True when the ``pdf`` extra, and docling with it, is installed.
+
+    Find the module without an import. A call takes about 30 us, so a
+    caller may ask once for each PDF.
+    """
+    return importlib.util.find_spec("docling") is not None
+
+
 def read(
     mode: str,
     data: bytes,
@@ -140,7 +149,7 @@ def read(
             f"that the {mode} reader may read."
         )
     if command is None:
-        if mode == DOCLING and importlib.util.find_spec("docling") is None:
+        if mode == DOCLING and not docling_installed():
             raise MissingExtra(
                 f'pdf_parser = "docling" needs the {EXTRA} extra of ish. Install '
                 f'it with: {INSTALL}. Or set pdf_parser = "text".'

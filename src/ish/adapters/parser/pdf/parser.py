@@ -60,11 +60,15 @@ class Outages:
         self._until: dict[str, tuple[float, str]] = {}
         self._said: set[str] = set()
 
+    def resting(self, mode: str) -> bool:
+        """Return True while the reader *mode* rests after a failure."""
+        until, _message = self._until.get(mode, (0.0, ""))
+        return self._clock() < until
+
     def check(self, mode: str) -> None:
         """Raise ``ParserUnavailable`` while the reader *mode* rests."""
-        until, message = self._until.get(mode, (0.0, ""))
-        if self._clock() < until:
-            raise ParserUnavailable(message)
+        if self.resting(mode):
+            raise ParserUnavailable(self._until[mode][1])
 
     def failed(self, mode: str, error: Exception) -> None:
         """Let the reader *mode* rest for ``BACKOFF_SECONDS`` after *error*."""
@@ -97,6 +101,24 @@ class PdfParser:
         # False for a parser that answers a question: a conversion takes
         # minutes, and a question must not wait for one.
         self.converts = True
+
+    @property
+    def slow(self) -> bool:
+        """Return True when the parser converts with docling, 2 to 3 s a page.
+
+        The text reader reads 46 pages in 0.157 s. A parse that defers
+        the PDF and converts nothing is not slow either: the ``pdf``
+        extra is missing, or the docling reader rests after a failure.
+        A PDF with a kept docling document reads in 0.026 s, but the
+        hint holds for every PDF. An index run then writes its pending
+        files before such a PDF, which costs at most one more write
+        transaction.
+        """
+        if self.pdf_parser != DOCLING or not self.converts:
+            return False
+        from ish.adapters.parser.pdf._convert import docling_installed
+
+        return docling_installed() and not OUTAGES.resting(DOCLING)
 
     def parse(self, path: Path, source: str) -> Sequence[Chunk]:
         """Read the file at *path*. A PDF is not text, so *source* is unused."""
