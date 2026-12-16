@@ -8,6 +8,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.19.0 - 2026-12-16
+
 ### Added
 
 - ish reads PDF files. A section of the outline of a PDF is one chunk,
