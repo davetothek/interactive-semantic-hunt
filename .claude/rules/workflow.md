@@ -13,6 +13,8 @@
   <path>`, `git reset --hard`, and `git stash drop` are blocked by a hook.
   Use `git stash` to set work aside, or commit it.
 - Never force-push a branch you did not create.
+- Before each push, pull request, or issue, run the `secret-checker` agent
+  on the text that becomes public.
 
 ## Before you say a task is done
 
