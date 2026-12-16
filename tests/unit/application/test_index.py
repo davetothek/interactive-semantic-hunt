@@ -1358,11 +1358,11 @@ class EventStore(PurePythonVectorStore):
 
 
 class TestASlowParserDoesNotHoldBackTheFilesBeforeIt:
-    """An index run parsed every stale file before it embedded any.
+    """docling reads a PDF at 2 to 3 s a page.
 
-    docling reads a PDF at 2 to 3 s a page. A tree of a few thousand
-    pages then wrote no vector for hours, a run that stopped kept
-    nothing, and a search found none of the new text until the end.
+    A tree of a few thousand pages must not wait for hours before its
+    first vector. A run that stops keeps what it wrote, and a search
+    finds each batch of files as it lands.
     """
 
     def _refresh(self, tree: Path, store, seconds: float, steps=None) -> IndexStats:
@@ -1448,3 +1448,54 @@ class TestASlowParserDoesNotHoldBackTheFilesBeforeIt:
         embeds = [(s.done, s.total) for s in steps if s.stage == EMBED]
         assert embeds == [(0, 2), (2, 2), (2, 3), (3, 3)]
         assert stats.vectors_embedded == 3
+
+
+class TimedEmbedder(RecordingEmbedder):
+    """Take 10 ms of the fake clock for each text, 100 chunks a second."""
+
+    def __init__(self, clock: FakeClock) -> None:
+        super().__init__()
+        self.clock = clock
+
+    def embed_documents(self, texts: Sequence[str]) -> Sequence[Sequence[float]]:
+        self.clock.now += 0.01 * len(texts)
+        return super().embed_documents(texts)
+
+
+class TestTheBusyLineCountsNoParseAsEmbedding:
+    """A batch embedded in the middle of a run is followed by a read step.
+
+    The read step resets the rate of the busy line. The line then gives
+    the rate of the embedding alone, and says that the run reads while
+    it parses.
+    """
+
+    def test_the_rate_is_that_of_the_embedding_alone(self, tmp_path: Path) -> None:
+        from ish.application.index import PARSE_SECONDS
+        from ish.interfaces.busy import Pacer
+
+        for name in ("a", "b", "c"):
+            lines = "".join(f"{name}{n}\n" for n in range(10))
+            (tmp_path / f"{name}.py").write_text(lines)
+        clock = FakeClock()
+        pacer = Pacer(clock)
+        shown: list[str] = []
+        Index(
+            scan=Scan(parsers=[SlowParser(clock, PARSE_SECONDS, [])]),
+            embedder=TimedEmbedder(clock),
+            vector_store=PurePythonVectorStore(),
+            clock=clock,
+        ).refresh(tmp_path, lambda step: shown.append(pacer.describe(step)))
+
+        assert shown == [
+            "Looking for source files",
+            "Embedding 10 chunks (0 reused)",
+            "Embedded 10 of 10 chunks, 100.0 chunks/s, about 1 s left",
+            "Reading 1 of 3 files",
+            "Embedded 10 of 20 chunks",
+            "Embedded 20 of 20 chunks, 100.0 chunks/s, about 1 s left",
+            "Reading 2 of 3 files",
+            "Reading 3 of 3 files",
+            "Embedded 20 of 30 chunks",
+            "Embedded 30 of 30 chunks, 100.0 chunks/s, about 1 s left",
+        ]
