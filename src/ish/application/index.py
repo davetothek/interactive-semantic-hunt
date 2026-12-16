@@ -39,11 +39,11 @@ EMBED_BATCH = 64
 
 # Parse for at most this many seconds before the run embeds and writes
 # the files it parsed. A tree that parses inside it runs as one parse
-# and one embedding, so the progress line knows the whole total and the
-# time left: 10,000 files of a firmware tree parse in 14 s. docling
-# reads a PDF at 2 to 3 s a page, and a run that parsed every PDF first
-# wrote no vector for hours. The bound adds no write transaction: a run
-# still writes one for each file and one for each batch of vectors.
+# and one embedding. The progress line then knows the whole total and
+# the time left. 10,000 files of a firmware tree parse in 14 s. docling
+# reads a PDF at 2 to 3 s a page. A run writes one transaction for each
+# file and one for each batch of vectors. Each bound can add one more,
+# for a partial batch of vectors.
 PARSE_SECONDS = 30.0
 
 
@@ -319,6 +319,10 @@ class Index:
                 self._embed_and_write(batch, texts, found)
                 batch, texts = {}, {}
                 began = self._clock()
+                # Say that the run reads again, so the busy line does
+                # not count the next parse as time spent to embed.
+                if number < len(stale):
+                    self._report(Progress(READ, done=number, total=len(stale)))
 
         if batch:
             self._embed_and_write(batch, texts, found)
