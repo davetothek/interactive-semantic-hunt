@@ -885,3 +885,165 @@ class TestHooksOfAClone:
         assert self.judge(clone).kind == ALLOW
         command = "git commit -m 'Add b' && git push --force origin main"
         assert self.judge(clone, command).kind == DENY
+
+
+class TestHooksOfTheMainCheckout:
+    """A worktree accepts the .githooks of the main checkout of its clone.
+
+    Claude Code writes the absolute path of the .githooks of the main
+    checkout to the shared core.hooksPath when it makes a worktree. git
+    then runs the scan of the main checkout in each worktree, so the
+    commit is allowed when the main checkout holds that whole scan.
+    """
+
+    @pytest.fixture
+    def main(self, tmp_path: Path) -> Path:
+        where = tmp_path / "main"
+        _git(tmp_path, "init", "-q", "-b", "main", str(where))
+        for name in ("commit-msg", "pre-commit"):
+            hook = where / ".githooks" / name
+            hook.parent.mkdir(parents=True, exist_ok=True)
+            hook.write_text("#!/bin/sh\nexit 0\n")
+        scan = where / ".claude" / "hooks" / "secret_scan.py"
+        scan.parent.mkdir(parents=True)
+        scan.write_text("")
+        _git(where, "add", ".claude")
+        _with_hooks(where)
+        return where
+
+    @pytest.fixture
+    def worktree(self, main: Path, tmp_path: Path) -> Path:
+        where = tmp_path / "worktree"
+        _git(main, "worktree", "add", "-q", "-b", "agent", str(where))
+        return where
+
+    def judge(self, where: Path, command: str = "git commit -m 'Add b'"):
+        return guard_git.judge(command, str(where))
+
+    @pytest.mark.parametrize(
+        ("hooks", "checkout", "kind"),
+        [
+            (".githooks", "worktree", ALLOW),
+            ("{main}/.githooks", "worktree", ALLOW),
+            ("{worktree}/.githooks", "worktree", ALLOW),
+            ("{main}/other", "worktree", DENY),
+            ("/srv/hooks", "worktree", DENY),
+            (".githooks", "main", ALLOW),
+            ("{main}/.githooks", "main", ALLOW),
+            ("{worktree}/.githooks", "main", DENY),
+            ("{main}/other", "main", DENY),
+            ("/srv/hooks", "main", DENY),
+        ],
+    )
+    def test_a_commit_with_each_hooks_path(
+        self, main: Path, worktree: Path, hooks: str, checkout: str, kind: str
+    ) -> None:
+        """A checkout accepts its own .githooks and that of the main checkout.
+
+        The main checkout does not accept the .githooks of a worktree,
+        which can hold another branch or go away.
+        """
+        value = hooks.format(main=main, worktree=worktree)
+        _git(main, "config", "core.hooksPath", value)
+        where = worktree if checkout == "worktree" else main
+        decision = self.judge(where)
+        assert decision.kind == kind, decision.reason
+
+    @pytest.mark.parametrize(
+        ("command", "kind"),
+        [
+            ("git config core.hooksPath {main}/.githooks", ALLOW),
+            ("git config core.hooksPath {worktree}/.githooks", ALLOW),
+            ("git config core.hooksPath .githooks", ALLOW),
+            ("git config core.hooksPath {main}/other", DENY),
+            ("git -c core.hooksPath={main}/.githooks commit -m x", ALLOW),
+            ("git -c core.hooksPath={main}/other commit -m x", DENY),
+            ("GIT_CONFIG_KEY_0=core.hooksPath git commit -m x", DENY),
+        ],
+    )
+    def test_a_command_that_sets_the_hooks_path(
+        self, main: Path, worktree: Path, command: str, kind: str
+    ) -> None:
+        _git(main, "config", "core.hooksPath", ".githooks")
+        decision = self.judge(worktree, command.format(main=main, worktree=worktree))
+        assert decision.kind == kind, decision.reason
+
+    def test_a_main_checkout_without_the_hooks_is_denied(
+        self, main: Path, worktree: Path
+    ) -> None:
+        """The hooks of a main checkout on an old branch scan nothing."""
+        _git(main, "switch", "-q", "--orphan", "old")
+        assert not (main / ".githooks").exists()
+        _git(main, "config", "core.hooksPath", str(main / ".githooks"))
+        assert self.judge(worktree).kind == DENY
+
+    def test_a_worktree_of_a_bare_clone_has_no_main_checkout(
+        self, main: Path, tmp_path: Path
+    ) -> None:
+        bare = tmp_path / "bare.git"
+        _git(tmp_path, "clone", "-q", "--bare", str(main), str(bare))
+        worktree = tmp_path / "bare-worktree"
+        _git(bare, "worktree", "add", "-q", "-b", "agent", str(worktree))
+        _git(bare, "config", "core.hooksPath", str(main / ".githooks"))
+        assert self.judge(worktree).kind == DENY
+        _git(bare, "config", "core.hooksPath", ".githooks")
+        assert self.judge(worktree).kind == ALLOW
+
+    def test_a_separate_git_directory_has_no_main_checkout(
+        self, main: Path, tmp_path: Path
+    ) -> None:
+        checkout = tmp_path / "checkout"
+        store = tmp_path / "store.git"
+        _git(
+            tmp_path,
+            "clone",
+            "-q",
+            "--separate-git-dir",
+            str(store),
+            str(main),
+            str(checkout),
+        )
+        _git(checkout, "config", "core.hooksPath", str(main / ".githooks"))
+        assert self.judge(checkout).kind == DENY
+        _git(checkout, "config", "core.hooksPath", str(checkout / ".githooks"))
+        assert self.judge(checkout).kind == ALLOW
+
+    @pytest.mark.parametrize(
+        "missing",
+        [
+            ".githooks/pre-commit",
+            ".githooks/commit-msg",
+            ".claude/hooks/secret_scan.py",
+        ],
+    )
+    def test_a_main_checkout_without_the_whole_scan_is_denied(
+        self, main: Path, worktree: Path, missing: str
+    ) -> None:
+        """A main checkout that lacks a file of the scan does not count."""
+        _git(main, "config", "core.hooksPath", str(main / ".githooks"))
+        assert self.judge(worktree).kind == ALLOW
+        (main / missing).unlink()
+        assert self.judge(worktree).kind == DENY
+        _git(main, "config", "core.hooksPath", ".githooks")
+        assert self.judge(worktree).kind == ALLOW
+
+    def test_a_git_without_path_format_keeps_the_rule_of_the_top(
+        self, main: Path, worktree: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A git older than 2.31 prints --path-format back as one more line."""
+        real = guard_git._git
+
+        def old_git(repository: str, *args: str) -> str | None:
+            if "--path-format=absolute" not in args:
+                return real(repository, *args)
+            known = [a for a in args if a != "--path-format=absolute"]
+            lines = (real(repository, *known) or "").splitlines()
+            return "\n".join([*lines[:2], "--path-format=absolute", *lines[2:]])
+
+        monkeypatch.setattr(guard_git, "_git", old_git)
+        _git(main, "config", "core.hooksPath", ".githooks")
+        assert self.judge(worktree).kind == ALLOW
+        _git(main, "config", "core.hooksPath", str(main / "other"))
+        assert self.judge(worktree).kind == DENY
+        _git(main, "config", "core.hooksPath", str(main / ".githooks"))
+        assert self.judge(worktree).kind == DENY
