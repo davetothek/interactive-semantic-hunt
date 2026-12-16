@@ -4,6 +4,8 @@ PreToolUse on Bash. The hook judges these commands:
 
 - A push to the default branch, and a forced push. The first breaks the
   rule of the repository. The second rewrites history.
+- A ``gh api`` call that writes the refs, a merge, or a branch protection
+  of the repository. Such a call can move ``main`` with no push.
 - A push of a tag, which publishes to PyPI. One release tag ``vX.Y.Z``
   may go alone, when its commit is on ``origin/main`` and its
   ``pyproject.toml`` declares ``X.Y.Z``. This is the last step of
@@ -40,6 +42,7 @@ command.
 
 import json
 import os
+import posixpath
 import re
 import shlex
 import subprocess
@@ -215,6 +218,35 @@ _SHELL_STATE = frozenset(
     }
 )
 
+# The options of ``gh api`` that take a value, the short ones as letters.
+_GH_API_LONG_VALUES = frozenset(
+    {
+        "--method",
+        "--header",
+        "--raw-field",
+        "--field",
+        "--input",
+        "--jq",
+        "--template",
+        "--hostname",
+        "--preview",
+        "--cache",
+    }
+)
+_GH_API_SHORT_VALUES = frozenset("XHfFpqt")
+
+# The options of ``gh api`` that add a parameter. With one of them and no
+# method, gh sends a POST.
+_GH_API_PARAMETERS = frozenset({"-f", "-F", "--raw-field", "--field", "--input"})
+
+# The endpoints of the REST API that move a branch with no push: the
+# refs, a merge, the merge of a pull request, and a branch protection.
+_GH_API_GUARDED = re.compile(
+    r"^repos/[^/]+/[^/]+/(?:git/refs?(?:/|$)|merges$|pulls/[^/]+/merge$"
+    r"|branches/.+/protection(?:/|$))",
+    re.IGNORECASE,
+)
+
 DEPENDENCY_COMMANDS = (
     ("uv", "add"),
     ("uv", "remove"),
@@ -263,6 +295,12 @@ def _judge_segment(segment: str, cwd: str | None) -> Decision:
     for prefix in DEPENDENCY_COMMANDS:
         if tuple(tokens[: len(prefix)]) == prefix:
             return ask("ask before adding a dependency")
+
+    if tokens[:2] == ["gh", "api"] and _writes_a_branch(tokens[2:]):
+        return deny(
+            "gh api writes the refs, a merge, or a branch protection of the "
+            "repository. Push a branch and open a PR, or merge with gh pr merge."
+        )
 
     if tokens[0] != "git":
         guarded = sets_hooks and _clone(cwd) is not None
@@ -326,6 +364,61 @@ def _judge_push(args: list[str], repository: str | None) -> Decision:
         source = positional[1].split(":", 1)[0] if len(positional) > 1 else "HEAD"
         return _judge_content(repository, source or "HEAD")
     return allow()
+
+
+def _writes_a_branch(args: list[str]) -> bool:
+    """Return True when ``gh api`` *args* send a write to a guarded endpoint.
+
+    A write is any method other than GET. gh sends GET by default, and
+    POST when an option adds a parameter and no option names the method.
+    """
+    method = None
+    parameters = False
+    endpoint = None
+    index = 0
+    while index < len(args):
+        word = args[index]
+        index += 1
+        if word.startswith("--") and len(word) > 2:
+            name, equals, value = word.partition("=")
+            if name not in _GH_API_LONG_VALUES:
+                continue
+            if not equals:
+                value = args[index] if index < len(args) else ""
+                index += 1
+        elif word.startswith("-") and len(word) > 1:
+            # A short cluster such as ``-iXPOST``: flags, then one letter
+            # whose value is the rest of the word or the next word.
+            letter = next((c for c in word[1:] if c in _GH_API_SHORT_VALUES), None)
+            if letter is None:
+                continue
+            name, value = f"-{letter}", word[word.index(letter) + 1 :]
+            if not value:
+                value = args[index] if index < len(args) else ""
+                index += 1
+        else:
+            endpoint = word if endpoint is None else endpoint
+            continue
+        if name in ("-X", "--method"):
+            method = value.upper()
+        parameters = parameters or name in _GH_API_PARAMETERS
+    if endpoint is None:
+        return False
+    if (method or ("POST" if parameters else "GET")) == "GET":
+        return False
+    return _GH_API_GUARDED.match(_api_path(endpoint)) is not None
+
+
+def _api_path(endpoint: str) -> str:
+    """Return the path of a ``gh api`` endpoint, as the server reads it.
+
+    Drop the scheme and host of a full URL, the query, the ``api/v3``
+    prefix of GitHub Enterprise, and each ``.`` and ``..`` step.
+    """
+    path = re.sub(r"^[a-z]+://[^/]*", "", endpoint, flags=re.IGNORECASE)
+    path = path.split("?", 1)[0].split("#", 1)[0]
+    path = posixpath.normpath("/" + path).lstrip("/")
+    return re.sub(r"^api/v3/", "", path, flags=re.IGNORECASE)
 
 
 def _judge_content(repository: str, source: str) -> Decision:
