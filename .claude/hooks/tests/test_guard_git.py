@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import _guard_git as guard_git
@@ -108,6 +109,7 @@ REFS = f"{REPO}/git/refs"
         ("uv remove requests", ASK, "dependency"),
         ("uv pip install requests", ASK, "dependency"),
         ("pip install requests", ASK, "dependency"),
+        ("uv pip sync requirements.txt", ASK, "dependency"),
         ("uv pip list", ALLOW, ""),
         ("uv pip show requests", ALLOW, ""),
         ("uv pip freeze | head", ALLOW, ""),
@@ -217,6 +219,17 @@ class TestLongArgument:
         monkeypatch.setattr(guard_git.shlex, "split", split.append)
         assert guard_git.judge(f"echo '{self.TEXT}'").kind == ALLOW
         assert split == []
+
+    def test_deep_substitutions_take_linear_time(self) -> None:
+        """A test of each stack entry per character took 13.3 s on 200 KB."""
+        nested = "$(" * 20_000
+        start = time.perf_counter()
+        allowed = guard_git.judge(f"echo {nested}", "/")
+        denied = guard_git.judge(f"git push origin main\necho {nested}", "/")
+        elapsed = time.perf_counter() - start
+        assert allowed.kind == ALLOW
+        assert denied.kind == DENY
+        assert elapsed < 2, f"{elapsed:.2f} s"
 
     def test_a_judged_command_with_it_is_still_judged(self) -> None:
         command = f"git push origin main -o '{self.TEXT}'"
@@ -608,6 +621,24 @@ class TestPushOfTheBranchCheckedOut:
     ) -> None:
         decision = guard_git.judge(f"cd {path} && git push", str(released))
         assert decision.kind == ALLOW, decision.reason
+
+    def test_a_cd_inside_a_subshell_ends_at_its_parenthesis(
+        self, released: Path
+    ) -> None:
+        """The push after the subshell runs in the worktree, on a branch."""
+        worktree = released.parent / "worktree"
+        _git(released, "worktree", "add", "-q", "-b", "feature", str(worktree))
+        inside = f"(cd {released} && git push)"
+        decision = guard_git.judge(inside, str(worktree))
+        assert decision.kind == DENY
+        assert "Pushing to main" in decision.reason
+        after = f"(cd {released} && git status) && git push"
+        decision = guard_git.judge(after, str(worktree))
+        assert decision.kind == ALLOW, decision.reason
+
+    def test_a_lone_parenthesis_closes_nothing(self, released: Path) -> None:
+        decision = guard_git.judge(f"cd {released}\n)\ngit push", "/")
+        assert decision.kind == DENY
 
     def test_after_pushd_the_branch_is_unknown(self, released: Path) -> None:
         decision = guard_git.judge(f"pushd {released} && git push", str(released))

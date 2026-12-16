@@ -785,7 +785,7 @@ Profiled against a real 7,834-chunk index across three federated indexes:
   as a command. The guard denied a commit whose message, given as
   `-m "$(cat <<'EOF' ... EOF)"`, named `git push origin main` on a line.
   With the plain form of each rule and each heredoc body read as text,
-  the rules took 898 lines. The process took 32.5 to 32.8 ms against
+  the rules took 928 lines. The process took 32.5 to 32.8 ms against
   32.7 to 33.5 ms on `ls -la`, and 50.9 to 55.6 ms against 51.4 to
   57.0 ms on a push of a branch, median of 9 in three rounds. Interpreter
   start is most of it. Hence a guard against an honest mistake, with the
@@ -794,7 +794,9 @@ Profiled against a real 7,834-chunk index across three federated indexes:
   single-quoted argument of 200 KB, the guard took 395 ms in `judge()`,
   median of 5. A segment that starts with no command the guard judges
   now skips shlex, and the scan jumps to the end of a single quote:
-  under 0.1 ms.
+  under 0.1 ms. The scan also tested each open quote and group for each
+  character, so 200 KB of nested `$(` took 30.2 s for the process. With a
+  running count of the open groups: 89.4 ms, median of 3.
 
 ### Interfaces
 
