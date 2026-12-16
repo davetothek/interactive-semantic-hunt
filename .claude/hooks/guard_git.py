@@ -1231,7 +1231,7 @@ def _data_bodies(command: str) -> list[tuple[int, int]] | None:
     - No other body line starts with the word, and no body line ends in
       a backslash. Inside ``$(...)``, bash also ends a body at a line
       such as ``EOF)``.
-    - ``git commit`` or ``git tag`` with ``-F -`` and no editor, ``gh
+    - ``git commit`` or ``git tag`` with ``-F -`` or ``-F-`` and no editor, ``gh
       issue`` or ``gh pr`` with ``--body-file -``, or ``gh api`` with
       ``--input -`` reads the body. Or ``"$(cat <<'WORD' ...)"`` is the
       whole value of ``--body`` or ``--title`` of ``gh issue``, ``pr``,
@@ -1327,6 +1327,9 @@ def _reads_body(owner: _Command, depth: int) -> bool:
         name, equals, value = word.partition("=")
         given = value if equals else "".join(words[index + 1 : index + 2])
         if name in options and given == "-":
+            return True
+        # A short option can hold its value in the same word: ``-F-``.
+        if word[2:] == "-" and word[:2] in options:
             return True
     return False
 
