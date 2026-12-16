@@ -982,7 +982,12 @@ def _stops_a_hook(args: list[str], cwd: str | None) -> bool:
         word = args[index]
         index += 1
         if word == "--":
-            targets.extend(args[index:])
+            # The first word after ``--``, such as ``-x``, is the mode
+            # when no word before it was.
+            rest = args[index:]
+            if mode is None and rest:
+                mode, rest = rest[0], rest[1:]
+            targets.extend(rest)
             break
         if word.startswith("--reference"):
             mode = mode if mode is not None else ""
