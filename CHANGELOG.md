@@ -8,6 +8,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.19.1 - 2026-12-16
+
 ### Fixed
 
 - An index run writes the files it parsed after each 30 s of parsing,
