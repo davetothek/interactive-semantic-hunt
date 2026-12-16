@@ -6,10 +6,15 @@ a store, or a keychain that git already uses serves ish too, and ish
 keeps no credential of its own. git runs with no prompt, so a missing
 credential fails at once.
 
-A request follows no redirect. A redirect would send the credential
-again, to an address the server chose. A request outside the git
-protocol, such as a download of a Git LFS object, gets the credential
-only at the scheme, host, and port of the repository.
+A request of the git protocol follows no redirect. A redirect would
+send the credential again, to an address the server chose. A request
+outside the git protocol, such as a download of a Git LFS object, gets
+the credential only at the scheme, host, and port of the repository.
+
+A download of a Git LFS object follows a redirect, as git-lfs does,
+because a server can send the object from another place, such as object
+storage. The transport follows each redirect itself, so it decides the
+headers of each request.
 """
 
 import base64
@@ -19,7 +24,7 @@ import subprocess
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 from ish.adapters._http import REDIRECTS, open_without_redirects
 from ish.application.ports.file_source import FileSourceError
@@ -34,6 +39,9 @@ Credentials = Callable[[str], tuple[str, str] | None]
 # the answer, or all of it for None.
 Opener = Callable[[urllib.request.Request, float, int | None], bytes]
 _PORTS = {"http": 80, "https": 443}
+# The most redirects one download follows. A longer chain is most likely
+# a loop.
+MOST_REDIRECTS = 5
 
 
 def _open(
@@ -95,6 +103,7 @@ class HttpGit:
         try:
             return self._exchange(f"{self._url}/{path}", body, headers)
         except urllib.error.HTTPError as exc:
+            exc.close()
             raise self._failure(path, exc) from exc
 
     def send(
@@ -111,21 +120,30 @@ class HttpGit:
         of the repository, and *headers* hold no ``Authorization``. A
         message names *url* with no query, because a query can hold a
         token.
+
+        A GET follows up to ``MOST_REDIRECTS`` redirects. A POST follows
+        none, because a redirect can change its method or send its body
+        again.
         """
-        try:
-            scheme = urlsplit(url).scheme
-        except ValueError as exc:
-            raise FileSourceError(
-                f"{self._url} sent an address that is not valid"
-            ) from exc
-        if scheme not in _PORTS:
-            raise FileSourceError(f"{self._url} sent an address that is not HTTP")
-        try:
-            return self._exchange(url, body, headers, limit)
-        except urllib.error.HTTPError as exc:
-            raise FileSourceError(
-                f"{_shown(url)} answered {exc.code} {exc.reason}"
-            ) from exc
+        _check(url, self._url)
+        first = url
+        sent = dict(headers)
+        for _request in range(MOST_REDIRECTS + 1):
+            try:
+                return self._exchange(url, body, sent, limit)
+            except urllib.error.HTTPError as exc:
+                # Close the answer now, so its connection does not wait for
+                # the garbage collector. The status and the headers stay.
+                exc.close()
+                location = exc.headers.get("Location") if body is None else None
+                if exc.code not in REDIRECTS or location is None:
+                    raise FileSourceError(
+                        f"{_shown(url)} answered {exc.code} {exc.reason}"
+                    ) from exc
+            url, sent = _redirected(url, location, sent)
+        raise FileSourceError(
+            f"{_shown(first)} sends more than {MOST_REDIRECTS} redirects"
+        )
 
     def _exchange(
         self,
@@ -146,6 +164,7 @@ class HttpGit:
         except urllib.error.HTTPError as exc:
             if exc.code != 401 or self._authorization is not None or not signed:
                 raise
+            exc.close()
         found = self._credentials(self._url)
         if found is None:
             raise FileSourceError(
@@ -206,6 +225,43 @@ class HttpGit:
                 f"the tree."
             )
         return FileSourceError(f"{self._url}/{path} answered {exc.code} {exc.reason}")
+
+
+def _check(url: str, sender: str) -> None:
+    """Refuse *url*, which *sender* gave, when it cannot be read or is not HTTP."""
+    try:
+        scheme = urlsplit(url).scheme
+    except ValueError as exc:
+        raise FileSourceError(f"{sender} sent an address that is not valid") from exc
+    if scheme not in _PORTS:
+        raise FileSourceError(f"{sender} sent an address that is not HTTP")
+
+
+def _redirected(
+    url: str, location: str, headers: Mapping[str, str]
+) -> tuple[str, dict[str, str]]:
+    """Return the address a redirect from *url* gives, and the headers to send.
+
+    Read a relative *location* against *url*. Refuse a redirect from https
+    to plain http, which would send the request in the clear. Keep the
+    ``Authorization`` of *headers* only at the origin of *url*, so a token
+    for one server never reaches another.
+    """
+    sender = _shown(url)
+    try:
+        target = urljoin(url, location)
+    except ValueError as exc:
+        raise FileSourceError(f"{sender} sent an address that is not valid") from exc
+    _check(target, sender)
+    if urlsplit(url).scheme == "https" and urlsplit(target).scheme == "http":
+        raise FileSourceError(f"{sender} redirects from https to plain http")
+    origin = _origin(target)
+    kept = origin is not None and origin == _origin(url)
+    return target, {
+        name: value
+        for name, value in headers.items()
+        if kept or name.lower() != "authorization"
+    }
 
 
 def _origin(url: str) -> tuple[str, str, int | None] | None:
