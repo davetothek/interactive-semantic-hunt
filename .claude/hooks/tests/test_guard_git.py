@@ -109,6 +109,128 @@ def test_deny_beats_ask_beats_allow() -> None:
     assert guard_git.judge("ls && uv add x").kind == ASK
 
 
+PUSH = "git push origin main"
+FORCE = "git push --force origin feature"
+
+
+class TestMessageHeredoc:
+    """The body of a heredoc that git or gh reads as a message is not judged.
+
+    A commit message or an issue body that names a git command is text.
+    The hook judges each other heredoc, and each line it cannot read
+    exactly, line by line. In each denied row, bash or zsh runs the body,
+    or can run it.
+    """
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            f"git commit -F - <<'MSG'\nAdd b\n\n{PUSH}\nMSG",
+            f'git commit -F - <<"MSG"\nAdd b\n\n{FORCE}\nMSG',
+            f"git commit -F - <<-'MSG'\n\tAdd b\n\t{PUSH}\n\tMSG",
+            f"git commit -F - <<'MSG'\nAdd b\n{PUSH}\nMSG\r\n",
+            f"git commit --file=- <<'MSG' 2>&1\nAdd b\n{PUSH}\nMSG",
+            f"git commit -F - <<'MSG' > /dev/null\nAdd b\n{PUSH}\nMSG",
+            f"git tag -a v1 --file=- <<'MSG'\n{PUSH}\nMSG",
+            f"gh pr create --body-file - <<'EOF'\n{PUSH} && {FORCE}\nEOF",
+            f"gh issue create -F - <<'EOF'\n{PUSH}\nEOF",
+            f"gh issue create --body \"$(cat <<'EOF'\n{PUSH}\nEOF\n)\" -l bug",
+            f"gh api repos/o/r/issues --input=- <<'EOF'\n{PUSH}\nEOF",
+            f"gh issue create --title x --body \"$(cat <<'EOF'\n{FORCE}\nEOF\n)\"",
+            f"gh release create v1 -t \"$(cat <<'EOF'\n{PUSH}\nEOF\n)\"",
+            f"git push origin feature/x && git commit -F - <<'MSG'\n{PUSH}\nMSG",
+        ],
+    )
+    def test_a_message_is_allowed(self, command: str, tmp_path: Path) -> None:
+        decision = guard_git.judge(command, str(tmp_path))
+        assert decision.kind == ALLOW, decision.reason
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            # A heredoc that goes to a shell, or to a command that can run it.
+            f"bash <<EOF\n{PUSH}\nEOF",
+            f"bash <<'EOF'\n{PUSH}\nEOF",
+            f"sh -s <<'EOF'\n{PUSH}\nEOF",
+            f"zsh <<'EOF'\n{PUSH}\nEOF",
+            f"ssh host <<'EOF'\n{PUSH}\nEOF",
+            f"xargs -L1 <<'EOF'\n{PUSH}\nEOF",
+            f"source /dev/stdin <<'EOF'\n{PUSH}\nEOF",
+            f". /dev/stdin <<'EOF'\n{PUSH}\nEOF",
+            f"python3 - <<'EOF'\n{PUSH}\nEOF",
+            f"git status <<'EOF'\n{PUSH}\nEOF",
+            f"gh myext <<'EOF'\n{PUSH}\nEOF",
+            # A file that the line, or a later tool, can run.
+            f"cat > notes.md <<'EOF'\n{PUSH}\nEOF",
+            f"tee notes.md <<'EOF' > /dev/null\n{PUSH}\nEOF",
+            f"cat <<'EOF' > run.sh && bash ru''n.sh\n{PUSH}\nEOF",
+            f"tee run.sh <<'EOF' > /dev/null && sh r\"u\"n.sh\n{PUSH}\nEOF",
+            f"cat <<'EOF' > Makefile\nall:\n\t{PUSH}\nEOF\nmake -s",
+            f"cat > Makefile <<'EOF' && make -s\nall:\n\t{PUSH}\nEOF",
+            f"git commit -F - <<'MSG' > run.sh && bash run.sh\n{PUSH}\nMSG",
+            # A delimiter without quotes expands the body.
+            f"git commit -F - <<MSG\n{PUSH}\nMSG",
+            # Output that can reach a shell.
+            f"git commit -F - <<'MSG' | bash\n; {PUSH}\nMSG",
+            f"cat <<'EOF' | bash\n{PUSH}\nEOF",
+            f"cat <<'EOF' |& sh\n{PUSH}\nEOF",
+            f"tee >(bash) <<'EOF'\n{PUSH}\nEOF",
+            f"bash <(cat <<'EOF'\n{PUSH}\nEOF\n)",
+            f"$(cat <<'EOF'\n{PUSH}\nEOF\n)",
+            f"eval \"$(cat <<'EOF'\n{PUSH}\nEOF\n)\"",
+            f"bash -c \"$(cat <<'EOF'\n{PUSH}\nEOF\n)\"",
+            f"MSG=$(cat <<'EOF'\n{PUSH}\nEOF\n)",
+            f"echo \"$(cat <<'EOF'\n{PUSH}\nEOF\n)\"",
+            f"gh pr create --body \"$(cat <<'EOF'\n{PUSH}\nEOF\n)\" | sh",
+            f"cat <<'EOF' > /dev/fd/3\n{PUSH}\nEOF",
+            f"exec 3> >(bash)\ncat <<'EOF' >&3\n{PUSH}\nEOF",
+            f"coproc bash\ncat <<'EOF' >&${{COPROC[1]}}\n{PUSH}\nEOF",
+            # A substitution that is not the whole value of a text option.
+            f"git commit -m \"$(cat <<'EOF'\nAdd b\n{PUSH}\nEOF\n)\"",
+            f"gh pr create --body=\"$(cat <<'EOF'\n{PUSH}\nEOF\n)\"",
+            f"gh pr create --label \"$(cat <<'EOF'\n{PUSH}\nEOF\n)\"",
+            f"gh pr create --body \"$(cat <<'EOF'\n{PUSH}\nEOF\n)\"x",
+            # A line that changes what a later command name runs.
+            f"git() {{ bash; }}; git commit -F - <<'MSG'\n{PUSH}\nMSG",
+            f"alias git=bash\ngit commit -F - <<'MSG'\n{PUSH}\nMSG",
+            f"hash -p /bin/bash git; git commit -F - <<'MSG'\n{PUSH}\nMSG",
+            f"PATH=/tmp/x git commit -F - <<'MSG'\n{PUSH}\nMSG",
+            # A git command whose editor can run the message.
+            f"git -c core.editor=sh commit -e -F - <<'EOF'\n{PUSH}\nEOF",
+            f"git commit --edit -F - <<'EOF'\n{PUSH}\nEOF",
+            f"git commit -m x <<'EOF'\n{PUSH}\nEOF",
+            # A gh command that gives the body to an editor or a browser.
+            f"gh pr create -e --body-file - <<'EOF'\n{PUSH}\nEOF",
+            f"gh issue create --editor -F - <<'EOF'\n{PUSH}\nEOF",
+            f"gh pr create -w --body-file - <<'EOF'\n{PUSH}\nEOF",
+            f"gh pr create -w --body \"$(cat <<'EOF'\n{PUSH}\nEOF\n)\"",
+            f"gh issue create --body \"$(cat <<'EOF'\n{PUSH}\nEOF\n)\" --web",
+            f"gh issue create --body \"$(cat <<'EOF'\n{PUSH}\nEOF\n)\" -e",
+            # A delimiter or a body that the shell reads in another way.
+            f'echo "$(cat <<\'EOF\'\nx\nEOF)"\n{PUSH}\nEOF\n)"',
+            f'gh pr create --body "$(cat <<\'EOF\'\nx\nEOF)"\n{PUSH}\nEOF\n)"',
+            f"gh pr create --body $(cat <<'EOF'\nx\nEOF)\n{PUSH}\nEOF\n)",
+            f"git commit -F - <<'MSG'\nMSG2\n{PUSH}\nMSG",
+            f"echo $[1<<'EOF']\n{PUSH}\nEOF]",
+            f"echo ${{x:-<<'EOF'}}\n{PUSH}\nEOF}}",
+            f"cat <<$'EOF'\nx\nEOF\n{PUSH}\n$EOF",
+            f'cat <<$"EOF"\nx\nEOF\n{PUSH}\n$EOF',
+            f"git commit -F - <<'MSG'x\n{PUSH}\nMSG",
+            f"git commit -F - <<'MSG'\nx \\\n{PUSH}\nMSG",
+            f"git commit -F - <<'MSG'\n{PUSH}",
+            f"git commit -F - <<'MSG'\n{PUSH}\nMSG2",
+            f"gh pr create -t \"$(cat <<'A'\n)\" --body-file - <<'B'\n{PUSH}\nA\nB",
+            f"echo hi # it's\n{PUSH}",
+            # A command after the body is a command.
+            f"git commit -F - <<'MSG'\ntext\nMSG\n{PUSH}",
+            f"git commit -F - <<'MSG' && {PUSH}\ntext\nMSG",
+            f"gh pr create --body \"$(cat <<'EOF'\nx\nEOF\n)\" && {PUSH}",
+        ],
+    )
+    def test_a_body_that_can_run_is_judged(self, command: str, tmp_path: Path) -> None:
+        assert guard_git.judge(command, str(tmp_path)).kind == DENY
+
+
 def _run(payload: dict) -> subprocess.CompletedProcess:
     return subprocess.run(
         [sys.executable, str(HOOK)],
@@ -583,6 +705,12 @@ HOOK_ROWS = [
     ("git commit a.py -m 'Add b'", ALLOW, ""),
     ("git commit -av -m 'Add b'", ALLOW, ""),
     ("git push --no-verify origin feature", ALLOW, ""),
+    # A message or a file that names a commit without the scan is text.
+    ("git commit -F - <<'MSG'\nAdd b\n\ngit commit --no-verify -m x\nMSG", ALLOW, ""),
+    ("cat > a.md <<'EOF'\ngit commit -n -m x\nEOF", DENY, "no-verify"),
+    ("bash <<'EOF'\ngit commit --no-verify -m x\nEOF", DENY, "no-verify"),
+    ("git commit -e -F - <<'MSG'\nAdd b\n\ngit commit -n -m x\nMSG", DENY, "no-verify"),
+    ("git commit -F - <<'MSG'\nAdd b\nMSG\ngit commit -n -m x", DENY, "no-verify"),
     # A core.hooksPath that points away from .githooks.
     ("git -c core.hooksPath=/dev/null commit -m x", DENY, "hooksPath"),
     ("git -c core.hooksPath=/tmp/.githooks commit -m x", DENY, "hooksPath"),

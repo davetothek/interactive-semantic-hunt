@@ -29,6 +29,12 @@ PreToolUse on Bash. The hook judges these commands:
 The hook judges a compound command one segment at a time, so ``cd x &&
 git push origin main`` is still a push to main. When the check of one
 segment fails, the hook allows that segment and still judges the others.
+
+The hook does not judge the body of a heredoc that ``git`` or ``gh``
+reads as a message. This is one narrow shape, and ``_data_bodies`` names
+each condition. A line with any construct that the hook cannot read
+exactly keeps each body, and the hook judges each line of it as a
+command.
 """
 
 import json
@@ -37,6 +43,7 @@ import re
 import shlex
 import subprocess
 import sys
+from dataclasses import dataclass, field
 
 from _common import Decision, allow, answer, ask, deny, read_input
 
@@ -118,6 +125,81 @@ _ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 _REDIRECTION = re.compile(r"^(?:\d+|&)?(?:>>?|<)")
 _REDIRECTION_ALONE = re.compile(r"^(?:\d+|&)?(?:>>?|<<?)$")
 
+# A heredoc whose delimiter has quotes. Only a line that holds one is
+# read for a body that is a message.
+_QUOTED_HEREDOC = re.compile(r"<<-?[ \t]*['\"]")
+
+# One token of a line that the hook can read exactly. A character that
+# no token matches, such as a ``$`` outside ``"$(``, a backslash, a
+# ``#``, a ``(``, or a ``{``, keeps every body of the line.
+_TOKEN = re.compile(
+    r"""(?P<space>[ \t]+)
+    |(?P<heredoc><<(?P<dash>-?)[ \t]*(?P<quote>['"])
+        (?P<delimiter>[A-Za-z_][A-Za-z0-9_]*)(?P=quote)(?=[ \t\n;&|<>)]|$))
+    |(?P<redirect>(?:[012]?>>?|&>>?)(?:&[012](?![0-9]))?|<)
+    |(?P<separator>&&|\|\||\|&|[;|&\n])
+    |(?P<open>"\$\()
+    |(?P<close>\)")
+    |(?P<word>(?:[A-Za-z0-9_./@%+=:,~-]|'[^']*'|"[^"$`\\]*")+)""",
+    re.VERBOSE,
+)
+
+# The commands that read a heredoc as a message: the subcommand, and
+# the options that name the input, ``-``, as the file of the message.
+_MESSAGE_INPUT = {
+    ("git", "commit"): frozenset({"-F", "--file"}),
+    ("git", "tag"): frozenset({"-F", "--file"}),
+    ("gh", "issue"): frozenset({"-F", "--body-file"}),
+    ("gh", "pr"): frozenset({"-F", "--body-file"}),
+    ("gh", "api"): frozenset({"--input"}),
+}
+
+# The ``gh`` subcommands, and their options, whose whole value can be
+# ``"$(cat <<'WORD' ... )"``.
+_GH_TEXT = frozenset({"issue", "pr", "release"})
+_GH_TEXT_OPTIONS = frozenset({"--body", "--title", "-b", "-t"})
+
+# A git option that opens the editor: a short cluster with ``-e``, or
+# with ``-c`` of ``git commit``, or a long option such as ``--edit``.
+# The editor can run the message as a script.
+_EDITS = re.compile(r"^-[A-Za-z]*[ec][A-Za-z]*$|^--\w*edit")
+
+# A gh option that gives the body to an editor or to a browser: a short
+# cluster with ``-e`` or ``-w``, ``--editor``, or ``--web``.
+_GH_EDITS = re.compile(r"^-[A-Za-z]*[ew][A-Za-z]*$|^--(?:editor|web)(?:=|$)")
+
+
+def _edits(words: list[str]) -> bool:
+    """Return True when an option of the git or gh command opens an editor."""
+    found = {"git": _EDITS, "gh": _GH_EDITS}.get(words[0]) if words else None
+    return found is not None and any(map(found.match, words))
+
+
+# The commands that change how the shell reads a later command name or
+# where its output goes.
+_SHELL_STATE = frozenset(
+    {
+        "alias",
+        "builtin",
+        "coproc",
+        "declare",
+        "enable",
+        "eval",
+        "exec",
+        "export",
+        "function",
+        "hash",
+        "local",
+        "readonly",
+        "set",
+        "shopt",
+        "source",
+        ".",
+        "trap",
+        "typeset",
+    }
+)
+
 DEPENDENCY_COMMANDS = (
     ("uv", "add"),
     ("uv", "remove"),
@@ -131,6 +213,7 @@ DEPENDENCY_COMMANDS = (
 def judge(command: str, cwd: str | None = None) -> Decision:
     """Return the decision for one Bash command line run in *cwd*."""
     where = cwd or os.getcwd()
+    command = _without_data_bodies(command)
     moved = False
     worst = allow()
     for segment in _SEGMENT.split(command):
@@ -523,6 +606,189 @@ def _without_redirections(tokens: list[str]) -> list[str]:
         elif not _REDIRECTION.match(token):
             words.append(token)
     return words
+
+
+@dataclass
+class _Command:
+    """One command of a line that the hook reads exactly.
+
+    ``loose`` is True when a redirection sends the output of the
+    command anywhere but the terminal, the other standard stream, or
+    ``/dev/null``.
+    """
+
+    depth: int
+    words: list[str] = field(default_factory=list)
+    heredocs: int = 0
+    substitution: bool = False
+    piped: bool = False
+    loose: bool = False
+
+
+def _without_data_bodies(command: str) -> str:
+    """Return *command* without the heredoc bodies that are only a message."""
+    if _QUOTED_HEREDOC.search(command) is None:
+        return command
+    bodies = _data_bodies(command)
+    if not bodies:
+        return command
+    kept: list[str] = []
+    start = 0
+    for body_start, body_end in bodies:
+        kept.append(command[start:body_start])
+        start = body_end
+    kept.append(command[start:])
+    return "".join(kept)
+
+
+def _data_bodies(command: str) -> list[tuple[int, int]] | None:
+    """Return the span of each heredoc body in *command* that is a message.
+
+    Return None unless the hook reads the whole line exactly and each
+    heredoc in it has this shape:
+
+    - The delimiter is a plain word in quotes, so the shell expands
+      nothing in the body. The delimiter line is the word alone, after
+      the leading tabs of ``<<-``, with an optional carriage return.
+    - No other body line starts with the word, and no body line ends in
+      a backslash. Inside ``$(...)``, bash also ends a body at a line
+      such as ``EOF)``.
+    - ``git commit`` or ``git tag`` with ``-F -`` and no editor, ``gh
+      issue`` or ``gh pr`` with ``--body-file -``, or ``gh api`` with
+      ``--input -`` reads the body. Or ``"$(cat <<'WORD' ...)"`` is the
+      whole value of ``--body`` or ``--title`` of ``gh issue``, ``pr``,
+      or ``release``. No option of ``gh`` gives the body to an editor or
+      a browser.
+    - No pipe and no redirection to a file takes the output of that
+      command, because it can show the message.
+    - No command of the line changes how the shell reads a later
+      command, such as ``alias``, ``hash``, ``exec``, or an assignment.
+    """
+    bodies: list[tuple[int, int]] = []
+    frames = [[_Command(0)]]
+    commands = [frames[0][0]]
+    pending: list[tuple[str, bool, _Command]] = []
+    target = ""
+    after = ""
+    index = 0
+    while index < len(command):
+        match = _TOKEN.match(command, index)
+        if match is None:
+            return None
+        kind, text = match.lastgroup, match.group()
+        index = match.end()
+        current = frames[-1][-1]
+        if kind == "space":
+            after = kind
+            continue
+        if target:
+            if kind != "word":
+                return None
+            current.loose = current.loose or (target == ">" and text != "/dev/null")
+            target = ""
+        elif kind == "word":
+            current.words.append(text)
+        elif kind == "redirect":
+            if not text.endswith(("&0", "&1", "&2")):
+                target = "<" if text == "<" else ">"
+                current.loose = current.loose or target == "<"
+        elif kind == "heredoc":
+            current.heredocs += 1
+            pending.append(
+                (match.group("delimiter"), bool(match.group("dash")), current)
+            )
+        elif kind == "open":
+            if len(frames) > 1 or after != "space" or not _takes_text(current):
+                return None
+            current.substitution = True
+            frames.append([_Command(1)])
+            commands.append(frames[-1][0])
+        elif kind == "close":
+            if len(frames) == 1 or command[index : index + 1] not in " \t\n;&|":
+                return None
+            inner = [c for c in frames.pop() if c.words or c.heredocs or c.loose]
+            only = inner[0] if len(inner) == 1 else _Command(0)
+            if only.words != ["cat"] or only.heredocs != 1:
+                return None
+        else:
+            current.piped = text in ("|", "|&")
+            frames[-1].append(_Command(len(frames) - 1))
+            commands.append(frames[-1][-1])
+            if text == "\n" and pending:
+                if any(
+                    not _reads_body(owner, len(frames) - 1) for *_, owner in pending
+                ):
+                    return None
+                index = _read_bodies(command, index, pending, bodies)
+                if index < 0:
+                    return None
+                pending = []
+        after = kind
+    if target or len(frames) > 1 or pending:
+        return None
+    for each in commands:
+        words = each.words
+        if words and (_ASSIGNMENT.match(words[0]) or words[0] in _SHELL_STATE):
+            return None
+        if each.substitution and (each.piped or each.loose or _edits(words)):
+            return None
+    return bodies
+
+
+def _reads_body(owner: _Command, depth: int) -> bool:
+    """Return True when the command that owns a heredoc reads it as a message."""
+    if owner.depth != depth or owner.piped or owner.loose:
+        return False
+    words = owner.words
+    if depth > 0:
+        return words == ["cat"]
+    options = _MESSAGE_INPUT.get((words[0], words[1]) if len(words) > 1 else ())
+    if options is None or _edits(words):
+        return False
+    for index, word in enumerate(words):
+        name, equals, value = word.partition("=")
+        given = value if equals else "".join(words[index + 1 : index + 2])
+        if name in options and given == "-":
+            return True
+    return False
+
+
+def _takes_text(current: _Command) -> bool:
+    """Return True when the next word is the whole value of a text option of gh."""
+    words = current.words
+    return (
+        words[:1] == ["gh"]
+        and len(words) > 2
+        and words[1] in _GH_TEXT
+        and words[-1] in _GH_TEXT_OPTIONS
+    )
+
+
+def _read_bodies(
+    command: str,
+    index: int,
+    pending: list[tuple[str, bool, _Command]],
+    bodies: list[tuple[int, int]],
+) -> int:
+    """Read each pending body from *index*. Return the index after the last one.
+
+    Return -1 when a body has no delimiter line, when another line of the
+    body starts with the delimiter, or when a body line ends in a
+    backslash.
+    """
+    for delimiter, dash, _ in pending:
+        tabs = "\\t*" if dash else ""
+        end = re.compile(rf"^{tabs}{delimiter}\r?$", re.MULTILINE).search(
+            command, index
+        )
+        if end is None or "\\\n" in command[index : end.start()]:
+            return -1
+        start = re.compile(rf"^{tabs}{delimiter}", re.MULTILINE)
+        if start.search(command, index, end.start()) is not None:
+            return -1
+        bodies.append((index, end.start()))
+        index = min(end.end() + 1, len(command))
+    return index
 
 
 def _tokens(segment: str) -> list[str]:
