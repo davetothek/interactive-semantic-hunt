@@ -294,6 +294,52 @@ class TestRerank:
         assert result.rerank_input_tokens == 300
 
 
+class TestTheChunksOfASearchAreNamedFirst:
+    """A tree on a server sends the files of a search together, not one a read.
+
+    The first question after a server started waited for 44 fetches, one
+    for each file and include it read.
+    """
+
+    def test_each_search_names_its_unread_chunks_before_the_first_read(
+        self,
+    ) -> None:
+        start, found = make_chunk("start", "Spec."), make_chunk("found", "Handler.")
+        calls: list[str] = []
+
+        def prefetch(chunks) -> None:
+            calls.append("prefetch " + " ".join(c.symbol for c in chunks))
+
+        def read(chunk: Chunk) -> str:
+            calls.append("read " + chunk.symbol)
+            return chunk.text
+
+        AnswerQuestion(
+            search=routed(start, the_handler=[start, found]),
+            model=FakeAgent(("the handler",)),
+            turns=1,
+            read=read,
+            prefetch=prefetch,
+        ).answer("q")
+        assert calls == [
+            "prefetch start",
+            "read start",
+            "prefetch found",
+            "read found",
+        ]
+
+    def test_a_search_of_chunks_read_before_names_nothing(self) -> None:
+        start = make_chunk("start", "Spec.")
+        named: list[list[Chunk]] = []
+        AnswerQuestion(
+            search=routed(start, again=[start]),
+            model=FakeAgent(("again",)),
+            turns=1,
+            prefetch=lambda chunks: named.append(list(chunks)),
+        ).answer("q")
+        assert named == [[start]]
+
+
 class FakeAgent:
     """Ask for the queued searches, one turn each, then answer."""
 

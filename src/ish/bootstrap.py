@@ -187,6 +187,10 @@ def build_reader(settings: Settings, files: Files | None = None) -> Reader:
     time, so a warm-up on one thread and a question on another share the
     cache, and a question reads before the warm-up. Read through *files*,
     so a tree from a source reads from there.
+
+    The ``prefetch`` of the reader gets the files of a question from a
+    tree on a server: the files of its chunks that no parse holds, in
+    one request, then their includes, one level a request.
     """
     from collections import OrderedDict
 
@@ -228,7 +232,33 @@ def build_reader(settings: Settings, files: Files | None = None) -> Reader:
             return text
         return read_lines(chunk, settings.encodings, reader)
 
-    return Reader(read)
+    def prefetch(chunks: Sequence[Chunk]) -> None:
+        # Get the files of a tree on a server that no parse holds, then
+        # what their includes read, so a question waits for a few
+        # requests and not for one a file.
+        by_language: dict[str, list[Path]] = {}
+        for path, language in {c.path: c.language for c in chunks}.items():
+            if reader.mount_of(path) is None:
+                continue
+            try:
+                if (path, reader.version(path)) in parsed:
+                    continue
+            except OSError:
+                continue
+            by_language.setdefault(language, []).append(path)
+        reader.prefetch([path for paths in by_language.values() for path in paths])
+        for language, paths in by_language.items():
+            ahead = getattr(parsers.get(language), "prefetch", None)
+            if ahead is None:
+                continue
+            # A prefetch is a hint. A file its parser cannot read fails
+            # in the read of the question, which falls back to the lines.
+            try:
+                ahead(paths)
+            except Exception:
+                log.debug("Could not prefetch the includes of %s", paths, exc_info=True)
+
+    return Reader(read, prefetch=prefetch)
 
 
 def context_window(settings: Settings) -> int | None:

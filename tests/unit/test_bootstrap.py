@@ -1713,6 +1713,137 @@ class TestReader:
         assert parsed == ["spec.adoc"]
 
 
+# Two specifications whose includes nest two levels deep. An attribute
+# file names the register file of each, so its path is known only after
+# the attribute file is read.
+NESTED_TREE = {
+    "a.adoc": (
+        "= A\n\n== Regs\n"
+        ":local: parts/p1.adoc\n"
+        "include::common/attrs.adoc[]\n"
+        "include::{regs}[]\n"
+        "include::{local}[]\n"
+    ),
+    "b.adoc": (
+        "= B\n\n== Regs\n"
+        "include::common/attrs.adoc[]\n"
+        "include::{regs2}[]\n"
+        "include::parts/p2.adoc[]\n"
+        "include::parts/none.adoc[]\n"
+    ),
+    "notes.txt": "one\ntwo\n",
+    "common/attrs.adoc": ":regs: regs/r1.adoc\n:regs2: regs/r2.adoc\n",
+    "regs/r1.adoc": "| R1 | 0x1\n",
+    "regs/r2.adoc": "| R2 | 0x2\n",
+    "parts/p1.adoc": "include::deep.adoc[]\n",
+    "parts/p2.adoc": "include::deep2.adoc[]\n",
+    "parts/deep.adoc": "deep one\n",
+    "parts/deep2.adoc": "deep two\n",
+}
+
+
+class TestAQuestionFetchesOneLevelOfIncludesARequest:
+    """A question reads the files of a tree on a git server a level at a time.
+
+    The first question after a server started sent 44 fetches, one after
+    another, 45 s of 60: one for each file of its chunks, and one for
+    each include of each AsciiDoc file.
+    """
+
+    @pytest.fixture()
+    def question(self, tmp_path: Path):
+        from ish.adapters.file_source.git import GitSource
+        from ish.application.files import Files
+        from tests.unit.adapters.file_source.git.local_server import (
+            LocalServer,
+            Repository,
+        )
+
+        repository = Repository(tmp_path / "repo")
+        for name, text in NESTED_TREE.items():
+            repository.write(name, text)
+        repository.commit("specs")
+        server = LocalServer(repository)
+        root = tmp_path / "sources" / "specs"
+        files = Files(
+            {root: GitSource("https://git.example.invalid/specs", request=server)}
+        )
+        files.listing(root)
+        server.requests.clear()
+        return repository.path, root, files, server
+
+    def _sections(self, top: Path, names: tuple[str, ...]) -> list[Chunk]:
+        (parser,) = bootstrap.build_parsers(Settings(languages=("asciidoc",)))
+        found = []
+        for name in names:
+            text = (top / name).read_text()
+            for made in parser.parse(top / name, text):
+                if made.symbol.endswith("Regs"):
+                    found.append(replace(made, text=""))
+        return found
+
+    def test_two_levels_of_includes_cost_three_fetches(self, question) -> None:
+        checkout, root, files, server = question
+        names = ("a.adoc", "b.adoc")
+        on_disk = self._sections(checkout, names)
+        expected = [bootstrap.build_reader(Settings())(c) for c in on_disk]
+        assert "deep one" in expected[0] and "| R2 | 0x2" in expected[1]
+
+        chunks = [replace(c, path=root / c.path.relative_to(checkout)) for c in on_disk]
+        read = bootstrap.build_reader(Settings(), files)
+        read.prefetch(chunks)
+        assert [read(chunk) for chunk in chunks] == expected
+        # The files of the chunks, then each level of includes.
+        assert server.requests == ["fetch", "fetch", "fetch"]
+
+        read.prefetch(chunks)
+        assert server.requests == ["fetch", "fetch", "fetch"]
+
+    def test_without_the_names_each_file_waits_for_its_own_fetches(
+        self, question
+    ) -> None:
+        checkout, root, files, server = question
+        on_disk = self._sections(checkout, ("a.adoc", "b.adoc"))
+        chunks = [replace(c, path=root / c.path.relative_to(checkout)) for c in on_disk]
+        read = bootstrap.build_reader(Settings(), files)
+        for chunk in chunks:
+            read(chunk)
+        assert server.requests == ["fetch"] * 7
+
+    def test_a_parser_that_fails_in_a_prefetch_fails_no_question(self) -> None:
+        from ish.application.files import Files
+        from tests.unit.application.fake_source import FakeSource
+
+        root = Path("/data/ish/sources/specs")
+        source = FakeSource({"t.adoc": b"= T\n\n== S\ninclude::x\0y.adoc[]\n"})
+        files = Files({root: source})
+        files.listing(root)
+        chunk = Chunk(root / "t.adoc", "", "section", "asciidoc", "S", 3, 4)
+        read = bootstrap.build_reader(Settings(), files)
+        read.prefetch([chunk])
+        assert source.prefetched == [["t.adoc"]]
+        assert read(chunk) == "== S\ninclude::x\0y.adoc[]\n"
+
+    def test_a_file_that_needs_no_parse_or_fetch_is_left_out(
+        self, question, tmp_path: Path
+    ) -> None:
+        _checkout, root, files, server = question
+        on_disk = tmp_path / "local.adoc"
+        on_disk.write_text("= L\n")
+        read = bootstrap.build_reader(Settings(), files)
+        notes = Chunk(root / "notes.txt", "", "lines", "text", "n", 1, 2)
+        read.prefetch(
+            [
+                Chunk(on_disk, "", "section", "asciidoc", "L", 1, 1),
+                Chunk(root / "gone.adoc", "", "section", "asciidoc", "G", 1, 1),
+                notes,
+            ]
+        )
+        assert server.requests == ["fetch"]
+        assert read(notes) == "one\ntwo\n"
+        assert server.requests == ["fetch"]
+
+
 class TestBuildAccess:
     """What admits each request of a server over HTTP."""
 

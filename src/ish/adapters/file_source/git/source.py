@@ -67,6 +67,13 @@ def stamp_of(oid: str) -> FileStamp:
     return FileStamp(int(oid[:15], 16), int(oid[15:30], 16), oid)
 
 
+def _blob_of(stamp: FileStamp | None) -> str | None:
+    """Return the id of the blob that *stamp* names, or None when it names none."""
+    if stamp is not None and _OBJECT_ID.fullmatch(stamp.version):
+        return stamp.version
+    return None
+
+
 class _Wait:
     """One blob that a fetch brings, for each read that waits for it."""
 
@@ -233,6 +240,61 @@ class GitSource:
                 for path, stamp in (stamps or {}).items()
                 if _OBJECT_ID.fullmatch(stamp.version)
             }
+
+    def prefetch(
+        self, paths: Sequence[str], stamps: Mapping[str, FileStamp] | None = None
+    ) -> None:
+        """Fetch the blob of each of *paths* that this source does not hold.
+
+        Fetch the blob that the stamp of a path names, as ``read()``
+        does, or else the blob of the path at the settled commit. Leave
+        out a path the commit does not hold, a blob that another fetch
+        brings, and a blob whose object of Git LFS failed. Fetch no blob
+        that *paths* do not name, and at most ``BATCH`` blobs in one
+        request. A read of one of these blobs waits for this fetch, and
+        fails with it. A read after a failed fetch asks the server
+        again, so log the error and raise none.
+        """
+        given = stamps or {}
+        try:
+            named = {path: _blob_of(given.get(path)) for path in paths}
+            ids: Mapping[str, str] = {}
+            if None in named.values():
+                ids = self._current()
+            wanted: dict[str, None] = {}
+            for path, blob in named.items():
+                oid = blob or ids.get(path)
+                if oid is not None:
+                    wanted[oid] = None
+            order = list(wanted)
+            for start in range(0, len(order), BATCH):
+                self._fetch_named(order[start : start + BATCH])
+        except OSError as exc:
+            log.debug("Cannot prefetch %d files of %s: %s", len(paths), self._url, exc)
+
+    def _fetch_named(self, ids: Sequence[str]) -> None:
+        """Fetch each blob of *ids* that no fetch brings and the cache does not hold.
+
+        End each wait after any exception too, so no read waits for ever.
+        """
+        waits: dict[str, _Wait] = {}
+        try:
+            with self._lock:
+                for oid in ids:
+                    if (
+                        oid not in self._blobs
+                        and oid not in self._lost
+                        and oid not in self._pending
+                    ):
+                        waits[oid] = _Wait()
+                self._pending.update(waits)
+            if waits:
+                self._fetch_ids(waits)
+        finally:
+            if waits:
+                with self._lock:
+                    for oid, wait in waits.items():
+                        self._end(oid, wait)
 
     def _current(self) -> dict[str, str]:
         """Return the files of the settled commit, and settle one first if needed.

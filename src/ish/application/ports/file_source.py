@@ -66,3 +66,17 @@ class FileSource(Protocol):
         for a version.
         """
         ...
+
+    def prefetch(
+        self, paths: Sequence[str], stamps: Mapping[str, FileStamp] | None = None
+    ) -> None:
+        """Get the files at *paths* before the reads that ask for them.
+
+        A question names the files it reads together. A source that can
+        fetch several files in one request fetches each file it does not
+        hold, in as few requests as it can. A source that cannot does
+        nothing. *stamps* gives the version that the next read of a path
+        asks for, as in ``prepare()``. Raise no error: a read that finds
+        no file fetches it, and fails as it fails with no prefetch.
+        """
+        ...

@@ -19,10 +19,21 @@ relative to the file that holds the include. An included file shows its text but
 not its attribute definitions or comments, so a file of 64,000
 definitions adds attributes and no lines. Conditional directives stay as
 text. A file that cannot be read leaves its include as written.
+
+A tree on a server can take a second for each request. Before the
+expander first reads a file that it does not keep from the includes of
+a file, it asks the reader for every file that the includes of the
+rest of that file name, as far as the attributes known then resolve
+them. It scans each file once in an expansion, so an expansion stays
+linear in its lines. ``prefetch()`` gets the files
+that the includes of several files read, one level of includes a
+request. A wrong guess costs a file that nothing reads, never a wrong
+text.
 """
 
 import logging
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -53,6 +64,9 @@ class _Disk:
     def version(self, path: Path) -> object:
         return path.stat().st_mtime_ns
 
+    def prefetch(self, paths: Sequence[Path]) -> None:
+        """Do nothing. A file on the disk reads at once."""
+
 
 @dataclass(frozen=True)
 class _Selection:
@@ -68,11 +82,21 @@ class _Selection:
 
 @dataclass
 class _Context:
-    """Hold what one expansion has learned so far."""
+    """Hold what one expansion has learned so far.
+
+    An expansion for ``prefetch()`` gives *noted*: it adds each file the
+    expander does not keep to it, and reads only the files of *fetched*.
+    """
 
     attributes: dict[str, str] = field(default_factory=dict)
     reading: list[Path] = field(default_factory=list)
     missing: set[Path] = field(default_factory=set)
+    # The files that a prefetch of this expansion asked for, and the
+    # files whose includes it scanned for them.
+    hinted: set[Path] = field(default_factory=set)
+    scanned: set[Path] = field(default_factory=set)
+    noted: dict[Path, None] | None = None
+    fetched: set[Path] = field(default_factory=set)
 
 
 class Expander:
@@ -100,7 +124,7 @@ class Expander:
     def expand(self, path: Path, lines: list[str]) -> list[str]:
         """Return the text each line of *path* stands for, one entry a line."""
         context = _Context(reading=[path.resolve()])
-        expanded = [self._line(path, line, context, depth=0) for line in lines]
+        expanded = self._each(path, lines, context, depth=0)
         if context.missing:
             log.debug(
                 "%s: %d included files could not be read",
@@ -109,8 +133,50 @@ class Expander:
             )
         return expanded
 
-    def _line(self, path: Path, line: str, context: _Context, depth: int) -> str:
-        """Return the text of one line: its include expanded, or the line itself."""
+    def prefetch(self, paths: Sequence[Path]) -> None:
+        """Get the files that the includes of *paths* read, one level a request.
+
+        Expand each file, and note each file that an include names and
+        the expander does not keep, in place of a read. Ask the reader
+        for the noted files of all *paths* at once, then expand again,
+        because a file got in one round can set the attribute that names
+        the file of the next. Stop when a round notes no new file. Skip
+        a file of *paths* that cannot be read.
+        """
+        tops: list[tuple[Path, list[str]]] = []
+        for path in paths:
+            try:
+                raw = self.reader.read_bytes(path)
+                tops.append((path, decode(raw, self.encodings).splitlines(True)))
+            except (OSError, UnicodeDecodeError):
+                continue
+        fetched: set[Path] = set()
+        # Each round reads one level of includes deeper, and MAX_DEPTH
+        # ends the expansion in any case.
+        for _ in range(MAX_DEPTH + 1):
+            noted: dict[Path, None] = {}
+            for path, lines in tops:
+                context = _Context(
+                    reading=[path.resolve()], noted=noted, fetched=fetched
+                )
+                self._each(path, lines, context, depth=0)
+            fresh = [file for file in noted if file not in fetched]
+            if not fresh:
+                return
+            fetched.update(fresh)
+            self.reader.prefetch(fresh)
+
+    def _each(
+        self, path: Path, lines: list[str], context: _Context, depth: int
+    ) -> list[str]:
+        """Return the text each line of *lines*, a part of *path*, stands for."""
+        return [self._line(path, lines, n, context, depth) for n in range(len(lines))]
+
+    def _line(
+        self, path: Path, lines: list[str], n: int, context: _Context, depth: int
+    ) -> str:
+        """Return the text of line *n*: its include expanded, or the line itself."""
+        line = lines[n]
         definition = _ATTRIBUTE.match(line)
         if definition:
             self._define(definition, context)
@@ -129,17 +195,28 @@ class Expander:
         file = (path.parent / target).resolve()
         if depth >= MAX_DEPTH or file in context.reading:
             return line
-        lines = self._read(file, context)
-        if lines is None:
+        # Scan each file once. A target whose attribute an included file
+        # sets stays unresolved in that scan. A scan for each such target
+        # would cost a file of N chapters N scans of N lines.
+        if (
+            context.noted is None
+            and path not in context.scanned
+            and file not in self._files
+            and file not in context.hinted
+        ):
+            context.scanned.add(path)
+            self._hint(path, lines[n:], context)
+        found = self._read(file, context)
+        if found is None:
             return line
         selection = _selection(options)
         whole = not (selection.lines or selection.tags)
-        if whole and self._apply_cached(file, lines, context):
+        if whole and self._apply_cached(file, found, context):
             return ""
         context.reading.append(file)
         try:
-            chosen = _select(lines, selection)
-            text = "".join(self._line(file, raw, context, depth + 1) for raw in chosen)
+            chosen = _select(found, selection)
+            text = "".join(self._each(file, chosen, context, depth + 1))
         finally:
             context.reading.pop()
         if text and not text.endswith("\n"):
@@ -186,6 +263,42 @@ class Expander:
                 context.attributes[name] = value
         return True
 
+    def _hint(self, path: Path, rest: list[str], context: _Context) -> None:
+        """Ask the reader for each file that the includes of *rest* name.
+
+        *rest* holds the lines of *path* from an include of a file that
+        the expander does not keep. Resolve each target with the
+        attributes known now and the definitions of *rest* above it. A
+        target that needs a definition of an included file is read on
+        its own. Leave out a file the expander keeps or asked for.
+        """
+        local: dict[str, str | None] = {}
+
+        def value(match: re.Match[str]) -> str:
+            name = match.group(1)
+            found = local[name] if name in local else context.attributes.get(name)
+            return match.group(0) if found is None else found
+
+        wanted: list[Path] = []
+        for raw in rest:
+            definition = _ATTRIBUTE.match(raw)
+            if definition:
+                unset, name, unset_after, given = definition.groups()
+                gone = unset or unset_after
+                local[name] = None if gone else _REFERENCE.sub(value, given or "")
+                continue
+            include = _INCLUDE.match(raw.rstrip("\n"))
+            if include is None:
+                continue
+            target = _REFERENCE.sub(value, include.group(1).strip())
+            if "{" in target:
+                continue
+            file = (path.parent / target).resolve()
+            if file not in self._files and file not in context.hinted:
+                context.hinted.add(file)
+                wanted.append(file)
+        self.reader.prefetch(wanted)
+
     def _define(self, match: re.Match[str], context: _Context) -> None:
         """Set an attribute, or unset it for ``:name!:`` and ``:!name:``."""
         unset, name, unset_after, value = match.groups()
@@ -204,7 +317,9 @@ class Expander:
     def _read(self, file: Path, context: _Context) -> list[str] | None:
         """Return the lines of *file*, from the cache while it has not changed.
 
-        A file whose version is unknown keeps the lines read first.
+        A file whose version is unknown keeps the lines read first. For
+        an expansion that notes files, note a file that is not kept and
+        not fetched, and return None.
         """
         try:
             stamp = self.reader.version(file)
@@ -214,6 +329,9 @@ class Expander:
         cached = self._files.get(file)
         if cached and (stamp is None or cached[0] == stamp):
             return cached[1]
+        if context.noted is not None and file not in context.fetched:
+            context.noted[file] = None
+            return None
         try:
             raw = self.reader.read_bytes(file)
             lines = decode(raw, self.encodings).splitlines(keepends=True)

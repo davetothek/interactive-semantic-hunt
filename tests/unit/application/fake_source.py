@@ -26,6 +26,8 @@ class FakeSource:
         self.reads: list[str] = []
         self.prepared: list[list[str]] = []
         self.stamps: list[dict[str, FileStamp]] = []
+        self.prefetched: list[list[str]] = []
+        self.prefetch_stamps: list[dict[str, FileStamp]] = []
 
     def put(self, name: str, data: bytes) -> None:
         """Write *name*, and give it a new version."""
@@ -63,6 +65,12 @@ class FakeSource:
     ) -> None:
         self.prepared.append(list(paths))
         self.stamps.append(dict(stamps or {}))
+
+    def prefetch(
+        self, paths: Sequence[str], stamps: Mapping[str, FileStamp] | None = None
+    ) -> None:
+        self.prefetched.append(list(paths))
+        self.prefetch_stamps.append(dict(stamps or {}))
 
     def _check(self) -> None:
         if self.down:

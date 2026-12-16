@@ -98,6 +98,26 @@ class TestASource:
         assert source.prepared == [["b.md", "docs/a.adoc"]]
         assert other.prepared == []
 
+    def test_each_source_gets_its_own_files_before_a_question_reads(
+        self, source
+    ) -> None:
+        other = FakeSource()
+        files = Files({ROOT: source, Path("/data/other"): other})
+        files.prefetch([ROOT / "b.md", Path("/home/a.py"), ROOT / "docs/a.adoc"])
+        assert source.prefetched == [["b.md", "docs/a.adoc"]]
+        assert source.prefetch_stamps == [{}]
+        assert other.prefetched == []
+        assert source.reads == []
+
+    def test_a_source_made_from_the_recipe_takes_a_prefetch(self) -> None:
+        class Plain(FakeSource):
+            def prefetch(self, paths) -> None:
+                self.prefetched.append(list(paths))
+
+        plain = Plain()
+        Files({ROOT: plain}).prefetch([ROOT / "b.md"])
+        assert plain.prefetched == [["b.md"]]
+
 
 class TestNames:
     """Verify a path of a source reads as the name of its tree, and back."""
@@ -258,6 +278,12 @@ class TestAReadAtTheIndexedVersion:
         indexed = self._indexed(source, held)
         assert indexed.read_bytes(ROOT / "docs/a.adoc") == b"= A, again\n"
         assert "Cannot read specs/docs/a.adoc as the index holds it" in caplog.text
+
+    def test_a_prefetch_asks_for_the_versions_the_index_holds(self, source) -> None:
+        held = {ROOT / "docs/a.adoc": FileStamp(1, 4)}
+        self._indexed(source, held).prefetch([ROOT / "docs/a.adoc", ROOT / "b.md"])
+        assert source.prefetched == [["docs/a.adoc", "b.md"]]
+        assert source.prefetch_stamps == [{"docs/a.adoc": FileStamp(1, 4)}]
 
     def test_a_file_on_the_disk_reads_as_it_is(self, source, tmp_path) -> None:
         on_disk = tmp_path / "a.txt"

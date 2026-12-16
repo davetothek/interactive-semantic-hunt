@@ -15,6 +15,13 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   such file failed with "answered 302". ish follows up to 5 redirects.
   It sends no credential to another server, and it refuses a redirect
   from https to plain http.
+- The first question to a server that reads a tree from a git server
+  no longer waits for one fetch for each file and each include. It gets
+  the files of its chunks in one fetch, then each level of their
+  includes in one more fetch. These fetches bring no file of the
+  warm-up order. A search that shows the text of its results, with
+  `--format text` or the text format of `search_code`, gets the files
+  of its results the same way.
 
 ### Changed
 
