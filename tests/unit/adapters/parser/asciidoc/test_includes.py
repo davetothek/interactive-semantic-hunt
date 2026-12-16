@@ -1,6 +1,7 @@
 """Test that AsciiDoc includes resolve to the text a reader would see."""
 
 import logging
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
@@ -291,6 +292,7 @@ class MemoryReader:
         self.files = files
         self.known = known
         self.reads: list[Path] = []
+        self.prefetched: list[list[Path]] = []
 
     def read_bytes(self, path: Path) -> bytes:
         self.reads.append(path)
@@ -302,6 +304,9 @@ class MemoryReader:
         if path not in self.files:
             raise FileNotFoundError(path)
         return len(self.files[path]) if self.known else None
+
+    def prefetch(self, paths: Sequence[Path]) -> None:
+        self.prefetched.append(list(paths))
 
 
 class TestAReader:
@@ -335,6 +340,157 @@ class TestAReader:
         expander.reader = MemoryReader({})
         doc = self.ROOT / "d.adoc"
         assert expander.expand(doc, ["include::p.adoc[]\n"]) == ["include::p.adoc[]\n"]
+
+
+ROOT = Path("/data/ish/sources/specs")
+
+
+def tree() -> dict[Path, bytes]:
+    """Two specifications whose includes nest two levels deep.
+
+    An attribute file names the register file of each, so its path is
+    known only after the attribute file is read.
+    """
+    return {
+        ROOT / "a.adoc": (
+            b"= A\n\n== Regs\n"
+            b":local: parts/p1.adoc\n"
+            b"include::common/attrs.adoc[]\n"
+            b"include::{regs}[]\n"
+            b"include::{local}[]\n"
+            b":gone: parts/x.adoc\n:gone!:\n"
+            b"include::{gone}[]\n"
+        ),
+        ROOT / "b.adoc": (
+            b"= B\n\n== Regs\n"
+            b"include::common/attrs.adoc[]\n"
+            b"include::{regs2}[]\n"
+            b"include::parts/p2.adoc[]\n"
+            b"include::parts/none.adoc[]\n"
+        ),
+        ROOT / "common/attrs.adoc": (b":regs: regs/r1.adoc\n:regs2: regs/r2.adoc\n"),
+        ROOT / "regs/r1.adoc": b"| R1 | 0x1\n",
+        ROOT / "regs/r2.adoc": b"| R2 | 0x2\n",
+        ROOT / "parts/p1.adoc": b"include::deep.adoc[]\n",
+        ROOT / "parts/p2.adoc": b"include::deep2.adoc[]\n",
+        ROOT / "parts/deep.adoc": b"deep one\n",
+        ROOT / "parts/deep2.adoc": b"deep two\n",
+    }
+
+
+def lines_of(reader: MemoryReader, name: str) -> list[str]:
+    return reader.files[ROOT / name].decode().splitlines(keepends=True)
+
+
+class TestAnExpansionAsksForWhatItReadsNext:
+    """Verify an expansion names the files its includes read before it reads one.
+
+    A tree on a server answered each read of an include with one fetch,
+    and a question waited for 44 of them, one after another.
+    """
+
+    def test_each_hint_names_every_target_the_known_attributes_resolve(
+        self,
+    ) -> None:
+        reader = MemoryReader(tree())
+        expander = Expander()
+        expander.reader = reader
+        expanded = expander.expand(ROOT / "a.adoc", lines_of(reader, "a.adoc"))
+        assert "| R1 | 0x1\n" in expanded
+        assert "deep one\n" in expanded
+        # r1.adoc needs an attribute of attrs.adoc, so the one scan of
+        # a.adoc leaves it out, and it is read on its own.
+        assert reader.prefetched == [
+            [ROOT / "common/attrs.adoc", ROOT / "parts/p1.adoc"],
+            [ROOT / "parts/deep.adoc"],
+        ]
+
+    def test_a_kept_file_asks_for_nothing(self) -> None:
+        reader = MemoryReader(tree())
+        expander = Expander()
+        expander.reader = reader
+        lines = lines_of(reader, "a.adoc")
+        first = expander.expand(ROOT / "a.adoc", lines)
+        asked = len(reader.prefetched)
+        assert expander.expand(ROOT / "a.adoc", lines) == first
+        assert len(reader.prefetched) == asked
+
+
+class TestAnExpansionScansEachFileOnce:
+    """Verify the hints of an expansion read each line of a file once.
+
+    A scan for each include whose attribute an included file sets read
+    the rest of the file again for each chapter of a book. A book of
+    1,000 chapters took 13.1 s to parse against 0.1 s.
+    """
+
+    def test_a_book_of_chapters_costs_one_scan(self) -> None:
+        chapters = 50
+        files = {ROOT / "book.adoc": b"= Book\n"}
+        book = ["= Book\n"]
+        for c in range(chapters):
+            files[ROOT / f"a{c}.adoc"] = f":chapter: c{c}\n".encode()
+            files[ROOT / f"c{c}/intro.adoc"] = f"intro {c}\n".encode()
+            book += [
+                f"== Chapter {c}\n",
+                f"include::a{c}.adoc[]\n",
+                "include::{chapter}/intro.adoc[]\n",
+            ]
+        expander = Expander()
+        expander.reader = MemoryReader(files)
+        scanned: list[int] = []
+        hint = expander._hint
+
+        def counted(path: Path, rest: list[str], context) -> None:
+            scanned.append(len(rest))
+            hint(path, rest, context)
+
+        expander._hint = counted
+        expanded = expander.expand(ROOT / "book.adoc", book)
+        assert f"intro {chapters - 1}\n" in expanded
+        assert len(scanned) == 1
+        assert sum(scanned) <= len(book)
+
+
+class TestAPrefetchGetsOneLevelARequest:
+    """Verify a prefetch of several files asks for each level of includes once."""
+
+    def test_two_files_with_two_levels_ask_twice(self) -> None:
+        reader = MemoryReader(tree())
+        expander = Expander()
+        expander.reader = reader
+        # The reader knows that none.adoc and gone.adoc are not there.
+        expander.prefetch([ROOT / "a.adoc", ROOT / "b.adoc", ROOT / "gone.adoc"])
+        assert reader.prefetched == [
+            [
+                ROOT / "common/attrs.adoc",
+                ROOT / "parts/p1.adoc",
+                ROOT / "parts/p2.adoc",
+            ],
+            [
+                ROOT / "regs/r1.adoc",
+                ROOT / "parts/deep.adoc",
+                ROOT / "regs/r2.adoc",
+                ROOT / "parts/deep2.adoc",
+            ],
+        ]
+
+    def test_the_chunks_after_a_prefetch_are_the_chunks_without_one(self) -> None:
+        names = ("a.adoc", "b.adoc")
+        plain = AsciiDocParser()
+        plain.files = MemoryReader(tree())
+        source = {n: tree()[ROOT / n].decode() for n in names}
+        expected = [plain.parse(ROOT / n, source[n]) for n in names]
+
+        reader = MemoryReader(tree())
+        ahead = AsciiDocParser()
+        ahead.files = reader
+        ahead.prefetch([ROOT / name for name in names])
+        asked = len(reader.prefetched)
+        found = [ahead.parse(ROOT / n, source[n]) for n in names]
+        assert found == expected
+        # Only the file that is not there is asked for again.
+        assert reader.prefetched[asked:] == [[ROOT / "parts/none.adoc"]]
 
 
 class TestParser:

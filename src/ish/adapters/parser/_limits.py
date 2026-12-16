@@ -62,6 +62,12 @@ class SizeLimited:
         """Parse a binary file, then divide whatever came back too large."""
         return self._fit(path, self._inner.parse_bytes(path, data))
 
+    def prefetch(self, paths: Sequence[Path]) -> None:
+        """Let the parser get the files that a parse of *paths* reads, if it can."""
+        ahead = getattr(self._inner, "prefetch", None)
+        if ahead is not None:
+            ahead(paths)
+
     def _fit(self, path: Path, chunks: Sequence[Chunk]) -> list[Chunk]:
         out: list[Chunk] = []
         for chunk in chunks:
@@ -165,6 +171,12 @@ class CountLimited:
         """
         chunks = self._inner.parse_bytes(path, data)
         return self._collapse(path, chunks, "".join(c.text for c in chunks))
+
+    def prefetch(self, paths: Sequence[Path]) -> None:
+        """Let the parser get the files that a parse of *paths* reads, if it can."""
+        ahead = getattr(self._inner, "prefetch", None)
+        if ahead is not None:
+            ahead(paths)
 
     def _collapse(
         self, path: Path, chunks: Sequence[Chunk], source: str

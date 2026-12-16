@@ -315,3 +315,62 @@ class TestAQuestionThatStopsWaiting:
         warm.start()
         warm.join(5)
         assert texts == ["w"]
+
+
+class TestAQuestionNamesItsChunksFirst:
+    """A question names the chunks it reads, in the turn of a question.
+
+    A tree from a git server answered each read of a question with one
+    fetch. Named together, the files come in a few requests.
+    """
+
+    def _chunk(self, name: str) -> Chunk:
+        return Chunk(Path(name), "", "section", "markdown", name, 1, 1)
+
+    def test_the_chunks_reach_the_prefetch(self) -> None:
+        asked: list[list[str]] = []
+        reader = Reader(
+            lambda chunk: chunk.symbol,
+            prefetch=lambda chunks: asked.append([c.symbol for c in chunks]),
+        )
+        reader.prefetch([self._chunk("q1"), self._chunk("q2")])
+        reader.prefetch([])
+        assert asked == [["q1", "q2"]]
+
+    def test_a_reader_with_no_prefetch_does_nothing(self) -> None:
+        reader = Reader(lambda chunk: chunk.symbol)
+        reader.prefetch([self._chunk("q1")])
+        assert reader(self._chunk("q1")) == "q1"
+
+    def test_the_warm_up_waits_for_the_prefetch(self) -> None:
+        order: list[str] = []
+        started, release = threading.Event(), threading.Event()
+
+        def prefetch(chunks) -> None:
+            order.append("prefetch")
+            started.set()
+            release.wait(5)
+
+        reader = Reader(
+            lambda chunk: order.append(chunk.symbol), 0.0, prefetch=prefetch
+        )
+        asking = threading.Thread(
+            target=reader.prefetch, args=([self._chunk("q1")],), daemon=True
+        )
+        asking.start()
+        try:
+            assert started.wait(5)
+            # The prefetch holds the turn and counts as a question, which
+            # is what keeps a warm-up read waiting.
+            assert reader._reading
+            assert reader._questions == 1
+            warm = threading.Thread(
+                target=reader.idle, args=(self._chunk("w1"),), daemon=True
+            )
+            warm.start()
+            assert order == ["prefetch"]
+        finally:
+            release.set()
+        asking.join(5)
+        warm.join(5)
+        assert order == ["prefetch", "w1"]

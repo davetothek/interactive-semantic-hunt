@@ -170,3 +170,25 @@ class TestAFileThatIsNotText:
         data = "".join(f"line {n}\n" for n in range(1, 21)).encode()
         (chunk,) = CountLimited(Binary(), limit=10, head=20).parse_bytes(PATH, data)
         assert chunk.text == "line 1line 2line 3li"
+
+
+class Ahead(Fake):
+    """Note each prefetch, as a parser that reads other files does."""
+
+    def __init__(self) -> None:
+        self.asked: list[list[Path]] = []
+
+    def prefetch(self, paths) -> None:
+        self.asked.append(list(paths))
+
+
+class TestAPrefetchReachesTheParser:
+    """Verify the wrapper passes a prefetch to a parser that offers one."""
+
+    def test_a_parser_with_a_prefetch_gets_it(self) -> None:
+        inner = Ahead()
+        CountLimited(inner).prefetch([PATH])
+        assert inner.asked == [[PATH]]
+
+    def test_a_parser_without_one_is_left_alone(self) -> None:
+        CountLimited(Fake()).prefetch([PATH])

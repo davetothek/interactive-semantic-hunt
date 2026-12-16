@@ -41,15 +41,19 @@ def read_sources(
     matches: Sequence[Match],
     read: Callable[[Chunk], str | None] = read_lines,
     glossary: Glossary | None = None,
+    prefetch: Callable[[Sequence[Chunk]], None] | None = None,
 ) -> Sources:
     """Return *matches* with the text of each, and the acronyms they use.
 
-    Read each chunk through *read*, and add what its text defines to
-    *glossary*. Then look up each acronym the texts use, nearest to the
-    chunks returned. Leave out an acronym that no text of the tree spells
-    out. Sort the terms by name.
+    Name the chunks to *prefetch* first, so a tree on a server sends
+    their files together. Read each chunk through *read*, and add what
+    its text defines to *glossary*. Then look up each acronym the texts
+    use, nearest to the chunks returned. Leave out an acronym that no
+    text of the tree spells out. Sort the terms by name.
     """
     kept = Glossary() if glossary is None else glossary
+    if prefetch is not None and matches:
+        prefetch([chunk for chunk, _ in matches])
     chunks: list[ChunkText] = []
     for chunk, score in matches:
         text = read(chunk) or ""
