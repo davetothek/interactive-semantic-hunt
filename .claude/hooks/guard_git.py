@@ -130,6 +130,47 @@ _CONFIG_SECTION_MOVES = frozenset(
     {"--remove-section", "--rename-section", "remove-section", "rename-section"}
 )
 
+# The long options of ``git config``, which git also takes by a unique
+# prefix, and the options whose value follows in the next word.
+_CONFIG_LONG = (
+    "--global",
+    "--system",
+    "--local",
+    "--worktree",
+    "--file",
+    "--blob",
+    "--get",
+    "--get-all",
+    "--get-regexp",
+    "--get-urlmatch",
+    "--replace-all",
+    "--add",
+    "--unset",
+    "--unset-all",
+    "--rename-section",
+    "--remove-section",
+    "--list",
+    "--fixed-value",
+    "--edit",
+    "--get-color",
+    "--get-colorbool",
+    "--type",
+    "--bool",
+    "--int",
+    "--bool-or-int",
+    "--bool-or-str",
+    "--path",
+    "--expiry-date",
+    "--null",
+    "--name-only",
+    "--includes",
+    "--show-origin",
+    "--show-scope",
+    "--default",
+    "--comment",
+)
+_CONFIG_VALUES = frozenset({"--file", "-f", "--blob", "--type", "-t", "--default"})
+
 # A ``git config`` word that names a scope the config of the clone
 # overrides.
 _CONFIG_OUTER = frozenset({"--global", "--system"})
@@ -859,15 +900,16 @@ def _judge_config(args: list[str], repository: str | None) -> Decision:
     writes the setting of the clone. Judge only a clone that holds the
     git hooks, so another repository may set its own hooks.
     """
-    moves = _moves_core(args)
-    if moves is not None and not _CONFIG_OUTER.intersection(args[:moves]):
+    words = _config_words(args)
+    moves = _moves_core(words)
+    if moves is not None and not _CONFIG_OUTER.intersection(words[:moves]):
         return _deny_hooks_path() if _clone(repository) is not None else allow()
-    key = next((i for i, word in enumerate(args) if _guarded_key(word)), None)
-    if key is None or any(word in _CONFIG_READS for word in args[:key]):
+    key = next((i for i, word in enumerate(words) if _guarded_key(word)), None)
+    if key is None or any(word in _CONFIG_READS for word in words[:key]):
         return allow()
     alias = args[key].lower().startswith("alias.")
-    removes = any(word in _CONFIG_REMOVES for word in args[:key])
-    outer = bool(_CONFIG_OUTER.intersection(args[:key]))
+    removes = any(word in _CONFIG_REMOVES for word in words[:key])
+    outer = bool(_CONFIG_OUTER.intersection(words[:key]))
     if (alias and removes) or (outer and not alias):
         return allow()
     clone = _clone(repository)
@@ -889,6 +931,42 @@ def _judge_config(args: list[str], repository: str | None) -> Decision:
     if value is None or (not value.startswith("-") and _at_hooks(value, clone)):
         return allow()
     return _deny_hooks_path()
+
+
+def _config_words(args: list[str]) -> list[str]:
+    """Return the words of ``git config`` *args*, each long option in full.
+
+    git takes a unique prefix of a long option, so ``--remove`` is
+    ``--remove-section``. A prefix that fits two options, such as
+    ``--uns``, git refuses, and it stays as it is. The value of an option
+    such as ``--file`` becomes an empty word, so it names no key.
+    """
+    words: list[str] = []
+    takes = False
+    for word in args:
+        if takes:
+            words.append("")
+            takes = False
+            continue
+        full = _config_option(word)
+        takes = full in _CONFIG_VALUES and "=" not in word
+        words.append(full)
+    return words
+
+
+def _config_option(word: str) -> str:
+    """Return the long option of ``git config`` that *word* names, in full.
+
+    Return *word* itself when it is no long option, or when its prefix
+    fits no option or more than one.
+    """
+    if not word.startswith("--") or word == "--" or word.startswith("--no-"):
+        return word
+    name = word.partition("=")[0]
+    if name in _CONFIG_LONG:
+        return name
+    found = [option for option in _CONFIG_LONG if option.startswith(name)]
+    return found[0] if len(found) == 1 else word
 
 
 def _moves_core(args: list[str]) -> int | None:
