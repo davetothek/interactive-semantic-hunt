@@ -337,11 +337,6 @@ def _judge_line(
     *depth* counts the shells, ``eval`` calls, and git aliases that hold
     the line. A *cwd* of None means the directory is unknown.
     """
-    if depth > _MAX_DEPTH:
-        return deny(
-            "The command nests shells, eval, or git aliases too deep for "
-            "guard_git to read. Run the inner command by itself."
-        )
     command = _without_data_bodies(command)
     moved = False
     worst = allow()
@@ -390,7 +385,16 @@ def _moves(tokens: list[str]) -> bool:
 def _judge_words(
     tokens: list[str], cwd: str | None, env: dict[str, str], depth: int
 ) -> Decision:
-    """Judge the words of one command. A *cwd* of None means it is unknown."""
+    """Judge the words of one command. A *cwd* of None means it is unknown.
+
+    Each shell, ``eval``, and git alias passes its command back here with
+    one more *depth*, so the limit holds on every path.
+    """
+    if depth > _MAX_DEPTH:
+        return deny(
+            "The command nests shells, eval, or git aliases too deep for "
+            "guard_git to read. Run the inner command by itself."
+        )
     assigned, tokens, cwd = _unwrapped(tokens, cwd)
     env = {**env, **assigned}
     sets_hooks = any(_sets_hooks_path(name, value) for name, value in env.items())
@@ -445,12 +449,18 @@ def _judge_words(
         return allow()
     subcommand, args = rest[0], rest[1:]
 
-    alias = settings.get(f"alias.{subcommand.lower()}", False)
+    key = f"alias.{subcommand.lower()}"
+    alias = settings.get(key, False)
     if alias is None:
         return deny(
             f"git {subcommand} runs an alias from the environment, which "
             "guard_git cannot read. Run the git command by its name."
         )
+    if alias and alias.startswith("!") and re.search(r"\bgit\b", alias):
+        # git passes each -c to the git of a shell alias, so another alias
+        # of the same command holds there too.
+        if any(name.startswith("alias.") and name != key for name in settings):
+            return _deny_alias()
     if alias:
         git = ["git", *options]
         return _judge_alias(alias, git, args, (cwd, repository), env, depth)

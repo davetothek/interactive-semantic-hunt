@@ -871,6 +871,15 @@ HOOK_ROWS = [
     ("git -c alias.st=status st", ALLOW, ""),
     ("git -c alias.ci=commit status", ALLOW, ""),
     ("git -c alias.ci= ci", ALLOW, ""),
+    # An alias that stands for itself, or a chain of them, is too deep.
+    ("git -c alias.a=a a", DENY, "too deep"),
+    ("git -c alias.a=b -c alias.b=a a -m x", DENY, "too deep"),
+    ("git -c alias.a=b -c alias.b=c -c alias.c=status a", ALLOW, ""),
+    # The git of a shell alias gets each -c, so another alias holds there.
+    ("git -c alias.ci=commit -c alias.x='!git ci -n' x", DENY, "alias"),
+    ("git -c alias.x='!git ci -n' -c alias.ci=commit x", DENY, "alias"),
+    ("git -c alias.st=status -c alias.x='!make' x", ALLOW, ""),
+    ("git -c alias.x='!git status' x", ALLOW, ""),
     # An alias of commit that git config defines hides each later commit.
     ("git config alias.ci 'commit -n'", DENY, "alias of commit"),
     ("git config alias.ci commit", DENY, "alias of commit"),
