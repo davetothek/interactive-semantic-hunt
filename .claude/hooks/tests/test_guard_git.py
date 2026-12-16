@@ -901,6 +901,21 @@ HOOK_ROWS = [
     ("git config --global --unset core.hooksPath", ALLOW, ""),
     ("git config --worktree core.hooksPath /x", DENY, "hooksPath"),
     ("git config --file .git/config core.hooksPath /x", DENY, "hooksPath"),
+    # Only an option before the key names the scope. git reads a later
+    # word as a value pattern and writes the setting of the clone.
+    ("git config core.hooksPath /dev/null --global", DENY, "hooksPath"),
+    ("git config core.hooksPath /dev/null --system", DENY, "hooksPath"),
+    ("git config core.hooksPath /dev/null '--global'", DENY, "hooksPath"),
+    ("git config --replace-all core.hooksPath /x --global", DENY, "hooksPath"),
+    ("git config --add core.hooksPath /x --system", DENY, "hooksPath"),
+    ("git config --remove-section core --global", DENY, "hooksPath"),
+    ("git config --rename-section core old --system", DENY, "hooksPath"),
+    ("git config --system --rename-section core old", ALLOW, ""),
+    ("git config --global core.hooksPath /x --system", ALLOW, ""),
+    # git stores a value that starts with a dash as the path.
+    ("git config core.hooksPath --global", DENY, "hooksPath"),
+    ("git config core.hooksPath -x", DENY, "hooksPath"),
+    ("git config core.hooksPath .githooks --local", ALLOW, ""),
     # GIT_CONFIG_* that env sets, or that an earlier command exports.
     (f"env {CONFIG_HOOKS} git commit -m x", DENY, "hooksPath"),
     ("env GIT_CONFIG_PARAMETERS=\"'core.hooksPath'='/x'\" git commit", DENY, "hooks"),
