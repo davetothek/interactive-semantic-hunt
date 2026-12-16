@@ -5,7 +5,8 @@ each source file into named chunks, embeds them with a local model, and ranks th
 against your query. Everything runs on your machine.
 
 Languages: Python, C and C++, Verilog and SystemVerilog, Markdown, AsciiDoc,
-YAML, and JSON. Office files: Word, PowerPoint, and Excel. Documentation and
+YAML, and JSON. Office files: Word, PowerPoint, and Excel. PDF files, with
+their tables through docling. Documentation and
 configuration are indexed beside the code they describe, so one query searches
 all of it.
 
@@ -19,7 +20,8 @@ Nothing in that install compiles: the default backend reaches Ollama over
 HTTP with the standard library. A backend that runs the model in this
 process is an extra — `[llama]` for llama.cpp, `[st]` for
 sentence-transformers. A server that signs users in to an LDAP directory
-needs `[ldap]`. The desktop window needs `[gui]`:
+needs `[ldap]`. A PDF read with its tables, `pdf_parser = "docling"`,
+needs `[pdf]`. The desktop window needs `[gui]`:
 
 ```sh
 pipx install 'interactive-semantic-hunt[gui]'

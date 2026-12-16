@@ -7,12 +7,12 @@ files that no longer exist.
 
 import hashlib
 import logging
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from ish.application.ports.embedder import Embedder
-from ish.application.ports.vector_store import FileStamp, VectorStore
+from ish.application.ports.vector_store import STALE, FileStamp, VectorStore
 from ish.application.progress import (
     DISCOVER,
     EMBED,
@@ -106,6 +106,7 @@ class Index:
         rebuild: bool = False,
         chunking: str = "",
         windowed: Callable[[Chunk], bool] = _no_windows,
+        after_refresh: Callable[[Path, Collection[Path]], None] | None = None,
     ) -> None:
         self._scanner = scan
         self._embedder = embedder
@@ -123,6 +124,10 @@ class Index:
         self._windowed = windowed
         # The window hashes of each chunk hash, for the files a run writes.
         self._windows: dict[str, tuple[str, ...]] = {}
+        # Called after a refresh that changed the store, with the root and
+        # every path the store holds. A parser that keeps what it read of
+        # a file uses it to forget the files the store let go.
+        self._after_refresh = after_refresh
         self._report: ProgressCallback = lambda _step: None
 
     def refresh(
@@ -159,22 +164,42 @@ class Index:
             removed = self._prune(found, stored, root)
             self._report(Progress(READY, total=len(found)))
             self._finish_pass(every)
-            return IndexStats(files_seen=len(found), files_removed=removed)
+            return self._told(
+                root, IndexStats(files_seen=len(found), files_removed=removed)
+            )
 
         parsed, embedded = self._reindex(stale, found)
         removed = self._prune(found, stored, root)
-        self._finish_pass(every and len(parsed) == len(stale))
-        return IndexStats(
-            files_seen=len(found),
-            files_parsed=len(parsed),
-            files_removed=removed,
-            chunks_indexed=sum(len(entries) for entries in parsed.values()),
-            vectors_embedded=embedded,
+        # A file whose parser cannot run here now stays stale on its own
+        # and is read on a later refresh. It must not hold the stamp
+        # back, or every refresh reads every file again.
+        waiting = [path for path in stale if self._scanner.deferred(path)]
+        # A waiting file that an earlier pass stored keeps its chunks, but
+        # not its stamp: under the new stamp it would never be stale again,
+        # and its chunks would stay those of the old division.
+        held = [p for p in waiting if p in stored and stored[p] != STALE]
+        self._store.forget_stamps(held)
+        self._finish_pass(every and len(parsed) + len(waiting) == len(stale))
+        return self._told(
+            root,
+            IndexStats(
+                files_seen=len(found),
+                files_parsed=len(parsed),
+                files_removed=removed,
+                chunks_indexed=sum(len(entries) for entries in parsed.values()),
+                vectors_embedded=embedded,
+            ),
         )
 
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
+
+    def _told(self, root: Path, stats: IndexStats) -> IndexStats:
+        """Tell ``after_refresh`` of a refresh that changed the store."""
+        if self._after_refresh is not None and stats.changed:
+            self._after_refresh(root, self._store.file_stamps().keys())
+        return stats
 
     def _rechunks(self, root: Path) -> bool:
         """Return True when the chunking has changed, so every file is read again.

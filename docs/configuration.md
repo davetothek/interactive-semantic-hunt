@@ -503,6 +503,78 @@ a wider window is worth its re-index only when the table moves. The
 `llama.cpp` backend takes the window the same way. The `st` backend reads
 it from the model card, so there only the cap follows.
 
+## Read PDF files
+
+ish reads a PDF in one of two ways. `pdf_parser` chooses, and the
+config file of a tree can set it:
+
+| `pdf_parser` | install | speed | tables |
+|---|---|---|---|
+| `text`, the default | nothing more | about 2 ms a page | the text of each row, with no cells |
+| `docling` | the `pdf` extra | 1 to 3 s a page on a CPU | Markdown, one `table` chunk each |
+
+```toml
+pdf_parser = "docling"
+```
+
+Both take the sections from the outline of the PDF, its bookmarks, when
+it has one. A section is a `section` chunk with the pages it covers,
+such as `#page=12-14`. A page is the place in the file, which can differ
+from the number printed on it. Without an outline, `text` makes one
+`page` chunk for each page, and `docling` keeps the headings it finds
+that start with a number, such as `4.2 Clocks`, `A.1`, `Annex B`, or
+`Appendix C`. About half of the other headings are false: a note label,
+a table caption, a running header.
+
+docling needs the `pdf` extra. It brings torch, about 1.6 GB, and about
+500 MB of model weights on the first conversion. The default wheels of
+torch on Linux bring CUDA as well. Take torch from the CPU index of
+PyTorch:
+
+```sh
+uv tool install 'interactive-semantic-hunt[pdf]' \
+    --index https://download.pytorch.org/whl/cpu --index-strategy unsafe-best-match
+pip install 'interactive-semantic-hunt[pdf]' \
+    --extra-index-url https://download.pytorch.org/whl/cpu
+```
+
+With `pdf_parser = "docling"` and no extra, an index run warns once
+with the command to run, indexes the rest of the tree, and leaves the
+PDF files out. It does not fall back to `text`. The next refresh tries
+them again.
+
+Each reader runs in a process of its own, within limits, because a PDF
+of 1 MB can expand to gigabytes as it is read:
+
+| | `text` | `docling` |
+|---|---|---|
+| file size | 256 MB | 100 MB |
+| pages | any | 1,000 |
+| time | 5 minutes | one hour, and 10 minutes to start |
+| address space, on Linux | 512 MB | 12 GB |
+
+macOS and Windows have no limit of the address space that holds, so
+the readers run without one there. A PDF past a limit, or one that is
+damaged or encrypted, is left out of the index until it changes, with
+a warning that names it. A failure that is no fault of the file, such
+as a model that did not download, leaves the file for a later refresh,
+and docling rests for an hour before it tries again. Until then, a PDF
+indexed before keeps its chunks, so a search still finds it. OCR is off, so a
+scanned PDF gives no text.
+
+A conversion takes minutes, and an answer reads a file again to read a
+chunk. So ish keeps the document docling made of each PDF, as gzip JSON
+in `docling/` beside the indexes, named by the SHA-256 of the file. A
+second read of the same file reads that, in milliseconds. An answer
+never runs docling: with no kept document, it reads the text of the
+pages of the chunk. A refresh deletes a kept document that no indexed
+PDF names, and with `pdf_parser = "text"` every kept document of the
+tree. A kept document holds the text of its PDF, so only you can read
+the folder.
+
+A change of `pdf_parser` reads every file again, as a new chunk division
+does, and embeds only the text it has never seen.
+
 ## Pull a missing embedding model
 
 The Ollama daemon serves only the models that it has pulled. When it does

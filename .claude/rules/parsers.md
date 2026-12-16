@@ -108,5 +108,31 @@ The `add-language` skill walks through it.
 - `xlsx.py` divides each sheet into blocks of rows under `limit`, each
   under the name of the sheet and its first row. It shows the value Excel
   stored. A workbook may show no more text than one part may hold.
+- `pdf/` reads a PDF as `pdf_parser` says: `text` through pypdfium2,
+  `docling` through the document docling made. Both take the sections
+  from the outline. Without one, `text` makes a `page` chunk a page, and
+  `docling` keeps the numbered headings alone. A docling table is a
+  `table` chunk in Markdown, and a long one repeats its head. A long
+  section divides between blocks, so each piece names its pages.
+- Read a PDF only in the child process of `pdf/_convert.py`, within its
+  limits, with either reader. The parent imports neither pypdfium2 nor
+  docling, and reads what the child writes as plain JSON.
+- The phase of a failure in the child says whose it is. A failure while
+  the child reads the document is a `DocumentFailed`, a `ParseError`
+  logged at WARNING with the file, and `PastLimit` when the memory or
+  the time ran out. A failure in the setup, an import or a model that
+  did not load, and a missing extra, are a `ParserUnavailable`. The
+  child writes `READING` when its setup ends, so a signal or a timeout
+  before that line is the setup's. The scan leaves such a file for a later refresh.
+  `OUTAGES` in `pdf/parser.py` warns once a process, and after a failed
+  child a reader rests for `BACKOFF_SECONDS` and starts no child.
+- A parser that answers a question never runs docling. `build_reader()`
+  builds it with `answering=True`, and a chunk with no kept document
+  reads the text of its pages through `read_place()`.
+- `pdf/_kept.py` keeps each docling document by the SHA-256 of the PDF.
+  A keep and a prune hold the write lock of its database, and a keep
+  records the path before the file is renamed into place. `bootstrap`
+  gives the store to the parser and a prune to `Index` as
+  `after_refresh`, which with `text` drops every document of the tree.
 - `_plugins.py` loads a parser from `~/.config/ish/parsers/`. Only that
   directory, because a parser is code and code in a checkout was not chosen.

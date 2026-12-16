@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from ish.application.globs import SourceGlobs
-from ish.application.ports.parser import ParseError
+from ish.application.ports.parser import ParseError, ParserUnavailable
 from ish.application.scan import Scan
 from ish.domain.chunk import Chunk
 
@@ -257,6 +257,23 @@ class TestSyntaxErrorFile:
         assert {c.path.name for c in chunks} == {"good.py"}
         err = capsys.readouterr().err
         assert "could not be parsed" in err
+
+
+class TestAParserThatCannotRunNow:
+    """A missing extra is no fault of the file, so the file is not marked read."""
+
+    class Unavailable(FakeParser):
+        def parse(self, path: Path, source: str) -> Sequence[Chunk]:
+            raise ParserUnavailable("The pdf extra is not installed.")
+
+    def test_the_file_is_unread_and_asked_about_again(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        (tmp_path / "a.py").write_text("x = 1\n")
+        scanner = Scan(parsers=[self.Unavailable()])
+        assert scanner.parse_file(tmp_path / "a.py") is None
+        assert scanner.run(tmp_path) == []
+        assert "could not be read" in capsys.readouterr().err
 
 
 class TestParserRouting:

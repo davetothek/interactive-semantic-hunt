@@ -36,7 +36,8 @@ A chunk is one named region of a file: a path, a line range, a kind, and a
 symbol. The index stores where a chunk is, never what it says. A preview
 reads the file again.
 
-An Office file has no lines. Its chunk also holds a place: a section such as
+An Office file and a PDF have no lines. Their chunk also holds a place: a
+page range such as `#page=4-6`, a section such as
 `#section=2.3`, a slide such as `#slide=4`, or cells such as
 `#'Budget'!A2:F40`. A result and a link show the place. A preview parses the
 file again to show the text.
@@ -51,6 +52,7 @@ file again to show the text.
 | Word | `zipfile`, XML | a section, or the rows of a large table |
 | PowerPoint | `zipfile`, XML | a slide, with its tables, SmartArt, and notes |
 | Excel | `zipfile`, XML | a block of rows of a sheet, under its head |
+| PDF | pypdfium2, or docling | a section of the outline, a page, or a table |
 
 !!! note "Why the YAML split matters"
     One chunk per test case instead of one per file moved top-1 retrieval

@@ -178,3 +178,22 @@ class TestAPrefetchReachesTheParser:
 
     def test_a_parser_without_one_is_left_alone(self) -> None:
         SizeLimited(Fake([])).prefetch([Path("/p/a.fake")])
+
+
+class Placed(Fake):
+    """Read the text at a place, as the PDF parser does."""
+
+    def read_place(self, path, data, place) -> str:
+        return f"{path.name} {data!r} {place}"
+
+
+class TestAReadOfAPlaceReachesTheParser:
+    """The answer reader asks the wrapper for the text at the place of a chunk."""
+
+    def test_a_parser_that_reads_a_place_answers(self) -> None:
+        inner = Placed.__new__(Placed)
+        found = SizeLimited(inner).read_place(Path("/p/a.pdf"), b"x", "here")
+        assert found == "a.pdf b'x' here"
+
+    def test_a_parser_without_one_has_no_text(self) -> None:
+        assert SizeLimited(Fake([])).read_place(Path("/p/a.pdf"), b"x", "here") is None

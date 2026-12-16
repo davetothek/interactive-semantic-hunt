@@ -95,7 +95,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Composition | `src/ish/settings.py` | Option set — one source of truth for CLI flags and TOML keys |
 | Composition | `src/ish/paths.py` | The config and data directories of the user: XDG on Linux and macOS, `%APPDATA%` and `%LOCALAPPDATA%` on Windows |
 | Composition | `src/ish/runtime.py` | The directory where the processes of one user share files while they run |
-| Port | `src/ish/application/ports/parser.py` | `Parser` Protocol and `ParseError` |
+| Port | `src/ish/application/ports/parser.py` | `Parser` Protocol, `ParseError`, and `ParserUnavailable` |
 | Port | `src/ish/application/ports/embedder.py` | `Embedder` Protocol |
 | Port | `src/ish/application/ports/vector_store.py` | `VectorReader` and `VectorStore` Protocols |
 | Port | `src/ish/application/ports/language_model.py` | `LanguageModel` Protocol, `Source`, `Reply` |
@@ -133,6 +133,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Adapter | `src/ish/adapters/parser/cpp.py` | C and C++ through Tree-sitter |
 | Adapter | `src/ish/adapters/parser/systemverilog.py` | Verilog and SystemVerilog through Tree-sitter |
 | Adapter | `src/ish/adapters/parser/docx.py`, `pptx.py`, `xlsx.py` | Word sections, PowerPoint slides, and Excel blocks of rows |
+| Adapter | `src/ish/adapters/parser/pdf/` | PDF sections and tables: `parser.py`, pypdfium2 in `_text.py`, the docling document in `_docling.py`, chunks in `_blocks.py`, the child process in `_convert.py` and `_child.py`, the kept documents in `_kept.py` |
 | Adapter | `src/ish/adapters/parser/yaml.py`, `json.py` | YAML and JSON documents |
 | Adapter | `src/ish/adapters/parser/_sections.py` | The section walk Markdown and AsciiDoc share |
 | Adapter | `src/ish/adapters/parser/_structured.py` | The entry splitter YAML and JSON share |
@@ -217,7 +218,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/mcp/remote.py` | The tools that read a server, on stdio (`ish remote mcp`) |
 
 Servers of a tree: `svn`, `git`.
-Languages: `python`, `markdown`, `asciidoc`, `cpp`, `systemverilog`, `yaml`, `json`, `docx`, `pptx`, `xlsx`. Backends: `ollama` (default), `llama.cpp`, `st`.
+Languages: `python`, `markdown`, `asciidoc`, `cpp`, `systemverilog`, `yaml`, `json`, `docx`, `pptx`, `xlsx`, `pdf`. Backends: `ollama` (default), `llama.cpp`, `st`.
 Language models: `anthropic`, `ollama`, `claude-cli`, none by default.
 
 ## Tooling
@@ -311,6 +312,46 @@ something broke. This is that record, so a rule is never argued from taste.
 - SmartArt keeps its text in a part of its own. Five POI decks hold real
   text there, Euclid's five postulates among it, and the slide read
   without it holds a title alone.
+
+- A PDF, FIPS 197 of NIST: 46 pages, 54 outline entries, tables, on 24
+  cores, median of 5. `text` read it in 0.157 s in its child, 0.078 s
+  in the process before. `docling` read it in 92.4 s, 2.0 s a page with
+  the start of the child and its models, as 48 sections and 18 tables.
+  The kept document is 0.18 MB, gzip of 2.07 MB, and reads back in
+  0.026 s. Hence the kept document.
+- A PDF of 1 MB whose content stream expands to 1 GB of spaces took
+  2,078 MB in the process that indexed, and one of 3 MB took 4,061 MB in
+  2.2 s, for 0 chunks. The text of 1,000 pages of FIPS 197 took 130 MB
+  of address space in its child, in 1.6 s. Under a limit of 512 MB both
+  bombs stop in 0.7 s, and the index process stays at 22 MB. Hence each
+  reader in a child process, with a limit of address space.
+- A tree of 471 files switched from `text` to `docling` with no extra
+  read every file on every refresh, 0.31 s against 0.03 s, embedded
+  nothing, and moved the generation each time, which drops the matrix of
+  every reader. The PDF files held the new stamp back. With the stamp
+  recorded past them: one pass of 0.107 s, then 0.013 s, 0 files parsed,
+  and the generation unchanged. Hence `Scan.deferred()`. The PDF kept
+  the stamp of its `text` pass, so it was never stale again, and kept
+  its `text` chunks under the `docling` stamp after the extra arrived.
+  Hence `forget_stamps()`.
+- A failure of the text reader on one PDF backed off every PDF of the
+  process for an hour, `read_place()` of an answer too, and a
+  RuntimeError with `alloc` in it marked a file read on any platform.
+  Hence a failure classed by the phase of the child, not by its text.
+- The docling child of FIPS 197 held 2.42 GB and 10.0 GB of address
+  space. With `MALLOC_ARENA_MAX=2` it held 2.30 GB and 8.46 GB, in the
+  same time. `OMP_NUM_THREADS=4` changed neither. Hence two arenas and
+  a limit of 12 GB.
+- A spike over two private specifications of 70 and 262 pages found that
+  about half of the headings docling gives are false without the
+  outline: note labels, table captions, running headers. Hence the
+  outline first, then the numbered headings alone.
+- docling writes its log to standard output. The first child wrote a log
+  line before the JSON, and the parse failed. Hence a child that keeps
+  its standard output for the document alone.
+- A torchvision from PyPI beside the torch of the CPU index failed to
+  load: `operator torchvision::nms does not exist`. Hence both from the
+  CPU index in the lock.
 
 ### Indexing
 
