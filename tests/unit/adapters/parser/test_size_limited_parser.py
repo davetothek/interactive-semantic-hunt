@@ -197,3 +197,24 @@ class TestAReadOfAPlaceReachesTheParser:
 
     def test_a_parser_without_one_has_no_text(self) -> None:
         assert SizeLimited(Fake([])).read_place(Path("/p/a.pdf"), b"x", "here") is None
+
+
+class Slow(Fake):
+    """A parser whose parse of one file can take long."""
+
+    slow = True
+
+
+class TestTheSlowHintReachesTheScan:
+    """Verify the cap passes on whether the parser is slow."""
+
+    def test_a_slow_parser_stays_slow(self) -> None:
+        assert SizeLimited(Slow([])).slow is True
+        assert SizeLimited(Fake([])).slow is False
+
+    def test_the_hint_follows_the_parser(self) -> None:
+        """A parser whose reader changes after the wrap is read as it is now."""
+        inner = Fake([])
+        wrapped = SizeLimited(inner)
+        inner.slow = True
+        assert wrapped.slow is True

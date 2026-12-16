@@ -14,6 +14,7 @@ from ish.application.ports.parser import (
     Parser,
     ParserUnavailable,
     is_binary,
+    is_slow,
 )
 from ish.application.ports.vector_store import FileStamp
 from ish.domain.chunk import Chunk
@@ -283,6 +284,13 @@ class Scan:
             self._deferred.add(path)
             log.info("Cannot parse %s now: %s", path, exc)
             return None
+
+    def slow(self, path: Path) -> bool:
+        """Return True when a parse of *path* can take many seconds.
+
+        Ask the parser that claims the suffix of *path*.
+        """
+        return is_slow(self._by_suffix[path.suffix])
 
     def deferred(self, path: Path) -> bool:
         """Return True when the last parse of *path* waits for a parser to run.

@@ -169,3 +169,21 @@ class TestAnAnswerNeverConverts:
 
     def test_a_place_that_is_no_page_range_has_no_text(self) -> None:
         assert PdfParser().read_place(PATH, b"", Section("1", "One")) is None
+
+
+class TestOnlyDoclingIsSlow:
+    """docling takes 2 to 3 s a page. The text reader reads 46 pages in 0.157 s."""
+
+    def test_the_text_reader_is_not_slow(self) -> None:
+        assert PdfParser().slow is False
+
+    def test_docling_is_slow(self) -> None:
+        parser = PdfParser()
+        parser.pdf_parser = "docling"
+        assert parser.slow is True
+
+    def test_docling_for_an_answer_converts_nothing_and_is_not_slow(self) -> None:
+        parser = PdfParser()
+        parser.pdf_parser = "docling"
+        parser.converts = False
+        assert parser.slow is False

@@ -10,10 +10,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- An index run with a slow parser, such as `pdf_parser = "docling"`,
-  writes the files it parsed after each 30 s of parsing. A search finds
-  them while the run goes on, and a run that stops keeps them. Before,
-  the run parsed every file before it wrote any.
+- An index run writes the files it parsed after each 30 s of parsing,
+  and before each PDF that `pdf_parser = "docling"` reads. A search
+  finds them while the run goes on, and a run that stops keeps them.
+  Before, the run parsed every file before it wrote any.
 
 ## 0.19.0 - 2026-12-16
 

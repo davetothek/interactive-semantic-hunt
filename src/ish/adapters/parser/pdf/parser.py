@@ -98,6 +98,17 @@ class PdfParser:
         # minutes, and a question must not wait for one.
         self.converts = True
 
+    @property
+    def slow(self) -> bool:
+        """Return True when the parser converts with docling, 2 to 3 s a page.
+
+        The text reader reads 46 pages in 0.157 s. A PDF with a kept
+        docling document reads in 0.026 s, but the hint holds for every
+        PDF. An index run then writes its pending files before such a
+        PDF, which costs at most one more write transaction.
+        """
+        return self.pdf_parser == DOCLING and self.converts
+
     def parse(self, path: Path, source: str) -> Sequence[Chunk]:
         """Read the file at *path*. A PDF is not text, so *source* is unused."""
         return self.parse_bytes(path, read_file(path))
