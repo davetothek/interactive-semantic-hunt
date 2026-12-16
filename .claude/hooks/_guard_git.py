@@ -210,10 +210,16 @@ DEPENDENCY_COMMANDS = (
     ("uv", "add"),
     ("uv", "remove"),
     ("uv", "pip", "install"),
+    ("uv", "pip", "sync"),
     ("pip", "install"),
     ("pip3", "install"),
     ("poetry", "add"),
 )
+
+# The segments that ``_segments`` gives where a subshell opens and closes.
+# No command is a lone ``(``, and a lone ``)`` closes nothing that is open.
+SUBSHELL_OPEN = "("
+SUBSHELL_CLOSE = ")"
 
 # The words of the shell that can come before a command.
 _LEADING = frozenset({"do", "then", "else", "if", "elif", "while", "until", "{", "!"})
@@ -229,10 +235,20 @@ _JUDGED = re.compile(
 
 
 def judge(command: str, cwd: str | None = None) -> Decision:
-    """Return the decision for one Bash command line run in *cwd*."""
+    """Return the decision for one Bash command line run in *cwd*.
+
+    A ``cd`` inside a subshell holds until its ``)`` only.
+    """
     where: str | None = cwd or os.getcwd()
+    outside: list[str | None] = []
     worst = allow()
     for segment in _segments(command):
+        if segment == SUBSHELL_OPEN:
+            outside.append(where)
+            continue
+        if segment == SUBSHELL_CLOSE:
+            where = outside.pop() if outside else where
+            continue
         if not _JUDGED.match(segment):
             continue
         words = _command(_words(segment))
@@ -290,6 +306,9 @@ def _segments(line: str) -> list[str]:
     # Each open quote or group: a quote, "(" for a substitution, "a" for
     # arithmetic, and "s" for a subshell.
     stack: list[str] = []
+    # The count of entries of the stack that are not a subshell. A
+    # separator splits only when it is 0.
+    held = 0
     pending: list[tuple[str, bool]] = []
     boundary = True
     index = 0
@@ -300,31 +319,40 @@ def _segments(line: str) -> list[str]:
             segments.append(text)
         current.clear()
 
+    def push(entry: str) -> None:
+        nonlocal held
+        stack.append(entry)
+        held += entry != "s"
+
+    def pop() -> None:
+        nonlocal held
+        held -= stack.pop() != "s"
+
     while index < len(line):
         char = line[index]
         top = stack[-1] if stack else ""
-        free = all(entry == "s" for entry in stack)
+        free = held == 0
         step = 1
         if top == "'":
             end = line.find("'", index)
             step = (len(line) if end < 0 else end + 1) - index
             if end >= 0:
-                stack.pop()
+                pop()
         elif top == "$'":
             if char == "\\":
                 step = 2
             elif char == "'":
-                stack.pop()
+                pop()
         elif char == "\\":
             step = 2
         elif top == '"':
             if char == '"':
-                stack.pop()
+                pop()
             elif line.startswith("$((", index):
-                stack.append("a")
+                push("a")
                 step = 3
             elif line.startswith("$(", index):
-                stack.append("(")
+                push("(")
                 step = 2
         elif char == "#" and boundary:
             end = line.find("\n", index)
@@ -332,31 +360,33 @@ def _segments(line: str) -> list[str]:
             continue
         elif char in "'\"":
             dollar = current[-1:] == ["$"]
-            stack.append("$'" if char == "'" and dollar else char)
+            push("$'" if char == "'" and dollar else char)
         elif line.startswith("((", index) and (boundary or current[-1:] == ["$"]):
-            stack.append("a")
+            push("a")
             step = 2
         elif top == "a" and line.startswith("))", index):
-            stack.pop()
+            pop()
             step = 2
         elif char == "(" and boundary and free and current[-1:] not in (["<"], [">"]):
             cut()
-            stack.append("s")
+            segments.append(SUBSHELL_OPEN)
+            push("s")
             index += 1
             continue
         elif char == "(":
-            stack.append("(")
+            push("(")
         elif char == ")" and top == "s":
-            stack.pop()
+            pop()
             cut()
+            segments.append(SUBSHELL_CLOSE)
             index += 1
             continue
         elif char == ")" and top == "(":
-            stack.pop()
+            pop()
         elif (
-            "a" not in stack
-            and line.startswith("<<", index)
+            line.startswith("<<", index)
             and not line.startswith("<<<", index)
+            and "a" not in stack
         ):
             step = _heredoc(line, index, pending)
         elif char == "\n" and pending:
@@ -373,7 +403,7 @@ def _segments(line: str) -> list[str]:
             boundary = True
             index += 1
             continue
-        boundary = char in _WORD_BREAKS and all(entry == "s" for entry in stack)
+        boundary = char in _WORD_BREAKS and held == 0
         if top in ("'", "$'", '"') or char == "\\":
             boundary = False
         current.append(line[index : index + step])
