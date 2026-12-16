@@ -29,6 +29,28 @@ REFS = f"{REPO}/git/refs"
         ("git push -u origin main", DENY, "main"),
         ("git push origin feature/x", ALLOW, ""),
         ("git push -u origin claude/branch", ALLOW, ""),
+        ("git push origin HEAD:refs/heads/main", DENY, "main"),
+        ("git push origin refs/heads/main", DENY, "main"),
+        ("git push origin HEAD:refs/heads/feature", ALLOW, ""),
+        ("git push --all origin", DENY, "--all"),
+        ("git push --mirror origin", DENY, "--mirror"),
+        ("git push --push-option ci.skip origin main", DENY, "main"),
+        ("git push -o ci.skip origin feature/x", ALLOW, ""),
+        # A git command after a shell word, or inside a subshell.
+        ("if true; then git push origin main; fi", DENY, "main"),
+        ("for b in a; do git push origin main; done", DENY, "main"),
+        ("if git push origin main; then echo ok; fi", DENY, "main"),
+        ("{ git push origin main; }", DENY, "main"),
+        ("! git push origin main", DENY, "main"),
+        ("(git push origin main)", DENY, "main"),
+        ("(cd sub && git push origin main) && ls", DENY, "main"),
+        ("if git diff --quiet; then git push origin feature/x; fi", ALLOW, ""),
+        ("(cd sub && git status)", ALLOW, ""),
+        # A shift inside arithmetic is no heredoc.
+        ("x=$((1<<2))\ngit push origin main", DENY, "main"),
+        ("(( x << 2 ))\ngit push origin main", DENY, "main"),
+        ('echo "$((1<<2))"\ngit push origin main', DENY, "main"),
+        ("x=$((1<<2))\ngit push origin feature/x", ALLOW, ""),
         ("git push", ALLOW, ""),
         # Pushing a tag publishes. Outside a repository no tag can be checked.
         ("git push origin v0.2.0", DENY, "cannot find the tag"),
@@ -65,6 +87,8 @@ REFS = f"{REPO}/git/refs"
         ("git checkout HEAD -- src/ish/x.py", DENY, "discards"),
         ("git checkout .", DENY, "discards"),
         ("git checkout main", ALLOW, ""),
+        ("git checkout main --", ALLOW, ""),
+        ("git checkout HEAD~1 --", ALLOW, ""),
         ("git checkout -b feature", ALLOW, ""),
         ("git restore src/ish/x.py", DENY, "discards"),
         ("git restore --staged src/ish/x.py", ALLOW, ""),
@@ -84,6 +108,9 @@ REFS = f"{REPO}/git/refs"
         ("uv remove requests", ASK, "dependency"),
         ("uv pip install requests", ASK, "dependency"),
         ("pip install requests", ASK, "dependency"),
+        ("uv pip list", ALLOW, ""),
+        ("uv pip show requests", ALLOW, ""),
+        ("uv pip freeze | head", ALLOW, ""),
         ("uv sync --dev", ALLOW, ""),
         ("uv run poe check", ALLOW, ""),
         # A gh api write that moves a branch with no push, beside a GET of
@@ -176,6 +203,26 @@ def test_compound_commands_are_judged_by_segment(command: str, kind: str) -> Non
 
 def test_an_unbalanced_quote_is_still_judged() -> None:
     assert guard_git.judge("git push origin main 'oops").kind == DENY
+
+
+class TestLongArgument:
+    """shlex took 391 ms over a 200 KB argument of a command it never judges."""
+
+    TEXT = "x" * 200_000
+
+    def test_a_command_that_is_not_judged_skips_the_split(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        split: list[str] = []
+        monkeypatch.setattr(guard_git.shlex, "split", split.append)
+        assert guard_git.judge(f"echo '{self.TEXT}'").kind == ALLOW
+        assert split == []
+
+    def test_a_judged_command_with_it_is_still_judged(self) -> None:
+        command = f"git push origin main -o '{self.TEXT}'"
+        assert guard_git.judge(command).kind == DENY
+        command = f"git push origin feature/x -o '{self.TEXT}'"
+        assert guard_git.judge(command, "/").kind == ALLOW
 
 
 def test_deny_beats_ask_beats_allow() -> None:
@@ -278,6 +325,12 @@ class TestProcess:
         result = _run({"tool_name": "Bash", "tool_input": {"command": "git status"}})
         assert result.returncode == 0
         assert result.stdout == ""
+
+    @pytest.mark.parametrize("tool_input", [None, "git push origin main", {}])
+    def test_an_input_with_no_command_allows(self, tool_input: object) -> None:
+        result = _run({"tool_name": "Bash", "tool_input": tool_input})
+        assert result.returncode == 0, result.stderr
+        assert result.stderr == ""
 
     def test_another_tool_is_ignored(self) -> None:
         result = _run(
@@ -472,11 +525,17 @@ class TestReleaseTagPush:
         decision = guard_git.judge(command, str(released.parent))
         assert decision.kind == ALLOW, decision.reason
 
-    def test_a_cd_before_the_push_is_denied(self, released: Path) -> None:
-        command = f"cd {released} && git push origin v1.2.3"
+    def test_a_cd_the_guard_cannot_resolve_is_denied(self, released: Path) -> None:
+        command = 'cd "$REPO" && git push origin v1.2.3'
         decision = guard_git.judge(command, str(released))
         assert decision.kind == DENY
         assert "cd" in decision.reason
+
+    def test_a_cd_to_a_literal_path_is_resolved(self, released: Path) -> None:
+        for path in (str(released), released.name):
+            command = f"cd {path} && git push origin v1.2.3"
+            decision = guard_git.judge(command, str(released.parent))
+            assert decision.kind == ALLOW, (path, decision.reason)
 
     def test_git_that_cannot_run_is_denied(
         self, released: Path, monkeypatch: pytest.MonkeyPatch
@@ -504,7 +563,13 @@ class TestPushOfTheBranchCheckedOut:
 
     @pytest.mark.parametrize(
         "command",
-        ["git push", "git push origin", "git push -u origin HEAD", "git push 2>&1"],
+        [
+            "git push",
+            "git push origin",
+            "git push -u origin HEAD",
+            "git push 2>&1",
+            "git push origin -o ci.skip",
+        ],
     )
     def test_on_main_it_is_denied(self, released: Path, command: str) -> None:
         decision = guard_git.judge(command, str(released))
@@ -513,7 +578,7 @@ class TestPushOfTheBranchCheckedOut:
 
     @pytest.mark.parametrize(
         "command",
-        ["git push", "git push origin", "git push -u origin HEAD"],
+        ["git push", "git push origin", "git push -u origin HEAD", "git push -o x"],
     )
     def test_on_a_feature_branch_it_is_allowed(
         self, released: Path, command: str
@@ -531,8 +596,21 @@ class TestPushOfTheBranchCheckedOut:
         decision = guard_git.judge("git push origin HEAD", str(released))
         assert decision.kind == ALLOW, decision.reason
 
-    def test_after_a_cd_the_branch_is_unknown(self, released: Path) -> None:
-        decision = guard_git.judge(f"cd {released} && git push", str(released))
+    def test_a_cd_to_a_literal_path_is_resolved(self, released: Path) -> None:
+        for path in (str(released), released.name, f"{released}/../clone"):
+            command = f"cd {path} && git push"
+            decision = guard_git.judge(command, str(released.parent))
+            assert decision.kind == DENY, path
+
+    @pytest.mark.parametrize("path", ['"$REPO"', "~/clone", "-", "`pwd`"])
+    def test_after_another_cd_the_branch_is_unknown(
+        self, released: Path, path: str
+    ) -> None:
+        decision = guard_git.judge(f"cd {path} && git push", str(released))
+        assert decision.kind == ALLOW, decision.reason
+
+    def test_after_pushd_the_branch_is_unknown(self, released: Path) -> None:
+        decision = guard_git.judge(f"pushd {released} && git push", str(released))
         assert decision.kind == ALLOW, decision.reason
 
 
@@ -713,6 +791,16 @@ class TestContentOfAPush:
         _git(branch, "switch", "-q", "main")
         command = "git push origin feature:other"
         assert self.judge(branch, command).kind == DENY
+
+    def test_a_push_after_a_cd_is_scanned(self, branch: Path) -> None:
+        """Agents write cd <repo> && git push. The scan must still run."""
+        command = f"cd {branch} && git push -u origin feature"
+        _commit_text(branch, "a.py", "def a():\n    return 1\n")
+        assert self.judge(branch.parent, command).kind == ALLOW
+        _commit_text(branch, "b.py", f"{FAKE_KEY}\n")
+        decision = self.judge(branch.parent, command)
+        assert decision.kind == DENY
+        assert "private key" in decision.reason
 
     def test_a_bare_push_reads_the_branch_checked_out(self, branch: Path) -> None:
         _commit_text(branch, "a.md", "acme-board\n")
@@ -1039,9 +1127,13 @@ class TestHooksOfAClone:
         _git(clone, "config", "core.hooksPath", ".githooks")
         assert self.judge(worktree).kind == ALLOW
 
-    def test_after_a_cd_the_clone_is_unknown(self, clone: Path) -> None:
-        """The git hooks still run there. Only this check cannot read it."""
+    def test_a_cd_to_a_literal_path_names_the_clone(self, clone: Path) -> None:
         command = f"cd {clone} && git commit -m 'Add b'"
+        assert self.judge(clone.parent, command).kind == DENY
+
+    def test_after_another_cd_the_clone_is_unknown(self, clone: Path) -> None:
+        """The git hooks still run there. Only this check cannot read it."""
+        command = "cd \"$CLONE\" && git commit -m 'Add b'"
         assert self.judge(clone, command).kind == ALLOW
 
     def test_outside_a_repository_the_commit_is_allowed(self, tmp_path) -> None:

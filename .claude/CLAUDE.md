@@ -23,12 +23,14 @@ root. Read `src/` before a substantial change.
 Three hooks run on every matching tool call: `route_model` picks the cheapest
 model for a subtask, `guard_git` stops an honest mistake with git or gh, and
 `guard_version` blocks a version bump outside a release branch. `guard_git`
-blocks a push to `main`, a forced push, a tag push other than one merged
-release, a push whose new commits add a secret or a word of
-`~/.config/ish/private-words`, a commit that skips the git hooks below,
-every command that discards uncommitted work, and a `gh api` write to the
-refs, a merge, or a branch protection. It reads the plain form of each
-command. It is not a sandbox, and a command that tries to get past it can.
+blocks a push to `main`, a push with `--force`, `-f`, or a `+` refspec, a
+tag push other than one merged release, a push whose new commits add a
+secret or a word of `~/.config/ish/private-words`, a commit that skips the
+git hooks below, `git checkout -- <path>`, `git restore <path>`,
+`git reset --hard`, `git stash drop`, `git clean -f`, and a `gh api` write
+to the refs, a merge, or a branch protection. It asks before
+`--force-with-lease`. It reads the plain form of each command. It is not a
+sandbox, and a command that tries to get past it can.
 `poe hooks` tests the hooks. The git hooks below scan each commit, and the
 `secrets` workflow runs gitleaks on every push, so the public repository
 gets no secret that skipped the guard.
@@ -783,11 +785,16 @@ Profiled against a real 7,834-chunk index across three federated indexes:
   as a command. The guard denied a commit whose message, given as
   `-m "$(cat <<'EOF' ... EOF)"`, named `git push origin main` on a line.
   With the plain form of each rule and each heredoc body read as text,
-  the rules took 801 lines. The process took 32.1 to 33.2 ms against
-  32.9 to 33.7 ms on `ls -la`, and 51.7 to 61.7 ms against 52.4 to
-  57.1 ms on a push of a branch, median of 9 in three rounds. Interpreter
+  the rules took 898 lines. The process took 32.5 to 32.8 ms against
+  32.7 to 33.5 ms on `ls -la`, and 50.9 to 55.6 ms against 51.4 to
+  57.0 ms on a push of a branch, median of 9 in three rounds. Interpreter
   start is most of it. Hence a guard against an honest mistake, with the
   git hooks, the push scan, and gitleaks behind it.
+- shlex reads a command in about 2 µs a character. On `echo` with a
+  single-quoted argument of 200 KB, the guard took 395 ms in `judge()`,
+  median of 5. A segment that starts with no command the guard judges
+  now skips shlex, and the scan jumps to the end of a single quote:
+  under 0.1 ms.
 
 ### Interfaces
 
