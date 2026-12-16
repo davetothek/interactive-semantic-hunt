@@ -8,6 +8,14 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Fixed
+
+- A tree on a git server reads a file in Git LFS when the server
+  redirects the download, for example to object storage. Before, each
+  such file failed with "answered 302". ish follows up to 5 redirects.
+  It sends no credential to another server, and it refuses a redirect
+  from https to plain http.
+
 ## 0.18.7 - 2026-12-15
 
 ### Fixed
