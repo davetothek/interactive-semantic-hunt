@@ -455,9 +455,9 @@ something broke. This is that record, so a rule is never argued from taste.
   a count of chunks. A tree that parses in seconds then has one parse
   and one embedding, and the progress line keeps its total. Hence
   `PARSE_SECONDS`. Inside the bound, a fast file before a slow one
-  waited for the slow parse: 3001 s for a file of 1 s before a parse of
-  3000 s. Hence the `slow` hint of a parser, and a write before each
-  slow parse.
+  waited for the slow parse. With a fake clock, a file of 1 s before a
+  parse of 3000 s was written at 3001 s. Hence the `slow` hint of a
+  parser, and a write before each slow parse.
 
 ### Trees on a server
 
