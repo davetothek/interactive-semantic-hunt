@@ -40,6 +40,9 @@ paths:
   passes `create=True`. Only `ish-serve`, `--refresh`,
   `Ish.refresh_all()`, and the MCP watch of a tree that `refresh_index`
   named pass it.
+  It visits no tree of `kept`, the trees that `Ish.keepers()` says a
+  live server keeps. `build_stores()` takes the same set, and warns only
+  of the other trees it reads.
 
 ## settings.py
 

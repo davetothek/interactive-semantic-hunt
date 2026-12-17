@@ -181,18 +181,80 @@ def find(
     a client that read it built nothing of its own. A server that names
     no directory writes *default_index*.
     """
-    resolved = path.resolve()
+    found = keepers(
+        {path: repository},
+        environ,
+        now,
+        index=index,
+        default_index=default_index,
+    )
+    return found.servers[path.resolve()]
+
+
+@dataclass(frozen=True, slots=True)
+class Keepers:
+    """The live server that keeps each tree current, or None for a tree no server keeps.
+
+    *servers* maps each tree to its server. A caller reads ``kept`` and
+    ``unkept`` to decide what it refreshes itself.
+    """
+
+    servers: Mapping[Path, Status | None]
+
+    @property
+    def kept(self) -> frozenset[Path]:
+        """Return the trees that a live server keeps current."""
+        return frozenset(t for t, s in self.servers.items() if s is not None)
+
+    @property
+    def unkept(self) -> list[Path]:
+        """Return the trees that no live server keeps current, in order."""
+        return sorted(t for t, s in self.servers.items() if s is None)
+
+    def nudge(self, environ: Mapping[str, str] | None = None) -> list[Status]:
+        """Ask each server that keeps a tree to refresh now, once per server.
+
+        Return the status of each server asked.
+        """
+        asked: dict[Path, Status] = {}
+        for status in self.servers.values():
+            if status is not None and status.tree not in asked:
+                nudge(status.tree, environ)
+                asked[status.tree] = status
+        return list(asked.values())
+
+
+def keepers(
+    trees: Mapping[Path, Path | None],
+    environ: Mapping[str, str] | None = None,
+    now: float | None = None,
+    *,
+    index: Path | None = None,
+    default_index: Path | None = None,
+) -> Keepers:
+    """Return the live server that keeps each of *trees* current.
+
+    *trees* maps each tree to what git says of its repository. Read
+    the status files once for all of them. A tree is kept on the terms
+    of ``find()``: a server of its repository, or of a tree at or above
+    it, that writes the index directory *index*.
+    """
+    live = [s for s in statuses(environ) if s.fresh(now)]
     wanted = index.resolve() if index is not None else None
-    best: Status | None = None
-    for status in statuses(environ):
-        if not status.fresh(now) or not status.covers(resolved, repository):
-            continue
-        served = status.index or default_index
-        if wanted is not None and (served is None or served.resolve() != wanted):
-            continue
-        if best is None or len(status.tree.parts) > len(best.tree.parts):
-            best = status
-    return best
+    servers: dict[Path, Status | None] = {}
+    for tree, repository in trees.items():
+        resolved = tree.resolve()
+        best: Status | None = None
+        for status in live:
+            if not status.covers(resolved, repository):
+                continue
+            served = status.index or default_index
+            if wanted is not None and (served is None or served.resolve() != wanted):
+                continue
+            if best is None or len(status.tree.parts) > len(best.tree.parts):
+                best = status
+        servers[resolved] = best
+    return Keepers(servers)
 
 
 def nudge(root: Path, environ: Mapping[str, str] | None = None) -> Path:

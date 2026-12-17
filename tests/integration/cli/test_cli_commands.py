@@ -533,6 +533,81 @@ class TestRefreshBuilds:
         assert asked == [True]
 
 
+class TestRefreshBesideAServer:
+    """ish --refresh walked and embedded a tree beside the ish-serve that keeps it."""
+
+    @pytest.fixture()
+    def parent(self, project: Path) -> tuple[Path, list[str]]:
+        cache = project / "idx"
+        flags = ["--cache-dir", str(cache), "--no-git"]
+        for name in ("a", "b"):
+            tree = project / name
+            tree.mkdir()
+            (tree / f"{name}.md").write_text(f"# {name}\n\nText of {name}.\n")
+            assert main(["index", str(tree), *flags]) == 0
+        return project.resolve(), flags
+
+    @staticmethod
+    def _keep(tree: Path, cache: Path) -> None:
+        import time
+
+        from ish.interfaces import heartbeat
+
+        status = heartbeat.Status(
+            tree=tree, pid=4242, updated=time.time(), index=cache.resolve()
+        )
+        heartbeat.write(heartbeat.status_for(tree), status)
+
+    @staticmethod
+    def _visits(monkeypatch) -> list[Path]:
+        from ish.application.search import Search
+
+        visited: list[Path] = []
+        build = Search.build_index
+        monkeypatch.setattr(
+            Search,
+            "build_index",
+            lambda self, root, on_progress=None: (
+                visited.append(root) or build(self, root, on_progress)
+            ),
+        )
+        return visited
+
+    def test_a_kept_tree_is_nudged_and_built_nothing(
+        self, parent, monkeypatch, caplog
+    ) -> None:
+        from ish.interfaces import heartbeat
+
+        root, flags = parent
+        self._keep(root / "a", root / "idx")
+        visited = self._visits(monkeypatch)
+        with caplog.at_level("WARNING"):
+            assert main(["--refresh", str(root / "a"), *flags]) == 0
+        assert root / "a" not in visited
+        assert heartbeat.nudge_for(root / "a").exists()
+        assert any("Asked it to refresh" in line for line in _warnings(caplog))
+
+    def test_a_tree_no_server_keeps_is_refreshed(self, parent, monkeypatch) -> None:
+        from ish.interfaces import heartbeat
+
+        root, flags = parent
+        visited = self._visits(monkeypatch)
+        assert main(["--refresh", str(root / "b"), *flags]) == 0
+        assert root / "b" in visited
+        assert not heartbeat.nudge_for(root / "b").exists()
+
+    def test_a_parent_of_one_of_each_does_each(self, parent, monkeypatch) -> None:
+        from ish.interfaces import heartbeat
+
+        root, flags = parent
+        self._keep(root / "a", root / "idx")
+        visited = self._visits(monkeypatch)
+        assert main(["--refresh", str(root), *flags]) == 0
+        assert root / "b" in visited
+        assert root / "a" not in visited
+        assert heartbeat.nudge_for(root / "a").exists()
+
+
 class TestASearchWithAFailingEmbedder:
     def test_it_exits_cleanly(self, project: Path, monkeypatch, capsys) -> None:
         """A backend failure on a search yields exit code 1 and no traceback."""

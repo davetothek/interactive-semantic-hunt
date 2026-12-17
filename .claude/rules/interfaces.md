@@ -210,13 +210,26 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   directory every few seconds, steps aside when a live server already
   reaches its tree, and stops when its tree is gone. Nothing connects a
   client to it.
-- A client reads the status through `Ish.kept_by()`. A server reaches a
-  path from the same repository, wherever the checkout is, or from a tree
-  above it. With a live one, `Ish.index()` reads what is stored,
-  `IshTools` starts no watch thread, and `refresh_index` touches the nudge
-  file. A status nobody has written for `STALE_SECONDS` is a dead server,
-  and the client refreshes itself again. Editor clients know nothing of
-  the status file.
+- `Ish.keepers()` alone decides who refreshes. It gives the live server
+  of each stored tree that a search of the path reads, or of the path
+  itself when none is stored, through `heartbeat.keepers()`. A parent is
+  kept when a server keeps each tree below it, though no server keeps
+  the parent. `Ish.kept_by()` gives the server of the path alone, on the
+  same terms, for a caller that names what the server does. A server
+  reaches a path from the same repository, wherever the checkout is, or
+  from a tree above it. A status nobody has written for `STALE_SECONDS`
+  is a dead server, and the client refreshes itself again.
+- The warning of a search of several indexes names only the trees that
+  no server keeps, and stays quiet when every tree is kept.
+- A refresh nudges the server of each kept tree through
+  `Keepers.nudge()`, says so, and refreshes only the other trees:
+  `Ish.index()`, `Ish.refresh_all()` for `--refresh`, the
+  `refresh_index` tool, and the Refresh of the GUI. A read nudges
+  nothing. `IshTools` starts a watch thread only when a tree below the
+  root is not kept, and each round skips the kept trees. The tree status
+  of the GUI shows the same answer. `ish-serve` itself steps aside when
+  a live server reaches its tree, and nudges nobody. Editor clients know
+  nothing of the status file.
 - `ish-mcp` serves stdio by default. `ish-mcp --http HOST:PORT` serves the
   same tools over MCP Streamable HTTP at `/mcp`. Each request carries a
   bearer token that a method of `auth` admits, or a login token, through

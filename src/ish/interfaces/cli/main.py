@@ -487,13 +487,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.settings.refresh:
             line = ProgressLine()
-            bootstrap.refresh_indexes(
-                args.settings,
-                args.path,
-                on_progress=line.show,
-                overrides=args.overrides,
-                create=True,
-            )
+            with Ish(args.path, settings=args.settings) as ish:
+                ish.refresh_all(line.show, args.overrides)
             line.clear()
         if args.command == INDEX:
             return _run_index(args)

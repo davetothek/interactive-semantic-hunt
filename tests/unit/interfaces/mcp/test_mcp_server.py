@@ -812,7 +812,9 @@ class TestAnEditBecomesSearchable:
 
         seen: list[str] = []
 
-        def talky(settings, root, on_progress=None, overrides=None, create=True):
+        def talky(
+            settings, root, on_progress=None, overrides=None, create=True, kept=()
+        ):
             on_progress(Progress(REFRESH).within(Path("/p/src"), 1, 2))
             on_progress(Progress(READ, 3, 9).within(Path("/p/src"), 1, 2))
             seen.append(quick._progress[root])
@@ -828,7 +830,9 @@ class TestAnEditBecomesSearchable:
 
         seen: list[str] = []
 
-        def talky(settings, root, on_progress=None, overrides=None, create=True):
+        def talky(
+            settings, root, on_progress=None, overrides=None, create=True, kept=()
+        ):
             on_progress(Progress(DISCOVER))
             seen.append(quick._progress[root])
 
@@ -1071,6 +1075,80 @@ class TestBesideAServer:
         assert project.resolve() in tools._status
         tools._refresh_once(project.resolve())
         assert project.resolve() not in tools._status
+
+
+class TestBesideServersOfTheTreesBelow:
+    """Verify the watch of a parent asks about each tree below it.
+
+    The watch asked about the parent alone. No server covers a parent
+    of kept trees, so the thread refreshed every tree below, beside the
+    servers that keep them.
+    """
+
+    @staticmethod
+    def _keepers(monkeypatch, project: Path, *kept: str) -> dict[Path, object]:
+        from ish.interfaces.python.api import Ish
+
+        root = project.resolve()
+        servers: dict[Path, object] = {
+            root / name: (
+                heartbeat.Status(tree=root / name, pid=7, updated=time.time())
+                if name in kept
+                else None
+            )
+            for name in ("a", "b")
+        }
+        monkeypatch.setattr(Ish, "keepers", lambda self: heartbeat.Keepers(servers))
+        return servers
+
+    def test_a_parent_of_kept_trees_starts_no_watch(
+        self, tools: IshTools, stub_backend, project: Path, monkeypatch
+    ) -> None:
+        self._keepers(monkeypatch, project, "a", "b")
+        tools.search({"query": "config", "path": str(project)})
+        assert tools._watched == {}
+        assert tools._watchers == []
+
+    def test_a_watch_round_skips_the_kept_trees(
+        self, tools: IshTools, stub_backend, project: Path, monkeypatch
+    ) -> None:
+        self._keepers(monkeypatch, project, "a")
+        seen: list[object] = []
+        monkeypatch.setattr(
+            bootstrap, "refresh_indexes", lambda *a, **k: seen.append(k["kept"])
+        )
+        root = project.resolve()
+        tools._session_for(root)
+        tools._refresh_once(root)
+        assert seen == [frozenset({root / "a"})]
+
+    def test_a_round_with_every_tree_kept_refreshes_nothing(
+        self, tools: IshTools, stub_backend, project: Path, monkeypatch, caplog
+    ) -> None:
+        self._keepers(monkeypatch, project, "a", "b")
+        seen: list[object] = []
+        monkeypatch.setattr(
+            bootstrap, "refresh_indexes", lambda *a, **k: seen.append(1)
+        )
+        root = project.resolve()
+        tools._session_for(root)
+        with caplog.at_level("INFO", logger="ish"):
+            tools._refresh_once(root)
+        assert seen == []
+        assert "Leaving it the refresh" in caplog.text
+
+    def test_a_refresh_of_a_parent_nudges_one_tree_and_watches(
+        self, tools: IshTools, stub_backend, project: Path, monkeypatch
+    ) -> None:
+        self._keepers(monkeypatch, project, "a")
+        monkeypatch.setattr(bootstrap, "refresh_indexes", lambda *a, **k: [])
+        root = project.resolve()
+        said = tools.refresh({"path": str(project)})
+        assert f"Asked ish-serve to refresh {root / 'a'} in the background." in said
+        assert f"Refreshing {root} in the background." in said
+        assert heartbeat.nudge_for(root / "a").exists()
+        assert not heartbeat.nudge_for(root / "b").exists()
+        assert root in tools._watched
 
 
 class TestAsk:

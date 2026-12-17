@@ -293,12 +293,12 @@ class IshTools:
         refreshing through it did nothing at all. Refresh each tree
         beneath it, which is what brings an edit into view.
 
-        Start nothing while ``ish-serve`` keeps the tree current. A
-        thread here would walk and embed the same files beside it. Start
-        nothing for a tree with no index unless *build* asks: the thread
-        refreshes with a build, and a read builds no index.
+        Start nothing while ``ish-serve`` keeps every tree under *root*
+        current. A thread here would walk and embed the same files beside
+        it. Start nothing for a tree with no index unless *build* asks:
+        the thread refreshes with a build, and a read builds no index.
         """
-        if session.kept_by() is not None:
+        if not session.keepers().unkept:
             return
         if not build and session.no_index() is not None:
             return
@@ -326,31 +326,26 @@ class IshTools:
             wake.set()
 
     def _refresh_forever(self, root: Path, wake: threading.Event) -> None:
-        """Bring every index under *root* up to date, when asked or in time.
-
-        Leave a cycle to ``ish-serve`` when one has started keeping the
-        tree current since the watch began.
-        """
+        """Bring every index under *root* up to date, when asked or in time."""
         while not self._closing.is_set():
             # Wake early when something asks, otherwise on the interval.
             wake.wait(self._settings.refresh_seconds or None)
             wake.clear()
             if self._closing.is_set():
                 return
-            if self._kept(root):
-                log.info(
-                    "ish-serve keeps %s current now. Leaving it the refresh.", root
-                )
-                continue
             self._refresh_once(root)
 
-    def _kept(self, root: Path) -> bool:
-        """Return True when ``ish-serve`` keeps *root* current."""
-        session = self._by_root.get(root)
-        return session is not None and session.kept_by() is not None
-
     def _refresh_once(self, root: Path) -> None:
-        """Refresh *root*, recording what it is doing as it goes."""
+        """Refresh each tree under *root* that no ``ish-serve`` keeps current.
+
+        Record what the refresh is doing as it goes. Ask again on each
+        round, because a server can start or stop while the watch runs.
+        """
+        session = self._by_root.get(root)
+        kept = session.keepers() if session is not None else None
+        if kept is not None and not kept.unkept:
+            log.info("ish-serve keeps %s current now. Leaving it the refresh.", root)
+            return
         self._progress[root] = "starting"
 
         def note(step: Progress) -> None:
@@ -358,7 +353,11 @@ class IshTools:
 
         try:
             bootstrap.refresh_indexes(
-                self._settings, root, on_progress=note, create=root in self._builds
+                self._settings,
+                root,
+                on_progress=note,
+                create=root in self._builds,
+                kept=kept.kept if kept is not None else (),
             )
             # The watch thread has nothing waiting on it, so pay the
             # model load here rather than on the next query.
@@ -377,15 +376,19 @@ class IshTools:
         An editor opens a picker over code it has been changing, so this
         is the moment to look, and the answers must keep coming while it
         does. Report progress through ``index_status``. Pass the request
-        on to ``ish-serve`` when one keeps the tree current.
+        on to each ``ish-serve`` that keeps a tree under the path, and
+        refresh the other trees here.
         """
         root = self._resolve(arguments.get("path"))
-        kept = self._session_for(root).kept_by()
-        if kept is not None:
-            heartbeat.nudge(kept.tree)
-            return f"Asked ish-serve to refresh {kept.tree} in the background."
-        self.watch(root)
-        return f"Refreshing {root} in the background."
+        keepers = self._session_for(root).keepers()
+        lines = [
+            f"Asked ish-serve to refresh {status.tree} in the background."
+            for status in keepers.nudge()
+        ]
+        if keepers.unkept:
+            self.watch(root)
+            lines.append(f"Refreshing {root} in the background.")
+        return "\n".join(lines)
 
     def warm_reader(self, root: Path | None = None) -> threading.Thread | None:
         """Parse the files of *root* for answers on a thread, with ``ask_warm``.

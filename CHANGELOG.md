@@ -10,6 +10,16 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Each front end asks one question about `ish serve`: which trees under
+  the path a live server keeps current. A search of a parent of kept
+  trees no longer warns that it reads them without a refresh. The
+  warning names only the trees that no server keeps. `--refresh`,
+  `ish index`, the `refresh_index` tool, and the Refresh button of the
+  GUI ask the server of each kept tree to refresh, and refresh only the
+  other trees themselves. The MCP watch of a parent skips the kept trees,
+  and starts no thread when a server keeps every tree. Before,
+  `--refresh` and the watch of a parent walked and embedded a tree
+  beside the server that kept it.
 - A read builds no index. A search, an answer, a chat, the picker, the
   GUI, `ish doctor`, and each MCP tool that reads write no index file
   for a tree with no index. They say that the tree has no index, and

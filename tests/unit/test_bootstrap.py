@@ -1301,6 +1301,25 @@ class TestRefreshIndexes:
         refreshed = bootstrap.refresh_indexes(settings, nested, create=True)
         assert refreshed == [nested / "a", nested / "b"]
 
+    def test_a_kept_tree_is_left_to_its_server(
+        self, nested: Path, offline, caplog
+    ) -> None:
+        """A second walk beside ish-serve would embed the same files again."""
+        settings = self._settings()
+        for sub in ("a", "b"):
+            search = bootstrap.build_search(
+                replace(settings, federate=False), nested / sub, create=True
+            )
+            search.build_index(nested / sub)
+            search.close()
+
+        with caplog.at_level("INFO", logger="ish"):
+            refreshed = bootstrap.refresh_indexes(
+                settings, nested, create=True, kept={(nested / "a").resolve()}
+            )
+        assert refreshed == [nested / "b"]
+        assert "Leaving them out" in caplog.text
+
     def test_a_refresh_picks_up_a_new_file(self, nested: Path, offline) -> None:
         settings = self._settings()
         search = bootstrap.build_search(
@@ -1558,9 +1577,79 @@ class TestFederationWarning:
         """ish-serve keeps the indexes current, so there is nothing to ask for."""
         monkeypatch.setattr(bootstrap, "build_embedder", lambda settings: self._Fake())
         settings = self._seed_child(nested)
+        kept = {(nested / "child").resolve()}
         with caplog.at_level("WARNING"):
-            bootstrap.build_search(settings, nested, kept=True, create=True).close()
+            bootstrap.build_search(settings, nested, kept=kept, create=True).close()
         assert "without refreshing" not in caplog.text
+
+    def test_the_warning_names_only_the_trees_no_server_keeps(
+        self, nested: Path, monkeypatch, caplog
+    ):
+        """A parent of kept trees warned of all of them, though each was kept."""
+        monkeypatch.setattr(bootstrap, "build_embedder", lambda settings: self._Fake())
+        settings = self._seed_child(nested)
+        (nested / "other").mkdir()
+        (nested / "other" / "two.py").write_text("def two():\n    pass\n")
+        search = bootstrap.build_search(
+            replace(settings, federate=False), nested / "other", create=True
+        )
+        search.build_index(nested / "other")
+        search.close()
+        kept = {(nested / "child").resolve()}
+        with caplog.at_level("WARNING"):
+            bootstrap.build_search(settings, nested, kept=kept).close()
+        assert "Reading 1 stored indexes" in caplog.text
+        assert str((nested / "other").resolve()) in caplog.text
+        assert str((nested / "child").resolve()) not in caplog.text
+
+
+class TestNamedTrees:
+    def test_names_a_few_trees(self) -> None:
+        assert bootstrap.named_trees([Path("/tmp/a"), Path("/tmp/b")]) == (
+            "/tmp/a, /tmp/b"
+        )
+
+    def test_counts_the_rest(self) -> None:
+        trees = [Path(f"/tmp/{n}") for n in "abcde"]
+        assert bootstrap.named_trees(trees) == "/tmp/a, /tmp/b, /tmp/c, and 2 more"
+
+
+class TestStoredTrees:
+    """Verify which trees a caller asks a server about."""
+
+    @pytest.fixture()
+    def nested(self, tmp_path: Path, monkeypatch) -> Path:
+        monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+        root = tmp_path / "proj"
+        (root / "child").mkdir(parents=True)
+        (root / "child" / "mod.py").write_text("def one():\n    pass\n")
+        return root
+
+    def test_a_tree_with_nothing_stored_is_itself(self, nested: Path) -> None:
+        settings = Settings(git=False)
+        found = bootstrap.stored_trees(settings, nested, (Path("/tmp/repo"), None))
+        assert found == {nested.resolve(): Path("/tmp/repo")}
+
+    def test_a_parent_gives_each_stored_tree_below(
+        self, nested: Path, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(
+            bootstrap, "build_embedder", lambda settings: TestFederationWarning._Fake()
+        )
+        settings = Settings(git=False)
+        search = bootstrap.build_search(
+            replace(settings, federate=False), nested / "child", create=True
+        )
+        search.build_index(nested / "child")
+        search.close()
+        assert list(bootstrap.stored_trees(settings, nested)) == [
+            (nested / "child").resolve()
+        ]
+
+    def test_no_cache_reads_the_tree_alone(self, nested: Path) -> None:
+        settings = Settings(git=False, no_cache=True)
+        assert bootstrap.stored_trees(settings, nested) == {nested.resolve(): None}
 
 
 class TestCoveringIndex:
