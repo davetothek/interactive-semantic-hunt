@@ -39,7 +39,7 @@ from ish.interfaces import doctor, editor, heartbeat, launcher, updates
 from ish.interfaces import install as installs
 from ish.interfaces import service as services
 from ish.interfaces import setup as setups
-from ish.interfaces.gui import app
+from ish.interfaces.gui import app, home
 from ish.interfaces.gui import state as gui_state
 from ish.interfaces.python.api import Ish, Reach
 from ish.interfaces.python.remote import RemoteIsh
@@ -1672,9 +1672,9 @@ class TestChooseTree:
 
     def test_a_tree_of_the_home_directory_is_written_short(self, monkeypatch) -> None:
         monkeypatch.setattr(app.Path, "home", lambda: Path("/home/me"))
-        assert app._short(Path("/home/me")) == "~"
-        assert app._short(Path("/home/me/src/fw")) == "~/src/fw"
-        assert app._short(Path("/srv/specs")) == "/srv/specs"
+        assert home.short_path(Path("/home/me")) == "~"
+        assert home.short_path(Path("/home/me/src/fw")) == "~/src/fw"
+        assert home.short_path(Path("/srv/specs")) == "/srv/specs"
 
     def test_a_tab_of_a_browser_has_no_picker_button(self, tmp_path: Path) -> None:
         async def test(user: User, window: app.Window) -> None:

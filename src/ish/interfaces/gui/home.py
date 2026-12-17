@@ -25,6 +25,8 @@ class Home(Protocol):
     remote: Any
     remote_on: bool
     status: Any
+    # The icon bar of the views, whose value is the view shown.
+    tabs: Any
     limit: int
     # Whether the stored index is readable.
     stored: bool
@@ -83,3 +85,11 @@ def needs_login(exc: BaseException) -> bool:
     a sign-in mends: no token yet, and a login the server refused.
     """
     return "ish remote login" in str(exc)
+
+
+def short_path(path: Path) -> str:
+    """Return *path* with the home directory written as ``~``."""
+    home = Path.home()
+    if path == home or path.is_relative_to(home):
+        return "~/" + str(path.relative_to(home)) if path != home else "~"
+    return str(path)

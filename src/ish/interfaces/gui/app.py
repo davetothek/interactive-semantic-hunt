@@ -15,8 +15,6 @@ query is answered from what the index already holds.
 import asyncio
 import logging
 import multiprocessing
-import os
-import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import Field
 from pathlib import Path
@@ -31,7 +29,7 @@ from pygments.util import ClassNotFound
 
 from ish.application.ports.chunk_source import ChunkSourceError
 from ish.domain.chunk import Chunk
-from ish.interfaces import doctor, editor, heartbeat, launcher, updates
+from ish.interfaces import doctor, editor, launcher, updates
 from ish.interfaces import install as installs
 from ish.interfaces import service as services
 from ish.interfaces import setup as setups
@@ -39,8 +37,10 @@ from ish.interfaces.format import LEXERS
 from ish.interfaces.gui import config, theme
 from ish.interfaces.gui import state as gui_state
 from ish.interfaces.gui.chat import ChatView
-from ish.interfaces.gui.home import needs_login
+from ish.interfaces.gui.home import needs_login, short_path
 from ish.interfaces.gui.search import SearchView
+from ish.interfaces.gui.service import ServiceView
+from ish.interfaces.gui.setup import SetupView
 from ish.interfaces.gui.trees import TreesView
 from ish.interfaces.icons import ICON
 from ish.interfaces.python.session import Session
@@ -78,22 +78,7 @@ TITLES = {WINDOW: "Window"}
 # The choices of an option whose values the settings cannot list.
 CHOICES = {"gui_code_style": ["", *theme.CODE_STYLES]}
 
-# The buttons of the Service view, in the order they show.
-SERVICE_ACTIONS = ("install", "uninstall", "start", "stop", "restart")
-
-# How often the Service view reads the service again while it shows.
-SERVICE_SECONDS = 3.0
-
 # The icon of each level of a check of Health.
-# The icon of a target of the Setup view, by whether it is installed and
-# whether it is current and in use.
-SETUP_ICONS = {
-    (True, True): "check_circle",
-    (True, False): "update",
-    (False, True): "radio_button_unchecked",
-    (False, False): "radio_button_unchecked",
-}
-
 HEALTH_ICONS = {
     doctor.OK: "check_circle",
     doctor.WARN: "warning",
@@ -213,15 +198,10 @@ class Window:
         )
         self._listing = False
         self._doctor = checks or doctor.run
-        self._services = service_manager or services.manager()
         self._make_launcher = make_launcher or launcher.install_for
         self._launcher_at = launcher_at or launcher.placed
         self._open_session = open_session or _open_session
         self._choose_folder = choose_folder or _system_folder
-        # The targets of ish install, for the tree the window shows.
-        self._targets = install_targets or installs.targets
-        # What the last install or removal of each target said.
-        self._setup_said: dict[str, list[str]] = {}
         # A newer ish, asked of PyPI on a thread of its own, so a slow
         # network holds back no other view.
         self._find_update = find_update or (
@@ -234,14 +214,6 @@ class Window:
         self._repair = repair or doctor.repair
         self._repairer = DaemonWorker("ish-gui-repair")
         self.update: updates.Update | None = None
-        # The steps of ish setup, which write to the config of the user,
-        # and the settings they read, read again after each step.
-        self._steps = (
-            list(setup_steps)
-            if setup_steps is not None
-            else setups.steps(path=config_path)
-        )
-        self._load = load or (lambda: _load_settings(session.path))
         self.native = native
         self.trees = [t for t in self.state.trees if t != str(session.path)]
         self.trees.insert(0, str(session.path))
@@ -254,11 +226,28 @@ class Window:
             make_login=make_login or _login_desk,
             choose_folder=self._choose_folder,
         )
+        self.service_view = ServiceView(
+            self,
+            service_manager=service_manager or services.manager(),
+            choose_folder=self._choose_folder,
+        )
+        self.setup_view = SetupView(
+            self,
+            install_targets=install_targets or installs.targets,
+            setup_steps=(
+                setup_steps
+                if setup_steps is not None
+                else setups.steps(path=config_path)
+            ),
+            load=load or (lambda: _load_settings(session.path)),
+        )
         # The views, each of which answers for the names it holds.
         self._views: tuple[Any, ...] = (
             self.search_view,
             self.chat_view,
             self.trees_view,
+            self.service_view,
+            self.setup_view,
         )
 
     def __getattr__(self, name: str) -> Any:
@@ -311,9 +300,9 @@ class Window:
                 with ui.tab_panel("trees").classes("h-full overflow-auto"):
                     self.trees_view.build()
                 with ui.tab_panel("service").classes("h-full overflow-auto"):
-                    self._service_view()
+                    self.service_view.build()
                 with ui.tab_panel("setup").classes("h-full overflow-auto"):
-                    self._setup_view()
+                    self.setup_view.build()
                 with ui.tab_panel("health").classes("h-full overflow-auto"):
                     self._health_view()
                 with ui.tab_panel("settings").classes("h-full overflow-auto"):
@@ -373,7 +362,7 @@ class Window:
         ui.timer(0, self.trees_view.show_server, once=True)
         ui.timer(0, self.look_for_update, once=True)
         # A window that opens on the Setup view reports no change of view.
-        ui.timer(0, self.show_setup, once=True)
+        ui.timer(0, self.setup_view.show_setup, once=True)
 
     def filters_row(self, view: str) -> None:
         """Add the type and label filters, which every view shares."""
@@ -449,59 +438,6 @@ class Window:
             entries = self.source.entries(name)
             names[name] = [str(entry["name"]) for entry in entries]
         return names
-
-    def _service_view(self) -> None:
-        self._service_buttons: dict[str, Any] = {}
-        with ui.column().classes("w-full max-w-4xl mx-auto gap-3"):
-            with ui.row().classes("w-full items-center no-wrap"):
-                ui.label("Service").classes("text-xl grow")
-                self.service_state = ui.label("").mark("service-state")
-            ui.label(
-                "ish serve keeps the trees below current, and starts at login "
-                "as a service of the user."
-            ).classes("ish-muted text-sm")
-            with ui.row().classes("gap-2"):
-                for action in SERVICE_ACTIONS:
-                    self._service_buttons[action] = (
-                        ui.button(
-                            action.capitalize(),
-                            on_click=lambda a=action: self.service_action(a),
-                        )
-                        .props("no-caps outline")
-                        .mark(f"service-{action}")
-                    )
-            ui.label("Trees it keeps current").classes("text-lg")
-            self.served_list = ui.column().classes("w-full gap-0").mark("served")
-            with ui.row().classes("w-full items-center no-wrap"):
-                self.serve_path = (
-                    ui.input(placeholder="A folder to keep current")
-                    .props("outlined dense")
-                    .classes("grow")
-                    .mark("serve-path")
-                )
-                self.serve_path.on("keydown.enter", self._serve_typed)
-                ui.button("Add", on_click=self._serve_typed).props("no-caps").mark(
-                    "serve-add"
-                )
-                ui.button(
-                    "Add this tree",
-                    on_click=lambda: self.change_served(add=[str(self.session.path)]),
-                ).props("no-caps outline").mark("serve-this")
-                if self.native:
-                    ui.button(
-                        "Browse...", icon="folder_open", on_click=self._serve_browse
-                    ).props("no-caps outline").mark("serve-browse")
-        # Keep the view current while it shows: a refresh moves on its own.
-        ui.timer(SERVICE_SECONDS, self._service_tick)
-
-    def _setup_view(self) -> None:
-        with ui.column().classes("w-full max-w-4xl mx-auto gap-2"):
-            ui.label("Setup").classes("text-xl")
-            ui.label(
-                "Search, answers, and a server, as ish setup asks them, then "
-                "what works beside ish, as ish install sets it up."
-            ).classes("ish-muted text-sm")
-            self.setup_list = ui.column().classes("w-full gap-1").mark("setup")
 
     def _health_view(self) -> None:
         with ui.column().classes("w-full max-w-4xl mx-auto gap-2"):
@@ -689,130 +625,6 @@ class Window:
             ui.notify(str(exc), type="negative", multi_line=True)
 
     # ------------------------------------------------------------------
-    # Service
-    # ------------------------------------------------------------------
-
-    async def _service_tick(self) -> None:
-        """Show the service again while its view shows."""
-        if self.tabs.value == "service":
-            await self.show_service()
-
-    def _read_service(self) -> tuple[Any, list[Path], list[Any]]:
-        """Return the state of the service, its trees, and what keeps each."""
-        trees = services.served()
-        return self._services.state(), trees, services.kept(trees)
-
-    async def show_service(self) -> None:
-        """Show the state of the service, and each tree with what keeps it."""
-        loop = asyncio.get_running_loop()
-        try:
-            state, trees, kept = await self.lister.submit(loop, self._read_service)
-        except Exception as exc:
-            self.service_state.set_text(f"Cannot read the service: {exc}")
-            return
-        if state.running:
-            said, level = "Installed, running", doctor.OK
-        elif state.installed:
-            said, level = "Installed, stopped", doctor.WARN
-        else:
-            said, level = "Not installed", doctor.INFO
-        if state.installed and not state.enabled:
-            said, level = f"{said}, does not start at login", doctor.WARN
-        self.service_state.set_text(said)
-        self.service_state.classes(replace=f"ish-level-{level} font-medium")
-        allowed = {
-            # A service with no tree would have nothing to keep. Install
-            # enables a service that someone disabled, too.
-            "install": not state.enabled and bool(trees),
-            "uninstall": state.installed,
-            "start": state.installed and not state.running,
-            "stop": state.running,
-            "restart": state.running,
-        }
-        for action, button in self._service_buttons.items():
-            button.set_enabled(allowed[action])
-        now = time.time()
-        self.served_list.clear()
-        with self.served_list:
-            if not trees:
-                ui.label("No tree yet. Add one below.").classes("ish-muted")
-            for item in kept:
-                named = item.tree in trees
-                with ui.row().classes(
-                    "w-full items-center no-wrap gap-2 py-1 ish-setting"
-                ):
-                    with ui.column().classes("grow gap-0 min-w-0"):
-                        ui.label(_short(item.tree)).classes("font-mono ish-line")
-                        doing = services.describe(item, now).split("  ", 1)[1]
-                        if not named:
-                            doing += ", started outside the service"
-                        ui.label(doing).classes("ish-muted text-sm").mark(
-                            "served-state"
-                        )
-                    ui.button(
-                        icon="refresh",
-                        on_click=lambda t=item.tree: self.refresh_served(t),
-                    ).props("flat dense round").tooltip("Refresh now").mark(
-                        "served-refresh"
-                    )
-                    if named:
-                        ui.button(
-                            icon="delete",
-                            on_click=lambda t=item.tree: self.change_served(
-                                remove=[str(t)]
-                            ),
-                        ).props("flat dense round").tooltip(
-                            "Stop keeping it current"
-                        ).mark("served-remove")
-
-    async def service_action(self, action: str) -> None:
-        """Install, uninstall, start, stop, or restart the service."""
-        loop = asyncio.get_running_loop()
-        method = getattr(self._services, action)
-        arguments = [os.environ.get("PATH", "")] if action == "install" else []
-        try:
-            await self.lister.submit(loop, method, *arguments)
-        except services.ServiceError as exc:
-            ui.notify(str(exc), type="negative", multi_line=True)
-        await self.show_service()
-
-    async def change_served(
-        self, add: Sequence[str] = (), remove: Sequence[str] = ()
-    ) -> None:
-        """Add or remove trees of serve_trees, and start a running service again."""
-        loop = asyncio.get_running_loop()
-
-        def change() -> None:
-            services.change_trees(add, remove)
-            if self._services.state().installed:
-                self._services.restart()
-
-        try:
-            await self.lister.submit(loop, change)
-        except (ConfigError, services.ServiceError) as exc:
-            ui.notify(str(exc), type="negative", multi_line=True)
-        self.serve_path.set_value("")
-        await self.show_service()
-
-    async def _serve_typed(self) -> None:
-        """Keep the folder the person typed current."""
-        typed = (self.serve_path.value or "").strip()
-        if typed:
-            await self.change_served(add=[typed])
-
-    async def _serve_browse(self) -> None:
-        """Keep a folder current that the person chose in the folder picker."""
-        chosen = await self._choose_folder(self.session.path)
-        if chosen is not None:
-            await self.change_served(add=[str(chosen)])
-
-    async def refresh_served(self, tree: Path) -> None:
-        """Ask the server of *tree* to refresh it now."""
-        heartbeat.nudge(tree)
-        ui.notify(f"Asked {_short(tree)} to refresh.")
-        await self.show_service()
-
-    # ------------------------------------------------------------------
     # Launcher
     # ------------------------------------------------------------------
 
@@ -933,146 +745,6 @@ class Window:
             type="positive",
             multi_line=True,
         )
-
-    # ------------------------------------------------------------------
-    # Setup
-    # ------------------------------------------------------------------
-
-    def _read_setup(self) -> list[tuple[Any, Any]]:
-        """Return each target of ish install with its state."""
-        found = self._targets(self.session.path)
-        return [(target, target.state()) for target in found.values()]
-
-    def _read_steps(self) -> list[tuple[Any, Any, list[Any], Any]]:
-        """Return each step of ish setup, how it stands, and what it offers."""
-        settings = self._load()
-        read = []
-        for step in self._steps:
-            try:
-                stood = step.stand(settings)
-            except Exception as exc:
-                stood = setups.Standing(False, f"The check failed: {exc}")
-            read.append((step, stood, step.offer(settings), settings))
-        return read
-
-    async def show_setup(self) -> None:
-        """List the steps of ish setup, then each target of ish install."""
-        loop = asyncio.get_running_loop()
-        steps = await self.lister.submit(loop, self._read_steps)
-        read = await self.lister.submit(loop, self._read_setup)
-        self.setup_list.clear()
-        with self.setup_list:
-            for step, stood, choices, settings in steps:
-                self._step_row(step, stood, choices, settings)
-            ui.separator()
-            for target, state in read:
-                self._setup_row(target, state)
-
-    def _step_row(
-        self, step: Any, stood: Any, choices: list[Any], settings: Any
-    ) -> None:
-        name = step.name
-        with ui.row().classes("w-full items-start no-wrap gap-3 ish-setting"):
-            ui.icon(SETUP_ICONS[True, stood.done]).classes(
-                f"ish-level-{doctor.OK if stood.done else doctor.WARN} text-xl"
-            )
-            with ui.column().classes("grow gap-1 min-w-0"):
-                ui.label(step.title).classes("font-medium")
-                ui.label(stood.detail).classes("text-sm").mark(f"step-state-{name}")
-                said = self._setup_said.get(f"step:{name}")
-                if said:
-                    ui.label("\n".join(said)).classes("text-sm ish-said").mark(
-                        f"step-said-{name}"
-                    )
-                if stood.done:
-                    return
-                ui.label(step.prompt).classes("ish-muted text-sm")
-                options = {c.value: c.label for c in choices}
-                first = next((c.value for c in choices if c.recommended), None)
-                picked = (
-                    ui.radio(options, value=first)
-                    .props("dense")
-                    .mark(f"step-choice-{name}")
-                )
-                notes = {c.value: c.note for c in choices}
-                note = ui.label(notes.get(first or "", "")).classes("ish-muted text-sm")
-                picked.on_value_change(lambda e: note.set_text(notes.get(e.value, "")))
-                typed = (
-                    ui.input(placeholder=step.typed_label)
-                    .props("outlined dense")
-                    .classes("w-96")
-                    .mark(f"step-typed-{name}")
-                )
-                typed.bind_visibility_from(
-                    picked, "value", backward=lambda v: v == setups.TYPED
-                )
-
-                async def take() -> None:
-                    chosen = next((c for c in choices if c.value == picked.value), None)
-                    if chosen is not None:
-                        await self.take_step(step, chosen, typed.value or "", settings)
-
-                ui.button("Apply", on_click=take).props("no-caps").mark(
-                    f"step-apply-{name}"
-                )
-
-    async def take_step(
-        self, step: Any, chosen: Any, typed: str, settings: Any
-    ) -> None:
-        """Apply *chosen* for *step*, and show the steps again."""
-        loop = asyncio.get_running_loop()
-        try:
-            said = await self.lister.submit(loop, step.apply, settings, chosen, typed)
-        except Exception as exc:
-            # The list outlives the button, which a redraw may remove.
-            with self.setup_list:
-                ui.notify(f"Not done: {exc}", type="negative", multi_line=True)
-            return
-        self._setup_said[f"step:{step.name}"] = said
-        await self.show_setup()
-
-    def _setup_row(self, target: Any, state: Any) -> None:
-        name = target.name
-        with ui.row().classes("w-full items-start no-wrap gap-3 ish-setting"):
-            ui.icon(SETUP_ICONS[state.installed, state.settled]).classes(
-                f"ish-level-{doctor.OK if state.settled else doctor.INFO} text-xl"
-            )
-            with ui.column().classes("grow gap-0 min-w-0"):
-                ui.label(name).classes("font-medium")
-                ui.label(target.summary).classes("ish-muted text-sm")
-                ui.label(_tilde(state.said())).classes("text-sm").mark(
-                    f"setup-state-{name}"
-                )
-                said = self._setup_said.get(name)
-                if said:
-                    # The lines hold a path or a command to copy as it is.
-                    ui.label(_tilde("\n".join(said))).classes("text-sm ish-said").mark(
-                        f"setup-said-{name}"
-                    )
-            if not state.settled:
-                # An install of what the system does not use says the fix.
-                label = "Install"
-                if state.installed:
-                    label = "Install again" if state.current else "Update"
-                ui.button(label, on_click=lambda t=target: self.setup_action(t)).props(
-                    "no-caps"
-                ).mark(f"setup-install-{name}")
-            if state.installed:
-                ui.button(
-                    "Remove",
-                    on_click=lambda t=target: self.setup_action(t, remove=True),
-                ).props("no-caps outline").mark(f"setup-remove-{name}")
-
-    async def setup_action(self, target: Any, *, remove: bool = False) -> None:
-        """Install *target*, or remove it, and show what the step said."""
-        loop = asyncio.get_running_loop()
-        step = target.uninstall if remove else target.install
-        try:
-            self._setup_said[target.name] = await self.lister.submit(loop, step)
-        except installs.InstallError as exc:
-            self._setup_said.pop(target.name, None)
-            ui.notify(str(exc), type="negative", multi_line=True)
-        await self.show_setup()
 
     # ------------------------------------------------------------------
     # Health
@@ -1253,7 +925,7 @@ class Window:
             self.place.set_text(self.remote.host)
         else:
             self.remote_button.props("icon=computer color=primary")
-            self.place.set_text(_short(self.session.path))
+            self.place.set_text(short_path(self.session.path))
         self._show_places()
 
     def _show_places(self) -> None:
@@ -1268,7 +940,7 @@ class Window:
                 if not self.remote_on and tree == str(self.session.path):
                     continue
                 ui.menu_item(
-                    _short(Path(tree)),
+                    short_path(Path(tree)),
                     on_click=lambda t=tree: self.open_tree(Path(t)),
                 ).mark("place-tree")
             ui.menu_item("Open a path...", on_click=self._ask_path).mark("place-path")
@@ -1306,9 +978,9 @@ class Window:
         if event.value == "health" and not self._checked:
             background_tasks.create(self.check_health())
         if event.value == "service":
-            background_tasks.create(self.show_service())
+            background_tasks.create(self.service_view.show_service())
         if event.value == "setup":
-            background_tasks.create(self.show_setup())
+            background_tasks.create(self.setup_view.show_setup())
 
     def toggle_sidebar(self) -> None:
         """Show or hide the icon bar of the views, and remember it."""
@@ -1468,19 +1140,6 @@ def _login_desk(settings: Any) -> Any:
     from ish import bootstrap
 
     return bootstrap.build_login(settings)
-
-
-def _tilde(text: str) -> str:
-    """Return *text* with each path of the home directory written from ``~``."""
-    return text.replace(f"{Path.home()}{os.sep}", f"~{os.sep}")
-
-
-def _short(path: Path) -> str:
-    """Return *path* with the home directory written as ``~``."""
-    home = Path.home()
-    if path == home or path.is_relative_to(home):
-        return "~/" + str(path.relative_to(home)) if path != home else "~"
-    return str(path)
 
 
 def _open_session(tree: Path) -> Any:
