@@ -168,6 +168,12 @@ each count. Over MCP the `list` tool gives the same listings as JSON,
 and `ish remote list` reads them from a server. A server leaves out
 where each of its sources is.
 
+`ish list` exits as a search does, with the codes of
+[A tree with no index](#a-tree-with-no-index). It exits with 1 for a
+tree with no index, and with 3 when it lists only the sources beside
+that tree. The `list` tool then gives the text of the partial answer
+in `note`.
+
 ## Ask a question
 
 `ish ask` answers a question from the chunks a search finds:
