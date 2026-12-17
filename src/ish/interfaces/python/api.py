@@ -22,7 +22,6 @@ free of layer imports, and `tests/unit/test_package.py` enforces that.
 import logging
 import re
 import threading
-import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -30,13 +29,12 @@ from types import TracebackType
 from typing import TYPE_CHECKING, Any
 
 from ish import bootstrap
+from ish.application import asking
 from ish.application.answer import (
     Answer,
     AnswerBlock,
     AnswerCallback,
-    AnswerQuestion,
 )
-from ish.application.candidates import candidates, with_hidden
 from ish.application.files import Files
 from ish.application.filters import Filters, parse_query
 from ish.application.glossary import Glossary
@@ -84,6 +82,32 @@ def sizes(settings: Settings) -> dict[str, object]:
         "searches_a_turn": settings.ask_searches,
         "preview_chars": settings.rerank_preview_chars,
         "check_context_chars": settings.check_context_chars,
+    }
+
+
+def answer_parts(
+    settings: Settings,
+    model: LanguageModel,
+    reranker: LanguageModel | None,
+    brief: bool,
+    **given: Any,
+) -> dict[str, Any]:
+    """Return the keywords of ``asking.ask()`` that the settings decide.
+
+    *given* adds the keywords of one call, such as the glossary and the
+    reading. Both sessions call it, so an answer reads the same values
+    from the same settings on this machine and from a server.
+    """
+    return {
+        "model": model,
+        "reranker": reranker,
+        "rerank_candidates": settings.rerank_candidates,
+        "ask_chunks": settings.ask_chunks,
+        "hidden": settings.hidden_types,
+        "default_turns": settings.ask_turns,
+        **sizes(settings),
+        **checks(settings, model, reranker, brief),
+        **given,
     }
 
 
@@ -603,52 +627,32 @@ class Ish:
         """
         self.prepare(brief)
         read = self._reader_for_answers()
-        # A rerank model sorts a wide search cheaply from the start of each
-        # chunk. Without one, the best chunks as ranked are read in full.
-        wide = self._reranker is not None
-        limit = self.settings.rerank_candidates if wide else self.settings.ask_chunks
 
-        hidden = self.settings.hidden_types
-
-        def narrowed(text: str, kinds: Sequence[str], count: int) -> list[Match]:
+        def fetch(text: str, kinds: Sequence[str], count: int) -> list[Match]:
             return self.search(
-                text, count, lang=lang, under=under, type=kinds or type, label=label
+                text, count, lang=lang, under=under, type=kinds, label=label
             )
 
-        def search(text: str) -> list[Match]:
-            # A wide search keeps the best of each type for the rerank. A
-            # type the caller asked for is the whole search.
-            if wide and not type:
-                return candidates(narrowed, text, limit, hidden)
-            if not type:
-                return with_hidden(narrowed, text, limit, hidden)
-            return narrowed(text, (), limit)
-
-        found, reranker = search, self._reranker
-        if reading is not None:
-            from ish.application.chat import plan
-
-            found, reranker, turns = plan(reading, search, limit, reranker, turns)
-        use_case = AnswerQuestion(
-            # One conversation for the turns of this answer, or for the
-            # questions of a chat. A new question elsewhere starts fresh.
-            conversation=(reading.conversation if reading else "") or uuid.uuid4().hex,
-            numbers=reading.numbers if reading else None,
-            search=found,
-            model=self._models[brief],
-            reranker=reranker,
-            turns=self.settings.ask_turns if turns is None else turns,
+        return asking.ask(
+            question,
+            fetch=fetch,
+            type=type,
             read=read,
             prefetch=read.prefetch,
-            glossary=self._glossary,
-            kind_of=self.kind_of,
-            on_block=on_block,
-            **({"on_step": on_step} if on_step else {}),
-            **sizes(self.settings),
-            **checks(self.settings, self._models[brief], self._reranker, brief),
             lookup=self.cited_lines,
+            **answer_parts(
+                self.settings,
+                self._models[brief],
+                self._reranker,
+                brief,
+                glossary=self._glossary,
+                kind_of=self.kind_of,
+                turns=turns,
+                reading=reading,
+                on_step=on_step,
+                on_block=on_block,
+            ),
         )
-        return use_case.answer(question)
 
     def cited_lines(self, ref: str) -> tuple[Chunk, str] | None:
         """Return the lines that a citation such as ``docs/a.adoc:40-52`` names.

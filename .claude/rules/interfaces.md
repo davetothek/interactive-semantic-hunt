@@ -261,8 +261,9 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 
 - `ish remote`, with `ish remote mcp`, goes through `RemoteIsh`, and
   nothing else does. It gets
-  its chunks from `bootstrap.build_chunk_source()` and answers through the
-  `AnswerQuestion` that a local answer uses.
+  its chunks from `bootstrap.build_chunk_source()` and answers through
+  `application.asking.ask()`, as a local answer does. Each session gives
+  only where a chunk comes from, how a text is read, and the lookup.
 - Build the language model before the first request. A machine with no
   allowed model reads no text of the server.
 - Send a filter only when the call gives it. A filter from the

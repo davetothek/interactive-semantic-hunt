@@ -1,0 +1,113 @@
+"""Test the one answer path of every session, with the parts of each."""
+
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+import pytest
+
+from ish.application import asking
+from ish.application.candidates import KINDS
+from ish.application.chat import Reading
+from ish.application.glossary import Glossary
+from ish.domain.chunk import Chunk
+from ish.domain.match import Match
+from tests.unit.application.test_answer import FakeModel, FakeReranker, make_chunk
+
+BOOT = make_chunk("boot")
+
+
+class ChatModel(FakeModel):
+    """Answer as ``FakeModel`` does, in the conversation that ``ask`` names."""
+
+    def answer(self, question: str, sources, **named: object):
+        return super().answer(question, sources)
+
+
+@dataclass
+class Parts:
+    """The parts one session gives: a fetch, a reader, and its extras."""
+
+    name: str
+    fetched: list[tuple[str, tuple[str, ...], int]] = field(default_factory=list)
+    prefetched: list[tuple[Chunk, ...]] = field(default_factory=list)
+
+    def fetch(self, text: str, kinds: Sequence[str], count: int) -> list[Match]:
+        self.fetched.append((text, tuple(kinds), count))
+        return [Match(BOOT, 0.9)]
+
+    def read(self, chunk: Chunk) -> str | None:
+        return chunk.text
+
+    def extras(self) -> dict[str, Any]:
+        """Return what only the session of a tree on this machine gives."""
+        if self.name == "server":
+            return {}
+        return {
+            "prefetch": lambda chunks: self.prefetched.append(tuple(chunks)),
+            "lookup": lambda ref: None,
+        }
+
+
+@pytest.fixture(params=["here", "server"])
+def parts(request: pytest.FixtureRequest) -> Parts:
+    return Parts(request.param)
+
+
+def answered(parts: Parts, **given: Any):
+    keywords: dict[str, Any] = {
+        "type": (),
+        "model": ChatModel(),
+        "reranker": None,
+        "rerank_candidates": 50,
+        "ask_chunks": 10,
+        "hidden": (),
+        "turns": None,
+        "default_turns": 0,
+        "reading": None,
+        "glossary": Glossary(),
+        "kind_of": lambda chunk: "doc",
+    }
+    return asking.ask(
+        "how does it start",
+        fetch=parts.fetch,
+        read=parts.read,
+        **(keywords | parts.extras() | given),
+    )
+
+
+class TestTheSearchOfAnAnswer:
+    def test_with_no_rerank_it_reads_the_best_as_ranked(self, parts: Parts) -> None:
+        answer = answered(parts)
+        assert answer.covered
+        assert parts.fetched == [("how does it start", (), 10)]
+
+    def test_a_rerank_gets_the_best_of_each_type(self, parts: Parts) -> None:
+        answered(parts, reranker=FakeReranker(("1",)))
+        assert parts.fetched[0] == ("how does it start", (), 50)
+        assert [kinds for _, kinds, _ in parts.fetched[1:]] == [(k,) for k in KINDS]
+
+    def test_a_type_of_the_call_is_the_whole_search(self, parts: Parts) -> None:
+        answered(parts, type=("code",), reranker=FakeReranker(("1",)))
+        assert parts.fetched == [("how does it start", ("code",), 50)]
+
+    def test_a_hidden_type_joins_an_answer_with_no_rerank(self, parts: Parts) -> None:
+        answered(parts, hidden=("register",))
+        assert [kinds for _, kinds, _ in parts.fetched] == [(), ("register",)]
+
+    def test_a_chat_that_reads_only_its_chunks_searches_nothing(
+        self, parts: Parts
+    ) -> None:
+        answer = answered(parts, reading=Reading(only=(BOOT,)))
+        assert parts.fetched == []
+        assert list(answer.sources) == [BOOT]
+
+    def test_a_chat_runs_the_queries_of_its_reading(self, parts: Parts) -> None:
+        answered(parts, reading=Reading(queries=("boot order", "start")))
+        assert [text for text, _, _ in parts.fetched] == ["boot order", "start"]
+
+
+def test_the_extras_of_a_session_reach_the_answer() -> None:
+    parts = Parts("here")
+    answered(parts)
+    assert [list(c) for c in parts.prefetched] == [[BOOT]]
