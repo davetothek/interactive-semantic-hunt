@@ -688,15 +688,15 @@ class Window:
             try:
                 self.remote = self._connect()
             except ChunkSourceError as exc:
-                if needs_login(exc):
-                    self.ask_sign_in()
-                elif self.remote_on:
+                if self.remote_on:
                     ui.notify(
                         f"The window reads this machine. {exc}",
                         type="negative",
                         multi_line=True,
                     )
-                else:
+                if needs_login(exc):
+                    self.ask_sign_in()
+                elif not self.remote_on:
                     ui.notify(str(exc), type="negative", multi_line=True)
                 if not self.remote_on:
                     return
