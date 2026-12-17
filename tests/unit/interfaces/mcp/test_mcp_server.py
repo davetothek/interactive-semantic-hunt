@@ -2304,7 +2304,7 @@ class TestATreeBesideAnIndexedPlace:
         tools, _tree, _index = world
         offered = {t.name: t.description for t in tools.tools()}
         offered |= {t.name: t.description for t in tools.tools(over_http=True)}
-        for name in ("ask", "chat", "sources"):
+        for name in ("ask", "chat", "sources", "list"):
             assert "partial answer" in offered[name]
             assert "in 'note'" in offered[name]
         assert "on the last line, after the results" in offered["search_code"]
