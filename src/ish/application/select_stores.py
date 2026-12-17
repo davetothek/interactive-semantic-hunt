@@ -195,7 +195,12 @@ def select_stores(
     mine = [] if primary is None else [(resolved, primary)]
     readers = [*mine, *others, *([] if folder else opened(beside))]
     if others:
-        log.info("Searching %d indexes under %s", len(readers), resolved)
+        log.info(
+            "Searching %d %s under %s",
+            len(readers),
+            "index" if len(readers) == 1 else "indexes",
+            resolved,
+        )
     # A search of the indexes below a tree always reads them as one, so
     # it keeps the scope of each even when only one index is left.
     return primary, joined(readers, federated=bool(others))

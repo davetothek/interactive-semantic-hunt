@@ -25,7 +25,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   an answer that `ish ask` or `ish remote ask` gives with exit 3, a
   partial answer.
 - The warning of a search of stored indexes that no `ish-serve` keeps
-  says "1 stored index" for one index, not "1 stored indexes".
+  says "1 stored index" for one index, not "1 stored indexes". The
+  line that counts the indexes a search reads, at `-v`, says "1 index"
+  the same way.
 - A call of `ish mcp` that sends `source` "server" with a `path` now
   fails with the text that `ish remote mcp` gives for a path: "The
   server searches its own tree, so a call takes no path."
