@@ -1,5 +1,6 @@
 """Test the catalog of stored indexes."""
 
+import os
 from pathlib import Path
 
 from ish.adapters.vector_store._catalog import IndexCatalog
@@ -152,13 +153,15 @@ class TestStamp:
         catalog = IndexCatalog(tmp_path)
         _index(tmp_path, "one", tmp_path / "a")
         before = catalog.stamp()
-        # The reader of a session holds the file open while it goes.
-        with (tmp_path / "one.db").open("rb"):
-            for path in tmp_path.glob("one.db*"):
-                path.unlink()
-            _index(tmp_path, "one", tmp_path / "a")
-            assert self.names(catalog.stamp()) == {"one.db"}
-            assert catalog.stamp() != before
+        # A reader of a session holds the old file open while it goes,
+        # so its inode stays in use. A hard link holds it the same way,
+        # and Windows lets the name go while a link holds the file.
+        os.link(tmp_path / "one.db", tmp_path / "held")
+        for path in tmp_path.glob("one.db*"):
+            path.unlink()
+        _index(tmp_path, "one", tmp_path / "a")
+        assert self.names(catalog.stamp()) == {"one.db"}
+        assert catalog.stamp() != before
 
     def test_a_write_keeps_the_stamp(self, tmp_path: Path) -> None:
         catalog = IndexCatalog(tmp_path)

@@ -87,9 +87,17 @@ class IndexCatalog:
         The stamp changes when an index appears, goes, or is built again
         under the same name. A session asks before each use, so the
         stamp lists the directory and reads no file. The listing gives
-        the inode on POSIX with no further call. A session that reads an
-        index holds its file open, so a file built again in its place
-        gets another inode.
+        the inode on POSIX with no further call.
+
+        The stamp assumes that the inode of a file stays the same from
+        one listing to the next, and that the system gives the inode of
+        an open file to no other file. A session that reads an index
+        holds its file open, so a file built again in its place gets
+        another inode. On a file system whose inodes change between
+        listings, the stamp changes on each call, and a session builds
+        its search again each time. On a file system that gives each
+        inode as 0, the stamp holds the names alone, and a file built
+        again under its name goes unseen.
         """
         if not self.directory.is_dir():
             return frozenset()
