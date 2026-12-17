@@ -13,8 +13,9 @@ is already the better signal there.
 """
 
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 
+from ish.application.ports.vector_store import Lexical, ResultFilter, Semantic
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 
@@ -34,18 +35,7 @@ LEXICAL_WEIGHT = 1.0
 # page the caller asked for.
 MIN_FUSION_WIDTH = 20
 
-_WORD = re.compile(r"[A-Za-z0-9]+")
-_CAMEL = re.compile(r"[A-Z]+(?![a-z])|[A-Z][a-z0-9]*|[a-z0-9]+")
 _TOKEN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-
-ResultFilter = Callable[[Chunk], bool] | None
-"""Say which chunks a search may return. None keeps everything."""
-
-Semantic = Callable[[Sequence[float], int, ResultFilter], list[Match]]
-"""Return the *top* chunks the filter allows, most similar first."""
-
-Lexical = Callable[[str, int, ResultFilter], list[Chunk]]
-"""Return the *top* chunks the filter allows, best lexical match first."""
 
 
 def is_code_like(query: str) -> bool:
@@ -74,18 +64,6 @@ def identifiers_in(query: str) -> str:
         ):
             names.append(token)
     return " ".join(names)
-
-
-def split_identifier(name: str) -> str:
-    """Split an identifier into the words it is built from.
-
-    Turn ``PythonParser.parse`` into ``Python Parser parse`` so a lexical
-    search matches a word inside a name, not only the whole name.
-    """
-    words: list[str] = []
-    for part in _WORD.findall(name or ""):
-        words.extend(_CAMEL.findall(part))
-    return " ".join(words)
 
 
 def fuse_rankings(

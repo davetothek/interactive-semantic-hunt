@@ -17,11 +17,9 @@ from pathlib import Path
 
 from ish.interfaces.busy import Ticker
 from ish.interfaces.cli.args import LISTED, add_help_all, add_settings_options
-from ish.interfaces.cli.main import report_step, show_answer, streamed, versions
+from ish.interfaces.cli.main import PARTIAL, answered, show_answer, versions
 from ish.interfaces.format import (
     answer_usage,
-    format_answer,
-    format_brief,
     format_usage,
     listing_lines,
 )
@@ -396,25 +394,26 @@ def ask(
 ) -> int:
     """Answer *question* from the chunks of the server. Return an exit code.
 
-    Return 0 when the documents answer it, and 2 when they do not, as an
-    answer from a local tree does. Show each step on stderr while the
+    Return 0 when the documents answer it, 2 when they do not, and 3 for
+    an answer from the sources beside a tree with no index on the server,
+    as an answer from a local tree does. Show the text of such an answer
+    on stderr. Show each step on stderr while the
     models work. End with the table of seconds and tokens, which names
     the server. Return 130 on Ctrl-C, with no traceback.
     """
     ticker = Ticker()
-    stream = None
     try:
         remote = RemoteIsh(settings)
-        stream = streamed(settings, question, remote.link, ticker, brief=brief)
-        answer = remote.ask(
+        answer, text = answered(
+            settings,
+            remote,
             question,
+            ticker,
+            brief=brief,
             lang=lang,
             under=under,
             type=type,
             label=label,
-            on_step=lambda step: report_step(ticker, step),
-            brief=brief,
-            **({"on_block": stream.block} if stream else {}),
         )
     except KeyboardInterrupt:
         ticker.stop()
@@ -425,17 +424,15 @@ def ask(
         return _failed(exc)
     finally:
         ticker.stop()
-    if stream:
-        text = stream.rest(answer, kind_of=remote.kind_of)
-    elif brief:
-        text = format_brief(answer)
-    else:
-        text = format_answer(answer, question, remote.link, kind_of=remote.kind_of)
     usage = format_usage(
         answer_usage(answer), versions=versions(remote.version, remote.host)
     )
     show_answer(settings, text, usage, brief=brief)
-    return 0 if answer.covered else 2
+    if answer.note:
+        log.warning("%s", answer.note)
+    if not answer.covered:
+        return 2
+    return PARTIAL if answer.note else 0
 
 
 def mcp(settings: Settings) -> int:
@@ -579,15 +576,12 @@ def chat(
         remote = RemoteIsh(loop.for_chat(settings))
     except Exception as exc:
         return _failed(exc)
-    if loop.on_a_terminal():
-        return loop.in_a_window(remote, brief=False, narrowing=narrowing, remote=True)
-    return loop.converse(
+    return loop.run(
         remote,
-        brief=not full,
+        settings,
+        full=full,
+        terminal=loop.on_a_terminal(),
         narrowing=narrowing,
-        report=report_step,
-        color=resolve_color(settings.color, sys.stdout),
-        render=sys.stdout.isatty(),
     )
 
 

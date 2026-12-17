@@ -207,6 +207,48 @@ class TestFind:
         assert heartbeat.find(tmp_path) is None
 
 
+class TestKeepers:
+    """Verify the one answer to which trees a live server keeps current."""
+
+    def test_each_tree_gets_its_own_server(self, tmp_path: Path) -> None:
+        a, b = tmp_path / "a", tmp_path / "b"
+        heartbeat.write(status_for(a), _status(a))
+        found = heartbeat.keepers({a: None, b: None})
+        assert found.kept == {a}
+        assert found.unkept == [b]
+        assert found.servers[a] is not None and found.servers[a].tree == a
+
+    def test_a_parent_of_kept_trees_is_kept_though_no_server_covers_it(
+        self, tmp_path: Path
+    ) -> None:
+        a, b = tmp_path / "a", tmp_path / "b"
+        heartbeat.write(status_for(a), _status(a, pid=1))
+        heartbeat.write(status_for(b), _status(b, pid=2))
+        assert heartbeat.find(tmp_path) is None
+        assert heartbeat.keepers({a: None, b: None}).unkept == []
+
+    def test_a_stale_server_keeps_nothing(self, tmp_path: Path) -> None:
+        heartbeat.write(
+            status_for(tmp_path),
+            _status(tmp_path, updated=time.time() - heartbeat.STALE_SECONDS - 1),
+        )
+        assert heartbeat.keepers({tmp_path: None}).unkept == [tmp_path]
+
+    def test_the_index_directory_must_match(self, tmp_path: Path) -> None:
+        heartbeat.write(status_for(tmp_path), _status(tmp_path, index=tmp_path / "i"))
+        found = heartbeat.keepers({tmp_path: None}, index=tmp_path / "other")
+        assert found.kept == frozenset()
+
+    def test_each_server_is_nudged_once(self, tmp_path: Path) -> None:
+        a = tmp_path / "a"
+        heartbeat.write(status_for(tmp_path), _status(tmp_path))
+        found = heartbeat.keepers({a: None, tmp_path: None, tmp_path / "b": None})
+        asked = found.nudge()
+        assert [status.tree for status in asked] == [tmp_path]
+        assert heartbeat.nudge_for(tmp_path).exists()
+        assert not heartbeat.nudge_for(a).exists()
+
+
 class TestTheIndexOfTheServer:
     """A client defers only to a server that writes its own index directory.
 

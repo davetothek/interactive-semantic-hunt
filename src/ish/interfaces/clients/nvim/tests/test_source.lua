@@ -3,7 +3,7 @@
 --
 -- Run it from the root of the repository:
 --
---   nvim --headless --clean -c "luafile src/ish/interfaces/clients/nvim/tests/test_source.lua" -c q
+--   uv run poe nvim
 --
 -- It needs neither ish nor fzf-lua. It prints one line for each check, and
 -- exits with an error when one fails.
@@ -136,10 +136,202 @@ check('a later search reads this tree, unasked', { choose('auto'), asked_to_buil
   1,
 })
 
+-- The reply of search_code, through a stand-in for the process of ish-mcp.
+local function fake_server()
+  local sent, stdout = {}, nil
+  local saved = { jobstart = vim.fn.jobstart, jobwait = vim.fn.jobwait,
+    chansend = vim.fn.chansend, executable = vim.fn.executable }
+  vim.fn.executable = function() return 1 end
+  vim.fn.jobstart = function(_, o) stdout = o.on_stdout; return 7 end
+  vim.fn.jobwait = function() return { -1 } end
+  vim.fn.chansend = function(_, data) table.insert(sent, vim.json.decode(data)); return 1 end
+  local made = server.new({ 'ish-mcp' }, true)
+  made.ensure()
+  local function reply(result)
+    stdout(nil, { vim.json.encode({ jsonrpc = '2.0', id = sent[#sent].id, result = result }), '' })
+  end
+  local function restore()
+    for name, fn in pairs(saved) do vim.fn[name] = fn end
+  end
+  return made, reply, restore
+end
+local function searched(result)
+  local made, reply, restore = fake_server()
+  local got = 'not called'
+  made.search('walrus', { cwd = '/tree' }, function(lines, note) got = { lines = lines, note = note } end)
+  reply(result)
+  restore()
+  return got
+end
+local NOTE = 'ish has no index of /tree. It searched the sources beside it.'
+check('a partial answer: results, and the note of _meta', searched({
+  content = { { type = 'text', text = 'w.py:1:1:[0.50] function walrus\n' .. NOTE } },
+  _meta = { note = NOTE },
+}), { lines = { 'w.py:1:1:[0.50] function walrus' }, note = NOTE })
+check('a full answer, or an old server: no note', searched({
+  content = { { type = 'text', text = 'w.py:1:1:[0.50] function walrus\n' .. NOTE } },
+}), { lines = { 'w.py:1:1:[0.50] function walrus' } })
+check('a tree that reaches nothing: the text of the error', searched({
+  content = { { type = 'text', text = 'ish has no index of /tree.' } }, isError = true,
+}), { lines = {}, note = 'ish has no index of /tree.' })
+check('an error with no text: no note', searched({ isError = true }), { lines = {} })
+
+-- The results come from _meta.results, so prose is never a result.
+local PLACE = "No results for 'foo:1:2:' under /tmp/tree."
+check('no result: prose that looks like a place is no result', searched({
+  content = { { type = 'text', text = PLACE } }, _meta = { results = {} },
+}), { lines = {} })
+check('the entries of _meta are the results', searched({
+  content = { { type = 'text', text = 'w.py:1:1:[0.50] function walrus\n' .. NOTE } },
+  _meta = { results = { 'w.py:1:1:[0.50] function walrus' }, note = NOTE },
+}), { lines = { 'w.py:1:1:[0.50] function walrus' }, note = NOTE })
+check('an entry that is no text is left out', searched({
+  content = { { type = 'text', text = 'w.py:1:1:[0.50] function walrus' } },
+  _meta = { results = { 'w.py:1:1:[0.50] function walrus', 7 } },
+}), { lines = { 'w.py:1:1:[0.50] function walrus' } })
+check('an old server with no results part still gives results', searched({
+  content = { { type = 'text', text = 'w.py:1:1:[0.50] function walrus\nb.py:2:1:[0.40] function b' } },
+}), { lines = { 'w.py:1:1:[0.50] function walrus', 'b.py:2:1:[0.40] function b' } })
+
+-- The notes of both sides reach the picker, this tree first.
+local noted = {
+  search = function(_, _, cb) cb({}, 'here note') end,
+  remote = { search = function(_, _, cb) cb({ 'there.py:2:1:[0.90] function there' }, 'there note') end },
+}
+local notes
+ish._internal.search_all(noted, { use_local = true, use_remote = true }, 'q', {}, function(got, n) lines, notes = got, n end)
+check('notes of both sides, in order', { lines, notes },
+  { { 'there.py:2:1:[0.90] [server] function there' }, { 'here note', 'there note' } })
+ish._internal.search_all(fake, { use_local = true, use_remote = false }, 'q', {}, function(_, n) notes = n end)
+check('no note: an empty list', notes, {})
+
+-- A picker session tells each note once, whatever the count of keystrokes.
+said = {}
+vim.notify = function(message) table.insert(said, message) end
+local tell = ish._internal.noter()
+check('a new note is told', tell({ NOTE }), { NOTE })
+check('the same note again is not', tell({ NOTE }), {})
+check('one notice for the session', said, { 'ish: ' .. NOTE })
+check('a new session tells it again', ish._internal.noter()({ NOTE }), { NOTE })
+vim.notify = notify
+
+-- The picker writes the note as its one line when no result came.
+local written, picked
+package.loaded['fzf-lua'].fzf_live = function(fn, o)
+  written, picked = {}, o
+  fn('q')(function(line) table.insert(written, line) end, function() end)
+end
+local opened = {}
+package.loaded['fzf-lua'].defaults.actions.files = {
+  enter = function(selected) vim.list_extend(opened, selected) end,
+  ['ctrl-s'] = { fn = function(selected) vim.list_extend(opened, selected) end, reload = false },
+}
+package.loaded['fzf-lua'].utils.strip_ansi_coloring = function(t) return t end
+package.loaded['fzf-lua.utils'] = package.loaded['fzf-lua'].utils
+local saved_search, saved_ensure = server.search, server.ensure
+server.search = function(_, _, cb) cb({}, NOTE) end
+vim.notify = function() end
+ish._pick(server, { use_local = true, use_remote = false }, { cwd = '/tree' })
+check('nothing reached: the picker shows the text', written, { NOTE })
+picked.actions.enter.fn({ NOTE })
+picked.actions['ctrl-s'].fn({ NOTE })
+check('a selected note opens no file', opened, {})
+server.search = function(_, _, cb) cb({}, PLACE) end
+ish._pick(server, { use_local = true, use_remote = false }, { cwd = '/tree' })
+picked.actions.enter.fn({ PLACE })
+check('a selected note that looks like a place opens no file', opened, {})
+check('an action that is no function stays', ish._internal.results_only({ x = false }).x, false)
+check('a table action keeps its other keys', picked.actions['ctrl-s'].reload, false)
+picked.actions.enter.fn({ NOTE, '0.50 w.py:1:1:function walrus' })
+check('a selection opens its results alone', opened, { '0.50 w.py:1:1:function walrus' })
+server.search = function(_, _, cb) cb({ 'w.py:1:1:[0.50] function walrus' }, NOTE) end
+package.loaded['fzf-lua'].utils.strip_ansi_coloring = function(t) return t end
+package.loaded['fzf-lua'].utils.ansi_codes = { yellow = function(t) return t end }
+package.loaded['fzf-lua'].make_entry.file = function(t) return t end
+ish._pick(server, { use_local = true, use_remote = false }, { cwd = '/tree' })
+check('a partial answer: the results alone in the list', written, { '0.50 w.py:1:1:function walrus' })
+vim.notify = notify
+server.search, server.ensure = saved_search, saved_ensure
+
+-- An action that reads no selection stays the same function.
+local toggle = { fn = function() end, reuse = true, header = false }
+check('a reuse action stays as it is', ish._internal.results_only({ ['alt-h'] = toggle })['alt-h'], toggle)
+-- fzf-lua names its own actions by identity, so the wrapper carries the name.
+local edit = function() end
+package.loaded['fzf-lua.config'] = {
+  get_action_helpstr = function(v) return v == edit and 'file-edit' or tostring(v) end,
+}
+check('a wrapped action keeps the name fzf-lua gives it', ish._internal.results_only({ enter = edit }).enter.desc, 'file-edit')
+check('a desc of its own stays', ish._internal.results_only({ x = { fn = edit, desc = 'mine' } }).x.desc, 'mine')
+package.loaded['fzf-lua.config'] = nil
+
+-- One pattern judges a result line, in the picker and in a reply.
+local is_result = server.is_result
+for _, line in ipairs({
+  'src/a.py:3:1:function f',
+  'C:\\a\\b.py:3:1:function f',
+  'C:/a.py:3:1:function f',
+  'src\\a.py:3:1:function f',
+  'docs/my notes.md:3:1:section A',
+  'specs/docs/a.adoc:3:1:[0.70] section A',
+  'a:b.py:3:1:function f',
+}) do
+  check('a result: ' .. line, is_result(line), true)
+end
+for _, line in ipairs({ NOTE, "No results for 'x' under /tree.", ':3:1:x', '' }) do
+  check('not a result: ' .. line, is_result(line), false)
+end
+check('a drive-letter result opens from the picker', ish._internal.results_only({ enter = function(sel) opened = sel end }).enter.fn({ 'C:\\a.py:3:1:function f' }) or opened, { 'C:\\a.py:3:1:function f' })
+check('the reply keeps a drive-letter result', searched({
+  content = { { type = 'text', text = 'C:\\a.py:3:1:[0.50] function f\nC:/b.py:4:1:[0.40] function g' } },
+}), { lines = { 'C:\\a.py:3:1:[0.50] function f', 'C:/b.py:4:1:[0.40] function g' } })
+
 local ask = require('utils.ish_ask')
 check('remote command names no path', ask._internal.remote_command('-q is what', { args = { '--brief' } }),
   { 'ish', 'remote', 'ask', '--brief', '--', '-q is what' })
 check('local command as before', ask._internal.command('why', { cwd = '/tree' }), { 'ish', 'ask', '--', 'why', '/tree' })
+
+-- A partial answer shows the answer, then its note.
+check('exit 3 gives the note', ask._internal.note_of(3) ~= nil, true)
+check('another code gives none', { ask._internal.note_of(0), ask._internal.note_of(2) }, {})
+local saved = { system = vim.system, schedule = vim.schedule, executable = vim.fn.executable,
+  choose = server.choose, notify = vim.notify }
+local told = {}
+vim.notify = function(message, level) table.insert(told, { message, level }) end
+vim.schedule = function(fn) fn() end
+vim.fn.executable = function() return 1 end
+server.choose = function(_, _, cb) cb({ use_local = true, use_remote = false }) end
+local function asked(code, stdout)
+  told = {}
+  vim.system = function(_, _, cb) cb({ code = code, stdout = stdout, stderr = '' }) end
+  ask.ask('why', { cwd = '/tree' })
+  local shown = vim.api.nvim_buf_get_lines(0, 0, -1, false)
+  vim.cmd('close')
+  return { shown = shown, told = told }
+end
+-- Judge a notice by its text, so a note of the wrong command fails.
+local function names(said, here_or_server)
+  local message, level = said[1], said[2]
+  local remote = message:find('ish remote ask', 1, true) ~= nil
+  local plain = message:find('ish ask', 1, true) ~= nil
+  if here_or_server == 'server' then
+    return { remote, level }
+  end
+  return { plain and not remote, level }
+end
+local here_asked = asked(3, '# why\n\nAn answer.')
+check('a partial answer shows the answer', here_asked.shown, { '# why', '', 'An answer.' })
+check('a partial answer shows one notice', #here_asked.told, 1)
+check('the note of the tree here names ish ask, not ish remote ask',
+  names(here_asked.told[1], 'here'), { true, vim.log.levels.WARN })
+check('a full answer shows no note', asked(0, '# why\n\nAn answer.').told, {})
+server.choose = function(_, _, cb) cb({ use_local = false, use_remote = true }) end
+local there_asked = asked(3, '# why\n\nAn answer.')
+check('a partial answer of the server shows one notice', #there_asked.told, 1)
+check('the note of the server names ish remote ask',
+  names(there_asked.told[1], 'server'), { true, vim.log.levels.WARN })
+vim.system, vim.schedule, vim.fn.executable = saved.system, saved.schedule, saved.executable
+server.choose, vim.notify = saved.choose, saved.notify
 
 print(failures == 0 and 'ALL PASSED' or (failures .. ' FAILED'))
 if failures > 0 then vim.cmd('cq') end

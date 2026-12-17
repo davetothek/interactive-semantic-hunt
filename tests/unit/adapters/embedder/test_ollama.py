@@ -524,6 +524,23 @@ class TestTakingTurns:
         assert turn.held()
         assert len(recorder.requests) == 1
 
+    def test_the_option_shares_the_marker_under_the_runtime_directory(
+        self, tmp_path: Path
+    ) -> None:
+        made = OllamaEmbedder.from_option("", runtime=tmp_path)
+        assert made.turn is not None
+        assert made.turn.path == tmp_path / "query"
+
+    def test_without_a_turn_a_query_leaves_no_marker(
+        self, recorder: Recorder, tmp_path: Path
+    ) -> None:
+        embedder = OllamaEmbedder.from_option("")
+        assert embedder.turn is None
+        embedder.embed_query("where")
+        embedder.embed_documents(["a", "b"])
+        assert len(recorder.requests) == 3
+        assert list(tmp_path.iterdir()) == []
+
     def test_a_query_never_waits(self, recorder: Recorder) -> None:
         turn = FakeTurn()
         OllamaEmbedder(turn=turn).embed_query("where")
@@ -545,8 +562,9 @@ class TestTakingTurns:
     def test_every_process_of_the_user_shares_one_marker(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
-        monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
-        assert OllamaEmbedder().turn.path == tmp_path / "ish" / "query"
+        made = OllamaEmbedder.from_option("", runtime=tmp_path / "ish")
+        assert made.turn is not None
+        assert made.turn.path == tmp_path / "ish" / "query"
 
 
 class Daemon:

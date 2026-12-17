@@ -26,13 +26,34 @@ paths:
   never calls it: `Ish` builds the model on the first question.
 - `build_stores()` returns two things: the index a refresh may write, or
   `None` when a search reads several indexes and may write to none, and the
-  reader a search consults. A federated reader never sees a write.
+  reader a search consults. `select_stores.select_stores()` decides which
+  indexes it opens. `bootstrap` gives it the catalog and the `Stores`
+  over SQLite. A federated reader never sees a write. It
+  opens the index of the named tree only when that index exists, unless
+  the caller passes `create`. Only `Ish.index()` and `refresh_indexes()`
+  pass it.
+- A decision about which stored indexes to act on lives in the
+  application, not here. `bootstrap` builds the catalog and the stores,
+  and passes them in. `application/stored.py` decides which stored
+  indexes a search reads, `application/select_stores.py` opens them
+  from one listing of the catalog, and `stored.py` forgets
+  an index and sweeps the shared store, through `Ish.forget()` and
+  `Ish.sweep()`. The catalog adapter lists entries and holds no rule.
 - `build_vocabulary()` reads aliases and categories off the registry once.
   `Ish` caches the result, because a picker narrows on every keystroke.
 - `build_result_filter()` is the one place a query filter is joined to
   `type_patterns` and the language resolver.
 - `refresh_indexes()` visits each stored tree in turn with federation off,
   and reads the configuration beside each tree, not beside the parent.
+  `application/refresh.py` decides which trees it visits and in what
+  order. `bootstrap` gives it the search of each tree.
+  It builds no index and visits no tree without one unless the caller
+  passes `create=True`. Only `ish-serve`, `--refresh`,
+  `Ish.refresh_all()`, and the MCP watch of a tree that `refresh_index`
+  named pass it.
+  It visits no tree of `kept`, the trees that `Ish.keepers()` says a
+  live server keeps. `build_stores()` takes the same set, and warns only
+  of the other trees it reads.
 
 ## settings.py
 
@@ -72,7 +93,11 @@ paths:
 
 ## Ish
 
-- `Ish` is the session every interface shares. Anything every interface must
-  do the same way goes there, not into each interface.
+- `Ish` in `src/ish/interfaces/python/api.py` is the Python interface and
+  the session every interface shares. Anything every interface must do the
+  same way is reached through `Ish`, not written into each interface.
+- Put a new decision in `src/ish/application/`, and make `Ish` call it.
+  `Ish` holds wiring and no new rule of its own. A rule that `Ish` holds
+  now, such as the filter chain below, stays there until it moves.
 - `Ish` resolves the filter chain once: a filter typed into the query beats a
   call argument, which beats configuration.

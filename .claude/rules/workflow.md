@@ -45,10 +45,10 @@
   commit. A hook blocks a bump of `contrib/vscode/package.json` on any
   other branch.
 - Pushing a tag `vscode-vX.Y.Z` publishes the extension to the
-  Marketplace. Only `/release-vscode` pushes one, and only the user
-  starts `/release-vscode`. `guard_git` allows the tag alone, when its
-  commit is on `origin/main` and `contrib/vscode/package.json` declares
-  `X.Y.Z`.
+  Marketplace. Only `/release-vscode` pushes one, and it runs only when
+  the user asks for a release of the extension. `guard_git` allows the
+  tag alone, when its commit is on `origin/main` and
+  `contrib/vscode/package.json` declares `X.Y.Z`.
 
 ## Dependencies
 

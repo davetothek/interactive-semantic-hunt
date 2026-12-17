@@ -7,6 +7,7 @@ import pytest
 from ish.adapters.chat_store import ChatFolder
 from ish.application.answer import Answer, AnswerPart
 from ish.application.chat import Turn
+from ish.application.files import Files
 from ish.application.ports.chat_store import StoredChat, StoredTurn
 from ish.domain.chunk import Chunk
 from ish.interfaces import chat_log
@@ -38,6 +39,7 @@ class Session:
     def __init__(self, store, place: str = "/tree") -> None:
         self._store = store
         self.place = place
+        self.files = Files()
 
     def chat_store(self):
         return self._store

@@ -92,6 +92,28 @@ jobs:
       # the day of a release.
       - run: npm run package -- --out ish.vsix
 
+  # The Neovim client is Lua, and the image has no Neovim. A release
+  # archive is about 11 MB and needs no package manager. The hash is the
+  # digest that GitHub gives for the asset of the release.
+  nvim:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - name: Install Neovim
+        run: |
+          curl -fsSL -o /tmp/nvim.tar.gz \
+            https://github.com/neovim/neovim/releases/download/v0.11.5/nvim-linux-x86_64.tar.gz
+          echo "b2f91117be5b5ea39edd7297156dc2a4a8df4add6c95a90809a8df19e7ab6f52  /tmp/nvim.tar.gz" \
+            | sha256sum -c
+          tar -xzf /tmp/nvim.tar.gz -C /tmp
+          echo /tmp/nvim-linux-x86_64/bin >> "$GITHUB_PATH"
+      # poe reads the task from pyproject.toml, with no sync of the
+      # environment of the project.
+      - run: uvx --from poethepoet==0.48.0 poe --executor simple nvim
+
   build:
     runs-on: ubuntu-latest
     steps:

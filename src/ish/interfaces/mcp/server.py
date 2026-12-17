@@ -22,7 +22,7 @@ from typing import Any
 from ish import bootstrap
 from ish.application.answer import Answer
 from ish.application.categories import TYPES
-from ish.application.chat import Turn
+from ish.application.chat import NothingToRead, Turn
 from ish.application.files import Files
 from ish.application.grepable import listing, parse_grepable
 from ish.application.progress import Progress
@@ -44,7 +44,7 @@ from ish.interfaces.format import (
 )
 from ish.interfaces.log import setup_logging
 from ish.interfaces.mcp.chats import MAX_CHATS, Chats
-from ish.interfaces.mcp.protocol import Server, Tool
+from ish.interfaces.mcp.protocol import Reply, Server, Tool
 from ish.interfaces.mcp.transport import TOKEN_VARIABLE, HttpTransport
 from ish.interfaces.python.api import LISTINGS, Ish
 from ish.settings import Settings, choices_of, load_settings
@@ -232,6 +232,9 @@ class IshTools:
         # The threads themselves, so closing can wait for them.
         self._watchers: list[threading.Thread] = []
         self._progress: dict[Path, str] = {}
+        # Trees that refresh_index asked to build. A watch of any other
+        # tree refreshes the indexes that are stored, and builds none.
+        self._builds: set[Path] = set()
         # What each index holds, counted again only when it changed.
         self._status: dict[Path, tuple[tuple[int, float | None], dict[str, Any]]] = {}
         self._closing = threading.Event()
@@ -276,7 +279,7 @@ class IshTools:
             raise ValueError(f"Path does not exist: {given.resolve()}")
         return located.resolve()
 
-    def _keep_current(self, root: Path, session: Ish) -> None:
+    def _keep_current(self, root: Path, session: Ish, *, build: bool = False) -> None:
         """Keep the index for *root* current behind the questions.
 
         The server outlives the files it describes, and an editor asks
@@ -290,10 +293,14 @@ class IshTools:
         refreshing through it did nothing at all. Refresh each tree
         beneath it, which is what brings an edit into view.
 
-        Start nothing while ``ish-serve`` keeps the tree current. A
-        thread here would walk and embed the same files beside it.
+        Start nothing while ``ish-serve`` keeps every tree under *root*
+        current. A thread here would walk and embed the same files beside
+        it. Start nothing for a tree with no index unless *build* asks:
+        the thread refreshes with a build, and a read builds no index.
         """
-        if session.kept_by() is not None:
+        if not session.keepers().unkept:
+            return
+        if not build and session.no_index() is not None:
             return
         with self._lock:
             if root in self._watched:
@@ -310,45 +317,48 @@ class IshTools:
             watcher.start()
 
     def watch(self, root: Path) -> None:
-        """Keep *root* current from now on, and look at it right away."""
-        self._keep_current(root, self._session_for(root))
+        """Keep *root* current from now on, build its index, and look at it now."""
+        with self._lock:
+            self._builds.add(root)
+        self._keep_current(root, self._session_for(root), build=True)
         wake = self._watched.get(root)
         if wake is not None:
             wake.set()
 
     def _refresh_forever(self, root: Path, wake: threading.Event) -> None:
-        """Bring every index under *root* up to date, when asked or in time.
-
-        Leave a cycle to ``ish-serve`` when one has started keeping the
-        tree current since the watch began.
-        """
+        """Bring every index under *root* up to date, when asked or in time."""
         while not self._closing.is_set():
             # Wake early when something asks, otherwise on the interval.
             wake.wait(self._settings.refresh_seconds or None)
             wake.clear()
             if self._closing.is_set():
                 return
-            if self._kept(root):
-                log.info(
-                    "ish-serve keeps %s current now. Leaving it the refresh.", root
-                )
-                continue
             self._refresh_once(root)
 
-    def _kept(self, root: Path) -> bool:
-        """Return True when ``ish-serve`` keeps *root* current."""
-        session = self._by_root.get(root)
-        return session is not None and session.kept_by() is not None
-
     def _refresh_once(self, root: Path) -> None:
-        """Refresh *root*, recording what it is doing as it goes."""
+        """Refresh each tree under *root* that no ``ish-serve`` keeps current.
+
+        Record what the refresh is doing as it goes. Ask again on each
+        round, because a server can start or stop while the watch runs.
+        """
+        session = self._by_root.get(root)
+        kept = session.keepers() if session is not None else None
+        if kept is not None and not kept.unkept:
+            log.info("ish-serve keeps %s current now. Leaving it the refresh.", root)
+            return
         self._progress[root] = "starting"
 
         def note(step: Progress) -> None:
             self._progress[root] = str(step)
 
         try:
-            bootstrap.refresh_indexes(self._settings, root, on_progress=note)
+            bootstrap.refresh_indexes(
+                self._settings,
+                root,
+                on_progress=note,
+                create=root in self._builds,
+                kept=kept.kept if kept is not None else (),
+            )
             # The watch thread has nothing waiting on it, so pay the
             # model load here rather than on the next query.
             session = self._by_root.get(root)
@@ -366,15 +376,19 @@ class IshTools:
         An editor opens a picker over code it has been changing, so this
         is the moment to look, and the answers must keep coming while it
         does. Report progress through ``index_status``. Pass the request
-        on to ``ish-serve`` when one keeps the tree current.
+        on to each ``ish-serve`` that keeps a tree under the path, and
+        refresh the other trees here.
         """
         root = self._resolve(arguments.get("path"))
-        kept = self._session_for(root).kept_by()
-        if kept is not None:
-            heartbeat.nudge(kept.tree)
-            return f"Asked ish-serve to refresh {kept.tree} in the background."
-        self.watch(root)
-        return f"Refreshing {root} in the background."
+        keepers = self._session_for(root).keepers()
+        lines = [
+            f"Asked ish-serve to refresh {status.tree} in the background."
+            for status in keepers.nudge()
+        ]
+        if keepers.unkept:
+            self.watch(root)
+            lines.append(f"Refreshing {root} in the background.")
+        return "\n".join(lines)
 
     def warm_reader(self, root: Path | None = None) -> threading.Thread | None:
         """Parse the files of *root* for answers on a thread, with ``ask_warm``.
@@ -409,6 +423,21 @@ class IshTools:
         thread.start()
         return thread
 
+    def _reading(self, root: Path) -> tuple[Ish, str | None]:
+        """Return the session for *root*, and the text of a partial answer.
+
+        Keep the tree current when it has an index. Ask ``Ish.reach()``:
+        raise ``ValueError`` with the text of a tree that reaches no
+        index, and return the text beside the session for an answer from
+        the sources beside a tree with no index. A read builds none.
+        """
+        session = self._session_for(root)
+        self._keep_current(root, session)
+        reach = session.reach()
+        if reach.empty:
+            raise ValueError(reach.missing)
+        return session, reach.missing
+
     def _session_for(self, root: Path) -> Ish:
         """Return the session for *root*, opening it on first use."""
         with self._lock:
@@ -423,20 +452,19 @@ class IshTools:
 
     def search(self, arguments: Mapping[str, Any]) -> str:
         """Rank chunks against a natural-language query."""
-        query = str(arguments.get("query") or "").strip()
-        if not query:
-            raise ValueError("The 'query' argument is required.")
+        query = required(arguments, "query")
 
         root = self._resolve(arguments.get("path"))
         limit = int(arguments.get("limit") or self._settings.limit)
 
-        session = self._session_for(root)
-        self._keep_current(root, session)
+        session, note = self._reading(root)
         # The session reads `lang:cpp type:doc` out of the query itself,
         # so an editor can pass the line as typed.
         results = session.search(query, limit, **narrowing_of(arguments))
         if not results:
-            return f"{NO_RESULTS} {query!r} under {root}."
+            return found_reply(
+                [], note, nothing=f"{NO_RESULTS} {query!r} under {root}."
+            )
 
         # Write each path from the directory asked about. A caller in
         # another directory resolves it against that one, and the
@@ -461,7 +489,7 @@ class IshTools:
                     matched=matched,
                 )
             )
-        return "\n".join(lines)
+        return found_reply(lines, note)
 
     def ask(self, arguments: Mapping[str, Any]) -> str:
         """Answer a question from the chunks a search finds, as JSON.
@@ -471,12 +499,9 @@ class IshTools:
         and a link. A question the documents do not cover returns the
         closest sources instead of an answer.
         """
-        question = str(arguments.get("question") or "").strip()
-        if not question:
-            raise ValueError("The 'question' argument is required.")
+        question = required(arguments, "question")
         root = self._resolve(arguments.get("path"))
-        session = self._session_for(root)
-        self._keep_current(root, session)
+        session, note = self._reading(root)
         brief = bool(arguments.get("brief"))
         answer = session.ask(
             question,
@@ -493,7 +518,7 @@ class IshTools:
             base=root,
             files=session.files,
         )
-        return json.dumps(reply, ensure_ascii=False)
+        return json.dumps(noted(reply, note), ensure_ascii=False)
 
     def _with_source(self, tool: Tool) -> Tool:
         """Return *tool* with a ``source`` argument, when it reads either place."""
@@ -536,7 +561,7 @@ class IshTools:
         Read what is stored, and start no index and no refresh.
         """
         session = self._session_for(root)
-        chunks = session.held() if session.stored() else 0
+        chunks = session.held()
         held: dict[str, Any] = {"about": session.settings.about, "chunks": chunks}
         if chunks:
             for kind in ("types", "labels"):
@@ -577,7 +602,7 @@ class IshTools:
         if wanted == "server":
             return "server"
         session = self._session_for(self._resolve(arguments.get("path")))
-        return "here" if session.stored() and session.held() > 0 else "server"
+        return "here" if session.held() > 0 else "server"
 
     def _routed(
         self, name: str, here: Callable[[Mapping[str, Any]], str]
@@ -589,10 +614,7 @@ class IshTools:
             if self.side(arguments) == "here":
                 return here(given)
             if arguments.get("source") == "server" and given.get("path"):
-                raise ValueError(
-                    "The server searches its own tree, so a call to it takes no "
-                    "path. Use under to narrow a search."
-                )
+                raise ValueError(NO_PATH)
             # With auto, the path chose the side, and the server takes none.
             given.pop("path", None)
             return getattr(self._server(), _REMOTE_HANDLERS[name])(given)
@@ -603,16 +625,23 @@ class IshTools:
         """Answer one turn of a chat about a tree, as the JSON of ``ask``.
 
         The reply adds ``chat``, the id that the next question passes,
-        and ``searched``, the queries this turn searched for.
+        and ``searched``, the queries this turn searched for. The chat
+        asks ``reach()`` itself, as every chat does: a tree that reaches
+        no index fails the call, and a partial answer gives ``note``.
         """
         root = self._resolve(arguments.get("path"))
         session = self._session_for(root)
         self._keep_current(root, session)
-        named, turn = self._chats.turn(session, arguments, chat_narrowing(arguments))
+        try:
+            named, turn = self._chats.turn(
+                session, arguments, chat_narrowing(arguments)
+            )
+        except NothingToRead as exc:
+            raise ValueError(str(exc)) from None
         reply = chat_reply(
             named, turn, session.link, session.kind_of, base=root, files=session.files
         )
-        return json.dumps(reply, ensure_ascii=False)
+        return json.dumps(noted(reply, turn.note), ensure_ascii=False)
 
     def chats(self, arguments: Mapping[str, Any]) -> str:
         """List the chats kept of a tree, or give one in full, as JSON."""
@@ -628,13 +657,10 @@ class IshTools:
         needs and its text. Each term carries the meaning of an acronym
         the texts use, and the chunk that spells it out.
         """
-        query = str(arguments.get("query") or "").strip()
-        if not query:
-            raise ValueError("The 'query' argument is required.")
+        query = required(arguments, "query")
         root = self._resolve(arguments.get("path"))
         limit = _limit(arguments.get("limit"), self._settings.limit)
-        session = self._session_for(root)
-        self._keep_current(root, session)
+        session, note = self._reading(root)
         found = session.sources(query, limit, **narrowing_of(arguments))
 
         def described(chunk: Chunk) -> dict[str, Any]:
@@ -655,20 +681,24 @@ class IshTools:
             return entry
 
         return json.dumps(
-            {
-                "sources": [
-                    described(entry.chunk) | {"score": entry.score, "text": entry.text}
-                    for entry in found.chunks
-                ],
-                "terms": [
-                    {
-                        "term": term.short,
-                        "meaning": term.meaning,
-                        "source": described(term.chunk),
-                    }
-                    for term in found.terms
-                ],
-            },
+            noted(
+                {
+                    "sources": [
+                        described(entry.chunk)
+                        | {"score": entry.score, "text": entry.text}
+                        for entry in found.chunks
+                    ],
+                    "terms": [
+                        {
+                            "term": term.short,
+                            "meaning": term.meaning,
+                            "source": described(term.chunk),
+                        }
+                        for term in found.terms
+                    ],
+                },
+                note,
+            ),
             ensure_ascii=False,
         )
 
@@ -682,7 +712,7 @@ class IshTools:
         """
         root = self._resolve(arguments.get("path"))
         session = self._session_for(root)
-        chunks = session.held() if session.stored() else 0
+        chunks = session.held()
         return json.dumps({"exists": chunks > 0, "chunks": chunks})
 
     def list_chunks(self, arguments: Mapping[str, Any]) -> str:
@@ -705,19 +735,21 @@ class IshTools:
         address of a source is for its operator.
         """
         root = self._resolve(arguments.get("path"))
-        session = self._session_for(root)
+        session, note = self._reading(root)
         kind = str(arguments.get("kind") or "")
         entries = session.listing(kind, **narrowing_of(arguments), stored=True)
         if over_http:
             for entry in entries:
                 entry.pop("where", None)
-        return json.dumps({"kind": kind, "entries": entries}, ensure_ascii=False)
+        reply = {"kind": kind, "entries": entries}
+        return json.dumps(noted(reply, note), ensure_ascii=False)
 
     def index_status(self, arguments: Mapping[str, Any]) -> str:
         """Report what the stored index holds for a path.
 
         Say what ``ish-serve`` is doing when one keeps the tree, and
-        what the watch thread is doing otherwise.
+        what the watch thread is doing otherwise. Report the tree itself,
+        as ``Ish.status()`` does.
         """
         root = self._resolve(arguments.get("path"))
         session = self._session_for(root)
@@ -751,8 +783,24 @@ class IshTools:
             f"  languages: {breakdown or 'none'}\n"
             f"{grepable}"
             f"  embedder : {self._settings.embedder}\n"
-            f"  file     : {bootstrap.catalog(self._settings).path_for(root)}"
+            f"{self._where(root, status)}"
         )
+
+    def _where(self, root: Path, status: Mapping[str, Any]) -> str:
+        """Return the index file of *root*, or the text of a tree with none.
+
+        Name what the sources beside a tree with no index hold, apart.
+        """
+        missing = status["missing"]
+        if missing is None:
+            return f"  file     : {bootstrap.catalog(self._settings).path_for(root)}"
+        beside = status["beside"]
+        held = (
+            f"\n  beside   : {beside['chunks']} chunks in {beside['files']} files"
+            if beside
+            else ""
+        )
+        return f"  index    : {missing}{held}"
 
     def _status_of(
         self, root: Path, session: Ish, kept: heartbeat.Status | None
@@ -847,7 +895,7 @@ class IshTools:
                         "kind, symbol, language, score, link, and text, and "
                         "'terms' gives the meaning of each acronym the texts "
                         "use, with the chunk that spells it out. The text is "
-                        "empty for a chunk the server cannot read."
+                        "empty for a chunk the server cannot read." + NOTE_IN_JSON
                     ),
                     schema={
                         "type": "object",
@@ -876,6 +924,17 @@ class IshTools:
         return offered
 
 
+# What a reply says about a tree with no index, in the description of
+# each tool that reads one.
+NO_INDEX_TEXT = (
+    " A tree with no index fails the call with a text that says how to "
+    "make one. A tree with no index beside an indexed source of the "
+    "'sources' option answers from that source alone, a partial answer, "
+    "and says so"
+)
+NOTE_IN_JSON = NO_INDEX_TEXT + " in 'note'."
+
+
 def search_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
     """Describe ``search_code``, which *handler* answers."""
     return Tool(
@@ -889,7 +948,7 @@ def search_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
             "question will not appear in the code. A result is a "
             "pointer, not evidence: read the text of a chunk before you "
             "state what it says. Pass format 'text' to get the start of "
-            "each chunk."
+            "each chunk." + NO_INDEX_TEXT + " on the last line, after the results."
         ),
         schema={
             "type": "object",
@@ -928,7 +987,7 @@ def ask_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
             "follows from its sources but no source states it. "
             "'unconfirmed' lists the claims that failed the check: they "
             "are no fact, so do not repeat them as one. Use it "
-            "for questions such as 'how is the watchdog configured'."
+            "for questions such as 'how is the watchdog configured'." + NOTE_IN_JSON
         ),
         schema={
             "type": "object",
@@ -999,7 +1058,7 @@ def listing_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
             "with how many chunks it holds. Use it to learn which values "
             "the label and type filters take. Returns JSON: 'entries' "
             "gives each name and its count, and a source also gives its "
-            "server, revision, and labels. The filters narrow the count."
+            "server, revision, and labels. The filters narrow the count." + NOTE_IN_JSON
         ),
         schema={
             "type": "object",
@@ -1170,7 +1229,7 @@ def chat_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
             "'chat' out to start a chat. With 'more', the reply is the "
             "full answer of the last question, from what that answer "
             "read. The server keeps the last "
-            f"{MAX_CHATS} chats in memory, and none on disk."
+            f"{MAX_CHATS} chats in memory, and none on disk." + NOTE_IN_JSON
         ),
         schema={
             "type": "object",
@@ -1276,6 +1335,51 @@ def chat_reply(
             for number, chunk in enumerate(cited, 1)
         ],
     }
+
+
+def found_reply(results: list[str], note: str | None, *, nothing: str = "") -> Reply:
+    """Return the reply of ``search_code``: the text, and the results as data.
+
+    The text holds one entry for each result, or *nothing* when there is
+    none, and the text of a partial answer as the last line, for an
+    agent. ``_meta`` holds the entries as ``results`` and the text as
+    ``note``, for an editor client, which reads both there and never
+    guesses which line is a result. An entry of the text shape spans
+    lines, so ``results`` holds entries, not lines.
+    """
+    meta: dict[str, Any] = {"results": results}
+    if note:
+        meta["note"] = note
+    shown = [*(results or [nothing]), *([note] if note else [])]
+    return Reply("\n".join(shown), meta)
+
+
+def noted(reply: dict[str, Any], note: str | None) -> dict[str, Any]:
+    """Return *reply* with the text of a partial answer as ``note``, when there is one.
+
+    A partial answer comes from the sources beside a tree with no index,
+    and a client shows the note beside it.
+    """
+    return reply if note is None else {**reply, "note": note}
+
+
+# A server searches its own tree, so a path of this machine means nothing there.
+NO_PATH = (
+    "The server searches its own tree, so a call takes no path. "
+    "Use under to narrow a search."
+)
+
+
+def required(arguments: Mapping[str, Any], name: str) -> str:
+    """Return the text argument *name* of a call, stripped.
+
+    Raise ``ValueError`` for an empty text. The tools of this tree and
+    the tools of a server both read a query or a question here.
+    """
+    text = str(arguments.get(name) or "").strip()
+    if not text:
+        raise ValueError(f"The {name!r} argument is required.")
+    return text
 
 
 def narrowing_of(arguments: Mapping[str, Any]) -> dict[str, Any]:

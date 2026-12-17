@@ -8,6 +8,108 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Changed
+
+- Ctrl-C that ends `ish chat` or `ish remote chat` gives the exit code
+  130, as `ish ask` does: at the prompt of the line chat, and in the chat
+  window. Ctrl-C during a reply of the line chat stops that reply alone,
+  and the chat goes on. In the chat window, Ctrl-C with text selected
+  copies the text. Ctrl-Q and `/quit` end the chat with 0.
+- The reply of `search_code` holds its results as `results` in its
+  `_meta`: one entry for each result, in the shape of the call, and an
+  empty list when nothing matches. The text stays as it is. The Neovim
+  client and the VS Code extension read the results there, so a line of
+  prose is never a result, and fall back to the lines of the text
+  against an older server. `ish remote mcp` gives an empty `results`
+  when the server finds nothing. Both editors also show a warning after
+  an answer that `ish ask` or `ish remote ask` gives with exit 3, a
+  partial answer.
+
+- A call of `ish mcp` that sends `source` "server" with a `path` now
+  fails with the text that `ish remote mcp` gives for a path: "The
+  server searches its own tree, so a call takes no path."
+
+- Each front end asks one question about `ish serve`: which trees under
+  the path a live server keeps current. A search of a parent of kept
+  trees no longer warns that it reads them without a refresh. The
+  warning names only the trees that no server keeps. `--refresh`,
+  `ish index`, the `refresh_index` tool, and the Refresh button of the
+  GUI ask the server of each kept tree to refresh, and refresh only the
+  other trees themselves. The MCP watch of a parent skips the kept trees,
+  and starts no thread when a server keeps every tree. Before,
+  `--refresh` and the watch of a parent walked and embedded a tree
+  beside the server that kept it.
+- A read builds no index. A search, an answer, a chat, the picker, the
+  GUI, `ish doctor`, and each MCP tool that reads write no index file
+  for a tree with no index. They say that the tree has no index, and
+  that `ish index PATH` makes one. When `ish serve` keeps the tree,
+  they say that it builds the index. Only `ish index`, `--refresh`,
+  `ish serve`, the Refresh button of the GUI, and the `refresh_index`
+  tool build an index. Before, a search of a new tree built its index,
+  and a check that only read left an empty index file behind.
+- A search, `ish ask`, and `ish chat` of a tree with no index exit
+  with 1. When a source or place of `sources` beside the tree has an
+  index, they answer from it, say that the tree itself has no index,
+  and exit with 3, so a script can tell a partial answer from a full
+  one. `ish ask` still exits with 2 when the documents do not cover
+  the question.
+- `ish doctor`, `index_status`, `about`, `index_exists`, and the tree
+  status of the GUI report the index of the tree itself. An indexed
+  source beside the tree no longer counts as the index of the tree.
+  `index_status` names what such a source holds on a line of its own.
+- `search_code` of a partial answer also gives the text in `note` of
+  the `_meta` of its result, so an editor client reads it without
+  reading the lines. The text stays the last line of the reply.
+- The Neovim picker says once in a picker session that the tree has no
+  index, beside the results of the sources. When the tree reaches no
+  index, the picker shows that text in place of an empty list.
+- The Neovim picker keeps a result whose path starts with a drive
+  letter, such as `C:\a.py`, or holds a colon. A selection of a line
+  that is not a result opens nothing.
+- For a tree with no index beside an indexed source, the MCP tools
+  `search_code`, `ask`, `chat`, `sources`, and `list` answer from the
+  source, as the CLI does, and say that the tree itself has no index:
+  in the last line of `search_code`, and in the `note` of the JSON
+  reply. For a tree that reaches no index, each of them fails the call
+  with that text. `ish list` exits with 1 and 3 as a search does.
+- The chat of the GUI and the chat window of `ish chat` show the note
+  of a partial answer under each reply. For a tree that reaches no
+  index they show the text, and ask no language model.
+
+### Fixed
+
+- `/open` of `ish chat` says on stderr why nothing opens, as the chat
+  window and the GUI do, then shows the link or the path of the source.
+
+- The GUI goes back to this machine when it cannot connect to the server
+  again after a sign-in. It showed the server, and searched this machine
+  with no word. It now says why, with the text of the failure.
+
+- A resident session, such as the picker or `ish mcp`, reads an index
+  that is forgotten and built again under the same name. It kept
+  reading the forgotten file.
+
+- The warning of a search of stored indexes that no `ish-serve` keeps
+  says "1 stored index" for one index, not "1 stored indexes". The
+  line that counts the indexes a search reads, at `-v`, says "1 index"
+  the same way.
+
+- `/open` of `ish chat` on a tree here with `base_url` set opens the
+  file of the source in the editor. It wrote a copy of the parsed text
+  and opened the copy.
+
+- A source of a tree on a server that the `sources` option names opens
+  from a private copy of its text, in `/open` of `ish chat`, in the chat
+  window of the terminal, and in the GUI. These gave the editor a path
+  under the empty root of the tree, and the editor showed an empty file.
+
+- `ish remote ask`, `ish remote chat`, and the `ask` and `chat` tools
+  of `ish remote mcp` show the text of a partial answer that a server
+  sends. A server whose tree has no index answers from the sources
+  beside it, and says so. `ish remote ask` then writes that text to
+  stderr and exits with 3, as `ish ask` does. A server of an older
+  release sends no such text, and the answer stays as it was.
+
 ## 0.19.1 - 2026-12-16
 
 ### Fixed

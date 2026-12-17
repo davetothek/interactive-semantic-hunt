@@ -64,3 +64,21 @@ export function iconFor(kind: string): string {
       return "symbol-misc";
   }
 }
+
+/**
+ * Make the function that keeps each note of one picker session once.
+ *
+ * A search runs at each keystroke, and each gives the note again. The
+ * function returns only the notes it has not seen, so the picker shows
+ * a note one time.
+ */
+export function noteOnce(): (notes: readonly string[]) => string[] {
+  const told = new Set<string>();
+  return (notes) => {
+    const fresh = notes.filter((note) => !told.has(note));
+    for (const note of fresh) {
+      told.add(note);
+    }
+    return fresh;
+  };
+}

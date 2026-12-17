@@ -23,13 +23,8 @@ from ish.domain.match import Match
 from ish.interfaces import updates
 from ish.interfaces.format import format_selection, symbol_of
 from ish.interfaces.python.api import Ish
+from ish.interfaces.tui.theme import next_theme, syntax_theme
 from ish.interfaces.worker import DaemonWorker
-
-# The Pygments themes the preview reads the source in. A Textual theme
-# says whether the terminal is dark, not which colors Pygments knows,
-# so the pair is named here.
-DARK_SYNTAX = "gruvbox-dark"
-LIGHT_SYNTAX = "gruvbox-light"
 
 
 class IshApp(App[Match | None]):
@@ -206,16 +201,29 @@ class IshApp(App[Match | None]):
         Show what the index already holds first. Opening an index of a
         large tree spends most of a second walking it for changes, and
         the stored answers are good for almost every query in the
-        meantime. The refresh replaces them when it lands.
+        meantime. The refresh replaces them when it lands. Build no
+        index: a tree with none shows the text that says how to make one,
+        beside the sources a search still reads.
         """
         try:
             held = self.session.chunks(stored=True)
             if held and self._still_here():
                 self.call_from_thread(self._on_stored_ready, held)
-            self.session.index(self._report_progress)
+            self.session.refresh(self._report_progress)
+            reach = self.session.reach()
+            if reach.empty:
+                if self._still_here():
+                    self.call_from_thread(self._say, reach.missing)
+                return
             self._all_chunks = list(self.session.chunks())
             if self._still_here():
                 self.call_from_thread(self._on_index_ready)
+                if reach.partial:
+                    # The listing comes from the sources beside the tree.
+                    # The preview follows the highlight, so say it apart.
+                    self.call_from_thread(
+                        self.notify, str(reach.missing), severity="warning"
+                    )
             # Nothing waits on this thread now, so pay the model load
             # here rather than on the first keystroke.
             self.session.warm()
@@ -366,20 +374,12 @@ class IshApp(App[Match | None]):
         syntax = Syntax(
             code,
             chunk.language or "text",
-            theme=self._syntax_theme(),
+            theme=syntax_theme(self),
             line_numbers=True,
             start_line=chunk.start_line,
             word_wrap=True,
         )
         pane.update(syntax)
-
-    def _syntax_theme(self) -> str:
-        """Return the Pygments theme that pairs with the active theme.
-
-        A dark code block under a light theme reads as a pane that
-        failed to draw.
-        """
-        return DARK_SYNTAX if self.current_theme.dark else LIGHT_SYNTAX
 
     @work(exclusive=True)
     async def do_search(self, query: str) -> None:
@@ -485,9 +485,7 @@ class IshApp(App[Match | None]):
         next run starts in, so a picker never writes to a file the user
         owns.
         """
-        names = sorted(self.available_themes)
-        self.theme = names[(names.index(self.theme) + 1) % len(names)]
-        self.notify(f"Theme: {self.theme}")
+        next_theme(self)
         # The preview reads its colors as it is built, so build it again.
         self._update_preview(self.query_one(OptionList).highlighted or 0)
 

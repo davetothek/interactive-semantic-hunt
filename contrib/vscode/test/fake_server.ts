@@ -73,6 +73,35 @@ lines.on("line", (line) => {
       // Exit never returns, so the fall-through below is never taken.
       process.exit(3);
     case "search_code":
+      if (args.query === "partial") {
+        reply(id, {
+          content: [{ type: "text", text: "[0.60] w.py:1-2  function  walrus\nno index here" }],
+          isError: false,
+          _meta: { note: "no index here" },
+        });
+        return;
+      }
+      if (args.query === "foo:1:2:") {
+        reply(id, {
+          content: [{ type: "text", text: "No results for 'foo:1:2:' under /tmp/tree." }],
+          isError: false,
+          _meta: { results: [] },
+        });
+        return;
+      }
+      if (args.query === "bracket") {
+        // A note that starts as a result line does, and an entry that is no text.
+        reply(id, {
+          content: [{ type: "text", text: "[0.60] w.py:1-2  function  walrus\n[a note]" }],
+          isError: false,
+          _meta: { results: ["[0.60] w.py:1-2  function  walrus", 7], note: "[a note]" },
+        });
+        return;
+      }
+      if (args.query === "nothing") {
+        text(id, "ish has no index of /tree.", true);
+        return;
+      }
       text(
         id,
         [

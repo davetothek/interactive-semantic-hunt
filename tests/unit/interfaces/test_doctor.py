@@ -6,9 +6,11 @@ from typing import Any
 
 import pytest
 
+from ish.application.index import no_index
 from ish.interfaces import doctor, heartbeat
 from ish.interfaces import install as installs
 from ish.settings import Settings
+from tests.index_files import listing, new_files
 
 
 class Embedder:
@@ -23,16 +25,27 @@ class Embedder:
         return [0.0]
 
 
+class FakeEmbedder:
+    model_name = "fake"
+
+    def embed_documents(self, texts):
+        return [[float(len(t)), 1.0] for t in texts]
+
+    def embed_query(self, text):
+        return [float(len(text)), 1.0]
+
+
 class Session:
-    def __init__(self, chunks: int = 3, fail: str = "") -> None:
+    def __init__(self, chunks: int = 3, fail: str = "", missing: str = "") -> None:
         self.settings = Settings()
         self.chunks = chunks
         self.fail = fail
+        self.missing = missing
 
     def status(self) -> dict[str, object]:
         if self.fail:
             raise RuntimeError(self.fail)
-        return {"chunks": self.chunks, "files": 1}
+        return {"chunks": self.chunks, "files": 1, "missing": self.missing or None}
 
 
 class Remote:
@@ -138,9 +151,15 @@ class TestIndex:
         assert "3 chunks in 1 files" in check.detail
 
     def test_no_index_says_how_to_build_one(self) -> None:
+        missing = no_index(Path("/fw"))
+        (check,) = doctor.check_index(Path("/fw"), Session(0, missing=missing))
+        assert check.level == doctor.WARN
+        assert check.detail == missing
+
+    def test_an_empty_index_says_it_holds_no_chunk(self) -> None:
         (check,) = doctor.check_index(Path("/fw"), Session(0))
         assert check.level == doctor.WARN
-        assert "ish index /fw" in check.fix
+        assert check.detail == "/fw: the index holds no chunk."
 
     def test_an_index_that_cannot_be_read_fails(self) -> None:
         (check,) = doctor.check_index(Path("/fw"), Session(fail="locked"))
@@ -209,6 +228,61 @@ class TestServers:
         tree = tmp_path / "tree"
         tree.mkdir()
         assert doctor._held(tree) == 0
+
+    def test_the_count_of_a_tree_with_no_index_writes_no_file(
+        self, home: Path, tmp_path: Path, monkeypatch
+    ) -> None:
+        """The check left an empty index of 68 KB in the data directory."""
+        data = tmp_path / "data"
+        monkeypatch.setenv("XDG_DATA_HOME", str(data))
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        (tree / "a.py").write_text("def f():\n    pass\n")
+        before = listing(data)
+        doctor._held(tree)
+        assert new_files(data, before) == set()
+
+    def test_the_index_check_of_a_tree_with_no_index_writes_no_file(
+        self, home: Path, tmp_path: Path, monkeypatch
+    ) -> None:
+        from ish.interfaces.python.api import Ish
+
+        data = tmp_path / "data"
+        monkeypatch.setenv("XDG_DATA_HOME", str(data))
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        (tree / "a.py").write_text("def f():\n    pass\n")
+        before = listing(data)
+        with Ish(tree, settings=Settings(git=False)) as session:
+            (check,) = doctor.check_index(tree, session)
+        assert check.detail == no_index(tree)
+        assert new_files(data, before) == set()
+
+    def test_an_indexed_place_beside_the_tree_is_not_its_index(
+        self, home: Path, tmp_path: Path, monkeypatch
+    ) -> None:
+        """The check said "1 chunks in 1 files" and counted the chunk of a place."""
+        from ish import bootstrap
+        from ish.interfaces.python.api import Ish
+
+        monkeypatch.setattr(bootstrap, "build_embedder", lambda s: FakeEmbedder())
+        data = tmp_path / "data"
+        monkeypatch.setenv("XDG_DATA_HOME", str(data))
+        place = tmp_path / "place"
+        place.mkdir()
+        (place / "p.py").write_text("def penguin():\n    pass\n")
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        (tree / "a.py").write_text("def walrus():\n    pass\n")
+        settings = Settings(git=False, sources=(f"pl={place}",))
+        with Ish(place, settings=settings) as indexed:
+            assert indexed.index() == 1
+        before = listing(data)
+        with Ish(tree, settings=settings) as session:
+            (check,) = doctor.check_index(tree, session)
+        assert check.level == doctor.WARN
+        assert check.detail == no_index(tree)
+        assert new_files(data, before) == set()
 
     def test_the_statuses_of_the_runtime_directory_are_the_default(
         self, home: Path

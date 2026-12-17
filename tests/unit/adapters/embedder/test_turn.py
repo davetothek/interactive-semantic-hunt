@@ -5,8 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from ish.adapters.embedder._turn import HOLD_SECONDS, POLL_SECONDS, Turn, default_turn
-from ish.runtime import runtime_dir
+from ish.adapters.embedder._turn import HOLD_SECONDS, POLL_SECONDS, Turn
 
 
 class Clock:
@@ -90,7 +89,6 @@ class TestWait:
         assert clock.at == 1000.0
 
 
-class TestTheDefault:
+class TestTheSharedTurn:
     def test_every_process_of_the_user_shares_one_marker(self, tmp_path: Path) -> None:
-        env = {"XDG_RUNTIME_DIR": str(tmp_path)}
-        assert default_turn(env).path == runtime_dir(env) / "query"
+        assert Turn.shared(tmp_path).path == tmp_path / "query"

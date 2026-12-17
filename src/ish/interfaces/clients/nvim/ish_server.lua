@@ -15,6 +15,15 @@
 
 local M = {}
 
+-- Whether *line* is a result in the grep shape, `path:line:column:text`.
+-- The path runs to the first `:line:column:`, so a drive letter, such as
+-- `C:\a.py` or `C:/a.py`, a colon in a file name, and a space all stay in
+-- it. Prose, such as "No results for ..." or a note, has no such place.
+-- The picker and the reply of the server both judge a line here.
+function M.is_result(line)
+  return line:match('^.-[^:]:%d+:%d+:') ~= nil
+end
+
 -- Make a client of the server that *argv* starts. With *paths* false, a
 -- call names no path, because a server searches its own tree.
 local function new(argv, paths)
@@ -182,7 +191,13 @@ local function new(argv, paths)
     return arguments
   end
 
-  --- Ask the server for results. Calls back with a list of grep-shaped lines.
+  --- Ask the server for results. Calls back with a list of grep-shaped
+  --- lines, and a note when there is one: the text of a partial answer,
+  --- from `_meta.note`, or the text of a failed call, with no lines. The
+  --- lines come from `_meta.results`. A server older than that part, or
+  --- `ish remote mcp` with results, sends none, and the lines of the
+  --- text that look like a result stand in. Such a server, or
+  --- `ish remote mcp`, gives no note for a partial answer.
   function server.search(query, opts, callback)
     if not server.ensure() then
       return callback({})
@@ -204,18 +219,31 @@ local function new(argv, paths)
     end
 
     send('tools/call', { name = 'search_code', arguments = arguments }, function(result, err)
-      if err or not result or result.isError then
+      if err or not result then
         return callback({})
       end
       local text = result.content and result.content[1] and result.content[1].text or ''
+      if result.isError then
+        -- A tree that reaches no index fails the call with the shared text.
+        return callback({}, text ~= '' and text or nil)
+      end
+      local meta = type(result._meta) == 'table' and result._meta or {}
       local lines = {}
-      for line in text:gmatch('[^\n]+') do
-        -- "No results for ..." is prose, not a result.
-        if line:match('^[^:]+:%d+:%d+:') then
-          table.insert(lines, line)
+      if type(meta.results) == 'table' then
+        for _, entry in ipairs(meta.results) do
+          if type(entry) == 'string' then
+            table.insert(lines, entry)
+          end
+        end
+      else
+        for line in text:gmatch('[^\n]+') do
+          -- "No results for ..." and the note are prose, not results.
+          if M.is_result(line) then
+            table.insert(lines, line)
+          end
         end
       end
-      callback(lines)
+      callback(lines, type(meta.note) == 'string' and meta.note or nil)
     end)
   end
 

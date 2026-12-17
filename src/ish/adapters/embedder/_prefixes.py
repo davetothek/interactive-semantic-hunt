@@ -11,6 +11,7 @@ prefixes moved top-1 accuracy from 62% to 75%.
 
 from collections import OrderedDict
 from collections.abc import Sequence
+from pathlib import Path
 
 # Model name prefix -> (document prefix, query prefix).
 # Match on the start of the name, so a tag such as ":latest" still hits.
@@ -56,7 +57,12 @@ class PrefixingEmbedder:
 
     @classmethod
     def from_option(
-        cls, model: str, context_tokens: int | None = None, *, pull: bool = False
+        cls,
+        model: str,
+        context_tokens: int | None = None,
+        *,
+        pull: bool = False,
+        runtime: Path | None = None,
     ) -> "PrefixingEmbedder":
         """Build the backend the ``model`` option names. Empty means the default.
 
@@ -64,6 +70,8 @@ class PrefixingEmbedder:
         None to leave the backend's own default. With *pull*, a backend
         whose daemon serves the models gets a missing model from that
         daemon. A backend that gets its model by itself ignores *pull*.
+        *runtime* is the directory where the processes of the user share
+        files. A backend that embeds in its own process ignores it.
         Each backend reads the options its own way, so each defines this.
         """
         raise NotImplementedError

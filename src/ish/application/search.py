@@ -7,9 +7,8 @@ from pathlib import Path
 
 from ish.application.index import Index, window_digests
 from ish.application.ports.embedder import Embedder
-from ish.application.ports.vector_store import VectorReader
+from ish.application.ports.vector_store import ResultFilter, VectorReader
 from ish.application.progress import ProgressCallback
-from ish.application.ranking import ResultFilter
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 

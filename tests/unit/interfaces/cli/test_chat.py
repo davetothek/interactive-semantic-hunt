@@ -10,6 +10,8 @@ from ish.application.files import Files
 from ish.application.ports.language_model import LanguageModelError
 from ish.domain.chunk import Chunk
 from ish.interfaces.cli.chat import HELP, PROMPT, converse
+from ish.interfaces.copies import NO_TEXT, Opening, opening
+from ish.interfaces.python.api import Reach
 from ish.settings import Settings
 
 WATCHDOG = Chunk(Path("docs/boot.md"), "", "section", "markdown", "Watchdog", 1, 3)
@@ -58,6 +60,9 @@ class Session:
     def chat_store(self):
         return None
 
+    def reach(self) -> Reach:
+        return getattr(self, "reached", Reach())
+
     def query_for(self, question: str, history: str) -> str:
         self.queried.append((question, history))
         if self.query_failure is not None:
@@ -72,6 +77,12 @@ class Session:
 
     def text_of(self, chunk: Chunk) -> str | None:
         return self.texts.get(chunk)
+
+    # A session of a server opens a copy of the text. A tree here opens its file.
+    remote = True
+
+    def opening(self, chunk: Chunk, sent: str | None = None) -> Opening:
+        return opening(chunk, remote=self.remote, text=self.text_of(chunk))
 
 
 def _lines(*typed: str | BaseException):
@@ -218,9 +229,12 @@ class TestFailures:
         assert "ish: stopped" in captured.err
         assert captured.out == BRIEF + "\n"
 
-    @pytest.mark.parametrize("end", [EOFError(), KeyboardInterrupt()])
-    def test_ctrl_d_or_ctrl_c_at_the_prompt_ends_the_chat(self, end, capsys) -> None:
-        assert _chat(Session(), end) == 0
+    def test_ctrl_d_at_the_prompt_ends_the_chat(self, capsys) -> None:
+        assert _chat(Session(), EOFError()) == 0
+        assert capsys.readouterr().out == "\n"
+
+    def test_ctrl_c_at_the_prompt_ends_the_chat_with_130(self, capsys) -> None:
+        assert _chat(Session(), KeyboardInterrupt()) == 130
         assert capsys.readouterr().out == "\n"
 
 
@@ -459,6 +473,16 @@ class TestOpen:
             "https://docs.example.invalid/tree/docs/boot.md#L1-3\n\n"
         )
 
+    def test_a_source_with_no_text_says_why_before_its_link(
+        self, monkeypatch, capsys
+    ) -> None:
+        monkeypatch.setenv("EDITOR", "vi")
+        monkeypatch.delenv("VISUAL", raising=False)
+        assert self._open(monkeypatch, "why", "/open 1") == []
+        shown = capsys.readouterr()
+        assert NO_TEXT in shown.err
+        assert shown.out.endswith(URL + "\n\n")
+
     def test_a_source_of_a_server_opens_its_text_in_the_editor(
         self, monkeypatch, tmp_path
     ) -> None:
@@ -479,6 +503,39 @@ class TestOpen:
         assert copy.read_text() == "# Watchdog\n\nIt resets the board.\n"
         assert copy.stat().st_mode & 0o777 == 0o600
         assert copy.parent.stat().st_mode & 0o777 == 0o700
+
+    def test_a_tree_here_with_a_base_url_opens_the_file_and_writes_no_copy(
+        self, monkeypatch, tmp_path
+    ) -> None:
+        monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+        monkeypatch.setenv("EDITOR", "vi")
+        monkeypatch.delenv("VISUAL", raising=False)
+        session = Session()
+        session.remote = False
+        session.texts[WATCHDOG] = "# Watchdog\n"
+        ran: list = []
+        monkeypatch.setattr("subprocess.run", lambda argv, check: ran.append(argv))
+        _chat(session, "why", "/open 1")
+        assert ran == [["vi", "+1", "docs/boot.md"]]
+        assert not (tmp_path / "ish" / "open").exists()
+
+    def test_a_file_of_its_own_program_shows_its_link(
+        self, monkeypatch, capsys
+    ) -> None:
+        monkeypatch.setenv("EDITOR", "vi")
+        monkeypatch.delenv("VISUAL", raising=False)
+        session = Session()
+        session.remote = False
+        monkeypatch.setattr(
+            session,
+            "opening",
+            lambda chunk: Opening(Path("deck.pptx"), own_program=True),
+        )
+        ran: list = []
+        monkeypatch.setattr("subprocess.run", lambda argv, check: ran.append(argv))
+        _chat(session, "why", "/open 1")
+        assert ran == []
+        assert capsys.readouterr().out.endswith(URL + "\n\n")
 
     def test_a_source_of_a_server_with_no_editor_shows_its_link(
         self, monkeypatch, capsys
@@ -637,7 +694,8 @@ class TestAFullReplyStreams:
 
 class TestTheChatTakesItsSettings:
     def test_the_history_budgets_come_from_the_settings(self, monkeypatch) -> None:
-        from ish.interfaces.cli import chat as module
+        # Every chat front end starts its chat in conversation.start_chat().
+        from ish.interfaces import conversation as module
 
         given: list[dict] = []
         real = module.Chat

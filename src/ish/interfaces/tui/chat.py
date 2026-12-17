@@ -14,7 +14,6 @@ pipe gets the line mode of ``cli/chat.py``.
 """
 
 import asyncio
-import json
 import os
 import shlex
 import subprocess
@@ -43,15 +42,14 @@ from textual.widgets.option_list import Option, OptionDoesNotExist
 
 from ish.application.ports.chat_store import StoredChat
 from ish.application.ports.language_model import LanguageModelError
-from ish.application.preview import load_text
 from ish.domain.chunk import Chunk
 from ish.interfaces import chat_log
 from ish.interfaces.busy import STEP_LOG_SECONDS, StepLog
 from ish.interfaces.conversation import Conversation
-from ish.interfaces.copies import opening
+from ish.interfaces.editor import EditorError, start, system_default
 from ish.interfaces.format import display_path, lexer_of, preview_title
-from ish.interfaces.gui.editor import EditorError, start, system_default
-from ish.interfaces.tui.app import DARK_SYNTAX, LIGHT_SYNTAX
+from ish.interfaces.python.session import Session
+from ish.interfaces.tui.theme import next_theme, syntax_theme
 from ish.interfaces.worker import DaemonWorker
 
 PLACEHOLDER = "Ask about the files. /more for the full answer, /new to start again."
@@ -183,7 +181,7 @@ class ChatApp(App[None]):
 
     BINDINGS = [
         ("ctrl+q", "quit", "Quit"),
-        ("ctrl+c", "quit", "Quit"),
+        ("ctrl+c", "interrupt", "Quit"),
         ("ctrl+n", "new_chat", "New chat"),
         ("ctrl+o", "open_source", "Open source"),
         ("ctrl+s", "toggle_sources", "Sources"),
@@ -199,12 +197,11 @@ class ChatApp(App[None]):
 
     def __init__(
         self,
-        session: Any,
+        session: Session,
         *,
         brief: bool = False,
         narrowing: Mapping[str, object] | None = None,
         chosen: Mapping[str, Sequence[str]] | None = None,
-        remote: bool = False,
         theme: str = "",
         environ: Mapping[str, str] | None = None,
         run: Run = subprocess.run,
@@ -228,8 +225,6 @@ class ChatApp(App[None]):
         self.conversation = Conversation(
             session, brief=brief, narrowing=self._narrowing
         )
-        # A source of a server has no file here. Its text is what came.
-        self._remote = remote
         self._wanted_theme = theme
         self._environ = os.environ if environ is None else environ
         self._run = run
@@ -312,10 +307,7 @@ class ChatApp(App[None]):
         """Return the types and the labels the tree holds, here or on a server."""
         names: dict[str, list[str]] = {}
         for name, kind in (("type", "types"), ("label", "labels")):
-            if self._remote:
-                entries = json.loads(self.session.listing(kind))["entries"]
-            else:
-                entries = self.session.listing(kind, stored=True)
+            entries = self.session.entries(kind)
             names[name] = [str(entry["name"]) for entry in entries]
         return names
 
@@ -385,6 +377,10 @@ class ChatApp(App[None]):
         box.collapsed = not box.collapsed
         if not box.collapsed:
             self.query_one("#types", SelectionList).focus()
+
+    def action_interrupt(self) -> None:
+        """End the chat as Ctrl-C ends a program, with the exit code 130."""
+        self.exit(return_code=130)
 
     async def on_input_submitted(self, event: Input.Submitted) -> None:
         """Ask the question, or run the command, of the field.
@@ -480,7 +476,7 @@ class ChatApp(App[None]):
                     f"Searched for: {' | '.join(answered.searched)}", classes="question"
                 )
             )
-        await reply.update(answered.text)
+        await reply.update(answered.shown)
         self._list_sources(asked, answered.cited)
 
     def _list_sources(self, asked: str, cited: list[Chunk]) -> None:
@@ -510,20 +506,10 @@ class ChatApp(App[None]):
     def text_of(self, chunk: Chunk) -> str:
         """Return the text of *chunk* to show.
 
-        A chunk of a server shows the text the server sent. A chunk with a
-        place, such as a slide, shows the text its parser gives. Any other
-        chunk shows its lines, read from the file.
+        The session decides: a server shows the text it sent, and a tree
+        here shows the text of the file. Give it the text this chat kept.
         """
-        if self._remote:
-            return (
-                self.conversation.text_of(chunk)
-                or chunk.text
-                or ("The server sent no text of this chunk.")
-            )
-        parsed = self.session.text_of(chunk) if chunk.place is not None else None
-        return parsed or load_text(
-            chunk, self.session.settings.encodings, self.session.files
-        )
+        return self.session.preview(chunk, self.conversation.text_of(chunk))
 
     def show_source(self, chunk: Chunk) -> None:
         """Show *chunk* in the preview, in the colors of the theme."""
@@ -532,7 +518,7 @@ class ChatApp(App[None]):
         syntax = Syntax(
             self.text_of(chunk),
             lexer_of(chunk),
-            theme=DARK_SYNTAX if self.current_theme.dark else LIGHT_SYNTAX,
+            theme=syntax_theme(self),
             line_numbers=True,
             start_line=chunk.start_line,
             word_wrap=True,
@@ -586,9 +572,7 @@ class ChatApp(App[None]):
 
     def action_cycle_theme(self) -> None:
         """Draw in the next registered theme, and draw the preview again."""
-        names = sorted(self.available_themes)
-        self.theme = names[(names.index(self.theme) + 1) % len(names)]
-        self.notify(f"Theme: {self.theme}")
+        next_theme(self)
         chunk = self._marked(self.query_one("#sources", OptionList).highlighted)
         if chunk is not None:
             self.show_source(chunk)
@@ -604,8 +588,7 @@ class ChatApp(App[None]):
         if chunk is None:
             self.notify("Mark a source in the list first.")
             return
-        sent = self.conversation.text_of(chunk) or chunk.text if self._remote else None
-        found = opening(chunk, remote=self._remote, text=sent)
+        found = self.session.opening(chunk, self.conversation.text_of(chunk))
         if found.file is None:
             self.notify(found.missing, severity="warning")
             return

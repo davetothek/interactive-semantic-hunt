@@ -7,14 +7,44 @@ indexes can only read, so it satisfies the reader alone, and a search
 over it needs no special case.
 """
 
-from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
-from ish.application.ranking import ResultFilter
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
+from ish.domain.stamp import FileStamp
+
+ResultFilter = Callable[[Chunk], bool] | None
+"""Say which chunks a search may return. None keeps everything."""
+
+Semantic = Callable[[Sequence[float], int, ResultFilter], list[Match]]
+"""Return the *top* chunks the filter allows, most similar first."""
+
+Lexical = Callable[[str, int, ResultFilter], list[Chunk]]
+"""Return the *top* chunks the filter allows, best lexical match first."""
+
+
+class Ranker(Protocol):
+    """Rank chunks for a query from the two orders a store gives.
+
+    Every store runs the one ranking policy of the application. The
+    composition root gives that policy to each store, so a store holds
+    no copy of it.
+    """
+
+    def __call__(
+        self,
+        query_vector: Sequence[float],
+        query_text: str,
+        limit: int,
+        keep: ResultFilter,
+        *,
+        semantic: Semantic,
+        lexical: Lexical,
+    ) -> list[Match]:
+        """Return the *limit* best matches for a query."""
+        ...
 
 
 class StoreBusy(Exception):
@@ -24,21 +54,6 @@ class StoreBusy(Exception):
     that waits without a limit cannot tell a slow index run from a
     dead one, and it reports nothing while it waits.
     """
-
-
-@dataclass(frozen=True, slots=True)
-class FileStamp:
-    """Identify a file version without reading it.
-
-    Compare the stamp a scan observes with the stamp the store holds to
-    decide whether a file needs parsing again. A file of a server may
-    also carry *version*, the name its server reads this version by,
-    such as the id of a git blob. A file on the disk carries none.
-    """
-
-    mtime_ns: int
-    size: int
-    version: str = ""
 
 
 STALE = FileStamp(mtime_ns=-1, size=-1)
@@ -171,4 +186,44 @@ class VectorStore(VectorReader, Protocol):
 
     def set_chunking(self, stamp: str) -> None:
         """Record the chunking stamp the files are read under from now on."""
+        ...
+
+
+@runtime_checkable
+class Stores(Protocol):
+    """Contract for opening the stored index of a tree, and reading several as one.
+
+    The application decides which indexes a search reads, which shared
+    store each attaches, and whether their trees nest. An adapter only
+    opens and joins what it is told.
+    """
+
+    def open(
+        self,
+        path: Path,
+        tree: Path,
+        scope: tuple[Path | None, Path | None],
+        shared: Path | None,
+        siblings: Sequence[Path],
+    ) -> VectorStore:
+        """Open the index file *path* of *tree*.
+
+        *scope* is the repository and the checkout of *tree*. *shared*
+        is the store of the vectors of that repository, and *siblings*
+        are the other indexes a sweep of it asks first. Raise
+        ``StoreBusy`` when another process holds the index.
+        """
+        ...
+
+    def federate(
+        self,
+        readers: Sequence[VectorReader],
+        scopes: Sequence[tuple[Path | None, Path | None]],
+        *,
+        disjoint: bool,
+    ) -> VectorReader:
+        """Return a reader of *readers* as one, with the scope of each.
+
+        *disjoint* says that no tree of a reader sits inside another.
+        """
         ...

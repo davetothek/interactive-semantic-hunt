@@ -21,8 +21,9 @@ from ish.adapters.vector_store.sqlite import (
     _matrix,
 )
 from ish.adapters.vector_store.sqlite import store as store_module
-from ish.application.ports.vector_store import FileStamp
+from ish.application.ranking import rank
 from ish.domain.chunk import Chunk
+from ish.domain.stamp import FileStamp
 
 STAMP = FileStamp(mtime_ns=1, size=1)
 TOWARD_F = [1.0, 0.0]
@@ -43,7 +44,7 @@ def make_chunk(name: str, line: int = 1) -> Chunk:
 
 def filled(db_path: Path, *, model: str = "model-a") -> SqliteVectorStore:
     """Open a store holding two chunks, f toward x and g toward y."""
-    store = SqliteVectorStore(db_path, model_id=model)
+    store = SqliteVectorStore(db_path, model_id=model, ranker=rank)
     store.add_vectors({"h1": TOWARD_F, "h2": TOWARD_G})
     store.set_file(
         Path("a.py"),
@@ -112,7 +113,7 @@ class TestWriting:
 
     def test_a_reader_writes_on_a_miss(self, saved: Path, db_path: Path) -> None:
         saved.unlink()
-        reader = SqliteVectorStore(db_path, model_id="model-a")
+        reader = SqliteVectorStore(db_path, model_id="model-a", ranker=rank)
         try:
             reader.search(TOWARD_F, limit=1)
             assert saved.exists()
@@ -122,7 +123,7 @@ class TestWriting:
     def test_an_empty_index_leaves_no_file(
         self, db_path: Path, matrix_path: Path
     ) -> None:
-        store = SqliteVectorStore(db_path, model_id="model-a")
+        store = SqliteVectorStore(db_path, model_id="model-a", ranker=rank)
         store.search(TOWARD_F, limit=1)
         store.close()
         assert not matrix_path.exists()
@@ -133,12 +134,12 @@ class TestWriting:
         """Another process committed, so what this store holds is old."""
         first = filled(db_path)
         first.search(TOWARD_F, limit=1)
-        other = SqliteVectorStore(db_path, model_id="model-a")
+        other = SqliteVectorStore(db_path, model_id="model-a", ranker=rank)
         other.set_file(Path("b.py"), STAMP, [(make_chunk("h", line=9), "h1")])
         first.close()
         other.close()
 
-        reader = SqliteVectorStore(db_path, model_id="model-a")
+        reader = SqliteVectorStore(db_path, model_id="model-a", ranker=rank)
         try:
             identifiers, _matrix = reader._matrix_file.map(2, reader._stamp())
             assert len(identifiers) == 3
@@ -185,7 +186,7 @@ class TestAnIndexRunLeavesTheMatrixFile:
         self, db_path: Path, matrix_path: Path
     ) -> None:
         filled(db_path).close()
-        reader = SqliteVectorStore(db_path, model_id="model-a")
+        reader = SqliteVectorStore(db_path, model_id="model-a", ranker=rank)
         try:
             mapped = reader._matrix_file.map(2, reader._stamp())
             assert mapped is not None
@@ -200,7 +201,7 @@ class TestAnIndexRunLeavesTheMatrixFile:
         written_at_close = matrix_path.read_bytes()
 
         matrix_path.unlink()
-        reader = SqliteVectorStore(db_path, model_id="model-a")
+        reader = SqliteVectorStore(db_path, model_id="model-a", ranker=rank)
         reader.search(TOWARD_F, limit=1)
         reader.close()
         assert matrix_path.read_bytes() == written_at_close
@@ -210,14 +211,14 @@ class TestAnIndexRunLeavesTheMatrixFile:
     ) -> None:
         filled(db_path).close()
         matrix_path.unlink()
-        SqliteVectorStore(db_path, model_id="model-a").close()
+        SqliteVectorStore(db_path, model_id="model-a", ranker=rank).close()
         assert not matrix_path.exists()
 
     def test_vectors_of_two_widths_leave_no_file(
         self, db_path: Path, matrix_path: Path
     ) -> None:
         """A query names the width it needs. A close has none to name."""
-        store = SqliteVectorStore(db_path, model_id="model-a")
+        store = SqliteVectorStore(db_path, model_id="model-a", ranker=rank)
         store.add_vectors({"h1": TOWARD_F, "h2": [1.0, 0.0, 0.0]})
         store.set_file(
             Path("a.py"),
@@ -230,7 +231,7 @@ class TestAnIndexRunLeavesTheMatrixFile:
     def test_a_store_whose_vectors_are_all_gone_leaves_no_file(
         self, db_path: Path, matrix_path: Path
     ) -> None:
-        store = SqliteVectorStore(db_path, model_id="model-a")
+        store = SqliteVectorStore(db_path, model_id="model-a", ranker=rank)
         store.set_file(Path("a.py"), STAMP, [])
         store.close()
         assert not matrix_path.exists()
@@ -240,7 +241,7 @@ class TestReading:
     """Verify a later process maps the file and answers from it."""
 
     def test_a_later_process_maps_the_file(self, saved: Path, db_path: Path) -> None:
-        reader = SqliteVectorStore(db_path, model_id="model-a")
+        reader = SqliteVectorStore(db_path, model_id="model-a", ranker=rank)
         try:
             identifiers, matrix = reader._scored_matrix(2)
             assert isinstance(matrix, numpy.memmap)
@@ -257,7 +258,7 @@ class TestReading:
         from_blobs = store.search([0.6, 0.8], limit=2)
         store.close()
 
-        reader = SqliteVectorStore(db_path, model_id="model-a")
+        reader = SqliteVectorStore(db_path, model_id="model-a", ranker=rank)
         try:
             from_file = reader.search([0.6, 0.8], limit=2)
         finally:
@@ -269,7 +270,7 @@ class TestReading:
     def test_the_mapped_matrix_is_kept_between_queries(
         self, saved: Path, db_path: Path
     ) -> None:
-        reader = SqliteVectorStore(db_path, model_id="model-a")
+        reader = SqliteVectorStore(db_path, model_id="model-a", ranker=rank)
         try:
             first = reader._scored_matrix(2)[1]
             second = reader._scored_matrix(2)[1]
@@ -285,7 +286,7 @@ class TestStaleness:
         self, saved: Path, db_path: Path
     ) -> None:
         """Swap the vectors behind two chunks. Every count stays the same."""
-        writer = SqliteVectorStore(db_path, model_id="model-a")
+        writer = SqliteVectorStore(db_path, model_id="model-a", ranker=rank)
         try:
             writer.set_file(
                 Path("a.py"),
@@ -298,7 +299,7 @@ class TestStaleness:
             writer.close()
 
     def test_every_write_moves_the_generation(self, db_path: Path) -> None:
-        store = SqliteVectorStore(db_path, model_id="model-a")
+        store = SqliteVectorStore(db_path, model_id="model-a", ranker=rank)
         watcher = sqlite3.connect(db_path)
 
         def generation() -> int:
@@ -326,7 +327,7 @@ class TestStaleness:
     def test_another_model_reads_its_own_blobs(
         self, saved: Path, db_path: Path
     ) -> None:
-        other = SqliteVectorStore(db_path, model_id="model-b")
+        other = SqliteVectorStore(db_path, model_id="model-b", ranker=rank)
         try:
             identifiers, _matrix = other._scored_matrix(2)
             assert len(identifiers) == 0
@@ -336,7 +337,7 @@ class TestStaleness:
         assert header["model_id"] == "model-a"
 
     def test_another_width_reads_the_blobs(self, saved: Path, db_path: Path) -> None:
-        reader = SqliteVectorStore(db_path, model_id="model-a")
+        reader = SqliteVectorStore(db_path, model_id="model-a", ranker=rank)
         try:
             with pytest.raises(ValueError, match="2-dimension"):
                 reader._scored_matrix(3)
@@ -355,7 +356,7 @@ class TestDamage:
         Take the mapped type as a default, bound when the module loads,
         so a test that replaces ``numpy.memmap`` can still name it.
         """
-        reader = SqliteVectorStore(db_path, model_id="model-a")
+        reader = SqliteVectorStore(db_path, model_id="model-a", ranker=rank)
         try:
             assert best(reader, TOWARD_G) == "g"
             assert not isinstance(reader._scored_matrix(2)[1], mapped)

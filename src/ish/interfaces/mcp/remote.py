@@ -21,6 +21,7 @@ from ish.interfaces.copies import opening
 from ish.interfaces.mcp.chats import Chats
 from ish.interfaces.mcp.protocol import Tool
 from ish.interfaces.mcp.server import (
+    NO_PATH,
     NO_RESULTS,
     about_tool,
     answer_data,
@@ -30,21 +31,18 @@ from ish.interfaces.mcp.server import (
     chat_tool,
     chats_tool,
     complete_tool,
+    found_reply,
     list_tool,
     listing_tool,
     narrowing_of,
+    noted,
+    required,
     search_tool,
     status_tool,
     turns_of,
 )
 from ish.interfaces.python.remote import RemoteIsh
 from ish.settings import Settings
-
-# A server searches its own tree, so a path of this machine means nothing there.
-NO_PATH = (
-    "The server searches its own tree, so a call takes no path. "
-    "Use under to narrow a search."
-)
 
 
 class RemoteTools:
@@ -67,7 +65,13 @@ class RemoteTools:
         return self._remote.host
 
     def search(self, arguments: Mapping[str, Any]) -> str:
-        """Return the results of the server for a query, as lines."""
+        """Return the results of the server for a query, as lines.
+
+        The server sends its text alone, so a reply with results gives no
+        entries in ``_meta``, and a client reads its lines. A reply with
+        no result gives an empty ``results``, so no client reads its prose
+        as a result.
+        """
         query = _text(arguments, "query")
         lines = self._remote.search(
             query,
@@ -75,7 +79,9 @@ class RemoteTools:
             shape=str(arguments.get("format") or ""),
             **narrowing_of(arguments),
         )
-        return lines or f"{NO_RESULTS} {query!r} on {self.host}."
+        return lines or found_reply(
+            [], None, nothing=f"{NO_RESULTS} {query!r} on {self.host}."
+        )
 
     def ask(self, arguments: Mapping[str, Any]) -> str:
         """Answer a question from the chunks of the server, as JSON.
@@ -100,7 +106,7 @@ class RemoteTools:
             copy=self._copy,
         )
         reply["server"] = {"host": self.host, "version": self._remote.version}
-        return json.dumps(reply, ensure_ascii=False)
+        return json.dumps(noted(reply, answer.note), ensure_ascii=False)
 
     def chats(self, arguments: Mapping[str, Any]) -> str:
         """List the chats kept of the server, or give one in full, as JSON."""
@@ -121,7 +127,7 @@ class RemoteTools:
             named, turn, self._remote.link, self._remote.kind_of, copy=self._copy
         )
         reply["server"] = {"host": self.host, "version": self._remote.version}
-        return json.dumps(reply, ensure_ascii=False)
+        return json.dumps(noted(reply, turn.note), ensure_ascii=False)
 
     def about(self) -> dict[str, Any]:
         """Return what the server holds: its name, its version, and its about.
@@ -222,9 +228,5 @@ def _text(arguments: Mapping[str, Any], name: str) -> str:
 
     Raise ``ValueError`` for an empty text and for any ``path``.
     """
-    if arguments.get("path"):
-        raise ValueError(NO_PATH)
-    text = str(arguments.get(name) or "").strip()
-    if not text:
-        raise ValueError(f"The {name!r} argument is required.")
-    return text
+    _no_path(arguments)
+    return required(arguments, name)

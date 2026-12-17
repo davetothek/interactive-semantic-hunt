@@ -131,13 +131,15 @@ class TestCLIEdgeCases:
 
         class Boom:
             @classmethod
-            def from_option(cls, model: str, context_tokens=None, pull=False) -> None:
+            def from_option(
+                cls, model: str, context_tokens=None, pull=False, runtime=None
+            ) -> None:
                 raise ConnectionError("Failed to connect to Ollama")
 
         monkeypatch.setitem(bootstrap.EMBEDDERS, "ollama", Boom)
         (tmp_path / "app.py").write_text("pass\n")
 
-        exit_code = main(["find stuff", str(tmp_path), "--embedder", "ollama"])
+        exit_code = main(["index", str(tmp_path), "--embedder", "ollama"])
         assert exit_code == 1
         captured = capsys.readouterr()
         assert "Failed to connect to Ollama" in captured.err
@@ -153,13 +155,15 @@ class TestCLIEdgeCases:
 
         class Boom:
             @classmethod
-            def from_option(cls, model: str, context_tokens=None, pull=False) -> None:
+            def from_option(
+                cls, model: str, context_tokens=None, pull=False, runtime=None
+            ) -> None:
                 raise ModuleNotFoundError("No module named 'sentence_transformers'")
 
         monkeypatch.setitem(bootstrap.EMBEDDERS, "st", Boom)
         (tmp_path / "app.py").write_text("pass\n")
 
-        exit_code = main(["find stuff", str(tmp_path), "--embedder", "st"])
+        exit_code = main(["index", str(tmp_path), "--embedder", "st"])
         assert exit_code == 1
         err = capsys.readouterr().err
         assert "not installed" in err
@@ -458,7 +462,9 @@ class TestRefreshReportsProgress:
         (root / "a" / "one.py").write_text("def one():\n    pass\n")
 
         said: list[Progress] = []
-        bootstrap.refresh_indexes(Settings(git=False), root, on_progress=said.append)
+        bootstrap.refresh_indexes(
+            Settings(git=False), root, on_progress=said.append, create=True
+        )
         assert any("Refreshing 1 of 1: proj" == str(step) for step in said)
         assert all(step.tree == root.resolve() for step in said)
 
@@ -667,9 +673,9 @@ class TestRefreshFromTheCommandLine:
         visited: list = []
         original = bootstrap.refresh_indexes
 
-        def watched(settings, root, on_progress=None, overrides=None):
+        def watched(settings, root, on_progress=None, overrides=None, **named):
             visited.append(root)
-            return original(settings, root, on_progress, overrides)
+            return original(settings, root, on_progress, overrides, **named)
 
         monkeypatch.setattr(bootstrap, "refresh_indexes", watched)
         assert main(["one", str(tmp_path), "--refresh", "--no-git"]) == 0
@@ -682,6 +688,7 @@ class TestRefreshFromTheCommandLine:
         monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
         self._offline(monkeypatch)
         (tmp_path / "a.py").write_text("def one():\n    pass\n")
+        assert main(["index", str(tmp_path), "--no-git"]) == 0
 
         visited: list = []
         monkeypatch.setattr(

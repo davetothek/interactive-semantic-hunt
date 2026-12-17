@@ -8,11 +8,12 @@ the adapter needs no third-party package.
 import logging
 import time
 from collections.abc import Sequence
+from pathlib import Path
 
 from ish.adapters import _http
 from ish.adapters._ollama import error_text, is_loopback, resolve_host
 from ish.adapters.embedder._prefixes import PrefixingEmbedder
-from ish.adapters.embedder._turn import Turn, default_turn
+from ish.adapters.embedder._turn import Turn
 
 log = logging.getLogger(__name__)
 
@@ -85,8 +86,8 @@ class OllamaEmbedder(PrefixingEmbedder):
         self._batch_size = max(1, batch_size)
         # The marker a query leaves, which holds a document request back.
         # Every process of the user shares one, because they share the
-        # one slot of the daemon.
-        self.turn = turn if turn is not None else default_turn()
+        # one slot of the daemon. None leaves no marker and waits for none.
+        self.turn = turn
         # The window the daemon reads of each text, or None for its own
         # default. The daemon launches an embedding model with 2048 and
         # drops what lies past the window with no signal.
@@ -94,10 +95,22 @@ class OllamaEmbedder(PrefixingEmbedder):
 
     @classmethod
     def from_option(
-        cls, model: str, context_tokens: int | None = None, *, pull: bool = False
+        cls,
+        model: str,
+        context_tokens: int | None = None,
+        *,
+        pull: bool = False,
+        runtime: Path | None = None,
     ) -> "OllamaEmbedder":
-        """Build the backend the ``model`` option names. Empty means the default."""
-        return cls(model or DEFAULT_MODEL, context_tokens=context_tokens, pull=pull)
+        """Build the backend the ``model`` option names. Empty means the default.
+
+        Share the marker of a query under *runtime* with every process of
+        the user. With no *runtime*, leave no marker.
+        """
+        turn = Turn.shared(runtime) if runtime is not None else None
+        return cls(
+            model or DEFAULT_MODEL, context_tokens=context_tokens, pull=pull, turn=turn
+        )
 
     def _embed(
         self,
@@ -115,7 +128,7 @@ class OllamaEmbedder(PrefixingEmbedder):
         items = list(texts)
         vectors: list[Sequence[float]] = []
         for start in range(0, len(items), self._batch_size):
-            if take_turns:
+            if take_turns and self.turn is not None:
                 waited = self.turn.wait()
                 if waited:
                     log.debug("Waited %.1f s for a search to go first.", waited)
@@ -130,7 +143,8 @@ class OllamaEmbedder(PrefixingEmbedder):
         back. Then send once. Somebody is watching, and a second wait of
         a minute is worse than a message that says what went wrong.
         """
-        self.turn.mark()
+        if self.turn is not None:
+            self.turn.mark()
         return self._embed(
             texts, timeout=QUERY_TIMEOUT_SECONDS, attempts=1, take_turns=False
         )

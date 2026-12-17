@@ -1,0 +1,225 @@
+"""Decide which stored indexes a search reads, a forget removes, and a sweep asks.
+
+Each decision acts on what the catalog lists, never on a walk of the
+disk. A caller lists the entries once and passes them to each function,
+because each entry costs one read of an index file.
+"""
+
+import logging
+from collections.abc import Callable, Sequence
+from pathlib import Path
+
+from ish.application.files import Files
+from ish.application.ports.index_catalog import (
+    IndexCatalog,
+    IndexEntry,
+    RepositoryCheckout,
+)
+
+log = logging.getLogger(__name__)
+
+
+# How many trees a warning names before it counts the rest.
+NAMED_TREES = 3
+
+
+def named_trees(trees: Sequence[Path]) -> str:
+    """Return the first trees of *trees* by name, and a count of the rest."""
+    shown = ", ".join(str(tree) for tree in trees[:NAMED_TREES])
+    rest = len(trees) - NAMED_TREES
+    return f"{shown}, and {rest} more" if rest > 0 else shown
+
+
+def below(entries: Sequence[IndexEntry], path: Path) -> list[IndexEntry]:
+    """Return each entry whose tree is present at or below *path*."""
+    wanted = path.resolve()
+    return [
+        e
+        for e in entries
+        if e.present and (e.tree == wanted or wanted in e.tree.parents)
+    ]
+
+
+def covering(
+    entries: Sequence[IndexEntry], path: Path, checkout: Path | None = None
+) -> IndexEntry | None:
+    """Return the entry of the nearest stored index whose tree contains *path*.
+
+    Asking about a directory inside an indexed tree should read what is
+    already there, rather than building a second index for it. Prefer
+    the closest ancestor, which describes the path best.
+
+    A worktree kept under the main checkout lies inside its tree and is
+    another checkout all the same. Name the *checkout* of *path*, and an
+    index of another checkout does not cover it.
+    """
+    wanted = path.resolve()
+    best: IndexEntry | None = None
+    for entry in entries:
+        if not entry.present or entry.tree not in wanted.parents:
+            continue
+        if (
+            checkout is not None
+            and entry.checkout is not None
+            and entry.checkout != checkout
+        ):
+            continue
+        if best is None or len(entry.tree.parts) > len(best.tree.parts):
+            best = entry
+    return best
+
+
+def indexes_for(
+    entries: Sequence[IndexEntry], path: Path, identity: RepositoryCheckout
+) -> list[IndexEntry]:
+    """Return the stored indexes a search of *path* reads.
+
+    Take every index whose tree sits at or below *path*, except the
+    indexes of another checkout of the same repository. A worktree kept
+    under the main checkout, as ``.claude/worktrees/`` keeps them, would
+    otherwise join every search of the main tree and answer with the
+    same chunk once more for each checkout. An index of another
+    repository inside the tree, such as a submodule, stays: it holds
+    other text. A path inside no checkout reads them all, and the reader
+    shows each chunk once.
+
+    *identity* is the repository and the checkout *path* belongs to.
+    """
+    found = below(entries, path)
+    repository, checkout = identity
+    if checkout is None:
+        return found
+    return [
+        e
+        for e in found
+        if e.checkout is None or e.checkout == checkout or e.repository != repository
+    ]
+
+
+def stored_trees(
+    entries: Sequence[IndexEntry],
+    root: Path,
+    identity: RepositoryCheckout,
+    *,
+    federate: bool,
+) -> dict[Path, Path | None]:
+    """Return each stored tree a search of *root* reads, with its repository.
+
+    Take the stored indexes a search of *root* reads. With none, take
+    *root* itself, whose index a search reads or a build writes. A
+    caller asks which of them a server keeps current. With *federate*
+    off, a search reads *root* alone.
+    """
+    resolved = root.resolve()
+    own = {resolved: identity[0]}
+    if not federate:
+        return own
+    found = {e.tree: e.repository for e in indexes_for(entries, resolved, identity)}
+    return found or own
+
+
+def sources_beside(
+    entries: Sequence[IndexEntry],
+    resolved: Path,
+    files: Files,
+    *,
+    federate: bool,
+) -> dict[Path, Path]:
+    """Return the index of each named source that a search of *resolved* adds.
+
+    Map the tree of each source to its index file. A search of the disk
+    reads each source and place of *files* that has an index, beside
+    its own, except a place that holds *resolved*: the search asked for
+    a part of it. A search of a folder of names reads each source and
+    place in the folder. A search inside a tree on a server reads that
+    tree alone, and a search with *federate* off reads no index but its
+    own. The search, its status, and its filter all ask here, so they
+    name the same indexes.
+    """
+    if not federate or files.mount_of(resolved) is not None:
+        return {}
+    if files.virtual(resolved):
+        wanted = set(files.held_by(resolved))
+    else:
+        wanted = {
+            root
+            for root in files.named
+            if not (root == resolved or root in resolved.parents)
+        }
+    return {e.tree: e.path for e in entries if e.present and e.tree in wanted}
+
+
+# Delete the vectors of a shared store that no index names. The first
+# entry opens the store, and the others are the indexes it asks first.
+Prune = Callable[[IndexEntry, Sequence[IndexEntry]], int]
+
+
+def forget_index(catalog: IndexCatalog, path: Path) -> dict[Path, list[Path]]:
+    """Remove the stored index of every tree at or under *path*.
+
+    Return the files removed, by tree. A worktree indexes the subtrees
+    that matter, not its top, so the path of a worktree has to reach the
+    indexes below it. Raise ``LookupError`` when no index describes a
+    tree there. Leave the vectors where they are. A checkout at an older
+    commit still needs the vectors of text the main checkout has since
+    changed, and a vector costs a second of embedding to make again.
+    Sweeping is a separate act, through ``sweep_vectors()``.
+    """
+    resolved = path.resolve()
+    entries = sorted(
+        (e for e in catalog.entries() if e.tree.is_relative_to(resolved)),
+        key=lambda e: e.tree,
+    )
+    if not entries:
+        raise LookupError(f"No stored index describes {resolved} or a tree under it.")
+    removed: dict[Path, list[Path]] = {}
+    for entry in entries:
+        removed[entry.tree] = catalog.forget(entry)
+        log.info(
+            "Removed the index of %s: %d file(s).",
+            entry.tree,
+            len(removed[entry.tree]),
+        )
+    for repository in sorted({e.repository for e in entries if e.repository}):
+        log.info(
+            "The vectors stay in %s. Sweep them on purpose with --sweep.",
+            catalog.shared_store_for(repository),
+        )
+    return removed
+
+
+def sweep_vectors(
+    catalog: IndexCatalog,
+    path: Path,
+    identity_of: Callable[[Path], RepositoryCheckout],
+    prune: Prune,
+) -> int:
+    """Delete the vectors no index of the repository of *path* references.
+
+    Return how many went. Raise ``LookupError`` when no index belongs to
+    that repository, or, outside one, when no index describes the tree.
+    Every index of the repository is asked first, those whose tree is
+    gone included, so nothing an index still names is taken. Measured
+    on one firmware tree, the vectors no index referenced were what a
+    worktree at an older commit reused: sweeping them took its reuse
+    from 100 % to 87 %. Hence a sweep happens only when asked for.
+    """
+    resolved = path.resolve()
+    known = catalog.entries()
+    repository, _checkout = identity_of(resolved)
+    if repository is None:
+        members = [e for e in known if e.tree == resolved]
+        if not members:
+            raise LookupError(
+                f"No stored index describes {resolved}, and it is in no repository."
+            )
+    else:
+        members = [e for e in known if e.repository == repository]
+        if not members:
+            raise LookupError(
+                f"No stored index belongs to the repository of {resolved}."
+            )
+    keeper, *others = members
+    swept = prune(keeper, others)
+    log.info("Swept %d vector(s) no index references.", swept)
+    return swept

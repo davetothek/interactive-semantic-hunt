@@ -3,7 +3,7 @@
 import * as assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { answerName, answerOf, askArgs, remoteAskArgs, run } from "../src/ask";
+import { answerName, answerOf, askArgs, PARTIAL_NOTE, remoteAskArgs, run } from "../src/ask";
 
 /** Run a line of JavaScript as the command, in place of ish. */
 function script(body: string, signal?: AbortSignal) {
@@ -24,6 +24,17 @@ test("an answer is the text on stdout", () => {
 test("a question the documents do not cover still has an answer", () => {
   const outcome = { code: 2, stdout: "# q\n\n## Closest sources\n", stderr: "", cancelled: false };
   assert.deepEqual(answerOf(outcome), { markdown: "# q\n\n## Closest sources" });
+});
+
+test("a partial answer carries its note", () => {
+  const outcome = { code: 3, stdout: "# q\n\nAn answer.\n", stderr: "warning\n", cancelled: false };
+  assert.deepEqual(answerOf(outcome), { markdown: "# q\n\nAn answer.", note: PARTIAL_NOTE.here });
+});
+
+test("a partial answer of the server carries the note of the server", () => {
+  const outcome = { code: 3, stdout: "# q\n\nAn answer.\n", stderr: "warning\n", cancelled: false };
+  assert.deepEqual(answerOf(outcome, true), { markdown: "# q\n\nAn answer.", note: PARTIAL_NOTE.server });
+  assert.match(PARTIAL_NOTE.server, /ish remote ask/);
 });
 
 test("no text gives the last line of stderr as the reason", () => {

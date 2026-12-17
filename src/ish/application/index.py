@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ish.application.ports.embedder import Embedder
-from ish.application.ports.vector_store import STALE, FileStamp, VectorStore
+from ish.application.ports.vector_store import STALE, VectorStore
 from ish.application.progress import (
     DISCOVER,
     EMBED,
@@ -25,8 +25,24 @@ from ish.application.progress import (
 from ish.application.scan import Scan
 from ish.application.windows import windows
 from ish.domain.chunk import Chunk
+from ish.domain.stamp import FileStamp
 
 log = logging.getLogger(__name__)
+
+
+def no_index(tree: Path, *, on_a_server: bool = False, building: bool = False) -> str:
+    """Return what a read of *tree* says when no index of it is stored.
+
+    Every interface shows this text, so a search, a listing, and a check
+    name the same command. Only a refresh reads a tree *on_a_server*.
+    With *building*, an ``ish-serve`` builds the index now, so the text
+    asks for no second build.
+    """
+    if building:
+        return f"{tree} has no index yet. ish-serve is building it."
+    command = f"ish --refresh {tree}" if on_a_server else f"ish index {tree}"
+    return f"{tree} has no index yet. Run {command} to make one."
+
 
 # Store vectors this many at a time, and write the rows of every file
 # whose vectors are all stored right after. A first index of a large

@@ -1,0 +1,145 @@
+"""The home of what the views of the window share.
+
+The window holds the session, the side the views read, the workers, the
+status line, the filters, and the settings. Each view receives the window
+as a ``Home`` and reads only what the protocol names. A view never
+reaches into another view: what two views do together goes through a
+method of the home.
+"""
+
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Protocol
+
+from ish.domain.chunk import Chunk
+from ish.interfaces.python.session import Session
+from ish.interfaces.worker import DaemonWorker
+
+if TYPE_CHECKING:
+    # Names for the type checker alone. A window of this machine never
+    # loads the client of a server.
+    from ish.interfaces.python.api import Ish
+    from ish.interfaces.python.remote import RemoteIsh
+
+
+class View(Protocol):
+    """What the window asks of each view."""
+
+    def build(self) -> None:
+        """Add the widgets of the view to the page."""
+        ...
+
+    def forget(self, *, tree: bool) -> None:
+        """Drop what the view holds of a tree before, or of a side when not *tree*."""
+        ...
+
+
+class Home(Protocol):
+    """What a view of the window may read and call."""
+
+    # The session of this machine. A view calls what ``Session`` leaves
+    # out: the path, the search, the listing, the status, the keepers,
+    # the index run, and the completion of a filter word.
+    session: "Ish"
+    config_path: Path
+    native: bool
+    # The trees opened last, newest first. The first is the one open now.
+    trees: list[str]
+    # The session of the server, set while ``remote_on`` holds. A view
+    # calls what ``Session`` leaves out: the host, the search, and a tool.
+    remote: "RemoteIsh | None"
+    remote_on: bool
+    status: Any
+    # The icon bar of the views, whose value is the view shown.
+    tabs: Any
+    # The button that offers a newer ish.
+    update_button: Any
+    limit: int
+    # Whether the stored index is readable.
+    stored: bool
+    # The text of a partial answer, which each local search shows.
+    note: str | None
+    indexer: DaemonWorker
+    lister: DaemonWorker
+    # The types and labels chosen in the filters, of the side shown.
+    types: list[str]
+    labels: list[str]
+    # The text of each source a server sent, by its chunk.
+    source_texts: dict[Chunk, str]
+
+    @property
+    def source(self) -> Session:
+        """Return the session the views read: the server, or this machine."""
+        ...
+
+    def filters_row(self, view: str) -> None:
+        """Add the type and label filters, which every view shares."""
+        ...
+
+    def filter_words(self) -> str:
+        """Return the chosen filters as the words a query writes them in."""
+        ...
+
+    def set_remote(self, on: bool, *, keep: bool = True) -> None:
+        """Read the server when *on*, or this machine, and search again."""
+        ...
+
+    async def search_again(self) -> None:
+        """Search again for the query of the Search view."""
+        ...
+
+    def add_launcher(self) -> None:
+        """Put a launcher of the tree in the menu, and say where it is."""
+        ...
+
+    def save_mode(self, mode: str) -> None:
+        """Show the theme in *mode*, and write it to the config file."""
+        ...
+
+    def show_mode(self, mode: str) -> None:
+        """Show the theme in *mode*."""
+        ...
+
+    def show_scheme(self, name: str) -> None:
+        """Show the window in color scheme *name*."""
+        ...
+
+    def show_code_style(self, name: str) -> None:
+        """Show code in Pygments style *name*."""
+        ...
+
+    def forget_remote(self) -> None:
+        """Drop the client of the server, so the next read builds one again."""
+        ...
+
+    async def open_tree(self, tree: Path) -> None:
+        """Read *tree* from now on, in place of the tree open now."""
+        ...
+
+    def ask_sign_in(self) -> None:
+        """Ask the person to sign in to the server."""
+        ...
+
+    def source_html(self, chunk: Chunk) -> str:
+        """Return the source of *chunk* as highlighted HTML."""
+        ...
+
+    def open_in_editor(self, chunk: Chunk) -> None:
+        """Open *chunk* in the editor, or say why it cannot."""
+        ...
+
+
+def needs_login(exc: BaseException) -> bool:
+    """Return True when *exc* says the person must sign in to the server.
+
+    The client of a server names ``ish remote login`` in each error that
+    a sign-in mends: no token yet, and a login the server refused.
+    """
+    return "ish remote login" in str(exc)
+
+
+def short_path(path: Path) -> str:
+    """Return *path* with the home directory written as ``~``."""
+    home = Path.home()
+    if path == home or path.is_relative_to(home):
+        return "~/" + str(path.relative_to(home)) if path != home else "~"
+    return str(path)

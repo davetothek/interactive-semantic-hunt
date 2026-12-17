@@ -133,9 +133,53 @@ test("stop rejects what is in flight", async () => {
 test("search returns only result lines", async () => {
   const server = fake();
   try {
-    const lines = await server.search("parse config", "/tree", 40);
-    assert.equal(lines.length, 2);
-    assert.match(lines[0], /^\[0\.71\]/);
+    const found = await server.search("parse config", "/tree", 40);
+    assert.equal(found.lines.length, 2);
+    assert.match(found.lines[0], /^\[0\.71\]/);
+    // A full answer, and an old server, give no note.
+    assert.equal(found.note, undefined);
+  } finally {
+    server.stop();
+  }
+});
+
+test("search gives the note of a partial answer from _meta, apart from the lines", async () => {
+  const server = fake();
+  try {
+    assert.deepEqual(await server.search("partial", "/tree", 40), {
+      lines: ["[0.60] w.py:1-2  function  walrus"],
+      note: "no index here",
+    });
+  } finally {
+    server.stop();
+  }
+});
+
+test("search with no result gives no line, whatever the prose looks like", async () => {
+  const server = fake();
+  try {
+    assert.deepEqual(await server.search("foo:1:2:", "/tree", 40), { lines: [] });
+  } finally {
+    server.stop();
+  }
+});
+
+test("search reads the results from _meta, not from the text", async () => {
+  const server = fake();
+  try {
+    assert.deepEqual(await server.search("bracket", "/tree", 40), {
+      lines: ["[0.60] w.py:1-2  function  walrus"],
+      note: "[a note]",
+    });
+  } finally {
+    server.stop();
+  }
+});
+
+test("search of a tree that reaches nothing rejects with the text", async () => {
+  const server = fake();
+  try {
+    await assert.rejects(server.search("nothing", "/tree", 40), /ish has no index of \/tree\./);
   } finally {
     server.stop();
   }

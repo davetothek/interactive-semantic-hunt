@@ -10,10 +10,18 @@ class StubBackend:
     """Stand in for a backend in the registry, without a model or a daemon."""
 
     @classmethod
-    def from_option(cls, model: str, context_tokens=None, pull=False):
+    def from_option(cls, model: str, context_tokens=None, pull=False, runtime=None):
         from unittest.mock import MagicMock
 
         return MagicMock(model_name=f"stub:{model}")
+
+
+@pytest.fixture(autouse=True)
+def indexed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Read the tree as indexed. The mocked search stores no index to find."""
+    from ish.interfaces.python.api import Ish
+
+    monkeypatch.setattr(Ish, "no_index", lambda self: None)
 
 
 @pytest.fixture()

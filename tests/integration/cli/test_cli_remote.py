@@ -460,10 +460,11 @@ class TestChat:
         monkeypatch.setattr(
             chat,
             "in_a_window",
-            lambda session, **kw: opened.append(kw) or 0,
+            lambda session, **kw: opened.append({"session": session, **kw}) or 0,
         )
         assert run(["remote", "chat", "--label", "specs"]) == 0
-        assert opened[0]["remote"] is True
+        # The window gets the session of the server, which shows its texts.
+        assert type(opened[0]["session"]).__name__ == "RemoteIsh"
         assert tuple(opened[0]["narrowing"]["label"]) == ("specs",)
 
     def test_a_chat_with_the_server(self, served: Served, monkeypatch, capsys) -> None:
@@ -521,3 +522,77 @@ class TestChat:
         monkeypatch.chdir(tmp_path)
         assert run(["remote", "chat", "--url", "ftp://docs.example.invalid/mcp"]) == 1
         assert "not an http or https URL" in caplog.text
+
+
+NOTE = "The tree of the server has no index. This answer reads the sources beside it."
+
+
+@pytest.fixture()
+def partial(served: Served, monkeypatch) -> Served:
+    """Make the server answer as for a tree with no index, from the sources beside."""
+    from ish.interfaces.mcp import server as server_module
+
+    reading = server_module.IshTools._reading
+
+    def beside(self, root):
+        session, _note = reading(self, root)
+        return session, NOTE
+
+    monkeypatch.setattr(server_module.IshTools, "_reading", beside)
+    return served
+
+
+class TestThePartialAnswerOfAServer:
+    """A server sends the text of a partial answer, and ish remote shows it."""
+
+    def test_ask_shows_the_note_and_exits_three(
+        self, partial: Served, monkeypatch, capsys, caplog
+    ) -> None:
+        _model(monkeypatch, FakeModel())
+        assert run(["remote", "ask", QUESTION]) == 3
+        assert ANSWER in capsys.readouterr().out
+        assert NOTE in caplog.text
+
+    def test_ask_of_a_server_that_sends_no_note_shows_none(
+        self, served: Served, monkeypatch, capsys, caplog
+    ) -> None:
+        _model(monkeypatch, FakeModel())
+        assert run(["remote", "ask", QUESTION]) == 0
+        assert "sources beside" not in caplog.text
+
+    @pytest.mark.parametrize(("fixture", "shown"), [("partial", 1), ("served", 0)])
+    def test_chat_shows_the_note_once(
+        self, fixture: str, shown: int, request, monkeypatch, caplog
+    ) -> None:
+        request.getfixturevalue(fixture)
+        _model(monkeypatch, FakeModel())
+        left = [QUESTION, "and then?"]
+        monkeypatch.setattr(
+            "builtins.input",
+            lambda prompt: left.pop(0) if left else (_ for _ in ()).throw(EOFError()),
+        )
+        assert run(["remote", "chat"]) == 0
+        assert caplog.text.count(NOTE) == shown
+
+
+class TestAnAnswerOfAServerReadsNoFileHere:
+    """A chunk of a server holds the path of the server, not a path of this disk."""
+
+    def test_a_file_here_of_the_same_path_is_not_read(
+        self, served: Served, tmp_path, monkeypatch, capsys
+    ) -> None:
+        local = tmp_path / "docs"
+        local.mkdir()
+        (local / "boot.md").write_text("# Watchdog\n\nLOCAL COPY of the watchdog.\n")
+        read: list[str] = []
+
+        class Reading(FakeModel):
+            def answer(self, question, sources, on_block=None, conversation=""):
+                read.extend(source.text for source in sources)
+                return super().answer(question, sources, on_block, conversation)
+
+        _model(monkeypatch, Reading())
+        assert run(["remote", "ask", QUESTION]) == 0
+        assert any("The watchdog resets the board." in text for text in read)
+        assert not any("LOCAL COPY" in text for text in read)
+        assert "LOCAL COPY" not in capsys.readouterr().out

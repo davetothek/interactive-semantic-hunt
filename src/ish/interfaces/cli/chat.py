@@ -31,10 +31,12 @@ from ish.application.ports.chat_store import StoredChat
 from ish.domain.chunk import Chunk
 from ish.interfaces import chat_log
 from ish.interfaces.busy import Ticker
-from ish.interfaces.cli.stream import StreamedAnswer
 from ish.interfaces.cli.terminal import MAX_WIDTH, grey, rendered, tui_theme
-from ish.interfaces.copies import opening
+from ish.interfaces.conversation import start_chat
 from ish.interfaces.format import display_path, format_chat
+from ish.interfaces.log import resolve_color
+from ish.interfaces.python.session import Session
+from ish.interfaces.stream import StreamedAnswer
 from ish.settings import Settings
 
 log = logging.getLogger("ish.cli")
@@ -111,7 +113,7 @@ class _Loop:
 
     def __init__(
         self,
-        session: Any,
+        session: Session,
         chat: Chat,
         ticker: list[Ticker],
         *,
@@ -133,6 +135,10 @@ class _Loop:
         self.listed: list[StoredChat] = []
         # What shows the full reply that runs as the model writes it.
         self.stream: StreamedAnswer | None = None
+        # The text of a partial answer that a person saw last. A program
+        # of this tree shows it before the chat starts. A server sends it
+        # with the first search.
+        self.noted = session.reach().missing
 
     def reply(self, run: Callable[[], Turn], *, question: str, full: bool) -> None:
         """Run one reply behind a busy line, and print it, or why it failed.
@@ -158,6 +164,10 @@ class _Loop:
             log.debug("Traceback:", exc_info=True)
             return
         self.ticker[0].stop()
+        if turn.note != self.noted:
+            self.noted = turn.note
+            if turn.note:
+                log.warning("%s", turn.note)
         if turn.searched and turn.searched != (turn.question,):
             # A follow-up searched for what a model wrote. Show it, so a
             # person can tell why the reply read what it read.
@@ -216,9 +226,10 @@ class _Loop:
         """Open source N of the last reply in the editor, or show its link.
 
         A source on this machine opens at its first line in ``$VISUAL`` or
-        ``$EDITOR``. A source of a server has no file here, so its text
-        opens from a copy. With no editor, or with no text, show where
-        the source is instead. A source with no link, such as a file of a
+        ``$EDITOR``, and the session says where any other source opens: a
+        source of a server opens from a copy of its text. With no editor,
+        with no text, or for a file that opens in its own program, show
+        where the source is instead. A source with no link, such as a file of a
         tree on a host ish does not know, shows its path.
         """
         if not self.cited:
@@ -237,11 +248,14 @@ class _Loop:
         if editor and parts is not None and parts.scheme == "file":
             self._edit(editor, unquote(parts.path), chunk.start_line)
             return
-        text = self.session.text_of(chunk) if editor else None
-        found = opening(chunk, remote=True, text=text)
-        if editor and found.file is not None:
-            self._edit(editor, str(found.file), found.line)
-            return
+        if editor:
+            found = self.session.opening(chunk)
+            # A file that opens in its own program shows its link instead.
+            if found.file is not None and not found.own_program:
+                self._edit(editor, str(found.file), found.line)
+                return
+            if found.missing:
+                sys.stderr.write(f"{found.missing}\n")
         if url:
             sys.stdout.write(f"{url}\n")
             return
@@ -272,29 +286,58 @@ def on_a_terminal() -> bool:
     return sys.stdin.isatty() and sys.stdout.isatty()
 
 
+def run(
+    session: Session,
+    settings: Settings,
+    *,
+    full: bool,
+    terminal: bool,
+    narrowing: Mapping[str, object] | None = None,
+    chosen: Mapping[str, Sequence[str]] | None = None,
+) -> int:
+    """Run the chat on *session*: the window on a *terminal*, else the line loop.
+
+    ``ish chat`` and ``ish remote chat`` both start here. The window lists
+    the sources apart, so it gives the full answer. The line loop gives
+    the brief answer unless *full* asks for the full one.
+    """
+    from ish.interfaces.cli.main import report_step
+
+    if terminal:
+        return in_a_window(session, brief=False, narrowing=narrowing, chosen=chosen)
+    return converse(
+        session,
+        brief=not full,
+        narrowing=narrowing,
+        report=report_step,
+        color=resolve_color(settings.color, sys.stdout),
+        render=sys.stdout.isatty(),
+    )
+
+
 def in_a_window(
-    session: Any,
+    session: Session,
     *,
     brief: bool,
     narrowing: Mapping[str, object] | None = None,
     chosen: Mapping[str, Sequence[str]] | None = None,
-    remote: bool = False,
 ) -> int:
     """Run the chat of the TUI on *session* until the person quits it.
 
+    Return 130 when Ctrl-C ended it, and 0 for /quit or Ctrl-Q.
     *chosen* holds the types and labels that start ticked.
     """
     from ish.interfaces.tui.chat import ChatApp
 
-    ChatApp(
+    app = ChatApp(
         session,
         brief=brief,
         narrowing=narrowing,
         chosen=chosen,
-        remote=remote,
         theme=tui_theme(session.settings.tui_theme),
-    ).run()
-    return 0
+    )
+    app.run()
+    return app.return_code or 0
 
 
 def for_chat(settings: Settings) -> Settings:
@@ -312,7 +355,7 @@ def for_chat(settings: Settings) -> Settings:
 
 
 def converse(
-    session: Any,
+    session: Session,
     *,
     brief: bool,
     report: Callable[[Ticker, Any], None],
@@ -358,15 +401,14 @@ def converse(
     settings = session.settings
 
     def start(prior: str = "", conversation: str = "") -> Chat:
-        return Chat(
+        # The models are built above, so a missing one ends the chat at once.
+        return start_chat(
+            session,
             ask,
             brief=brief,
-            write_query=session.query_for,
-            budget_tokens=settings.chat_history_tokens,
-            query_tokens=settings.chat_query_tokens,
-            on_turn=chat_log.recorder(session),
             prior=prior,
             conversation=conversation,
+            prepared=True,
         )
 
     loop = _Loop(
@@ -384,9 +426,14 @@ def converse(
     while True:
         try:
             line = read(PROMPT).strip()
-        except (EOFError, KeyboardInterrupt):
+        except EOFError:
             sys.stdout.write("\n")
             return 0
+        except KeyboardInterrupt:
+            # Ctrl-C at the prompt ends the program, as it ends ish ask.
+            # Ctrl-C during a reply stops that reply alone, in reply().
+            sys.stdout.write("\n")
+            return 130
         if not line:
             continue
         if terminal and color:

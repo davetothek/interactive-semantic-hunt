@@ -34,7 +34,7 @@ from ish.adapters.file_source.git._pack import (
 )
 from ish.adapters.file_source.git._transport import HttpGit
 from ish.application.ports.file_source import FileSourceError
-from ish.application.ports.vector_store import FileStamp
+from ish.domain.stamp import FileStamp
 
 log = logging.getLogger(__name__)
 

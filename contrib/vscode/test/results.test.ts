@@ -1,7 +1,7 @@
 import * as assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { iconFor, parseResult, parseResults } from "../src/results";
+import { iconFor, noteOnce, parseResult, parseResults } from "../src/results";
 
 test("a plain result line is read apart", () => {
   assert.deepEqual(parseResult("[0.71] src/app.py:14-31  function  parse_config"), {
@@ -47,4 +47,17 @@ test("a kind maps to an icon", () => {
   assert.equal(iconFor("method"), "symbol-method");
   assert.equal(iconFor("section"), "book");
   assert.equal(iconFor("mapping"), "symbol-misc");
+});
+
+test("a picker session keeps each note once", () => {
+  const fresh = noteOnce();
+  assert.deepEqual(fresh(["no index here"]), ["no index here"]);
+  assert.deepEqual(fresh(["no index here"]), []);
+  assert.deepEqual(fresh(["no index here", "another"]), ["another"]);
+  assert.deepEqual(fresh([]), []);
+});
+
+test("a new picker session shows the note again", () => {
+  noteOnce()(["no index here"]);
+  assert.deepEqual(noteOnce()(["no index here"]), ["no index here"]);
 });

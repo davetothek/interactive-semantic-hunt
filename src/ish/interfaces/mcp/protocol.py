@@ -30,6 +30,22 @@ METHOD_NOT_FOUND = -32601
 INTERNAL_ERROR = -32603
 
 
+class Reply(str):
+    """The text of a tool result, with the ``_meta`` a client reads apart from it.
+
+    A handler returns a ``Reply`` in place of a plain string when an
+    editor client must find a part of the reply without reading the text.
+    A host that knows no ``_meta`` reads the text alone.
+    """
+
+    meta: dict[str, Any]
+
+    def __new__(cls, text: str, meta: Mapping[str, Any]) -> "Reply":
+        reply = super().__new__(cls, text)
+        reply.meta = dict(meta)
+        return reply
+
+
 class Tool:
     """One callable the host may invoke."""
 
@@ -176,7 +192,13 @@ class Server:
             log.exception("Tool %s failed", name)
             return _tool_error(str(exc))
 
-        return {"content": [{"type": "text", "text": text}], "isError": False}
+        result: dict[str, Any] = {
+            "content": [{"type": "text", "text": str(text)}],
+            "isError": False,
+        }
+        if isinstance(text, Reply):
+            result["_meta"] = text.meta
+        return result
 
 
 class _MethodNotFound(Exception):

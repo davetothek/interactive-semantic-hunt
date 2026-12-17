@@ -14,8 +14,7 @@ import logging
 from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 
-from ish.application.ports.vector_store import VectorReader
-from ish.application.ranking import ResultFilter
+from ish.application.ports.vector_store import ResultFilter, VectorReader
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 

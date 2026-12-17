@@ -41,6 +41,7 @@ from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from ish.adapters.vector_store._words import split_identifier
 from ish.adapters.vector_store.sqlite._matrix import (
     MATRIX_SUFFIX,
     MatrixFile,
@@ -58,11 +59,16 @@ from ish.adapters.vector_store.sqlite._schema import (
     VECTORS_VERSION,
     WINDOWS_SCHEMA,
 )
-from ish.application.ports.vector_store import STALE, FileStamp, StoreBusy
-from ish.application.ranking import ResultFilter, rank, split_identifier
+from ish.application.ports.vector_store import (
+    STALE,
+    Ranker,
+    ResultFilter,
+    StoreBusy,
+)
 from ish.domain.chunk import Chunk
 from ish.domain.location import location_from_dict
 from ish.domain.match import Match
+from ish.domain.stamp import FileStamp
 
 log = logging.getLogger(__name__)
 
@@ -195,6 +201,7 @@ class SqliteVectorStore:
         checkout: Path | None = None,
         shared: Path | None = None,
         siblings: Sequence[Path] = (),
+        ranker: Ranker,
     ) -> None:
         """Open the index at *db_path* for the tree at *root*.
 
@@ -208,7 +215,9 @@ class SqliteVectorStore:
         moved its vectors into a shared store reaches it again on its
         own. *siblings* names the other indexes of the repository, which
         a sweep of the shared store asks before it deletes anything.
+        *ranker* is the ranking policy a search runs.
         """
+        self._rank = ranker
         self._model_id = model_id
         self._path = db_path
         self._identity = {
@@ -864,7 +873,7 @@ class SqliteVectorStore:
         keep: ResultFilter = None,
     ) -> Sequence[Match]:
         """Rank chunks by vector similarity, fused with a lexical order."""
-        return rank(
+        return self._rank(
             query_vector,
             query_text,
             limit,

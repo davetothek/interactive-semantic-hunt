@@ -2,11 +2,12 @@
 name: check
 description: >-
   Run every check the way CI runs it: ruff lint, ty typecheck, the test suite
-  at its 100 percent coverage gate, and the hook tests. As root it runs the
+  at its 100 percent coverage gate, and the hook tests, and the tests of the
+  Neovim client when a change touches it. As root it runs the
   suite as an unprivileged user, because the permission tests pass for the
   wrong reason as root. Use it before saying any change is done, and whenever
   the user asks to run the tests or checks.
-allowed-tools: Bash(uv run *), Bash(bash .claude/skills/check/*), Bash(id *)
+allowed-tools: Bash(uv run *), Bash(bash .claude/skills/check/*), Bash(id *), Bash(command -v nvim*)
 ---
 
 # Check
@@ -35,6 +36,17 @@ Then the hooks:
 ```
 uv run poe hooks
 ```
+
+When the change touches `src/ish/interfaces/clients/nvim/`, also run the
+tests of the Neovim client. They need `nvim` on PATH. `poe check` leaves
+them out, and the `nvim` job of CI runs them:
+
+```
+command -v nvim && uv run poe nvim
+```
+
+With no `nvim` on PATH, report the step as not run, and say that the
+`nvim` job of CI runs it.
 
 ## When something fails
 

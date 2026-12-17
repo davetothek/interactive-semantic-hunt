@@ -92,9 +92,12 @@ end
 
 -- Ask each chosen server for *text*, and hand the lines to *done* when
 -- all have answered: the lines of this tree first, then the server's.
+-- The second argument of *done* holds the note of each server that gave
+-- one, in the same order.
 local function search_all(server, choice, text, opts, done)
   local wanted = (choice.use_local and 1 or 0) + (choice.use_remote and 1 or 0)
   local found = { here = {}, there = {} }
+  local said = {}
   local function answered()
     wanted = wanted - 1
     if wanted > 0 then
@@ -104,19 +107,43 @@ local function search_all(server, choice, text, opts, done)
     for _, line in ipairs(found.there) do
       table.insert(lines, mark_remote(line))
     end
-    done(lines)
+    local notes = {}
+    for _, side in ipairs({ 'here', 'there' }) do
+      if said[side] then
+        table.insert(notes, said[side])
+      end
+    end
+    done(lines, notes)
   end
   if choice.use_local then
-    server.search(text, opts, function(lines)
-      found.here = lines
+    server.search(text, opts, function(lines, note)
+      found.here, said.here = lines, note
       answered()
     end)
   end
   if choice.use_remote then
-    server.remote.search(text, opts, function(lines)
-      found.there = lines
+    server.remote.search(text, opts, function(lines, note)
+      found.there, said.there = lines, note
       answered()
     end)
+  end
+end
+
+-- Make the function that shows the note of a search, once for each text
+-- in one picker session. A note comes with each keystroke, and one
+-- notice is enough. Return the notes that are new.
+local function noter()
+  local told = {}
+  return function(notes)
+    local new = {}
+    for _, note in ipairs(notes) do
+      if not told[note] then
+        told[note] = true
+        table.insert(new, note)
+        vim.notify('ish: ' .. note, vim.log.levels.WARN)
+      end
+    end
+    return new
   end
 end
 
@@ -126,6 +153,55 @@ end
 local function unrender(entry)
   local plain = require('fzf-lua.utils').strip_ansi_coloring(entry)
   return (plain:gsub(RANK, ''))
+end
+
+-- Whether *entry* of the picker is a result, with a path and a place.
+-- A note is prose, and no action may read it as a file.
+local function is_result(entry)
+  return require('utils.ish_server').is_result(unrender(entry))
+end
+
+-- The name fzf-lua shows for *action* in its header and help. It finds
+-- the name of one of its own actions by identity, so a wrapper has to
+-- carry the name as `desc`.
+local function action_name(action)
+  local ok, config = pcall(require, 'fzf-lua.config')
+  if ok and type(config) == 'table' and config.get_action_helpstr then
+    return config.get_action_helpstr(action)
+  end
+end
+
+-- Wrap each action of *actions* so that it gets only the results of a
+-- selection, and does nothing when the selection holds none. Every
+-- action of the picker goes through here, so a selected note opens no
+-- file. *prose* holds each line the picker wrote as a note, so a note
+-- that looks like a place opens nothing either. fzf-lua gives an action
+-- as a function or as a table with `fn`. An action with `reuse`, such
+-- as the toggle of hidden files, reads no selection, so it stays as it is.
+local function results_only(actions, prose)
+  prose = prose or {}
+  local function kept_entry(entry)
+    return not prose[unrender(entry)] and is_result(entry)
+  end
+  local guarded = {}
+  for key, action in pairs(actions or {}) do
+    local spec = type(action) == 'table' and action or { fn = action }
+    if type(spec.fn) ~= 'function' or spec.reuse then
+      guarded[key] = action
+    else
+      local fn = spec.fn
+      guarded[key] = vim.tbl_extend('force', spec, {
+        fn = function(selected, o)
+          local kept = vim.tbl_filter(kept_entry, selected or {})
+          if #kept > 0 then
+            return fn(kept, o)
+          end
+        end,
+        desc = spec.desc or action_name(action),
+      })
+    end
+  end
+  return guarded
 end
 
 -- How often to ask what the index is doing, while it is doing it.
@@ -304,6 +380,8 @@ function M._pick(server, choice, opts)
     watch(server, opts.cwd)
   end
 
+  local tell = noter()
+  local prose = {}
   require('fzf-lua').fzf_live(function(query)
     local text = query_text(query)
     if text == '' then
@@ -317,9 +395,18 @@ function M._pick(server, choice, opts)
     -- arrives. Waiting for it here would stop Neovim redrawing for the
     -- length of a round trip, which is what made typing feel heavy.
     return function(write_line, write)
-      search_all(server, choice, text, opts, function(lines)
+      search_all(server, choice, text, opts, function(lines, notes)
+        tell(notes)
         for _, line in ipairs(lines) do
           write_line(render(line))
+        end
+        -- With no result, the picker shows why: a tree that reaches no
+        -- index, rather than a list that looks like no match.
+        if #lines == 0 then
+          for _, note in ipairs(notes) do
+            prose[note] = true
+            write_line(note)
+          end
         end
         write(nil)
       end)
@@ -329,7 +416,7 @@ function M._pick(server, choice, opts)
     previewer = 'builtin',
     fn_transform = render,
     _fmt = { from = unrender },
-    actions = require('fzf-lua').defaults.actions.files,
+    actions = results_only(require('fzf-lua').defaults.actions.files, prose),
     fzf_opts = { ['--delimiter'] = ':', ['--nth'] = '4..' },
     -- Tab finishes a filter word the way a shell does, and names the
     -- choices when it cannot finish one. The values are not guessable:
@@ -418,6 +505,8 @@ _internal.watch = watch
 _internal.complete_bind = complete_bind
 _internal.mark_remote = mark_remote
 _internal.search_all = search_all
+_internal.noter = noter
+_internal.results_only = results_only
 M._internal = _internal
 
 return M
