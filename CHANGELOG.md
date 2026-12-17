@@ -63,6 +63,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Ctrl-C that ends `ish chat` or `ish remote chat` gives the exit code
+  130, as `ish ask` does: at the prompt of the line chat, and in the chat
+  window. Ctrl-C during a reply of the line chat stops that reply alone,
+  and the chat goes on. Ctrl-Q and `/quit` end the chat with 0.
+
 - `/open` of `ish chat` says on stderr why nothing opens, as the chat
   window and the GUI do, then shows the link or the path of the source.
 
