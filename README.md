@@ -207,7 +207,8 @@ tree you cloned would choose where your token goes. Set it in
 
 ```sh
 uv sync
-uv run poe check   # lint, typecheck, test
+uv run poe check   # lint, typecheck, test, hooks
+uv run poe nvim    # the tests of the Neovim client, with nvim on PATH
 uv run --group docs mkdocs serve   # preview the documentation site
 ```
 

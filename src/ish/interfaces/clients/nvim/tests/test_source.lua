@@ -216,12 +216,12 @@ server.search = function(_, _, cb) cb({}, NOTE) end
 vim.notify = function() end
 ish._pick(server, { use_local = true, use_remote = false }, { cwd = '/tree' })
 check('nothing reached: the picker shows the text', written, { NOTE })
-picked.actions.enter({ NOTE })
+picked.actions.enter.fn({ NOTE })
 picked.actions['ctrl-s'].fn({ NOTE })
 check('a selected note opens no file', opened, {})
 check('an action that is no function stays', ish._internal.results_only({ x = false }).x, false)
 check('a table action keeps its other keys', picked.actions['ctrl-s'].reload, false)
-picked.actions.enter({ NOTE, '0.50 w.py:1:1:function walrus' })
+picked.actions.enter.fn({ NOTE, '0.50 w.py:1:1:function walrus' })
 check('a selection opens its results alone', opened, { '0.50 w.py:1:1:function walrus' })
 server.search = function(_, _, cb) cb({ 'w.py:1:1:[0.50] function walrus' }, NOTE) end
 package.loaded['fzf-lua'].utils.strip_ansi_coloring = function(t) return t end
@@ -231,6 +231,39 @@ ish._pick(server, { use_local = true, use_remote = false }, { cwd = '/tree' })
 check('a partial answer: the results alone in the list', written, { '0.50 w.py:1:1:function walrus' })
 vim.notify = notify
 server.search, server.ensure = saved_search, saved_ensure
+
+-- An action that reads no selection stays the same function.
+local toggle = { fn = function() end, reuse = true, header = false }
+check('a reuse action stays as it is', ish._internal.results_only({ ['alt-h'] = toggle })['alt-h'], toggle)
+-- fzf-lua names its own actions by identity, so the wrapper carries the name.
+local edit = function() end
+package.loaded['fzf-lua.config'] = {
+  get_action_helpstr = function(v) return v == edit and 'file-edit' or tostring(v) end,
+}
+check('a wrapped action keeps the name fzf-lua gives it', ish._internal.results_only({ enter = edit }).enter.desc, 'file-edit')
+check('a desc of its own stays', ish._internal.results_only({ x = { fn = edit, desc = 'mine' } }).x.desc, 'mine')
+package.loaded['fzf-lua.config'] = nil
+
+-- One pattern judges a result line, in the picker and in a reply.
+local is_result = server.is_result
+for _, line in ipairs({
+  'src/a.py:3:1:function f',
+  'C:\\a\\b.py:3:1:function f',
+  'C:/a.py:3:1:function f',
+  'src\\a.py:3:1:function f',
+  'docs/my notes.md:3:1:section A',
+  'specs/docs/a.adoc:3:1:[0.70] section A',
+  'a:b.py:3:1:function f',
+}) do
+  check('a result: ' .. line, is_result(line), true)
+end
+for _, line in ipairs({ NOTE, "No results for 'x' under /tree.", ':3:1:x', '' }) do
+  check('not a result: ' .. line, is_result(line), false)
+end
+check('a drive-letter result opens from the picker', ish._internal.results_only({ enter = function(sel) opened = sel end }).enter.fn({ 'C:\\a.py:3:1:function f' }) or opened, { 'C:\\a.py:3:1:function f' })
+check('the reply keeps a drive-letter result', searched({
+  content = { { type = 'text', text = 'C:\\a.py:3:1:[0.50] function f\nC:/b.py:4:1:[0.40] function g' } },
+}), { lines = { 'C:\\a.py:3:1:[0.50] function f', 'C:/b.py:4:1:[0.40] function g' } })
 
 local ask = require('utils.ish_ask')
 check('remote command names no path', ask._internal.remote_command('-q is what', { args = { '--brief' } }),
