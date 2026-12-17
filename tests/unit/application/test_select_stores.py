@@ -192,8 +192,14 @@ class TestAParentOfSeveralIndexes:
         catalog = FakeCatalog(*self.entries())
         kept = {REPO / "a", REPO / "b", REPO / "c"}
         select(catalog, REPO, kept=kept)
-        assert "Reading 1 stored indexes" in caplog.text
+        assert "Reading 1 stored index under" in caplog.text
         assert str(REPO / "d") in caplog.text
+
+    def test_the_warning_names_one_index_in_the_singular(self, caplog) -> None:
+        catalog = FakeCatalog(*self.entries())
+        select(catalog, REPO, kept={REPO / "a", REPO / "b", REPO / "c"})
+        assert "Reading 1 stored index under" in caplog.text
+        assert "1 stored indexes" not in caplog.text
 
     def test_no_warning_when_every_tree_is_kept(self, caplog) -> None:
         catalog = FakeCatalog(*self.entries())

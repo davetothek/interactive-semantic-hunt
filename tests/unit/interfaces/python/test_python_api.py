@@ -216,7 +216,7 @@ class TestWhoKeepsTheTrees:
         with Ish(parent, settings=Settings(git=False)) as ish:
             with caplog.at_level("WARNING"):
                 ish.search("a")
-        assert "Reading 1 stored indexes" in caplog.text
+        assert "Reading 1 stored index under" in caplog.text
         assert str(parent / "b") in caplog.text
         assert str(parent / "a") + "," not in caplog.text
 

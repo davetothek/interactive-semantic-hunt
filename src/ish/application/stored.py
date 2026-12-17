@@ -308,10 +308,11 @@ def select_stores(
         # which is the very thing the warning asks for, and name only
         # the trees that no server keeps current.
         log.warning(
-            "Reading %d stored indexes under %s that no ish-serve keeps "
+            "Reading %d stored %s under %s that no ish-serve keeps "
             "current, without refreshing them: %s. "
             "Pass --refresh to bring them up to date first.",
             len(stale),
+            "index" if len(stale) == 1 else "indexes",
             resolved,
             named_trees(stale),
         )
