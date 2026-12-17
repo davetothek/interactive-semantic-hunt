@@ -21,6 +21,7 @@ from ish.settings import Settings
 
 if TYPE_CHECKING:
     from ish.application.chat import Reading
+    from ish.interfaces.copies import Opening
 
 
 @dataclass(frozen=True)
@@ -100,6 +101,18 @@ class Session(Protocol):
 
     def text_of(self, chunk: Chunk) -> str | None:
         """Return the text of *chunk*, or None."""
+        ...
+
+    def preview(self, chunk: Chunk, sent: str | None = None) -> str:
+        """Return the text a front end shows of *chunk*.
+
+        *sent* is a text of the chunk that the front end kept from a
+        server. A session of a tree here reads the file instead.
+        """
+        ...
+
+    def opening(self, chunk: Chunk, sent: str | None = None) -> "Opening":
+        """Return where *chunk* opens, with *sent* as for ``preview``."""
         ...
 
     def link(self, chunk: Chunk) -> str:

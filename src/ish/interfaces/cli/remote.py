@@ -583,7 +583,6 @@ def chat(
         full=full,
         terminal=loop.on_a_terminal(),
         narrowing=narrowing,
-        remote=True,
     )
 
 

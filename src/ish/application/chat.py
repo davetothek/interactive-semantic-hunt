@@ -106,7 +106,7 @@ OnTurn = Callable[[str, tuple[Turn, ...]], None]
 
 # Return the text of a partial answer, or None for a full one. Raise
 # NothingToRead when the tree of the chat reaches no index.
-Reach = Callable[[], str | None]
+PartialNote = Callable[[], str | None]
 
 
 class NothingToRead(LookupError):
@@ -132,7 +132,7 @@ class Chat:
         on_turn: OnTurn | None = None,
         prior: str = "",
         conversation: str = "",
-        reach: Reach = _full,
+        reach: PartialNote = _full,
     ) -> None:
         """Answer through *ask*, briefly unless *brief* is False.
 

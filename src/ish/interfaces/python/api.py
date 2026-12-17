@@ -44,7 +44,7 @@ from ish.application.named_sources import parse_abouts, parse_sources
 from ish.application.ports.chunk_source import Sources
 from ish.application.ports.language_model import LanguageModel
 from ish.application.ports.link import LinkResolver
-from ish.application.preview import Reader
+from ish.application.preview import Reader, load_text
 from ish.application.progress import ProgressCallback
 from ish.application.search import Search
 from ish.application.sources import read_sources
@@ -58,6 +58,7 @@ from ish.settings import Settings, load_settings
 if TYPE_CHECKING:
     # For the type checker alone. A search loads no chat code.
     from ish.application.chat import Reading
+    from ish.interfaces.copies import Opening
 
 log = logging.getLogger(__name__)
 
@@ -751,6 +752,23 @@ class Ish:
         read. Its parser reads the file again and gives the text.
         """
         return self._reader_for_answers()(chunk)
+
+    def preview(self, chunk: Chunk, sent: str | None = None) -> str:
+        """Return the text a front end shows of *chunk*.
+
+        A chunk with a place, such as a slide, has no lines of its file
+        to show, so its parser reads the file again. Any other chunk shows
+        its lines, read from the file. *sent* is for a server, and a tree
+        here does not read it.
+        """
+        parsed = self.text_of(chunk) if chunk.place is not None else None
+        return parsed or load_text(chunk, self.settings.encodings, self.files)
+
+    def opening(self, chunk: Chunk, sent: str | None = None) -> "Opening":
+        """Return where *chunk* opens: its file, at its line or in its own program."""
+        from ish.interfaces.copies import opening
+
+        return opening(chunk, remote=False)
 
     def excerpt(self, chunk: Chunk, query: str = "") -> tuple[str | None, bool]:
         """Return the text of a result, and whether it is the part that matched.

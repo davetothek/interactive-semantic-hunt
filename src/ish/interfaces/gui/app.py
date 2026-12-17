@@ -34,7 +34,6 @@ from ish.application.filters import parse_query
 from ish.application.ports.chat_store import StoredChat
 from ish.application.ports.chunk_source import ChunkSourceError
 from ish.application.ports.language_model import LanguageModelError
-from ish.application.preview import load_text
 from ish.application.progress import Progress
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
@@ -44,7 +43,6 @@ from ish.interfaces import service as services
 from ish.interfaces import setup as setups
 from ish.interfaces.busy import STEP_LOG_SECONDS, StepLog
 from ish.interfaces.conversation import Conversation
-from ish.interfaces.copies import opening
 from ish.interfaces.format import LEXERS, display_path, preview_title, symbol_of
 from ish.interfaces.gui import config, theme
 from ish.interfaces.gui import state as gui_state
@@ -986,21 +984,7 @@ class Window:
         A chunk with a place, such as a slide, has no lines of its file
         to show, so the session parses the file again for its text.
         """
-        if self.remote_on:
-            sent = (
-                self._remote.text_of(chunk)
-                or self._source_texts.get(chunk)
-                or chunk.text
-            )
-            return code_html(
-                sent or "The server sent no text of this chunk.",
-                chunk.language,
-                chunk.start_line,
-            )
-        parsed = self.session.text_of(chunk) if chunk.place is not None else None
-        code = parsed or load_text(
-            chunk, self.session.settings.encodings, self.session.files
-        )
+        code = self.source.preview(chunk, self._source_texts.get(chunk))
         return code_html(code, chunk.language, chunk.start_line)
 
     def complete(self) -> None:
@@ -1024,14 +1008,7 @@ class Window:
 
     def open_in_editor(self, chunk: Chunk) -> None:
         """Open *chunk* where ``opening`` says it opens, or say why it cannot."""
-        text = None
-        if self.remote_on:
-            text = (
-                self._remote.text_of(chunk)
-                or self._source_texts.get(chunk)
-                or chunk.text
-            )
-        found = opening(chunk, remote=self.remote_on, text=text)
+        found = self.source.opening(chunk, self._source_texts.get(chunk))
         if found.file is None:
             ui.notify(found.missing, type="warning", multi_line=True)
             return

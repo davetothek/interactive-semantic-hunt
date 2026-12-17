@@ -291,7 +291,6 @@ def run(
     terminal: bool,
     narrowing: Mapping[str, object] | None = None,
     chosen: Mapping[str, Sequence[str]] | None = None,
-    remote: bool = False,
 ) -> int:
     """Run the chat on *session*: the window on a *terminal*, else the line loop.
 
@@ -302,9 +301,7 @@ def run(
     from ish.interfaces.cli.main import report_step
 
     if terminal:
-        return in_a_window(
-            session, brief=False, narrowing=narrowing, chosen=chosen, remote=remote
-        )
+        return in_a_window(session, brief=False, narrowing=narrowing, chosen=chosen)
     return converse(
         session,
         brief=not full,
@@ -321,7 +318,6 @@ def in_a_window(
     brief: bool,
     narrowing: Mapping[str, object] | None = None,
     chosen: Mapping[str, Sequence[str]] | None = None,
-    remote: bool = False,
 ) -> int:
     """Run the chat of the TUI on *session* until the person quits it.
 
@@ -334,7 +330,6 @@ def in_a_window(
         brief=brief,
         narrowing=narrowing,
         chosen=chosen,
-        remote=remote,
         theme=tui_theme(session.settings.tui_theme),
     ).run()
     return 0

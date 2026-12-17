@@ -31,9 +31,13 @@ from ish.settings import Settings
 
 if TYPE_CHECKING:
     from ish.application.chat import Reading
+    from ish.interfaces.copies import Opening
 
 
 log = logging.getLogger(__name__)
+
+# What a preview shows of a chunk whose text the server did not send.
+NO_TEXT_SENT = "The server sent no text of this chunk."
 
 
 class RemoteIsh:
@@ -253,6 +257,24 @@ class RemoteIsh:
     def entries(self, kind: str) -> list[dict[str, object]]:
         """Return each source, label, or type the server lists, with no filter."""
         return json.loads(self.listing(kind))["entries"]
+
+    def preview(self, chunk: Chunk, sent: str | None = None) -> str:
+        """Return the text a front end shows of *chunk*: the text the server sent.
+
+        *sent* is a text of the chunk that a front end kept, such as the
+        chunks of an earlier answer of a chat, which this session lets go.
+        """
+        return self._sent(chunk, sent) or NO_TEXT_SENT
+
+    def opening(self, chunk: Chunk, sent: str | None = None) -> "Opening":
+        """Return where *chunk* opens: a private copy of the text the server sent."""
+        from ish.interfaces.copies import opening
+
+        return opening(chunk, remote=True, text=self._sent(chunk, sent))
+
+    def _sent(self, chunk: Chunk, sent: str | None) -> str:
+        """Return the text the server sent of *chunk*, or an empty text."""
+        return self.text_of(chunk) or sent or chunk.text
 
     def listing(
         self,
