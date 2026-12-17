@@ -905,12 +905,12 @@ def build_stores(
     }
     # A tree on a server belongs to no repository of this machine, so
     # git is never asked about its root.
-    scopes: dict[Path, tuple[Path | None, Path | None]] = dict.fromkeys(
+    scopes: dict[Path, RepositoryCheckout] = dict.fromkeys(
         [t for t in [resolved, *beside, *existing] if files.mount_of(t)],
         (None, None),
     )
 
-    def identity_of(tree: Path) -> tuple[Path | None, Path | None]:
+    def identity_of(tree: Path) -> RepositoryCheckout:
         # An index records the repository and the checkout it belongs
         # to. Ask git only for a tree that has not recorded them.
         entry = recorded.get(tree)
@@ -1022,7 +1022,7 @@ def named_trees(trees: Sequence[Path]) -> str:
 
 def _joined(
     readers: Sequence[tuple[Path, VectorReader]],
-    scopes: Mapping[Path, tuple[Path | None, Path | None]],
+    scopes: Mapping[Path, RepositoryCheckout],
     *,
     federated: bool = False,
 ) -> VectorReader:
@@ -1080,7 +1080,7 @@ def _nests(trees: Sequence[Path]) -> bool:
     )
 
 
-def repository_identity(root: Path) -> tuple[Path | None, Path | None]:
+def repository_identity(root: Path) -> RepositoryCheckout:
     """Return the repository *root* belongs to and the checkout it is in.
 
     Return a pair of None outside a repository, or when git cannot run.

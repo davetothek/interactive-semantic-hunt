@@ -6,17 +6,7 @@ from ish.adapters.vector_store._catalog import IndexCatalog
 from ish.adapters.vector_store.sqlite import SqliteVectorStore
 from ish.application import stored
 from ish.application.ranking import rank
-
-
-def _below(catalog, path: Path) -> dict[Path, Path]:
-    """Map each tree the catalog lists at or below *path* to its index file."""
-    return {e.tree: e.path for e in stored.below(catalog.entries(), path)}
-
-
-def _covering(catalog, path: Path, checkout: Path | None = None):
-    """Return the tree and the index file that cover *path*, or None."""
-    found = stored.covering(catalog.entries(), path, checkout)
-    return None if found is None else (found.tree, found.path)
+from tests.index_files import below_of, covering_of
 
 
 def _index(directory: Path, name: str, root: Path | None) -> None:
@@ -52,41 +42,41 @@ class TestBelow:
         project = tmp_path / "proj"
         (project / "sub").mkdir(parents=True)
         _index(tmp_path, "sub", project / "sub")
-        assert set(_below(IndexCatalog(tmp_path), project)) == {project / "sub"}
+        assert set(below_of(IndexCatalog(tmp_path), project)) == {project / "sub"}
 
     def test_finds_the_path_itself(self, tmp_path: Path) -> None:
         _index(tmp_path, "self", tmp_path / "proj")
-        assert set(_below(IndexCatalog(tmp_path), tmp_path / "proj")) == {
+        assert set(below_of(IndexCatalog(tmp_path), tmp_path / "proj")) == {
             tmp_path / "proj"
         }
 
     def test_ignores_an_unrelated_tree(self, tmp_path: Path) -> None:
         _index(tmp_path, "other", tmp_path / "b")
-        assert _below(IndexCatalog(tmp_path), tmp_path / "a") == {}
+        assert below_of(IndexCatalog(tmp_path), tmp_path / "a") == {}
 
     def test_no_directory(self, tmp_path: Path) -> None:
-        assert _below(IndexCatalog(tmp_path / "absent"), tmp_path) == {}
+        assert below_of(IndexCatalog(tmp_path / "absent"), tmp_path) == {}
 
     def test_a_file_without_a_root_is_skipped(self, tmp_path: Path) -> None:
         _index(tmp_path, "anon", None)
-        assert _below(IndexCatalog(tmp_path), tmp_path) == {}
+        assert below_of(IndexCatalog(tmp_path), tmp_path) == {}
 
 
 class TestCovering:
     def test_the_nearest_ancestor_wins(self, tmp_path: Path) -> None:
         _index(tmp_path, "outer", tmp_path / "p")
         _index(tmp_path, "inner", tmp_path / "p" / "q")
-        found = _covering(IndexCatalog(tmp_path), tmp_path / "p" / "q" / "r")
+        found = covering_of(IndexCatalog(tmp_path), tmp_path / "p" / "q" / "r")
         assert found is not None
         assert found[0] == tmp_path / "p" / "q"
 
     def test_the_tree_itself_does_not_cover_itself(self, tmp_path: Path) -> None:
         _index(tmp_path, "self", tmp_path / "p")
-        assert _covering(IndexCatalog(tmp_path), tmp_path / "p") is None
+        assert covering_of(IndexCatalog(tmp_path), tmp_path / "p") is None
 
     def test_nothing_covers_an_unrelated_path(self, tmp_path: Path) -> None:
         _index(tmp_path, "other", tmp_path / "b")
-        assert _covering(IndexCatalog(tmp_path), tmp_path / "a") is None
+        assert covering_of(IndexCatalog(tmp_path), tmp_path / "a") is None
 
     def test_another_checkout_does_not_cover(self, tmp_path: Path) -> None:
         """A worktree under the main checkout is inside its tree, and apart."""
@@ -102,10 +92,10 @@ class TestCovering:
             ranker=rank,
         ).close()
         catalog = IndexCatalog(tmp_path)
-        assert _covering(catalog, worktree / "src", worktree) is None
-        covered = _covering(catalog, worktree / "src", main)
+        assert covering_of(catalog, worktree / "src", worktree) is None
+        covered = covering_of(catalog, worktree / "src", main)
         assert covered is not None and covered[0] == main
-        covered = _covering(catalog, worktree / "src")
+        covered = covering_of(catalog, worktree / "src")
         assert covered is not None and covered[0] == main
 
 
@@ -167,8 +157,8 @@ class TestGoneTrees:
         catalog = IndexCatalog(tmp_path / "idx")
         (entry,) = catalog.entries()
         assert entry.present is False
-        assert _below(catalog, tmp_path / "proj") == {}
-        assert _covering(catalog, gone / "src") is None
+        assert below_of(catalog, tmp_path / "proj") == {}
+        assert covering_of(catalog, gone / "src") is None
 
     def test_it_is_said_once(self, tmp_path: Path, caplog) -> None:
         import logging

@@ -34,7 +34,9 @@ class _StubBackend:
 class TestForgetIndex:
     """Verify an index can be removed, and the shared store swept."""
 
-    def _repo_with_two_trees(self, tmp_path):
+    def _repo_with_two_trees(
+        self, tmp_path, layout=(("one", ["common", "only-one"]), ("two", ["common"]))
+    ):
         """Two indexed trees of one repository, one chunk each, one vector shared."""
         from dataclasses import replace
 
@@ -46,7 +48,7 @@ class TestForgetIndex:
         stores = {}
         (tmp_path / "repo").mkdir()
         subprocess.run(["git", "-C", str(tmp_path / "repo"), "init", "-q"], check=True)
-        for name, hashes in (("one", ["common", "only-one"]), ("two", ["common"])):
+        for name, hashes in layout:
             tree = tmp_path / "repo" / name
             tree.mkdir(parents=True)
             store = SqliteVectorStore(
@@ -114,6 +116,21 @@ class TestForgetIndex:
 
         assert Ish(tmp_path / "repo" / "two", settings=settings).sweep() == 1
         assert self._hashes(shared) == {"common"}
+
+    def test_a_sweep_spares_what_only_a_sibling_names(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        """The index that opens the store names one vector, and its sibling the other.
+
+        A sweep that asked no sibling would delete a vector the other
+        index still needs.
+        """
+        monkeypatch.setitem(bootstrap.EMBEDDERS, "ollama", _StubBackend)
+        settings, _stores, shared = self._repo_with_two_trees(
+            tmp_path, (("one", ["common"]), ("two", ["common", "only-two"]))
+        )
+        assert Ish(tmp_path / "repo", settings=settings).sweep() == 0
+        assert self._hashes(shared) == {"common", "only-two"}
 
     def test_a_sweep_spares_what_any_index_names(self, tmp_path, monkeypatch) -> None:
         monkeypatch.setitem(bootstrap.EMBEDDERS, "ollama", _StubBackend)
