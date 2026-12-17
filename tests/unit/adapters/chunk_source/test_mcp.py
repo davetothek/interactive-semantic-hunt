@@ -265,6 +265,28 @@ class TestSources:
             running.close()
 
 
+class TestTheNoteOfAPartialAnswer:
+    """A server whose tree has no index sends the text of a partial answer."""
+
+    @pytest.mark.parametrize(
+        ("reply", "note"),
+        [
+            (
+                {"sources": [], "terms": [], "note": "beside the tree"},
+                "beside the tree",
+            ),
+            # A server of an older release sends no note.
+            ({"sources": [], "terms": []}, None),
+        ],
+    )
+    def test_the_note_reaches_the_sources(self, reply, note) -> None:
+        running = _serving("sources", lambda arguments: json.dumps(reply))
+        try:
+            assert _source(running).sources("clock", 5).note == note
+        finally:
+            running.close()
+
+
 class TestServerWithoutTheTool:
     """An older server has no sources tool, and the client says what to do."""
 

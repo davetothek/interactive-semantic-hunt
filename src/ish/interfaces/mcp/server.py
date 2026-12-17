@@ -516,7 +516,7 @@ class IshTools:
             base=root,
             files=session.files,
         )
-        return json.dumps(_noted(reply, note), ensure_ascii=False)
+        return json.dumps(noted(reply, note), ensure_ascii=False)
 
     def _with_source(self, tool: Tool) -> Tool:
         """Return *tool* with a ``source`` argument, when it reads either place."""
@@ -639,7 +639,7 @@ class IshTools:
         reply = chat_reply(
             named, turn, session.link, session.kind_of, base=root, files=session.files
         )
-        return json.dumps(_noted(reply, turn.note), ensure_ascii=False)
+        return json.dumps(noted(reply, turn.note), ensure_ascii=False)
 
     def chats(self, arguments: Mapping[str, Any]) -> str:
         """List the chats kept of a tree, or give one in full, as JSON."""
@@ -679,7 +679,7 @@ class IshTools:
             return entry
 
         return json.dumps(
-            _noted(
+            noted(
                 {
                     "sources": [
                         described(entry.chunk)
@@ -740,7 +740,7 @@ class IshTools:
             for entry in entries:
                 entry.pop("where", None)
         reply = {"kind": kind, "entries": entries}
-        return json.dumps(_noted(reply, note), ensure_ascii=False)
+        return json.dumps(noted(reply, note), ensure_ascii=False)
 
     def index_status(self, arguments: Mapping[str, Any]) -> str:
         """Report what the stored index holds for a path.
@@ -1347,7 +1347,7 @@ def _with_note(lines: list[str], note: str | None) -> str:
     return Reply("\n".join([*lines, note]), {"note": note})
 
 
-def _noted(reply: dict[str, Any], note: str | None) -> dict[str, Any]:
+def noted(reply: dict[str, Any], note: str | None) -> dict[str, Any]:
     """Return *reply* with the text of a partial answer as ``note``, when there is one.
 
     A partial answer comes from the sources beside a tree with no index,

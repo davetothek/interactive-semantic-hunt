@@ -10,6 +10,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- A call of `ish mcp` that sends `source` "server" with a `path` now
+  fails with the text that `ish remote mcp` gives for a path: "The
+  server searches its own tree, so a call takes no path."
+
 - Each front end asks one question about `ish serve`: which trees under
   the path a live server keeps current. A search of a parent of kept
   trees no longer warns that it reads them without a refresh. The
@@ -56,6 +60,15 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - The chat of the GUI and the chat window of `ish chat` show the note
   of a partial answer under each reply. For a tree that reaches no
   index they show the text, and ask no language model.
+
+### Fixed
+
+- `ish remote ask`, `ish remote chat`, and the `ask` and `chat` tools
+  of `ish remote mcp` show the text of a partial answer that a server
+  sends. A server whose tree has no index answers from the sources
+  beside it, and says so. `ish remote ask` then writes that text to
+  stderr and exits with 3, as `ish ask` does. A server of an older
+  release sends no such text, and the answer stays as it was.
 
 ## 0.19.1 - 2026-12-16
 

@@ -62,6 +62,9 @@ class RemoteIsh:
         self._texts: dict[Chunk, str] = {}
         # The text of each chunk the last ``find`` returned, for a preview.
         self._shown: dict[Chunk, str] = {}
+        # The text of a partial answer that the last search of the server
+        # sent, or None for a full one.
+        self._note: str | None = None
 
     @property
     def host(self) -> str:
@@ -114,6 +117,7 @@ class RemoteIsh:
             label=_labels(query, ()),
         )
         self._shown = {entry.chunk: entry.text for entry in found.chunks}
+        self._note = found.note
         return [Match(entry.chunk, entry.score) for entry in found.chunks]
 
     def ask(
@@ -147,6 +151,7 @@ class RemoteIsh:
             found = self._source.sources(
                 text, count, lang=lang, under=under, type=kinds, label=label
             )
+            self._note = found.note
             for entry in found.chunks:
                 self._texts[entry.chunk] = entry.text
             for term in found.terms:
@@ -205,8 +210,14 @@ class RemoteIsh:
         return query.text
 
     def reach(self) -> Reach:
-        """Return a full reach: a server answers from the index it keeps."""
-        return Reach()
+        """Return what the last search of the server reached.
+
+        A server whose tree has no index answers from the sources beside
+        it, and sends the text of that partial answer with the chunks.
+        Before the first search, and from a server that sends no such
+        text, the reach is full.
+        """
+        return Reach(self._note, beside=True) if self._note else Reach()
 
     def prepare(self, brief: bool = False) -> None:
         """Build the language model of an answer, and the rerank model, now.

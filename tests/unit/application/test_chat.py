@@ -455,3 +455,11 @@ class TestReach:
     def test_a_full_answer_has_no_note(self) -> None:
         chat = self._chat(lambda: None, [])
         assert chat.ask("why?").note is None
+
+    def test_the_note_is_the_reach_after_the_answer(self) -> None:
+        """A server sends the note with the chunks of the search."""
+        asked: list[str] = []
+        notes = iter([None, "beside the tree", None, "beside the tree"])
+        chat = self._chat(lambda: next(notes), asked)
+        assert chat.ask("why?").note == "beside the tree"
+        assert chat.more().note == "beside the tree"

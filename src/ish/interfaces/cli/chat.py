@@ -136,6 +136,10 @@ class _Loop:
         self.listed: list[StoredChat] = []
         # What shows the full reply that runs as the model writes it.
         self.stream: StreamedAnswer | None = None
+        # The text of a partial answer that a person saw last. A program
+        # of this tree shows it before the chat starts. A server sends it
+        # with the first search.
+        self.noted = session.reach().missing
 
     def reply(self, run: Callable[[], Turn], *, question: str, full: bool) -> None:
         """Run one reply behind a busy line, and print it, or why it failed.
@@ -161,6 +165,10 @@ class _Loop:
             log.debug("Traceback:", exc_info=True)
             return
         self.ticker[0].stop()
+        if turn.note != self.noted:
+            self.noted = turn.note
+            if turn.note:
+                log.warning("%s", turn.note)
         if turn.searched and turn.searched != (turn.question,):
             # A follow-up searched for what a model wrote. Show it, so a
             # person can tell why the reply read what it read.
