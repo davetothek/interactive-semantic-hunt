@@ -1833,3 +1833,104 @@ class TestATreeBesideAnIndexedPlace:
         with Ish(project, settings=settings) as ish:
             assert ish.reach().empty is True
             assert ish.status()["beside"] == {}
+
+
+class TestOpening:
+    """Verify where a source opens: its file here, or a copy of a server's text."""
+
+    @pytest.fixture()
+    def world(self, tmp_path: Path, monkeypatch):
+        from tests.unit.interfaces.tree_world import make_world
+
+        monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+        return make_world(tmp_path, monkeypatch)
+
+    @staticmethod
+    def guide(ish: Ish):
+        return next(c for c in ish.chunks() if c.path.name == "guide.md")
+
+    def test_a_chunk_of_a_tree_on_a_server_opens_a_copy_of_its_text(
+        self, world, tmp_path: Path
+    ) -> None:
+        with Ish(world.project, settings=world.settings) as ish:
+            found = ish.opening(self.guide(ish))
+        assert found.file is not None
+        assert found.file.parent == tmp_path / "run" / "ish" / "open"
+        assert "The watchdog resets the chip." in found.file.read_text()
+
+    def test_a_chunk_whose_text_cannot_be_read_opens_nothing(
+        self, world, tmp_path: Path
+    ) -> None:
+        from ish.interfaces.copies import NO_TEXT
+
+        with Ish(world.project, settings=world.settings) as ish:
+            chunk = self.guide(ish)
+            del world.source.files["docs/guide.md"]
+            world.source.history.clear()
+            found = ish.opening(chunk)
+        assert found.file is None
+        assert found.missing == NO_TEXT
+        copies = tmp_path / "run" / "ish" / "open"
+        assert not copies.exists() or not any(
+            "no text came" in p.read_text() for p in copies.iterdir()
+        )
+
+    def test_a_tree_here_with_a_base_url_opens_its_file(
+        self, project: Path, tmp_path: Path, monkeypatch
+    ) -> None:
+        from ish.domain.chunk import Chunk
+
+        monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+        settings = Settings(
+            no_cache=True, git=False, link_base="https://docs.example.com"
+        )
+        path = project.resolve() / "docs" / "guide.md"
+        chunk = Chunk(path, "", "section", "markdown", "Guide", 2, 4)
+        with Ish(project, settings=settings) as ish:
+            assert ish.link(chunk).startswith("https://")
+            found = ish.opening(chunk)
+        assert (found.file, found.line) == (path, 2)
+        assert not (tmp_path / "run" / "ish" / "open").exists()
+
+    def test_open_of_the_line_chat_starts_the_editor_on_the_copy(
+        self, world, tmp_path: Path, monkeypatch
+    ) -> None:
+        from ish.application.answer import Answer, AnswerPart
+        from ish.interfaces.cli.chat import converse
+
+        monkeypatch.setenv("EDITOR", "vi")
+        monkeypatch.delenv("VISUAL", raising=False)
+        import subprocess
+
+        ran: list = []
+        real = subprocess.run
+
+        def run(argv, **named):
+            # Record the editor alone, and let any other program run.
+            if argv[0] != "vi":
+                return real(argv, **named)
+            ran.append(argv)
+
+        monkeypatch.setattr(subprocess, "run", run)
+        typed = ["why", "/open 1"]
+
+        def read_line(prompt: str) -> str:
+            if not typed:
+                raise EOFError
+            return typed.pop(0)
+
+        with Ish(world.project, settings=world.settings) as ish:
+            guide = self.guide(ish)
+            answer = Answer(
+                parts=(AnswerPart("It resets the chip.", (guide,)),),
+                covered=True,
+                sources=(guide,),
+            )
+            monkeypatch.setattr(ish, "prepare", lambda brief=False: None)
+            monkeypatch.setattr(ish, "ask", lambda question, **named: answer)
+            monkeypatch.setattr(ish, "chat_store", lambda: None)
+            converse(ish, brief=True, report=lambda t, s: None, read_line=read_line)
+        ((editor, line, copy),) = ran
+        assert editor == "vi"
+        assert Path(copy).parent == tmp_path / "run" / "ish" / "open"
+        assert "The watchdog resets the chip." in Path(copy).read_text()

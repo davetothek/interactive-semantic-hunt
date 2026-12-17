@@ -767,10 +767,17 @@ class Ish:
         return parsed or load_text(chunk, self.settings.encodings, self.files)
 
     def opening(self, chunk: Chunk, sent: str | None = None) -> "Opening":
-        """Return where *chunk* opens: its file, at its line or in its own program."""
+        """Return where *chunk* opens: its file, at its line or in its own program.
+
+        A chunk of a tree on a server has no file here, because the root
+        of the tree stays empty. Its text, read from the server, opens
+        from a private copy.
+        """
         from ish.interfaces.copies import opening
 
-        return opening(chunk, remote=False)
+        if self.files.mount_of(chunk.path) is None:
+            return opening(chunk, remote=False)
+        return opening(chunk, remote=True, text=self.text_of(chunk))
 
     def excerpt(self, chunk: Chunk, query: str = "") -> tuple[str | None, bool]:
         """Return the text of a result, and whether it is the part that matched.
