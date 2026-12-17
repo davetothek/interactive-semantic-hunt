@@ -73,6 +73,18 @@ lines.on("line", (line) => {
       // Exit never returns, so the fall-through below is never taken.
       process.exit(3);
     case "search_code":
+      if (args.query === "partial") {
+        reply(id, {
+          content: [{ type: "text", text: "[0.60] w.py:1-2  function  walrus\nno index here" }],
+          isError: false,
+          _meta: { note: "no index here" },
+        });
+        return;
+      }
+      if (args.query === "nothing") {
+        text(id, "ish has no index of /tree.", true);
+        return;
+      }
       text(
         id,
         [

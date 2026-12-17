@@ -7,6 +7,7 @@ from ish.interfaces.mcp.protocol import (
     DEFAULT_VERSION,
     METHOD_NOT_FOUND,
     PARSE_ERROR,
+    Reply,
     Server,
     Tool,
 )
@@ -84,6 +85,24 @@ class TestToolCall:
         result = call(build(), "tools/call", {"name": "echo", "arguments": {"x": "hi"}})
         assert result["result"]["content"] == [{"type": "text", "text": "got hi"}]
         assert result["result"]["isError"] is False
+
+    def test_a_plain_reply_has_no_meta(self) -> None:
+        result = call(build(), "tools/call", {"name": "echo", "arguments": {"x": "hi"}})
+        assert "_meta" not in result["result"]
+
+    def test_a_reply_carries_its_meta_beside_the_text(self) -> None:
+        tool = Tool(
+            name="noted",
+            description="Answer with a note.",
+            schema=SCHEMA,
+            handler=lambda args: Reply("a.py:1:1: f\nthe note", {"note": "the note"}),
+        )
+        result = call(build(tool), "tools/call", {"name": "noted"})["result"]
+        assert result["content"] == [{"type": "text", "text": "a.py:1:1: f\nthe note"}]
+        assert result["_meta"] == {"note": "the note"}
+        assert result["isError"] is False
+        # The reply goes out as JSON, with the text as a plain string.
+        assert json.loads(json.dumps(result)) == result
 
     def test_missing_arguments_default_to_empty(self) -> None:
         result = call(build(), "tools/call", {"name": "echo"})

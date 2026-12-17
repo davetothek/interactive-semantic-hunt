@@ -136,6 +136,85 @@ check('a later search reads this tree, unasked', { choose('auto'), asked_to_buil
   1,
 })
 
+-- The reply of search_code, through a stand-in for the process of ish-mcp.
+local function fake_server()
+  local sent, stdout = {}, nil
+  local saved = { jobstart = vim.fn.jobstart, jobwait = vim.fn.jobwait,
+    chansend = vim.fn.chansend, executable = vim.fn.executable }
+  vim.fn.executable = function() return 1 end
+  vim.fn.jobstart = function(_, o) stdout = o.on_stdout; return 7 end
+  vim.fn.jobwait = function() return { -1 } end
+  vim.fn.chansend = function(_, data) table.insert(sent, vim.json.decode(data)); return 1 end
+  local made = server.new({ 'ish-mcp' }, true)
+  made.ensure()
+  local function reply(result)
+    stdout(nil, { vim.json.encode({ jsonrpc = '2.0', id = sent[#sent].id, result = result }), '' })
+  end
+  local function restore()
+    for name, fn in pairs(saved) do vim.fn[name] = fn end
+  end
+  return made, reply, restore
+end
+local function searched(result)
+  local made, reply, restore = fake_server()
+  local got = 'not called'
+  made.search('walrus', { cwd = '/tree' }, function(lines, note) got = { lines = lines, note = note } end)
+  reply(result)
+  restore()
+  return got
+end
+local NOTE = 'ish has no index of /tree. It searched the sources beside it.'
+check('a partial answer: results, and the note of _meta', searched({
+  content = { { type = 'text', text = 'w.py:1:1:[0.50] function walrus\n' .. NOTE } },
+  _meta = { note = NOTE },
+}), { lines = { 'w.py:1:1:[0.50] function walrus' }, note = NOTE })
+check('a full answer, or an old server: no note', searched({
+  content = { { type = 'text', text = 'w.py:1:1:[0.50] function walrus\n' .. NOTE } },
+}), { lines = { 'w.py:1:1:[0.50] function walrus' } })
+check('a tree that reaches nothing: the text of the error', searched({
+  content = { { type = 'text', text = 'ish has no index of /tree.' } }, isError = true,
+}), { lines = {}, note = 'ish has no index of /tree.' })
+check('an error with no text: no note', searched({ isError = true }), { lines = {} })
+
+-- The notes of both sides reach the picker, this tree first.
+local noted = {
+  search = function(_, _, cb) cb({}, 'here note') end,
+  remote = { search = function(_, _, cb) cb({ 'there.py:2:1:[0.90] function there' }, 'there note') end },
+}
+local notes
+ish._internal.search_all(noted, { use_local = true, use_remote = true }, 'q', {}, function(got, n) lines, notes = got, n end)
+check('notes of both sides, in order', { lines, notes },
+  { { 'there.py:2:1:[0.90] [server] function there' }, { 'here note', 'there note' } })
+ish._internal.search_all(fake, { use_local = true, use_remote = false }, 'q', {}, function(_, n) notes = n end)
+check('no note: an empty list', notes, {})
+
+-- A picker session tells each note once, whatever the count of keystrokes.
+said = {}
+vim.notify = function(message) table.insert(said, message) end
+local tell = ish._internal.noter()
+check('a new note is told', tell({ NOTE }), { NOTE })
+check('the same note again is not', tell({ NOTE }), {})
+check('one notice for the session', said, { 'ish: ' .. NOTE })
+check('a new session tells it again', ish._internal.noter()({ NOTE }), { NOTE })
+vim.notify = notify
+
+-- The picker writes the note as its one line when no result came.
+local written
+package.loaded['fzf-lua'].fzf_live = function(fn) written = {}; fn('q')(function(line) table.insert(written, line) end, function() end) end
+local saved_search, saved_ensure = server.search, server.ensure
+server.search = function(_, _, cb) cb({}, NOTE) end
+vim.notify = function() end
+ish._pick(server, { use_local = true, use_remote = false }, { cwd = '/tree' })
+check('nothing reached: the picker shows the text', written, { NOTE })
+server.search = function(_, _, cb) cb({ 'w.py:1:1:[0.50] function walrus' }, NOTE) end
+package.loaded['fzf-lua'].utils.strip_ansi_coloring = function(t) return t end
+package.loaded['fzf-lua'].utils.ansi_codes = { yellow = function(t) return t end }
+package.loaded['fzf-lua'].make_entry.file = function(t) return t end
+ish._pick(server, { use_local = true, use_remote = false }, { cwd = '/tree' })
+check('a partial answer: the results alone in the list', written, { '0.50 w.py:1:1:function walrus' })
+vim.notify = notify
+server.search, server.ensure = saved_search, saved_ensure
+
 local ask = require('utils.ish_ask')
 check('remote command names no path', ask._internal.remote_command('-q is what', { args = { '--brief' } }),
   { 'ish', 'remote', 'ask', '--brief', '--', '-q is what' })

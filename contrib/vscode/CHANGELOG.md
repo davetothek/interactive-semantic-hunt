@@ -7,6 +7,12 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
 
 ## Unreleased
 
+### Changed
+
+- The search picker says once in a picker session that the tree has
+  no index, when the sources beside it answer. The Chat view shows the
+  same text with the turn. It needs an ish newer than 0.19.1.
+
 ## 0.4.0 - 2026-12-13
 
 ### Added

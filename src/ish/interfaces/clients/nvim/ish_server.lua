@@ -182,7 +182,11 @@ local function new(argv, paths)
     return arguments
   end
 
-  --- Ask the server for results. Calls back with a list of grep-shaped lines.
+  --- Ask the server for results. Calls back with a list of grep-shaped
+  --- lines, and a note when there is one: the text of a partial answer,
+  --- from `_meta.note`, or the text of a failed call, with no lines. A
+  --- server older than the note, or `ish remote mcp`, gives no note for a
+  --- partial answer.
   function server.search(query, opts, callback)
     if not server.ensure() then
       return callback({})
@@ -204,18 +208,23 @@ local function new(argv, paths)
     end
 
     send('tools/call', { name = 'search_code', arguments = arguments }, function(result, err)
-      if err or not result or result.isError then
+      if err or not result then
         return callback({})
       end
       local text = result.content and result.content[1] and result.content[1].text or ''
+      if result.isError then
+        -- A tree that reaches no index fails the call with the shared text.
+        return callback({}, text ~= '' and text or nil)
+      end
       local lines = {}
       for line in text:gmatch('[^\n]+') do
-        -- "No results for ..." is prose, not a result.
+        -- "No results for ..." and the note are prose, not results.
         if line:match('^[^:]+:%d+:%d+:') then
           table.insert(lines, line)
         end
       end
-      callback(lines)
+      local meta = type(result._meta) == 'table' and result._meta or {}
+      callback(lines, type(meta.note) == 'string' and meta.note or nil)
     end)
   end
 

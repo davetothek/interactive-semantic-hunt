@@ -30,6 +30,7 @@ import {
   type Side,
   targetOf,
   type Turn,
+  turnNote,
   turnsHtml,
   updateAdvice,
 } from "./chat";
@@ -301,6 +302,7 @@ export class ChatView implements vscode.WebviewViewProvider {
     chat.host = read.host;
     turn.cited = read.cited;
     turn.searched = read.searched;
+    turn.note = turnNote(turn.note, read.note);
     turn.html = await rendered(bodyOf(read.text, turn.question));
   }
 

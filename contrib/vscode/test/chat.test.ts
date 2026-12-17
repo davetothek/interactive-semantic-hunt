@@ -21,6 +21,7 @@ import {
   NEEDS_ISH,
   page,
   parseReply,
+  turnNote,
   searchedElse,
   sourceLabel,
   type Turn,
@@ -71,6 +72,20 @@ test("a reply gives the chat, the text, and the source of each marker", () => {
   });
   // A source with no lines, such as a slide, has a path and no line.
   assert.equal(reply.cited[1].line, undefined);
+});
+
+test("a reply of a partial answer gives its note", () => {
+  const reply = parseReply(JSON.stringify({ ...JSON.parse(REPLY), note: "no index here" }));
+  assert.equal(reply.note, "no index here");
+  assert.equal(parseReply(REPLY).note, undefined);
+  assert.equal(parseReply(JSON.stringify({ ...JSON.parse(REPLY), note: "" })).note, undefined);
+});
+
+test("the note of a turn joins how it was asked and the note of the reply", () => {
+  assert.equal(turnNote(undefined, undefined), undefined);
+  assert.equal(turnNote("started again.", undefined), "started again.");
+  assert.equal(turnNote(undefined, "no index here"), "no index here");
+  assert.equal(turnNote("started again.", "no index here"), "started again. no index here");
 });
 
 test("a reply that is no reply is an error, not an answer", () => {

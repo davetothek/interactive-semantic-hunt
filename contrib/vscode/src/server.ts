@@ -48,9 +48,21 @@ export interface Completion {
   candidates: string[];
 }
 
+/**
+ * What `search_code` answers: one line for each result, and the text of
+ * a partial answer when the tree has no index and the sources beside it
+ * answered. A server older than the note, or `ish remote mcp`, gives no
+ * note.
+ */
+export interface Found {
+  lines: string[];
+  note?: string;
+}
+
 interface ToolResult {
   content?: Array<{ type: string; text?: string }>;
   isError?: boolean;
+  _meta?: { note?: unknown };
 }
 
 export class IshServer {
@@ -152,6 +164,14 @@ export class IshServer {
     name: string,
     args: Record<string, unknown>,
   ): Promise<string> {
+    return (await this.toolResult(name, args)).text;
+  }
+
+  /** Call one tool and return its text and its result. A tool failure rejects. */
+  private async toolResult(
+    name: string,
+    args: Record<string, unknown>,
+  ): Promise<{ text: string; result: ToolResult }> {
     const result = (await this.call("tools/call", {
       name,
       arguments: args,
@@ -160,7 +180,7 @@ export class IshServer {
     if (result.isError) {
       throw new Error(text || `${name} failed`);
     }
-    return text;
+    return { text, result };
   }
 
   /** The arguments of a call, with the tree only where the server takes one. */
@@ -193,18 +213,27 @@ export class IshServer {
     return parsed.exists === true;
   }
 
-  /** Ask for ranked results, one line each, in the plain shape. */
+  /**
+   * Ask for ranked results, one line each, in the plain shape, with the
+   * note of a partial answer from `_meta`. A tree that reaches no index
+   * fails the call, and the error holds the text.
+   */
   async search(
     query: string,
     path: string,
     limit: number,
-  ): Promise<string[]> {
-    const text = await this.callTool(
+  ): Promise<Found> {
+    const { text, result } = await this.toolResult(
       "search_code",
       this.located({ query, limit, format: "plain" }, path),
     );
-    // "No results for ..." is prose, not a result.
-    return text.split("\n").filter((line) => line.startsWith("["));
+    // "No results for ..." and the note are prose, not results.
+    const found: Found = { lines: text.split("\n").filter((line) => line.startsWith("[")) };
+    const note = result._meta?.note;
+    if (typeof note === "string" && note !== "") {
+      found.note = note;
+    }
+    return found;
   }
 
   /** Ask the server to bring the index up to date, and return at once. */
