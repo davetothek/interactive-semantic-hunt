@@ -43,6 +43,10 @@ class IndexCatalog(Protocol):
         """Delete the index of *entry*. Return the files that went."""
         ...
 
+    def path_for(self, root: Path) -> Path:
+        """Return the index file of the tree at *root*, there or not."""
+        ...
+
     def shared_store_for(self, repository: Path) -> Path:
         """Return the file that holds the vectors of every tree in *repository*."""
         ...
