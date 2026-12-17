@@ -219,7 +219,9 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/clients/` | The files a target copies: the Lua modules of the Neovim client, the completions of zsh and bash, and the Claude Code plugin with its two skills |
 | Interface | `src/ish/interfaces/copies.py` | Where a source opens: its file, its own program, or a private copy of the text a server sent |
 | Interface | `src/ish/interfaces/worker.py` | `DaemonWorker`, the one search thread of the TUI and the GUI |
-| Interface | `src/ish/interfaces/gui/app.py` | NiceGUI window (`ish gui`): the views |
+| Interface | `src/ish/interfaces/gui/app.py` | NiceGUI window (`ish gui`): the page, the views it switches, the theme, and the state the views share |
+| Interface | `src/ish/interfaces/gui/home.py` | `Home`, what a view of the window may read and call |
+| Interface | `src/ish/interfaces/gui/search.py` | The Search view: a query, its results, and a preview |
 | Interface | `src/ish/interfaces/gui/config.py` | Write one option to the config file of the user |
 | Interface | `src/ish/interfaces/gui/theme.py` | Gruvbox with hard contrast, dark and light |
 | Interface | `src/ish/interfaces/cli/gui.py` | `ish gui` entry point |

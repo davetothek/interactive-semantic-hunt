@@ -437,6 +437,25 @@ class TestStartup:
         simulate(session, test, tmp_path)
 
 
+class TestTheWindowAnswersForItsViews:
+    def test_a_member_of_a_view_reads_and_writes_through_the_window(
+        self, tmp_path: Path
+    ) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window.debounce = 0.5
+            assert window.search_view.debounce == 0.5
+            assert window.debounce == 0.5
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_a_name_that_no_view_holds_is_no_attribute(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            with pytest.raises(AttributeError, match="no_such_member"):
+                _ = window.no_such_member
+
+        simulate(FakeSession(), test, tmp_path)
+
+
 class TestSearch:
     def test_typing_shows_the_ranked_results(self, tmp_path: Path) -> None:
         session = FakeSession()
