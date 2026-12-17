@@ -17,7 +17,7 @@ import logging
 import multiprocessing
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from nicegui import background_tasks, ui
 from pygments import highlight
@@ -47,6 +47,12 @@ from ish.interfaces.icons import ICON
 from ish.interfaces.python.session import Session
 from ish.interfaces.worker import DaemonWorker
 from ish.settings import ConfigError
+
+if TYPE_CHECKING:
+    # Names for the type checker alone. A window of this machine never
+    # loads the client of a server.
+    from ish.interfaces.python.api import Ish
+    from ish.interfaces.python.remote import RemoteIsh
 
 log = logging.getLogger("ish.gui")
 
@@ -116,7 +122,7 @@ class Window:
         desktop_dark: bool | None = None,
         debounce_ms: int | None = None,
     ) -> None:
-        self.session = session
+        self.session: Ish = session
         settings = session.settings
         self.config_path = config_path
         self.mode = settings.gui_theme
@@ -161,7 +167,7 @@ class Window:
         self.source_texts: dict[Chunk, str] = {}
         # The session of the server, built the first time Remote turns on.
         self._connect = connect or self._remote_session
-        self.remote: Any = None
+        self.remote: RemoteIsh | None = None
         self.remote_on = False
         self._remote_at_start = self.state.remote
         # The types and labels chosen in the filters, shared by the views.
@@ -220,9 +226,9 @@ class Window:
         self.settings_view = SettingsView(self)
         # Each view, in the order a change of tree or of side resets them.
         self._views: tuple[View, ...] = (
-            self.search_view,
-            self.chat_view,
             self.trees_view,
+            self.chat_view,
+            self.search_view,
             self.service_view,
             self.setup_view,
             self.health_view,
@@ -629,7 +635,7 @@ class Window:
         ui.page_title(f"ish — {tree.name}")
         self._ready = self.stored = False
         self.note = None
-        self._forget_views()
+        self._forget_views(tree=True)
         self.status.set_text("Opening the index...")
         if self.remote_on:
             self.set_remote(False)
@@ -643,9 +649,11 @@ class Window:
     @property
     def source(self) -> Session:
         """Return the session the views read: the server, or this machine."""
-        return self.remote if self.remote_on else self.session
+        if self.remote_on and self.remote is not None:
+            return self.remote
+        return self.session
 
-    def _remote_session(self) -> Session:
+    def _remote_session(self) -> "RemoteIsh":
         """Return the session of the server that ``remote`` names.
 
         Import it here, so a window of this machine alone never loads
@@ -689,7 +697,7 @@ class Window:
             for name, field in self._filter_fields:
                 field.set_options(list(getattr(self, name)))
         self.remote_on = on
-        self._forget_views()
+        self._forget_views(tree=False)
         self._show_remote()
         if keep:
             self.remember()
@@ -705,16 +713,17 @@ class Window:
         """
         self.remote = None
 
-    def _forget_views(self) -> None:
-        """Put each view back to its empty state, for another tree or side."""
+    def _forget_views(self, *, tree: bool) -> None:
+        """Tell each view that the *tree* changed, or the side when not *tree*."""
         for view in self._views:
-            view.forget()
+            view.forget(tree=tree)
 
     def _show_remote(self) -> None:
         """Show the side the views read, and name its tree or its server."""
-        if self.remote_on:
+        remote = self.remote if self.remote_on else None
+        if remote is not None:
             self.remote_button.props("icon=cloud color=secondary")
-            self.place.set_text(self.remote.host)
+            self.place.set_text(remote.host)
         else:
             self.remote_button.props("icon=computer color=primary")
             self.place.set_text(short_path(self.session.path))

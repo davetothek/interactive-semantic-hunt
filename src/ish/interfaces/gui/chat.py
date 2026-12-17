@@ -210,9 +210,10 @@ class ChatView:
     def _list_sources(self, question: str, cited: Sequence[Chunk]) -> None:
         """Add the sources of one answer to the sidebar, under its question."""
         home = self.home
-        if home.remote_on:
+        remote = home.remote if home.remote_on else None
+        if remote is not None:
             for chunk in cited:
-                text = home.remote.text_of(chunk)
+                text = remote.text_of(chunk)
                 if text:
                     home.source_texts[chunk] = text
         with self.source_list:
@@ -282,10 +283,14 @@ class ChatView:
         self._source = None
         self.home.source_texts.clear()
 
-    def forget(self) -> None:
-        """Start a chat again, because its history is of the tree before."""
-        self.new_chat()
-        self.conversation = None
+    def forget(self, *, tree: bool) -> None:
+        """Start a chat again, because its history is of the tree or side before."""
+        if tree:
+            self.conversation = None
+            self.new_chat()
+        else:
+            self.new_chat()
+            self.conversation = None
 
     def show_source(self, chunk: Chunk) -> None:
         """Show the text of a source in the sidebar, with a button that opens it."""

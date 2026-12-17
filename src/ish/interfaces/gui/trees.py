@@ -108,8 +108,8 @@ class TreesView:
         """
         home = self.home
         loop = asyncio.get_running_loop()
-        if home.remote_on:
-            remote = home.remote
+        remote = home.remote if home.remote_on else None
+        if remote is not None:
             self.tree_title.set_text(f"{remote.host}, the tree of the server")
             try:
                 text = await home.indexer.submit(loop, remote.read, "index_status", {})
@@ -298,10 +298,11 @@ class TreesView:
     # Trees of this machine
     # ------------------------------------------------------------------
 
-    def forget(self) -> None:
-        """List the recent trees again, and clear the path field."""
-        self.show_recent()
-        self.tree_path.set_value("")
+    def forget(self, *, tree: bool) -> None:
+        """For a new *tree*, list the recent trees again and clear the path field."""
+        if tree:
+            self.show_recent()
+            self.tree_path.set_value("")
 
     def show_recent(self) -> None:
         """List the trees opened last, each one click to open again."""

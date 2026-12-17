@@ -56,7 +56,7 @@ class HealthView:
             self.health = ui.column().classes("w-full gap-1").mark("health")
         self._checked = False
 
-    def forget(self) -> None:
+    def forget(self, *, tree: bool) -> None:
         """Keep the view as it is. Its next check reads the tree open then."""
 
     def opened(self) -> None:

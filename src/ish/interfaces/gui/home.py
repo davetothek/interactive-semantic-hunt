@@ -28,8 +28,8 @@ class View(Protocol):
         """Add the widgets of the view to the page."""
         ...
 
-    def forget(self) -> None:
-        """Put the view back to its empty state, for another tree or side."""
+    def forget(self, *, tree: bool) -> None:
+        """Drop what the view holds of a tree before, or of a side when not *tree*."""
         ...
 
 
@@ -46,7 +46,7 @@ class Home(Protocol):
     trees: list[str]
     # The session of the server, set while ``remote_on`` holds. A view
     # calls what ``Session`` leaves out: the host, the search, and a tool.
-    remote: "RemoteIsh"
+    remote: "RemoteIsh | None"
     remote_on: bool
     status: Any
     # The icon bar of the views, whose value is the view shown.

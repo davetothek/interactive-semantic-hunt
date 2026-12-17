@@ -86,7 +86,7 @@ class ServiceView:
         # Keep the view current while it shows: a refresh moves on its own.
         ui.timer(SERVICE_SECONDS, self._service_tick)
 
-    def forget(self) -> None:
+    def forget(self, *, tree: bool) -> None:
         """Keep the view as it is. It shows the service, not the tree."""
 
     async def _service_tick(self) -> None:

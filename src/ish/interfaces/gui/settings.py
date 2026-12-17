@@ -40,7 +40,7 @@ class SettingsView:
         self._texts: dict[str, str] = {}
         self._quiet = False
 
-    def forget(self) -> None:
+    def forget(self, *, tree: bool) -> None:
         """Keep the view as it is. It shows the config of the user."""
 
     def forget_fields(self) -> None:
