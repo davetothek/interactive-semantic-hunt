@@ -67,6 +67,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   file of the source in the editor. It wrote a copy of the parsed text
   and opened the copy.
 
+- A source of a tree on a server that the `sources` option names opens
+  from a private copy of its text, in `/open` of `ish chat`, in the chat
+  window of the terminal, and in the GUI. These gave the editor a path
+  under the empty root of the tree, and the editor showed an empty file.
+
 - `ish remote ask`, `ish remote chat`, and the `ask` and `chat` tools
   of `ish remote mcp` show the text of a partial answer that a server
   sends. A server whose tree has no index answers from the sources
