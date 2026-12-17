@@ -22,41 +22,46 @@ free of layer imports, and `tests/unit/test_package.py` enforces that.
 import logging
 import re
 import threading
-import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import replace
+from functools import wraps
 from pathlib import Path
 from types import TracebackType
 from typing import TYPE_CHECKING, Any
 
 from ish import bootstrap
+from ish.application import asking, stored
 from ish.application.answer import (
     Answer,
     AnswerBlock,
     AnswerCallback,
-    AnswerQuestion,
 )
-from ish.application.candidates import candidates, with_hidden
 from ish.application.files import Files
 from ish.application.filters import Filters, parse_query
 from ish.application.glossary import Glossary
 from ish.application.grepable import parse_grepable
+from ish.application.index import no_index
 from ish.application.named_sources import parse_abouts, parse_sources
+from ish.application.ports.chunk_source import Sources
+from ish.application.ports.index_catalog import IndexEntry
 from ish.application.ports.language_model import LanguageModel
 from ish.application.ports.link import LinkResolver
-from ish.application.preview import Reader
+from ish.application.preview import Reader, load_text
 from ish.application.progress import ProgressCallback
 from ish.application.search import Search
-from ish.application.sources import Sources, read_sources
+from ish.application.sources import read_sources
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 from ish.domain.text import decode
 from ish.interfaces import completion, heartbeat
+from ish.interfaces.python.session import Reach
 from ish.settings import Settings, load_settings
 
 if TYPE_CHECKING:
     # For the type checker alone. A search loads no chat code.
     from ish.application.chat import Reading
+    from ish.interfaces.copies import Opening
 
 log = logging.getLogger(__name__)
 
@@ -82,6 +87,32 @@ def sizes(settings: Settings) -> dict[str, object]:
         "searches_a_turn": settings.ask_searches,
         "preview_chars": settings.rerank_preview_chars,
         "check_context_chars": settings.check_context_chars,
+    }
+
+
+def answer_parts(
+    settings: Settings,
+    model: LanguageModel,
+    reranker: LanguageModel | None,
+    brief: bool,
+    **given: Any,
+) -> dict[str, Any]:
+    """Return the keywords of ``asking.ask()`` that the settings decide.
+
+    *given* adds the keywords of one call, such as the glossary and the
+    reading. Both sessions call it, so an answer reads the same values
+    from the same settings on this machine and from a server.
+    """
+    return {
+        "model": model,
+        "reranker": reranker,
+        "rerank_candidates": settings.rerank_candidates,
+        "ask_chunks": settings.ask_chunks,
+        "hidden": settings.hidden_types,
+        "default_turns": settings.ask_turns,
+        **sizes(settings),
+        **checks(settings, model, reranker, brief),
+        **given,
     }
 
 
@@ -113,17 +144,34 @@ LISTINGS = ("sources", "labels", "types")
 """What ``Ish.listing()`` lists. A listing of chunks is ``Ish.chunks()``."""
 
 
+def _one_listing[**P, R](method: Callable[P, R]) -> Callable[P, R]:
+    """Make *method* of ``Ish`` share one listing of the catalog for its call."""
+
+    @wraps(method)
+    def call(*args: P.args, **kwargs: P.kwargs) -> R:
+        session = args[0]
+        assert isinstance(session, Ish)
+        with session._listing_shared():
+            return method(*args, **kwargs)
+
+    return call
+
+
 class Ish:
     """Search one tree by meaning.
 
     Hold the index open for as long as the object lives. Close it with
     `close()`, or use the object as a context manager.
 
-    Bring the index up to date once, on the first question, and then
-    answer from what is stored. Call `index()` to bring it up to date
-    again; a resident interface does that on a thread, so a question
-    never waits for a walk of the tree. When `ish-serve` keeps the tree
-    current, `index()` reads what it wrote and refreshes nothing.
+    Bring a stored index up to date once, on the first question, and
+    then answer from what is stored. Call `refresh()` to bring it up to
+    date again; a resident interface does that on a thread, so a
+    question never waits for a walk of the tree. When `ish-serve` keeps
+    the tree current, `refresh()` reads what it wrote and refreshes
+    nothing.
+
+    Only `index()` and `refresh_all()` build an index. Every other
+    method reads, and writes no file for a tree with no index.
     """
 
     def __init__(
@@ -145,16 +193,22 @@ class Ish:
         base = settings if settings is not None else load_settings(start=self.path)
         self.settings = replace(base, **overrides) if overrides else base
         self._search: Search | None = None
-        # The index files the search was built over. A new one means
-        # another process made an index the search does not read.
+        # Whether the search may build the index of this tree.
+        self._creates = False
+        # The stamp of the catalog when the search was built: the name
+        # and the inode of each index file. A file that appears, goes,
+        # or is built again in place changes it, and the search is then
+        # built again.
         self._stamp: frozenset[str] = frozenset()
         # Searches a new index replaced. Another thread can still read
         # one, so each stays open until the session closes.
         self._retired: list[Search] = []
         self._building = threading.Lock()
+        # The listing of the catalog that one call of this thread shares.
+        self._call = threading.local()
         self._indexed = False
         self._vocabulary: bootstrap.Vocabulary | None = None
-        self._identity: bootstrap.Identity | None = None
+        self._identity: bootstrap.RepositoryCheckout | None = None
         self._models: dict[bool, LanguageModel] = {}
         self._suffixes: dict[str, str] | None = None
         self._built = False
@@ -202,7 +256,7 @@ class Ish:
         return self._vocabulary
 
     @property
-    def identity(self) -> bootstrap.Identity:
+    def identity(self) -> bootstrap.RepositoryCheckout:
         """Return the repository and the checkout this tree is in, asked once.
 
         Asking git costs a process start, and the answer decides which
@@ -229,15 +283,34 @@ class Ish:
 
     @property
     def _use_case(self) -> Search:
+        """Return the use case that reads, building it on first use."""
+        return self._opened(create=False)
+
+    def _opened(self, *, create: bool) -> Search:
         """Return the use case, building it on first use.
 
-        Build it again when an index file appeared since. The search
-        reads the indexes the catalog held when it was built, and a
-        server that outlives a refresh of a new source must read it.
+        Build it again when the stamp of the catalog changed since: an
+        index file appeared, went, or was built again under its name.
+        The search reads the indexes the catalog held when it was built,
+        and a server that outlives a refresh of a new source must read
+        it.
+        Build it again also when *create* asks for the index of this
+        tree, the search was built to read alone, and no index of the
+        tree is stored. A read opens every index that is stored, so only
+        a missing one needs the build.
         """
         with self._building:
             if self._search is not None and self._catalog_stamp() != self._stamp:
                 log.info("A new index is stored. Opening the indexes again.")
+                self._retired.append(self._search)
+                self._search = None
+            if (
+                self._search is not None
+                and create
+                and not self._creates
+                and not self.settings.no_cache
+                and not self.stored()
+            ):
                 self._retired.append(self._search)
                 self._search = None
             if self._search is None:
@@ -245,15 +318,60 @@ class Ish:
                     self.settings,
                     self.path,
                     identity=self.identity,
-                    kept=self.kept_by() is not None,
+                    kept=self.keepers().kept,
                     files=self.files,
+                    create=create,
+                    entries=None if self.settings.no_cache else self._entries(),
                 )
-                # Opening the index of this tree can create its file.
+                self._creates = create
+                # A search that may create the index of this tree makes
+                # its file.
                 self._stamp = self._catalog_stamp()
             return self._search
 
+    @contextmanager
+    def _listing_shared(self) -> Iterator[None]:
+        """Share one listing of the catalog across the decisions of one call.
+
+        Each entry of the catalog costs one read of an index file, and
+        a search or a status makes several decisions. The listing lives
+        until the outermost call of this thread returns. Each thread
+        keeps its own, so a refresh on one thread and a search on
+        another share nothing.
+        """
+        depth = getattr(self._call, "depth", 0)
+        self._call.depth = depth + 1
+        try:
+            yield
+        finally:
+            self._call.depth = depth
+            if depth == 0:
+                self._call.listing = None
+
+    def _entries(self) -> list[IndexEntry]:
+        """Return every stored index, listed once in a call of the session.
+
+        Outside a call, list the catalog each time. Inside one, keep the
+        listing only while the stamp of the catalog holds. An index that
+        appears in the call, such as the one ``index()`` creates, then
+        gets a new listing, and no decision misses it.
+        """
+        indexes = bootstrap.catalog(self.settings)
+        if not getattr(self._call, "depth", 0):
+            return indexes.entries()
+        stamp = indexes.stamp()
+        kept = getattr(self._call, "listing", None)
+        if kept is None or kept[0] != stamp:
+            kept = (stamp, indexes.entries())
+            self._call.listing = kept
+        return kept[1]
+
     def _catalog_stamp(self) -> frozenset[str]:
-        """Return the names of the stored index files, or none without a cache."""
+        """Return the name and the inode of each stored index file.
+
+        Return none without a cache. A change of the stamp makes
+        ``_opened()`` build the search again.
+        """
         if self.settings.no_cache:
             return frozenset()
         return bootstrap.catalog(self.settings).stamp()
@@ -267,32 +385,98 @@ class Ish:
 
         None when no live server's refresh reaches this path. The
         status names what the server is doing, so an interface can say
-        when the index is still catching up.
+        when the index is still catching up. Ask ``keepers()`` for the
+        trees below the path.
         """
         repository, _checkout = self.identity
+        index, default_index = self._index_dirs()
         return heartbeat.find(
+            self.path, repository, index=index, default_index=default_index
+        )
+
+    def keepers(self) -> heartbeat.Keepers:
+        """Return the live server that keeps each tree a search of this path reads.
+
+        Take each stored tree a search reads, or this tree when none is
+        stored. A parent of several trees is kept when a server keeps
+        each of them, though no server keeps the parent itself. Every
+        caller that decides who refreshes asks here: the warning of a
+        search, ``index()``, ``refresh_all()``, and each front end.
+        """
+        federate = self.settings.federate and not self.settings.no_cache
+        entries = self._entries() if federate else []
+        trees = stored.stored_trees(
+            entries, self.path, self.identity, federate=federate
+        )
+        index, default_index = self._index_dirs()
+        return heartbeat.keepers(trees, index=index, default_index=default_index)
+
+    def _index_dirs(self) -> tuple[Path, Path]:
+        """Return the index directory this session reads, and the default one."""
+        return (
+            bootstrap.index_dir(self.settings),
+            bootstrap.index_dir(replace(self.settings, cache_dir="")),
+        )
+
+    def forget(self) -> dict[Path, list[Path]]:
+        """Remove the stored index of every tree at or under the path.
+
+        Return the files removed, by tree. Raise ``LookupError`` when no
+        index describes a tree there. The vectors stay: see ``sweep()``.
+        """
+        return stored.forget_index(bootstrap.catalog(self.settings), self.path)
+
+    def sweep(self) -> int:
+        """Delete the vectors no index of the repository of the path references.
+
+        Return how many went. Raise ``LookupError`` when no index
+        belongs to that repository, or, outside one, to the tree.
+        """
+        return stored.sweep_vectors(
+            bootstrap.catalog(self.settings),
             self.path,
-            repository,
-            index=bootstrap.index_dir(self.settings),
-            default_index=bootstrap.index_dir(replace(self.settings, cache_dir="")),
+            bootstrap.repository_identity,
+            bootstrap.build_prune(self.settings),
         )
 
     def index(self, on_progress: ProgressCallback | None = None) -> int:
-        """Bring this tree's index up to date. Return the chunks it holds.
+        """Build or refresh this tree's index. Return the chunks it holds.
 
         Report progress through *on_progress*, since a first index of a
         large tree runs for minutes. Leave the work to `ish-serve` when
-        one keeps the tree current, and read what it wrote. Read a tree
+        one keeps the tree current: ask it to refresh now, and read what
+        it wrote. Read a tree
         on a server as it is stored: only ``refresh_all()`` and
         `ish-serve` ask a server.
         """
+        return self._brought_up_to_date(on_progress, create=True)
+
+    def refresh(self, on_progress: ProgressCallback | None = None) -> int:
+        """Refresh the stored index of this tree, and build none.
+
+        Return the chunks it holds, 0 for a tree with no index. A read
+        calls this, so a search of a tree with no index writes no file.
+        ``no_index()`` gives the text that says so.
+        """
+        return self._brought_up_to_date(on_progress, create=False)
+
+    @_one_listing
+    def _brought_up_to_date(
+        self, on_progress: ProgressCallback | None, *, create: bool
+    ) -> int:
+        """Bring the index up to date, and build it only when *create* asks."""
         on_a_server = self.files.virtual(self.path)
         kept = None if on_a_server else self.kept_by()
         if on_a_server:
             held = self.held()
+        elif not create and self.no_index() is not None:
+            held = 0
         elif kept is None:
-            held = self._use_case.build_index(self.path, on_progress)
+            held = self._opened(create=create).build_index(self.path, on_progress)
         else:
+            if create:
+                heartbeat.nudge(kept.tree)
+                log.info("Asked ish-serve %d to refresh %s.", kept.pid, kept.tree)
             if not self._indexed:
                 log.info(
                     "ish-serve keeps %s current. Reading what it wrote.", kept.tree
@@ -302,25 +486,73 @@ class Ish:
         return held
 
     def held(self) -> int:
-        """Return how many chunks the index holds now, without refreshing it."""
+        """Return how many chunks the index of this tree holds, without refreshing.
+
+        Return 0 for a tree with no index, whatever a source beside it holds.
+        """
+        if not self._has_index():
+            return 0
         return self._use_case.held()
+
+    def _has_index(self) -> bool:
+        """Return True when the tree has an index: in memory, or ``stored()``."""
+        return self.settings.no_cache or self.stored()
 
     def stored(self) -> bool:
         """Return True when a stored index reaches this tree.
 
-        Read the catalog alone, and open and write no index: the index of
-        the tree, one below it, or one above it that a search would read.
-        An index opened to ask would leave an empty file behind.
+        Read the catalog alone: the index of the tree, one below it, or
+        one above it that a search would read.
         """
         if self.settings.no_cache:
             return False
         indexes = bootstrap.catalog(self.settings)
+        if indexes.path_for(self.path).exists():
+            return True
+        entries = self._entries()
         _repository, checkout = self.identity
         return (
-            indexes.path_for(self.path).exists()
-            or bool(indexes.entries_below(self.path))
-            or indexes.covering(self.path, checkout) is not None
+            bool(stored.below(entries, self.path))
+            or stored.covering(entries, self.path, checkout) is not None
         )
+
+    def no_index(self) -> str | None:
+        """Return the text that says this tree has no index, or None.
+
+        Ask ``stored()``: the index of the tree, one below it, or one
+        above it. An indexed source beside the tree is not an index of
+        the tree, so a search that reads only such a source still gets
+        the text. A run that keeps no index on disk always has one.
+        Name the ``ish-serve`` that keeps the tree, because it builds
+        the index now.
+        """
+        if self._has_index():
+            return None
+        on_a_server = self.files.virtual(self.path)
+        building = not on_a_server and self.kept_by() is not None
+        return no_index(self.path, on_a_server=on_a_server, building=building)
+
+    def reads_beside(self) -> bool:
+        """Return True when a search reads the index of a source beside the tree."""
+        if self.settings.no_cache:
+            return False
+        entries = self._entries()
+        return bool(
+            stored.sources_beside(
+                entries, self.path, self.files, federate=self.settings.federate
+            )
+        )
+
+    @_one_listing
+    def reach(self) -> Reach:
+        """Return what a read of this tree reaches, for every interface.
+
+        A tree with an index gives a full answer. A tree with none gives
+        a partial answer from the indexed sources beside it, or nothing.
+        Both carry the text of ``no_index()``.
+        """
+        missing = self.no_index()
+        return Reach(missing, missing is not None and self.reads_beside())
 
     def warm(self) -> None:
         """Load the model before the first query waits on it.
@@ -332,18 +564,39 @@ class Ish:
         self._use_case.warm()
 
     def _ensure_indexed(self) -> None:
-        """Bring the index up to date once, before the first question."""
+        """Bring a stored index up to date once, before the first question."""
         if not self._indexed:
-            self.index()
+            self.refresh()
 
-    def refresh_all(self, on_progress: ProgressCallback | None = None) -> list[Path]:
-        """Bring every index at or below this tree up to date.
+    def refresh_all(
+        self,
+        on_progress: ProgressCallback | None = None,
+        overrides: Mapping[str, Any] | None = None,
+    ) -> list[Path]:
+        """Bring every index at or below this tree up to date, and return the trees.
 
         A search of a parent reads the indexes beneath it and writes to
-        none, so refreshing means visiting each tree in turn.
+        none, so refreshing means visiting each tree in turn. Ask each
+        ``ish-serve`` that keeps a tree to refresh it, and visit only
+        the trees that no server keeps. *overrides* are the options of
+        the command line, which each tree reads over its own config.
         """
         self.close()
-        return bootstrap.refresh_indexes(self.settings, self.path, on_progress)
+        keepers = self.keepers()
+        for status in keepers.nudge():
+            log.warning(
+                "ish-serve %d keeps %s current. Asked it to refresh.",
+                status.pid,
+                status.tree,
+            )
+        return bootstrap.refresh_indexes(
+            self.settings,
+            self.path,
+            on_progress,
+            overrides,
+            create=True,
+            kept=keepers.kept,
+        )
 
     # ------------------------------------------------------------------
     # Reading
@@ -368,6 +621,7 @@ class Ish:
         asked = Filters(tuple(lang), under, tuple(type), tuple(label))
         return typed.or_else(asked.or_else(bootstrap.settings_filters(self.settings)))
 
+    @_one_listing
     def search(
         self,
         query: str,
@@ -447,52 +701,34 @@ class Ish:
         """
         self.prepare(brief)
         read = self._reader_for_answers()
-        # A rerank model sorts a wide search cheaply from the start of each
-        # chunk. Without one, the best chunks as ranked are read in full.
-        wide = self._reranker is not None
-        limit = self.settings.rerank_candidates if wide else self.settings.ask_chunks
 
-        hidden = self.settings.hidden_types
-
-        def narrowed(text: str, kinds: Sequence[str], count: int) -> list[Match]:
-            return self.search(
-                text, count, lang=lang, under=under, type=kinds or type, label=label
+        def fetch(text: str, kinds: Sequence[str], count: int) -> asking.Fetched:
+            return asking.Fetched(
+                self.search(
+                    text, count, lang=lang, under=under, type=kinds, label=label
+                )
             )
 
-        def search(text: str) -> list[Match]:
-            # A wide search keeps the best of each type for the rerank. A
-            # type the caller asked for is the whole search.
-            if wide and not type:
-                return candidates(narrowed, text, limit, hidden)
-            if not type:
-                return with_hidden(narrowed, text, limit, hidden)
-            return narrowed(text, (), limit)
-
-        found, reranker = search, self._reranker
-        if reading is not None:
-            from ish.application.chat import plan
-
-            found, reranker, turns = plan(reading, search, limit, reranker, turns)
-        use_case = AnswerQuestion(
-            # One conversation for the turns of this answer, or for the
-            # questions of a chat. A new question elsewhere starts fresh.
-            conversation=(reading.conversation if reading else "") or uuid.uuid4().hex,
-            numbers=reading.numbers if reading else None,
-            search=found,
-            model=self._models[brief],
-            reranker=reranker,
-            turns=self.settings.ask_turns if turns is None else turns,
+        return asking.ask(
+            question,
+            fetch=fetch,
+            type=type,
             read=read,
             prefetch=read.prefetch,
-            glossary=self._glossary,
-            kind_of=self.kind_of,
-            on_block=on_block,
-            **({"on_step": on_step} if on_step else {}),
-            **sizes(self.settings),
-            **checks(self.settings, self._models[brief], self._reranker, brief),
             lookup=self.cited_lines,
+            **answer_parts(
+                self.settings,
+                self._models[brief],
+                self._reranker,
+                brief,
+                glossary=self._glossary,
+                kind_of=self.kind_of,
+                turns=turns,
+                reading=reading,
+                on_step=on_step,
+                on_block=on_block,
+            ),
         )
-        return use_case.answer(question)
 
     def cited_lines(self, ref: str) -> tuple[Chunk, str] | None:
         """Return the lines that a citation such as ``docs/a.adoc:40-52`` names.
@@ -612,6 +848,30 @@ class Ish:
         read. Its parser reads the file again and gives the text.
         """
         return self._reader_for_answers()(chunk)
+
+    def preview(self, chunk: Chunk, sent: str | None = None) -> str:
+        """Return the text a front end shows of *chunk*.
+
+        A chunk with a place, such as a slide, has no lines of its file
+        to show, so its parser reads the file again. Any other chunk shows
+        its lines, read from the file. *sent* is for a server, and a tree
+        here does not read it.
+        """
+        parsed = self.text_of(chunk) if chunk.place is not None else None
+        return parsed or load_text(chunk, self.settings.encodings, self.files)
+
+    def opening(self, chunk: Chunk, sent: str | None = None) -> "Opening":
+        """Return where *chunk* opens: its file, at its line or in its own program.
+
+        A chunk of a tree on a server has no file here, because the root
+        of the tree stays empty. Its text, read from the server, opens
+        from a private copy.
+        """
+        from ish.interfaces.copies import opening
+
+        if self.files.mount_of(chunk.path) is None:
+            return opening(chunk, remote=False)
+        return opening(chunk, remote=True, text=self.text_of(chunk))
 
     def excerpt(self, chunk: Chunk, query: str = "") -> tuple[str | None, bool]:
         """Return the text of a result, and whether it is the part that matched.
@@ -782,6 +1042,7 @@ class Ish:
         """
         return completion.candidates(text, self.settings, self.path)
 
+    @_one_listing
     def status(self) -> dict[str, object]:
         """Report what is indexed for this tree.
 
@@ -792,8 +1053,23 @@ class Ish:
         first held the caller for as long as the index run took, and
         reported nothing while it ran. Call ``index()`` for fresh
         numbers.
+
+        Report the tree itself. A tree with no index counts no chunk and
+        no file, carries the text of ``no_index()`` in ``missing``, and
+        names what the sources beside it hold in ``beside``.
         """
+        missing = self.no_index()
         chunks = self._use_case.all_chunks()
+        beside: dict[str, int] = {}
+        if missing is not None:
+            # A source beside the tree is not its index. Name what it
+            # holds apart, and count nothing for the tree.
+            if chunks:
+                beside = {
+                    "chunks": len(chunks),
+                    "files": len({chunk.path for chunk in chunks}),
+                }
+            chunks = []
         sort_into = self._words.categorize
         languages: dict[str, int] = {}
         kinds: dict[str, int] = {}
@@ -804,7 +1080,7 @@ class Ish:
         with_chunks = {chunk.path for chunk in chunks}
         # A file read and found to hold nothing looks indexed and is
         # not searchable. Count it, so the gap has a name.
-        read = set(self._use_case.indexed_paths())
+        read = set(self._use_case.indexed_paths()) if missing is None else set()
         return {
             "path": self.path,
             "chunks": len(chunks),
@@ -819,7 +1095,15 @@ class Ish:
                 {"path": entry.path, "holds": entry.holds}
                 for entry in parse_grepable(self.settings.grepable)
             ],
+            # The text of a tree with no index, which a caller shows as it is.
+            "missing": missing,
+            # What the indexed sources beside a tree with no index hold.
+            "beside": beside,
         }
+
+    def entries(self, kind: str) -> list[dict[str, object]]:
+        """Return each source, label, or type the index holds, with no refresh."""
+        return self.listing(kind, stored=True)
 
     def listing(
         self,
@@ -914,14 +1198,13 @@ class Ish:
         Name each tree on a server that the search reads beside its own,
         as the search itself decides.
         """
-        known = bootstrap.catalog(self.settings)
+        known = self._entries()
         found = {
-            entry.tree
-            for entry in bootstrap.indexes_for(known, self.path, identity=self.identity)
+            entry.tree for entry in stored.indexes_for(known, self.path, self.identity)
         }
         found.update(
-            bootstrap.sources_beside(
-                self.settings, self.path, self.files, known.entries()
+            stored.sources_beside(
+                known, self.path, self.files, federate=self.settings.federate
             )
         )
         return sorted(found)

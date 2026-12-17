@@ -17,7 +17,7 @@ root. Read `src/` before a substantial change.
 | prove a ranking change kept accuracy | `/benchmark` |
 | prove what a parser change did to the chunks | `/chunk-diff` |
 | take the before/after number a commit body needs | `/measure` |
-| open a pull request, cut a release | `/pr`, `/release`, `/release-vscode` — only the user invokes these |
+| open a pull request, cut a release | `/pr`, `/release` — only the user invokes these. `/release-vscode` — when the user asks for it |
 | rewrite prose into the house style | `/ste-writing` |
 
 Three hooks run on every matching tool call: `route_model` picks the cheapest
@@ -96,22 +96,25 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Domain | `src/ish/domain/chunk.py` | `Chunk`, one named region of a file |
 | Domain | `src/ish/domain/match.py` | `Match`, a chunk with its score |
 | Domain | `src/ish/domain/location.py` | `Location`, where a chunk sits: lines, pages, slides, cells, sections |
+| Domain | `src/ish/domain/definition.py` | `Definition`, one meaning of an acronym and the chunk that writes it |
 | Domain | `src/ish/domain/text.py` | `decode()`, the text of a source file: a byte order mark, UTF-8, then the `encodings` option |
+| Domain | `src/ish/domain/stamp.py` | `FileStamp`, one version of a file, known without reading it. A store and a file source both use it |
 | Composition | `src/ish/bootstrap.py` | Composition root — wiring, selects from the five registries |
 | Composition | `src/ish/settings.py` | Option set — one source of truth for CLI flags and TOML keys |
 | Composition | `src/ish/paths.py` | The config and data directories of the user: XDG on Linux and macOS, `%APPDATA%` and `%LOCALAPPDATA%` on Windows |
 | Composition | `src/ish/runtime.py` | The directory where the processes of one user share files while they run |
 | Port | `src/ish/application/ports/parser.py` | `Parser` Protocol, `ParseError`, and `ParserUnavailable` |
 | Port | `src/ish/application/ports/embedder.py` | `Embedder` Protocol |
-| Port | `src/ish/application/ports/vector_store.py` | `VectorReader` and `VectorStore` Protocols |
+| Port | `src/ish/application/ports/vector_store.py` | `VectorReader`, `VectorStore`, and `Stores` Protocols, `ResultFilter`, and `Ranker`, the policy a store runs |
 | Port | `src/ish/application/ports/language_model.py` | `LanguageModel` Protocol, `Source`, `Reply` |
 | Port | `src/ish/application/ports/link.py` | `LinkResolver` Protocol |
 | Port | `src/ish/application/ports/file_source.py` | `FileSource` Protocol and `FileSourceError`: the files of a tree on a server |
-| Port | `src/ish/application/ports/chunk_source.py` | `ChunkSource` Protocol and `ChunkSourceError` |
+| Port | `src/ish/application/ports/chunk_source.py` | `ChunkSource` Protocol, `ChunkSourceError`, and `Sources` with its `ChunkText` |
 | Port | `src/ish/application/ports/authenticator.py` | `Authenticator` and `SignIn` Protocols, `Identity`, and the two refusals of a sign-in |
 | Port | `src/ish/application/ports/login_store.py` | `LoginStore` Protocol and `Login`, the hash of a login token as a server keeps it |
 | Port | `src/ish/application/ports/login.py` | `Login` Protocol, `SignedIn`, and `LoginError`: sign this machine in to a server |
 | Port | `src/ish/application/ports/chat_store.py` | `ChatStore` Protocol and `StoredChat`: the chats a user keeps |
+| Port | `src/ish/application/ports/index_catalog.py` | `IndexCatalog` Protocol, `IndexEntry`, and `RepositoryCheckout`: which stored index describes which tree |
 | Application | `src/ish/application/files.py` | `Files`: read a file from the disk, or from the source whose root holds it, and name each source, place, and folder |
 | Application | `src/ish/application/named_sources.py` | `NamedSource`, `parse_sources()`: the places of the `sources` option |
 | Application | `src/ish/application/scan.py` | Scan use case: discover, accept, parse |
@@ -126,10 +129,14 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Application | `src/ish/application/progress.py` | `Progress`, what an index run reports |
 | Application | `src/ish/application/preview.py` | Read the source a chunk points at |
 | Application | `src/ish/application/answer.py` | Answer use case: search, read, fit the budget, ask the model |
+| Application | `src/ish/application/asking.py` | `ask()`, the one answer path of both sessions: the width of the search, the plan of a chat, and the use case |
 | Application | `src/ish/application/candidates.py` | The candidates of a reranked answer: the best overall, and the best of each type |
 | Application | `src/ish/application/access.py` | Access use case: admit a request, sign a user in, give a login token |
 | Application | `src/ish/application/sources.py` | Sources use case: the chunks a search found, with their text and terms |
 | Application | `src/ish/application/chat.py` | Chat use case: the history, the searches of a follow-up, and `/more` |
+| Application | `src/ish/application/stored.py` | Which stored indexes a search reads: below, covering, of one checkout, of the sources beside. Forget an index, and sweep the vectors no index references |
+| Application | `src/ish/application/select_stores.py` | `select_stores()`: open the stored indexes a search reads and the one a refresh writes, from one listing of the catalog |
+| Application | `src/ish/application/refresh.py` | Refresh use case: which stored trees a refresh visits, in what order, and the visit of each |
 | Adapter | `src/ish/adapters/_http.py` | One JSON request over HTTP, and the four ways it fails |
 | Adapter | `src/ish/adapters/_ollama.py` | The daemon host the Ollama embedder and language model share |
 | Adapter | `src/ish/adapters/parser/__init__.py` | `PARSERS` — every language, and the recipe for adding one |
@@ -170,6 +177,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Adapter | `src/ish/adapters/vector_store/sqlite/` | Persistent vector store (default): `store.py`, its tables in `_schema.py`, its matrix file in `_matrix.py` |
 | Adapter | `src/ish/adapters/vector_store/pure_python.py` | In-memory vector store (`--no-cache`, tests) |
 | Adapter | `src/ish/adapters/vector_store/federated.py` | Read several indexes as one |
+| Adapter | `src/ish/adapters/vector_store/_words.py` | The words of a name that the lexical index holds |
 | Adapter | `src/ish/adapters/vector_store/_catalog.py` | Which index file describes which tree |
 | Adapter | `src/ish/adapters/file_source/__init__.py` | `FILE_SOURCES` — every server a tree is read from, and the recipe for adding one |
 | Adapter | `src/ish/adapters/file_source/svn.py` | A tree of a Subversion repository, through `svn list` and `svn cat` |
@@ -177,7 +185,12 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Adapter | `src/ish/adapters/vcs/git.py` | Ask git what it ignores |
 | Interface | `src/ish/interfaces/python/api.py` | `Ish`, the session every interface shares |
 | Interface | `src/ish/interfaces/python/remote.py` | `RemoteIsh`, the session for the tree of a server |
+| Interface | `src/ish/interfaces/python/session.py` | `Session`, the contract `Ish` and `RemoteIsh` both keep, and `Reach` |
 | Interface | `src/ish/interfaces/format.py` | Shared output formatting |
+| Interface | `src/ish/interfaces/stream.py` | An answer shown a block at a time, as the model writes it |
+| Interface | `src/ish/interfaces/editor.py` | Choose the editor that opens a result at its line, and start it |
+| Interface | `src/ish/interfaces/launcher.py` | A launcher of the GUI in the application menu of Linux, macOS, or Windows |
+| Interface | `src/ish/interfaces/icons.py`, `assets/` | The icons that the window and the launcher show |
 | Interface | `src/ish/interfaces/log.py` | Logging setup, shared by every entry point |
 | Interface | `src/ish/interfaces/busy.py` | The busy line: spinner, step, rate, and time left |
 | Interface | `src/ish/interfaces/heartbeat.py` | The status file of `ish-serve`, and the nudge beside it |
@@ -188,11 +201,11 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/cli/main.py` | The search program: search, ask, pick, list |
 | Interface | `src/ish/interfaces/cli/remote.py` | The remote program: search a server, or answer from it |
 | Interface | `src/ish/interfaces/cli/chat.py` | The loop of `ish chat` and `ish remote chat` |
-| Interface | `src/ish/interfaces/cli/stream.py` | An answer shown on a terminal a block at a time, as the model writes it |
 | Interface | `src/ish/interfaces/cli/complete.py` | `ish-complete` entry point |
 | Interface | `src/ish/interfaces/cli/terminal.py` | An answer rendered for a terminal, and the grey of the timing table |
 | Interface | `src/ish/interfaces/tui/app.py` | Textual TUI (`ish -i`) |
 | Interface | `src/ish/interfaces/tui/chat.py` | The chat of `ish chat` on a terminal, with its sources beside it |
+| Interface | `src/ish/interfaces/tui/theme.py` | The syntax palettes of the TUI, and the step to the next theme |
 | Interface | `src/ish/interfaces/conversation.py` | One chat as a window shows it: each reply, and its sources apart |
 | Interface | `src/ish/interfaces/chat_log.py` | Keep each chat of every front end, list the kept chats, and go on with one |
 | Interface | `src/ish/interfaces/service.py` | ish serve as a service of the user: systemd, launchd, and the Task Scheduler, and the trees of `serve_trees` |
@@ -211,11 +224,17 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/clients/` | The files a target copies: the Lua modules of the Neovim client, the completions of zsh and bash, and the Claude Code plugin with its two skills |
 | Interface | `src/ish/interfaces/copies.py` | Where a source opens: its file, its own program, or a private copy of the text a server sent |
 | Interface | `src/ish/interfaces/worker.py` | `DaemonWorker`, the one search thread of the TUI and the GUI |
-| Interface | `src/ish/interfaces/gui/app.py` | NiceGUI window (`ish gui`): the views |
-| Interface | `src/ish/interfaces/gui/editor.py` | Open a result in VS Code, a running Neovim, or a command |
+| Interface | `src/ish/interfaces/gui/app.py` | NiceGUI window (`ish gui`): the page, the views it switches, the theme, and the state the views share |
+| Interface | `src/ish/interfaces/gui/home.py` | `Home`, what a view of the window may read and call, and `View`, what the window asks of each view |
+| Interface | `src/ish/interfaces/gui/search.py` | The Search view: a query, its results, and a preview |
+| Interface | `src/ish/interfaces/gui/chat.py` | The Chat view: questions, answers, and their sources |
+| Interface | `src/ish/interfaces/gui/trees.py` | The Trees view: the index of the tree, other trees, and the sign-in to the server |
+| Interface | `src/ish/interfaces/gui/service.py` | The Service view: ish serve as a service of the user, and the trees it keeps |
+| Interface | `src/ish/interfaces/gui/setup.py` | The Setup view: the steps of `ish setup`, and the targets of `ish install` |
+| Interface | `src/ish/interfaces/gui/health.py` | The Health view: the checks of `ish doctor`, and the fix of a finding |
+| Interface | `src/ish/interfaces/gui/settings.py` | The Settings view: a form built from `Settings`, which writes each change |
 | Interface | `src/ish/interfaces/gui/config.py` | Write one option to the config file of the user |
 | Interface | `src/ish/interfaces/gui/theme.py` | Gruvbox with hard contrast, dark and light |
-| Interface | `src/ish/interfaces/gui/launcher.py` | A launcher in the application menu of Linux |
 | Interface | `src/ish/interfaces/cli/gui.py` | `ish gui` entry point |
 | Interface | `src/ish/interfaces/mcp/protocol.py` | MCP JSON-RPC dispatch |
 | Interface | `src/ish/interfaces/mcp/transport.py` | MCP framing: stdio, and HTTP behind a token |
@@ -238,6 +257,7 @@ types, `pytest-cov` holds the suite at 100 %, and `poethepoet` names the tasks.
 | `poe hooks` | the hook tests under `.claude/hooks/tests` |
 | `poe lint`, `poe format` | ruff over `src`, `tests`, `scripts`, `.claude/hooks` |
 | `poe typecheck` | ty over `src` and `scripts` |
+| `poe nvim` | the tests of the Neovim client, in `nvim --headless --clean`. It needs `nvim` on PATH, and the `nvim` job of CI runs it |
 | `poe check` | lint → typecheck → test → hooks |
 | `poe release X.Y.Z` | the version bump on its own branch |
 | `poe release-vscode X.Y.Z` | the version bump of the VS Code extension on its own branch |

@@ -9,12 +9,12 @@ import logging
 import os
 import shutil
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from ish import bootstrap
-from ish.application.answer import FOLLOWING, AnswerStep
+from ish.application.answer import FOLLOWING, Answer, AnswerStep
 from ish.domain.chunk import Chunk
 from ish.interfaces.busy import ProgressLine, Ticker
 from ish.interfaces.cli.args import CHAT, INDEX, LIST, LISTED, CliArgs
@@ -29,11 +29,12 @@ from ish.interfaces.format import (
 )
 from ish.interfaces.log import resolve_color, setup_logging
 from ish.interfaces.python.api import Ish
+from ish.interfaces.python.session import Session
 from ish.settings import Settings
 
 if TYPE_CHECKING:
     from ish.application.files import Files
-    from ish.interfaces.cli.stream import StreamedAnswer
+    from ish.interfaces.stream import StreamedAnswer
 
 log = logging.getLogger("ish.cli")
 
@@ -44,12 +45,15 @@ def _run_query(args: CliArgs) -> int:
     Bring the index up to date first, behind a line that says what is
     happening, unless ``ish-serve`` keeps it current. The run then reads
     what the server wrote, and says so while the server is mid-refresh,
-    because the answer may not hold the latest edit yet.
+    because the answer may not hold the latest edit yet. Return 1 for a
+    tree with no index, and build none. Return 3 when only the sources
+    beside such a tree answer.
     """
     line = ProgressLine()
     with Ish(args.path, settings=args.settings) as ish:
-        ish.index(on_progress=line.show)
-        line.clear()
+        state = _refreshed(ish, line)
+        if state == 1:
+            return 1
         kept = ish.kept_by()
         if kept is not None and kept.refreshing:
             line.note(f"ish-serve: {kept.refreshing}")
@@ -72,18 +76,39 @@ def _run_query(args: CliArgs) -> int:
                 openable=False,
             )
             sys.stdout.write(f"{line}\n")
-    return 0
+    return state
+
+
+# The exit code of a run of a tree with no index of its own, that read
+# the index of a source beside it. The answer leaves out the tree.
+PARTIAL = 3
+
+
+def _refreshed(ish: Ish, line: ProgressLine) -> int:
+    """Refresh the stored index behind *line*, and say when the tree has none.
+
+    Return 0 to go on with a full answer, ``PARTIAL`` to go on with the
+    sources beside the tree, and 1 to stop. A read builds no index.
+    """
+    ish.refresh(on_progress=line.show)
+    line.clear()
+    reach = ish.reach()
+    if reach.missing is None:
+        return 0
+    log.warning("%s", reach.missing)
+    return PARTIAL if reach.partial else 1
 
 
 def _run_ask(args: CliArgs) -> int:
     """Answer the query as a question and print it as Markdown.
 
-    Return 0 when the documents answer it, and 2 when they do not, so a
-    script can tell the two apart. Show each step on stderr while the
-    models work, and keep stdout for the answer, so it pipes into an
-    editor. End with a blank line and a table on stderr that says where
-    the seconds and tokens went, and the version. Color what goes to a
-    terminal. Return 130 on Ctrl-C, with no traceback.
+    Return 0 when the documents answer it, 2 when they do not, 1 for a
+    tree with no index, and 3 for an answer from the sources beside a
+    tree with no index, so a script can tell them apart. Show each step
+    on stderr while the models work, and keep stdout for the answer, so
+    it pipes into an editor. End with a blank line and a table on stderr
+    that says where the seconds and tokens went, and the version. Color
+    what goes to a terminal. Return 130 on Ctrl-C, with no traceback.
     """
     if not args.query:
         log.error("%s needs a question.", "ish ask" if args.command else "--ask")
@@ -104,22 +129,12 @@ def _run_ask(args: CliArgs) -> int:
     line = ProgressLine()
     ticker = Ticker()
     with Ish(args.path, settings=args.settings) as ish:
-        stream = streamed(
-            args.settings,
-            args.query,
-            ish.link,
-            ticker,
-            brief=args.brief,
-            files=ish.files,
-        )
         try:
-            ish.index(on_progress=line.show)
-            line.clear()
-            answer = ish.ask(
-                args.query,
-                on_step=lambda step: report_step(ticker, step),
-                brief=args.brief,
-                **({"on_block": stream.block} if stream else {}),
+            state = _refreshed(ish, line)
+            if state == 1:
+                return 1
+            answer, text = answered(
+                args.settings, ish, args.query, ticker, brief=args.brief
             )
         except KeyboardInterrupt:
             # Ctrl-C reaches a claude child as well, which stops with it.
@@ -130,17 +145,50 @@ def _run_ask(args: CliArgs) -> int:
             return 130
         finally:
             ticker.stop()
-        if stream:
-            text = stream.rest(answer, kind_of=ish.kind_of)
-        elif args.brief:
-            text = format_brief(answer)
-        else:
-            text = format_answer(
-                answer, args.query, ish.link, kind_of=ish.kind_of, files=ish.files
-            )
         usage = format_usage(answer_usage(answer), versions=versions())
         show_answer(args.settings, text, usage, brief=args.brief)
-    return 0 if answer.covered else 2
+    return state if answer.covered else 2
+
+
+def answered(
+    settings: Settings,
+    session: Session,
+    question: str,
+    ticker: Ticker,
+    *,
+    brief: bool,
+    lang: Sequence[str] = (),
+    under: str = "",
+    type: Sequence[str] = (),
+    label: Sequence[str] = (),
+) -> tuple[Answer, str]:
+    """Answer *question* on *session*, and return the answer and its Markdown.
+
+    ``ish ask`` and ``ish remote ask`` both answer here. Show each step
+    on *ticker*. A terminal gets a full answer a block at a time, as the
+    model writes it, and the text then holds what is left of it.
+    """
+    stream = streamed(
+        settings, question, session.link, ticker, brief=brief, files=session.files
+    )
+    answer = session.ask(
+        question,
+        on_step=lambda step: report_step(ticker, step),
+        brief=brief,
+        lang=lang,
+        under=under,
+        type=type,
+        label=label,
+        **({"on_block": stream.block} if stream else {}),
+    )
+    if stream:
+        return answer, stream.rest(answer, kind_of=session.kind_of)
+    if brief:
+        return answer, format_brief(answer)
+    text = format_answer(
+        answer, question, session.link, kind_of=session.kind_of, files=session.files
+    )
+    return answer, text
 
 
 def _names_a_server(args: CliArgs) -> bool:
@@ -174,8 +222,8 @@ def streamed(
     """
     if brief or not sys.stdout.isatty():
         return None
-    from ish.interfaces.cli.stream import StreamedAnswer
     from ish.interfaces.cli.terminal import MAX_WIDTH, rendered
+    from ish.interfaces.stream import StreamedAnswer
 
     render = None
     if settings.render:
@@ -302,7 +350,9 @@ def _run_chat(args: CliArgs) -> int:
     """Chat about the files of the path, until the person ends it.
 
     Bring the index up to date first, behind the line a search shows, so
-    no reply waits for a walk of the tree.
+    no reply waits for a walk of the tree. Return 1 for a tree with no
+    index, and build none. Return 3 when only the sources beside such a
+    tree answer.
     """
     from ish.interfaces.cli import chat
 
@@ -317,18 +367,13 @@ def _run_chat(args: CliArgs) -> int:
         chosen = {"type": list(settings.type), "label": list(settings.label)}
         settings = replace(settings, type=(), label=())
     with Ish(args.path, settings=settings) as ish:
-        ish.index(on_progress=line.show)
-        line.clear()
-        if terminal:
-            # The window lists the sources apart, so it gives the full answer.
-            return chat.in_a_window(ish, brief=False, chosen=chosen)
-        return chat.converse(
-            ish,
-            brief=not args.full,
-            report=report_step,
-            color=resolve_color(args.settings.color, sys.stdout),
-            render=sys.stdout.isatty(),
+        state = _refreshed(ish, line)
+        if state == 1:
+            return 1
+        ended = chat.run(
+            ish, args.settings, full=args.full, terminal=terminal, chosen=chosen
         )
+        return ended or state
 
 
 def _run_scan(args: CliArgs) -> int:
@@ -341,12 +386,19 @@ def _run_scan(args: CliArgs) -> int:
 
 
 def _run_listing(args: CliArgs) -> int:
-    """List each source, label, or type, with the chunks it holds, one a line."""
+    """List each source, label, or type, with the chunks it holds, one a line.
+
+    Return 1 for a tree with no index, and 3 when only the sources beside
+    such a tree are listed, as a search does.
+    """
     with Ish(args.path, settings=args.settings) as ish:
+        state = _refreshed(ish, ProgressLine())
+        if state == 1:
+            return 1
         entries = ish.listing(args.listed)
     for line in listing_lines(entries):
         sys.stdout.write(f"{line}\n")
-    return 0
+    return state
 
 
 def _run_forget(args: CliArgs) -> int:
@@ -356,7 +408,7 @@ def _run_forget(args: CliArgs) -> int:
     which is the reason to forget its index.
     """
     try:
-        removed = bootstrap.forget_index(args.settings, args.path)
+        removed = Ish(args.path, settings=args.settings).forget()
     except LookupError as exc:
         log.error("%s", exc)
         return 1
@@ -368,7 +420,7 @@ def _run_forget(args: CliArgs) -> int:
 def _run_sweep(args: CliArgs) -> int:
     """Delete the vectors no index of the repository references, and say how many."""
     try:
-        swept = bootstrap.sweep_vectors(args.settings, args.path)
+        swept = Ish(args.path, settings=args.settings).sweep()
     except LookupError as exc:
         log.error("%s", exc)
         return 1
@@ -450,12 +502,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.settings.refresh:
             line = ProgressLine()
-            bootstrap.refresh_indexes(
-                args.settings,
-                args.path,
-                on_progress=line.show,
-                overrides=args.overrides,
-            )
+            with Ish(args.path, settings=args.settings) as ish:
+                ish.refresh_all(line.show, args.overrides)
             line.clear()
         if args.command == INDEX:
             return _run_index(args)

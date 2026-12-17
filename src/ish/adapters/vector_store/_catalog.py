@@ -11,7 +11,6 @@ checkout the tree belongs to, when git could name them.
 import hashlib
 import logging
 import os
-from dataclasses import dataclass
 from pathlib import Path
 
 from ish.adapters.vector_store.sqlite import (
@@ -19,6 +18,7 @@ from ish.adapters.vector_store.sqlite import (
     SqliteVectorStore,
     shared_name,
 )
+from ish.application.ports.index_catalog import IndexEntry
 
 log = logging.getLogger(__name__)
 
@@ -47,20 +47,19 @@ def _gone(tree: Path) -> bool:
     return False
 
 
-@dataclass(frozen=True, slots=True)
-class IndexEntry:
-    """One stored index: the tree it describes, and where that tree belongs.
+def _index_files(directory: Path) -> list[os.DirEntry[str]]:
+    """Return each index file of the catalog in *directory*, by name.
 
-    ``present`` says whether the tree is still there. An index outlives
-    a worktree made for one branch and deleted with it, and a search
-    must not answer from it, nor a preview try to open its files.
+    An index file is an entry whose name ends in ``.db``. A name that
+    starts with a dot counts, because an index takes the name of the
+    directory of its tree, such as ``.config``. The stamp and the
+    listing both ask here, so they judge the same files.
     """
-
-    tree: Path
-    path: Path
-    repository: Path | None = None
-    checkout: Path | None = None
-    present: bool = True
+    with os.scandir(directory) as found:
+        return sorted(
+            (entry for entry in found if entry.name.endswith(".db")),
+            key=lambda entry: entry.name,
+        )
 
 
 class IndexCatalog:
@@ -82,61 +81,29 @@ class IndexCatalog:
         """
         return self.directory / shared_name(_digest(repository.resolve()))
 
-    def below(self, path: Path) -> dict[Path, Path]:
-        """Return every stored index whose tree sits at or below *path*.
-
-        Map each tree to its index file. Read the tree from inside each
-        index, because the file name carries only a hash of it.
-        """
-        return {entry.tree: entry.path for entry in self.entries_below(path)}
-
-    def entries_below(self, path: Path) -> list[IndexEntry]:
-        """Return every stored index whose tree is present at or below *path*."""
-        wanted = path.resolve()
-        return [
-            entry
-            for entry in self.entries()
-            if entry.present and (entry.tree == wanted or wanted in entry.tree.parents)
-        ]
-
-    def covering(
-        self, path: Path, checkout: Path | None = None
-    ) -> tuple[Path, Path] | None:
-        """Return the nearest stored index whose tree contains *path*.
-
-        Asking about a directory inside an indexed tree should read what
-        is already there, rather than building a second index for it.
-        Prefer the closest ancestor, which describes the path best.
-
-        A worktree kept under the main checkout lies inside its tree and
-        is another checkout all the same. Name the *checkout* of *path*,
-        and an index of another checkout does not cover it.
-        """
-        wanted = path.resolve()
-        best: IndexEntry | None = None
-        for entry in self.entries():
-            if not entry.present or entry.tree not in wanted.parents:
-                continue
-            if (
-                checkout is not None
-                and entry.checkout is not None
-                and entry.checkout != checkout
-            ):
-                continue
-            if best is None or len(entry.tree.parts) > len(best.tree.parts):
-                best = entry
-        return None if best is None else (best.tree, best.path)
-
     def stamp(self) -> frozenset[str]:
-        """Return the names of the index files, without opening one.
+        """Return the name and the inode of each index file, without opening one.
 
-        The names change when an index appears or goes. A session asks
-        before each use, so the stamp lists the directory and reads no
-        file.
+        The stamp changes when an index appears, goes, or is built again
+        under the same name. A session asks before each use, so the
+        stamp lists the directory and reads no file. The listing gives
+        the inode on POSIX with no further call.
+
+        The stamp assumes that the inode of a file stays the same from
+        one listing to the next, and that the system gives the inode of
+        an open file to no other file. A session that reads an index
+        holds its file open, so a file built again in its place gets
+        another inode. On a file system whose inodes change between
+        listings, the stamp changes on each call, and a session builds
+        its search again each time. On a file system that gives each
+        inode as 0, the stamp holds the names alone, and a file built
+        again under its name goes unseen.
         """
         if not self.directory.is_dir():
             return frozenset()
-        return frozenset(path.name for path in self.directory.glob("*.db"))
+        return frozenset(
+            f"{entry.name}:{entry.inode()}" for entry in _index_files(self.directory)
+        )
 
     def entries(self) -> list[IndexEntry]:
         """Return every index file that records its tree, with what it records.
@@ -149,7 +116,7 @@ class IndexCatalog:
         if not self.directory.is_dir():
             return []
         found: list[IndexEntry] = []
-        for db_path in sorted(self.directory.glob("*.db")):
+        for db_path in (Path(e.path) for e in _index_files(self.directory)):
             identity = SqliteVectorStore.read_identity(db_path)
             tree = identity.get("root")
             if tree is None:

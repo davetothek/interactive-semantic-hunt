@@ -11,33 +11,33 @@ same use case and the same model rules as an answer from a local tree.
     print(remote.search("parse the config"))
 """
 
+import json
 import logging
-import uuid
 from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from ish import bootstrap
-from ish.application.answer import (
-    Answer,
-    AnswerBlock,
-    AnswerCallback,
-    AnswerQuestion,
-)
-from ish.application.candidates import candidates, with_hidden
+from ish.application import asking
+from ish.application.answer import Answer, AnswerBlock, AnswerCallback
 from ish.application.files import Files
 from ish.application.filters import Filters, parse_query
 from ish.application.glossary import Glossary
 from ish.application.ports.language_model import LanguageModel
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
-from ish.interfaces.python.api import checks, sizes
+from ish.interfaces.python.api import answer_parts
+from ish.interfaces.python.session import Reach
 from ish.settings import Settings
 
 if TYPE_CHECKING:
     from ish.application.chat import Reading
+    from ish.interfaces.copies import Opening
 
 
 log = logging.getLogger(__name__)
+
+# What a preview shows of a chunk whose text the server did not send.
+NO_TEXT_SENT = "The server sent no text of this chunk."
 
 
 class RemoteIsh:
@@ -146,55 +146,36 @@ class RemoteIsh:
         """
         self.prepare(brief)
         label = _labels(question, label)
-        limit = (
-            self.settings.rerank_candidates
-            if self._reranker
-            else self.settings.ask_chunks
-        )
 
-        hidden = self.settings.hidden_types
-
-        def narrowed(text: str, kinds: Sequence[str], count: int) -> list[Match]:
+        def fetch(text: str, kinds: Sequence[str], count: int) -> asking.Fetched:
             found = self._source.sources(
-                text, count, lang=lang, under=under, type=kinds or type, label=label
+                text, count, lang=lang, under=under, type=kinds, label=label
             )
             for entry in found.chunks:
                 self._texts[entry.chunk] = entry.text
             for term in found.terms:
                 self._glossary.keep(term)
-            return [Match(entry.chunk, entry.score) for entry in found.chunks]
+            matches = [Match(entry.chunk, entry.score) for entry in found.chunks]
+            return asking.Fetched(matches, found.note)
 
-        def search(text: str) -> list[Match]:
-            # As for a local answer: the best of each type for the rerank.
-            if self._reranker is not None and not type:
-                return candidates(narrowed, text, limit, hidden)
-            if not type:
-                return with_hidden(narrowed, text, limit, hidden)
-            return narrowed(text, (), limit)
-
-        found, reranker = search, self._reranker
-        if reading is not None:
-            from ish.application.chat import plan
-
-            found, reranker, turns = plan(reading, search, limit, reranker, turns)
-        use_case = AnswerQuestion(
-            # One conversation for the turns of this answer, or for the
-            # questions of a chat. A new question elsewhere starts fresh.
-            conversation=(reading.conversation if reading else "") or uuid.uuid4().hex,
-            numbers=reading.numbers if reading else None,
-            search=found,
-            model=self._models[brief],
-            reranker=reranker,
-            turns=self.settings.ask_turns if turns is None else turns,
+        answer = asking.ask(
+            question,
+            fetch=fetch,
+            type=type,
             read=self._texts.get,
-            glossary=self._glossary,
-            kind_of=self.kind_of,
-            on_block=on_block,
-            **({"on_step": on_step} if on_step else {}),
-            **sizes(self.settings),
-            **checks(self.settings, self._models[brief], self._reranker, brief),
+            **answer_parts(
+                self.settings,
+                self._models[brief],
+                self._reranker,
+                brief,
+                glossary=self._glossary,
+                kind_of=self.kind_of,
+                turns=turns,
+                reading=reading,
+                on_step=on_step,
+                on_block=on_block,
+            ),
         )
-        answer = use_case.answer(question)
         # Keep the texts of what this answer read, which a next turn of a
         # chat reads again, and no more: a server over MCP runs for days.
         read = set(answer.sources)
@@ -228,6 +209,14 @@ class RemoteIsh:
         )
         return query.text
 
+    def reach(self) -> Reach:
+        """Return a full reach. A server sends the note of a partial answer.
+
+        The note comes with the chunks of each search, and an answer
+        carries it as its ``note``.
+        """
+        return Reach()
+
     def prepare(self, brief: bool = False) -> None:
         """Build the language model of an answer, and the rerank model, now.
 
@@ -258,6 +247,28 @@ class RemoteIsh:
         The server sent it for the last answer or for the last ``find``.
         """
         return self._texts.get(chunk) or self._shown.get(chunk)
+
+    def entries(self, kind: str) -> list[dict[str, object]]:
+        """Return each source, label, or type the server lists, with no filter."""
+        return json.loads(self.listing(kind))["entries"]
+
+    def preview(self, chunk: Chunk, sent: str | None = None) -> str:
+        """Return the text a front end shows of *chunk*: the text the server sent.
+
+        *sent* is a text of the chunk that a front end kept, such as the
+        chunks of an earlier answer of a chat, which this session lets go.
+        """
+        return self._sent(chunk, sent) or NO_TEXT_SENT
+
+    def opening(self, chunk: Chunk, sent: str | None = None) -> "Opening":
+        """Return where *chunk* opens: a private copy of the text the server sent."""
+        from ish.interfaces.copies import opening
+
+        return opening(chunk, remote=True, text=self._sent(chunk, sent))
+
+    def _sent(self, chunk: Chunk, sent: str | None) -> str:
+        """Return the text the server sent of *chunk*, or an empty text."""
+        return self.text_of(chunk) or sent or chunk.text
 
     def listing(
         self,

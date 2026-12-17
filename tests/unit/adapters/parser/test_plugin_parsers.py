@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from ish.adapters.parser._plugins import load_parsers, plugin_dir
+from ish.adapters.parser._plugins import load_parsers
 from ish.application.ports.parser import Parser
 
 GOOD = """
@@ -67,10 +67,6 @@ class TestDiscovery:
     def test_only_python_files_are_read(self, tmp_path: Path) -> None:
         write(tmp_path, "notes.txt", "not code")
         assert load_parsers(tmp_path) == {}
-
-    def test_the_default_directory_is_the_user_config(self) -> None:
-        """A parser is code, so it comes only from where the user put it."""
-        assert plugin_dir().parts[-2:] == ("ish", "parsers")
 
 
 class TestBadPlugins:

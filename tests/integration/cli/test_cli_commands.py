@@ -10,6 +10,7 @@ from ish import bootstrap
 from ish.domain.chunk import Chunk
 from ish.interfaces.cli.main import main
 from ish.settings import REMOTE_ENV_VAR
+from tests.index_files import listing, new_files
 from tests.integration.cli.test_cli_ask import FLAGS, FakeEmbedder, FakeModel, _model
 
 QUESTION = "what does the watchdog do"
@@ -251,6 +252,8 @@ class TestIndex:
     def test_a_search_for_the_word_index_says_search(
         self, project: Path, capsys
     ) -> None:
+        assert main(["index", "--cache-dir", str(project / "idx")]) == 0
+        capsys.readouterr()
         assert main(["search", "index", "--cache-dir", str(project / "idx")]) == 0
         assert "ish-serve" not in capsys.readouterr().err
 
@@ -270,6 +273,11 @@ class TestIndexOfOneChunk:
 
 class TestChat:
     """`ish chat` answers each line from the tree, until the input ends."""
+
+    @pytest.fixture(autouse=True)
+    def indexed(self, project: Path) -> None:
+        """Build the index a chat reads. A chat builds none."""
+        assert main(["index", "--cache-dir", str(project / "idx")]) == 0
 
     def _typed(self, monkeypatch, *lines: str) -> None:
         left = list(lines)
@@ -396,3 +404,222 @@ class TestList:
     def test_no_source_prints_nothing(self, project: Path, capsys) -> None:
         assert main(["list", "sources", str(project), *FLAGS]) == 0
         assert capsys.readouterr().out == ""
+
+
+class TestATreeWithNoIndex:
+    """A search, an answer, and a chat build no index, and say how to make one."""
+
+    @pytest.mark.parametrize(
+        "argv",
+        [
+            ["search", "watchdog"],
+            ["ask", "what resets the board?"],
+            ["chat"],
+            ["list", "types"],
+        ],
+    )
+    def test_the_line_says_so_and_writes_no_file(
+        self, project: Path, caplog, argv: list[str]
+    ) -> None:
+        from ish.application.index import no_index
+
+        cache = project / "idx"
+        assert main([*argv, "--cache-dir", str(cache)]) == 1
+        assert no_index(project.resolve()) in _warnings(caplog)
+        assert listing(cache) == set()
+
+    def test_index_builds_it(self, project: Path) -> None:
+        cache = project / "idx"
+        assert main(["index", "--cache-dir", str(cache)]) == 0
+        assert list(cache.glob("*.db"))
+
+
+class TestATreeBesideAnIndexedPlace:
+    """A tree with no index beside an indexed place is not an indexed tree.
+
+    A search printed the result of the place, exit 0, and no word that
+    the files of the tree were left out.
+    """
+
+    @pytest.fixture()
+    def world(self, tmp_path: Path, monkeypatch) -> tuple[Path, list[str]]:
+        monkeypatch.setattr(bootstrap, "build_embedder", lambda s: FakeEmbedder())
+        place = tmp_path / "place"
+        place.mkdir()
+        (place / "p.md").write_text("# Penguin\n\nThe watchdog resets the board.\n")
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        (tree / "w.md").write_text("# Walrus\n\nThe walrus swims.\n")
+        flags = ["--cache-dir", str(tmp_path / "idx"), "--no-git"]
+        flags += ["--sources", f"pl={place}"]
+        assert main(["index", str(place), *flags]) == 0
+        return tree, flags
+
+    def test_the_search_answers_from_the_place_and_says_so(
+        self, world, tmp_path: Path, caplog, capsys
+    ) -> None:
+        from ish.application.index import no_index
+
+        tree, flags = world
+        capsys.readouterr()
+        before = listing(tmp_path / "idx")
+        assert main(["search", "walrus", str(tree), *flags]) == 3
+        assert "Penguin" in capsys.readouterr().out
+        assert no_index(tree.resolve()) in _warnings(caplog)
+        assert new_files(tmp_path / "idx", before) == set()
+
+    def test_a_listing_of_the_place_exits_3(self, world, caplog, capsys) -> None:
+        from ish.application.index import no_index
+
+        tree, flags = world
+        capsys.readouterr()
+        assert main(["list", "types", str(tree), *flags]) == 3
+        assert "doc" in capsys.readouterr().out
+        assert no_index(tree.resolve()) in _warnings(caplog)
+
+    def test_an_answer_from_the_place_exits_3(
+        self, world, caplog, monkeypatch, capsys
+    ) -> None:
+        from ish.application.index import no_index
+
+        tree, flags = world
+        _model(monkeypatch, FakeModel())
+        assert main(["ask", QUESTION, str(tree), *flags]) == 3
+        assert "The watchdog resets the board" in capsys.readouterr().out
+        assert no_index(tree.resolve()) in _warnings(caplog)
+
+    def test_an_answer_the_place_does_not_cover_exits_2(
+        self, world, monkeypatch
+    ) -> None:
+        tree, flags = world
+        _model(monkeypatch, FakeModel(covered=False))
+        assert main(["ask", QUESTION, str(tree), *flags]) == 2
+
+    def test_a_chat_with_the_place_exits_3(self, world, caplog, monkeypatch) -> None:
+        from ish.application.index import no_index
+
+        tree, flags = world
+        _model(monkeypatch, FakeModel())
+        left = [QUESTION]
+
+        def read(prompt: str) -> str:
+            if not left:
+                raise EOFError
+            return left.pop(0)
+
+        monkeypatch.setattr("builtins.input", read)
+        assert main(["chat", str(tree), *flags]) == 3
+        assert no_index(tree.resolve()) in _warnings(caplog)
+
+    def test_a_chat_stopped_with_ctrl_c_still_exits_130(
+        self, world, monkeypatch
+    ) -> None:
+        from ish.interfaces.cli import chat
+
+        tree, flags = world
+        monkeypatch.setattr(chat, "converse", lambda session, **kw: 130)
+        assert main(["chat", str(tree), *flags]) == 130
+
+
+class TestRefreshBuilds:
+    def test_the_flag_asks_for_a_build(self, project: Path, monkeypatch) -> None:
+        asked: list[bool] = []
+        monkeypatch.setattr(
+            bootstrap,
+            "refresh_indexes",
+            lambda *a, create=False, **k: asked.append(create) or [],
+        )
+        assert main(["--refresh", str(project), *FLAGS]) == 0
+        assert asked == [True]
+
+
+class TestRefreshBesideAServer:
+    """ish --refresh walked and embedded a tree beside the ish-serve that keeps it."""
+
+    @pytest.fixture()
+    def parent(self, project: Path) -> tuple[Path, list[str]]:
+        cache = project / "idx"
+        flags = ["--cache-dir", str(cache), "--no-git"]
+        for name in ("a", "b"):
+            tree = project / name
+            tree.mkdir()
+            (tree / f"{name}.md").write_text(f"# {name}\n\nText of {name}.\n")
+            assert main(["index", str(tree), *flags]) == 0
+        return project.resolve(), flags
+
+    @staticmethod
+    def _keep(tree: Path, cache: Path) -> None:
+        import time
+
+        from ish.interfaces import heartbeat
+
+        status = heartbeat.Status(
+            tree=tree, pid=4242, updated=time.time(), index=cache.resolve()
+        )
+        heartbeat.write(heartbeat.status_for(tree), status)
+
+    @staticmethod
+    def _visits(monkeypatch) -> list[Path]:
+        from ish.application.search import Search
+
+        visited: list[Path] = []
+        build = Search.build_index
+        monkeypatch.setattr(
+            Search,
+            "build_index",
+            lambda self, root, on_progress=None: (
+                visited.append(root) or build(self, root, on_progress)
+            ),
+        )
+        return visited
+
+    def test_a_kept_tree_is_nudged_and_built_nothing(
+        self, parent, monkeypatch, caplog
+    ) -> None:
+        from ish.interfaces import heartbeat
+
+        root, flags = parent
+        self._keep(root / "a", root / "idx")
+        visited = self._visits(monkeypatch)
+        with caplog.at_level("WARNING"):
+            assert main(["--refresh", str(root / "a"), *flags]) == 0
+        assert root / "a" not in visited
+        assert heartbeat.nudge_for(root / "a").exists()
+        assert any("Asked it to refresh" in line for line in _warnings(caplog))
+
+    def test_a_tree_no_server_keeps_is_refreshed(self, parent, monkeypatch) -> None:
+        from ish.interfaces import heartbeat
+
+        root, flags = parent
+        visited = self._visits(monkeypatch)
+        assert main(["--refresh", str(root / "b"), *flags]) == 0
+        assert root / "b" in visited
+        assert not heartbeat.nudge_for(root / "b").exists()
+
+    def test_a_parent_of_one_of_each_does_each(self, parent, monkeypatch) -> None:
+        from ish.interfaces import heartbeat
+
+        root, flags = parent
+        self._keep(root / "a", root / "idx")
+        visited = self._visits(monkeypatch)
+        assert main(["--refresh", str(root), *flags]) == 0
+        assert root / "b" in visited
+        assert root / "a" not in visited
+        assert heartbeat.nudge_for(root / "a").exists()
+
+
+class TestASearchWithAFailingEmbedder:
+    def test_it_exits_cleanly(self, project: Path, monkeypatch, capsys) -> None:
+        """A backend failure on a search yields exit code 1 and no traceback."""
+        cache = ["--cache-dir", str(project / "idx")]
+        assert main(["index", *cache]) == 0
+
+        def fail(settings):
+            raise ConnectionError("Failed to connect to Ollama")
+
+        monkeypatch.setattr(bootstrap, "build_embedder", fail)
+        capsys.readouterr()
+        assert main(["search", "watchdog", *cache]) == 1
+        captured = capsys.readouterr()
+        assert "Failed to connect to Ollama" in captured.err
+        assert captured.out == ""

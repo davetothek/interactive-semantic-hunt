@@ -17,10 +17,8 @@ else.
 import logging
 import os
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from pathlib import Path
-
-from ish.runtime import runtime_dir
 
 log = logging.getLogger(__name__)
 
@@ -37,6 +35,11 @@ POLL_SECONDS = 0.1
 
 class Turn:
     """The marker a query leaves, and the wait a document batch takes."""
+
+    @classmethod
+    def shared(cls, runtime: Path) -> "Turn":
+        """Return the turn every process of this user shares under *runtime*."""
+        return cls(runtime / MARKER_NAME)
 
     def __init__(
         self,
@@ -74,8 +77,3 @@ class Turn:
             self._sleep(POLL_SECONDS)
             waited += POLL_SECONDS
         return waited
-
-
-def default_turn(environ: Mapping[str, str] | None = None) -> Turn:
-    """Return the turn every process of this user shares."""
-    return Turn(runtime_dir(environ) / MARKER_NAME)

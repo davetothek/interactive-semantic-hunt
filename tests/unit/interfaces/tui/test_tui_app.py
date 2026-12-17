@@ -23,8 +23,10 @@ from ish.application.progress import EMBED, Progress
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 from ish.interfaces import completion
+from ish.interfaces.python.api import Reach
 from ish.interfaces.tui import app as tui_app
-from ish.interfaces.tui.app import DARK_SYNTAX, LIGHT_SYNTAX, IshApp
+from ish.interfaces.tui.app import IshApp
+from ish.interfaces.tui.theme import DARK_SYNTAX, LIGHT_SYNTAX
 from ish.settings import Settings
 
 # What the registered languages hold, the way the real session reads it
@@ -71,13 +73,18 @@ class FakeSession:
         self.queries: list[str] = []
         self.parsed: dict[str, str] = {}
         self.files = Files()
+        self.missing: str | None = None
+        self.beside = False
 
-    def index(self, on_progress=None) -> int:
+    def refresh(self, on_progress=None) -> int:
         if on_progress is not None:
             on_progress(Progress(EMBED, done=1, total=2))
         if self._fail:
             raise RuntimeError(self._fail)
         return len(self._chunks)
+
+    def reach(self) -> Reach:
+        return Reach(self.missing, self.missing is not None and self.beside)
 
     def filters_of(self, query: str = "") -> Filters:
         _text, typed = parse_query(query)
@@ -751,12 +758,15 @@ class TestIndexProgress:
         release = threading.Event()
 
         class Held(FakeSession):
-            def index(self, on_progress=None):
+            def refresh(self, on_progress=None):
                 if on_progress:
                     on_progress(Progress(EMBED, done=120, total=274))
                 # Wait rather than sleep, so the test never races a clock.
                 release.wait(timeout=5)
                 return len(self._chunks)
+
+            def reach(self):
+                return Reach()
 
         app = IshApp(Held(), Path("."))
         seen: list[str] = []
@@ -971,8 +981,11 @@ class TestStaleWorkIsDropped:
             self.begun: list[str] = []
             self._chunks = [chunk(f"sym{i}") for i in range(5)]
 
-        def index(self, on_progress=None):
+        def refresh(self, on_progress=None):
             return len(self._chunks)
+
+        def reach(self):
+            return Reach()
 
         def filters_of(self, query=""):
             return Filters()
@@ -1076,12 +1089,15 @@ class TestQuittingIsImmediate:
         def __init__(self) -> None:
             self.entered = threading.Event()
 
-        def index(self, on_progress=None):
+        def refresh(self, on_progress=None):
             if on_progress is not None:
                 on_progress(Progress(EMBED, done=1, total=100000))
             self.entered.set()
             time.sleep(30)
             return 0
+
+        def reach(self):
+            return Reach()
 
         def filters_of(self, query=""):
             return Filters()
@@ -1170,11 +1186,14 @@ class TestTypingBeforeTheIndexOpens:
             self.queries: list[str] = []
             self._chunks = [chunk("alpha"), chunk("beta", line=5)]
 
-        def index(self, on_progress=None):
+        def refresh(self, on_progress=None):
             if on_progress is not None:
                 on_progress(Progress(EMBED, done=1, total=2))
             self.release.wait(timeout=self.delay)
             return len(self._chunks)
+
+        def reach(self):
+            return Reach()
 
         def filters_of(self, query=""):
             return Filters()
@@ -1665,12 +1684,15 @@ class TestPaintBeforeTheScan:
             # hold it open until it has seen what it needs.
             self.release = threading.Event()
 
-        def index(self, on_progress=None):
+        def refresh(self, on_progress=None):
             if on_progress is not None:
                 on_progress(Progress(EMBED, done=1, total=2))
             self.release.wait(timeout=self.delay)
             self.refreshed.set()
             return len(self._fresh)
+
+        def reach(self):
+            return Reach()
 
         def filters_of(self, query=""):
             return Filters()
@@ -1816,9 +1838,9 @@ class TestWarmUp:
         order: list[str] = []
 
         class Recording(FakeSession):
-            def index(self, on_progress=None) -> int:
-                order.append("index")
-                return super().index(on_progress)
+            def refresh(self, on_progress=None) -> int:
+                order.append("refresh")
+                return super().refresh(on_progress)
 
             def warm(self) -> None:
                 order.append("warm")
@@ -1834,7 +1856,7 @@ class TestWarmUp:
                         break
 
         run(body())
-        assert order == ["index", "warm"]
+        assert order == ["refresh", "warm"]
 
 
 class TestASearchThatEndsAsThePickerQuits:
@@ -1896,3 +1918,47 @@ class TestUpdateNotice:
         app = IshApp(FakeSession(), Path("."), find_update=lambda: None)
         app._find_update = None
         app._look_for_update()
+
+
+class TestATreeWithNoIndex:
+    """The picker builds no index, and says how to make one."""
+
+    def test_the_pane_shows_the_shared_text(self) -> None:
+        from ish.application.index import no_index
+
+        session = FakeSession(chunks=[])
+        session.missing = no_index(Path("/tree"))
+        app = IshApp(session, Path("."))
+
+        async def body():
+            async with app.run_test() as pilot:
+                for _ in range(50):
+                    if preview_text(app) == session.missing:
+                        break
+                    await pilot.pause(0.01)
+                assert preview_text(app) == session.missing
+                assert app._index_ready is False
+
+        run(body())
+
+
+class TestATreeBesideAnIndexedPlace:
+    """The picker lists the sources beside a tree with no index, and says so."""
+
+    def test_the_listing_shows_with_the_shared_text(self) -> None:
+        from ish.application.index import no_index
+
+        session = FakeSession()
+        session.missing = no_index(Path("/tree"))
+        session.beside = True
+        app = IshApp(session, Path("."))
+        said: list[str] = []
+        app.notify = lambda message, **kw: said.append(message)  # type: ignore[method-assign]
+
+        async def body():
+            async with app.run_test() as pilot:
+                await _ready(app, pilot)
+                await _until(lambda: said == [session.missing])
+                assert app._index_ready is True
+
+        run(body())

@@ -1,16 +1,22 @@
 """Test the catalog of stored indexes."""
 
+import os
 from pathlib import Path
 
 from ish.adapters.vector_store._catalog import IndexCatalog
 from ish.adapters.vector_store.sqlite import SqliteVectorStore
+from ish.application import stored
+from ish.application.ranking import rank
+from tests.index_files import below_of, covering_of
 
 
 def _index(directory: Path, name: str, root: Path | None) -> None:
     """Store an index for *root*, which is made to exist: a gone tree is left out."""
     if root is not None:
         root.mkdir(parents=True, exist_ok=True)
-    SqliteVectorStore(directory / f"{name}.db", model_id="m", root=root).close()
+    SqliteVectorStore(
+        directory / f"{name}.db", model_id="m", root=root, ranker=rank
+    ).close()
 
 
 class TestNaming:
@@ -37,41 +43,41 @@ class TestBelow:
         project = tmp_path / "proj"
         (project / "sub").mkdir(parents=True)
         _index(tmp_path, "sub", project / "sub")
-        assert set(IndexCatalog(tmp_path).below(project)) == {project / "sub"}
+        assert set(below_of(IndexCatalog(tmp_path), project)) == {project / "sub"}
 
     def test_finds_the_path_itself(self, tmp_path: Path) -> None:
         _index(tmp_path, "self", tmp_path / "proj")
-        assert set(IndexCatalog(tmp_path).below(tmp_path / "proj")) == {
+        assert set(below_of(IndexCatalog(tmp_path), tmp_path / "proj")) == {
             tmp_path / "proj"
         }
 
     def test_ignores_an_unrelated_tree(self, tmp_path: Path) -> None:
         _index(tmp_path, "other", tmp_path / "b")
-        assert IndexCatalog(tmp_path).below(tmp_path / "a") == {}
+        assert below_of(IndexCatalog(tmp_path), tmp_path / "a") == {}
 
     def test_no_directory(self, tmp_path: Path) -> None:
-        assert IndexCatalog(tmp_path / "absent").below(tmp_path) == {}
+        assert below_of(IndexCatalog(tmp_path / "absent"), tmp_path) == {}
 
     def test_a_file_without_a_root_is_skipped(self, tmp_path: Path) -> None:
         _index(tmp_path, "anon", None)
-        assert IndexCatalog(tmp_path).below(tmp_path) == {}
+        assert below_of(IndexCatalog(tmp_path), tmp_path) == {}
 
 
 class TestCovering:
     def test_the_nearest_ancestor_wins(self, tmp_path: Path) -> None:
         _index(tmp_path, "outer", tmp_path / "p")
         _index(tmp_path, "inner", tmp_path / "p" / "q")
-        found = IndexCatalog(tmp_path).covering(tmp_path / "p" / "q" / "r")
+        found = covering_of(IndexCatalog(tmp_path), tmp_path / "p" / "q" / "r")
         assert found is not None
         assert found[0] == tmp_path / "p" / "q"
 
     def test_the_tree_itself_does_not_cover_itself(self, tmp_path: Path) -> None:
         _index(tmp_path, "self", tmp_path / "p")
-        assert IndexCatalog(tmp_path).covering(tmp_path / "p") is None
+        assert covering_of(IndexCatalog(tmp_path), tmp_path / "p") is None
 
     def test_nothing_covers_an_unrelated_path(self, tmp_path: Path) -> None:
         _index(tmp_path, "other", tmp_path / "b")
-        assert IndexCatalog(tmp_path).covering(tmp_path / "a") is None
+        assert covering_of(IndexCatalog(tmp_path), tmp_path / "a") is None
 
     def test_another_checkout_does_not_cover(self, tmp_path: Path) -> None:
         """A worktree under the main checkout is inside its tree, and apart."""
@@ -84,12 +90,13 @@ class TestCovering:
             root=main,
             repository=main / ".git",
             checkout=main,
+            ranker=rank,
         ).close()
         catalog = IndexCatalog(tmp_path)
-        assert catalog.covering(worktree / "src", checkout=worktree) is None
-        covered = catalog.covering(worktree / "src", checkout=main)
+        assert covering_of(catalog, worktree / "src", worktree) is None
+        covered = covering_of(catalog, worktree / "src", main)
         assert covered is not None and covered[0] == main
-        covered = catalog.covering(worktree / "src")
+        covered = covering_of(catalog, worktree / "src")
         assert covered is not None and covered[0] == main
 
 
@@ -103,6 +110,7 @@ class TestEntries:
             root=tmp_path / "wt" / "src",
             repository=tmp_path / ".git",
             checkout=tmp_path / "wt",
+            ranker=rank,
         ).close()
         (entry,) = IndexCatalog(tmp_path).entries()
         assert entry.tree == tmp_path / "wt" / "src"
@@ -120,20 +128,60 @@ class TestEntries:
     def test_entries_below_a_path(self, tmp_path: Path) -> None:
         _index(tmp_path, "in", tmp_path / "p" / "q")
         _index(tmp_path, "out", tmp_path / "elsewhere")
-        found = IndexCatalog(tmp_path).entries_below(tmp_path / "p")
+        found = stored.below(IndexCatalog(tmp_path).entries(), tmp_path / "p")
         assert [entry.tree for entry in found] == [tmp_path / "p" / "q"]
 
 
 class TestStamp:
     """Verify the stamp names the index files, so a new one changes it."""
 
+    @staticmethod
+    def names(stamp: frozenset[str]) -> set[str]:
+        return {item.rpartition(":")[0] for item in stamp}
+
     def test_a_new_index_changes_the_stamp(self, tmp_path: Path) -> None:
         catalog = IndexCatalog(tmp_path)
         _index(tmp_path, "one", tmp_path / "a")
         before = catalog.stamp()
-        assert before == {"one.db"}
+        assert self.names(before) == {"one.db"}
         _index(tmp_path, "two", tmp_path / "b")
-        assert catalog.stamp() == {"one.db", "two.db"}
+        assert self.names(catalog.stamp()) == {"one.db", "two.db"}
+
+    def test_an_index_built_again_under_its_name_changes_the_stamp(
+        self, tmp_path: Path
+    ) -> None:
+        catalog = IndexCatalog(tmp_path)
+        _index(tmp_path, "one", tmp_path / "a")
+        before = catalog.stamp()
+        # A reader of a session holds the old file open while it goes,
+        # so its inode stays in use. A hard link holds it the same way,
+        # and Windows lets the name go while a link holds the file.
+        os.link(tmp_path / "one.db", tmp_path / "held")
+        for path in tmp_path.glob("one.db*"):
+            path.unlink()
+        _index(tmp_path, "one", tmp_path / "a")
+        assert self.names(catalog.stamp()) == {"one.db"}
+        assert catalog.stamp() != before
+
+    def test_a_write_keeps_the_stamp(self, tmp_path: Path) -> None:
+        catalog = IndexCatalog(tmp_path)
+        _index(tmp_path, "one", tmp_path / "a")
+        before = catalog.stamp()
+        with (tmp_path / "one.db").open("ab") as index:
+            index.write(b"\0")
+        assert catalog.stamp() == before
+
+    def test_the_stamp_names_the_files_the_listing_reads(self, tmp_path: Path) -> None:
+        """The stamp and the listing count an index of a tree named with a dot."""
+        catalog = IndexCatalog(tmp_path)
+        _index(tmp_path, "one", tmp_path / "a")
+        _index(tmp_path, ".config-1", tmp_path / ".config")
+        (tmp_path / "one.db-wal").write_bytes(b"")
+        assert self.names(catalog.stamp()) == {"one.db", ".config-1.db"}
+        assert {e.path.name for e in catalog.entries()} == {
+            "one.db",
+            ".config-1.db",
+        }
 
     def test_no_directory_is_an_empty_stamp(self, tmp_path: Path) -> None:
         assert IndexCatalog(tmp_path / "missing").stamp() == frozenset()
@@ -150,8 +198,8 @@ class TestGoneTrees:
         catalog = IndexCatalog(tmp_path / "idx")
         (entry,) = catalog.entries()
         assert entry.present is False
-        assert catalog.below(tmp_path / "proj") == {}
-        assert catalog.covering(gone / "src") is None
+        assert below_of(catalog, tmp_path / "proj") == {}
+        assert covering_of(catalog, gone / "src") is None
 
     def test_it_is_said_once(self, tmp_path: Path, caplog) -> None:
         import logging
@@ -235,6 +283,7 @@ class TestSharedStore:
             root=tmp_path / "one",
             repository=tmp_path / ".git",
             shared=shared,
+            ranker=rank,
         ).close()
         assert shared.exists()
         assert [entry.tree for entry in catalog.entries()] == [tmp_path / "one"]

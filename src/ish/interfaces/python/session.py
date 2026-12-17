@@ -1,0 +1,124 @@
+"""The contract that the session of a tree here and of a server both keep.
+
+``Ish`` reads a tree on this machine and ``RemoteIsh`` reads the tree of a
+server. A front end that works with either one takes a ``Session``, and
+calls each method the same way. ``tests/unit/interfaces/python/test_session.py``
+fails when the two drift.
+
+``search`` and ``listing`` stay out. ``Ish`` returns matches and entries,
+and ``RemoteIsh`` returns the lines and the JSON that the server writes.
+``entries`` gives the entries of a listing from either one.
+"""
+
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+
+from ish.application.answer import Answer, AnswerBlock, AnswerCallback
+from ish.application.files import Files
+from ish.domain.chunk import Chunk
+from ish.settings import Settings
+
+if TYPE_CHECKING:
+    from ish.application.chat import Reading
+    from ish.interfaces.copies import Opening
+
+
+@dataclass(frozen=True)
+class Reach:
+    """What a read of a tree reaches.
+
+    *missing* is the text of a tree with no index, or None. *beside*
+    says that a search still reads an indexed source beside the tree.
+    """
+
+    missing: str | None = None
+    beside: bool = False
+
+    @property
+    def partial(self) -> bool:
+        """Return True for an answer from the sources beside a tree with no index."""
+        return self.missing is not None and self.beside
+
+    @property
+    def empty(self) -> bool:
+        """Return True when a read of the tree reaches no index at all."""
+        return self.missing is not None and not self.beside
+
+
+@runtime_checkable
+class Session(Protocol):
+    """Read one tree, here or on a server, and answer from it."""
+
+    settings: Settings
+
+    @property
+    def place(self) -> str:
+        """Return the place a chat of this session reads: a path or a URL."""
+        ...
+
+    @property
+    def files(self) -> Files:
+        """Return what names and reads the files of this session."""
+        ...
+
+    def ask(
+        self,
+        question: str,
+        *,
+        lang: Sequence[str] = (),
+        under: str = "",
+        type: Sequence[str] = (),
+        label: Sequence[str] = (),
+        on_step: AnswerCallback | None = None,
+        brief: bool = False,
+        turns: int | None = None,
+        reading: "Reading | None" = None,
+        on_block: Callable[[AnswerBlock], None] | None = None,
+    ) -> Answer:
+        """Answer *question* from the chunks a search of the tree finds."""
+        ...
+
+    def reach(self) -> Reach:
+        """Return what a read of the tree reaches, for a partial answer."""
+        ...
+
+    def prepare(self, brief: bool = False) -> None:
+        """Build the language model of an answer, and the rerank model, now."""
+        ...
+
+    def query_for(self, question: str, history: str) -> str:
+        """Return one search query for *question* of a chat, given its *history*."""
+        ...
+
+    def chat_store(self) -> Any:
+        """Return the store of the chats of the user, or None when none are kept."""
+        ...
+
+    def entries(self, kind: str) -> list[dict[str, object]]:
+        """Return each source, label, or type of the tree, as ``list`` gives it."""
+        ...
+
+    def text_of(self, chunk: Chunk) -> str | None:
+        """Return the text of *chunk*, or None."""
+        ...
+
+    def preview(self, chunk: Chunk, sent: str | None = None) -> str:
+        """Return the text a front end shows of *chunk*.
+
+        *sent* is a text of the chunk that the front end kept from a
+        server. A session of a tree here reads the file instead.
+        """
+        ...
+
+    def opening(self, chunk: Chunk, sent: str | None = None) -> "Opening":
+        """Return where *chunk* opens, with *sent* as for ``preview``."""
+        ...
+
+    def link(self, chunk: Chunk) -> str:
+        """Return a URL that opens *chunk*."""
+        ...
+
+    def kind_of(self, chunk: Chunk) -> str:
+        """Return what *chunk* holds: code, doc, test, or config."""
+        ...

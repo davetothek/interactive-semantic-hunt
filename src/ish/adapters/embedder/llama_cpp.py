@@ -6,6 +6,7 @@ missing module into a line that names the extra to install.
 """
 
 from collections.abc import Sequence
+from pathlib import Path
 
 from ish.adapters.embedder._hub import quiet_hub
 from ish.adapters.embedder._prefixes import PrefixingEmbedder
@@ -48,6 +49,7 @@ class LlamaCppEmbedder(PrefixingEmbedder):
         context_tokens: int | None = None,
         *,
         pull: bool = False,  # llama.cpp downloads the model itself.
+        runtime: Path | None = None,  # The model runs in this process.
     ) -> "LlamaCppEmbedder":
         """Build the backend the ``model`` option names.
 

@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
+from ish.interfaces import launcher
 from ish.interfaces.cli import gui
-from ish.interfaces.gui import launcher
 
 
 def finds(*present: str):

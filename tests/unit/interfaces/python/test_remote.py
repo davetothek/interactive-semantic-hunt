@@ -6,17 +6,18 @@ import pytest
 
 from ish import bootstrap
 from ish.application.answer import AnswerStep, AnswerTerm
-from ish.application.glossary import Definition
+from ish.application.ports.chunk_source import ChunkText, Sources
 from ish.application.ports.language_model import (
     LanguageModelError,
     Passage,
     Reply,
     Selection,
 )
-from ish.application.sources import ChunkText, Sources
 from ish.domain.chunk import Chunk
-from ish.interfaces.python import remote as remote_api
+from ish.domain.definition import Definition
+from ish.interfaces.python import api as session_api
 from ish.interfaces.python.remote import RemoteIsh
+from ish.interfaces.python.session import Reach
 from ish.settings import Settings
 
 
@@ -28,7 +29,7 @@ def unchecked(monkeypatch: pytest.MonkeyPatch) -> None:
     reports. The check and the challenge add turns of their own, and
     ``tests/unit/interfaces/python/test_checks.py`` covers them.
     """
-    monkeypatch.setattr(remote_api, "checks", lambda *args, **named: {})
+    monkeypatch.setattr(session_api, "checks", lambda *args, **named: {})
 
 
 URL = "https://docs.example.invalid/mcp"
@@ -452,6 +453,14 @@ class TestRead:
             ("list", {"kind": "types"}),
         ]
 
+    def test_the_entries_of_a_listing_come_from_its_json(
+        self, server: Server, monkeypatch
+    ) -> None:
+        entries = [{"name": "doc", "chunks": 3}]
+        reply = '{"kind": "types", "entries": [{"name": "doc", "chunks": 3}]}'
+        monkeypatch.setattr(server, "read", lambda tool, arguments: reply)
+        assert RemoteIsh(_settings(under="src")).entries("types") == entries
+
 
 class TestAChatReading:
     """A chat reads the server through the same reading as a local chat."""
@@ -530,3 +539,31 @@ class TestQueryFor:
         assert RemoteIsh(_settings()).query_for("and it?", "Q: a") == "written: and it?"
         # Writing a query asks the server nothing.
         assert server.calls == []
+
+
+class TestTheNoteOfAServer:
+    """The note of a partial answer travels with the answer, not the session."""
+
+    NOTE = "/srv/tree has no index. This answer reads the sources beside it."
+    OTHER = "the other question"
+
+    @pytest.fixture()
+    def two(self, server: Server) -> Server:
+        found = _found(EXPOSURE)
+        server.found[QUESTION] = Sources(found.chunks, (), self.NOTE)
+        server.found[self.OTHER] = _found(EXPOSURE)
+        return server
+
+    @pytest.mark.parametrize("first", [QUESTION, "the other question"])
+    def test_each_answer_carries_its_own_note(
+        self, first: str, two: Server, model: Model
+    ) -> None:
+        remote = RemoteIsh(_settings())
+        order = [first, *({QUESTION, self.OTHER} - {first})]
+        notes = {question: remote.ask(question).note for question in order}
+        assert notes == {QUESTION: self.NOTE, self.OTHER: None}
+
+    def test_the_reach_of_a_server_stays_full(self, two: Server, model: Model) -> None:
+        remote = RemoteIsh(_settings())
+        remote.ask(QUESTION)
+        assert remote.reach() == Reach()

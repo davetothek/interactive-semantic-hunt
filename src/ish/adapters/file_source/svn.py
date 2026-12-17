@@ -16,7 +16,7 @@ from collections.abc import Callable, Mapping, Sequence
 from urllib.parse import quote, unquote
 
 from ish.application.ports.file_source import FileSourceError
-from ish.application.ports.vector_store import FileStamp
+from ish.domain.stamp import FileStamp
 
 log = logging.getLogger(__name__)
 

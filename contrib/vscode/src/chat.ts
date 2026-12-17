@@ -40,6 +40,14 @@ export interface ChatReply {
   searched: string[];
   /** The name of the server that searched, when a server did. */
   host?: string;
+  /** The text of a partial answer: the tree has no index, and the sources beside it answered. */
+  note?: string;
+}
+
+/** The note of a turn: how it was asked, then the note of the reply. */
+export function turnNote(asked: string | undefined, replied: string | undefined): string | undefined {
+  const parts = [asked, replied].filter((part): part is string => part !== undefined);
+  return parts.length > 0 ? parts.join(" ") : undefined;
 }
 
 /** One turn, as the view shows it. */
@@ -372,6 +380,9 @@ export function parseReply(reply: string): ChatReply {
   const host = (data.server as { host?: unknown } | null | undefined)?.host;
   if (typeof host === "string" && host !== "") {
     read.host = host;
+  }
+  if (typeof data.note === "string" && data.note !== "") {
+    read.note = data.note;
   }
   return read;
 }

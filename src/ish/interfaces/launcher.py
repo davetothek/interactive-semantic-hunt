@@ -28,10 +28,7 @@ import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-ASSETS = Path(__file__).parent / "assets"
-ICON = ASSETS / "ish-dark.svg"
-ICNS = ASSETS / "ish.icns"
-ICO = ASSETS / "ish.ico"
+from ish.interfaces.icons import ICNS, ICO, ICON
 
 # The module a Windows shortcut runs, as python -m runs it.
 MODULE = "ish.interfaces.cli.gui"

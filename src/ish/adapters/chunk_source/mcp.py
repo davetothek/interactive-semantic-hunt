@@ -16,10 +16,14 @@ from pathlib import Path
 from typing import Any
 
 from ish.adapters.chunk_source._client import TIMEOUT_SECONDS, RemoteClient
-from ish.application.glossary import Definition
-from ish.application.ports.chunk_source import READ_TOOLS, ChunkSourceError
-from ish.application.sources import ChunkText, Sources
+from ish.application.ports.chunk_source import (
+    READ_TOOLS,
+    ChunkSourceError,
+    ChunkText,
+    Sources,
+)
 from ish.domain.chunk import Chunk
+from ish.domain.definition import Definition
 from ish.domain.location import location_from_dict
 
 # How `search_code` starts its answer when nothing matches.
@@ -128,12 +132,15 @@ class McpChunkSource:
                 )
                 for term in reply["terms"]
             )
+            # A server of an older release sends no note.
+            note = reply.get("note")
+            note = None if note is None else str(note)
         except (ValueError, KeyError, TypeError) as exc:
             raise ChunkSourceError(
                 f"{self.host} answered the sources tool in a shape this ish "
                 "cannot read. Install the same ish release on both machines."
             ) from exc
-        return Sources(chunks, terms)
+        return Sources(chunks, terms, note)
 
     def _call(self, tool: str, arguments: dict[str, Any]) -> str:
         """Call *tool*, after a check that the server reads a label it gets."""

@@ -17,6 +17,7 @@ from ish.application.chat import OnTurn, Turn, cited, said
 from ish.application.ports.chat_store import StoredChat, StoredSource, StoredTurn
 from ish.domain.chunk import Chunk
 from ish.interfaces.format import format_answer
+from ish.interfaces.python.session import Session
 
 log = logging.getLogger(__name__)
 
@@ -25,7 +26,7 @@ def _no_link(_chunk: Chunk) -> str:
     return ""
 
 
-def recorder(session: Any, clock: Callable[[], float] = time.time) -> OnTurn | None:
+def recorder(session: Session, clock: Callable[[], float] = time.time) -> OnTurn | None:
     """Return what keeps each turn of a chat on *session*, or None when none are kept.
 
     A store that cannot write warns once a turn, and the chat goes on.
@@ -34,7 +35,7 @@ def recorder(session: Any, clock: Callable[[], float] = time.time) -> OnTurn | N
     if store is None:
         return None
     place = session.place
-    files = getattr(session, "files", None)
+    files = session.files
     base = Path(place) if not place.startswith(("http://", "https://")) else None
     started: dict[str, float] = {}
 
@@ -76,14 +77,14 @@ def resumed(chat: StoredChat) -> str:
     return "\n\n".join(f"Q: {t.question}\nA: {t.said}" for t in chat.turns)
 
 
-def kept(session: Any) -> list[StoredChat]:
+def kept(session: Session) -> list[StoredChat]:
     """Return the chats kept of the place of *session*, the one updated last first."""
     store = session.chat_store()
     found = store.chats() if store is not None else []
     return [c for c in found if c.place == session.place]
 
 
-def listing(session: Any, chat_id: str = "") -> dict[str, Any]:
+def listing(session: Session, chat_id: str = "") -> dict[str, Any]:
     """Return the chats kept of the place of *session*, or one in full, as data.
 
     With *chat_id*, return that chat with each question, answer, and

@@ -186,6 +186,7 @@ class Keeper:
                 self._root,
                 on_progress=self._note,
                 checkouts=self._checkouts,
+                create=True,
             )
             self._last_finished = time.time()
             self._warm()

@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from ish import bootstrap
+from ish.application import stored
 from ish.application.progress import Progress
 from ish.interfaces import heartbeat
 from ish.interfaces.python import api
@@ -153,6 +154,112 @@ class TestRefreshAll:
         assert said and said[0].tree == project.resolve()
 
 
+class TestWhoKeepsTheTrees:
+    """Verify the one answer to which trees a live ish-serve keeps current.
+
+    ish doctor, run from the parent of nine trees that each had a live
+    server, warned that it read all nine without a refresh, because no
+    server covers the parent itself.
+    """
+
+    @pytest.fixture()
+    def parent(self, tmp_path: Path, offline, monkeypatch) -> Path:
+        monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+        root = tmp_path / "parent"
+        for name in ("a", "b"):
+            (root / name).mkdir(parents=True)
+            (root / name / f"{name}.py").write_text(f"def {name}():\n    pass\n")
+            with Ish(root / name, settings=Settings(git=False)) as tree:
+                tree.index()
+        return root.resolve()
+
+    @staticmethod
+    def _keep(tree: Path, **more) -> None:
+        fields: dict = {"tree": tree, "pid": 4242, "updated": time.time()}
+        fields.update(more)
+        heartbeat.write(heartbeat.status_for(tree), heartbeat.Status(**fields))
+
+    def test_each_stored_tree_is_asked(self, parent: Path) -> None:
+        self._keep(parent / "a")
+        keepers = Ish(parent, settings=Settings(git=False)).keepers()
+        assert set(keepers.servers) == {parent / "a", parent / "b"}
+        assert keepers.kept == {parent / "a"}
+
+    def test_a_search_of_kept_trees_warns_of_nothing(
+        self, parent: Path, caplog
+    ) -> None:
+        self._keep(parent / "a")
+        self._keep(parent / "b")
+        with Ish(parent, settings=Settings(git=False)) as ish:
+            with caplog.at_level("WARNING"):
+                ish.search("a")
+        assert "without refreshing" not in caplog.text
+
+    def test_the_status_of_kept_trees_warns_of_nothing(
+        self, parent: Path, caplog
+    ) -> None:
+        """ish doctor reads the status, and printed the warning above its report."""
+        from ish.interfaces import doctor
+
+        self._keep(parent / "a")
+        self._keep(parent / "b")
+        with Ish(parent, settings=Settings(git=False)) as ish:
+            with caplog.at_level("WARNING"):
+                checks = doctor.check_index(parent, ish)
+        assert "without refreshing" not in caplog.text
+        assert checks[0].detail == f"{parent}: 2 chunks in 2 files."
+
+    def test_the_warning_names_the_tree_no_server_keeps(
+        self, parent: Path, caplog
+    ) -> None:
+        self._keep(parent / "a")
+        with Ish(parent, settings=Settings(git=False)) as ish:
+            with caplog.at_level("WARNING"):
+                ish.search("a")
+        assert "Reading 1 stored index under" in caplog.text
+        assert str(parent / "b") in caplog.text
+        assert str(parent / "a") + "," not in caplog.text
+
+    def test_a_stale_status_keeps_nothing(self, parent: Path, caplog) -> None:
+        self._keep(parent / "a")
+        self._keep(parent / "b", updated=time.time() - heartbeat.STALE_SECONDS - 1)
+        with Ish(parent, settings=Settings(git=False)) as ish:
+            assert ish.keepers().unkept == [parent / "b"]
+            with caplog.at_level("WARNING"):
+                ish.search("a")
+        assert str(parent / "b") in caplog.text
+
+    def test_refresh_all_nudges_a_kept_tree_and_refreshes_the_other(
+        self, parent: Path, caplog
+    ) -> None:
+        """ish --refresh walked and embedded a tree beside its server."""
+        self._keep(parent / "a")
+        with Ish(parent, settings=Settings(git=False)) as ish:
+            with caplog.at_level("WARNING"):
+                assert ish.refresh_all() == [parent / "b"]
+        assert heartbeat.nudge_for(parent / "a").exists()
+        assert not heartbeat.nudge_for(parent / "b").exists()
+        assert f"keeps {parent / 'a'} current. Asked it to refresh." in caplog.text
+
+    def test_refresh_all_of_a_kept_tree_builds_nothing(self, parent: Path) -> None:
+        self._keep(parent / "a")
+        with Ish(parent / "a", settings=Settings(git=False)) as ish:
+            assert ish.refresh_all() == []
+        assert heartbeat.nudge_for(parent / "a").exists()
+
+    def test_index_of_a_kept_tree_nudges_its_server(self, parent: Path) -> None:
+        self._keep(parent / "a")
+        with Ish(parent / "a", settings=Settings(git=False)) as ish:
+            assert ish.index() > 0
+        assert heartbeat.nudge_for(parent / "a").exists()
+
+    def test_a_read_of_a_kept_tree_nudges_nothing(self, parent: Path) -> None:
+        self._keep(parent / "a")
+        with Ish(parent / "a", settings=Settings(git=False)) as ish:
+            ish.refresh()
+        assert not heartbeat.nudge_for(parent / "a").exists()
+
+
 class TestSharedSession:
     """Verify the behavior every interface relies on the session for."""
 
@@ -226,6 +333,12 @@ class TestListing:
         assert list(found) == ["code", "doc", "test", "config", "bench", "manual"]
         assert found["manual"] == 1
         assert found["doc"] == found["config"] == found["bench"] == 0
+
+    def test_the_entries_are_the_stored_listing(
+        self, project: Path, settings: Settings, offline
+    ) -> None:
+        with Ish(project, settings=settings) as ish:
+            assert ish.entries("types") == ish.listing("types", stored=True)
 
     def test_labels_come_from_sources_and_globs(
         self, project: Path, settings: Settings, offline
@@ -1286,14 +1399,14 @@ class TestASourceIndexedAfterTheFirstSearch:
     def test_a_new_index_joins_the_next_search(self, world) -> None:
         with Ish(world.project, settings=world.settings) as ish:
             assert "swe_spec.md" not in self.found(ish)
-            bootstrap.refresh_indexes(world.settings, world.project)
+            bootstrap.refresh_indexes(world.settings, world.project, create=True)
             assert "swe_spec.md" in self.found(ish)
             assert world.base / self.NEW in ish.status()["indexes"]
 
     def test_a_search_in_flight_keeps_its_indexes_open(self, world) -> None:
         with Ish(world.project, settings=world.settings) as ish:
             before = ish._use_case
-            bootstrap.refresh_indexes(world.settings, world.project)
+            bootstrap.refresh_indexes(world.settings, world.project, create=True)
             assert ish._use_case is not before
             # Another thread may still search with the one it started on.
             assert before.held() > 0
@@ -1360,14 +1473,18 @@ class TestPlaces:
             assert chunk.path == world.place / "src" / "local.py"
 
     def test_a_refresh_visits_the_place_after_the_tree(self, world) -> None:
-        refreshed = bootstrap.refresh_indexes(world.settings, world.project)
+        refreshed = bootstrap.refresh_indexes(
+            world.settings, world.project, create=True
+        )
         assert refreshed[:2] == [world.project.resolve(), world.place]
         assert set(refreshed[2:]) == {
             world.base / n for n in ("hwe/fw", "hwe/specs", "sys/specs")
         }
 
     def test_a_refresh_of_a_folder_visits_its_sources_alone(self, world) -> None:
-        refreshed = bootstrap.refresh_indexes(world.settings, world.base / "hwe")
+        refreshed = bootstrap.refresh_indexes(
+            world.settings, world.base / "hwe", create=True
+        )
         assert sorted(refreshed) == sorted(
             [world.base / "hwe/fw", world.base / "hwe/specs", world.place]
         )
@@ -1380,7 +1497,9 @@ class TestPlaces:
         assert world.place is not None
         shutil.rmtree(world.place)
         with caplog.at_level("WARNING"):
-            refreshed = bootstrap.refresh_indexes(world.settings, world.project)
+            refreshed = bootstrap.refresh_indexes(
+                world.settings, world.project, create=True
+            )
         assert world.place not in refreshed
         assert f"Cannot refresh {world.place}: it is not a directory." in caplog.text
 
@@ -1401,7 +1520,7 @@ class TestPlaces:
             Ish(world.base / "swe", settings=settings) as ish,
         ):
             assert self.found(ish) == set()
-        assert "No source in" in caplog.text
+        assert "has no index yet. Run ish --refresh" in caplog.text
 
 
 class TestATreeOnAServer:
@@ -1545,3 +1664,274 @@ class TestATreeOnAServer:
             assert ish.link(spec) == (
                 "https://svn.example.invalid/hw/trunk/docs/spec.py?p=7"
             )
+
+
+class TestAReadBuildsNoIndex:
+    """A reading method writes no file for a tree with no index.
+
+    Every method opened the store of the tree, and opening a store made
+    its file: ``ish doctor`` left an empty index of 68 KB behind it.
+    """
+
+    @pytest.fixture()
+    def ish(self, project: Path, tmp_path_factory, offline):
+        cache = tmp_path_factory.mktemp("idx")
+        made = Ish(project, settings=Settings(git=False, cache_dir=str(cache)))
+        made.cache = cache  # type: ignore[attr-defined]
+        yield made
+        made.close()
+
+    @staticmethod
+    def files(cache: Path) -> list[str]:
+        return sorted(str(p.relative_to(cache)) for p in cache.rglob("*"))
+
+    @pytest.mark.parametrize(
+        "read",
+        [
+            lambda ish: ish.status(),
+            lambda ish: ish.held(),
+            lambda ish: ish.chunks(),
+            lambda ish: ish.chunks(stored=True),
+            lambda ish: ish.listing("types"),
+            lambda ish: ish.listing("sources", stored=True),
+            lambda ish: ish.search("configure"),
+            lambda ish: ish.search("configure", stored=True),
+            lambda ish: ish.complete("type:d"),
+            lambda ish: ish.candidates("type:d"),
+            lambda ish: ish.warm(),
+            lambda ish: ish.refresh(),
+            lambda ish: ish.stored(),
+            lambda ish: ish.no_index(),
+            lambda ish: ish.warm_reader_plan(),
+        ],
+    )
+    def test_the_index_directory_is_unchanged(self, ish: Ish, read) -> None:
+        before = self.files(ish.cache)
+        read(ish)
+        assert self.files(ish.cache) == before
+
+    def test_a_search_finds_nothing(self, ish: Ish) -> None:
+        assert ish.search("configure") == []
+
+    def test_the_shared_text_names_the_command(self, ish: Ish, project) -> None:
+        from ish.application.index import no_index
+
+        assert ish.no_index() == no_index(project.resolve())
+
+    def test_index_builds_it(self, ish: Ish) -> None:
+        assert ish.index() > 0
+        assert list(ish.cache.glob("*.db"))
+        assert ish.no_index() is None
+
+    def test_index_after_a_read_builds_it(self, ish: Ish) -> None:
+        assert ish.search("configure") == []
+        assert ish.index() > 0
+        assert ish.search("configure")
+
+    def test_refresh_all_builds_it(self, ish: Ish, monkeypatch) -> None:
+        seen: list[tuple[Path, bool]] = []
+        monkeypatch.setattr(
+            bootstrap,
+            "refresh_indexes",
+            lambda settings, path, on_progress=None, overrides=None, **named: (
+                seen.append((path, named["create"])) or [path]
+            ),
+        )
+        assert ish.refresh_all() == [ish.path]
+        assert seen == [(ish.path, True)]
+
+    def test_a_refresh_brings_a_stored_index_up_to_date(self, ish: Ish) -> None:
+        ish.index()
+        assert ish.refresh() > 0
+
+    def test_a_run_in_memory_always_has_an_index(self, project: Path) -> None:
+        assert _ish(project).no_index() is None
+
+    def test_a_source_beside_the_tree_is_not_its_index(
+        self, ish: Ish, monkeypatch
+    ) -> None:
+        """A place beside the tree made every tree read as indexed."""
+        monkeypatch.setattr(
+            stored, "sources_beside", lambda *args, **kw: {Path("/s"): Path("/s.db")}
+        )
+        assert ish.no_index() is not None
+        assert ish.reads_beside() is True
+
+    def test_no_source_is_read_beside_a_tree_alone(self, ish: Ish) -> None:
+        assert ish.reads_beside() is False
+
+    def test_a_run_in_memory_reads_nothing_beside(self, project: Path) -> None:
+        assert _ish(project).reads_beside() is False
+
+    def test_a_tree_that_ish_serve_keeps_is_being_built(
+        self, ish: Ish, monkeypatch
+    ) -> None:
+        """The text asked for a second build while the server ran the first."""
+        from ish.application.index import no_index
+
+        status = heartbeat.Status(tree=ish.path, pid=7, updated=time.time())
+        monkeypatch.setattr(Ish, "kept_by", lambda self: status)
+        assert ish.no_index() == no_index(ish.path, building=True)
+        assert "ish-serve is building it" in (ish.no_index() or "")
+
+
+class TestATreeBesideAnIndexedPlace:
+    """The session reports the tree itself, apart from an indexed place beside it.
+
+    status() and held() counted the chunk of the place as the index of
+    the tree, so index_status and doctor said the tree was indexed.
+    """
+
+    @pytest.fixture()
+    def world(self, tmp_path: Path, offline):
+        place = tmp_path / "place"
+        place.mkdir()
+        (place / "p.py").write_text("def penguin():\n    return 1\n")
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        (tree / "w.py").write_text("def walrus():\n    return 1\n")
+        cache = tmp_path / "idx"
+        settings = Settings(git=False, cache_dir=str(cache), sources=(f"pl={place}",))
+        with Ish(place, settings=settings) as indexed:
+            assert indexed.index() == 1
+        session = Ish(tree, settings=settings)
+        yield session
+        session.close()
+
+    def test_status_counts_nothing_for_the_tree(self, world: Ish) -> None:
+        from ish.application.index import no_index
+
+        status = world.status()
+        assert status["chunks"] == 0
+        assert status["files"] == 0
+        assert status["empty_files"] == 0
+        assert status["languages"] == {}
+        assert status["missing"] == no_index(world.path)
+        assert status["beside"] == {"chunks": 1, "files": 1}
+
+    def test_held_counts_nothing_for_the_tree(self, world: Ish) -> None:
+        assert world.held() == 0
+
+    def test_the_reach_is_partial(self, world: Ish) -> None:
+        reach = world.reach()
+        assert reach.partial is True
+        assert reach.empty is False
+
+    def test_a_search_still_reads_the_place(self, world: Ish) -> None:
+        assert [chunk.symbol for chunk, _ in world.search("penguin")] == ["penguin"]
+
+    def test_an_indexed_tree_has_a_full_reach(self, world: Ish) -> None:
+        world.index()
+        reach = world.reach()
+        assert reach.missing is None
+        assert reach.partial is reach.empty is False
+        status = world.status()
+        assert status["missing"] is None
+        assert status["beside"] == {}
+
+    def test_a_tree_alone_reaches_nothing(self, project: Path, tmp_path) -> None:
+        settings = Settings(git=False, cache_dir=str(tmp_path / "idx"))
+        with Ish(project, settings=settings) as ish:
+            assert ish.reach().empty is True
+            assert ish.status()["beside"] == {}
+
+
+class TestOpening:
+    """Verify where a source opens: its file here, or a copy of a server's text."""
+
+    @pytest.fixture()
+    def world(self, tmp_path: Path, monkeypatch):
+        from tests.unit.interfaces.tree_world import make_world
+
+        monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+        return make_world(tmp_path, monkeypatch)
+
+    @staticmethod
+    def guide(ish: Ish):
+        return next(c for c in ish.chunks() if c.path.name == "guide.md")
+
+    def test_a_chunk_of_a_tree_on_a_server_opens_a_copy_of_its_text(
+        self, world, tmp_path: Path
+    ) -> None:
+        with Ish(world.project, settings=world.settings) as ish:
+            found = ish.opening(self.guide(ish))
+        assert found.file is not None
+        assert found.file.parent == tmp_path / "run" / "ish" / "open"
+        assert "The watchdog resets the chip." in found.file.read_text()
+
+    def test_a_chunk_whose_text_cannot_be_read_opens_nothing(
+        self, world, tmp_path: Path
+    ) -> None:
+        from ish.interfaces.copies import NO_TEXT
+
+        with Ish(world.project, settings=world.settings) as ish:
+            chunk = self.guide(ish)
+            del world.source.files["docs/guide.md"]
+            world.source.history.clear()
+            found = ish.opening(chunk)
+        assert found.file is None
+        assert found.missing == NO_TEXT
+        copies = tmp_path / "run" / "ish" / "open"
+        assert not copies.exists() or not any(
+            "no text came" in p.read_text() for p in copies.iterdir()
+        )
+
+    def test_a_tree_here_with_a_base_url_opens_its_file(
+        self, project: Path, tmp_path: Path, monkeypatch
+    ) -> None:
+        from ish.domain.chunk import Chunk
+
+        monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+        settings = Settings(
+            no_cache=True, git=False, link_base="https://docs.example.com"
+        )
+        path = project.resolve() / "docs" / "guide.md"
+        chunk = Chunk(path, "", "section", "markdown", "Guide", 2, 4)
+        with Ish(project, settings=settings) as ish:
+            assert ish.link(chunk).startswith("https://")
+            found = ish.opening(chunk)
+        assert (found.file, found.line) == (path, 2)
+        assert not (tmp_path / "run" / "ish" / "open").exists()
+
+    def test_open_of_the_line_chat_starts_the_editor_on_the_copy(
+        self, world, tmp_path: Path, monkeypatch
+    ) -> None:
+        from ish.application.answer import Answer, AnswerPart
+        from ish.interfaces.cli.chat import converse
+
+        monkeypatch.setenv("EDITOR", "vi")
+        monkeypatch.delenv("VISUAL", raising=False)
+        import subprocess
+
+        ran: list = []
+        real = subprocess.run
+
+        def run(argv, **named):
+            # Record the editor alone, and let any other program run.
+            if argv[0] != "vi":
+                return real(argv, **named)
+            ran.append(argv)
+
+        monkeypatch.setattr(subprocess, "run", run)
+        typed = ["why", "/open 1"]
+
+        def read_line(prompt: str) -> str:
+            if not typed:
+                raise EOFError
+            return typed.pop(0)
+
+        with Ish(world.project, settings=world.settings) as ish:
+            guide = self.guide(ish)
+            answer = Answer(
+                parts=(AnswerPart("It resets the chip.", (guide,)),),
+                covered=True,
+                sources=(guide,),
+            )
+            monkeypatch.setattr(ish, "prepare", lambda brief=False: None)
+            monkeypatch.setattr(ish, "ask", lambda question, **named: answer)
+            monkeypatch.setattr(ish, "chat_store", lambda: None)
+            converse(ish, brief=True, report=lambda t, s: None, read_line=read_line)
+        ((editor, line, copy),) = ran
+        assert editor == "vi"
+        assert Path(copy).parent == tmp_path / "run" / "ish" / "open"
+        assert "The watchdog resets the chip." in Path(copy).read_text()

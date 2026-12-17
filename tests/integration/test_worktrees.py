@@ -29,7 +29,7 @@ class CountingBackend:
 
     @classmethod
     def from_option(
-        cls, model: str, context_tokens=None, pull=False
+        cls, model: str, context_tokens=None, pull=False, runtime=None
     ) -> "CountingBackend":
         return cls()
 
@@ -191,10 +191,12 @@ class TestAWorktreeBesideTheCheckout:
         index(main, settings)
         index(worktree, settings)
         overrides = {"cache_dir": settings.cache_dir, "git": False}
-        alone = bootstrap.refresh_indexes(settings, main, overrides=overrides)
+        alone = bootstrap.refresh_indexes(
+            settings, main, overrides=overrides, create=True
+        )
         assert alone == [main.resolve()]
         both = bootstrap.refresh_indexes(
-            settings, main, overrides=overrides, checkouts=True
+            settings, main, overrides=overrides, checkouts=True, create=True
         )
         assert both == sorted([main.resolve(), worktree.resolve()])
 

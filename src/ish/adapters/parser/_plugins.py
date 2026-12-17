@@ -20,25 +20,19 @@ from pathlib import Path
 
 from ish.adapters.parser import CODE, Language
 from ish.application.ports.parser import Parser
-from ish.paths import config_dir
 
 log = logging.getLogger(__name__)
 
 FACTORY_NAME = "parser"
 
 
-def plugin_dir() -> Path:
-    """Return the directory holding user-written parsers."""
-    return config_dir() / "parsers"
-
-
-def load_parsers(directory: Path | None = None) -> dict[str, Language]:
+def load_parsers(directory: Path) -> dict[str, Language]:
     """Return every parser found, keyed by the language it reads.
 
-    Report and skip a module that cannot be loaded or does not satisfy
-    the protocol, so one broken parser cannot stop the tool.
+    Read the modules of *directory*. Report and skip a module that cannot
+    be loaded or does not satisfy the protocol, so one broken parser
+    cannot stop the tool.
     """
-    directory = directory or plugin_dir()
     if not directory.is_dir():
         return {}
 

@@ -133,6 +133,23 @@ starting a second index of the same files.
 nvim $(ish -i src/)
 ```
 
+### A tree with no index
+
+A search, a question, and a chat read an index, and build none. Run
+`ish index PATH` to build the index of a tree, or `ish serve PATH` to
+keep it current. A search of a tree with no index says so, names the
+command, and exits with 1. When a source or place of `sources` beside
+the tree has an index, the search answers from it, says that the tree
+itself has no index, and exits with 3.
+
+| exit | search, `ish ask`, and `ish chat` |
+|---|---|
+| 0 | a full answer from the index of the tree |
+| 1 | the tree has no index, and no source beside it has one, or the run failed |
+| 2 | `ish ask` alone: the documents do not cover the question |
+| 3 | a partial answer from the sources beside a tree with no index |
+| 130 | `ish ask`, `ish chat`, `ish remote ask`, and `ish remote chat`: ended with Ctrl-C. It wins over 3 when a chat with a partial answer ends with Ctrl-C |
+
 ## List what a tree holds
 
 `ish list` names what a filter can find:
@@ -150,6 +167,12 @@ it, so a rule that matches nothing is easy to see. The filters narrow
 each count. Over MCP the `list` tool gives the same listings as JSON,
 and `ish remote list` reads them from a server. A server leaves out
 where each of its sources is.
+
+`ish list` exits as a search does, with the codes of
+[A tree with no index](#a-tree-with-no-index). It exits with 1 for a
+tree with no index, and with 3 when it lists only the sources beside
+that tree. The `list` tool then gives the text of the partial answer
+in `note`.
 
 ## Ask a question
 
@@ -425,9 +448,12 @@ the history holds nothing that no answer said.
 
 The history holds only the parts of each answer that cite a source, so
 the model never reads back a claim that no chunk made. It stays in memory,
-and the chat writes none of it to disk. Ctrl-C stops the reply that runs,
-and the chat goes on. `ish remote chat` chats about the tree of a server the
-same way: the server returns chunks, and the answers and the model stay on
+and the chat writes none of it to disk. In the line chat, Ctrl-C during
+a reply stops that reply, and the chat goes on. Ctrl-C at the prompt ends
+the chat with the exit code 130. In the chat window, Ctrl-C copies the
+selected text when text is selected. With no text selected, Ctrl-C ends
+the chat with 130. Ctrl-Q or `/quit` ends it with 0. `ish remote chat`
+chats about the tree of a server the same way: the server returns chunks, and the answers and the model stay on
 this machine. The server gets the searches, so it sees each query the
 model wrote, as it sees any query, and never an answer.
 

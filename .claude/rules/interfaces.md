@@ -13,6 +13,9 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 
 - Go through `Ish`. It calls `bootstrap.build_scan()` and
   `bootstrap.build_search()`. Do not construct an adapter in an interface.
+- A front end that works with the tree here or with a server takes a
+  `Session`. Call the method of the contract. Do not test which session
+  it is to choose between two spellings of one call.
 - Call `parse_query()` on the text you were given, so `lang:cpp type:doc`
   works the same everywhere.
 - Accept only query-scope options per call: `lang`, `under`, `type`, `label`,
@@ -36,6 +39,51 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   opens, and a JSON entry adds its `name`.
 - `Ish.index()` refreshes no tree on a server. Only `refresh_all()` and
   `ish-serve` ask a server.
+- A read builds no index and writes no file for a tree with no index.
+  Only `ish index`, `--refresh`, `ish-serve`, the Refresh of the GUI,
+  and the `refresh_index` tool build one, through `Ish.index()`,
+  `Ish.refresh_all()`, or `bootstrap.refresh_indexes()`. A read calls
+  `Ish.refresh()`, which refreshes a stored index alone.
+- A read of a tree with no index shows the text of `Ish.no_index()`,
+  which `application.index.no_index()` writes. No interface writes a
+  text of its own for it, or calls `no_index()` itself.
+- `Ish.stored()` alone decides whether a tree has an index: its own,
+  one below it, or one above it. An indexed source beside the tree is
+  not its index.
+- `Ish.status()` and `Ish.held()` report the tree itself. A tree with no
+  index counts no chunk and no file, and its status carries the shared
+  text in `missing` and what the sources beside it hold in `beside`.
+  A caller shows what the session gives, and decides nothing again.
+- `Ish.reach()` alone decides a partial answer: a tree with no index,
+  read through the indexed sources beside it. Every front end that
+  searches, answers, chats, or lists asks it, and shows what it gives.
+  A partial answer gives the results of those sources and the shared
+  text with them: the CLI on stderr with exit 3, `ish remote ask` too, the picker as a notice,
+  the window after its count, `search_code` as its last line and as
+  `note` in its `_meta`, and `ask`, `chat`, `sources`, and `list` as
+  `note`. An editor client reads the `note` of `_meta` and the text of
+  a failed call, and never a line of the text.
+- `search_code` writes its reply in one place, `found_reply()`. The
+  text keeps its shape for an agent: the results, or "No results for
+  ...", then the note. `_meta` holds `results`, the list of entries,
+  empty when nothing matched, and `note` when there is one. An entry
+  of the text shape spans lines. An editor client takes its results
+  from `results`. It reads the lines of the text only when a server
+  sends no `results`: an older server, or `ish remote mcp` with
+  results, because the server sends that tool its text alone.
+- An editor runs `ish ask` or `ish remote ask` for a question. Exit 3
+  is certain: only a partial answer gives it. The note line on stderr
+  is not certain, because other warnings share the stream. So on exit
+  3 an editor shows the answer, then a warning of its own that the
+  answer is partial. A reach with no
+  source gives the text alone: exit 1 on the CLI, and a tool error on
+  every MCP tool that reads, `search_code` included.
+- Every chat starts through `conversation.start_chat()`: the GUI, the
+  chat window of the terminal, the line chat, and the `chat` tool. The
+  `Chat` use case asks the reach before each turn. A tree that reaches
+  nothing raises `NothingToRead` before any search or model call, and a
+  partial answer carries the text in the `note` of its turn. A window
+  shows `Reply.shown`, the reply with its note.
 
 ## CLI
 
@@ -166,6 +214,10 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 - Hold one `Search` per root. Refresh on a thread, never on the way to an
   answer. `refresh_index` wakes the thread and returns at once.
 - `index_status` reports what the index holds. It never builds one.
+- A tool that reads starts no watch thread for a tree with no index.
+  Only `refresh_index` starts one there. A watch builds an index only
+  for a tree that `refresh_index` named, and refreshes the stored
+  indexes otherwise, through `refresh_indexes(create=False)`.
 - An index another process holds is left out of a search above it, with a
   warning that names it. A search of the held tree itself raises `StoreBusy`.
 - Report a tool failure through `isError`, not a JSON-RPC error.
@@ -176,13 +228,26 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   directory every few seconds, steps aside when a live server already
   reaches its tree, and stops when its tree is gone. Nothing connects a
   client to it.
-- A client reads the status through `Ish.kept_by()`. A server reaches a
-  path from the same repository, wherever the checkout is, or from a tree
-  above it. With a live one, `Ish.index()` reads what is stored,
-  `IshTools` starts no watch thread, and `refresh_index` touches the nudge
-  file. A status nobody has written for `STALE_SECONDS` is a dead server,
-  and the client refreshes itself again. Editor clients know nothing of
-  the status file.
+- `Ish.keepers()` alone decides who refreshes. It gives the live server
+  of each stored tree that a search of the path reads, or of the path
+  itself when none is stored, through `heartbeat.keepers()`. A parent is
+  kept when a server keeps each tree below it, though no server keeps
+  the parent. `Ish.kept_by()` gives the server of the path alone, on the
+  same terms, for a caller that names what the server does. A server
+  reaches a path from the same repository, wherever the checkout is, or
+  from a tree above it. A status nobody has written for `STALE_SECONDS`
+  is a dead server, and the client refreshes itself again.
+- The warning of a search of several indexes names only the trees that
+  no server keeps, and stays quiet when every tree is kept.
+- A refresh nudges the server of each kept tree through
+  `Keepers.nudge()`, says so, and refreshes only the other trees:
+  `Ish.index()`, `Ish.refresh_all()` for `--refresh`, the
+  `refresh_index` tool, and the Refresh of the GUI. A read nudges
+  nothing. `IshTools` starts a watch thread only when a tree below the
+  root is not kept, and each round skips the kept trees. The tree status
+  of the GUI shows the same answer. `ish-serve` itself steps aside when
+  a live server reaches its tree, and nudges nobody. Editor clients know
+  nothing of the status file.
 - `ish-mcp` serves stdio by default. `ish-mcp --http HOST:PORT` serves the
   same tools over MCP Streamable HTTP at `/mcp`. Each request carries a
   bearer token that a method of `auth` admits, or a login token, through
@@ -212,8 +277,13 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 
 - `ish remote`, with `ish remote mcp`, goes through `RemoteIsh`, and
   nothing else does. It gets
-  its chunks from `bootstrap.build_chunk_source()` and answers through the
-  `AnswerQuestion` that a local answer uses.
+  its chunks from `bootstrap.build_chunk_source()` and answers through
+  `application.asking.ask()`, as a local answer does. Each session gives
+  only where a chunk comes from, how a text is read, and the lookup.
+- The `note` of a `sources` reply belongs to that call. It travels with
+  the chunks, through `asking.ask()`, to `Answer.note` and the note of a
+  turn. No session keeps a note between calls. A server of an older
+  release sends none. A chat asks the reach once a turn, before the search.
 - Build the language model before the first request. A machine with no
   allowed model reads no text of the server.
 - Send a filter only when the call gives it. A filter from the
@@ -257,6 +327,5 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 - An editor asks once a tree before it builds an index, and keeps the
   answer for the session. A save refreshes only a tree chosen here.
 - `index_exists` starts no index and no refresh, and creates no index
-  file. `Ish.stored()` reads the catalog alone, because opening an index
-  that does not exist creates it. An index that exists is opened to count
-  it, as a search opens it.
+  file. `Ish.stored()` reads the catalog alone. An index that exists is
+  opened to count it, as a search opens it.

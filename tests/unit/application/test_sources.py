@@ -3,7 +3,8 @@
 from pathlib import Path
 
 from ish.application.glossary import Glossary
-from ish.application.sources import ChunkText, read_sources
+from ish.application.ports.chunk_source import ChunkText
+from ish.application.sources import read_sources
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 

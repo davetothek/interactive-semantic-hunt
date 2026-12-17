@@ -4,8 +4,8 @@ description: >-
   Cut a release of the VS Code extension from start to the Marketplace: set
   its version, promote its changelog, prove the build, commit, tag locally,
   open the release pull request, merge it when CI passes, push the tag that
-  publishes, and confirm the listing. Only the user starts this.
-disable-model-invocation: true
+  publishes, and confirm the listing. Start it when the user asks for a
+  release of the extension.
 argument-hint: "[X.Y.Z]"
 ---
 

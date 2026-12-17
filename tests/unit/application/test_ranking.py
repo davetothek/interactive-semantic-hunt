@@ -13,7 +13,6 @@ from ish.application.ranking import (
     identifiers_in,
     is_code_like,
     rank,
-    split_identifier,
 )
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
@@ -29,25 +28,6 @@ def chunk(symbol: str) -> Chunk:
         start_line=1,
         end_line=1,
     )
-
-
-class TestSplitIdentifier:
-    """Verify that a name becomes the words it is built from."""
-
-    @pytest.mark.parametrize(
-        ("name", "expected"),
-        [
-            ("cosine_similarity", "cosine similarity"),
-            ("PythonParser.parse", "Python Parser parse"),
-            ("SCHEMA_VERSION", "SCHEMA VERSION"),
-            ("HTTPServer", "HTTP Server"),
-            ("IshApp._update_preview", "Ish App update preview"),
-            ("plain", "plain"),
-            ("", ""),
-        ],
-    )
-    def test_splits(self, name: str, expected: str) -> None:
-        assert split_identifier(name) == expected
 
 
 class TestIdentifiersIn:

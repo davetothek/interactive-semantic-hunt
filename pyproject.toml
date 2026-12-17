@@ -196,6 +196,9 @@ hooks = "pytest .claude/hooks/tests --no-cov -p no:cacheprovider"
 lint = "ruff check --fix src tests scripts .claude/hooks .claude/skills"
 format = "ruff format src tests scripts .claude/hooks .claude/skills"
 typecheck = "ty check src scripts"
+# The tests of the Neovim client, in a Neovim with no config of the user.
+# It needs nvim on PATH, so "check" leaves it out. A CI job of its own runs it.
+nvim = "nvim --headless --clean -l src/ish/interfaces/clients/nvim/tests/test_source.lua"
 check = ["lint", "typecheck", "test", "hooks"]
 release = "python scripts/release.py"
 release-vscode = "python scripts/release_vscode.py"

@@ -6,9 +6,10 @@ from pathlib import Path
 import pytest
 
 from ish import bootstrap
+from ish.application.ports.chunk_source import Sources
 from ish.interfaces.mcp.remote import NO_PATH, RemoteTools
 from ish.interfaces.mcp.server import IshTools
-from ish.interfaces.python import remote as remote_api
+from ish.interfaces.python import api as session_api
 from ish.settings import Settings
 from tests.unit.interfaces.python.test_remote import (
     EXPOSURE,
@@ -29,7 +30,7 @@ def unchecked(monkeypatch: pytest.MonkeyPatch) -> None:
     reports. The check and the challenge add turns of their own, and
     ``tests/unit/interfaces/python/test_checks.py`` covers them.
     """
-    monkeypatch.setattr(remote_api, "checks", lambda *args, **named: {})
+    monkeypatch.setattr(session_api, "checks", lambda *args, **named: {})
 
 
 @pytest.fixture()
@@ -104,6 +105,16 @@ class TestSearch:
         assert _tools().search({"query": "nothing"}) == (
             "No results for 'nothing' on docs.example.invalid."
         )
+
+    def test_nothing_found_gives_no_entry_in_meta(self, server: Server) -> None:
+        """The prose of no result is no result, though it looks like a place."""
+        server.lines = ""
+        reply = _tools().search({"query": "foo:1:2:"})
+        assert reply.meta == {"results": []}
+
+    def test_results_give_no_entries_in_meta(self, server: Server) -> None:
+        """The server sends text alone, so a client reads the lines of it."""
+        assert not hasattr(_tools().search({"query": "exposure"}), "meta")
 
     @pytest.mark.parametrize("name", ["search", "ask"])
     def test_a_path_is_refused(self, name: str, server: Server) -> None:
@@ -346,3 +357,29 @@ class TestAbout:
     def test_a_path_is_refused(self, server: Server, model: Model) -> None:
         with pytest.raises(ValueError, match="takes no path"):
             _tools().about_tool({"path": "/srv/tree"})
+
+
+class TestTheNoteOfAPartialAnswer:
+    """A server whose tree has no index sends a note, as a local tool gives it."""
+
+    NOTE = "/srv/tree has no index. This answer reads the sources beside it."
+
+    @pytest.fixture()
+    def partial(self, server: Server) -> Server:
+        found = _found(EXPOSURE)
+        server.found[QUESTION] = Sources(found.chunks, (), self.NOTE)
+        return server
+
+    @pytest.mark.parametrize("tool", ["ask", "chat"])
+    def test_the_note_of_the_server_reaches_the_reply(
+        self, tool: str, partial: Server, model: Model
+    ) -> None:
+        reply = json.loads(getattr(_tools(), tool)({"question": QUESTION}))
+        assert reply["note"] == self.NOTE
+
+    @pytest.mark.parametrize("tool", ["ask", "chat"])
+    def test_a_server_that_sends_no_note_gives_none(
+        self, tool: str, server: Server, model: Model
+    ) -> None:
+        reply = json.loads(getattr(_tools(), tool)({"question": QUESTION}))
+        assert "note" not in reply

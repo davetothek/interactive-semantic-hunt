@@ -9,6 +9,7 @@ from ish.adapters.vector_store.federated import FederatedReader
 from ish.adapters.vector_store.pure_python import PurePythonVectorStore
 from ish.application.filters import Filters, build_result_filter
 from ish.application.index import Index
+from ish.application.ranking import rank
 from ish.application.scan import Scan
 from ish.application.search import WARM_QUERY, Search
 from ish.domain.chunk import Chunk
@@ -71,7 +72,7 @@ def project(tmp_path: Path) -> Path:
 def build(
     embedder: CountingEmbedder, store=None, *, reindex: bool = False, **options
 ) -> Search:
-    store = store if store is not None else PurePythonVectorStore()
+    store = store if store is not None else PurePythonVectorStore(ranker=rank)
     index = Index(
         scan=Scan(parsers=[WordParser()]),
         embedder=embedder,
@@ -131,7 +132,7 @@ class TestIncrementalBehavior:
     def test_unchanged_tree_embeds_nothing_again(
         self, embedder: CountingEmbedder, project: Path
     ) -> None:
-        store = PurePythonVectorStore()
+        store = PurePythonVectorStore(ranker=rank)
         build(embedder, store).build_index(project)
         first = embedder.texts_embedded
 
@@ -141,7 +142,7 @@ class TestIncrementalBehavior:
     def test_edited_file_embeds_only_the_new_chunk(
         self, embedder: CountingEmbedder, project: Path
     ) -> None:
-        store = PurePythonVectorStore()
+        store = PurePythonVectorStore(ranker=rank)
         build(embedder, store).build_index(project)
         before = embedder.texts_embedded
 
@@ -154,7 +155,7 @@ class TestIncrementalBehavior:
     def test_deleted_file_is_dropped(
         self, embedder: CountingEmbedder, project: Path
     ) -> None:
-        store = PurePythonVectorStore()
+        store = PurePythonVectorStore(ranker=rank)
         build(embedder, store).build_index(project)
         (project / "a.py").unlink()
 
@@ -165,7 +166,7 @@ class TestIncrementalBehavior:
         self, embedder: CountingEmbedder, project: Path
     ) -> None:
         """Content-keyed vectors survive a move."""
-        store = PurePythonVectorStore()
+        store = PurePythonVectorStore(ranker=rank)
         build(embedder, store).build_index(project)
         before = embedder.texts_embedded
 
@@ -178,7 +179,7 @@ class TestIncrementalBehavior:
     def test_reindex_rebuilds_without_re_embedding(
         self, embedder: CountingEmbedder, project: Path
     ) -> None:
-        store = PurePythonVectorStore()
+        store = PurePythonVectorStore(ranker=rank)
         build(embedder, store).build_index(project)
         before = embedder.texts_embedded
 
@@ -256,7 +257,7 @@ class TestResultFilters:
         self, embedder: CountingEmbedder, mixed: Path
     ) -> None:
         """A narrowed query must leave every file indexed."""
-        store = PurePythonVectorStore()
+        store = PurePythonVectorStore(ranker=rank)
         build(
             embedder, store, keep=build_result_filter(Filters(under="/docs/"))
         ).build_index(mixed)
@@ -277,7 +278,7 @@ class TestReadOnlyFederation:
     def test_build_index_counts_the_stored_chunks(
         self, embedder: CountingEmbedder, project: Path
     ) -> None:
-        indexed = PurePythonVectorStore()
+        indexed = PurePythonVectorStore(ranker=rank)
         build(embedder, indexed).build_index(project)
         before = embedder.texts_embedded
 
@@ -327,7 +328,7 @@ class TestPassage:
         """Store a vector for each window; the window at *near* points at the query."""
         from ish.application.index import window_digests
 
-        store = PurePythonVectorStore()
+        store = PurePythonVectorStore(ranker=rank)
         chunk = Chunk(Path("d.md"), self.TEXT, "section", "markdown", "Doc", 1, 20)
         pairs = window_digests(chunk)
         store.add_vectors(
@@ -356,7 +357,9 @@ class TestPassage:
     def test_no_window_without_a_query_or_stored_vectors(self) -> None:
         search, chunk, _pairs = self._search()
         assert search.passage(chunk, "  ") is None
-        empty = Search(embedder=search._embedder, reader=PurePythonVectorStore())
+        empty = Search(
+            embedder=search._embedder, reader=PurePythonVectorStore(ranker=rank)
+        )
         assert empty.passage(chunk, "a question") is None
 
     def test_a_short_chunk_has_no_window(self) -> None:

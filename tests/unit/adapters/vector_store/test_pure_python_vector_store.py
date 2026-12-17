@@ -8,8 +8,9 @@ from ish.adapters.vector_store.pure_python import (
     PurePythonVectorStore,
     cosine_similarity,
 )
-from ish.application.ports.vector_store import FileStamp
+from ish.application.ranking import rank
 from ish.domain.chunk import Chunk
+from ish.domain.stamp import FileStamp
 
 STAMP = FileStamp(mtime_ns=1, size=1)
 
@@ -52,7 +53,7 @@ class TestCosineSimilarity:
 
 @pytest.fixture()
 def store() -> PurePythonVectorStore:
-    return PurePythonVectorStore()
+    return PurePythonVectorStore(ranker=rank)
 
 
 class TestIndexMaintenance:
@@ -264,7 +265,7 @@ class TestWindows:
     """A chunk with windows scores as the best of its vector and theirs."""
 
     def _store(self) -> PurePythonVectorStore:
-        store = PurePythonVectorStore()
+        store = PurePythonVectorStore(ranker=rank)
         store.add_vectors(
             {"whole": [1.0, 0.0], "near": [0.0, 1.0], "other": [0.6, 0.8]}
         )
@@ -295,7 +296,7 @@ class TestWindows:
 
 class TestVectorsByHash:
     def test_each_stored_hash_gives_its_vector(self) -> None:
-        store = PurePythonVectorStore()
+        store = PurePythonVectorStore(ranker=rank)
         store.add_vectors({"a": [1.0, 0.0]})
         assert store.vectors(["a", "missing"]) == {"a": [1.0, 0.0]}
 

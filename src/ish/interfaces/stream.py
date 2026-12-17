@@ -1,4 +1,8 @@
-"""Show an answer on a terminal as the model writes it, a block at a time.
+"""Show an answer as the model writes it, a block at a time.
+
+The CLI, the line mode of a chat, and a conversation of a window use
+it. Each gives the function that writes the text, and the CLI also
+gives the function that renders it for a terminal.
 
 Most of the wait for a full answer is the model writing it, 15 to 30 s
 of it. A terminal shows the question and each block of the answer as
