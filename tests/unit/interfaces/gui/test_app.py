@@ -1765,7 +1765,7 @@ class TestTheme:
             assert (tmp_path / "config.toml").read_text() == 'gui_theme = "dark"\n'
             user.find(marker="theme").click()
             assert window._dark.value is False
-            assert window._widgets["gui_theme"].value == "light"
+            assert window.settings_view._widgets["gui_theme"].value == "light"
             assert (tmp_path / "config.toml").read_text() == 'gui_theme = "light"\n'
 
         simulate(FakeSession(), test, tmp_path)
@@ -1806,13 +1806,13 @@ class TestSchemes:
             body = window_body(user)
             assert "ish-scheme-nord" in body.classes
             assert "ish-style-monokai" in body.classes
-            assert window._widgets["gui_scheme"].value == "nord"
+            assert window.settings_view._widgets["gui_scheme"].value == "nord"
 
         simulate(FakeSession(settings=settings), test, tmp_path)
 
     def test_a_scheme_changes_at_once_and_is_kept(self, tmp_path: Path) -> None:
         async def test(user: User, window: app.Window) -> None:
-            window._widgets["gui_scheme"].set_value("solarized")
+            window.settings_view._widgets["gui_scheme"].set_value("solarized")
             body = window_body(user)
             assert "ish-scheme-solarized" in body.classes
             assert "ish-scheme-gruvbox" not in body.classes
@@ -1826,7 +1826,7 @@ class TestSchemes:
         self, tmp_path: Path
     ) -> None:
         async def test(user: User, window: app.Window) -> None:
-            field = window._widgets["gui_code_style"]
+            field = window.settings_view._widgets["gui_code_style"]
             assert "" in field.options and "dracula" in field.options
             field.set_value("dracula")
             field.set_value("zenburn")
@@ -2760,7 +2760,7 @@ class TestRepair:
 
     def test_the_repair_of_doctor_is_the_default(self, tmp_path: Path) -> None:
         window = app.Window(FakeSession(), config_path=tmp_path / "c.toml")
-        assert window._repair is doctor.repair
+        assert window.health_view._repair is doctor.repair
 
 
 class TestSettings:
@@ -2768,12 +2768,12 @@ class TestSettings:
         self, tmp_path: Path
     ) -> None:
         async def test(user: User, window: app.Window) -> None:
-            sections = list(window._sections)
+            sections = list(window.settings_view._sections)
             assert sections[0] == WINDOW
-            box, names = window._sections[WINDOW]
+            box, names = window.settings_view._sections[WINDOW]
             assert box.value is True
             assert "gui_scheme" in names
-            assert window._sections[sections[1]][0].value is False
+            assert window.settings_view._sections[sections[1]][0].value is False
 
         simulate(FakeSession(), test, tmp_path)
 
@@ -2799,7 +2799,7 @@ class TestSettings:
     def test_a_list_is_written_as_its_items(self, tmp_path: Path) -> None:
         async def test(user: User, window: app.Window) -> None:
             with user:
-                window.save_text(field_of("ignore"), ".git, build ,")
+                window.settings_view.save_text(field_of("ignore"), ".git, build ,")
             assert self.path(tmp_path).read_text() == 'ignore = [".git", "build"]\n'
 
         simulate(FakeSession(), test, tmp_path)
@@ -2807,7 +2807,7 @@ class TestSettings:
     def test_the_editor_applies_at_once(self, tmp_path: Path) -> None:
         async def test(user: User, window: app.Window) -> None:
             with user:
-                window.save_text(field_of("editor"), "vscode")
+                window.settings_view.save_text(field_of("editor"), "vscode")
             assert window.editor == "vscode"
             await user.should_see("Saved editor.")
 
@@ -2816,7 +2816,7 @@ class TestSettings:
     def test_a_value_the_option_cannot_hold_says_why(self, tmp_path: Path) -> None:
         async def test(user: User, window: app.Window) -> None:
             with user:
-                window.save_text(field_of("tui_limit"), "many")
+                window.settings_view.save_text(field_of("tui_limit"), "many")
             await user.should_see("invalid value")
             assert not self.path(tmp_path).exists()
 
@@ -2827,13 +2827,13 @@ class TestSettings:
             switches = [f for f in fields(Settings) if isinstance(f.default, bool)]
             name = switches[0].name
             with user:
-                window._widgets[name].set_value(not switches[0].default)
-            window._widgets["format"].set_value("grep")
+                window.settings_view._widgets[name].set_value(not switches[0].default)
+            window.settings_view._widgets["format"].set_value("grep")
             text = self.path(tmp_path).read_text()
             assert f"{name} = {str(not switches[0].default).lower()}\n" in text
             assert 'format = "grep"\n' in text
             with user:
-                window._widgets["gui_theme"].set_value("light")
+                window.settings_view._widgets["gui_theme"].set_value("light")
             assert window.mode == "light"
 
         simulate(FakeSession(), test, tmp_path)
@@ -2843,14 +2843,14 @@ class TestSettings:
     ) -> None:
         async def test(user: User, window: app.Window) -> None:
             with user:
-                window.save_text(field_of("tui_limit"), "30")
-                window.save_text(field_of("editor"), "vscode")
+                window.settings_view.save_text(field_of("tui_limit"), "30")
+                window.settings_view.save_text(field_of("editor"), "vscode")
                 window.save_mode("dark")
             user.find(marker="reset-tui_limit").click()
             user.find(marker="reset-editor").click()
             user.find(marker="reset-gui_theme").click()
             assert self.path(tmp_path).read_text() == ""
-            assert window._widgets["tui_limit"].value == "50"
+            assert window.settings_view._widgets["tui_limit"].value == "50"
             assert window.editor == ""
             assert window.mode == "system"
             await user.should_see("tui_limit uses its default.")
@@ -2862,7 +2862,7 @@ class TestSettings:
 
         async def test(user: User, window: app.Window) -> None:
             with user:
-                window.reset(field_of("tui_limit"))
+                window.settings_view.reset(field_of("tui_limit"))
             await user.should_see("Cannot read")
 
         simulate(FakeSession(), test, tmp_path)
@@ -2884,12 +2884,12 @@ class TestSettings:
     def test_the_filter_shows_the_settings_that_match(self, tmp_path: Path) -> None:
         async def test(user: User, window: app.Window) -> None:
             user.find(marker="find-setting").type("tui_l")
-            assert window._setting_rows["tui_limit"].visible
-            assert not window._setting_rows["editor"].visible
-            box, _names = window._sections["interactive picker (-i)"]
+            assert window.settings_view._setting_rows["tui_limit"].visible
+            assert not window.settings_view._setting_rows["editor"].visible
+            box, _names = window.settings_view._sections["interactive picker (-i)"]
             assert box.value is True
             user.find(marker="find-setting").clear()
-            assert window._setting_rows["editor"].visible
+            assert window.settings_view._setting_rows["editor"].visible
 
         simulate(FakeSession(), test, tmp_path)
 

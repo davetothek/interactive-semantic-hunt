@@ -16,7 +16,6 @@ import asyncio
 import logging
 import multiprocessing
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import Field
 from pathlib import Path
 from typing import Any
 
@@ -37,15 +36,17 @@ from ish.interfaces.format import LEXERS
 from ish.interfaces.gui import config, theme
 from ish.interfaces.gui import state as gui_state
 from ish.interfaces.gui.chat import ChatView
+from ish.interfaces.gui.health import HealthView
 from ish.interfaces.gui.home import View, needs_login, short_path
 from ish.interfaces.gui.search import SearchView
 from ish.interfaces.gui.service import ServiceView
+from ish.interfaces.gui.settings import SettingsView
 from ish.interfaces.gui.setup import SetupView
 from ish.interfaces.gui.trees import TreesView
 from ish.interfaces.icons import ICON
 from ish.interfaces.python.session import Session
 from ish.interfaces.worker import DaemonWorker
-from ish.settings import SECTIONS, WINDOW, ConfigError
+from ish.settings import ConfigError
 
 log = logging.getLogger("ish.gui")
 
@@ -60,31 +61,7 @@ VIEWS = (
     ("settings", "settings", "Settings"),
 )
 
-# Options the window applies at once. Every other option applies when
-# the window opens the tree again.
-LIVE = (
-    "gui_theme",
-    "gui_scheme",
-    "gui_code_style",
-    "editor",
-)
-
 NAMES = tuple(name for name, _icon, _label in VIEWS)
-
-# The title of a section of the Settings view, where its name in the help
-# of the command line does not read well alone.
-TITLES = {WINDOW: "Window"}
-
-# The choices of an option whose values the settings cannot list.
-CHOICES = {"gui_code_style": ["", *theme.CODE_STYLES]}
-
-# The icon of each level of a check of Health.
-HEALTH_ICONS = {
-    doctor.OK: "check_circle",
-    doctor.WARN: "warning",
-    doctor.FAIL: "error",
-    doctor.INFO: "info",
-}
 
 # The label of each filter field.
 FILTER_LABELS = {"types": "Type", "labels": "Label"}
@@ -147,7 +124,6 @@ class Window:
         # What the window last showed, which the config does not hold.
         self._state_path = state_path or gui_state.default_path()
         self.state = gui_state.load(self._state_path)
-        self._checked = False
         self._launcher_offered = self.state.launcher_offered
         if settings.gui_view in NAMES:
             self.view = settings.gui_view
@@ -197,7 +173,6 @@ class Window:
             list(self.state.remote_labels),
         )
         self._listing = False
-        self._doctor = checks or doctor.run
         self._make_launcher = make_launcher or launcher.install_for
         self._launcher_at = launcher_at or launcher.placed
         self._open_session = open_session or _open_session
@@ -209,10 +184,6 @@ class Window:
         )
         self._apply_update = apply_update or updates.apply
         self._updater = DaemonWorker("ish-gui-update")
-        # The command that fixes a finding of Health, on a thread of its
-        # own, because an index or an update takes minutes.
-        self._repair = repair or doctor.repair
-        self._repairer = DaemonWorker("ish-gui-repair")
         self.update: updates.Update | None = None
         self.native = native
         self.trees = [t for t in self.state.trees if t != str(session.path)]
@@ -241,6 +212,12 @@ class Window:
             ),
             load=load or (lambda: _load_settings(session.path)),
         )
+        self.health_view = HealthView(
+            self,
+            checks=checks or doctor.run,
+            repair=repair or doctor.repair,
+        )
+        self.settings_view = SettingsView(self)
         # Each view, in the order a change of tree or of side resets them.
         self._views: tuple[View, ...] = (
             self.search_view,
@@ -248,6 +225,8 @@ class Window:
             self.trees_view,
             self.service_view,
             self.setup_view,
+            self.health_view,
+            self.settings_view,
         )
 
     # ------------------------------------------------------------------
@@ -257,7 +236,7 @@ class Window:
     def build(self) -> None:
         """Build the page. NiceGUI calls this for each window it opens."""
         ui.add_css(theme.css())
-        self._widgets: dict[str, Any] = {}
+        self.settings_view.forget_fields()
         self.show_scheme(self.scheme)
         self.show_code_style(self.code_style)
         self._dark = ui.dark_mode(theme.dark_of(self.mode, self.desktop_dark))
@@ -288,9 +267,9 @@ class Window:
                 with ui.tab_panel("setup").classes("h-full overflow-auto"):
                     self.setup_view.build()
                 with ui.tab_panel("health").classes("h-full overflow-auto"):
-                    self._health_view()
+                    self.health_view.build()
                 with ui.tab_panel("settings").classes("h-full overflow-auto"):
-                    self._settings_view()
+                    self.settings_view.build()
         self.tabs.set_visibility(self.sidebar)
         with ui.footer().classes("ish-panel py-0 px-3 items-center"):
             (
@@ -422,117 +401,6 @@ class Window:
             entries = self.source.entries(name)
             names[name] = [str(entry["name"]) for entry in entries]
         return names
-
-    def _health_view(self) -> None:
-        with ui.column().classes("w-full max-w-4xl mx-auto gap-2"):
-            with ui.row().classes("w-full items-center no-wrap"):
-                ui.label("Health").classes("text-xl grow")
-                ui.button(
-                    "Check again", icon="refresh", on_click=self.check_health
-                ).props("no-caps").mark("check-health")
-            self.health = ui.column().classes("w-full gap-1").mark("health")
-        self._checked = False
-
-    def _settings_view(self) -> None:
-        with ui.column().classes("w-full max-w-4xl mx-auto gap-3"):
-            with ui.row().classes("w-full items-center no-wrap"):
-                ui.label("Settings").classes("text-xl grow")
-                self.settings_filter = (
-                    ui.input(
-                        placeholder="Find a setting...", on_change=self._filter_settings
-                    )
-                    .props("outlined dense clearable")
-                    .classes("w-64")
-                    .mark("find-setting")
-                )
-            ui.label(f"Each change is written to {self.config_path}").classes(
-                "ish-muted text-sm"
-            )
-            self._texts: dict[str, str] = {}
-            # Set while the window shows a value itself, such as a default
-            # after a reset, so the change it makes is not written back.
-            self._quiet = False
-            self._setting_rows: dict[str, Any] = {}
-            self._sections: dict[str, Any] = {}
-            editable = config.editable()
-            # The options of the window come first: they change what the
-            # person sees at once.
-            for section in (WINDOW, *(s for s in SECTIONS if s != WINDOW)):
-                members = [f for f in editable if f.metadata["section"] == section]
-                box = (
-                    ui.expansion(
-                        TITLES.get(section, section.capitalize()),
-                        value=section == WINDOW,
-                    )
-                    .classes("w-full ish-panel rounded")
-                    .props("header-class=text-weight-medium")
-                )
-                with box:
-                    if section == WINDOW:
-                        with ui.row().classes("w-full items-center no-wrap py-2"):
-                            ui.label(
-                                "Put a launcher of this tree in the application "
-                                "menu of the system."
-                            ).classes("grow ish-muted text-sm")
-                            ui.button(
-                                "Add to the menu",
-                                icon="add_to_home_screen",
-                                on_click=self.add_launcher,
-                            ).props("no-caps outline").mark("add-launcher")
-                    for f in members:
-                        self._setting_row(f)
-                self._sections[section] = (box, [f.name for f in members])
-
-    def _setting_row(self, f: Field) -> None:
-        current = getattr(self.session.settings, f.name)
-        choices = CHOICES.get(f.name) or f.metadata["cli"].get("choices")
-        with ui.row().classes(
-            "w-full items-start no-wrap gap-4 py-2 ish-setting"
-        ) as row:
-            with ui.column().classes("grow gap-0 min-w-0"):
-                ui.label(f.name).classes("font-mono")
-                ui.label(f.metadata["help"]).classes("ish-muted text-sm")
-                over = config.overridden_by(self.session.path, f.name)
-                if over is not None:
-                    ui.label(f"{over} sets this for the tree.").classes(
-                        "ish-hit text-sm"
-                    )
-            with ui.row().classes("items-center no-wrap shrink-0"):
-                if isinstance(f.default, bool):
-                    self._widgets[f.name] = ui.switch(
-                        value=current, on_change=lambda e, f=f: self.save(f, e.value)
-                    ).mark(f"setting-{f.name}")
-                elif choices:
-                    self._widgets[f.name] = (
-                        ui.select(
-                            list(choices),
-                            value=current if current in choices else None,
-                            on_change=lambda e, f=f: self.save(f, e.value),
-                        )
-                        .props("dense outlined")
-                        .classes("w-56")
-                        .mark(f"setting-{f.name}")
-                    )
-                else:
-                    self._texts[f.name] = config.shown(current)
-                    field = (
-                        ui.input(value=self._texts[f.name])
-                        .props("dense outlined")
-                        .classes("w-56")
-                        .mark(f"setting-{f.name}")
-                    )
-                    field.on(
-                        "keydown.enter",
-                        lambda _e, f=f, w=field: self.save_text(f, w.value),
-                    )
-                    field.on(
-                        "blur", lambda _e, f=f, w=field: self.save_text(f, w.value)
-                    )
-                    self._widgets[f.name] = field
-                ui.button(icon="restart_alt", on_click=lambda f=f: self.reset(f)).props(
-                    "flat dense round"
-                ).tooltip("Use the default").mark(f"reset-{f.name}")
-        self._setting_rows[f.name] = row
 
     # ------------------------------------------------------------------
     # The index
@@ -731,74 +599,6 @@ class Window:
         )
 
     # ------------------------------------------------------------------
-    # Health
-    # ------------------------------------------------------------------
-
-    async def check_health(self) -> None:
-        """Run the checks of ``ish doctor`` behind the window, and show them."""
-        self._checked = True
-        self.health.clear()
-        with self.health:
-            ui.label("Checking...").classes("ish-muted")
-        loop = asyncio.get_running_loop()
-        report = await self.lister.submit(
-            loop, self._doctor, self.session.path, self.session
-        )
-        self.health.clear()
-        with self.health:
-            for check in report:
-                with ui.row().classes("w-full items-start no-wrap gap-3 ish-setting"):
-                    ui.icon(HEALTH_ICONS[check.level]).classes(
-                        f"ish-level-{check.level} text-xl"
-                    )
-                    with ui.column().classes("grow gap-0 min-w-0"):
-                        ui.label(check.area).classes("font-medium")
-                        ui.label(check.detail).classes("text-sm").mark(
-                            f"health-{check.level}"
-                        )
-                        if check.fix and check.level != doctor.OK:
-                            ui.label(check.fix).classes("ish-muted text-sm")
-                    if check.repair and check.level != doctor.OK:
-                        ui.button(
-                            "ish " + " ".join(check.repair),
-                            icon="build",
-                            on_click=lambda c=check: self.run_repair(c),
-                        ).props("no-caps outline dense").classes("shrink-0").mark(
-                            "health-repair"
-                        )
-
-    async def run_repair(self, check: doctor.Check) -> None:
-        """Run the command that fixes *check*, then check again.
-
-        An update replaces the code this window runs, so after one the
-        window asks to be opened again.
-        """
-        line = "ish " + " ".join(check.repair)
-        ui.notify(f"Running: {line}")
-        loop = asyncio.get_running_loop()
-        try:
-            done = await self._repairer.submit(loop, self._repair, check.repair)
-        except Exception as exc:
-            done = False
-            log.warning("%s failed: %s", line, exc)
-        if not done:
-            ui.notify(
-                f"{line} failed. Run it in a terminal to see why.",
-                type="negative",
-                multi_line=True,
-            )
-        elif check.repair == doctor.UPDATE:
-            self.update_button.set_visibility(False)
-            ui.notify(
-                "Updated ish. Close the window and open it again.",
-                type="positive",
-                multi_line=True,
-            )
-        else:
-            ui.notify(f"Done: {line}", type="positive")
-        await self.check_health()
-
-    # ------------------------------------------------------------------
     # Trees of this machine
     # ------------------------------------------------------------------
 
@@ -955,7 +755,7 @@ class Window:
         self.mode = mode
         self._dark.set_value(theme.dark_of(mode, self.desktop_dark))
         self.toggle.props(f"icon={theme.ICONS.get(mode, theme.ICONS['system'])}")
-        self._show_value("gui_theme", mode)
+        self.settings_view.show_value("gui_theme", mode)
 
     def _view_changed(self, event: Any) -> None:
         """Keep the view the person opened, so the next window opens on it.
@@ -967,8 +767,8 @@ class Window:
             return
         self.view = event.value
         self.remember()
-        if event.value == "health" and not self._checked:
-            background_tasks.create(self.check_health())
+        if event.value == "health":
+            self.health_view.opened()
         if event.value == "service":
             background_tasks.create(self.service_view.show_service())
         if event.value == "setup":
@@ -1008,7 +808,7 @@ class Window:
         self.scheme = name
         every = " ".join(theme.scheme_class(n) for n in theme.SCHEMES)
         ui.query("body").classes(remove=every, add=theme.scheme_class(name))
-        self._show_value("gui_scheme", name)
+        self.settings_view.show_value("gui_scheme", name)
 
     def show_code_style(self, name: str) -> None:
         """Show code in Pygments style *name*, or in that of the scheme when empty.
@@ -1024,20 +824,7 @@ class Window:
                 ui.add_css(theme.code_css(name))
                 self._styled.add(name)
             ui.query("body").classes(add=theme.style_class(name))
-        self._show_value("gui_code_style", name)
-
-    def _show_value(self, name: str, value: Any) -> None:
-        """Show *value* in the field of option *name*, and write nothing.
-
-        The window shows a scheme before the Settings view holds a field.
-        """
-        if name not in self._widgets:
-            return
-        quiet, self._quiet = self._quiet, True
-        try:
-            self._widgets[name].set_value(value)
-        finally:
-            self._quiet = quiet
+        self.settings_view.show_value("gui_code_style", name)
 
     def save_mode(self, mode: str) -> None:
         """Show the theme in *mode*, and write it to the config file."""
@@ -1046,71 +833,6 @@ class Window:
             config.write(self.config_path, "gui_theme", mode)
         except ConfigError as exc:
             ui.notify(str(exc), type="negative", multi_line=True)
-
-    def save_text(self, f: Field, text: str) -> None:
-        """Write the text of a field, when it differs from what the field held.
-
-        A field loses focus each time the person moves on, and a write
-        then would put every default the person passed into the file.
-        """
-        if text != self._texts.get(f.name):
-            self._texts[f.name] = text
-            self.save(f, text)
-
-    def save(self, f: Field, value: Any) -> None:
-        """Write option *f* with *value*, and apply it when the window can."""
-        if self._quiet:
-            return
-        if isinstance(f.default, tuple) and isinstance(value, str):
-            value = [part.strip() for part in value.split(",") if part.strip()]
-        if f.name == "gui_theme":
-            self.save_mode(str(value))
-            return
-        try:
-            held = config.write(self.config_path, f.name, value)
-        except ConfigError as exc:
-            ui.notify(str(exc), type="negative", multi_line=True)
-            return
-        if f.name == "gui_scheme":
-            self.show_scheme(held)
-        elif f.name == "gui_code_style":
-            self.show_code_style(held)
-        elif f.name in LIVE:
-            setattr(self, f.name, held)
-        if f.name in LIVE:
-            ui.notify(f"Saved {f.name}.")
-        else:
-            ui.notify(f"Saved {f.name}. It applies when the tree opens again.")
-
-    def reset(self, f: Field) -> None:
-        """Remove option *f* from the config file, so its default applies."""
-        try:
-            config.remove(self.config_path, f.name)
-        except ConfigError as exc:
-            ui.notify(str(exc), type="negative", multi_line=True)
-            return
-        if f.name in self._texts:
-            self._texts[f.name] = config.shown(f.default)
-            self._show_value(f.name, self._texts[f.name])
-        else:
-            self._show_value(f.name, f.default)
-        if f.name == "gui_theme":
-            self.show_mode(str(f.default))
-        elif f.name == "gui_scheme":
-            self.show_scheme(str(f.default))
-        elif f.name == "gui_code_style":
-            self.show_code_style(str(f.default))
-        elif f.name in LIVE:
-            setattr(self, f.name, f.default)
-        ui.notify(f"{f.name} uses its default.")
-
-    def _filter_settings(self, event: Any) -> None:
-        """Show only the settings whose name holds the text of the filter."""
-        text = (event.value or "").strip().lower()
-        for name, row in self._setting_rows.items():
-            row.set_visibility(not text or text in name)
-        for box, names in self._sections.values():
-            box.set_value(bool(text) and any(text in n for n in names))
 
 
 def close_windows(children: Callable[[], list[Any]] | None = None) -> None:
