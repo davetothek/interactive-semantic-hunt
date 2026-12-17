@@ -195,6 +195,23 @@ class TestAParentOfSeveralIndexes:
         assert "Reading 1 stored index under" in caplog.text
         assert str(REPO / "d") in caplog.text
 
+    def test_the_warning_names_two_indexes_in_the_plural(self, caplog) -> None:
+        catalog = FakeCatalog(*self.entries())
+        select(catalog, REPO, kept={REPO / "a", REPO / "b"})
+        assert "Reading 2 stored indexes under" in caplog.text
+
+    def test_the_search_line_counts_one_index_in_the_singular(self, caplog) -> None:
+        catalog = FakeCatalog(at(REPO / "a"))
+        with caplog.at_level(logging.INFO, logger="ish.application.select_stores"):
+            select(catalog, REPO)
+        assert f"Searching 1 index under {REPO}" in caplog.text
+        assert "1 indexes" not in caplog.text
+
+    def test_the_search_line_counts_more_indexes_in_the_plural(self, caplog) -> None:
+        with caplog.at_level(logging.INFO, logger="ish.application.select_stores"):
+            select(FakeCatalog(*self.entries()), REPO)
+        assert f"Searching 4 indexes under {REPO}" in caplog.text
+
     def test_the_warning_names_one_index_in_the_singular(self, caplog) -> None:
         catalog = FakeCatalog(*self.entries())
         select(catalog, REPO, kept={REPO / "a", REPO / "b", REPO / "c"})
