@@ -22,8 +22,10 @@ free of layer imports, and `tests/unit/test_package.py` enforces that.
 import logging
 import re
 import threading
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import replace
+from functools import wraps
 from pathlib import Path
 from types import TracebackType
 from typing import TYPE_CHECKING, Any
@@ -42,6 +44,7 @@ from ish.application.grepable import parse_grepable
 from ish.application.index import no_index
 from ish.application.named_sources import parse_abouts, parse_sources
 from ish.application.ports.chunk_source import Sources
+from ish.application.ports.index_catalog import IndexEntry
 from ish.application.ports.language_model import LanguageModel
 from ish.application.ports.link import LinkResolver
 from ish.application.preview import Reader, load_text
@@ -140,6 +143,18 @@ def checks(
 LISTINGS = ("sources", "labels", "types")
 """What ``Ish.listing()`` lists. A listing of chunks is ``Ish.chunks()``."""
 
+def _one_listing[**P, R](method: Callable[P, R]) -> Callable[P, R]:
+    """Make *method* of ``Ish`` share one listing of the catalog for its call."""
+
+    @wraps(method)
+    def call(*args: P.args, **kwargs: P.kwargs) -> R:
+        session = args[0]
+        assert isinstance(session, Ish)
+        with session._listing_shared():
+            return method(*args, **kwargs)
+
+    return call
+
 
 class Ish:
     """Search one tree by meaning.
@@ -186,6 +201,8 @@ class Ish:
         # one, so each stays open until the session closes.
         self._retired: list[Search] = []
         self._building = threading.Lock()
+        # The listing of the catalog that one call of this thread shares.
+        self._call = threading.local()
         self._indexed = False
         self._vocabulary: bootstrap.Vocabulary | None = None
         self._identity: bootstrap.RepositoryCheckout | None = None
@@ -299,12 +316,50 @@ class Ish:
                     kept=self.keepers().kept,
                     files=self.files,
                     create=create,
+                    entries=None if self.settings.no_cache else self._entries(),
                 )
                 self._creates = create
                 # A search that may create the index of this tree makes
                 # its file.
                 self._stamp = self._catalog_stamp()
             return self._search
+
+    @contextmanager
+    def _listing_shared(self) -> Iterator[None]:
+        """Share one listing of the catalog across the decisions of one call.
+
+        Each entry of the catalog costs one read of an index file, and
+        a search or a status makes several decisions. The listing lives
+        until the outermost call of this thread returns. Each thread
+        keeps its own, so a refresh on one thread and a search on
+        another share nothing.
+        """
+        depth = getattr(self._call, "depth", 0)
+        self._call.depth = depth + 1
+        try:
+            yield
+        finally:
+            self._call.depth = depth
+            if depth == 0:
+                self._call.listing = None
+
+    def _entries(self) -> list[IndexEntry]:
+        """Return every stored index, listed once in a call of the session.
+
+        Outside a call, list the catalog each time. Inside one, keep the
+        listing only while the stamp of the catalog holds. An index that
+        appears in the call, such as the one ``index()`` creates, then
+        gets a new listing, and no decision misses it.
+        """
+        indexes = bootstrap.catalog(self.settings)
+        if not getattr(self._call, "depth", 0):
+            return indexes.entries()
+        stamp = indexes.stamp()
+        kept = getattr(self._call, "listing", None)
+        if kept is None or kept[0] != stamp:
+            kept = (stamp, indexes.entries())
+            self._call.listing = kept
+        return kept[1]
 
     def _catalog_stamp(self) -> frozenset[str]:
         """Return the names of the stored index files, or none without a cache."""
@@ -340,7 +395,7 @@ class Ish:
         search, ``index()``, ``refresh_all()``, and each front end.
         """
         federate = self.settings.federate and not self.settings.no_cache
-        entries = bootstrap.catalog(self.settings).entries() if federate else []
+        entries = self._entries() if federate else []
         trees = stored.stored_trees(
             entries, self.path, self.identity, federate=federate
         )
@@ -396,6 +451,7 @@ class Ish:
         """
         return self._brought_up_to_date(on_progress, create=False)
 
+    @_one_listing
     def _brought_up_to_date(
         self, on_progress: ProgressCallback | None, *, create: bool
     ) -> int:
@@ -444,7 +500,7 @@ class Ish:
         indexes = bootstrap.catalog(self.settings)
         if indexes.path_for(self.path).exists():
             return True
-        entries = indexes.entries()
+        entries = self._entries()
         _repository, checkout = self.identity
         return (
             bool(stored.below(entries, self.path))
@@ -471,13 +527,14 @@ class Ish:
         """Return True when a search reads the index of a source beside the tree."""
         if self.settings.no_cache:
             return False
-        entries = bootstrap.catalog(self.settings).entries()
+        entries = self._entries()
         return bool(
             stored.sources_beside(
                 entries, self.path, self.files, federate=self.settings.federate
             )
         )
 
+    @_one_listing
     def reach(self) -> Reach:
         """Return what a read of this tree reaches, for every interface.
 
@@ -555,6 +612,7 @@ class Ish:
         asked = Filters(tuple(lang), under, tuple(type), tuple(label))
         return typed.or_else(asked.or_else(bootstrap.settings_filters(self.settings)))
 
+    @_one_listing
     def search(
         self,
         query: str,
@@ -975,6 +1033,7 @@ class Ish:
         """
         return completion.candidates(text, self.settings, self.path)
 
+    @_one_listing
     def status(self) -> dict[str, object]:
         """Report what is indexed for this tree.
 
@@ -1130,7 +1189,7 @@ class Ish:
         Name each tree on a server that the search reads beside its own,
         as the search itself decides.
         """
-        known = bootstrap.catalog(self.settings).entries()
+        known = self._entries()
         found = {
             entry.tree for entry in stored.indexes_for(known, self.path, self.identity)
         }

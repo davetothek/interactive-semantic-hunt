@@ -851,6 +851,7 @@ def build_stores(
     files: Files | None = None,
     *,
     create: bool = False,
+    entries: Sequence[IndexEntry] | None = None,
 ) -> tuple[VectorStore | None, VectorReader]:
     """Build what a search of *root* reads, and what a refresh of it writes.
 
@@ -861,7 +862,8 @@ def build_stores(
     catalog, git, and SQLite stores. *identity* is the repository and
     the checkout of *root*, when the caller knows them. *kept* names the
     trees that another process keeps current. *files* names the trees on
-    a server. Build a new index only with *create*.
+    a server. Build a new index only with *create*. *entries* is a
+    listing of the catalog the caller already holds.
     """
     if settings.no_cache:
         from ish.adapters.vector_store.pure_python import PurePythonVectorStore
@@ -880,6 +882,7 @@ def build_stores(
         create=create,
         kept=kept,
         refreshed=settings.refresh,
+        known=entries,
     )
 
 
@@ -1032,6 +1035,7 @@ def build_search(
     files: Files | None = None,
     *,
     create: bool = False,
+    entries: Sequence[IndexEntry] | None = None,
 ) -> Search:
     """Wire the full search use case for one scanned tree.
 
@@ -1040,7 +1044,9 @@ def build_search(
     to the stores. *kept* names the trees that another process keeps
     current. *files* reads each file, and names the trees on a server
     that a search reads beside its own. *create* lets the search build
-    the index of *root* when none is stored.
+    the index of *root* when none is stored. *entries* is a listing of
+    the catalog the caller already holds, which the search and its
+    stores share. Without it, list the catalog once here.
 
     A search of a path in a tree on a server reads that tree alone,
     narrowed to the path. A search of a folder of names reads each
@@ -1065,7 +1071,9 @@ def build_search(
     # asked for, so keep the answers inside the path, or in a source
     # the search reads beside it.
     if not settings.no_cache:
-        known = catalog(settings).entries()
+        if entries is None:
+            entries = catalog(settings).entries()
+        known = entries
         if virtual or stored.covering(known, resolved, checkout) is not None:
             beside = stored.sources_beside(
                 known, resolved, files, federate=settings.federate
@@ -1080,6 +1088,7 @@ def build_search(
         kept=kept,
         files=files,
         create=create,
+        entries=entries,
     )
     index = None
     if primary is not None:
