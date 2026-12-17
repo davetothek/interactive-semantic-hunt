@@ -254,6 +254,8 @@ class _Loop:
             if found.file is not None and not found.own_program:
                 self._edit(editor, str(found.file), found.line)
                 return
+            if found.missing:
+                sys.stderr.write(f"{found.missing}\n")
         if url:
             sys.stdout.write(f"{url}\n")
             return
