@@ -166,3 +166,25 @@ class TestEachThreadKeepsItsOwnListing:
         assert failed == []
         assert len(listings) == 2
         assert seen == {"a": (0, None), "b": (0, None)}
+
+
+@pytest.mark.parametrize("place", list(PLACES))
+def test_a_warm_session_lists_the_catalog_no_more_than_this(
+    parent, listings, place
+) -> None:
+    """Pin what each call of a resident session lists, after its first search."""
+    root, settings = parent
+    counts = []
+    with Ish(root.joinpath(*PLACES[place]), settings=settings) as ish:
+        for call in (
+            lambda: ish.search("tree"),
+            lambda: ish.search("tree"),
+            lambda: ish.search("tree", stored=True),
+            ish.status,
+        ):
+            listings.clear()
+            call()
+            counts.append(len(listings))
+    # The first search builds the search of the session. A later search,
+    # and a search of what is stored, the path of a keystroke, reuse it.
+    assert counts == [1, 0, 0, 1]
