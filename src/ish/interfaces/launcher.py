@@ -28,7 +28,8 @@ import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-ASSETS = Path(__file__).parent / "assets"
+# The icons live beside the window that shows them too.
+ASSETS = Path(__file__).parent / "gui" / "assets"
 ICON = ASSETS / "ish-dark.svg"
 ICNS = ASSETS / "ish.icns"
 ICO = ASSETS / "ish.ico"

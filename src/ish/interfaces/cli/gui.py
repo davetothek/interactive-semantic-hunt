@@ -84,7 +84,7 @@ def _parser() -> argparse.ArgumentParser:
 
 def _install_launcher(tree: Path) -> int:
     """Put a launcher of *tree* in the menu of this system. Return an exit code."""
-    from ish.interfaces.gui import launcher
+    from ish.interfaces import launcher
 
     try:
         written = launcher.install_for(tree)

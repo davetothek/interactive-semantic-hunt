@@ -1,11 +1,11 @@
-"""Test how the GUI opens a result in an editor, at its line."""
+"""Test how an interface opens a result in an editor, at its line."""
 
 import os
 from pathlib import Path
 
 import pytest
 
-from ish.interfaces.gui import editor
+from ish.interfaces import editor
 
 FILE = Path("/src/fw/main.c")
 

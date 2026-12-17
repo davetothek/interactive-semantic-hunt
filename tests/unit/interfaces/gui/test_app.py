@@ -34,11 +34,11 @@ from ish.application.progress import EMBED, Progress
 from ish.domain.chunk import Chunk
 from ish.domain.location import SlideRange
 from ish.domain.match import Match
-from ish.interfaces import doctor, heartbeat, updates
+from ish.interfaces import doctor, editor, heartbeat, launcher, updates
 from ish.interfaces import install as installs
 from ish.interfaces import service as services
 from ish.interfaces import setup as setups
-from ish.interfaces.gui import app, editor, launcher
+from ish.interfaces.gui import app
 from ish.interfaces.gui import state as gui_state
 from ish.settings import WINDOW, Settings
 

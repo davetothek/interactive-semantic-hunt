@@ -24,7 +24,8 @@ from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 from ish.interfaces import completion
 from ish.interfaces.tui import app as tui_app
-from ish.interfaces.tui.app import DARK_SYNTAX, LIGHT_SYNTAX, IshApp
+from ish.interfaces.tui.app import IshApp
+from ish.interfaces.tui.theme import DARK_SYNTAX, LIGHT_SYNTAX
 from ish.settings import Settings
 
 # What the registered languages hold, the way the real session reads it

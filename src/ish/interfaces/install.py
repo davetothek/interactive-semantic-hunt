@@ -421,7 +421,7 @@ class Launcher(Target):
     def _place(self) -> Path:
         if self._placed is not None:
             return self._placed(self._tree)
-        from ish.interfaces.gui import launcher
+        from ish.interfaces import launcher
 
         return launcher.placed(self._tree)
 
@@ -435,7 +435,7 @@ class Launcher(Target):
         return [f"write {self._place()}"]
 
     def install(self) -> list[str]:
-        from ish.interfaces.gui import launcher
+        from ish.interfaces import launcher
 
         if not self._tree.is_dir():
             raise InstallError(f"{self._tree} is no directory.")

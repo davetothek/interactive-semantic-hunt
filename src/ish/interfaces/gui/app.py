@@ -38,7 +38,7 @@ from ish.application.preview import load_text
 from ish.application.progress import Progress
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
-from ish.interfaces import chat_log, doctor, heartbeat, updates
+from ish.interfaces import chat_log, doctor, editor, heartbeat, launcher, updates
 from ish.interfaces import install as installs
 from ish.interfaces import service as services
 from ish.interfaces import setup as setups
@@ -46,7 +46,7 @@ from ish.interfaces.busy import STEP_LOG_SECONDS, StepLog
 from ish.interfaces.conversation import Conversation
 from ish.interfaces.copies import opening
 from ish.interfaces.format import LEXERS, display_path, preview_title, symbol_of
-from ish.interfaces.gui import config, editor, launcher, theme
+from ish.interfaces.gui import config, theme
 from ish.interfaces.gui import state as gui_state
 from ish.interfaces.worker import DaemonWorker
 from ish.settings import SECTIONS, WINDOW, ConfigError

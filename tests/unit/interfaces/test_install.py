@@ -7,8 +7,8 @@ from pathlib import Path
 import pytest
 
 from ish.interfaces import install as installs
+from ish.interfaces import launcher
 from ish.interfaces import service as services
-from ish.interfaces.gui import launcher
 from ish.interfaces.install import (
     CLIENTS,
     Claude,

@@ -20,8 +20,8 @@ from ish.application.chat import Chat, Reading, Turn
 from ish.application.ports.chat_store import StoredChat
 from ish.domain.chunk import Chunk
 from ish.interfaces import chat_log
-from ish.interfaces.cli.stream import StreamedAnswer
 from ish.interfaces.format import format_chat
+from ish.interfaces.stream import StreamedAnswer
 
 
 def _no_link(_chunk: Chunk) -> str:
