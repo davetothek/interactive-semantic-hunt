@@ -168,6 +168,7 @@ def select_stores(
     create: bool,
     kept: Collection[Path],
     refreshed: bool,
+    known: Sequence[IndexEntry] | None = None,
 ) -> tuple[VectorStore | None, VectorReader]:
     """Open what a search of *resolved* reads, and what a refresh of it writes.
 
@@ -176,7 +177,8 @@ def select_stores(
     holds the writable index too when there is one, so closing the
     reader releases everything.
 
-    List the catalog once. *identity* is the repository and the
+    List the catalog once, unless the caller gives *known*, a
+    listing it already holds. *identity* is the repository and the
     checkout of *resolved*, when the caller knows them. *identity_of*
     asks for them otherwise, and for a tree whose index records none.
     *kept* names the trees that another process keeps current, so a
@@ -189,7 +191,8 @@ def select_stores(
     *create* asks for a new one. A read of a tree with no index then
     writes no file, and its reader holds nothing.
     """
-    known = catalog.entries()
+    if known is None:
+        known = catalog.entries()
     checkout = None if identity is None else identity[1]
     entries = (
         indexes_for(

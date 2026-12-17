@@ -73,14 +73,11 @@ PLACES = {"parent": (), "tree": ("a",), "below": ("a", "sub")}
         *[(place, "keepers", 1) for place in PLACES],
         *[(place, "reads_beside", 1) for place in PLACES],
         *[(place, "_indexes", 1) for place in PLACES],
-        # stored(), keepers(), build_search(), build_stores(), and _indexes().
-        ("parent", "status", 5),
-        ("tree", "status", 4),
-        ("below", "status", 5),
-        # stored(), keepers(), build_search(), and build_stores().
-        ("parent", "search", 4),
-        ("tree", "search", 3),
-        ("below", "search", 4),
+        # stored(), keepers(), build_search(), build_stores(), and _indexes()
+        # share one listing.
+        *[(place, "status", 1) for place in PLACES],
+        # stored(), keepers(), build_search(), and build_stores() share one.
+        *[(place, "search", 1) for place in PLACES],
     ],
 )
 def test_the_catalog_is_listed_no_more_than_this(
@@ -94,3 +91,35 @@ def test_the_catalog_is_listed_no_more_than_this(
         else:
             getattr(ish, call)()
         assert len(listings) == count
+
+
+class TestTheListingStaysFresh:
+    """A shared listing never hides an index that appears."""
+
+    def test_each_call_lists_again(self, parent, listings) -> None:
+        root, settings = parent
+        with Ish(root, settings=settings) as ish:
+            listings.clear()
+            ish.search("tree")
+            ish.status()
+            assert len(listings) == 2
+
+    def test_an_index_made_in_the_call_is_listed(self, parent, listings) -> None:
+        root, settings = parent
+        new = root / "c"
+        new.mkdir()
+        (new / "mod.py").write_text("def tree_c():\n    pass\n")
+        with Ish(root, settings=settings) as ish, ish._listing_shared():
+            before = {entry.tree for entry in ish._entries()}
+            search = bootstrap.build_search(
+                replace(settings, federate=False), new, create=True
+            )
+            search.build_index(new)
+            search.close()
+            after = {entry.tree for entry in ish._entries()}
+            listed = len(listings)
+            again = ish._entries()
+        assert new.resolve() not in before
+        assert new.resolve() in after
+        assert {entry.tree for entry in again} == after
+        assert len(listings) == listed
