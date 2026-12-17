@@ -195,8 +195,10 @@ class Ish:
         self._search: Search | None = None
         # Whether the search may build the index of this tree.
         self._creates = False
-        # The index files the search was built over. A new one means
-        # another process made an index the search does not read.
+        # The stamp of the catalog when the search was built: the name
+        # and the inode of each index file. A file that appears, goes,
+        # or is built again in place changes it, and the search is then
+        # built again.
         self._stamp: frozenset[str] = frozenset()
         # Searches a new index replaced. Another thread can still read
         # one, so each stays open until the session closes.
@@ -287,9 +289,11 @@ class Ish:
     def _opened(self, *, create: bool) -> Search:
         """Return the use case, building it on first use.
 
-        Build it again when an index file appeared since. The search
-        reads the indexes the catalog held when it was built, and a
-        server that outlives a refresh of a new source must read it.
+        Build it again when the stamp of the catalog changed since: an
+        index file appeared, went, or was built again under its name.
+        The search reads the indexes the catalog held when it was built,
+        and a server that outlives a refresh of a new source must read
+        it.
         Build it again also when *create* asks for the index of this
         tree, the search was built to read alone, and no index of the
         tree is stored. A read opens every index that is stored, so only
@@ -363,7 +367,11 @@ class Ish:
         return kept[1]
 
     def _catalog_stamp(self) -> frozenset[str]:
-        """Return the names of the stored index files, or none without a cache."""
+        """Return the name and the inode of each stored index file.
+
+        Return none without a cache. A change of the stamp makes
+        ``_opened()`` build the search again.
+        """
         if self.settings.no_cache:
             return frozenset()
         return bootstrap.catalog(self.settings).stamp()
