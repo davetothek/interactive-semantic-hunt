@@ -222,6 +222,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/gui/app.py` | NiceGUI window (`ish gui`): the page, the views it switches, the theme, and the state the views share |
 | Interface | `src/ish/interfaces/gui/home.py` | `Home`, what a view of the window may read and call |
 | Interface | `src/ish/interfaces/gui/search.py` | The Search view: a query, its results, and a preview |
+| Interface | `src/ish/interfaces/gui/chat.py` | The Chat view: questions, answers, and their sources |
 | Interface | `src/ish/interfaces/gui/config.py` | Write one option to the config file of the user |
 | Interface | `src/ish/interfaces/gui/theme.py` | Gruvbox with hard contrast, dark and light |
 | Interface | `src/ish/interfaces/cli/gui.py` | `ish gui` entry point |

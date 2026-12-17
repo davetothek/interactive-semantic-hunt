@@ -29,21 +29,17 @@ from pygments.lexers import get_lexer_by_name
 from pygments.lexers.special import TextLexer
 from pygments.util import ClassNotFound
 
-from ish.application.chat import NothingToRead
-from ish.application.ports.chat_store import StoredChat
 from ish.application.ports.chunk_source import ChunkSourceError
-from ish.application.ports.language_model import LanguageModelError
 from ish.application.progress import Progress
 from ish.domain.chunk import Chunk
-from ish.interfaces import chat_log, doctor, editor, heartbeat, launcher, updates
+from ish.interfaces import doctor, editor, heartbeat, launcher, updates
 from ish.interfaces import install as installs
 from ish.interfaces import service as services
 from ish.interfaces import setup as setups
-from ish.interfaces.busy import STEP_LOG_SECONDS, StepLog
-from ish.interfaces.conversation import Conversation
-from ish.interfaces.format import LEXERS, display_path, preview_title
+from ish.interfaces.format import LEXERS
 from ish.interfaces.gui import config, theme
 from ish.interfaces.gui import state as gui_state
+from ish.interfaces.gui.chat import ChatView
 from ish.interfaces.gui.home import needs_login
 from ish.interfaces.gui.search import SearchView
 from ish.interfaces.icons import ICON
@@ -82,10 +78,6 @@ TITLES = {WINDOW: "Window"}
 # The choices of an option whose values the settings cannot list.
 CHOICES = {"gui_code_style": ["", *theme.CODE_STYLES]}
 
-# The Markdown of an answer. ``code-friendly`` reads no underscore as
-# emphasis, because a name such as ``IR_ISATR_AHT`` holds several.
-MARKDOWN = ["fenced-code-blocks", "tables", "code-friendly", "cuddled-lists"]
-
 # The buttons of the Service view, in the order they show.
 SERVICE_ACTIONS = ("install", "uninstall", "start", "stop", "restart")
 
@@ -111,26 +103,6 @@ HEALTH_ICONS = {
 
 # The label of each filter field.
 FILTER_LABELS = {"types": "Type", "labels": "Label"}
-
-# Keep the end of the chat in view. The box that scrolls is the column of
-# the messages or a box above it, as the layout of the browser makes it.
-# It remembers at each scroll whether the person is at the end, before a
-# reply grows, because growing text moves the end away and scrolls nothing.
-FOLLOW_SCRIPT = """
-requestAnimationFrame(() => {
-  let e = getHtmlElement(ID);
-  while (e && e.scrollHeight <= e.clientHeight + 1) e = e.parentElement;
-  if (!e) return;
-  if (!e.dataset.ishFollow) {
-    e.dataset.ishFollow = "yes";
-    e.addEventListener("scroll", () => {
-      const away = e.scrollHeight - e.scrollTop - e.clientHeight > 40;
-      e.dataset.ishFollow = away ? "no" : "yes";
-    });
-  }
-  if (ALWAYS || e.dataset.ishFollow === "yes") e.scrollTop = e.scrollHeight;
-});
-"""
 
 # How many trees the Trees view offers to open again.
 RECENT_TREES = 8
@@ -213,7 +185,6 @@ class Window:
         delay = settings.tui_debounce_ms if debounce_ms is None else debounce_ms
         self._start = start
         self.indexer = DaemonWorker("ish-gui-index")
-        self._asker = DaemonWorker("ish-gui-ask")
         # The types and labels come on a thread of their own, so they
         # never wait behind an index run.
         self.lister = DaemonWorker("ish-gui-filters")
@@ -223,8 +194,10 @@ class Window:
         # The text of a partial answer, from the sources beside a tree
         # with no index. Each local search shows it.
         self.note: str | None = None
-        # The chat of the Chat view, made at its first question.
-        self.conversation: Conversation | None = None
+        # The text of each source the Chat view lists. A server keeps the
+        # texts of the last answer alone, so a source of an earlier answer
+        # would have none when the person opens it.
+        self.source_texts: dict[Chunk, str] = {}
         # The session of the server, built the first time Remote turns on.
         self._connect = connect or self._remote_session
         self.remote: Any = None
@@ -276,8 +249,9 @@ class Window:
         del self.trees[RECENT_TREES:]
         self._filter_fields: list[Any] = []
         self.search_view = SearchView(self, debounce=delay / 1000)
+        self.chat_view = ChatView(self)
         # The views, each of which answers for the names it holds.
-        self._views: tuple[Any, ...] = (self.search_view,)
+        self._views: tuple[Any, ...] = (self.search_view, self.chat_view)
 
     def __getattr__(self, name: str) -> Any:
         """Return the member *name* of the view that holds it."""
@@ -325,7 +299,7 @@ class Window:
                 with ui.tab_panel("search").classes("h-full ish-view"):
                     self.search_view.build()
                 with ui.tab_panel("chat").classes("h-full ish-view"):
-                    self._chat_view()
+                    self.chat_view.build()
                 with ui.tab_panel("trees").classes("h-full overflow-auto"):
                     self._trees_view()
                 with ui.tab_panel("service").classes("h-full overflow-auto"):
@@ -392,70 +366,6 @@ class Window:
         ui.timer(0, self.look_for_update, once=True)
         # A window that opens on the Setup view reports no change of view.
         ui.timer(0, self.show_setup, once=True)
-
-    def _chat_view(self) -> None:
-        with ui.splitter(value=68).classes("w-full h-full") as split:
-            with split.before, ui.column().classes("w-full h-full no-wrap pr-2"):
-                self.messages = (
-                    ui.column()
-                    .classes("w-full grow overflow-auto ish-chat pr-3")
-                    .mark("messages")
-                )
-                with ui.row().classes("w-full items-center no-wrap"):
-                    self.question = (
-                        ui.input(placeholder="Ask a question about the tree...")
-                        .props("outlined dense")
-                        .classes("grow")
-                        .mark("question")
-                    )
-                    self.question.on("keydown.enter", self.ask)
-                    ui.button("Ask", on_click=self.ask).props("no-caps")
-                    ui.button(icon="add", on_click=self.new_chat).props(
-                        "flat round"
-                    ).tooltip("New chat").mark("new-chat")
-                    ui.button(icon="history", on_click=self.show_kept).props(
-                        "flat round"
-                    ).tooltip("Kept chats").mark("kept-chats")
-                self.filters_row("chat")
-            with (
-                split.after,
-                ui.column().classes("w-full h-full no-wrap pl-2 gap-1 ish-sidebar"),
-            ):
-                # The list folds away, and the preview follows it at once.
-                with (
-                    ui.expansion("Sources", value=True)
-                    .classes("w-full ish-source-box")
-                    .props("dense header-class=text-lg")
-                    .mark("sources-box") as self.source_box
-                ):
-                    self.source_list = (
-                        ui.column()
-                        .classes("w-full gap-0 ish-source-list")
-                        .mark("sources")
-                    )
-                with ui.row().classes("w-full items-center no-wrap"):
-                    self.source_title = (
-                        ui.label("")
-                        .classes("grow min-w-0 ish-muted ish-line")
-                        .mark("source-title")
-                    )
-                    # Always there, so showing a source moves nothing.
-                    self.source_open = (
-                        ui.button("Open", on_click=self._open_source)
-                        .props("flat dense no-caps disable")
-                        .classes("shrink-0")
-                        .mark("open-source")
-                    )
-                self.source_preview = (
-                    ui.html("")
-                    .classes("w-full ish-source-preview")
-                    .mark("source-preview")
-                )
-        self._source: Chunk | None = None
-        # The text of each source the sidebar lists. A server keeps the
-        # texts of the last answer alone, so a source of an earlier answer
-        # would have none when the person opens it.
-        self._source_texts: dict[Chunk, str] = {}
 
     def filters_row(self, view: str) -> None:
         """Add the type and label filters, which every view shares."""
@@ -840,7 +750,7 @@ class Window:
         A chunk with a place, such as a slide, has no lines of its file
         to show, so the session parses the file again for its text.
         """
-        code = self.source.preview(chunk, self._source_texts.get(chunk))
+        code = self.source.preview(chunk, self.source_texts.get(chunk))
         return code_html(code, chunk.language, chunk.start_line)
 
     def ask_sign_in(self) -> None:
@@ -849,7 +759,7 @@ class Window:
 
     def open_in_editor(self, chunk: Chunk) -> None:
         """Open *chunk* where ``opening`` says it opens, or say why it cannot."""
-        found = self.source.opening(chunk, self._source_texts.get(chunk))
+        found = self.source.opening(chunk, self.source_texts.get(chunk))
         if found.file is None:
             ui.notify(found.missing, type="warning", multi_line=True)
             return
@@ -872,181 +782,6 @@ class Window:
             self._start(words, file, folder)
         except editor.EditorError as exc:
             ui.notify(str(exc), type="negative", multi_line=True)
-
-    # ------------------------------------------------------------------
-    # Chat
-    # ------------------------------------------------------------------
-
-    async def ask(self) -> None:
-        """Answer the question in the field, a block at a time."""
-        question = (self.question.value or "").strip()
-        if not question:
-            return
-        self.question.set_value("")
-        steps = StepLog()
-        with self.messages:
-            ui.chat_message(question, name="You", sent=True).classes("w-full")
-            with ui.chat_message(name="ish").classes("w-full"):
-                reply = ui.markdown(steps.markdown(), extras=MARKDOWN).classes(
-                    "ish-answer"
-                )
-                # The steps show, and their clock moves, until the first block.
-                stepping = ui.timer(
-                    STEP_LOG_SECONDS, lambda: reply.set_content(steps.markdown())
-                )
-        self.follow(always=True)
-        loop = asyncio.get_running_loop()
-        if self.conversation is None:
-            self.conversation = Conversation(self.source, narrowing=self._narrowing)
-        conversation = self.conversation
-
-        def shown(text: str) -> None:
-            stepping.cancel()
-            reply.set_content(text)
-            self.follow()
-
-        def show(text: str) -> None:
-            loop.call_soon_threadsafe(shown, text)
-
-        def step(done: str) -> None:
-            loop.call_soon_threadsafe(steps.step, done)
-
-        try:
-            try:
-                answered = await self._asker.submit(
-                    loop, conversation.reply, question, show, step
-                )
-            finally:
-                stepping.cancel()
-        except LanguageModelError as exc:
-            reply.set_content(
-                f"{exc}\n\nName a language model in Settings: "
-                "`language_model` and `allowed_language_models`."
-            )
-            return
-        except NothingToRead as exc:
-            # The tree reaches no index, so the chat asked no model.
-            reply.set_content(str(exc))
-            return
-        except Exception as exc:
-            log.debug("Traceback:", exc_info=True)
-            reply.set_content(f"The question failed: {exc}")
-            if self.remote_on and needs_login(exc):
-                self.sign_in()
-            return
-        reply.set_content(answered.shown)
-        self.follow()
-        self._list_sources(question, answered.cited)
-
-    def follow(self, always: bool = False) -> None:
-        """Keep the end of the chat in view as a reply grows.
-
-        Follow it only while the person is at the end, so a streaming reply
-        does not pull away a person who scrolled up to read. Whether they
-        are is known before the reply grows: the box remembers it at each
-        scroll, and growing text scrolls nothing. A question always goes
-        to the end.
-        """
-        self.messages.client.run_javascript(
-            FOLLOW_SCRIPT.replace("ID", str(self.messages.id)).replace(
-                "ALWAYS", "true" if always else "false"
-            )
-        )
-
-    def _narrowing(self) -> dict[str, object]:
-        """Return the filters the person chose, as keywords of an answer."""
-        given: dict[str, object] = {}
-        if self.types:
-            given["type"] = list(self.types)
-        if self.labels:
-            given["label"] = list(self.labels)
-        return given
-
-    def _list_sources(self, question: str, cited: Sequence[Chunk]) -> None:
-        """Add the sources of one answer to the sidebar, under its question."""
-        if self.remote_on:
-            for chunk in cited:
-                text = self.remote.text_of(chunk)
-                if text:
-                    self._source_texts[chunk] = text
-        with self.source_list:
-            ui.label(question).classes("ish-hit text-sm pt-2 ish-line").tooltip(
-                question
-            )
-            for number, chunk in enumerate(cited, 1):
-                shown = display_path(
-                    chunk.path, self.session.path, self.source.files, openable=False
-                )
-                place = f"{shown}{chunk.location.render()}"
-                (
-                    ui.item(
-                        f"[{number}] {place}",
-                        on_click=lambda c=chunk: self.show_source(c),
-                    )
-                    .props("dense clickable")
-                    .classes("font-mono text-sm ish-line ish-source")
-                    .tooltip(place)
-                    .mark("source")
-                )
-
-    async def show_kept(self) -> None:
-        """List the chats kept of the place the window reads, to go on with one."""
-        loop = asyncio.get_running_loop()
-        source = self.source
-        listed = await self.lister.submit(loop, chat_log.kept, source)
-        with ui.dialog() as dialog, ui.card().classes("w-[40rem]"):
-            ui.label("Kept chats").classes("text-lg")
-            if not listed:
-                ui.label("No chat of this tree is kept.").classes("ish-muted")
-            for kept in listed:
-                ui.item(
-                    chat_log.summary(kept),
-                    on_click=lambda k=kept: (dialog.close(), self.resume(k)),
-                ).props("dense clickable").classes("ish-line").mark("kept-chat")
-        dialog.open()
-
-    def resume(self, kept: StoredChat) -> None:
-        """Show the turns of the chat *kept*, and go on with it."""
-        self.new_chat()
-        self.conversation = Conversation(self.source, narrowing=self._narrowing)
-        self.conversation.resume(kept)
-        with self.messages:
-            for turn in kept.turns:
-                ui.chat_message(turn.question, name="You", sent=True).classes("w-full")
-                with ui.chat_message(name="ish").classes("w-full"):
-                    ui.markdown(turn.answer, extras=MARKDOWN).classes("ish-answer")
-        with self.source_list:
-            for turn in kept.turns:
-                ui.label(turn.question).classes("ish-hit text-sm pt-2 ish-line")
-                for number, cited in enumerate(turn.sources, 1):
-                    ui.label(
-                        f"[{number}] {cited.path}:{cited.start_line}-{cited.end_line}"
-                    ).classes("font-mono text-sm ish-line ish-muted")
-        self.follow(always=True)
-
-    def new_chat(self) -> None:
-        """Forget the chat so far, and clear its messages and its sources."""
-        if self.conversation is not None:
-            self.conversation.new()
-        self.messages.clear()
-        self.source_list.clear()
-        self.source_title.set_text("")
-        self.source_preview.set_content("")
-        self.source_open.props("disable")
-        self._source = None
-        self._source_texts.clear()
-
-    def show_source(self, chunk: Chunk) -> None:
-        """Show the text of a source in the sidebar, with a button that opens it."""
-        self._source = chunk
-        self.source_title.set_text(preview_title(chunk, chunk.path))
-        self.source_preview.set_content(self.source_html(chunk))
-        self.source_open.props(remove="disable")
-
-    def _open_source(self) -> None:
-        """Open the source the sidebar shows."""
-        if self._source is not None:
-            self.open_in_editor(self._source)
 
     # ------------------------------------------------------------------
     # Service
@@ -1708,8 +1443,8 @@ class Window:
         self._ready = self.stored = False
         self.note = None
         self.search_view.clear()
-        self.conversation = None
-        self.new_chat()
+        self.chat_view.conversation = None
+        self.chat_view.new_chat()
         self.status.set_text("Opening the index...")
         if self.remote_on:
             self.set_remote(False)
@@ -1769,8 +1504,8 @@ class Window:
             for name, field in self._filter_fields:
                 field.set_options(list(getattr(self, name)))
         self.remote_on = on
-        self.new_chat()
-        self.conversation = None
+        self.chat_view.new_chat()
+        self.chat_view.conversation = None
         self._show_remote()
         if keep:
             self.remember()
