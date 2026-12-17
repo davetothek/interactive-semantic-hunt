@@ -47,6 +47,21 @@ def _gone(tree: Path) -> bool:
     return False
 
 
+def _index_files(directory: Path) -> list[os.DirEntry[str]]:
+    """Return each index file of the catalog in *directory*, by name.
+
+    An index file is a file whose name ends in ``.db``. A name that
+    starts with a dot counts, because an index takes the name of the
+    directory of its tree, such as ``.config``. The stamp and the
+    listing both ask here, so they judge the same files.
+    """
+    with os.scandir(directory) as found:
+        return sorted(
+            (entry for entry in found if entry.name.endswith(".db")),
+            key=lambda entry: entry.name,
+        )
+
+
 class IndexCatalog:
     """Answer which index files exist under one directory, and for which trees."""
 
@@ -78,12 +93,9 @@ class IndexCatalog:
         """
         if not self.directory.is_dir():
             return frozenset()
-        with os.scandir(self.directory) as found:
-            return frozenset(
-                f"{entry.name}:{entry.inode()}"
-                for entry in found
-                if entry.name.endswith(".db") and not entry.name.startswith(".")
-            )
+        return frozenset(
+            f"{entry.name}:{entry.inode()}" for entry in _index_files(self.directory)
+        )
 
     def entries(self) -> list[IndexEntry]:
         """Return every index file that records its tree, with what it records.
@@ -96,7 +108,7 @@ class IndexCatalog:
         if not self.directory.is_dir():
             return []
         found: list[IndexEntry] = []
-        for db_path in sorted(self.directory.glob("*.db")):
+        for db_path in (Path(e.path) for e in _index_files(self.directory)):
             identity = SqliteVectorStore.read_identity(db_path)
             tree = identity.get("root")
             if tree is None:

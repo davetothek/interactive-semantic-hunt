@@ -216,3 +216,22 @@ class TestAnIndexBuiltAgainIsRead:
             found = {m.chunk.symbol for m in ish.search("tree", 10)}
             assert str(tree.resolve()) in str(ish.status()["indexes"])
         assert "tree_e" in found
+
+
+class TestATreeNamedWithADotIsRead:
+    """A session missed the new index of a tree whose name starts with a dot."""
+
+    def test_the_search_reads_the_new_index(self, parent) -> None:
+        root, settings = parent
+        tree = root / ".dot"
+        tree.mkdir()
+        (tree / "mod.py").write_text("def tree_dot():\n    pass\n")
+        with Ish(root, settings=settings) as ish:
+            assert "tree_dot" not in {m.chunk.symbol for m in ish.search("tree", 10)}
+            search = bootstrap.build_search(
+                replace(settings, federate=False), tree, create=True
+            )
+            search.build_index(tree)
+            search.close()
+            found = {m.chunk.symbol for m in ish.search("tree", 10)}
+        assert "tree_dot" in found
