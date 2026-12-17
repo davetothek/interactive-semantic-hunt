@@ -93,7 +93,8 @@ class FakeSession:
         self.indexed = 0
         self.asked: list[str] = []
         self.answer: Callable[..., Answer] | None = None
-        self.kept: object | None = None
+        # The server that keeps each tree a search reads, as keepers() gives it.
+        self.servers: dict[Path, Any] = {Path("/tree"): None}
         self.listing_fails = False
         self.closed = False
 
@@ -141,8 +142,8 @@ class FakeSession:
             "missing": None,
         }
 
-    def kept_by(self) -> object | None:
-        return self.kept
+    def keepers(self) -> heartbeat.Keepers:
+        return heartbeat.Keepers(self.servers)
 
     def close(self) -> None:
         self.closed = True
@@ -403,13 +404,27 @@ class TestStartup:
 
     def test_the_trees_view_shows_what_the_index_holds(self, tmp_path: Path) -> None:
         session = FakeSession()
-        session.kept = object()
+        session.servers = {Path("/tree"): object()}
 
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
             await user.should_see("2 chunks in 2 files", marker="tree")
             await user.should_see("python 2")
             await user.should_see("ish-serve keeps this index current.")
+
+        simulate(session, test, tmp_path)
+
+    def test_the_trees_view_counts_the_trees_a_server_keeps(
+        self, tmp_path: Path
+    ) -> None:
+        """The status takes the answer from keepers(), as a refresh does."""
+        session = FakeSession()
+        session.servers = {Path("/tree/a"): object(), Path("/tree/b"): None}
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            await user.should_see("ish-serve keeps 1 of 2 indexes current.")
+            await user.should_not_see("ish-serve keeps this index current.")
 
         simulate(session, test, tmp_path)
 

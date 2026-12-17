@@ -153,6 +153,112 @@ class TestRefreshAll:
         assert said and said[0].tree == project.resolve()
 
 
+class TestWhoKeepsTheTrees:
+    """Verify the one answer to which trees a live ish-serve keeps current.
+
+    ish doctor, run from the parent of nine trees that each had a live
+    server, warned that it read all nine without a refresh, because no
+    server covers the parent itself.
+    """
+
+    @pytest.fixture()
+    def parent(self, tmp_path: Path, offline, monkeypatch) -> Path:
+        monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+        root = tmp_path / "parent"
+        for name in ("a", "b"):
+            (root / name).mkdir(parents=True)
+            (root / name / f"{name}.py").write_text(f"def {name}():\n    pass\n")
+            with Ish(root / name, settings=Settings(git=False)) as tree:
+                tree.index()
+        return root.resolve()
+
+    @staticmethod
+    def _keep(tree: Path, **more) -> None:
+        fields: dict = {"tree": tree, "pid": 4242, "updated": time.time()}
+        fields.update(more)
+        heartbeat.write(heartbeat.status_for(tree), heartbeat.Status(**fields))
+
+    def test_each_stored_tree_is_asked(self, parent: Path) -> None:
+        self._keep(parent / "a")
+        keepers = Ish(parent, settings=Settings(git=False)).keepers()
+        assert set(keepers.servers) == {parent / "a", parent / "b"}
+        assert keepers.kept == {parent / "a"}
+
+    def test_a_search_of_kept_trees_warns_of_nothing(
+        self, parent: Path, caplog
+    ) -> None:
+        self._keep(parent / "a")
+        self._keep(parent / "b")
+        with Ish(parent, settings=Settings(git=False)) as ish:
+            with caplog.at_level("WARNING"):
+                ish.search("a")
+        assert "without refreshing" not in caplog.text
+
+    def test_the_status_of_kept_trees_warns_of_nothing(
+        self, parent: Path, caplog
+    ) -> None:
+        """ish doctor reads the status, and printed the warning above its report."""
+        from ish.interfaces import doctor
+
+        self._keep(parent / "a")
+        self._keep(parent / "b")
+        with Ish(parent, settings=Settings(git=False)) as ish:
+            with caplog.at_level("WARNING"):
+                checks = doctor.check_index(parent, ish)
+        assert "without refreshing" not in caplog.text
+        assert checks[0].detail == f"{parent}: 2 chunks in 2 files."
+
+    def test_the_warning_names_the_tree_no_server_keeps(
+        self, parent: Path, caplog
+    ) -> None:
+        self._keep(parent / "a")
+        with Ish(parent, settings=Settings(git=False)) as ish:
+            with caplog.at_level("WARNING"):
+                ish.search("a")
+        assert "Reading 1 stored indexes" in caplog.text
+        assert str(parent / "b") in caplog.text
+        assert str(parent / "a") + "," not in caplog.text
+
+    def test_a_stale_status_keeps_nothing(self, parent: Path, caplog) -> None:
+        self._keep(parent / "a")
+        self._keep(parent / "b", updated=time.time() - heartbeat.STALE_SECONDS - 1)
+        with Ish(parent, settings=Settings(git=False)) as ish:
+            assert ish.keepers().unkept == [parent / "b"]
+            with caplog.at_level("WARNING"):
+                ish.search("a")
+        assert str(parent / "b") in caplog.text
+
+    def test_refresh_all_nudges_a_kept_tree_and_refreshes_the_other(
+        self, parent: Path, caplog
+    ) -> None:
+        """ish --refresh walked and embedded a tree beside its server."""
+        self._keep(parent / "a")
+        with Ish(parent, settings=Settings(git=False)) as ish:
+            with caplog.at_level("WARNING"):
+                assert ish.refresh_all() == [parent / "b"]
+        assert heartbeat.nudge_for(parent / "a").exists()
+        assert not heartbeat.nudge_for(parent / "b").exists()
+        assert f"keeps {parent / 'a'} current. Asked it to refresh." in caplog.text
+
+    def test_refresh_all_of_a_kept_tree_builds_nothing(self, parent: Path) -> None:
+        self._keep(parent / "a")
+        with Ish(parent / "a", settings=Settings(git=False)) as ish:
+            assert ish.refresh_all() == []
+        assert heartbeat.nudge_for(parent / "a").exists()
+
+    def test_index_of_a_kept_tree_nudges_its_server(self, parent: Path) -> None:
+        self._keep(parent / "a")
+        with Ish(parent / "a", settings=Settings(git=False)) as ish:
+            assert ish.index() > 0
+        assert heartbeat.nudge_for(parent / "a").exists()
+
+    def test_a_read_of_a_kept_tree_nudges_nothing(self, parent: Path) -> None:
+        self._keep(parent / "a")
+        with Ish(parent / "a", settings=Settings(git=False)) as ish:
+            ish.refresh()
+        assert not heartbeat.nudge_for(parent / "a").exists()
+
+
 class TestSharedSession:
     """Verify the behavior every interface relies on the session for."""
 
@@ -1620,8 +1726,8 @@ class TestAReadBuildsNoIndex:
         monkeypatch.setattr(
             bootstrap,
             "refresh_indexes",
-            lambda settings, path, on_progress=None, create=False: (
-                seen.append((path, create)) or [path]
+            lambda settings, path, on_progress=None, overrides=None, **named: (
+                seen.append((path, named["create"])) or [path]
             ),
         )
         assert ish.refresh_all() == [ish.path]

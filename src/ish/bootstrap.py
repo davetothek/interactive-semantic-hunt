@@ -858,7 +858,7 @@ def build_stores(
     root: Path,
     embedder: Embedder,
     identity: Identity | None = None,
-    kept: bool = False,
+    kept: Collection[Path] = (),
     files: Files | None = None,
     *,
     create: bool = False,
@@ -873,8 +873,8 @@ def build_stores(
     Persist to disk unless the caller asked for a run that leaves none.
     *identity* is the repository and the checkout *root* belongs to,
     when the caller knows them. They are asked of git otherwise. *kept*
-    says another process keeps the indexes current, so a read of
-    several needs no warning. *files* names the trees on a server. A
+    names the trees that another process keeps current, so a read of
+    several warns only of the others. *files* names the trees on a server. A
     search of the disk reads the stored index of each beside its own.
 
     Open the index of the named tree only when it exists, unless
@@ -989,17 +989,20 @@ def build_stores(
     if primary is None and not others and (existing or folder):
         # Every index this search was going to read is held.
         raise StoreBusy(f"Another process holds every index under {resolved}.")
-    if primary is None and others and not settings.refresh and not kept:
+    stale = [tree for tree, _reader in others if tree not in kept]
+    if primary is None and stale and not settings.refresh:
         # Nothing here may be written, so a search reads whatever the
         # indexes below already hold. Say so: a stale answer and a fresh
         # one look the same. Stay quiet when a refresh has just run,
-        # which is the very thing the warning asks for, and when a
-        # server keeps the indexes current.
+        # which is the very thing the warning asks for, and name only
+        # the trees that no server keeps current.
         log.warning(
-            "Reading %d stored indexes under %s without refreshing them. "
+            "Reading %d stored indexes under %s that no ish-serve keeps "
+            "current, without refreshing them: %s. "
             "Pass --refresh to bring them up to date first.",
-            len(others),
+            len(stale),
             resolved,
+            named_trees(stale),
         )
     mine = [] if primary is None else [(resolved, primary)]
     readers = [*mine, *others, *([] if folder else opened(beside))]
@@ -1008,6 +1011,36 @@ def build_stores(
     # A search of the indexes below a tree always reads them as one, so
     # it keeps the scope of each even when only one index is left.
     return primary, _joined(readers, scopes, federated=bool(others))
+
+
+# How many trees a warning names before it counts the rest.
+NAMED_TREES = 3
+
+
+def named_trees(trees: Sequence[Path]) -> str:
+    """Return the first trees of *trees* by name, and a count of the rest."""
+    shown = ", ".join(str(tree) for tree in trees[:NAMED_TREES])
+    rest = len(trees) - NAMED_TREES
+    return f"{shown}, and {rest} more" if rest > 0 else shown
+
+
+def stored_trees(
+    settings: Settings, root: Path, identity: Identity | None = None
+) -> dict[Path, Path | None]:
+    """Return each stored tree a search of *root* reads, with its repository.
+
+    Take the stored indexes a search of *root* reads. With none, take
+    *root* itself, whose index a search reads or a build writes. A
+    caller asks which of them a server keeps current.
+    """
+    resolved = root.resolve()
+    own = {resolved: None if identity is None else identity[0]}
+    if settings.no_cache or not settings.federate:
+        return own
+    indexes = catalog(settings)
+    entries = indexes_for(indexes, resolved, indexes.entries(), identity=identity)
+    found = {entry.tree: entry.repository for entry in entries}
+    return found or own
 
 
 def sources_beside(
@@ -1274,7 +1307,7 @@ def build_search(
     settings: Settings,
     root: Path,
     identity: Identity | None = None,
-    kept: bool = False,
+    kept: Collection[Path] = (),
     files: Files | None = None,
     *,
     create: bool = False,
@@ -1283,7 +1316,7 @@ def build_search(
 
     Ask git once for the repository and the checkout *root* belongs to,
     unless the caller names them, and hand the answer to the scan and
-    to the stores. *kept* says another process keeps the indexes
+    to the stores. *kept* names the trees that another process keeps
     current. *files* reads each file, and names the trees on a server
     that a search reads beside its own. *create* lets the search build
     the index of *root* when none is stored.
@@ -1383,6 +1416,7 @@ def refresh_indexes(
     *,
     checkouts: bool = False,
     create: bool = False,
+    kept: Collection[Path] = (),
 ) -> list[Path]:
     """Bring every stored index at or below *root* up to date.
 
@@ -1410,6 +1444,9 @@ def refresh_indexes(
     Refresh only the indexes that are stored, and build none, unless
     *create* asks: a tree with no index is not visited otherwise. Only
     an explicit build passes it.
+
+    Visit no tree of *kept*: another process keeps it current, and a
+    second walk beside it would embed the same files again.
     """
     from dataclasses import replace
 
@@ -1455,6 +1492,10 @@ def refresh_indexes(
         if not create:
             stored = {e.tree for e in known if e.present}
             trees = [t for t in trees if t in local or t in stored]
+    left = [tree for tree in trees if tree in kept]
+    if left:
+        log.info("ish-serve keeps %s current. Leaving them out.", named_trees(left))
+        trees = [tree for tree in trees if tree not in kept]
     refreshed: list[Path] = []
     for number, tree in enumerate(trees, start=1):
         if tree in files.places and not tree.is_dir():

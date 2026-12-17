@@ -830,7 +830,7 @@ class Window:
                 ui.label(text).classes("font-mono whitespace-pre ish-muted")
             return
         status = await self._indexer.submit(loop, self.session.status)
-        kept = self.session.kept_by()
+        keepers = await self._indexer.submit(loop, self.session.keepers)
         self.tree_title.set_text(str(self.session.path))
         self.tree_status.clear()
         with self.tree_status:
@@ -841,8 +841,13 @@ class Window:
             ui.label(
                 "  ".join(f"{name} {count}" for name, count in languages.items())
             ).classes("ish-muted")
-            if kept is not None:
+            if not keepers.unkept:
                 ui.label("ish-serve keeps this index current.").classes("ish-muted")
+            elif keepers.kept:
+                ui.label(
+                    f"ish-serve keeps {len(keepers.kept)} of "
+                    f"{len(keepers.servers)} indexes current."
+                ).classes("ish-muted")
             if status.get("missing"):
                 ui.label(str(status["missing"])).classes("ish-muted")
 

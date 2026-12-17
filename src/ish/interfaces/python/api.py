@@ -23,7 +23,7 @@ import logging
 import re
 import threading
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import TracebackType
@@ -292,7 +292,7 @@ class Ish:
                     self.settings,
                     self.path,
                     identity=self.identity,
-                    kept=self.kept_by() is not None,
+                    kept=self.keepers().kept,
                     files=self.files,
                     create=create,
                 )
@@ -317,14 +317,33 @@ class Ish:
 
         None when no live server's refresh reaches this path. The
         status names what the server is doing, so an interface can say
-        when the index is still catching up.
+        when the index is still catching up. Ask ``keepers()`` for the
+        trees below the path.
         """
         repository, _checkout = self.identity
+        index, default_index = self._index_dirs()
         return heartbeat.find(
-            self.path,
-            repository,
-            index=bootstrap.index_dir(self.settings),
-            default_index=bootstrap.index_dir(replace(self.settings, cache_dir="")),
+            self.path, repository, index=index, default_index=default_index
+        )
+
+    def keepers(self) -> heartbeat.Keepers:
+        """Return the live server that keeps each tree a search of this path reads.
+
+        Take each stored tree a search reads, or this tree when none is
+        stored. A parent of several trees is kept when a server keeps
+        each of them, though no server keeps the parent itself. Every
+        caller that decides who refreshes asks here: the warning of a
+        search, ``index()``, ``refresh_all()``, and each front end.
+        """
+        trees = bootstrap.stored_trees(self.settings, self.path, self.identity)
+        index, default_index = self._index_dirs()
+        return heartbeat.keepers(trees, index=index, default_index=default_index)
+
+    def _index_dirs(self) -> tuple[Path, Path]:
+        """Return the index directory this session reads, and the default one."""
+        return (
+            bootstrap.index_dir(self.settings),
+            bootstrap.index_dir(replace(self.settings, cache_dir="")),
         )
 
     def index(self, on_progress: ProgressCallback | None = None) -> int:
@@ -332,7 +351,8 @@ class Ish:
 
         Report progress through *on_progress*, since a first index of a
         large tree runs for minutes. Leave the work to `ish-serve` when
-        one keeps the tree current, and read what it wrote. Read a tree
+        one keeps the tree current: ask it to refresh now, and read what
+        it wrote. Read a tree
         on a server as it is stored: only ``refresh_all()`` and
         `ish-serve` ask a server.
         """
@@ -360,6 +380,9 @@ class Ish:
         elif kept is None:
             held = self._opened(create=create).build_index(self.path, on_progress)
         else:
+            if create:
+                heartbeat.nudge(kept.tree)
+                log.info("Asked ish-serve %d to refresh %s.", kept.pid, kept.tree)
             if not self._indexed:
                 log.info(
                     "ish-serve keeps %s current. Reading what it wrote.", kept.tree
@@ -448,15 +471,34 @@ class Ish:
         if not self._indexed:
             self.refresh()
 
-    def refresh_all(self, on_progress: ProgressCallback | None = None) -> list[Path]:
-        """Bring every index at or below this tree up to date.
+    def refresh_all(
+        self,
+        on_progress: ProgressCallback | None = None,
+        overrides: Mapping[str, Any] | None = None,
+    ) -> list[Path]:
+        """Bring every index at or below this tree up to date, and return the trees.
 
         A search of a parent reads the indexes beneath it and writes to
-        none, so refreshing means visiting each tree in turn.
+        none, so refreshing means visiting each tree in turn. Ask each
+        ``ish-serve`` that keeps a tree to refresh it, and visit only
+        the trees that no server keeps. *overrides* are the options of
+        the command line, which each tree reads over its own config.
         """
         self.close()
+        keepers = self.keepers()
+        for status in keepers.nudge():
+            log.warning(
+                "ish-serve %d keeps %s current. Asked it to refresh.",
+                status.pid,
+                status.tree,
+            )
         return bootstrap.refresh_indexes(
-            self.settings, self.path, on_progress, create=True
+            self.settings,
+            self.path,
+            on_progress,
+            overrides,
+            create=True,
+            kept=keepers.kept,
         )
 
     # ------------------------------------------------------------------
