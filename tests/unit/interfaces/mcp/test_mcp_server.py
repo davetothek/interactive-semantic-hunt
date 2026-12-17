@@ -2156,6 +2156,13 @@ class TestAReadBuildsNoIndex:
         finally:
             tools.close()
 
+    def test_a_full_answer_carries_no_note(self, stored, project) -> None:
+        from ish.interfaces.mcp.protocol import Reply
+
+        tools, _cache = stored
+        tools._session_for(project.resolve()).index()
+        assert not isinstance(tools.search({"query": "load the config"}), Reply)
+
     def test_a_tree_with_an_index_is_kept_current(self, stored, project) -> None:
         tools, _cache = stored
         tools._session_for(project.resolve()).index()
@@ -2198,6 +2205,42 @@ class TestATreeBesideAnIndexedPlace:
         assert found.splitlines()[-1] == no_index(tree.resolve())
         assert tools._watchers == []
         assert new_files(index, before) == set()
+
+    def test_a_search_gives_the_note_in_meta_for_an_editor(self, world) -> None:
+        """An editor client reads the note in ``_meta``, in every shape."""
+        from ish.application.index import no_index
+
+        tools, tree, _index = world
+        for shape in ("plain", "grep", "text"):
+            found = tools.search({"query": "walrus", "format": shape})
+            assert found.meta == {"note": no_index(tree.resolve())}
+            assert found.splitlines()[-1] == no_index(tree.resolve())
+
+    def test_a_search_with_no_result_gives_the_note_in_meta(self, world) -> None:
+        from ish.application.index import no_index
+
+        tools, tree, _index = world
+        found = tools.search({"query": "walrus", "lang": ["cpp"]})
+        assert found.startswith("No results")
+        assert found.meta == {"note": no_index(tree.resolve())}
+
+    def test_the_call_reply_carries_the_note(self, world) -> None:
+        """The note reaches a client as ``_meta`` of the tool result."""
+        from ish.application.index import no_index
+        from ish.interfaces.mcp.protocol import Server
+
+        tools, tree, _index = world
+        server = Server("ish", "0", tools.tools())
+        reply = server.handle(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": "search_code", "arguments": {"query": "walrus"}},
+            }
+        )
+        assert reply is not None
+        assert reply["result"]["_meta"] == {"note": no_index(tree.resolve())}
 
     def test_index_status_reports_the_tree_itself(self, world) -> None:
         """index_status reports the tree itself, and names the place apart."""

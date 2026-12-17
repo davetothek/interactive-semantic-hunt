@@ -38,6 +38,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   status of the GUI report the index of the tree itself. An indexed
   source beside the tree no longer counts as the index of the tree.
   `index_status` names what such a source holds on a line of its own.
+- `search_code` of a partial answer also gives the text in `note` of
+  the `_meta` of its result, so an editor client reads it without
+  reading the lines. The text stays the last line of the reply.
+- The Neovim picker says once in a picker session that the tree has no
+  index, beside the results of the sources. When the tree reaches no
+  index, the picker shows that text in place of an empty list.
 - For a tree with no index beside an indexed source, the MCP tools
   `search_code`, `ask`, `chat`, `sources`, and `list` answer from the
   source, as the CLI does, and say that the tree itself has no index:

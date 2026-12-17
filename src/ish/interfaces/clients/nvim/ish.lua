@@ -92,9 +92,12 @@ end
 
 -- Ask each chosen server for *text*, and hand the lines to *done* when
 -- all have answered: the lines of this tree first, then the server's.
+-- The second argument of *done* holds the note of each server that gave
+-- one, in the same order.
 local function search_all(server, choice, text, opts, done)
   local wanted = (choice.use_local and 1 or 0) + (choice.use_remote and 1 or 0)
   local found = { here = {}, there = {} }
+  local said = {}
   local function answered()
     wanted = wanted - 1
     if wanted > 0 then
@@ -104,19 +107,43 @@ local function search_all(server, choice, text, opts, done)
     for _, line in ipairs(found.there) do
       table.insert(lines, mark_remote(line))
     end
-    done(lines)
+    local notes = {}
+    for _, side in ipairs({ 'here', 'there' }) do
+      if said[side] then
+        table.insert(notes, said[side])
+      end
+    end
+    done(lines, notes)
   end
   if choice.use_local then
-    server.search(text, opts, function(lines)
-      found.here = lines
+    server.search(text, opts, function(lines, note)
+      found.here, said.here = lines, note
       answered()
     end)
   end
   if choice.use_remote then
-    server.remote.search(text, opts, function(lines)
-      found.there = lines
+    server.remote.search(text, opts, function(lines, note)
+      found.there, said.there = lines, note
       answered()
     end)
+  end
+end
+
+-- Make the function that shows the note of a search, once for each text
+-- in one picker session. A note comes with each keystroke, and one
+-- notice is enough. Return the notes that are new.
+local function noter()
+  local told = {}
+  return function(notes)
+    local new = {}
+    for _, note in ipairs(notes) do
+      if not told[note] then
+        told[note] = true
+        table.insert(new, note)
+        vim.notify('ish: ' .. note, vim.log.levels.WARN)
+      end
+    end
+    return new
   end
 end
 
@@ -304,6 +331,7 @@ function M._pick(server, choice, opts)
     watch(server, opts.cwd)
   end
 
+  local tell = noter()
   require('fzf-lua').fzf_live(function(query)
     local text = query_text(query)
     if text == '' then
@@ -317,9 +345,17 @@ function M._pick(server, choice, opts)
     -- arrives. Waiting for it here would stop Neovim redrawing for the
     -- length of a round trip, which is what made typing feel heavy.
     return function(write_line, write)
-      search_all(server, choice, text, opts, function(lines)
+      search_all(server, choice, text, opts, function(lines, notes)
+        tell(notes)
         for _, line in ipairs(lines) do
           write_line(render(line))
+        end
+        -- With no result, the picker shows why: a tree that reaches no
+        -- index, rather than a list that looks like no match.
+        if #lines == 0 then
+          for _, note in ipairs(notes) do
+            write_line(note)
+          end
         end
         write(nil)
       end)
@@ -418,6 +454,7 @@ _internal.watch = watch
 _internal.complete_bind = complete_bind
 _internal.mark_remote = mark_remote
 _internal.search_all = search_all
+_internal.noter = noter
 M._internal = _internal
 
 return M

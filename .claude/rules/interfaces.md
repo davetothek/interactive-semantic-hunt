@@ -56,8 +56,10 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   searches, answers, chats, or lists asks it, and shows what it gives.
   A partial answer gives the results of those sources and the shared
   text with them: the CLI on stderr with exit 3, the picker as a notice,
-  the window after its count, `search_code` as its last line, and
-  `ask`, `chat`, `sources`, and `list` as `note`. A reach with no
+  the window after its count, `search_code` as its last line and as
+  `note` in its `_meta`, and `ask`, `chat`, `sources`, and `list` as
+  `note`. An editor client reads the `note` of `_meta` and the text of
+  a failed call, and never a line of the text. A reach with no
   source gives the text alone: exit 1 on the CLI, and a tool error on
   every MCP tool that reads, `search_code` included.
 - Every chat starts through `conversation.start_chat()`: the GUI, the

@@ -29,7 +29,7 @@ import {
 import { BuildAnswers, type Choice, choose, type Mode } from "./source";
 import { isFilterWord, takeCandidate } from "./completion";
 import { DONE, render as renderProgress } from "./progress";
-import { iconFor, parseResults, type Result } from "./results";
+import { iconFor, noteOnce, parseResults, type Result } from "./results";
 import { type Filters, type Side as ChatSide } from "./chat";
 import { ChatView } from "./chatView";
 import { IshServer } from "./server";
@@ -604,18 +604,30 @@ async function search(servers: Servers, watch: IndexWatch, root: string, seed = 
   let generation = 0;
   let timer: NodeJS.Timeout | undefined;
 
-  // The results of one side, or a notice of why there are none.
-  const side = async (from: IshServer | undefined, query: string, onServer: boolean) => {
+  // The results of one side, or a notice of why there are none. A
+  // tree that reaches no index fails the call, and the notice holds the
+  // text of the server.
+  const side = async (
+    from: IshServer | undefined,
+    query: string,
+    onServer: boolean,
+  ): Promise<{ items: Item[]; note?: string }> => {
     if (from === undefined) {
-      return [];
+      return { items: [] };
     }
     try {
-      const lines = await from.search(query, root, wanted.limit);
-      return parseResults(lines).map((result) => toItem(result, onServer));
+      const found = await from.search(query, root, wanted.limit);
+      return {
+        items: parseResults(found.lines).map((result) => toItem(result, onServer)),
+        note: found.note,
+      };
     } catch (error) {
-      return [toNotice(error instanceof Error ? error.message : String(error))];
+      return { items: [toNotice(error instanceof Error ? error.message : String(error))] };
     }
   };
+
+  // The note of a partial answer shows once for each picker session.
+  const fresh = noteOnce();
 
   // This tree first, then the server. Two indexes score on two scales,
   // so the lists stay apart rather than merged into one order.
@@ -624,7 +636,11 @@ async function search(servers: Servers, watch: IndexWatch, root: string, seed = 
       side(local, query, false),
       side(remote, query, true),
     ]);
-    const items = [...here, ...there];
+    const notes = [here.note, there.note].filter((note): note is string => note !== undefined);
+    for (const note of fresh(notes)) {
+      void vscode.window.showInformationMessage(`ish: ${note}`);
+    }
+    const items = [...here.items, ...there.items];
     return items.length > 0 ? items : [toNotice(`No results for ${query}`)];
   };
 
