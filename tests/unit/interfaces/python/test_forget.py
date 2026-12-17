@@ -35,16 +35,22 @@ class TestForgetIndex:
     """Verify an index can be removed, and the shared store swept."""
 
     def _repo_with_two_trees(
-        self, tmp_path, layout=(("one", ["common", "only-one"]), ("two", ["common"]))
+        self,
+        tmp_path,
+        layout=(("one", ["common", "only-one"]), ("two", ["common"])),
+        shared=None,
     ):
-        """Two indexed trees of one repository, one chunk each, one vector shared."""
+        """Two indexed trees of one repository, one chunk each, one vector shared.
+
+        *shared* names the shared store, ``vectors-shared.db`` when not given.
+        """
         from dataclasses import replace
 
         from ish.adapters.vector_store.sqlite import SqliteVectorStore
 
         indexes = tmp_path / "idx"
         indexes.mkdir()
-        shared = indexes / "vectors-shared.db"
+        shared = shared or indexes / "vectors-shared.db"
         stores = {}
         (tmp_path / "repo").mkdir()
         subprocess.run(["git", "-C", str(tmp_path / "repo"), "init", "-q"], check=True)
@@ -130,6 +136,37 @@ class TestForgetIndex:
             tmp_path, (("one", ["common"]), ("two", ["common", "only-two"]))
         )
         assert Ish(tmp_path / "repo", settings=settings).sweep() == 0
+        assert self._hashes(shared) == {"common", "only-two"}
+
+    def test_the_store_a_search_opens_asks_its_sibling_before_a_sweep(
+        self, tmp_path
+    ) -> None:
+        """Open the index of one tree as a search does, and sweep through it.
+
+        select_stores() gives each index the sibling indexes of its
+        repository. A store opened with none would delete the vector that
+        only the sibling names.
+        """
+        # A search opens the files that the catalog names: the index of
+        # each tree, and the shared store of the repository.
+        catalog = bootstrap.catalog(
+            replace(Settings(), cache_dir=str(tmp_path / "idx"))
+        )
+        settings, stores, shared = self._repo_with_two_trees(
+            tmp_path,
+            (("one", ["common"]), ("two", ["common", "only-two"])),
+            catalog.shared_store_for(tmp_path / "repo" / ".git"),
+        )
+        for name, db in stores.items():
+            db.rename(catalog.path_for(tmp_path / "repo" / name))
+        writable, reader = bootstrap.build_stores(
+            settings, tmp_path / "repo" / "one", _StubBackend()
+        )
+        try:
+            assert writable is not None
+            assert writable.prune_vectors() == 0
+        finally:
+            reader.close()
         assert self._hashes(shared) == {"common", "only-two"}
 
     def test_a_sweep_spares_what_any_index_names(self, tmp_path, monkeypatch) -> None:
