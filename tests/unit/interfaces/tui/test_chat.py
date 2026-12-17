@@ -97,6 +97,9 @@ class Session:
     def text_of(self, chunk: Chunk) -> str | None:
         return self.texts.get(chunk)
 
+    def entries(self, kind: str) -> list[dict]:
+        return self.listing(kind, stored=True)
+
     def listing(self, kind: str, stored: bool = False) -> list[dict]:
         if self.listing_fails:
             raise RuntimeError("no index")
@@ -106,6 +109,9 @@ class Session:
 
 class Server(Session):
     """A server lists its types and labels as the JSON of its list tool."""
+
+    def entries(self, kind: str) -> list[dict]:
+        return json.loads(self.listing(kind))["entries"]
 
     def listing(self, kind: str, stored: bool = False) -> str:  # type: ignore[override]
         names = {"types": ["spec"], "labels": ["specs"]}[kind]

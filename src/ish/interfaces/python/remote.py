@@ -11,6 +11,7 @@ same use case and the same model rules as an answer from a local tree.
     print(remote.search("parse the config"))
 """
 
+import json
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
@@ -24,7 +25,8 @@ from ish.application.glossary import Glossary
 from ish.application.ports.language_model import LanguageModel
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
-from ish.interfaces.python.api import Reach, answer_parts
+from ish.interfaces.python.api import answer_parts
+from ish.interfaces.python.session import Reach
 from ish.settings import Settings
 
 if TYPE_CHECKING:
@@ -236,6 +238,10 @@ class RemoteIsh:
         The server sent it for the last answer or for the last ``find``.
         """
         return self._texts.get(chunk) or self._shown.get(chunk)
+
+    def entries(self, kind: str) -> list[dict[str, object]]:
+        """Return each source, label, or type the server lists, with no filter."""
+        return json.loads(self.listing(kind))["entries"]
 
     def listing(
         self,

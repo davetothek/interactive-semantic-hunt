@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 
 from ish.application import asking
+from ish.application.answer import SourceNumbers
 from ish.application.candidates import KINDS
 from ish.application.chat import Reading
 from ish.application.glossary import Glossary
@@ -111,3 +112,27 @@ def test_the_extras_of_a_session_reach_the_answer() -> None:
     parts = Parts("here")
     answered(parts)
     assert [list(c) for c in parts.prefetched] == [[BOOT]]
+
+
+def test_a_chat_numbers_the_sources_through_its_reading(parts: Parts) -> None:
+    numbers = SourceNumbers()
+    numbers.of(make_chunk("earlier"))
+    model = ChatModel()
+    answered(parts, model=model, reading=Reading(queries=("boot",), numbers=numbers))
+    [(_, sources)] = model.calls
+    assert [source.id for source in sources] == ["2"]
+
+
+def test_the_lookup_of_the_session_is_the_one_the_answer_uses(monkeypatch) -> None:
+    built: list[dict[str, Any]] = []
+    real = asking.AnswerQuestion
+
+    def spy(**given: Any):
+        built.append(given)
+        return real(**given)
+
+    monkeypatch.setattr(asking, "AnswerQuestion", spy)
+    parts = Parts("here")
+    lookup = parts.extras()["lookup"]
+    answered(parts, lookup=lookup)
+    assert built[0]["lookup"] is lookup

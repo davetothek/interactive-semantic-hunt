@@ -35,6 +35,7 @@ from ish.interfaces.cli.terminal import MAX_WIDTH, grey, rendered, tui_theme
 from ish.interfaces.conversation import start_chat
 from ish.interfaces.copies import opening
 from ish.interfaces.format import display_path, format_chat
+from ish.interfaces.python.session import Session
 from ish.interfaces.stream import StreamedAnswer
 from ish.settings import Settings
 
@@ -112,7 +113,7 @@ class _Loop:
 
     def __init__(
         self,
-        session: Any,
+        session: Session,
         chat: Chat,
         ticker: list[Ticker],
         *,
@@ -274,7 +275,7 @@ def on_a_terminal() -> bool:
 
 
 def in_a_window(
-    session: Any,
+    session: Session,
     *,
     brief: bool,
     narrowing: Mapping[str, object] | None = None,
@@ -313,7 +314,7 @@ def for_chat(settings: Settings) -> Settings:
 
 
 def converse(
-    session: Any,
+    session: Session,
     *,
     brief: bool,
     report: Callable[[Ticker, Any], None],

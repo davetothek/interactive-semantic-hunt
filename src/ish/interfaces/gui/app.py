@@ -13,7 +13,6 @@ query is answered from what the index already holds.
 """
 
 import asyncio
-import json
 import logging
 import multiprocessing
 import os
@@ -50,6 +49,7 @@ from ish.interfaces.format import LEXERS, display_path, preview_title, symbol_of
 from ish.interfaces.gui import config, theme
 from ish.interfaces.gui import state as gui_state
 from ish.interfaces.icons import ICON
+from ish.interfaces.python.session import Session
 from ish.interfaces.worker import DaemonWorker
 from ish.settings import SECTIONS, WINDOW, ConfigError
 
@@ -545,11 +545,7 @@ class Window:
         """Return the names of the types and the labels of the tree."""
         names: dict[str, list[str]] = {}
         for name in ("types", "labels"):
-            if self.remote_on:
-                # The server answers with the kind and its entries.
-                entries = json.loads(self._remote.listing(name))["entries"]
-            else:
-                entries = self.session.listing(name, stored=True)
+            entries = self.source.entries(name)
             names[name] = [str(entry["name"]) for entry in entries]
         return names
 
@@ -1915,11 +1911,11 @@ class Window:
     # ------------------------------------------------------------------
 
     @property
-    def source(self) -> Any:
+    def source(self) -> Session:
         """Return the session the views read: the server, or this machine."""
         return self._remote if self.remote_on else self.session
 
-    def _remote_session(self) -> Any:
+    def _remote_session(self) -> Session:
         """Return the session of the server that ``remote`` names.
 
         Import it here, so a window of this machine alone never loads
