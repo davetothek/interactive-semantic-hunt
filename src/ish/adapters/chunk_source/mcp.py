@@ -132,12 +132,15 @@ class McpChunkSource:
                 )
                 for term in reply["terms"]
             )
+            # A server of an older release sends no note.
+            note = reply.get("note")
+            note = None if note is None else str(note)
         except (ValueError, KeyError, TypeError) as exc:
             raise ChunkSourceError(
                 f"{self.host} answered the sources tool in a shape this ish "
                 "cannot read. Install the same ish release on both machines."
             ) from exc
-        return Sources(chunks, terms)
+        return Sources(chunks, terms, note)
 
     def _call(self, tool: str, arguments: dict[str, Any]) -> str:
         """Call *tool*, after a check that the server reads a label it gets."""

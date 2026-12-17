@@ -34,6 +34,7 @@ from ish.interfaces.mcp.server import (
     list_tool,
     listing_tool,
     narrowing_of,
+    noted,
     required,
     search_tool,
     status_tool,
@@ -96,7 +97,9 @@ class RemoteTools:
             copy=self._copy,
         )
         reply["server"] = {"host": self.host, "version": self._remote.version}
-        return json.dumps(reply, ensure_ascii=False)
+        return json.dumps(
+            noted(reply, self._remote.reach().missing), ensure_ascii=False
+        )
 
     def chats(self, arguments: Mapping[str, Any]) -> str:
         """List the chats kept of the server, or give one in full, as JSON."""
@@ -117,7 +120,7 @@ class RemoteTools:
             named, turn, self._remote.link, self._remote.kind_of, copy=self._copy
         )
         reply["server"] = {"host": self.host, "version": self._remote.version}
-        return json.dumps(reply, ensure_ascii=False)
+        return json.dumps(noted(reply, turn.note), ensure_ascii=False)
 
     def about(self) -> dict[str, Any]:
         """Return what the server holds: its name, its version, and its about.

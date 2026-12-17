@@ -39,10 +39,16 @@ class ChunkText:
 
 @dataclass(frozen=True, slots=True)
 class Sources:
-    """Hold the ranked chunks with their text, and the terms they use."""
+    """Hold the ranked chunks with their text, and the terms they use.
+
+    *note* is the text of a partial answer: the tree of the source has no
+    index, and the chunks come from the sources beside it. A source that
+    sends no such text gives None.
+    """
 
     chunks: tuple[ChunkText, ...]
     terms: tuple[Definition, ...]
+    note: str | None = None
 
 
 @runtime_checkable

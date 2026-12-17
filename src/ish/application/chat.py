@@ -182,7 +182,7 @@ class Chat:
         question = question.strip()
         if not question:
             raise ValueError("The question is empty.")
-        note = self._reach()
+        self._reach()
         previous = self.last
         queries = (question,)
         carry: tuple[Chunk, ...] = ()
@@ -191,7 +191,9 @@ class Chat:
             carry = cited(previous.answer)
         asked = self._with_history(question)
         answer = self._ask(asked, Reading(queries, carry, **self._same()), self.brief)
-        turn = Turn(question, answer, asked, self.brief, queries, note)
+        # Read the reach again: a server sends the text of a partial
+        # answer with the chunks of the search.
+        turn = Turn(question, answer, asked, self.brief, queries, self._reach())
         self._turns.append(turn)
         self._heard()
         return turn
@@ -207,11 +209,11 @@ class Chat:
         last = self.last
         if last is None:
             raise LookupError("There is no answer yet. Ask a question first.")
-        note = self._reach()
+        self._reach()
         answer = self._ask(
             last.asked, Reading(only=last.answer.sources, **self._same()), False
         )
-        turn = Turn(last.question, answer, last.asked, False, note=note)
+        turn = Turn(last.question, answer, last.asked, False, note=self._reach())
         self._turns[-1] = turn
         self._heard()
         return turn

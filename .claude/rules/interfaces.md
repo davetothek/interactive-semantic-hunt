@@ -58,7 +58,7 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   read through the indexed sources beside it. Every front end that
   searches, answers, chats, or lists asks it, and shows what it gives.
   A partial answer gives the results of those sources and the shared
-  text with them: the CLI on stderr with exit 3, the picker as a notice,
+  text with them: the CLI on stderr with exit 3, `ish remote ask` too, the picker as a notice,
   the window after its count, `search_code` as its last line and as
   `note` in its `_meta`, and `ask`, `chat`, `sources`, and `list` as
   `note`. An editor client reads the `note` of `_meta` and the text of
@@ -267,6 +267,9 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   its chunks from `bootstrap.build_chunk_source()` and answers through
   `application.asking.ask()`, as a local answer does. Each session gives
   only where a chunk comes from, how a text is read, and the lookup.
+- `RemoteIsh.reach()` gives the `note` that the last `sources` reply of
+  the server sent. A server of an older release sends none, and the
+  reach is full. A chat reads the reach after each answer for its note.
 - Build the language model before the first request. A machine with no
   allowed model reads no text of the server.
 - Send a filter only when the call gives it. A filter from the

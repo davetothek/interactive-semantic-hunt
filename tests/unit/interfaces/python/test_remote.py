@@ -17,6 +17,7 @@ from ish.domain.chunk import Chunk
 from ish.domain.definition import Definition
 from ish.interfaces.python import api as session_api
 from ish.interfaces.python.remote import RemoteIsh
+from ish.interfaces.python.session import Reach
 from ish.settings import Settings
 
 
@@ -538,3 +539,34 @@ class TestQueryFor:
         assert RemoteIsh(_settings()).query_for("and it?", "Q: a") == "written: and it?"
         # Writing a query asks the server nothing.
         assert server.calls == []
+
+
+class TestTheReachOfAServer:
+    """The reach of a server is what its last search sent."""
+
+    NOTE = "/srv/tree has no index. This answer reads the sources beside it."
+
+    def test_a_partial_answer_of_the_server_reaches_the_session(
+        self, server: Server, model: Model
+    ) -> None:
+        found = _found(EXPOSURE)
+        server.found[QUESTION] = Sources(found.chunks, (), self.NOTE)
+        remote = RemoteIsh(_settings())
+        assert remote.reach() == Reach()
+        remote.ask(QUESTION)
+        assert remote.reach() == Reach(self.NOTE, beside=True)
+        assert remote.reach().partial
+
+    def test_a_server_that_sends_no_note_gives_a_full_reach(
+        self, server: Server, model: Model
+    ) -> None:
+        remote = RemoteIsh(_settings())
+        remote.ask(QUESTION)
+        assert remote.reach() == Reach()
+
+    def test_a_find_reads_the_note_too(self, server: Server) -> None:
+        found = _found(EXPOSURE)
+        server.found["exposure"] = Sources(found.chunks, (), self.NOTE)
+        remote = RemoteIsh(_settings())
+        remote.find("exposure")
+        assert remote.reach().missing == self.NOTE

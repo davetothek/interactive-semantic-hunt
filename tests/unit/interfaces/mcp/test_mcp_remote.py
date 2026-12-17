@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from ish import bootstrap
+from ish.application.ports.chunk_source import Sources
 from ish.interfaces.mcp.remote import NO_PATH, RemoteTools
 from ish.interfaces.mcp.server import IshTools
 from ish.interfaces.python import api as session_api
@@ -346,3 +347,29 @@ class TestAbout:
     def test_a_path_is_refused(self, server: Server, model: Model) -> None:
         with pytest.raises(ValueError, match="takes no path"):
             _tools().about_tool({"path": "/srv/tree"})
+
+
+class TestTheNoteOfAPartialAnswer:
+    """A server whose tree has no index sends a note, as a local tool gives it."""
+
+    NOTE = "/srv/tree has no index. This answer reads the sources beside it."
+
+    @pytest.fixture()
+    def partial(self, server: Server) -> Server:
+        found = _found(EXPOSURE)
+        server.found[QUESTION] = Sources(found.chunks, (), self.NOTE)
+        return server
+
+    @pytest.mark.parametrize("tool", ["ask", "chat"])
+    def test_the_note_of_the_server_reaches_the_reply(
+        self, tool: str, partial: Server, model: Model
+    ) -> None:
+        reply = json.loads(getattr(_tools(), tool)({"question": QUESTION}))
+        assert reply["note"] == self.NOTE
+
+    @pytest.mark.parametrize("tool", ["ask", "chat"])
+    def test_a_server_that_sends_no_note_gives_none(
+        self, tool: str, server: Server, model: Model
+    ) -> None:
+        reply = json.loads(getattr(_tools(), tool)({"question": QUESTION}))
+        assert "note" not in reply
