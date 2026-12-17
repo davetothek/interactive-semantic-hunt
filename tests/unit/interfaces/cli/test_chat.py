@@ -10,7 +10,7 @@ from ish.application.files import Files
 from ish.application.ports.language_model import LanguageModelError
 from ish.domain.chunk import Chunk
 from ish.interfaces.cli.chat import HELP, PROMPT, converse
-from ish.interfaces.copies import Opening, opening
+from ish.interfaces.copies import NO_TEXT, Opening, opening
 from ish.interfaces.python.api import Reach
 from ish.settings import Settings
 
@@ -469,6 +469,16 @@ class TestOpen:
         assert capsys.readouterr().out.endswith(
             "https://docs.example.invalid/tree/docs/boot.md#L1-3\n\n"
         )
+
+    def test_a_source_with_no_text_says_why_before_its_link(
+        self, monkeypatch, capsys
+    ) -> None:
+        monkeypatch.setenv("EDITOR", "vi")
+        monkeypatch.delenv("VISUAL", raising=False)
+        assert self._open(monkeypatch, "why", "/open 1") == []
+        shown = capsys.readouterr()
+        assert NO_TEXT in shown.err
+        assert shown.out.endswith(URL + "\n\n")
 
     def test_a_source_of_a_server_opens_its_text_in_the_editor(
         self, monkeypatch, tmp_path

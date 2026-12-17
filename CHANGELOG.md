@@ -63,6 +63,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `/open` of `ish chat` says on stderr why nothing opens, as the chat
+  window and the GUI do, then shows the link or the path of the source.
+
 - The GUI goes back to this machine when it cannot connect to the server
   again after a sign-in. It showed the server, and searched this machine
   with no word. It now says why, with the text of the failure.
