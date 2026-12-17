@@ -810,7 +810,7 @@ class TestAnEditBecomesSearchable:
 
         seen: list[str] = []
 
-        def talky(settings, root, on_progress=None, overrides=None):
+        def talky(settings, root, on_progress=None, overrides=None, create=True):
             on_progress(Progress(REFRESH).within(Path("/p/src"), 1, 2))
             on_progress(Progress(READ, 3, 9).within(Path("/p/src"), 1, 2))
             seen.append(quick._progress[root])
@@ -826,7 +826,7 @@ class TestAnEditBecomesSearchable:
 
         seen: list[str] = []
 
-        def talky(settings, root, on_progress=None, overrides=None):
+        def talky(settings, root, on_progress=None, overrides=None, create=True):
             on_progress(Progress(DISCOVER))
             seen.append(quick._progress[root])
 
@@ -2060,12 +2060,15 @@ class TestAReadBuildsNoIndex:
         tools.refresh({})
         assert len(tools._watchers) == 1
 
-    def test_the_watch_builds_the_index(self, project: Path, stub_backend) -> None:
+    def test_the_watch_that_refresh_index_asked_for_builds_the_index(
+        self, project: Path, stub_backend
+    ) -> None:
         # A refresh reads the settings beside each tree, so the index
         # lands in the data directory of the test, not in a cache_dir.
         settings = Settings(git=False)
         tools = IshTools(settings, project)
         try:
+            tools.refresh({})
             tools._refresh_once(project.resolve())
             assert list(bootstrap.index_dir(settings).glob("*.db"))
         finally:
@@ -2076,3 +2079,55 @@ class TestAReadBuildsNoIndex:
         tools._session_for(project.resolve()).index()
         tools.search({"query": "load the config"})
         assert len(tools._watchers) == 1
+
+
+class TestATreeBesideAnIndexedPlace:
+    """A read of a tree with no index of its own, beside an indexed place.
+
+    The search started a watch, because a place beside the tree counted
+    as its index, and the watch built an index of the tree.
+    """
+
+    @pytest.fixture()
+    def world(self, tmp_path: Path, stub_backend):
+        place = tmp_path / "place"
+        place.mkdir()
+        (place / "p.py").write_text("def penguin():\n    return 1\n")
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        (tree / "w.py").write_text("def walrus():\n    return 1\n")
+        settings = Settings(git=False, refresh_seconds=1, sources=(f"pl={place}",))
+        Ish = api.Ish
+        with Ish(place, settings=settings) as indexed:
+            indexed.index()
+        made = IshTools(settings, tree)
+        yield made, tree, bootstrap.index_dir(settings)
+        made.close()
+
+    def test_a_search_starts_no_watch_and_says_so(self, world) -> None:
+        from ish.application.index import no_index
+        from tests.index_files import listing, new_files
+
+        tools, tree, index = world
+        before = listing(index)
+        assert tools.search({"query": "walrus"}) == no_index(tree.resolve())
+        assert tools._watchers == []
+        assert new_files(index, before) == set()
+
+    def test_a_watch_of_another_tree_builds_no_index_of_it(self, world) -> None:
+        from tests.index_files import listing, new_files
+
+        tools, tree, index = world
+        resolved = tree.resolve()
+        before = listing(index)
+        # A watch that refresh_index did not ask for refreshes what is
+        # stored. Run its round at once rather than wait for the timer.
+        tools._refresh_once(resolved)
+        assert new_files(index, before) == set()
+
+    def test_refresh_index_builds_it(self, world) -> None:
+        tools, tree, index = world
+        resolved = tree.resolve()
+        tools.refresh({})
+        tools._refresh_once(resolved)
+        assert tools._session_for(resolved).no_index() is None

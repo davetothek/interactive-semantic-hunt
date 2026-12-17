@@ -10,6 +10,7 @@ from ish import bootstrap
 from ish.domain.chunk import Chunk
 from ish.interfaces.cli.main import main
 from ish.settings import REMOTE_ENV_VAR
+from tests.index_files import listing, new_files
 from tests.integration.cli.test_cli_ask import FLAGS, FakeEmbedder, FakeModel, _model
 
 QUESTION = "what does the watchdog do"
@@ -420,9 +421,61 @@ class TestATreeWithNoIndex:
         cache = project / "idx"
         assert main([*argv, "--cache-dir", str(cache)]) == 1
         assert no_index(project.resolve()) in _warnings(caplog)
-        assert not list(cache.rglob("*.db"))
+        assert listing(cache) == set()
 
     def test_index_builds_it(self, project: Path) -> None:
         cache = project / "idx"
         assert main(["index", "--cache-dir", str(cache)]) == 0
         assert list(cache.glob("*.db"))
+
+
+class TestATreeBesideAnIndexedPlace:
+    """A tree with no index beside an indexed place is not an indexed tree.
+
+    A search printed the result of the place, exit 0, and no word that
+    the files of the tree were left out.
+    """
+
+    @pytest.fixture()
+    def world(self, tmp_path: Path, monkeypatch) -> tuple[Path, list[str]]:
+        monkeypatch.setattr(bootstrap, "build_embedder", lambda s: FakeEmbedder())
+        place = tmp_path / "place"
+        place.mkdir()
+        (place / "p.md").write_text("# Penguin\n\nThe walrus meets a penguin.\n")
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        (tree / "w.md").write_text("# Walrus\n\nThe walrus swims.\n")
+        flags = ["--cache-dir", str(tmp_path / "idx"), "--no-git"]
+        flags += ["--sources", f"pl={place}"]
+        assert main(["index", str(place), *flags]) == 0
+        return tree, flags
+
+    def test_the_search_answers_from_the_place_and_says_so(
+        self, world, tmp_path: Path, caplog, capsys
+    ) -> None:
+        from ish.application.index import no_index
+
+        tree, flags = world
+        capsys.readouterr()
+        before = listing(tmp_path / "idx")
+        assert main(["search", "walrus", str(tree), *flags]) == 3
+        assert "Penguin" in capsys.readouterr().out
+        assert no_index(tree.resolve()) in _warnings(caplog)
+        assert new_files(tmp_path / "idx", before) == set()
+
+
+class TestASearchWithAFailingEmbedder:
+    def test_it_exits_cleanly(self, project: Path, monkeypatch, capsys) -> None:
+        """A backend failure on a search yields exit code 1 and no traceback."""
+        cache = ["--cache-dir", str(project / "idx")]
+        assert main(["index", *cache]) == 0
+
+        def fail(settings):
+            raise ConnectionError("Failed to connect to Ollama")
+
+        monkeypatch.setattr(bootstrap, "build_embedder", fail)
+        capsys.readouterr()
+        assert main(["search", "watchdog", *cache]) == 1
+        captured = capsys.readouterr()
+        assert "Failed to connect to Ollama" in captured.err
+        assert captured.out == ""

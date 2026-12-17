@@ -22,6 +22,7 @@ from ish.settings import (
     Settings,
     load_settings,
 )
+from tests.index_files import listing
 
 
 def test_default_embedder_is_registered() -> None:
@@ -247,7 +248,7 @@ class TestAReadCreatesNoIndex:
         try:
             assert primary is None
             assert reader.count() == 0
-            assert list((tmp_path / "idx").rglob("*.db")) == []
+            assert listing(tmp_path / "idx") == set()
         finally:
             reader.close()
 
@@ -261,7 +262,7 @@ class TestAReadCreatesNoIndex:
         search = bootstrap.build_search(self._settings(tmp_path), tree)
         try:
             assert search.build_index(tree) == 0
-            assert list((tmp_path / "idx").rglob("*.db")) == []
+            assert listing(tmp_path / "idx") == set()
         finally:
             search.close()
 
@@ -290,6 +291,53 @@ class TestAReadCreatesNoIndex:
         refreshed = bootstrap.refresh_indexes(settings, tree, overrides=overrides)
         assert refreshed == [tree.resolve()]
         assert list((tmp_path / "idx").glob("*.db"))
+
+
+class TestARefreshThatBuildsNothing:
+    """A watch that nobody asked to build refreshes only what is stored.
+
+    refresh_indexes() added the tree itself when it found no local index,
+    so a watch of a tree beside an indexed place built an index of it.
+    """
+
+    @pytest.fixture()
+    def world(self, tmp_path, monkeypatch):
+        from dataclasses import replace
+
+        monkeypatch.setattr(bootstrap, "build_embedder", lambda s: _StubEmbedder())
+        tree = tmp_path / "tree"
+        (tree / "inner").mkdir(parents=True)
+        (tree / "inner" / "a.py").write_text("def f():\n    pass\n")
+        cache = tmp_path / "idx"
+        settings = replace(Settings(), git=False, cache_dir=str(cache))
+        overrides = {"cache_dir": str(cache), "git": False}
+        return tree.resolve(), settings, overrides, cache
+
+    def test_a_tree_with_no_index_is_not_visited(self, world) -> None:
+        tree, settings, overrides, cache = world
+        found = bootstrap.refresh_indexes(
+            settings, tree, overrides=overrides, create=False
+        )
+        assert found == []
+        assert listing(cache) == set()
+
+    def test_a_stored_index_is_refreshed(self, world) -> None:
+        tree, settings, overrides, _cache = world
+        bootstrap.refresh_indexes(settings, tree, overrides=overrides)
+        found = bootstrap.refresh_indexes(
+            settings, tree, overrides=overrides, create=False
+        )
+        assert found == [tree]
+
+    def test_an_index_above_the_tree_is_refreshed(self, world) -> None:
+        tree, settings, overrides, cache = world
+        bootstrap.refresh_indexes(settings, tree, overrides=overrides)
+        before = listing(cache)
+        found = bootstrap.refresh_indexes(
+            settings, tree / "inner", overrides=overrides, create=False
+        )
+        assert found == [tree / "inner"]
+        assert listing(cache) == before
 
 
 class TestVectorStoreWiring:

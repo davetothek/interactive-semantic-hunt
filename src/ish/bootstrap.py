@@ -1382,6 +1382,7 @@ def refresh_indexes(
     overrides: Mapping[str, Any] | None = None,
     *,
     checkouts: bool = False,
+    create: bool = True,
 ) -> list[Path]:
     """Bring every stored index at or below *root* up to date.
 
@@ -1405,6 +1406,9 @@ def refresh_indexes(
     its own. A folder of names visits the sources and places in it
     alone. Leave out of the result a tree whose server could not be
     reached, and a place that is not there.
+
+    Without *create*, refresh only the indexes that are stored, and
+    build none: a tree with no index is not visited.
     """
     from dataclasses import replace
 
@@ -1431,16 +1435,25 @@ def refresh_indexes(
         local = sorted(t for t in identities if files.mount_of(t) is None)
         # A tree with a config file of its own is a tree, not a folder of
         # indexes, so it keeps an index of its own beside those below it.
-        if not local or (
-            resolved not in local
-            and any(path.is_file() for path in config_names(resolved))
+        if create and (
+            not local
+            or (
+                resolved not in local
+                and any(path.is_file() for path in config_names(resolved))
+            )
         ):
             local = sorted([resolved, *local])
+        elif not local and indexes.covering(resolved, identity[1]) is not None:
+            # The search of the tree refreshes the index above it.
+            local = [resolved]
         trees = [
             *local,
             *(t for t in files.places if t not in local),
             *(t for t in files.roots if t not in local),
         ]
+        if not create:
+            stored = {e.tree for e in known if e.present}
+            trees = [t for t in trees if t in local or t in stored]
     refreshed: list[Path] = []
     for number, tree in enumerate(trees, start=1):
         if tree in files.places and not tree.is_dir():
@@ -1459,7 +1472,7 @@ def refresh_indexes(
         )
         if files.mount_of(tree) is None:
             search = build_search(
-                per_tree, tree, identity=identities.get(tree), create=True
+                per_tree, tree, identity=identities.get(tree), create=create
             )
         else:
             # A server that is down, or an index another process
@@ -1467,7 +1480,7 @@ def refresh_indexes(
             # and the other servers still come up to date.
             tree.mkdir(parents=True, exist_ok=True)
             try:
-                search = build_search(per_tree, tree, files=files, create=True)
+                search = build_search(per_tree, tree, files=files, create=create)
             except StoreBusy as exc:
                 log.warning("Cannot refresh %s: %s", files.url_of(tree), exc)
                 continue

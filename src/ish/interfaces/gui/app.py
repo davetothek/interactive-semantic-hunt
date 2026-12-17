@@ -31,7 +31,6 @@ from pygments.lexers.special import TextLexer
 from pygments.util import ClassNotFound
 
 from ish.application.filters import parse_query
-from ish.application.index import no_index
 from ish.application.ports.chat_store import StoredChat
 from ish.application.ports.chunk_source import ChunkSourceError
 from ish.application.ports.language_model import LanguageModelError
@@ -770,8 +769,8 @@ class Window:
             return
         self._ready = self._stored = True
         if not held:
-            path = self.session.path
-            self.status.set_text(self.session.no_index() or no_index(path))
+            missing = self.session.no_index()
+            self.status.set_text(missing or "The index holds no chunk yet.")
             await self.show_tree_status()
             return
         await self.search_now(self.query.value or "")

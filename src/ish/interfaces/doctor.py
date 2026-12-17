@@ -17,7 +17,6 @@ from pathlib import Path
 from typing import Any
 
 from ish import bootstrap
-from ish.application.index import no_index
 from ish.interfaces import heartbeat, updates
 from ish.interfaces import install as installs
 from ish.interfaces import service as services
@@ -196,9 +195,14 @@ def check_language_model(
 
 
 def check_index(path: Path, session: Any) -> list[Check]:
-    """Say what the stored index of the tree at *path* holds."""
+    """Say what the stored index of the tree at *path* holds.
+
+    Report the tree itself. An indexed source beside it is not its index,
+    and the text of a tree with none comes from the session.
+    """
     try:
-        status = session.status()
+        missing = session.no_index()
+        status = None if missing else session.status()
     except Exception as exc:
         return [
             Check(
@@ -209,12 +213,12 @@ def check_index(path: Path, session: Any) -> list[Check]:
                 ("index", str(path)),
             )
         ]
-    if not status["chunks"]:
+    if status is None or not status["chunks"]:
         return [
             Check(
                 "Index",
                 WARN,
-                no_index(path),
+                missing or f"{path}: the index holds no chunk.",
                 "Or press Refresh in the Trees view of the GUI.",
                 ("index", str(path)),
             )

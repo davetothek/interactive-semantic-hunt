@@ -43,7 +43,11 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   `Ish.refresh()`, which refreshes a stored index alone.
 - A read of a tree with no index shows the text of `Ish.no_index()`,
   which `application.index.no_index()` writes. No interface writes a
-  text of its own for it.
+  text of its own for it, or calls `no_index()` itself.
+- `Ish.stored()` alone decides whether a tree has an index: its own,
+  one below it, or one above it. An indexed source beside the tree is
+  not its index. A search still reads that source, `Ish.reads_beside()`
+  says so, and the CLI exits with 3 for that partial answer.
 
 ## CLI
 
@@ -175,7 +179,9 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   answer. `refresh_index` wakes the thread and returns at once.
 - `index_status` reports what the index holds. It never builds one.
 - A tool that reads starts no watch thread for a tree with no index.
-  Only `refresh_index` starts one there.
+  Only `refresh_index` starts one there. A watch builds an index only
+  for a tree that `refresh_index` named, and refreshes the stored
+  indexes otherwise, through `refresh_indexes(create=False)`.
 - An index another process holds is left out of a search above it, with a
   warning that names it. A search of the held tree itself raises `StoreBusy`.
 - Report a tool failure through `isError`, not a JSON-RPC error.

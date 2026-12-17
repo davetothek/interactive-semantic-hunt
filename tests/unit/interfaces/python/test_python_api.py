@@ -1626,8 +1626,29 @@ class TestAReadBuildsNoIndex:
     def test_a_run_in_memory_always_has_an_index(self, project: Path) -> None:
         assert _ish(project).no_index() is None
 
-    def test_a_source_beside_the_tree_is_an_index(self, ish: Ish, monkeypatch) -> None:
+    def test_a_source_beside_the_tree_is_not_its_index(
+        self, ish: Ish, monkeypatch
+    ) -> None:
+        """A place beside the tree made every tree read as indexed."""
         monkeypatch.setattr(
             bootstrap, "sources_beside", lambda *args: {Path("/s"): Path("/s.db")}
         )
-        assert ish.no_index() is None
+        assert ish.no_index() is not None
+        assert ish.reads_beside() is True
+
+    def test_no_source_is_read_beside_a_tree_alone(self, ish: Ish) -> None:
+        assert ish.reads_beside() is False
+
+    def test_a_run_in_memory_reads_nothing_beside(self, project: Path) -> None:
+        assert _ish(project).reads_beside() is False
+
+    def test_a_tree_that_ish_serve_keeps_is_being_built(
+        self, ish: Ish, monkeypatch
+    ) -> None:
+        """The text asked for a second build while the server ran the first."""
+        from ish.application.index import no_index
+
+        status = heartbeat.Status(tree=ish.path, pid=7, updated=time.time())
+        monkeypatch.setattr(Ish, "kept_by", lambda self: status)
+        assert ish.no_index() == no_index(ish.path, building=True)
+        assert "ish-serve is building it" in (ish.no_index() or "")
