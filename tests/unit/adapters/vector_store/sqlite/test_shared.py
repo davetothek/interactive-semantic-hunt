@@ -18,9 +18,9 @@ from ish.adapters.vector_store.sqlite import (
     SCHEMA_VERSION,
     SqliteVectorStore,
 )
-from ish.application.ports.vector_store import FileStamp
 from ish.application.ranking import rank
 from ish.domain.chunk import Chunk
+from ish.domain.stamp import FileStamp
 
 STAMP = FileStamp(mtime_ns=1, size=1)
 MODEL = "model-a"

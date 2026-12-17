@@ -51,7 +51,6 @@ from ish.application.ports.link import LinkResolver
 from ish.application.ports.parser import Parser
 from ish.application.ports.vector_store import (
     STALE,
-    FileStamp,
     ResultFilter,
     VectorReader,
     VectorStore,
@@ -63,6 +62,7 @@ from ish.application.scan import Scan
 from ish.application.search import Search
 from ish.application.select_stores import select_stores
 from ish.domain.chunk import Chunk
+from ish.domain.stamp import FileStamp
 from ish.paths import config_dir, data_dir
 from ish.runtime import runtime_dir
 from ish.settings import (

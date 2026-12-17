@@ -15,7 +15,7 @@ from ish.adapters.file_source.git import source as source_module
 from ish.adapters.file_source.git._protocol import pkt
 from ish.adapters.file_source.git._transport import AGENT, HttpGit
 from ish.application.ports.file_source import FileSource, FileSourceError
-from ish.application.ports.vector_store import FileStamp
+from ish.domain.stamp import FileStamp
 from tests.unit.adapters.file_source.git.local_server import LocalServer, Repository
 from tests.unit.adapters.file_source.git.test_pack import pack_of_objects
 from tests.unit.adapters.file_source.git.test_transport import basic, refusal

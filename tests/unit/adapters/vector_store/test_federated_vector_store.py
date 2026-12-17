@@ -4,9 +4,10 @@ from pathlib import Path
 
 from ish.adapters.vector_store.federated import FederatedReader
 from ish.adapters.vector_store.pure_python import PurePythonVectorStore
-from ish.application.ports.vector_store import FileStamp, VectorReader, VectorStore
+from ish.application.ports.vector_store import VectorReader, VectorStore
 from ish.application.ranking import rank
 from ish.domain.chunk import Chunk
+from ish.domain.stamp import FileStamp
 
 STAMP = FileStamp(mtime_ns=1, size=1)
 

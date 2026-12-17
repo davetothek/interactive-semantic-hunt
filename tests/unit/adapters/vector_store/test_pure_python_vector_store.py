@@ -8,9 +8,9 @@ from ish.adapters.vector_store.pure_python import (
     PurePythonVectorStore,
     cosine_similarity,
 )
-from ish.application.ports.vector_store import FileStamp
 from ish.application.ranking import rank
 from ish.domain.chunk import Chunk
+from ish.domain.stamp import FileStamp
 
 STAMP = FileStamp(mtime_ns=1, size=1)
 
