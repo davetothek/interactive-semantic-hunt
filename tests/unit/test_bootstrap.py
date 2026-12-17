@@ -1112,7 +1112,7 @@ class TestRefreshIndexes:
     def _settings(self) -> Settings:
         return Settings(git=False)
 
-    def test_refreshes_each_indexbelow_of(self, nested: Path, offline) -> None:
+    def test_refreshes_each_index_below(self, nested: Path, offline) -> None:
         settings = self._settings()
         # Build one index per subdirectory, the way naming each does.
         for sub in ("a", "b"):
@@ -1460,7 +1460,7 @@ class TestStoredTrees:
         )
         assert found == {nested.resolve(): Path("/tmp/repo")}
 
-    def test_a_parent_gives_each_stored_treebelow_of(
+    def test_a_parent_gives_each_stored_tree_below(
         self, nested: Path, monkeypatch
     ) -> None:
         monkeypatch.setattr(
