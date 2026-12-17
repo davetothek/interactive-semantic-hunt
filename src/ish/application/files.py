@@ -147,6 +147,18 @@ class Files:
         spot = self._base.joinpath(*named.parts)
         return spot if self.virtual(spot) else None
 
+    def find(self, path: Path) -> Path | None:
+        """Return the path a person gave, on the disk or by the name of a source.
+
+        A path on the disk comes first. A relative path that starts with
+        the name of a source names a place in it, such as ``specs/docs``,
+        and a folder of names, such as ``hwe``, names every source in
+        it. Return None for a path that is neither.
+        """
+        if path.exists():
+            return path
+        return self.locate(path)
+
     def labels_of(self, path: Path) -> frozenset[str]:
         """Return the labels of *path*: those of every root that holds it.
 

@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from ish import bootstrap
+from ish.application import stored
 from ish.application.progress import Progress
 from ish.interfaces import heartbeat
 from ish.interfaces.python import api
@@ -1751,7 +1752,7 @@ class TestAReadBuildsNoIndex:
     ) -> None:
         """A place beside the tree made every tree read as indexed."""
         monkeypatch.setattr(
-            bootstrap, "sources_beside", lambda *args: {Path("/s"): Path("/s.db")}
+            stored, "sources_beside", lambda *args, **kw: {Path("/s"): Path("/s.db")}
         )
         assert ish.no_index() is not None
         assert ish.reads_beside() is True

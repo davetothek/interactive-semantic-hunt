@@ -8,6 +8,7 @@ import pytest
 
 from ish import bootstrap
 from ish.adapters.parser import PARSERS
+from ish.application import stored
 from ish.application.globs import SourceGlobs
 from ish.application.ports.parser import Parser
 from ish.application.ports.vector_store import StoreBusy
@@ -23,6 +24,17 @@ from ish.settings import (
     load_settings,
 )
 from tests.index_files import listing
+
+
+def _below(catalog, path: Path) -> dict[Path, Path]:
+    """Map each tree the catalog lists at or below *path* to its index file."""
+    return {e.tree: e.path for e in stored.below(catalog.entries(), path)}
+
+
+def _covering(catalog, path: Path, checkout: Path | None = None):
+    """Return the tree and the index file that cover *path*, or None."""
+    found = stored.covering(catalog.entries(), path, checkout)
+    return None if found is None else (found.tree, found.path)
 
 
 def test_default_embedder_is_registered() -> None:
@@ -524,14 +536,29 @@ class TestVectorStoreWiring:
             ranker=rank,
         ).close()
 
-        from_main = {e.tree for e in bootstrap.indexes_for(catalog, main)}
+        from_main = {
+            e.tree
+            for e in stored.indexes_for(
+                catalog.entries(), main, bootstrap.repository_identity(main)
+            )
+        }
         assert from_main == {
             (main / "src").resolve(),
             (main / "vendor" / "lib").resolve(),
         }
-        from_worktree = [e.tree for e in bootstrap.indexes_for(catalog, worktree)]
+        from_worktree = [
+            e.tree
+            for e in stored.indexes_for(
+                catalog.entries(), worktree, bootstrap.repository_identity(worktree)
+            )
+        ]
         assert from_worktree == [(worktree / "src").resolve()]
-        from_above = [e.tree for e in bootstrap.indexes_for(catalog, tmp_path)]
+        from_above = [
+            e.tree
+            for e in stored.indexes_for(
+                catalog.entries(), tmp_path, bootstrap.repository_identity(tmp_path)
+            )
+        ]
         assert set(from_above) == {
             (main / "src").resolve(),
             (worktree / "src").resolve(),
@@ -587,7 +614,9 @@ class TestVectorStoreWiring:
         SqliteVectorStore(
             indexes / "old.db", model_id="m", root=(repo / "src").resolve(), ranker=rank
         ).close()
-        found = bootstrap.indexes_for(IndexCatalog(indexes), repo)
+        found = stored.indexes_for(
+            IndexCatalog(indexes).entries(), repo, bootstrap.repository_identity(repo)
+        )
         assert [e.tree for e in found] == [(repo / "src").resolve()]
 
     def test_outside_a_repository_nothing_is_recorded(self, tmp_path) -> None:
@@ -786,7 +815,7 @@ class TestIndexDiscovery:
         self._make(indexes, "sub", project / "sub")
 
         settings = replace(Settings(), cache_dir=str(indexes))
-        found = bootstrap.catalog(settings).below(project)
+        found = _below(bootstrap.catalog(settings), project)
         assert set(found) == {project / "sub"}
 
     def test_ignores_an_unrelated_tree(self, tmp_path) -> None:
@@ -799,7 +828,7 @@ class TestIndexDiscovery:
         self._make(indexes, "other", tmp_path / "b")
 
         settings = replace(Settings(), cache_dir=str(indexes))
-        assert bootstrap.catalog(settings).below(tmp_path / "a") == {}
+        assert _below(bootstrap.catalog(settings), tmp_path / "a") == {}
 
     def test_finds_the_path_itself(self, tmp_path) -> None:
         from dataclasses import replace
@@ -811,13 +840,13 @@ class TestIndexDiscovery:
         self._make(indexes, "self", project)
 
         settings = replace(Settings(), cache_dir=str(indexes))
-        assert set(bootstrap.catalog(settings).below(project)) == {project}
+        assert set(_below(bootstrap.catalog(settings), project)) == {project}
 
     def test_no_index_directory(self, tmp_path) -> None:
         from dataclasses import replace
 
         settings = replace(Settings(), cache_dir=str(tmp_path / "absent"))
-        assert bootstrap.catalog(settings).below(tmp_path) == {}
+        assert _below(bootstrap.catalog(settings), tmp_path) == {}
 
     def test_a_file_without_a_root_is_skipped(self, tmp_path) -> None:
         from dataclasses import replace
@@ -829,7 +858,7 @@ class TestIndexDiscovery:
         SqliteVectorStore(indexes / "anon.db", model_id="m", ranker=rank).close()
 
         settings = replace(Settings(), cache_dir=str(indexes))
-        assert bootstrap.catalog(settings).below(tmp_path) == {}
+        assert _below(bootstrap.catalog(settings), tmp_path) == {}
 
 
 class TestFederatedWiring:
@@ -1188,7 +1217,7 @@ class TestRefreshIndexes:
         """Each child writes to its own index, so federation must be off."""
         settings = self._settings()
         bootstrap.refresh_indexes(settings, nested / "a", create=True)
-        found = bootstrap.catalog(settings).below(nested)
+        found = _below(bootstrap.catalog(settings), nested)
         assert list(found) == [nested / "a"]
 
     def test_the_checkouts_of_the_repository_join_on_request(
@@ -1434,7 +1463,12 @@ class TestStoredTrees:
 
     def test_a_tree_with_nothing_stored_is_itself(self, nested: Path) -> None:
         settings = Settings(git=False)
-        found = bootstrap.stored_trees(settings, nested, (Path("/tmp/repo"), None))
+        found = stored.stored_trees(
+            bootstrap.catalog(settings).entries(),
+            nested,
+            (Path("/tmp/repo"), None),
+            federate=settings.federate,
+        )
         assert found == {nested.resolve(): Path("/tmp/repo")}
 
     def test_a_parent_gives_each_stored_tree_below(
@@ -1449,13 +1483,24 @@ class TestStoredTrees:
         )
         search.build_index(nested / "child")
         search.close()
-        assert list(bootstrap.stored_trees(settings, nested)) == [
-            (nested / "child").resolve()
-        ]
+        found = stored.stored_trees(
+            bootstrap.catalog(settings).entries(),
+            nested,
+            bootstrap.repository_identity(nested),
+            federate=settings.federate,
+        )
+        assert list(found) == [(nested / "child").resolve()]
 
-    def test_no_cache_reads_the_tree_alone(self, nested: Path) -> None:
+    def test_no_cache_reads_the_tree_alone(self, nested: Path, monkeypatch) -> None:
+        from ish.interfaces.python import api
+
+        seen = []
+        monkeypatch.setattr(
+            api.heartbeat, "keepers", lambda trees, **kw: seen.append(trees)
+        )
         settings = Settings(git=False, no_cache=True)
-        assert bootstrap.stored_trees(settings, nested) == {nested.resolve(): None}
+        api.Ish(nested, settings=settings).keepers()
+        assert seen == [{nested.resolve(): None}]
 
 
 class TestCoveringIndex:
@@ -1498,12 +1543,12 @@ class TestCoveringIndex:
 
     def test_a_covering_index_is_found(self, tree: Path, offline) -> None:
         self._index(tree)
-        found = bootstrap.catalog(Settings()).covering(tree / "inner")
+        found = _covering(bootstrap.catalog(Settings()), tree / "inner")
         assert found is not None and found[0] == tree
 
     def test_nothing_covers_the_tree_itself(self, tree: Path, offline) -> None:
         self._index(tree)
-        assert bootstrap.catalog(Settings()).covering(tree) is None
+        assert _covering(bootstrap.catalog(Settings()), tree) is None
 
     def test_no_second_index_is_created(self, tree: Path, offline) -> None:
         self._index(tree)

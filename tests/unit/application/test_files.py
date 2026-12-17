@@ -182,6 +182,13 @@ class TestFolders:
         assert files.locate(Path("swe")) is None
         assert files.locate(Path("/data/ish/trees/swe")) is None
 
+    def test_find_reads_the_disk_first(self, files, tmp_path) -> None:
+        """A directory of the name of a source is the directory, not the source."""
+        (tmp_path / "hwe").mkdir()
+        assert files.find(tmp_path / "hwe") == tmp_path / "hwe"
+        assert files.find(Path("hwe/fw")) == self.BASE / "hwe/fw"
+        assert files.find(Path("swe")) is None
+
     def test_with_no_source_nothing_is_on_a_server(self) -> None:
         assert not Files().virtual(Path("hwe"))
         assert Files().locate(Path("hwe")) is None
