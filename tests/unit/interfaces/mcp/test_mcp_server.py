@@ -2110,9 +2110,49 @@ class TestATreeBesideAnIndexedPlace:
 
         tools, tree, index = world
         before = listing(index)
-        assert tools.search({"query": "walrus"}) == no_index(tree.resolve())
+        found = tools.search({"query": "walrus"})
+        # The search answers from the place, and says the tree has no index.
+        assert "penguin" in found
+        assert found.splitlines()[-1] == no_index(tree.resolve())
         assert tools._watchers == []
         assert new_files(index, before) == set()
+
+    def test_index_status_reports_the_tree_itself(self, world) -> None:
+        """index_status counted the chunk of the place as the index of the tree."""
+        from ish.application.index import no_index
+
+        tools, tree, _index = world
+        status = tools.index_status({"path": str(tree)})
+        assert "  chunks   : 0\n" in status
+        assert "  files    : 0 with chunks" in status
+        assert "  languages: none" in status
+        assert f"  index    : {no_index(tree.resolve())}" in status
+        assert "  beside   : 1 chunks in 1 files" in status
+        assert "  file     :" not in status
+
+    def test_the_tools_that_answer_give_the_place_and_a_note(
+        self, world, monkeypatch
+    ) -> None:
+        from ish.application.answer import Answer
+        from ish.application.index import no_index
+
+        tools, tree, _index = world
+        note = no_index(tree.resolve())
+        found = json.loads(tools.sources({"query": "walrus"}))
+        assert found["note"] == note
+        assert [s["symbol"] for s in found["sources"]] == ["penguin"]
+        session = tools._session_for(tree.resolve())
+        monkeypatch.setattr(
+            session,
+            "ask",
+            lambda question, **kw: Answer(parts=(), covered=False, sources=()),
+        )
+        assert json.loads(tools.ask({"question": "walrus?"}))["note"] == note
+
+    def test_about_and_index_exists_count_the_tree_itself(self, world) -> None:
+        tools, _tree, _index = world
+        assert json.loads(tools.index_exists({})) == {"exists": False, "chunks": 0}
+        assert json.loads(tools.about({}))["here"]["chunks"] == 0
 
     def test_a_watch_of_another_tree_builds_no_index_of_it(self, world) -> None:
         from tests.index_files import listing, new_files
@@ -2124,6 +2164,20 @@ class TestATreeBesideAnIndexedPlace:
         # stored. Run its round at once rather than wait for the timer.
         tools._refresh_once(resolved)
         assert new_files(index, before) == set()
+
+    def test_only_a_named_watch_asks_to_build(self, world, monkeypatch) -> None:
+        tools, tree, _index = world
+        resolved = tree.resolve()
+        asked: list[bool] = []
+        monkeypatch.setattr(
+            bootstrap,
+            "refresh_indexes",
+            lambda *a, create=False, **k: asked.append(create) or [],
+        )
+        tools._refresh_once(resolved)
+        tools._builds.add(resolved)
+        tools._refresh_once(resolved)
+        assert asked == [False, True]
 
     def test_refresh_index_builds_it(self, world) -> None:
         tools, tree, index = world

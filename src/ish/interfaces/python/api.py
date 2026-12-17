@@ -24,7 +24,7 @@ import re
 import threading
 import uuid
 from collections.abc import Callable, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from types import TracebackType
 from typing import TYPE_CHECKING, Any
@@ -109,6 +109,28 @@ def checks(
         "judge": reranker if cheap else model,
         "repairs": max(settings.repair_turns, 0),
     }
+
+
+@dataclass(frozen=True)
+class Reach:
+    """What a read of a tree reaches.
+
+    *missing* is the text of a tree with no index, or None. *beside*
+    says that a search still reads an indexed source beside the tree.
+    """
+
+    missing: str | None = None
+    beside: bool = False
+
+    @property
+    def partial(self) -> bool:
+        """Return True for an answer from the sources beside a tree with no index."""
+        return self.missing is not None and self.beside
+
+    @property
+    def empty(self) -> bool:
+        """Return True when a read of the tree reaches no index at all."""
+        return self.missing is not None and not self.beside
 
 
 LISTINGS = ("sources", "labels", "types")
@@ -347,8 +369,17 @@ class Ish:
         return held
 
     def held(self) -> int:
-        """Return how many chunks the index holds now, without refreshing it."""
+        """Return how many chunks the index of this tree holds, without refreshing.
+
+        Return 0 for a tree with no index, whatever a source beside it holds.
+        """
+        if not self._has_index():
+            return 0
         return self._use_case.held()
+
+    def _has_index(self) -> bool:
+        """Return True when the tree has an index: in memory, or ``stored()``."""
+        return self.settings.no_cache or self.stored()
 
     def stored(self) -> bool:
         """Return True when a stored index reaches this tree.
@@ -376,7 +407,7 @@ class Ish:
         Name the ``ish-serve`` that keeps the tree, because it builds
         the index now.
         """
-        if self.settings.no_cache or self.stored():
+        if self._has_index():
             return None
         on_a_server = self.files.virtual(self.path)
         building = not on_a_server and self.kept_by() is not None
@@ -392,6 +423,16 @@ class Ish:
                 self.settings, self.path, self.files, indexes.entries()
             )
         )
+
+    def reach(self) -> "Reach":
+        """Return what a read of this tree reaches, for every interface.
+
+        A tree with an index gives a full answer. A tree with none gives
+        a partial answer from the indexed sources beside it, or nothing.
+        Both carry the text of ``no_index()``.
+        """
+        missing = self.no_index()
+        return Reach(missing, missing is not None and self.reads_beside())
 
     def warm(self) -> None:
         """Load the model before the first query waits on it.
@@ -414,7 +455,9 @@ class Ish:
         none, so refreshing means visiting each tree in turn.
         """
         self.close()
-        return bootstrap.refresh_indexes(self.settings, self.path, on_progress)
+        return bootstrap.refresh_indexes(
+            self.settings, self.path, on_progress, create=True
+        )
 
     # ------------------------------------------------------------------
     # Reading
@@ -863,8 +906,23 @@ class Ish:
         first held the caller for as long as the index run took, and
         reported nothing while it ran. Call ``index()`` for fresh
         numbers.
+
+        Report the tree itself. A tree with no index counts no chunk and
+        no file, carries the text of ``no_index()`` in ``missing``, and
+        names what the sources beside it hold in ``beside``.
         """
+        missing = self.no_index()
         chunks = self._use_case.all_chunks()
+        beside: dict[str, int] = {}
+        if missing is not None:
+            # A source beside the tree is not its index. Name what it
+            # holds apart, and count nothing for the tree.
+            if chunks:
+                beside = {
+                    "chunks": len(chunks),
+                    "files": len({chunk.path for chunk in chunks}),
+                }
+            chunks = []
         sort_into = self._words.categorize
         languages: dict[str, int] = {}
         kinds: dict[str, int] = {}
@@ -875,7 +933,7 @@ class Ish:
         with_chunks = {chunk.path for chunk in chunks}
         # A file read and found to hold nothing looks indexed and is
         # not searchable. Count it, so the gap has a name.
-        read = set(self._use_case.indexed_paths())
+        read = set(self._use_case.indexed_paths()) if missing is None else set()
         return {
             "path": self.path,
             "chunks": len(chunks),
@@ -890,6 +948,10 @@ class Ish:
                 {"path": entry.path, "holds": entry.holds}
                 for entry in parse_grepable(self.settings.grepable)
             ],
+            # The text of a tree with no index, which a caller shows as it is.
+            "missing": missing,
+            # What the indexed sources beside a tree with no index hold.
+            "beside": beside,
         }
 
     def listing(

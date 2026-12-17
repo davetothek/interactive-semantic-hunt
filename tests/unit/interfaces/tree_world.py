@@ -65,7 +65,7 @@ def make_world(
     if link:
         entry += f"={link}"
     settings = Settings(git=False, sources=(entry,))
-    bootstrap.refresh_indexes(settings, project)
+    bootstrap.refresh_indexes(settings, project, create=True)
     return World(project, settings, source)
 
 
@@ -121,7 +121,7 @@ def make_folders(
         (local / "top.py").write_text("def top_watchdog():\n    return 3\n")
         entries += (f"hwe/local={local}",)
     settings = Settings(git=False, sources=entries)
-    bootstrap.refresh_indexes(settings, project)
+    bootstrap.refresh_indexes(settings, project, create=True)
     return Folders(project, settings, local)
 
 

@@ -46,8 +46,18 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   text of its own for it, or calls `no_index()` itself.
 - `Ish.stored()` alone decides whether a tree has an index: its own,
   one below it, or one above it. An indexed source beside the tree is
-  not its index. A search still reads that source, `Ish.reads_beside()`
-  says so, and the CLI exits with 3 for that partial answer.
+  not its index.
+- `Ish.status()` and `Ish.held()` report the tree itself. A tree with no
+  index counts no chunk and no file, and its status carries the shared
+  text in `missing` and what the sources beside it hold in `beside`.
+  A caller shows what the session gives, and decides nothing again.
+- `Ish.reach()` alone decides a partial answer: a tree with no index,
+  read through the indexed sources beside it. Every interface asks it.
+  A partial answer gives the results of those sources and the shared
+  text with them: the CLI on stderr with exit 3, the picker and the
+  window in their status, `search_code` as its last line, and `ask`,
+  `chat`, and `sources` as `note`. A reach with no source gives the
+  text alone: exit 1 on the CLI, and a tool error on MCP.
 
 ## CLI
 

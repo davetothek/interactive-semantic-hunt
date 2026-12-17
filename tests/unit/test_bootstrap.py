@@ -288,7 +288,9 @@ class TestAReadCreatesNoIndex:
         (tree / "a.py").write_text("def f():\n    pass\n")
         settings = self._settings(tmp_path)
         overrides = {"cache_dir": settings.cache_dir, "git": False}
-        refreshed = bootstrap.refresh_indexes(settings, tree, overrides=overrides)
+        refreshed = bootstrap.refresh_indexes(
+            settings, tree, overrides=overrides, create=True
+        )
         assert refreshed == [tree.resolve()]
         assert list((tmp_path / "idx").glob("*.db"))
 
@@ -323,7 +325,7 @@ class TestARefreshThatBuildsNothing:
 
     def test_a_stored_index_is_refreshed(self, world) -> None:
         tree, settings, overrides, _cache = world
-        bootstrap.refresh_indexes(settings, tree, overrides=overrides)
+        bootstrap.refresh_indexes(settings, tree, overrides=overrides, create=True)
         found = bootstrap.refresh_indexes(
             settings, tree, overrides=overrides, create=False
         )
@@ -331,7 +333,7 @@ class TestARefreshThatBuildsNothing:
 
     def test_an_index_above_the_tree_is_refreshed(self, world) -> None:
         tree, settings, overrides, cache = world
-        bootstrap.refresh_indexes(settings, tree, overrides=overrides)
+        bootstrap.refresh_indexes(settings, tree, overrides=overrides, create=True)
         before = listing(cache)
         found = bootstrap.refresh_indexes(
             settings, tree / "inner", overrides=overrides, create=False
@@ -1296,7 +1298,7 @@ class TestRefreshIndexes:
             search.build_index(nested / sub)
             search.close()
 
-        refreshed = bootstrap.refresh_indexes(settings, nested)
+        refreshed = bootstrap.refresh_indexes(settings, nested, create=True)
         assert refreshed == [nested / "a", nested / "b"]
 
     def test_a_refresh_picks_up_a_new_file(self, nested: Path, offline) -> None:
@@ -1308,7 +1310,7 @@ class TestRefreshIndexes:
         search.close()
 
         (nested / "a" / "three.py").write_text("def three():\n    pass\n")
-        bootstrap.refresh_indexes(settings, nested)
+        bootstrap.refresh_indexes(settings, nested, create=True)
 
         after = bootstrap.build_search(
             replace(settings, federate=False), nested / "a", create=True
@@ -1334,7 +1336,7 @@ class TestRefreshIndexes:
         (nested / ".ish").mkdir()
         (nested / ".ish" / "config.toml").write_text("git = false\n")
 
-        refreshed = bootstrap.refresh_indexes(settings, nested)
+        refreshed = bootstrap.refresh_indexes(settings, nested, create=True)
         assert refreshed == [nested, nested / "a"]
 
     def test_a_folder_of_indexes_gets_no_index_of_its_own(
@@ -1347,16 +1349,20 @@ class TestRefreshIndexes:
         )
         search.build_index(nested / "a")
         search.close()
-        assert bootstrap.refresh_indexes(settings, nested) == [nested / "a"]
+        assert bootstrap.refresh_indexes(settings, nested, create=True) == [
+            nested / "a"
+        ]
 
     def test_a_tree_with_no_index_refreshes_itself(self, nested: Path, offline) -> None:
         """Naming a tree that has none builds one, rather than doing nothing."""
-        assert bootstrap.refresh_indexes(self._settings(), nested) == [nested]
+        assert bootstrap.refresh_indexes(self._settings(), nested, create=True) == [
+            nested
+        ]
 
     def test_refreshing_does_not_recurse(self, nested: Path, offline) -> None:
         """Each child writes to its own index, so federation must be off."""
         settings = self._settings()
-        bootstrap.refresh_indexes(settings, nested / "a")
+        bootstrap.refresh_indexes(settings, nested / "a", create=True)
         found = bootstrap.catalog(settings).below(nested)
         assert list(found) == [nested / "a"]
 
@@ -1384,10 +1390,12 @@ class TestRefreshIndexes:
             search.build_index(tree)
             search.close()
 
-        assert bootstrap.refresh_indexes(settings, nested) == [nested / "a"]
-        assert bootstrap.refresh_indexes(settings, nested, checkouts=True) == sorted(
-            [nested / "a", other]
-        )
+        assert bootstrap.refresh_indexes(settings, nested, create=True) == [
+            nested / "a"
+        ]
+        assert bootstrap.refresh_indexes(
+            settings, nested, checkouts=True, create=True
+        ) == sorted([nested / "a", other])
 
 
 class TestRefreshReadsEachTreeConfig:
@@ -1455,7 +1463,7 @@ class TestRefreshReadsEachTreeConfig:
         assert self._index_child(nested) > 0
 
         parent = load_settings(start=nested, environ={})
-        bootstrap.refresh_indexes(parent, nested)
+        bootstrap.refresh_indexes(parent, nested, create=True)
 
         search = bootstrap.build_search(
             replace(parent, federate=False), nested / "child", create=True
@@ -1469,7 +1477,7 @@ class TestRefreshReadsEachTreeConfig:
         """A flag beats a config file, for the tree as for the parent."""
         self._index_child(nested)
         parent = load_settings(start=nested, environ={})
-        bootstrap.refresh_indexes(parent, nested, overrides={"git": True})
+        bootstrap.refresh_indexes(parent, nested, overrides={"git": True}, create=True)
 
         search = bootstrap.build_search(
             replace(parent, federate=False), nested / "child", create=True
@@ -2514,7 +2522,7 @@ class TestTreesOnAServer:
         self, project, server, offline
     ) -> None:
         settings = self.settings()
-        refreshed = bootstrap.refresh_indexes(settings, project)
+        refreshed = bootstrap.refresh_indexes(settings, project, create=True)
         assert refreshed == [project, self.root()]
         assert self.root().is_dir()
         assert list(self.root().iterdir()) == []
@@ -2529,7 +2537,7 @@ class TestTreesOnAServer:
         self, project, server, offline
     ) -> None:
         settings = self.settings()
-        bootstrap.refresh_indexes(settings, project)
+        bootstrap.refresh_indexes(settings, project, create=True)
         search = bootstrap.build_search(settings, project / "a", create=True)
         paths = {m.chunk.path for m in search.search("watchdog", limit=10)}
         search.close()
@@ -2539,7 +2547,7 @@ class TestTreesOnAServer:
         self, project, server, offline
     ) -> None:
         settings = self.settings()
-        bootstrap.refresh_indexes(settings, project)
+        bootstrap.refresh_indexes(settings, project, create=True)
         search = bootstrap.build_search(settings, self.root(), create=True)
         paths = {c.path for c in search.all_chunks()}
         search.close()
@@ -2550,7 +2558,7 @@ class TestTreesOnAServer:
     ) -> None:
         server.put("top.md", b"# Top\n\nThe watchdog.\n")
         settings = self.settings()
-        bootstrap.refresh_indexes(settings, project)
+        bootstrap.refresh_indexes(settings, project, create=True)
         search = bootstrap.build_search(settings, self.root() / "docs", create=True)
         paths = {m.chunk.path for m in search.search("watchdog", limit=10)}
         search.close()
@@ -2592,7 +2600,7 @@ class TestTreesOnAServer:
     ) -> None:
         server.down = True
         with caplog.at_level("WARNING"):
-            refreshed = bootstrap.refresh_indexes(self.settings(), project)
+            refreshed = bootstrap.refresh_indexes(self.settings(), project, create=True)
         assert refreshed == [project]
         assert f"Cannot refresh {server.url}" in caplog.text
 
@@ -2608,7 +2616,9 @@ class TestTreesOnAServer:
 
         monkeypatch.setattr(bootstrap, "build_search", busy)
         with caplog.at_level("WARNING"):
-            assert bootstrap.refresh_indexes(self.settings(), project) == [project]
+            assert bootstrap.refresh_indexes(self.settings(), project, create=True) == [
+                project
+            ]
         assert "held" in caplog.text
 
     def test_a_tree_of_this_machine_that_fails_still_stops_the_refresh(
@@ -2621,7 +2631,7 @@ class TestTreesOnAServer:
 
         monkeypatch.setattr(Search, "build_index", broken)
         with pytest.raises(PermissionError):
-            bootstrap.refresh_indexes(self.settings(), project)
+            bootstrap.refresh_indexes(self.settings(), project, create=True)
 
     def test_a_held_index_of_a_tree_is_left_out_of_a_search(
         self, project, server, offline, monkeypatch, caplog
@@ -2629,7 +2639,7 @@ class TestTreesOnAServer:
         from ish.adapters.vector_store import sqlite
 
         settings = self.settings()
-        bootstrap.refresh_indexes(settings, project)
+        bootstrap.refresh_indexes(settings, project, create=True)
         real = sqlite.SqliteVectorStore
 
         def held(path, *args, root=None, **kwargs):
@@ -2657,7 +2667,7 @@ class TestTreesOnAServer:
             )
             search.build_index(project / sub)
             search.close()
-        bootstrap.refresh_indexes(settings, project / "a")
+        bootstrap.refresh_indexes(settings, project / "a", create=True)
         search = bootstrap.build_search(settings, project, create=True)
         paths = {m.chunk.path for m in search.search("watchdog", limit=10)}
         search.close()

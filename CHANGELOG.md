@@ -24,8 +24,14 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   and exit with 3, so a script can tell a partial answer from a full
   one. `ish ask` still exits with 2 when the documents do not cover
   the question.
-- `ish doctor` reports the index of the tree itself. An indexed source
-  beside the tree no longer counts as the index of the tree.
+- `ish doctor`, `index_status`, `about`, `index_exists`, and the tree
+  status of the GUI report the index of the tree itself. An indexed
+  source beside the tree no longer counts as the index of the tree.
+  `index_status` names what such a source holds on a line of its own.
+- For a tree with no index beside an indexed source, the MCP tools
+  `search_code`, `ask`, `chat`, and `sources` answer from the source, as
+  the CLI does, and say that the tree itself has no index: in the last
+  line of `search_code`, and in the `note` of the JSON reply.
 
 ## 0.19.1 - 2026-12-16
 

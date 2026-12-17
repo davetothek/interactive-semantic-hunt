@@ -420,18 +420,20 @@ class IshTools:
         thread.start()
         return thread
 
-    def _reading(self, root: Path) -> Ish:
-        """Return the session for *root*, kept current when it has an index.
+    def _reading(self, root: Path) -> tuple[Ish, str | None]:
+        """Return the session for *root*, and the text of a partial answer.
 
-        Raise ``ValueError`` with the text of ``Ish.no_index()`` for a tree
-        with no index. A read builds none, and the client shows the text.
+        Keep the tree current when it has an index. Ask ``Ish.reach()``:
+        raise ``ValueError`` with the text of a tree that reaches no
+        index, and return the text beside the session for an answer from
+        the sources beside a tree with no index. A read builds none.
         """
         session = self._session_for(root)
         self._keep_current(root, session)
-        missing = session.no_index()
-        if missing is not None:
-            raise ValueError(missing)
-        return session
+        reach = session.reach()
+        if reach.empty:
+            raise ValueError(reach.missing)
+        return session, reach.missing
 
     def _session_for(self, root: Path) -> Ish:
         """Return the session for *root*, opening it on first use."""
@@ -454,16 +456,17 @@ class IshTools:
         root = self._resolve(arguments.get("path"))
         limit = int(arguments.get("limit") or self._settings.limit)
 
-        session = self._session_for(root)
-        self._keep_current(root, session)
-        missing = session.no_index()
-        if missing is not None:
-            return missing
+        try:
+            session, note = self._reading(root)
+        except ValueError as exc:
+            return str(exc)
         # The session reads `lang:cpp type:doc` out of the query itself,
         # so an editor can pass the line as typed.
         results = session.search(query, limit, **narrowing_of(arguments))
         if not results:
-            return f"{NO_RESULTS} {query!r} under {root}."
+            return "\n".join(
+                [f"{NO_RESULTS} {query!r} under {root}.", *([note] if note else [])]
+            )
 
         # Write each path from the directory asked about. A caller in
         # another directory resolves it against that one, and the
@@ -488,7 +491,8 @@ class IshTools:
                     matched=matched,
                 )
             )
-        return "\n".join(lines)
+        # A partial answer says, after its results, that the tree has no index.
+        return "\n".join([*lines, *([note] if note else [])])
 
     def ask(self, arguments: Mapping[str, Any]) -> str:
         """Answer a question from the chunks a search finds, as JSON.
@@ -502,7 +506,7 @@ class IshTools:
         if not question:
             raise ValueError("The 'question' argument is required.")
         root = self._resolve(arguments.get("path"))
-        session = self._reading(root)
+        session, note = self._reading(root)
         brief = bool(arguments.get("brief"))
         answer = session.ask(
             question,
@@ -519,7 +523,7 @@ class IshTools:
             base=root,
             files=session.files,
         )
-        return json.dumps(reply, ensure_ascii=False)
+        return json.dumps(_noted(reply, note), ensure_ascii=False)
 
     def _with_source(self, tool: Tool) -> Tool:
         """Return *tool* with a ``source`` argument, when it reads either place."""
@@ -562,7 +566,7 @@ class IshTools:
         Read what is stored, and start no index and no refresh.
         """
         session = self._session_for(root)
-        chunks = session.held() if session.stored() else 0
+        chunks = session.held()
         held: dict[str, Any] = {"about": session.settings.about, "chunks": chunks}
         if chunks:
             for kind in ("types", "labels"):
@@ -603,7 +607,7 @@ class IshTools:
         if wanted == "server":
             return "server"
         session = self._session_for(self._resolve(arguments.get("path")))
-        return "here" if session.stored() and session.held() > 0 else "server"
+        return "here" if session.held() > 0 else "server"
 
     def _routed(
         self, name: str, here: Callable[[Mapping[str, Any]], str]
@@ -632,12 +636,12 @@ class IshTools:
         and ``searched``, the queries this turn searched for.
         """
         root = self._resolve(arguments.get("path"))
-        session = self._reading(root)
+        session, note = self._reading(root)
         named, turn = self._chats.turn(session, arguments, chat_narrowing(arguments))
         reply = chat_reply(
             named, turn, session.link, session.kind_of, base=root, files=session.files
         )
-        return json.dumps(reply, ensure_ascii=False)
+        return json.dumps(_noted(reply, note), ensure_ascii=False)
 
     def chats(self, arguments: Mapping[str, Any]) -> str:
         """List the chats kept of a tree, or give one in full, as JSON."""
@@ -658,7 +662,7 @@ class IshTools:
             raise ValueError("The 'query' argument is required.")
         root = self._resolve(arguments.get("path"))
         limit = _limit(arguments.get("limit"), self._settings.limit)
-        session = self._reading(root)
+        session, note = self._reading(root)
         found = session.sources(query, limit, **narrowing_of(arguments))
 
         def described(chunk: Chunk) -> dict[str, Any]:
@@ -679,20 +683,24 @@ class IshTools:
             return entry
 
         return json.dumps(
-            {
-                "sources": [
-                    described(entry.chunk) | {"score": entry.score, "text": entry.text}
-                    for entry in found.chunks
-                ],
-                "terms": [
-                    {
-                        "term": term.short,
-                        "meaning": term.meaning,
-                        "source": described(term.chunk),
-                    }
-                    for term in found.terms
-                ],
-            },
+            _noted(
+                {
+                    "sources": [
+                        described(entry.chunk)
+                        | {"score": entry.score, "text": entry.text}
+                        for entry in found.chunks
+                    ],
+                    "terms": [
+                        {
+                            "term": term.short,
+                            "meaning": term.meaning,
+                            "source": described(term.chunk),
+                        }
+                        for term in found.terms
+                    ],
+                },
+                note,
+            ),
             ensure_ascii=False,
         )
 
@@ -706,7 +714,7 @@ class IshTools:
         """
         root = self._resolve(arguments.get("path"))
         session = self._session_for(root)
-        chunks = session.held() if session.stored() else 0
+        chunks = session.held()
         return json.dumps({"exists": chunks > 0, "chunks": chunks})
 
     def list_chunks(self, arguments: Mapping[str, Any]) -> str:
@@ -741,7 +749,8 @@ class IshTools:
         """Report what the stored index holds for a path.
 
         Say what ``ish-serve`` is doing when one keeps the tree, and
-        what the watch thread is doing otherwise.
+        what the watch thread is doing otherwise. Report the tree itself,
+        as ``Ish.status()`` does.
         """
         root = self._resolve(arguments.get("path"))
         session = self._session_for(root)
@@ -775,8 +784,24 @@ class IshTools:
             f"  languages: {breakdown or 'none'}\n"
             f"{grepable}"
             f"  embedder : {self._settings.embedder}\n"
-            f"  file     : {bootstrap.catalog(self._settings).path_for(root)}"
+            f"{self._where(root, status)}"
         )
+
+    def _where(self, root: Path, status: Mapping[str, Any]) -> str:
+        """Return the index file of *root*, or the text of a tree with none.
+
+        Name what the sources beside a tree with no index hold, apart.
+        """
+        missing = status["missing"]
+        if missing is None:
+            return f"  file     : {bootstrap.catalog(self._settings).path_for(root)}"
+        beside = status["beside"]
+        held = (
+            f"\n  beside   : {beside['chunks']} chunks in {beside['files']} files"
+            if beside
+            else ""
+        )
+        return f"  index    : {missing}{held}"
 
     def _status_of(
         self, root: Path, session: Ish, kept: heartbeat.Status | None
@@ -1300,6 +1325,15 @@ def chat_reply(
             for number, chunk in enumerate(cited, 1)
         ],
     }
+
+
+def _noted(reply: dict[str, Any], note: str | None) -> dict[str, Any]:
+    """Return *reply* with the text of a partial answer as ``note``, when there is one.
+
+    A partial answer comes from the sources beside a tree with no index,
+    and a client shows the note beside it.
+    """
+    return reply if note is None else {**reply, "note": note}
 
 
 def narrowing_of(arguments: Mapping[str, Any]) -> dict[str, Any]:

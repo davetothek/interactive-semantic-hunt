@@ -178,6 +178,21 @@ class TestTheCycle:
         thread.join(5)
         assert not thread.is_alive()
 
+    def test_a_refresh_builds_the_index(self, tree: Path, monkeypatch) -> None:
+        """ish-serve is a building path, so its refresh asks to create."""
+        asked: list[bool] = []
+        monkeypatch.setattr(
+            bootstrap,
+            "refresh_indexes",
+            lambda *a, create=False, **k: asked.append(create) or [tree],
+        )
+        keeper = Keeper(Settings(no_cache=True, git=False), tree)
+        try:
+            keeper.refresh()
+        finally:
+            keeper.close()
+        assert asked == [True]
+
     def test_a_tree_is_due_at_start_and_again_on_its_interval(
         self, tree: Path, monkeypatch
     ) -> None:
@@ -582,7 +597,7 @@ class TestOneServerPerRepository:
 
         monkeypatch.setattr(bootstrap, "refresh_indexes", record)
         keeper.refresh()
-        assert asked == {"checkouts": True}
+        assert asked == {"checkouts": True, "create": True}
 
     def test_a_server_stops_when_its_tree_is_gone(
         self, tree: Path, monkeypatch, caplog

@@ -1286,14 +1286,14 @@ class TestASourceIndexedAfterTheFirstSearch:
     def test_a_new_index_joins_the_next_search(self, world) -> None:
         with Ish(world.project, settings=world.settings) as ish:
             assert "swe_spec.md" not in self.found(ish)
-            bootstrap.refresh_indexes(world.settings, world.project)
+            bootstrap.refresh_indexes(world.settings, world.project, create=True)
             assert "swe_spec.md" in self.found(ish)
             assert world.base / self.NEW in ish.status()["indexes"]
 
     def test_a_search_in_flight_keeps_its_indexes_open(self, world) -> None:
         with Ish(world.project, settings=world.settings) as ish:
             before = ish._use_case
-            bootstrap.refresh_indexes(world.settings, world.project)
+            bootstrap.refresh_indexes(world.settings, world.project, create=True)
             assert ish._use_case is not before
             # Another thread may still search with the one it started on.
             assert before.held() > 0
@@ -1360,14 +1360,18 @@ class TestPlaces:
             assert chunk.path == world.place / "src" / "local.py"
 
     def test_a_refresh_visits_the_place_after_the_tree(self, world) -> None:
-        refreshed = bootstrap.refresh_indexes(world.settings, world.project)
+        refreshed = bootstrap.refresh_indexes(
+            world.settings, world.project, create=True
+        )
         assert refreshed[:2] == [world.project.resolve(), world.place]
         assert set(refreshed[2:]) == {
             world.base / n for n in ("hwe/fw", "hwe/specs", "sys/specs")
         }
 
     def test_a_refresh_of_a_folder_visits_its_sources_alone(self, world) -> None:
-        refreshed = bootstrap.refresh_indexes(world.settings, world.base / "hwe")
+        refreshed = bootstrap.refresh_indexes(
+            world.settings, world.base / "hwe", create=True
+        )
         assert sorted(refreshed) == sorted(
             [world.base / "hwe/fw", world.base / "hwe/specs", world.place]
         )
@@ -1380,7 +1384,9 @@ class TestPlaces:
         assert world.place is not None
         shutil.rmtree(world.place)
         with caplog.at_level("WARNING"):
-            refreshed = bootstrap.refresh_indexes(world.settings, world.project)
+            refreshed = bootstrap.refresh_indexes(
+                world.settings, world.project, create=True
+            )
         assert world.place not in refreshed
         assert f"Cannot refresh {world.place}: it is not a directory." in caplog.text
 
@@ -1610,14 +1616,16 @@ class TestAReadBuildsNoIndex:
         assert ish.search("configure")
 
     def test_refresh_all_builds_it(self, ish: Ish, monkeypatch) -> None:
-        seen: list[Path] = []
+        seen: list[tuple[Path, bool]] = []
         monkeypatch.setattr(
             bootstrap,
             "refresh_indexes",
-            lambda settings, path, on_progress=None: seen.append(path) or [path],
+            lambda settings, path, on_progress=None, create=False: (
+                seen.append((path, create)) or [path]
+            ),
         )
         assert ish.refresh_all() == [ish.path]
-        assert seen == [ish.path]
+        assert seen == [(ish.path, True)]
 
     def test_a_refresh_brings_a_stored_index_up_to_date(self, ish: Ish) -> None:
         ish.index()
@@ -1652,3 +1660,64 @@ class TestAReadBuildsNoIndex:
         monkeypatch.setattr(Ish, "kept_by", lambda self: status)
         assert ish.no_index() == no_index(ish.path, building=True)
         assert "ish-serve is building it" in (ish.no_index() or "")
+
+
+class TestATreeBesideAnIndexedPlace:
+    """The session reports the tree itself, apart from an indexed place beside it.
+
+    status() and held() counted the chunk of the place as the index of
+    the tree, so index_status and doctor said the tree was indexed.
+    """
+
+    @pytest.fixture()
+    def world(self, tmp_path: Path, offline):
+        place = tmp_path / "place"
+        place.mkdir()
+        (place / "p.py").write_text("def penguin():\n    return 1\n")
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        (tree / "w.py").write_text("def walrus():\n    return 1\n")
+        cache = tmp_path / "idx"
+        settings = Settings(git=False, cache_dir=str(cache), sources=(f"pl={place}",))
+        with Ish(place, settings=settings) as indexed:
+            assert indexed.index() == 1
+        session = Ish(tree, settings=settings)
+        yield session
+        session.close()
+
+    def test_status_counts_nothing_for_the_tree(self, world: Ish) -> None:
+        from ish.application.index import no_index
+
+        status = world.status()
+        assert status["chunks"] == 0
+        assert status["files"] == 0
+        assert status["empty_files"] == 0
+        assert status["languages"] == {}
+        assert status["missing"] == no_index(world.path)
+        assert status["beside"] == {"chunks": 1, "files": 1}
+
+    def test_held_counts_nothing_for_the_tree(self, world: Ish) -> None:
+        assert world.held() == 0
+
+    def test_the_reach_is_partial(self, world: Ish) -> None:
+        reach = world.reach()
+        assert reach.partial is True
+        assert reach.empty is False
+
+    def test_a_search_still_reads_the_place(self, world: Ish) -> None:
+        assert [chunk.symbol for chunk, _ in world.search("penguin")] == ["penguin"]
+
+    def test_an_indexed_tree_has_a_full_reach(self, world: Ish) -> None:
+        world.index()
+        reach = world.reach()
+        assert reach.missing is None
+        assert reach.partial is reach.empty is False
+        status = world.status()
+        assert status["missing"] is None
+        assert status["beside"] == {}
+
+    def test_a_tree_alone_reaches_nothing(self, project: Path, tmp_path) -> None:
+        settings = Settings(git=False, cache_dir=str(tmp_path / "idx"))
+        with Ish(project, settings=settings) as ish:
+            assert ish.reach().empty is True
+            assert ish.status()["beside"] == {}
