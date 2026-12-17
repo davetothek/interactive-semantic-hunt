@@ -27,6 +27,10 @@ interfaces → application → domain
   parser internals, and no UI state.
 - Do not add a feature outside the five interfaces: CLI, TUI, GUI, MCP, and
   Python. MCP over HTTP is the one network interface. A REST API stays out.
+- `Ish` in `src/ish/interfaces/python/api.py` is the Python interface and
+  the session that every interface shares. Put a new decision in
+  `src/ish/application/`, and make `Ish` call it. `Ish` holds wiring and
+  no rule of its own.
 - The GUI is a desktop window on the `Ish` session, in the same process.
   It serves no port to other machines.
 - A setting that the GUI changes goes through `Settings` and is written to
