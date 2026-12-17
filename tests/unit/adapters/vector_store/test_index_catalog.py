@@ -168,11 +168,17 @@ class TestStamp:
             index.write(b"\0")
         assert catalog.stamp() == before
 
-    def test_other_files_are_not_in_the_stamp(self, tmp_path: Path) -> None:
+    def test_the_stamp_names_the_files_the_listing_reads(self, tmp_path: Path) -> None:
+        """An index of a tree whose name starts with a dot was left out."""
+        catalog = IndexCatalog(tmp_path)
         _index(tmp_path, "one", tmp_path / "a")
-        (tmp_path / ".hidden.db").write_bytes(b"")
+        _index(tmp_path, ".config-1", tmp_path / ".config")
         (tmp_path / "one.db-wal").write_bytes(b"")
-        assert self.names(IndexCatalog(tmp_path).stamp()) == {"one.db"}
+        assert self.names(catalog.stamp()) == {"one.db", ".config-1.db"}
+        assert {e.path.name for e in catalog.entries()} == {
+            "one.db",
+            ".config-1.db",
+        }
 
     def test_no_directory_is_an_empty_stamp(self, tmp_path: Path) -> None:
         assert IndexCatalog(tmp_path / "missing").stamp() == frozenset()
