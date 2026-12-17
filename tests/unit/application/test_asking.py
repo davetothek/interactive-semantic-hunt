@@ -34,10 +34,13 @@ class Parts:
     prefetched: list[tuple[Chunk, ...]] = field(default_factory=list)
 
     note: str | None = None
+    # The note of each search in turn. A search past the last gives *note*.
+    notes: list[str | None] = field(default_factory=list)
 
     def fetch(self, text: str, kinds: Sequence[str], count: int) -> asking.Fetched:
         self.fetched.append((text, tuple(kinds), count))
-        return asking.Fetched([Match(BOOT, 0.9)], self.note)
+        note = self.notes.pop(0) if self.notes else self.note
+        return asking.Fetched([Match(BOOT, 0.9)], note)
 
     def read(self, chunk: Chunk) -> str | None:
         return chunk.text
@@ -155,3 +158,14 @@ class TestTheNoteOfAnAnswer:
     ) -> None:
         reading = Reading(queries=("boot",), note="beside the tree")
         assert answered(parts, reading=reading).note == "beside the tree"
+
+    @pytest.mark.parametrize(
+        "notes", [["beside the tree", None], [None, "beside the tree"]]
+    )
+    def test_a_search_with_no_note_keeps_the_note_of_another(
+        self, parts: Parts, notes: list[str | None]
+    ) -> None:
+        parts.notes = list(notes)
+        reading = Reading(queries=("boot order", "start"))
+        assert answered(parts, reading=reading).note == "beside the tree"
+        assert len(parts.fetched) == 2
