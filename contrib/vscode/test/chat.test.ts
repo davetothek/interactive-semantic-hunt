@@ -169,6 +169,19 @@ test("the turns show the question, the answer, and its sources", () => {
   );
 });
 
+test("the note of a turn is escaped before it goes into the HTML", () => {
+  const turn: Turn = {
+    question: "q",
+    html: "<p>a</p>",
+    cited: [],
+    searched: [],
+    note: turnNote(undefined, "ish has no index of /tmp/<b>a&b</b>."),
+  };
+  const html = turnsHtml([turn]);
+  assert.ok(html.includes('<div class="searched">ish has no index of /tmp/&lt;b&gt;a&amp;b&lt;/b&gt;.</div>'));
+  assert.ok(!html.includes("<b>"));
+});
+
 test("a turn on its way, a turn that failed, and no turn each say so", () => {
   const waiting: Turn = { question: "why?", cited: [], searched: [] };
   assert.ok(turnsHtml([waiting]).includes('class="waiting"'));

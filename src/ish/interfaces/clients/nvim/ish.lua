@@ -155,6 +155,35 @@ local function unrender(entry)
   return (plain:gsub(RANK, ''))
 end
 
+-- Whether *entry* of the picker is a result, with a path and a place.
+-- A note is prose, and no action may read it as a file.
+local function is_result(entry)
+  return unrender(entry):match('^[^:]+:%d+:%d+:') ~= nil
+end
+
+-- Wrap each action of *actions* so that it gets only the results of a
+-- selection, and does nothing when the selection holds none. Every
+-- action of the picker goes through here, so a selected note opens no
+-- file. fzf-lua gives an action as a function or as a table with `fn`.
+local function results_only(actions)
+  local guarded = {}
+  for key, action in pairs(actions or {}) do
+    local fn = type(action) == 'table' and action.fn or action
+    if type(fn) ~= 'function' then
+      guarded[key] = action
+    else
+      local function wrapped(selected, o)
+        local kept = vim.tbl_filter(is_result, selected or {})
+        if #kept > 0 then
+          return fn(kept, o)
+        end
+      end
+      guarded[key] = type(action) == 'table' and vim.tbl_extend('force', action, { fn = wrapped }) or wrapped
+    end
+  end
+  return guarded
+end
+
 -- How often to ask what the index is doing, while it is doing it.
 local WATCH_MS = 700
 -- Give up watching after this long. fzf-lua offers no hook for the
@@ -365,7 +394,7 @@ function M._pick(server, choice, opts)
     previewer = 'builtin',
     fn_transform = render,
     _fmt = { from = unrender },
-    actions = require('fzf-lua').defaults.actions.files,
+    actions = results_only(require('fzf-lua').defaults.actions.files),
     fzf_opts = { ['--delimiter'] = ':', ['--nth'] = '4..' },
     -- Tab finishes a filter word the way a shell does, and names the
     -- choices when it cannot finish one. The values are not guessable:
@@ -455,6 +484,7 @@ _internal.complete_bind = complete_bind
 _internal.mark_remote = mark_remote
 _internal.search_all = search_all
 _internal.noter = noter
+_internal.results_only = results_only
 M._internal = _internal
 
 return M
