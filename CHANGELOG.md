@@ -8,6 +8,16 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Changed
+
+- A read builds no index. A search, an answer, a chat, the picker, the
+  GUI, `ish doctor`, and each MCP tool that reads write no index file
+  for a tree with no index. They say that the tree has no index, and
+  that `ish index PATH` makes one. Only `ish index`, `--refresh`,
+  `ish serve`, the Refresh button of the GUI, and the `refresh_index`
+  tool build an index. Before, a search of a new tree built its index,
+  and a check that only read left an empty index file behind.
+
 ## 0.19.1 - 2026-12-16
 
 ### Fixed

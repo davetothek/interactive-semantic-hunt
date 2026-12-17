@@ -26,7 +26,10 @@ paths:
   never calls it: `Ish` builds the model on the first question.
 - `build_stores()` returns two things: the index a refresh may write, or
   `None` when a search reads several indexes and may write to none, and the
-  reader a search consults. A federated reader never sees a write.
+  reader a search consults. A federated reader never sees a write. It
+  opens the index of the named tree only when that index exists, unless
+  the caller passes `create`. Only `Ish.index()` and `refresh_indexes()`
+  pass it.
 - `build_vocabulary()` reads aliases and categories off the registry once.
   `Ish` caches the result, because a picker narrows on every keystroke.
 - `build_result_filter()` is the one place a query filter is joined to

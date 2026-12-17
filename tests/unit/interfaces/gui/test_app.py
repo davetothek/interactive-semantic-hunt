@@ -27,6 +27,7 @@ from ish.application.answer import Answer, AnswerBlock, AnswerPart
 from ish.application.categories import by_language
 from ish.application.files import Files
 from ish.application.filters import Filters, build_result_filter, parse_query
+from ish.application.index import no_index
 from ish.application.ports.chunk_source import ChunkSourceError
 from ish.application.ports.language_model import LanguageModelError
 from ish.application.ports.login import LoginError, SignedIn
@@ -91,6 +92,9 @@ class FakeSession:
         self.kept: object | None = None
         self.listing_fails = False
         self.closed = False
+
+    def no_index(self) -> str | None:
+        return None if self._stored else no_index(self.path)
 
     def chunks(self, query: str = "", *, stored: bool = False) -> list[Chunk]:
         if stored and not self._stored:
@@ -321,7 +325,7 @@ class TestStartup:
 
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
-            await user.should_see("This tree has no index yet", marker="status")
+            await user.should_see(no_index(Path("/tree")), marker="status")
             assert session.indexed == 0
             assert labels(window) == []
 

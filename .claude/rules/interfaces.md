@@ -36,6 +36,14 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   opens, and a JSON entry adds its `name`.
 - `Ish.index()` refreshes no tree on a server. Only `refresh_all()` and
   `ish-serve` ask a server.
+- A read builds no index and writes no file for a tree with no index.
+  Only `ish index`, `--refresh`, `ish-serve`, the Refresh of the GUI,
+  and the `refresh_index` tool build one, through `Ish.index()`,
+  `Ish.refresh_all()`, or `bootstrap.refresh_indexes()`. A read calls
+  `Ish.refresh()`, which refreshes a stored index alone.
+- A read of a tree with no index shows the text of `Ish.no_index()`,
+  which `application.index.no_index()` writes. No interface writes a
+  text of its own for it.
 
 ## CLI
 
@@ -166,6 +174,8 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 - Hold one `Search` per root. Refresh on a thread, never on the way to an
   answer. `refresh_index` wakes the thread and returns at once.
 - `index_status` reports what the index holds. It never builds one.
+- A tool that reads starts no watch thread for a tree with no index.
+  Only `refresh_index` starts one there.
 - An index another process holds is left out of a search above it, with a
   warning that names it. A search of the held tree itself raises `StoreBusy`.
 - Report a tool failure through `isError`, not a JSON-RPC error.
@@ -257,6 +267,5 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 - An editor asks once a tree before it builds an index, and keeps the
   answer for the session. A save refreshes only a tree chosen here.
 - `index_exists` starts no index and no refresh, and creates no index
-  file. `Ish.stored()` reads the catalog alone, because opening an index
-  that does not exist creates it. An index that exists is opened to count
-  it, as a search opens it.
+  file. `Ish.stored()` reads the catalog alone. An index that exists is
+  opened to count it, as a search opens it.

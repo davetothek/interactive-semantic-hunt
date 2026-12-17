@@ -276,7 +276,7 @@ class IshTools:
             raise ValueError(f"Path does not exist: {given.resolve()}")
         return located.resolve()
 
-    def _keep_current(self, root: Path, session: Ish) -> None:
+    def _keep_current(self, root: Path, session: Ish, *, build: bool = False) -> None:
         """Keep the index for *root* current behind the questions.
 
         The server outlives the files it describes, and an editor asks
@@ -291,9 +291,13 @@ class IshTools:
         beneath it, which is what brings an edit into view.
 
         Start nothing while ``ish-serve`` keeps the tree current. A
-        thread here would walk and embed the same files beside it.
+        thread here would walk and embed the same files beside it. Start
+        nothing for a tree with no index unless *build* asks: the thread
+        refreshes with a build, and a read builds no index.
         """
         if session.kept_by() is not None:
+            return
+        if not build and session.no_index() is not None:
             return
         with self._lock:
             if root in self._watched:
@@ -311,7 +315,7 @@ class IshTools:
 
     def watch(self, root: Path) -> None:
         """Keep *root* current from now on, and look at it right away."""
-        self._keep_current(root, self._session_for(root))
+        self._keep_current(root, self._session_for(root), build=True)
         wake = self._watched.get(root)
         if wake is not None:
             wake.set()
@@ -409,6 +413,19 @@ class IshTools:
         thread.start()
         return thread
 
+    def _reading(self, root: Path) -> Ish:
+        """Return the session for *root*, kept current when it has an index.
+
+        Raise ``ValueError`` with the text of ``Ish.no_index()`` for a tree
+        with no index. A read builds none, and the client shows the text.
+        """
+        session = self._session_for(root)
+        self._keep_current(root, session)
+        missing = session.no_index()
+        if missing is not None:
+            raise ValueError(missing)
+        return session
+
     def _session_for(self, root: Path) -> Ish:
         """Return the session for *root*, opening it on first use."""
         with self._lock:
@@ -432,6 +449,9 @@ class IshTools:
 
         session = self._session_for(root)
         self._keep_current(root, session)
+        missing = session.no_index()
+        if missing is not None:
+            return missing
         # The session reads `lang:cpp type:doc` out of the query itself,
         # so an editor can pass the line as typed.
         results = session.search(query, limit, **narrowing_of(arguments))
@@ -475,8 +495,7 @@ class IshTools:
         if not question:
             raise ValueError("The 'question' argument is required.")
         root = self._resolve(arguments.get("path"))
-        session = self._session_for(root)
-        self._keep_current(root, session)
+        session = self._reading(root)
         brief = bool(arguments.get("brief"))
         answer = session.ask(
             question,
@@ -606,8 +625,7 @@ class IshTools:
         and ``searched``, the queries this turn searched for.
         """
         root = self._resolve(arguments.get("path"))
-        session = self._session_for(root)
-        self._keep_current(root, session)
+        session = self._reading(root)
         named, turn = self._chats.turn(session, arguments, chat_narrowing(arguments))
         reply = chat_reply(
             named, turn, session.link, session.kind_of, base=root, files=session.files
@@ -633,8 +651,7 @@ class IshTools:
             raise ValueError("The 'query' argument is required.")
         root = self._resolve(arguments.get("path"))
         limit = _limit(arguments.get("limit"), self._settings.limit)
-        session = self._session_for(root)
-        self._keep_current(root, session)
+        session = self._reading(root)
         found = session.sources(query, limit, **narrowing_of(arguments))
 
         def described(chunk: Chunk) -> dict[str, Any]:

@@ -139,7 +139,7 @@ class TestCLIEdgeCases:
         monkeypatch.setitem(bootstrap.EMBEDDERS, "ollama", Boom)
         (tmp_path / "app.py").write_text("pass\n")
 
-        exit_code = main(["find stuff", str(tmp_path), "--embedder", "ollama"])
+        exit_code = main(["index", str(tmp_path), "--embedder", "ollama"])
         assert exit_code == 1
         captured = capsys.readouterr()
         assert "Failed to connect to Ollama" in captured.err
@@ -163,7 +163,7 @@ class TestCLIEdgeCases:
         monkeypatch.setitem(bootstrap.EMBEDDERS, "st", Boom)
         (tmp_path / "app.py").write_text("pass\n")
 
-        exit_code = main(["find stuff", str(tmp_path), "--embedder", "st"])
+        exit_code = main(["index", str(tmp_path), "--embedder", "st"])
         assert exit_code == 1
         err = capsys.readouterr().err
         assert "not installed" in err
@@ -686,6 +686,7 @@ class TestRefreshFromTheCommandLine:
         monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
         self._offline(monkeypatch)
         (tmp_path / "a.py").write_text("def one():\n    pass\n")
+        assert main(["index", str(tmp_path), "--no-git"]) == 0
 
         visited: list = []
         monkeypatch.setattr(

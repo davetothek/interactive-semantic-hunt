@@ -201,13 +201,19 @@ class IshApp(App[Match | None]):
         Show what the index already holds first. Opening an index of a
         large tree spends most of a second walking it for changes, and
         the stored answers are good for almost every query in the
-        meantime. The refresh replaces them when it lands.
+        meantime. The refresh replaces them when it lands. Build no
+        index: a tree with none shows the text that says how to make one.
         """
         try:
             held = self.session.chunks(stored=True)
             if held and self._still_here():
                 self.call_from_thread(self._on_stored_ready, held)
-            self.session.index(self._report_progress)
+            self.session.refresh(self._report_progress)
+            missing = self.session.no_index()
+            if missing is not None:
+                if self._still_here():
+                    self.call_from_thread(self._say, missing)
+                return
             self._all_chunks = list(self.session.chunks())
             if self._still_here():
                 self.call_from_thread(self._on_index_ready)

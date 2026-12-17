@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 
+from ish.application.index import no_index
 from ish.interfaces import doctor, heartbeat
 from ish.interfaces import install as installs
 from ish.settings import Settings
@@ -140,7 +141,7 @@ class TestIndex:
     def test_no_index_says_how_to_build_one(self) -> None:
         (check,) = doctor.check_index(Path("/fw"), Session(0))
         assert check.level == doctor.WARN
-        assert "ish index /fw" in check.fix
+        assert check.detail == no_index(Path("/fw"))
 
     def test_an_index_that_cannot_be_read_fails(self) -> None:
         (check,) = doctor.check_index(Path("/fw"), Session(fail="locked"))
@@ -209,6 +210,33 @@ class TestServers:
         tree = tmp_path / "tree"
         tree.mkdir()
         assert doctor._held(tree) == 0
+
+    def test_the_count_of_a_tree_with_no_index_writes_no_file(
+        self, home: Path, tmp_path: Path, monkeypatch
+    ) -> None:
+        """The check left an empty index of 68 KB in the data directory."""
+        data = tmp_path / "data"
+        monkeypatch.setenv("XDG_DATA_HOME", str(data))
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        (tree / "a.py").write_text("def f():\n    pass\n")
+        doctor._held(tree)
+        assert not list(data.rglob("*.db"))
+
+    def test_the_index_check_of_a_tree_with_no_index_writes_no_file(
+        self, home: Path, tmp_path: Path, monkeypatch
+    ) -> None:
+        from ish.interfaces.python.api import Ish
+
+        data = tmp_path / "data"
+        monkeypatch.setenv("XDG_DATA_HOME", str(data))
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        (tree / "a.py").write_text("def f():\n    pass\n")
+        with Ish(tree, settings=Settings(git=False)) as session:
+            (check,) = doctor.check_index(tree, session)
+        assert check.detail == no_index(tree)
+        assert not list(data.rglob("*.db"))
 
     def test_the_statuses_of_the_runtime_directory_are_the_default(
         self, home: Path

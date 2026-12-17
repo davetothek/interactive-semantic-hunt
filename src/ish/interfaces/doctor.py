@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from ish import bootstrap
+from ish.application.index import no_index
 from ish.interfaces import heartbeat, updates
 from ish.interfaces import install as installs
 from ish.interfaces import service as services
@@ -213,8 +214,8 @@ def check_index(path: Path, session: Any) -> list[Check]:
             Check(
                 "Index",
                 WARN,
-                f"{path} has no index yet.",
-                f"Run: ish index {path}, or Refresh in the GUI.",
+                no_index(path),
+                "Or press Refresh in the Trees view of the GUI.",
                 ("index", str(path)),
             )
         ]

@@ -231,6 +231,67 @@ class TestLanguageSelection:
         assert [p.language for p in built] == ["cpp"]
 
 
+class TestAReadCreatesNoIndex:
+    """Opening a store made its file, so a read left an empty index behind."""
+
+    def _settings(self, tmp_path):
+        from dataclasses import replace
+
+        return replace(Settings(), git=False, cache_dir=str(tmp_path / "idx"))
+
+    def test_a_read_of_a_tree_with_no_index_writes_no_file(self, tmp_path) -> None:
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        settings = self._settings(tmp_path)
+        primary, reader = bootstrap.build_stores(settings, tree, _StubEmbedder())
+        try:
+            assert primary is None
+            assert reader.count() == 0
+            assert list((tmp_path / "idx").rglob("*.db")) == []
+        finally:
+            reader.close()
+
+    def test_a_search_of_a_tree_with_no_index_builds_none(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(bootstrap, "build_embedder", lambda s: _StubEmbedder())
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        (tree / "a.py").write_text("def f():\n    pass\n")
+        search = bootstrap.build_search(self._settings(tmp_path), tree)
+        try:
+            assert search.build_index(tree) == 0
+            assert list((tmp_path / "idx").rglob("*.db")) == []
+        finally:
+            search.close()
+
+    def test_a_read_opens_the_index_that_exists(self, tmp_path) -> None:
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        settings = self._settings(tmp_path)
+        made, reader = bootstrap.build_stores(
+            settings, tree, _StubEmbedder(), create=True
+        )
+        reader.close()
+        assert made is not None
+        primary, reader = bootstrap.build_stores(settings, tree, _StubEmbedder())
+        try:
+            assert primary is not None
+        finally:
+            reader.close()
+
+    def test_a_refresh_creates_the_index(self, tmp_path, monkeypatch) -> None:
+        monkeypatch.setattr(bootstrap, "build_embedder", lambda s: _StubEmbedder())
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        (tree / "a.py").write_text("def f():\n    pass\n")
+        settings = self._settings(tmp_path)
+        overrides = {"cache_dir": settings.cache_dir, "git": False}
+        refreshed = bootstrap.refresh_indexes(settings, tree, overrides=overrides)
+        assert refreshed == [tree.resolve()]
+        assert list((tmp_path / "idx").glob("*.db"))
+
+
 class TestVectorStoreWiring:
     """Verify how the store is chosen and where the index lands."""
 
@@ -240,7 +301,9 @@ class TestVectorStoreWiring:
         from ish.adapters.vector_store.pure_python import PurePythonVectorStore
 
         settings = replace(Settings(), no_cache=True)
-        primary, reader = bootstrap.build_stores(settings, tmp_path, _StubEmbedder())
+        primary, reader = bootstrap.build_stores(
+            settings, tmp_path, _StubEmbedder(), create=True
+        )
         try:
             assert isinstance(reader, PurePythonVectorStore)
             assert primary is reader
@@ -253,7 +316,9 @@ class TestVectorStoreWiring:
         from ish.adapters.vector_store.sqlite import SqliteVectorStore
 
         settings = replace(Settings(), cache_dir=str(tmp_path / "idx"))
-        primary, reader = bootstrap.build_stores(settings, tmp_path, _StubEmbedder())
+        primary, reader = bootstrap.build_stores(
+            settings, tmp_path, _StubEmbedder(), create=True
+        )
         try:
             assert isinstance(reader, SqliteVectorStore)
             assert primary is reader
@@ -273,7 +338,9 @@ class TestVectorStoreWiring:
         subprocess.run(["git", "-C", str(tree), "init", "-q"], check=True)
         indexes = tmp_path / "idx"
         settings = replace(Settings(), cache_dir=str(indexes))
-        _primary, reader = bootstrap.build_stores(settings, tree, _StubEmbedder())
+        _primary, reader = bootstrap.build_stores(
+            settings, tree, _StubEmbedder(), create=True
+        )
         reader.close()
 
         (db_path,) = [
@@ -316,7 +383,9 @@ class TestVectorStoreWiring:
 
         monkeypatch.setattr(bootstrap, "repository_identity", counted)
         settings = replace(Settings(), cache_dir=str(indexes))
-        _primary, reader = bootstrap.build_stores(settings, project, _StubEmbedder())
+        _primary, reader = bootstrap.build_stores(
+            settings, project, _StubEmbedder(), create=True
+        )
         reader.close()
         assert asked == [project.resolve()]
 
@@ -332,12 +401,16 @@ class TestVectorStoreWiring:
         indexes = tmp_path / "idx"
         settings = replace(Settings(), cache_dir=str(indexes))
 
-        first, _reader = bootstrap.build_stores(settings, repo / "one", _StubEmbedder())
+        first, _reader = bootstrap.build_stores(
+            settings, repo / "one", _StubEmbedder(), create=True
+        )
         assert first is not None
         first.add_vectors({"h1": [1.0, 0.0]})
         first.close()
 
-        second, reader = bootstrap.build_stores(settings, repo / "two", _StubEmbedder())
+        second, reader = bootstrap.build_stores(
+            settings, repo / "two", _StubEmbedder(), create=True
+        )
         try:
             assert second is not None
             assert second.missing_vectors({"h1"}) == set()
@@ -476,7 +549,9 @@ class TestVectorStoreWiring:
         tree.mkdir()
         indexes = tmp_path / "idx"
         settings = replace(Settings(), cache_dir=str(indexes))
-        _primary, reader = bootstrap.build_stores(settings, tree, _StubEmbedder())
+        _primary, reader = bootstrap.build_stores(
+            settings, tree, _StubEmbedder(), create=True
+        )
         reader.close()
         (db_path,) = indexes.glob("*.db")
         assert SqliteVectorStore.read_identity(db_path) == {"root": tree.resolve()}
@@ -600,7 +675,7 @@ class TestChunkingStamp:
 
     def test_the_index_is_built_with_the_stamp(self, tmp_path) -> None:
         settings = replace(Settings(), no_cache=True)
-        search = bootstrap.build_search(settings, tmp_path)
+        search = bootstrap.build_search(settings, tmp_path, create=True)
         try:
             assert search._index._chunking == bootstrap.chunking_stamp(settings)
         finally:
@@ -723,7 +798,9 @@ class TestFederatedWiring:
         from ish.adapters.vector_store.sqlite import SqliteVectorStore
 
         settings = replace(Settings(), cache_dir=str(tmp_path / "idx"))
-        primary, reader = bootstrap.build_stores(settings, tmp_path, _StubEmbedder())
+        primary, reader = bootstrap.build_stores(
+            settings, tmp_path, _StubEmbedder(), create=True
+        )
         try:
             assert isinstance(reader, SqliteVectorStore)
             assert primary is reader
@@ -742,7 +819,9 @@ class TestFederatedWiring:
         self._index_for(indexes, "one", project / "one")
 
         settings = replace(Settings(), cache_dir=str(indexes))
-        primary, reader = bootstrap.build_stores(settings, project, _StubEmbedder())
+        primary, reader = bootstrap.build_stores(
+            settings, project, _StubEmbedder(), create=True
+        )
         try:
             assert isinstance(reader, FederatedReader)
             # No index covers the parent itself, so nothing is writable.
@@ -763,7 +842,9 @@ class TestFederatedWiring:
         from ish.adapters.vector_store.federated import FederatedReader
 
         settings = replace(Settings(), cache_dir=str(indexes))
-        primary, reader = bootstrap.build_stores(settings, project, _StubEmbedder())
+        primary, reader = bootstrap.build_stores(
+            settings, project, _StubEmbedder(), create=True
+        )
         try:
             assert primary is not None
             assert isinstance(reader, FederatedReader)
@@ -782,7 +863,9 @@ class TestFederatedWiring:
         self._index_for(indexes, "one", project / "one")
 
         settings = replace(Settings(), cache_dir=str(indexes), federate=False)
-        primary, reader = bootstrap.build_stores(settings, project, _StubEmbedder())
+        primary, reader = bootstrap.build_stores(
+            settings, project, _StubEmbedder(), create=True
+        )
         try:
             assert isinstance(reader, SqliteVectorStore)
             assert primary is reader
@@ -816,7 +899,9 @@ class TestFederatedWiring:
         listed = self._listings(monkeypatch)
 
         settings = replace(Settings(), cache_dir=str(indexes))
-        _primary, reader = bootstrap.build_stores(settings, project, _StubEmbedder())
+        _primary, reader = bootstrap.build_stores(
+            settings, project, _StubEmbedder(), create=True
+        )
         try:
             assert reader.count() == 0
             assert listed == []
@@ -838,7 +923,9 @@ class TestFederatedWiring:
         listed = self._listings(monkeypatch)
 
         settings = replace(Settings(), cache_dir=str(indexes))
-        _primary, reader = bootstrap.build_stores(settings, project, _StubEmbedder())
+        _primary, reader = bootstrap.build_stores(
+            settings, project, _StubEmbedder(), create=True
+        )
         try:
             assert reader.count() == 0
             assert listed == [1, 1]
@@ -1089,7 +1176,9 @@ class TestBusyIndexes:
         self._hold(monkeypatch, {held["one"]})
 
         with caplog.at_level("WARNING"):
-            primary, reader = bootstrap.build_stores(settings, project, _StubEmbedder())
+            primary, reader = bootstrap.build_stores(
+                settings, project, _StubEmbedder(), create=True
+            )
         try:
             assert primary is None
             assert len(reader._readers) == 1
@@ -1105,7 +1194,7 @@ class TestBusyIndexes:
         self._hold(monkeypatch, set(held.values()))
 
         with pytest.raises(StoreBusy, match="every index"):
-            bootstrap.build_stores(settings, project, _StubEmbedder())
+            bootstrap.build_stores(settings, project, _StubEmbedder(), create=True)
 
     def test_the_named_tree_reports_its_own_writer(self, tmp_path, monkeypatch):
         """The caller asked about this tree, so silence would be wrong."""
@@ -1115,7 +1204,9 @@ class TestBusyIndexes:
         self._hold(monkeypatch, set(held.values()))
 
         with pytest.raises(StoreBusy, match="holds the index"):
-            bootstrap.build_stores(settings, project / "one", _StubEmbedder())
+            bootstrap.build_stores(
+                settings, project / "one", _StubEmbedder(), create=True
+            )
 
 
 class TestRefreshIndexes:
@@ -1152,7 +1243,7 @@ class TestRefreshIndexes:
         # Build one index per subdirectory, the way naming each does.
         for sub in ("a", "b"):
             search = bootstrap.build_search(
-                replace(settings, federate=False), nested / sub
+                replace(settings, federate=False), nested / sub, create=True
             )
             search.build_index(nested / sub)
             search.close()
@@ -1162,14 +1253,18 @@ class TestRefreshIndexes:
 
     def test_a_refresh_picks_up_a_new_file(self, nested: Path, offline) -> None:
         settings = self._settings()
-        search = bootstrap.build_search(replace(settings, federate=False), nested / "a")
+        search = bootstrap.build_search(
+            replace(settings, federate=False), nested / "a", create=True
+        )
         search.build_index(nested / "a")
         search.close()
 
         (nested / "a" / "three.py").write_text("def three():\n    pass\n")
         bootstrap.refresh_indexes(settings, nested)
 
-        after = bootstrap.build_search(replace(settings, federate=False), nested / "a")
+        after = bootstrap.build_search(
+            replace(settings, federate=False), nested / "a", create=True
+        )
         symbols = {c.symbol for c in after.all_chunks()}
         after.close()
         assert "three" in symbols
@@ -1183,7 +1278,9 @@ class TestRefreshIndexes:
         search of the repository found nothing.
         """
         settings = self._settings()
-        search = bootstrap.build_search(replace(settings, federate=False), nested / "a")
+        search = bootstrap.build_search(
+            replace(settings, federate=False), nested / "a", create=True
+        )
         search.build_index(nested / "a")
         search.close()
         (nested / ".ish").mkdir()
@@ -1197,7 +1294,9 @@ class TestRefreshIndexes:
     ) -> None:
         """A parent with no config of its own stays a folder of its indexes."""
         settings = self._settings()
-        search = bootstrap.build_search(replace(settings, federate=False), nested / "a")
+        search = bootstrap.build_search(
+            replace(settings, federate=False), nested / "a", create=True
+        )
         search.build_index(nested / "a")
         search.close()
         assert bootstrap.refresh_indexes(settings, nested) == [nested / "a"]
@@ -1231,7 +1330,9 @@ class TestRefreshIndexes:
         (other / "three.py").write_text("def three():\n    pass\n")
         settings = self._settings()
         for tree in (nested / "a", other):
-            search = bootstrap.build_search(replace(settings, federate=False), tree)
+            search = bootstrap.build_search(
+                replace(settings, federate=False), tree, create=True
+            )
             search.build_index(tree)
             search.close()
 
@@ -1287,7 +1388,7 @@ class TestRefreshReadsEachTreeConfig:
     def _index_child(self, root: Path) -> int:
         child = root / "child"
         settings = replace(load_settings(start=child, environ={}), federate=False)
-        search = bootstrap.build_search(settings, child)
+        search = bootstrap.build_search(settings, child, create=True)
         try:
             search.build_index(child)
             return len(search.all_chunks())
@@ -1309,7 +1410,7 @@ class TestRefreshReadsEachTreeConfig:
         bootstrap.refresh_indexes(parent, nested)
 
         search = bootstrap.build_search(
-            replace(parent, federate=False), nested / "child"
+            replace(parent, federate=False), nested / "child", create=True
         )
         try:
             assert search.all_chunks(), "the refresh pruned the child index"
@@ -1323,7 +1424,7 @@ class TestRefreshReadsEachTreeConfig:
         bootstrap.refresh_indexes(parent, nested, overrides={"git": True})
 
         search = bootstrap.build_search(
-            replace(parent, federate=False), nested / "child"
+            replace(parent, federate=False), nested / "child", create=True
         )
         try:
             assert not search.all_chunks()
@@ -1376,7 +1477,7 @@ class TestFederationWarning:
     def _seed_child(self, root: Path) -> Settings:
         settings = Settings(git=False)
         search = bootstrap.build_search(
-            replace(settings, federate=False), root / "child"
+            replace(settings, federate=False), root / "child", create=True
         )
         search.build_index(root / "child")
         search.close()
@@ -1386,7 +1487,7 @@ class TestFederationWarning:
         monkeypatch.setattr(bootstrap, "build_embedder", lambda settings: self._Fake())
         settings = self._seed_child(nested)
         with caplog.at_level("WARNING"):
-            bootstrap.build_search(settings, nested).close()
+            bootstrap.build_search(settings, nested, create=True).close()
         assert "without refreshing" in caplog.text
 
     def test_a_refresh_silences_the_warning(self, nested: Path, monkeypatch, caplog):
@@ -1394,7 +1495,7 @@ class TestFederationWarning:
         monkeypatch.setattr(bootstrap, "build_embedder", lambda settings: self._Fake())
         settings = replace(self._seed_child(nested), refresh=True)
         with caplog.at_level("WARNING"):
-            bootstrap.build_search(settings, nested).close()
+            bootstrap.build_search(settings, nested, create=True).close()
         assert "without refreshing" not in caplog.text
 
     def test_a_kept_parent_stays_quiet(self, nested: Path, monkeypatch, caplog):
@@ -1402,7 +1503,7 @@ class TestFederationWarning:
         monkeypatch.setattr(bootstrap, "build_embedder", lambda settings: self._Fake())
         settings = self._seed_child(nested)
         with caplog.at_level("WARNING"):
-            bootstrap.build_search(settings, nested, kept=True).close()
+            bootstrap.build_search(settings, nested, kept=True, create=True).close()
         assert "without refreshing" not in caplog.text
 
 
@@ -1438,7 +1539,9 @@ class TestCoveringIndex:
 
     def _index(self, path: Path) -> None:
         settings = Settings(git=False)
-        search = bootstrap.build_search(replace(settings, federate=False), path)
+        search = bootstrap.build_search(
+            replace(settings, federate=False), path, create=True
+        )
         search.build_index(path)
         search.close()
 
@@ -1454,7 +1557,9 @@ class TestCoveringIndex:
     def test_no_second_index_is_created(self, tree: Path, offline) -> None:
         self._index(tree)
         before = sorted(bootstrap.index_dir(Settings()).glob("*.db"))
-        search = bootstrap.build_search(Settings(git=False), tree / "inner")
+        search = bootstrap.build_search(
+            Settings(git=False), tree / "inner", create=True
+        )
         search.build_index(tree / "inner")
         search.close()
         assert sorted(bootstrap.index_dir(Settings()).glob("*.db")) == before
@@ -1476,7 +1581,9 @@ class TestCoveringIndex:
         original = bootstrap.build_embedder
         bootstrap.build_embedder = lambda settings: Counting()
         try:
-            search = bootstrap.build_search(Settings(git=False), tree / "inner")
+            search = bootstrap.build_search(
+                Settings(git=False), tree / "inner", create=True
+            )
             search.build_index(tree / "inner")
             search.close()
         finally:
@@ -1485,7 +1592,9 @@ class TestCoveringIndex:
 
     def test_the_answers_stay_inside_the_path(self, tree: Path, offline) -> None:
         self._index(tree)
-        search = bootstrap.build_search(Settings(git=False), tree / "inner")
+        search = bootstrap.build_search(
+            Settings(git=False), tree / "inner", create=True
+        )
         try:
             chunks = search.all_chunks()
         finally:
@@ -1496,11 +1605,13 @@ class TestCoveringIndex:
     def test_the_parent_still_sees_everything(self, tree: Path, offline) -> None:
         """Reading through a child must not narrow the parent."""
         self._index(tree)
-        search = bootstrap.build_search(Settings(git=False), tree / "inner")
+        search = bootstrap.build_search(
+            Settings(git=False), tree / "inner", create=True
+        )
         search.build_index(tree / "inner")
         search.close()
 
-        parent = bootstrap.build_search(Settings(git=False), tree)
+        parent = bootstrap.build_search(Settings(git=False), tree, create=True)
         try:
             symbols = {c.symbol for c in parent.all_chunks()}
         finally:
@@ -2360,7 +2471,7 @@ class TestTreesOnAServer:
         assert self.root().is_dir()
         assert list(self.root().iterdir()) == []
 
-        search = bootstrap.build_search(settings, project)
+        search = bootstrap.build_search(settings, project, create=True)
         found = {m.chunk.path for m in search.search("watchdog", limit=10)}
         search.close()
         assert self.root() / "docs/spec.py" in found
@@ -2371,7 +2482,7 @@ class TestTreesOnAServer:
     ) -> None:
         settings = self.settings()
         bootstrap.refresh_indexes(settings, project)
-        search = bootstrap.build_search(settings, project / "a")
+        search = bootstrap.build_search(settings, project / "a", create=True)
         paths = {m.chunk.path for m in search.search("watchdog", limit=10)}
         search.close()
         assert paths == {project / "a/one.py", self.root() / "docs/spec.py"}
@@ -2381,7 +2492,7 @@ class TestTreesOnAServer:
     ) -> None:
         settings = self.settings()
         bootstrap.refresh_indexes(settings, project)
-        search = bootstrap.build_search(settings, self.root())
+        search = bootstrap.build_search(settings, self.root(), create=True)
         paths = {c.path for c in search.all_chunks()}
         search.close()
         assert paths == {self.root() / "docs/spec.py"}
@@ -2392,7 +2503,7 @@ class TestTreesOnAServer:
         server.put("top.md", b"# Top\n\nThe watchdog.\n")
         settings = self.settings()
         bootstrap.refresh_indexes(settings, project)
-        search = bootstrap.build_search(settings, self.root() / "docs")
+        search = bootstrap.build_search(settings, self.root() / "docs", create=True)
         paths = {m.chunk.path for m in search.search("watchdog", limit=10)}
         search.close()
         assert paths == {self.root() / "docs/spec.py"}
@@ -2480,7 +2591,7 @@ class TestTreesOnAServer:
 
         monkeypatch.setattr(sqlite, "SqliteVectorStore", held)
         with caplog.at_level("WARNING"):
-            search = bootstrap.build_search(settings, project)
+            search = bootstrap.build_search(settings, project, create=True)
             paths = {m.chunk.path for m in search.search("watchdog", limit=10)}
             search.close()
         assert paths == {project / "a/one.py"}
@@ -2494,12 +2605,12 @@ class TestTreesOnAServer:
         (project / "b" / "two.py").write_text("def two():\n    pass\n")
         for sub in ("a", "b"):
             search = bootstrap.build_search(
-                replace(settings, federate=False), project / sub
+                replace(settings, federate=False), project / sub, create=True
             )
             search.build_index(project / sub)
             search.close()
         bootstrap.refresh_indexes(settings, project / "a")
-        search = bootstrap.build_search(settings, project)
+        search = bootstrap.build_search(settings, project, create=True)
         paths = {m.chunk.path for m in search.search("watchdog", limit=10)}
         search.close()
         assert paths == {
@@ -2699,7 +2810,7 @@ class TestThePdfParser:
         settings = Settings(
             pdf_parser="docling", cache_dir=str(tmp_path / "cache"), no_cache=True
         )
-        search = bootstrap.build_search(settings, tree)
+        search = bootstrap.build_search(settings, tree, create=True)
         try:
             search._index._embedder = _Fixed()
             search._index.refresh(tree)
@@ -2718,7 +2829,7 @@ class TestThePdfParser:
         kept.keep(tree / "a.pdf", "mine", b"{}")
         kept.keep(tmp_path / "other" / "b.pdf", "theirs", b"{}")
         settings = Settings(cache_dir=str(tmp_path / "cache"), no_cache=True)
-        search = bootstrap.build_search(settings, tree)
+        search = bootstrap.build_search(settings, tree, create=True)
         try:
             search._index._embedder = _Fixed()
             search._index.refresh(tree)
@@ -2732,7 +2843,7 @@ class TestThePdfParser:
         tree.mkdir()
         (tree / "a.md").write_text("# A\n\ntext\n")
         settings = Settings(cache_dir=str(tmp_path / "cache"), no_cache=True)
-        search = bootstrap.build_search(settings, tree)
+        search = bootstrap.build_search(settings, tree, create=True)
         try:
             search._index._embedder = _Fixed()
             search._index.refresh(tree)

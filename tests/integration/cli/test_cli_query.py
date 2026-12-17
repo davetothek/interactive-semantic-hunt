@@ -16,6 +16,14 @@ class StubBackend:
         return MagicMock(model_name=f"stub:{model}")
 
 
+@pytest.fixture(autouse=True)
+def indexed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Read the tree as indexed. The mocked search stores no index to find."""
+    from ish.interfaces.python.api import Ish
+
+    monkeypatch.setattr(Ish, "no_index", lambda self: None)
+
+
 @pytest.fixture()
 def project(tmp_path: Path) -> Path:
     foo = tmp_path / "foo.py"

@@ -251,6 +251,8 @@ class TestIndex:
     def test_a_search_for_the_word_index_says_search(
         self, project: Path, capsys
     ) -> None:
+        assert main(["index", "--cache-dir", str(project / "idx")]) == 0
+        capsys.readouterr()
         assert main(["search", "index", "--cache-dir", str(project / "idx")]) == 0
         assert "ish-serve" not in capsys.readouterr().err
 
@@ -270,6 +272,11 @@ class TestIndexOfOneChunk:
 
 class TestChat:
     """`ish chat` answers each line from the tree, until the input ends."""
+
+    @pytest.fixture(autouse=True)
+    def indexed(self, project: Path) -> None:
+        """Build the index a chat reads. A chat builds none."""
+        assert main(["index", "--cache-dir", str(project / "idx")]) == 0
 
     def _typed(self, monkeypatch, *lines: str) -> None:
         left = list(lines)
@@ -396,3 +403,26 @@ class TestList:
     def test_no_source_prints_nothing(self, project: Path, capsys) -> None:
         assert main(["list", "sources", str(project), *FLAGS]) == 0
         assert capsys.readouterr().out == ""
+
+
+class TestATreeWithNoIndex:
+    """A search, an answer, and a chat build no index, and say how to make one."""
+
+    @pytest.mark.parametrize(
+        "argv",
+        [["search", "watchdog"], ["ask", "what resets the board?"], ["chat"]],
+    )
+    def test_the_line_says_so_and_writes_no_file(
+        self, project: Path, caplog, argv: list[str]
+    ) -> None:
+        from ish.application.index import no_index
+
+        cache = project / "idx"
+        assert main([*argv, "--cache-dir", str(cache)]) == 1
+        assert no_index(project.resolve()) in _warnings(caplog)
+        assert not list(cache.rglob("*.db"))
+
+    def test_index_builds_it(self, project: Path) -> None:
+        cache = project / "idx"
+        assert main(["index", "--cache-dir", str(cache)]) == 0
+        assert list(cache.glob("*.db"))
