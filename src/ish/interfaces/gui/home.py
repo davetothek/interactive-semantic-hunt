@@ -28,6 +28,11 @@ class Home(Protocol):
     note: str | None
     indexer: DaemonWorker
     lister: DaemonWorker
+    # The types and labels chosen in the filters, of the side shown.
+    types: list[str]
+    labels: list[str]
+    # The text of each source a server sent, by its chunk.
+    source_texts: dict[Chunk, str]
 
     @property
     def source(self) -> Session:
