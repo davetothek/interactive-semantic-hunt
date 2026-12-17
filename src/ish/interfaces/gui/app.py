@@ -48,12 +48,12 @@ from ish.interfaces.copies import opening
 from ish.interfaces.format import LEXERS, display_path, preview_title, symbol_of
 from ish.interfaces.gui import config, theme
 from ish.interfaces.gui import state as gui_state
+from ish.interfaces.icons import ICON
 from ish.interfaces.worker import DaemonWorker
 from ish.settings import SECTIONS, WINDOW, ConfigError
 
 log = logging.getLogger("ish.gui")
 
-ICON = Path(__file__).parent / "assets" / "ish-dark.svg"
 
 VIEWS = (
     ("search", "search", "Search"),
