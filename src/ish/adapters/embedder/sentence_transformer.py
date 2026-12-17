@@ -9,6 +9,7 @@ import contextlib
 import logging
 import os
 from collections.abc import Sequence
+from pathlib import Path
 
 from ish.adapters.embedder._hub import quiet_hub
 from ish.adapters.embedder._prefixes import PrefixingEmbedder
@@ -43,6 +44,7 @@ class SentenceTransformerEmbedder(PrefixingEmbedder):
         context_tokens: int | None = None,
         *,
         pull: bool = False,  # The library downloads the model itself.
+        runtime: Path | None = None,  # The model runs in this process.
     ) -> "SentenceTransformerEmbedder":
         """Build the backend the ``model`` option names. Empty means the default.
 

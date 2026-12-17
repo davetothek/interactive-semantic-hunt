@@ -50,17 +50,19 @@ from ish.application.ports.parser import Parser
 from ish.application.ports.vector_store import (
     STALE,
     FileStamp,
+    ResultFilter,
     StoreBusy,
     VectorReader,
     VectorStore,
 )
 from ish.application.preview import Reader, read_lines
 from ish.application.progress import REFRESH, Progress, ProgressCallback
-from ish.application.ranking import ResultFilter
+from ish.application.ranking import rank
 from ish.application.scan import Scan
 from ish.application.search import Search
 from ish.domain.chunk import Chunk
-from ish.paths import data_dir
+from ish.paths import config_dir, data_dir
+from ish.runtime import runtime_dir
 from ish.settings import (
     LDAP_PASSWORD_ENV_VAR,
     LDAP_PASSWORD_FILE_ENV_VAR,
@@ -83,9 +85,14 @@ log = logging.getLogger(__name__)
 Identity = tuple[Path | None, Path | None]
 
 
+def plugin_dir() -> Path:
+    """Return the directory that holds the parsers the user wrote."""
+    return config_dir() / "parsers"
+
+
 def all_parsers(settings: Settings) -> dict[str, Language]:
     """Return every language the settings allow: built in, and the user's own."""
-    return available_parsers(settings.plugins)
+    return available_parsers(plugin_dir() if settings.plugins else None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -380,6 +387,7 @@ def build_embedder(settings: Settings) -> Embedder:
         settings.model,
         context_tokens=context_window(settings),
         pull=settings.ollama_pull,
+        runtime=runtime_dir(),
     )
 
 
@@ -870,7 +878,7 @@ def build_stores(
     if settings.no_cache:
         from ish.adapters.vector_store.pure_python import PurePythonVectorStore
 
-        store = PurePythonVectorStore()
+        store = PurePythonVectorStore(ranker=rank)
         return store, store
 
     from ish.adapters.vector_store.sqlite import SqliteVectorStore
@@ -930,6 +938,7 @@ def build_stores(
             checkout=checkout,
             shared=shared,
             siblings=siblings,
+            ranker=rank,
         )
 
     def opened(places: Mapping[Path, Path]) -> list[tuple[Path, VectorReader]]:
@@ -1160,6 +1169,7 @@ def sweep_vectors(settings: Settings, path: Path) -> int:
         repository=keeper.repository,
         checkout=keeper.checkout,
         siblings=[e.path for e in others],
+        ranker=rank,
     )
     try:
         swept = store.prune_vectors()

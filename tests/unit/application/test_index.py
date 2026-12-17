@@ -14,6 +14,7 @@ from ish.application.index import (
     window_texts,
 )
 from ish.application.ports.parser import ParseError, ParserUnavailable
+from ish.application.ranking import rank
 from ish.application.scan import Scan
 from ish.domain.chunk import Chunk
 
@@ -63,7 +64,7 @@ def embedder() -> RecordingEmbedder:
 
 @pytest.fixture()
 def store() -> PurePythonVectorStore:
-    return PurePythonVectorStore()
+    return PurePythonVectorStore(ranker=rank)
 
 
 def build(embedder, store, **scan_options) -> Index:
@@ -520,7 +521,7 @@ class RecordingStore(PurePythonVectorStore):
     """Record the order of writes, so a test can see when rows land."""
 
     def __init__(self) -> None:
-        super().__init__()
+        super().__init__(ranker=rank)
         self.writes: list[str] = []
 
     def add_vectors(self, vectors):
@@ -644,7 +645,7 @@ class TestRowsLandAsTheRunGoes:
 
         monkeypatch.setattr(module, "EMBED_BATCH", 2)
         steps = []
-        build(embedder, PurePythonVectorStore()).refresh(tree, steps.append)
+        build(embedder, PurePythonVectorStore(ranker=rank)).refresh(tree, steps.append)
         embeds = [(s.done, s.total) for s in steps if s.stage == EMBED]
         assert embeds == [(0, 6), (2, 6), (4, 6), (6, 6)]
 
@@ -683,7 +684,7 @@ class TestRowsLandAsTheRunGoes:
             def embed_query(self, text):
                 return [1.0]
 
-        store = SqliteVectorStore(db_path, model_id="peek", root=tree)
+        store = SqliteVectorStore(db_path, model_id="peek", root=tree, ranker=rank)
         try:
             Index(
                 scan=Scan(parsers=[LineParser()]),
@@ -956,7 +957,7 @@ class WatchedStore(PurePythonVectorStore):
     """Record how many chunks a reader could find before each write."""
 
     def __init__(self) -> None:
-        super().__init__()
+        super().__init__(ranker=rank)
         self.seen: list[int] = []
 
     def add_vectors(self, vectors):
@@ -1020,7 +1021,7 @@ class TestAnIndexStaysWholeWhileItReadsEveryFile:
     def test_a_pass_that_stops_reads_every_file_again_next_time(
         self, embedder, tree: Path, monkeypatch
     ) -> None:
-        store = PurePythonVectorStore()
+        store = PurePythonVectorStore(ranker=rank)
         self._index(embedder, store, "1").refresh(tree)
 
         def down(texts):
@@ -1040,7 +1041,7 @@ class TestAnIndexStaysWholeWhileItReadsEveryFile:
     def test_a_file_nobody_could_read_keeps_the_pass_open(
         self, embedder, tree: Path, monkeypatch
     ) -> None:
-        store = PurePythonVectorStore()
+        store = PurePythonVectorStore(ranker=rank)
         self._index(embedder, store, "1").refresh(tree)
         index = self._index(embedder, store, "2", UpperParser())
         real = index._scanner.parse_file
@@ -1086,7 +1087,7 @@ class TestAMovedFileIsFoundThroughTheRefresh:
     ) -> None:
         """A stale entry beats a hole. The next refresh drops it."""
         (tmp_path / "old.py").write_text("alpha\n")
-        store = PurePythonVectorStore()
+        store = PurePythonVectorStore(ranker=rank)
         build(embedder, store).refresh(tmp_path)
         (tmp_path / "old.py").unlink()
         (tmp_path / "other.py").write_text("gamma\n")
@@ -1189,7 +1190,9 @@ class TestAParserThatCannotRunDoesNotHoldTheStamp:
     def _refresh(self, tmp_path: Path, stamp: str, counted, waiting):
         from ish.adapters.vector_store.sqlite import SqliteVectorStore
 
-        store = SqliteVectorStore(tmp_path / "i.db", model_id="m", root=tmp_path)
+        store = SqliteVectorStore(
+            tmp_path / "i.db", model_id="m", root=tmp_path, ranker=rank
+        )
         try:
             stats = Index(
                 scan=Scan(parsers=[counted, waiting]),
@@ -1273,7 +1276,9 @@ class TestASwitchedPdfIsReadOnceItsParserRuns:
     def _refresh(self, tmp_path: Path, stamp: str, pdf_parser):
         from ish.adapters.vector_store.sqlite import SqliteVectorStore
 
-        store = SqliteVectorStore(tmp_path / "i.db", model_id="m", root=tmp_path)
+        store = SqliteVectorStore(
+            tmp_path / "i.db", model_id="m", root=tmp_path, ranker=rank
+        )
         try:
             stats = Index(
                 scan=Scan(parsers=[LineParser(), pdf_parser]),
@@ -1345,7 +1350,7 @@ class EventStore(PurePythonVectorStore):
     """Add each vector batch and each file to the list the parser adds to."""
 
     def __init__(self, events: list[str]) -> None:
-        super().__init__()
+        super().__init__(ranker=rank)
         self.events = events
 
     def add_vectors(self, vectors):
@@ -1442,7 +1447,7 @@ class TestARunWritesWhatItParsedAfterEachBound:
         (tmp_path / "b.py").write_text("three\n")
         steps = []
         stats = self._refresh(
-            tmp_path, PurePythonVectorStore(), PARSE_SECONDS, steps.append
+            tmp_path, PurePythonVectorStore(ranker=rank), PARSE_SECONDS, steps.append
         )
 
         embeds = [(s.done, s.total) for s in steps if s.stage == EMBED]
@@ -1595,7 +1600,7 @@ class TestTheBusyLineCountsNoParseAsEmbedding:
         Index(
             scan=Scan(parsers=[SlowParser(clock, PARSE_SECONDS, [])]),
             embedder=TimedEmbedder(clock),
-            vector_store=PurePythonVectorStore(),
+            vector_store=PurePythonVectorStore(ranker=rank),
             clock=clock,
         ).refresh(tmp_path, lambda step: shown.append(pacer.describe(step)))
 

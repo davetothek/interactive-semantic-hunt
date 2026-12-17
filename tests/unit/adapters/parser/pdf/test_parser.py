@@ -19,6 +19,7 @@ from ish.adapters.parser.pdf.parser import BACKOFF_SECONDS
 from ish.adapters.vector_store.pure_python import PurePythonVectorStore
 from ish.application.index import Index
 from ish.application.ports.parser import ParseError, ParserUnavailable
+from ish.application.ranking import rank
 from ish.application.scan import Scan
 from ish.domain.location import PageRange, Section
 from tests.unit.adapters.parser.pdf.pdf_files import pdf
@@ -132,7 +133,7 @@ class TestAMissingExtraSkipsThePdfFiles:
         (tmp_path / "notes.md").write_text("# Notes\n\ntext\n")
         parser = PdfParser()
         parser.pdf_parser = "docling"
-        store = PurePythonVectorStore()
+        store = PurePythonVectorStore(ranker=rank)
         index = Index(
             scan=Scan(parsers=[parser, markdown_parser()]),
             embedder=self.Embedder("fake"),
@@ -238,7 +239,7 @@ class TestADeferredPdfIsNotSlow:
         Index(
             scan=Scan(parsers=[parser, markdown_parser()]),
             embedder=Counting("fake"),
-            vector_store=PurePythonVectorStore(),
+            vector_store=PurePythonVectorStore(ranker=rank),
         ).refresh(tmp_path)
 
         assert calls == [3]

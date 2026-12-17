@@ -11,6 +11,7 @@ from ish.adapters.parser import PARSERS
 from ish.application.globs import SourceGlobs
 from ish.application.ports.parser import Parser
 from ish.application.ports.vector_store import StoreBusy
+from ish.application.ranking import rank
 from ish.application.scan import Scan
 from ish.domain.chunk import Chunk
 from ish.settings import (
@@ -168,6 +169,40 @@ class TestRegistries:
         settings = replace(Settings(), embedder="ollama", model="")
         assert bootstrap.build_embedder(settings).model_name == DEFAULT_MODEL
 
+    def test_build_embedder_shares_the_turn_under_the_runtime_directory(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        from ish.runtime import runtime_dir
+
+        monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+        settings = replace(Settings(), embedder="ollama", model="")
+        embedder = bootstrap.build_embedder(settings)
+        assert embedder.turn.path == runtime_dir() / "query"
+
+
+class TestPluginDirectory:
+    """A parser is code, so it comes only from where the user put it."""
+
+    def test_the_directory_is_the_user_config(self, tmp_path, monkeypatch) -> None:
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+        assert bootstrap.plugin_dir() == tmp_path / "ish" / "parsers"
+
+    def test_a_parser_of_the_user_is_found_there(self, tmp_path, monkeypatch) -> None:
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+        folder = tmp_path / "ish" / "parsers"
+        folder.mkdir(parents=True)
+        (folder / "toy.py").write_text(
+            "class Toy:\n"
+            "    language = 'toy'\n"
+            "    suffixes = frozenset({'.toy'})\n"
+            "    def parse(self, path, source):\n"
+            "        return []\n"
+            "def parser():\n"
+            "    return Toy()\n"
+        )
+        assert "toy" in bootstrap.all_parsers(replace(Settings(), plugins=True))
+        assert "toy" not in bootstrap.all_parsers(replace(Settings(), plugins=False))
+
 
 class TestLanguageSelection:
     """Verify that the languages option chooses which parsers are built."""
@@ -271,6 +306,7 @@ class TestVectorStoreWiring:
                 root=project / name,
                 repository=tmp_path / ".git",
                 checkout=project,
+                ranker=rank,
             ).close()
         asked: list[Path] = []
 
@@ -349,6 +385,7 @@ class TestVectorStoreWiring:
                 root=tree.resolve(),
                 repository=common,
                 checkout=checkout.resolve(),
+                ranker=rank,
             ).close()
         catalog = IndexCatalog(indexes)
 
@@ -361,6 +398,7 @@ class TestVectorStoreWiring:
             root=(main / "vendor" / "lib").resolve(),
             repository=(main / ".git" / "modules" / "lib").resolve(),
             checkout=(main / "vendor" / "lib").resolve(),
+            ranker=rank,
         ).close()
 
         from_main = {e.tree for e in bootstrap.indexes_for(catalog, main)}
@@ -424,7 +462,7 @@ class TestVectorStoreWiring:
         indexes = tmp_path / "idx"
         indexes.mkdir()
         SqliteVectorStore(
-            indexes / "old.db", model_id="m", root=(repo / "src").resolve()
+            indexes / "old.db", model_id="m", root=(repo / "src").resolve(), ranker=rank
         ).close()
         found = bootstrap.indexes_for(IndexCatalog(indexes), repo)
         assert [e.tree for e in found] == [(repo / "src").resolve()]
@@ -525,7 +563,7 @@ class TestContextWindow:
             model_name = "r"
 
             @classmethod
-            def from_option(cls, model, context_tokens=None, pull=False):
+            def from_option(cls, model, context_tokens=None, pull=False, runtime=None):
                 asked.append((model, context_tokens))
                 return cls()
 
@@ -609,7 +647,9 @@ class TestIndexDiscovery:
     def _make(self, tmp_path, name: str, root):
         from ish.adapters.vector_store.sqlite import SqliteVectorStore
 
-        SqliteVectorStore(tmp_path / f"{name}.db", model_id="m", root=root).close()
+        SqliteVectorStore(
+            tmp_path / f"{name}.db", model_id="m", root=root, ranker=rank
+        ).close()
 
     def test_finds_an_index_below_the_path(self, tmp_path, monkeypatch) -> None:
         from dataclasses import replace
@@ -661,7 +701,7 @@ class TestIndexDiscovery:
 
         indexes = tmp_path / "idx"
         indexes.mkdir()
-        SqliteVectorStore(indexes / "anon.db", model_id="m").close()
+        SqliteVectorStore(indexes / "anon.db", model_id="m", ranker=rank).close()
 
         settings = replace(Settings(), cache_dir=str(indexes))
         assert bootstrap.catalog(settings).below(tmp_path) == {}
@@ -673,7 +713,9 @@ class TestFederatedWiring:
     def _index_for(self, indexes, name, root):
         from ish.adapters.vector_store.sqlite import SqliteVectorStore
 
-        SqliteVectorStore(indexes / f"{name}.db", model_id="m", root=root).close()
+        SqliteVectorStore(
+            indexes / f"{name}.db", model_id="m", root=root, ranker=rank
+        ).close()
 
     def test_a_lone_tree_gets_a_plain_store(self, tmp_path) -> None:
         from dataclasses import replace
@@ -810,7 +852,9 @@ class _StubBackend:
     model_name = "stub"
 
     @classmethod
-    def from_option(cls, model: str, context_tokens=None, pull=False) -> "_StubBackend":
+    def from_option(
+        cls, model: str, context_tokens=None, pull=False, runtime=None
+    ) -> "_StubBackend":
         return cls()
 
     def embed_documents(self, texts):
@@ -848,6 +892,7 @@ class TestForgetIndex:
                 repository=tmp_path / "repo" / ".git",
                 checkout=tmp_path / "repo",
                 shared=shared,
+                ranker=rank,
             )
             store.add_vectors({digest: [1.0, 0.0] for digest in hashes})
             store.set_file(
@@ -923,7 +968,9 @@ class TestForgetIndex:
         indexes = tmp_path / "idx"
         tree = tmp_path / "alone"
         tree.mkdir()
-        store = SqliteVectorStore(indexes / "alone.db", model_id="m", root=tree)
+        store = SqliteVectorStore(
+            indexes / "alone.db", model_id="m", root=tree, ranker=rank
+        )
         store.add_vectors({"orphan": [1.0, 0.0]})
         store.close()
         settings = replace(Settings(), cache_dir=str(indexes))
@@ -984,7 +1031,9 @@ class TestForgetIndex:
         indexes = tmp_path / "idx"
         tree = tmp_path / "alone"
         tree.mkdir()
-        SqliteVectorStore(indexes / "alone.db", model_id="m", root=tree).close()
+        SqliteVectorStore(
+            indexes / "alone.db", model_id="m", root=tree, ranker=rank
+        ).close()
         settings = replace(Settings(), cache_dir=str(indexes))
         removed = bootstrap.forget_index(settings, tree)
         assert indexes / "alone.db" in removed[tree]
@@ -1015,7 +1064,9 @@ class TestBusyIndexes:
             # The catalog names the file for a tree, so the index the
             # composition root opens is the one this test holds.
             db = catalog.path_for(tree.resolve())
-            SqliteVectorStore(db, model_id="m", root=tree.resolve()).close()
+            SqliteVectorStore(
+                db, model_id="m", root=tree.resolve(), ranker=rank
+            ).close()
             held[name] = db
         return settings, project, held
 

@@ -19,6 +19,7 @@ from ish.adapters.vector_store.sqlite import (
     SqliteVectorStore,
 )
 from ish.application.ports.vector_store import FileStamp
+from ish.application.ranking import rank
 from ish.domain.chunk import Chunk
 
 STAMP = FileStamp(mtime_ns=1, size=1)
@@ -81,6 +82,7 @@ def index_at(
         checkout=tmp_path / name,
         shared=shared,
         **extra,
+        ranker=rank,
     )
 
 
@@ -118,7 +120,9 @@ class TestSharing:
         store.add_vectors({"h1": [1.0, 0.0]})
         store.close()
 
-        again = SqliteVectorStore(tmp_path / "idx" / "one.db", model_id=MODEL)
+        again = SqliteVectorStore(
+            tmp_path / "idx" / "one.db", model_id=MODEL, ranker=rank
+        )
         try:
             assert again.missing_vectors({"h1"}) == set()
         finally:
@@ -152,7 +156,9 @@ class TestSharing:
         assert after == before
 
     def test_a_tree_outside_a_repository_keeps_its_own(self, tmp_path: Path) -> None:
-        store = SqliteVectorStore(tmp_path / "idx" / "alone.db", model_id=MODEL)
+        store = SqliteVectorStore(
+            tmp_path / "idx" / "alone.db", model_id=MODEL, ranker=rank
+        )
         store.add_vectors({"h1": [1.0, 0.0]})
         store.close()
         assert hashes_in(tmp_path / "idx" / "alone.db") == {"h1"}
@@ -184,8 +190,9 @@ class TestSharing:
         script = (
             "from pathlib import Path\n"
             "from ish.adapters.vector_store.sqlite import SqliteVectorStore\n"
+            "from ish.application.ranking import rank\n"
             f"store = SqliteVectorStore(Path({str(tmp_path / 'idx' / 'two.db')!r}), "
-            f"model_id={MODEL!r}, shared=Path({str(shared)!r}))\n"
+            f"model_id={MODEL!r}, shared=Path({str(shared)!r}), ranker=rank)\n"
             "store.add_vectors({'h9': [1.0, 0.0]})\n"
             "store.close()\n"
         )
@@ -203,7 +210,9 @@ class TestMigration:
 
     def _older(self, tmp_path: Path) -> Path:
         """An index with local vectors, marked as the version before this one."""
-        store = SqliteVectorStore(tmp_path / "idx" / "old.db", model_id=MODEL)
+        store = SqliteVectorStore(
+            tmp_path / "idx" / "old.db", model_id=MODEL, ranker=rank
+        )
         store.add_vectors({"h1": [1.0, 0.0], "h2": [0.0, 1.0]})
         store.set_file(Path("a.py"), STAMP, [(make_chunk("f"), "h1")])
         store.close()
@@ -220,7 +229,7 @@ class TestMigration:
         self, tmp_path: Path, shared: Path
     ) -> None:
         old = self._older(tmp_path)
-        store = SqliteVectorStore(old, model_id=MODEL, shared=shared)
+        store = SqliteVectorStore(old, model_id=MODEL, shared=shared, ranker=rank)
         try:
             assert store.missing_vectors({"h1", "h2"}) == set()
             assert store.search([1.0, 0.0], limit=1)[0].chunk.symbol == "f"
@@ -233,7 +242,7 @@ class TestMigration:
 
     def test_outside_a_repository_the_table_stays(self, tmp_path: Path) -> None:
         old = self._older(tmp_path)
-        store = SqliteVectorStore(old, model_id=MODEL)
+        store = SqliteVectorStore(old, model_id=MODEL, ranker=rank)
         try:
             assert store.missing_vectors({"h1", "h2"}) == set()
         finally:
@@ -244,7 +253,7 @@ class TestMigration:
     def test_the_matrix_file_stays_current(self, tmp_path: Path, shared: Path) -> None:
         """The join reads the same vectors from another file. Nothing changed."""
         old = self._older(tmp_path)
-        store = SqliteVectorStore(old, model_id=MODEL, shared=shared)
+        store = SqliteVectorStore(old, model_id=MODEL, shared=shared, ranker=rank)
         try:
             assert store.search([1.0, 0.0], limit=1)[0].chunk.symbol == "f"
         finally:
@@ -328,7 +337,9 @@ class TestSweeping:
         assert hashes_in(shared) == {"h1", "h2", "h3"}
 
     def test_a_tree_of_its_own_sweeps_as_before(self, tmp_path: Path) -> None:
-        store = SqliteVectorStore(tmp_path / "idx" / "alone.db", model_id=MODEL)
+        store = SqliteVectorStore(
+            tmp_path / "idx" / "alone.db", model_id=MODEL, ranker=rank
+        )
         store.add_vectors({"h1": [1.0, 0.0], "h2": [0.0, 1.0]})
         store.set_file(Path("a.py"), STAMP, [(make_chunk("f"), "h1")])
         try:

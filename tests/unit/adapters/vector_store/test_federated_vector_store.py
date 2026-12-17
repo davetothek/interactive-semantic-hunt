@@ -5,6 +5,7 @@ from pathlib import Path
 from ish.adapters.vector_store.federated import FederatedReader
 from ish.adapters.vector_store.pure_python import PurePythonVectorStore
 from ish.application.ports.vector_store import FileStamp, VectorReader, VectorStore
+from ish.application.ranking import rank
 from ish.domain.chunk import Chunk
 
 STAMP = FileStamp(mtime_ns=1, size=1)
@@ -23,7 +24,7 @@ def chunk(symbol: str, path: str = "a.py") -> Chunk:
 
 
 def store_with(*entries: tuple[str, list[float]]) -> PurePythonVectorStore:
-    store = PurePythonVectorStore()
+    store = PurePythonVectorStore(ranker=rank)
     store.add_vectors(dict(entries))
     store.set_file(
         Path(f"{entries[0][0]}.py"),
@@ -90,7 +91,7 @@ class TestReading:
                 Counting.listed += 1
                 return super().chunks()
 
-        only = Counting()
+        only = Counting(ranker=rank)
         only.add_vectors({"a": [1.0]})
         only.set_file(Path("a.py"), STAMP, [(chunk("a"), "a")])
         assert FederatedReader([only]).count() == 1
@@ -118,7 +119,7 @@ class TestReading:
 
         stores = []
         for name in ("alpha", "beta", "gamma"):
-            store = Counting()
+            store = Counting(ranker=rank)
             store.add_vectors({name: [1.0]})
             store.set_file(Path(f"{name}.py"), STAMP, [(chunk(name), name)])
             stores.append(store)
@@ -182,24 +183,28 @@ class TestReading:
             def close(self) -> None:
                 Closing.closed += 1
 
-        FederatedReader([Closing(), Closing()]).close()
+        FederatedReader([Closing(ranker=rank), Closing(ranker=rank)]).close()
         assert Closing.closed == 2
 
 
 class TestVectorsByHash:
     def test_each_hash_comes_from_the_first_index_that_holds_it(self) -> None:
-        first, second = PurePythonVectorStore(), PurePythonVectorStore()
+        first, second = (
+            PurePythonVectorStore(ranker=rank),
+            PurePythonVectorStore(ranker=rank),
+        )
         first.add_vectors({"a": [1.0, 0.0]})
         second.add_vectors({"a": [0.0, 1.0], "b": [1.0, 1.0]})
         reader = FederatedReader([first, second])
         assert reader.vectors(["a", "b", "c"]) == {"a": [1.0, 0.0], "b": [1.0, 1.0]}
 
     def test_no_index_is_asked_once_every_hash_is_found(self) -> None:
-        first = PurePythonVectorStore()
+        first = PurePythonVectorStore(ranker=rank)
         first.add_vectors({"a": [1.0, 0.0]})
 
         class Refuses(PurePythonVectorStore):
             def vectors(self, hashes):
                 raise AssertionError("asked after every hash was found")
 
-        assert FederatedReader([first, Refuses()]).vectors(["a"]) == {"a": [1.0, 0.0]}
+        reader = FederatedReader([first, Refuses(ranker=rank)])
+        assert reader.vectors(["a"]) == {"a": [1.0, 0.0]}

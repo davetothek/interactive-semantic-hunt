@@ -61,7 +61,9 @@ class StubEmbedder:
     model_name = "stub"
 
     @classmethod
-    def from_option(cls, model: str, context_tokens=None, pull=False) -> "StubEmbedder":
+    def from_option(
+        cls, model: str, context_tokens=None, pull=False, runtime=None
+    ) -> "StubEmbedder":
         return cls()
 
     def embed_documents(self, texts):
@@ -1279,7 +1281,7 @@ class TestSources:
         self, tools: IshTools, project: Path, stub_backend, monkeypatch
     ) -> None:
         """The lines tell two slides of one deck apart for the client."""
-        from ish.application.sources import ChunkText, Sources
+        from ish.application.ports.chunk_source import ChunkText, Sources
         from ish.domain.chunk import Chunk
         from ish.domain.location import SlideRange
 

@@ -4,6 +4,7 @@ from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 
 from ish.application.ports.vector_store import FileStamp, VectorReader, VectorStore
+from ish.application.ranking import rank
 from ish.domain.chunk import Chunk
 
 
@@ -99,13 +100,13 @@ class TestVectorStoreProtocol:
         """Confirm the shipped in-memory adapter satisfies the port."""
         from ish.adapters.vector_store.pure_python import PurePythonVectorStore
 
-        assert isinstance(PurePythonVectorStore(), VectorStore)
+        assert isinstance(PurePythonVectorStore(ranker=rank), VectorStore)
 
     def test_sqlite_adapter_is_instance(self, tmp_path: Path) -> None:
         """Confirm the persistent adapter satisfies the same port."""
         from ish.adapters.vector_store.sqlite import SqliteVectorStore
 
-        store = SqliteVectorStore(tmp_path / "i.db", model_id="m")
+        store = SqliteVectorStore(tmp_path / "i.db", model_id="m", ranker=rank)
         try:
             assert isinstance(store, VectorStore)
         finally:

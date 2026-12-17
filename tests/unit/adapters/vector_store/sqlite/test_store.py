@@ -9,6 +9,7 @@ import pytest
 
 from ish.adapters.vector_store.sqlite import SCHEMA_VERSION, SqliteVectorStore
 from ish.application.ports.vector_store import FileStamp, StoreBusy
+from ish.application.ranking import rank
 from ish.domain.chunk import Chunk
 
 STAMP = FileStamp(mtime_ns=1, size=1)
@@ -33,7 +34,7 @@ def db_path(tmp_path: Path) -> Path:
 
 @pytest.fixture()
 def store(db_path: Path):
-    store = SqliteVectorStore(db_path, model_id="model-a")
+    store = SqliteVectorStore(db_path, model_id="model-a", ranker=rank)
     yield store
     store.close()
 
@@ -42,16 +43,16 @@ class TestPersistence:
     """Verify that a later process sees the earlier one's work."""
 
     def test_creates_the_parent_directory(self, db_path: Path) -> None:
-        SqliteVectorStore(db_path, model_id="m").close()
+        SqliteVectorStore(db_path, model_id="m", ranker=rank).close()
         assert db_path.exists()
 
     def test_survives_reopening(self, db_path: Path) -> None:
-        first = SqliteVectorStore(db_path, model_id="model-a")
+        first = SqliteVectorStore(db_path, model_id="model-a", ranker=rank)
         first.add_vectors({"h1": [1.0, 0.0]})
         first.set_file(Path("a.py"), STAMP, [(make_chunk("f"), "h1")])
         first.close()
 
-        second = SqliteVectorStore(db_path, model_id="model-a")
+        second = SqliteVectorStore(db_path, model_id="model-a", ranker=rank)
         try:
             assert second.file_stamps() == {Path("a.py"): STAMP}
             assert [c.symbol for c in second.chunks()] == ["f"]
@@ -60,7 +61,7 @@ class TestPersistence:
             second.close()
 
     def test_context_manager_closes(self, db_path: Path) -> None:
-        with SqliteVectorStore(db_path, model_id="m") as store:
+        with SqliteVectorStore(db_path, model_id="m", ranker=rank) as store:
             store.add_vectors({"h": [1.0]})
         with pytest.raises(sqlite3.ProgrammingError):
             store.file_stamps()
@@ -70,38 +71,38 @@ class TestModelIsolation:
     """Verify that one model never reads another model's vectors."""
 
     def test_other_model_vectors_are_missing(self, db_path: Path) -> None:
-        a = SqliteVectorStore(db_path, model_id="model-a")
+        a = SqliteVectorStore(db_path, model_id="model-a", ranker=rank)
         a.add_vectors({"h1": [1.0, 0.0]})
         a.close()
 
-        b = SqliteVectorStore(db_path, model_id="model-b")
+        b = SqliteVectorStore(db_path, model_id="model-b", ranker=rank)
         try:
             assert b.missing_vectors(["h1"]) == {"h1"}
         finally:
             b.close()
 
     def test_switching_back_reuses_the_original(self, db_path: Path) -> None:
-        a = SqliteVectorStore(db_path, model_id="model-a")
+        a = SqliteVectorStore(db_path, model_id="model-a", ranker=rank)
         a.add_vectors({"h1": [1.0, 0.0]})
         a.close()
 
-        b = SqliteVectorStore(db_path, model_id="model-b")
+        b = SqliteVectorStore(db_path, model_id="model-b", ranker=rank)
         b.add_vectors({"h1": [0.0, 1.0]})
         b.close()
 
-        again = SqliteVectorStore(db_path, model_id="model-a")
+        again = SqliteVectorStore(db_path, model_id="model-a", ranker=rank)
         try:
             assert again.missing_vectors(["h1"]) == set()
         finally:
             again.close()
 
     def test_search_ignores_the_other_model(self, db_path: Path) -> None:
-        a = SqliteVectorStore(db_path, model_id="model-a")
+        a = SqliteVectorStore(db_path, model_id="model-a", ranker=rank)
         a.add_vectors({"h1": [1.0, 0.0]})
         a.set_file(Path("a.py"), STAMP, [(make_chunk("f"), "h1")])
         a.close()
 
-        b = SqliteVectorStore(db_path, model_id="model-b")
+        b = SqliteVectorStore(db_path, model_id="model-b", ranker=rank)
         try:
             assert b.search([1.0, 0.0]) == []
         finally:
@@ -207,11 +208,11 @@ class TestChunkingStamp:
         assert store.chunking() == ""
 
     def test_round_trips_and_survives_reopening(self, db_path: Path) -> None:
-        store = SqliteVectorStore(db_path, model_id="m")
+        store = SqliteVectorStore(db_path, model_id="m", ranker=rank)
         store.set_chunking("1:8000:1000")
         store.set_chunking("2:8000:1000")
         store.close()
-        again = SqliteVectorStore(db_path, model_id="m")
+        again = SqliteVectorStore(db_path, model_id="m", ranker=rank)
         try:
             assert again.chunking() == "2:8000:1000"
         finally:
@@ -290,7 +291,7 @@ class TestSchemaVersion:
     """Verify that an index from an older build is rebuilt, not misread."""
 
     def test_stale_schema_is_rebuilt(self, db_path: Path) -> None:
-        store = SqliteVectorStore(db_path, model_id="m")
+        store = SqliteVectorStore(db_path, model_id="m", ranker=rank)
         store.add_vectors({"h": [1.0, 0.0]})
         store.set_file(Path("a.py"), STAMP, [(make_chunk("f"), "h")])
         store.close()
@@ -302,7 +303,7 @@ class TestSchemaVersion:
         db.commit()
         db.close()
 
-        rebuilt = SqliteVectorStore(db_path, model_id="m")
+        rebuilt = SqliteVectorStore(db_path, model_id="m", ranker=rank)
         try:
             assert rebuilt.file_stamps() == {}
             assert rebuilt.missing_vectors(["h"]) == {"h"}
@@ -310,18 +311,18 @@ class TestSchemaVersion:
             rebuilt.close()
 
     def test_current_schema_is_kept(self, db_path: Path) -> None:
-        store = SqliteVectorStore(db_path, model_id="m")
+        store = SqliteVectorStore(db_path, model_id="m", ranker=rank)
         store.set_file(Path("a.py"), STAMP, [(make_chunk("f"), "h")])
         store.close()
 
-        again = SqliteVectorStore(db_path, model_id="m")
+        again = SqliteVectorStore(db_path, model_id="m", ranker=rank)
         try:
             assert again.file_stamps() == {Path("a.py"): STAMP}
         finally:
             again.close()
 
     def test_version_is_recorded(self, db_path: Path) -> None:
-        SqliteVectorStore(db_path, model_id="m").close()
+        SqliteVectorStore(db_path, model_id="m", ranker=rank).close()
         db = sqlite3.connect(db_path)
         row = db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
         db.close()
@@ -338,7 +339,7 @@ class TestASchemaChangeKeepsTheVectors:
     """
 
     def _old(self, db_path: Path, shared: Path | None = None, **edits: str) -> None:
-        store = SqliteVectorStore(db_path, model_id="m", shared=shared)
+        store = SqliteVectorStore(db_path, model_id="m", shared=shared, ranker=rank)
         store.add_vectors({"h": [1.0, 0.0]})
         store.set_file(Path("a.py"), STAMP, [(make_chunk("f"), "h")])
         store.close()
@@ -353,7 +354,7 @@ class TestASchemaChangeKeepsTheVectors:
 
         monkeypatch.setattr(module, "SCHEMA_VERSION", "6")
         monkeypatch.setattr(module, "VECTORS_VERSION", vectors)
-        return SqliteVectorStore(db_path, model_id="m", shared=shared)
+        return SqliteVectorStore(db_path, model_id="m", shared=shared, ranker=rank)
 
     def _meta(self, db_path: Path, key: str) -> str | None:
         db = sqlite3.connect(db_path)
@@ -437,7 +438,7 @@ class TestAFileKeepsTheVersionItsServerReadsItBy:
 
     def test_a_version_comes_back(self, db_path: Path) -> None:
         stamp = FileStamp(1, 2, self.BLOB)
-        with SqliteVectorStore(db_path, model_id="m") as store:
+        with SqliteVectorStore(db_path, model_id="m", ranker=rank) as store:
             store.set_file(Path("/t/a.py"), stamp, [])
             store.set_file(Path("/t/b.py"), STAMP, [])
             assert store.file_stamps()[Path("/t/a.py")] == stamp
@@ -447,7 +448,7 @@ class TestAFileKeepsTheVersionItsServerReadsItBy:
         assert SqliteVectorStore.read_stamp(db_path, Path("/t/c.py")) is None
 
     def test_an_index_made_before_the_column_gets_it(self, db_path: Path) -> None:
-        with SqliteVectorStore(db_path, model_id="m") as store:
+        with SqliteVectorStore(db_path, model_id="m", ranker=rank) as store:
             store.set_file(Path("/t/a.py"), STAMP, [])
         db = sqlite3.connect(db_path)
         db.execute("ALTER TABLE files DROP COLUMN version")
@@ -455,7 +456,7 @@ class TestAFileKeepsTheVersionItsServerReadsItBy:
         db.close()
         assert SqliteVectorStore.read_stamp(db_path, Path("/t/a.py")) == STAMP
 
-        with SqliteVectorStore(db_path, model_id="m") as store:
+        with SqliteVectorStore(db_path, model_id="m", ranker=rank) as store:
             assert store.file_stamps() == {Path("/t/a.py"): STAMP}
             store.set_file(Path("/t/a.py"), FileStamp(1, 2, self.BLOB), [])
             assert store.file_stamps()[Path("/t/a.py")].version == self.BLOB
@@ -481,7 +482,7 @@ class TestOpeningWritesNothing:
         self, db_path: Path, tmp_path: Path
     ) -> None:
         root = tmp_path / "tree"
-        SqliteVectorStore(db_path, model_id="m", root=root).close()
+        SqliteVectorStore(db_path, model_id="m", root=root, ranker=rank).close()
 
         # One connection, because the data version only moves for a
         # connection that did not make the change itself.
@@ -489,7 +490,7 @@ class TestOpeningWritesNothing:
         try:
             before = watcher.execute("PRAGMA data_version").fetchone()[0]
             for _ in range(3):
-                SqliteVectorStore(db_path, model_id="m", root=root).close()
+                SqliteVectorStore(db_path, model_id="m", root=root, ranker=rank).close()
             after = watcher.execute("PRAGMA data_version").fetchone()[0]
         finally:
             watcher.close()
@@ -497,8 +498,12 @@ class TestOpeningWritesNothing:
         assert after == before
 
     def test_a_different_root_is_recorded(self, db_path: Path, tmp_path: Path) -> None:
-        SqliteVectorStore(db_path, model_id="m", root=tmp_path / "one").close()
-        SqliteVectorStore(db_path, model_id="m", root=tmp_path / "two").close()
+        SqliteVectorStore(
+            db_path, model_id="m", root=tmp_path / "one", ranker=rank
+        ).close()
+        SqliteVectorStore(
+            db_path, model_id="m", root=tmp_path / "two", ranker=rank
+        ).close()
 
         assert SqliteVectorStore.read_root(db_path) == tmp_path / "two"
 
@@ -506,7 +511,7 @@ class TestOpeningWritesNothing:
         self, db_path: Path, tmp_path: Path
     ) -> None:
         root = tmp_path / "tree"
-        SqliteVectorStore(db_path, model_id="m", root=root).close()
+        SqliteVectorStore(db_path, model_id="m", root=root, ranker=rank).close()
 
         assert SqliteVectorStore.read_root(db_path) == root
 
@@ -515,11 +520,11 @@ class TestConcurrentReaders:
     """Verify that MCP, nvim, and the CLI can query the same index at once."""
 
     def test_second_connection_reads_while_first_is_open(self, db_path: Path) -> None:
-        writer = SqliteVectorStore(db_path, model_id="m")
+        writer = SqliteVectorStore(db_path, model_id="m", ranker=rank)
         writer.add_vectors({"h": [1.0, 0.0]})
         writer.set_file(Path("a.py"), STAMP, [(make_chunk("f"), "h")])
 
-        reader = SqliteVectorStore(db_path, model_id="m")
+        reader = SqliteVectorStore(db_path, model_id="m", ranker=rank)
         try:
             assert [c.symbol for c in reader.chunks()] == ["f"]
             assert len(reader.search([1.0, 0.0], limit=1)) == 1
@@ -528,7 +533,7 @@ class TestConcurrentReaders:
             writer.close()
 
     def test_journal_mode_is_wal(self, db_path: Path) -> None:
-        store = SqliteVectorStore(db_path, model_id="m")
+        store = SqliteVectorStore(db_path, model_id="m", ranker=rank)
         try:
             mode = store._db.execute("PRAGMA journal_mode").fetchone()[0]
         finally:
@@ -843,18 +848,18 @@ class TestRecordedRoot:
     """
 
     def test_root_is_stored(self, db_path: Path, tmp_path: Path) -> None:
-        store = SqliteVectorStore(db_path, model_id="m", root=tmp_path)
+        store = SqliteVectorStore(db_path, model_id="m", root=tmp_path, ranker=rank)
         store.close()
         assert SqliteVectorStore.read_root(db_path) == tmp_path
 
     def test_root_survives_reopening(self, db_path: Path, tmp_path: Path) -> None:
-        SqliteVectorStore(db_path, model_id="m", root=tmp_path).close()
-        again = SqliteVectorStore(db_path, model_id="m", root=tmp_path)
+        SqliteVectorStore(db_path, model_id="m", root=tmp_path, ranker=rank).close()
+        again = SqliteVectorStore(db_path, model_id="m", root=tmp_path, ranker=rank)
         again.close()
         assert SqliteVectorStore.read_root(db_path) == tmp_path
 
     def test_no_root_is_recorded_when_none_is_given(self, db_path: Path) -> None:
-        SqliteVectorStore(db_path, model_id="m").close()
+        SqliteVectorStore(db_path, model_id="m", ranker=rank).close()
         assert SqliteVectorStore.read_root(db_path) is None
 
     def test_reading_a_missing_file(self, tmp_path: Path) -> None:
@@ -893,7 +898,7 @@ class TestMigrationErasesOldContent:
 
         assert secret in db_path.read_bytes(), "the fixture must plant the marker"
 
-        rebuilt = SqliteVectorStore(db_path, model_id="m")
+        rebuilt = SqliteVectorStore(db_path, model_id="m", ranker=rank)
         rebuilt.close()
 
         assert secret not in db_path.read_bytes()
@@ -969,7 +974,9 @@ class TestScoredMatrixCache:
         )
 
     def _store(self, tmp_path: Path) -> SqliteVectorStore:
-        store = SqliteVectorStore(tmp_path / "i.db", model_id="m", root=Path("/p"))
+        store = SqliteVectorStore(
+            tmp_path / "i.db", model_id="m", root=Path("/p"), ranker=rank
+        )
         store.add_vectors({"h1": [1.0, 0.0], "h2": [0.0, 1.0]})
         store.set_file(
             Path("/p/a.py"),
@@ -1034,8 +1041,12 @@ class TestScoredMatrixCache:
 
     def test_another_connection_writing_is_seen(self, tmp_path: Path) -> None:
         """A second process indexing must not leave a reader stale."""
-        reader = SqliteVectorStore(tmp_path / "i.db", model_id="m", root=Path("/p"))
-        writer = SqliteVectorStore(tmp_path / "i.db", model_id="m", root=Path("/p"))
+        reader = SqliteVectorStore(
+            tmp_path / "i.db", model_id="m", root=Path("/p"), ranker=rank
+        )
+        writer = SqliteVectorStore(
+            tmp_path / "i.db", model_id="m", root=Path("/p"), ranker=rank
+        )
         try:
             writer.add_vectors({"h1": [1.0, 0.0]})
             writer.set_file(
@@ -1082,7 +1093,9 @@ class TestFetchDepth:
     """
 
     def _store(self, tmp_path: Path) -> SqliteVectorStore:
-        store = SqliteVectorStore(tmp_path / "d.db", model_id="m", root=Path("/p"))
+        store = SqliteVectorStore(
+            tmp_path / "d.db", model_id="m", root=Path("/p"), ranker=rank
+        )
         store.add_vectors({f"h{i}": [1.0, float(i) / 200] for i in range(200)})
         store.set_file(
             Path("/p/a.py"),
@@ -1160,7 +1173,9 @@ class TestBusyIndex:
     def test_a_held_index_is_reported(self, db_path: Path, tmp_path, monkeypatch):
         import ish.adapters.vector_store.sqlite.store as module
 
-        SqliteVectorStore(db_path, model_id="m", root=tmp_path / "one").close()
+        SqliteVectorStore(
+            db_path, model_id="m", root=tmp_path / "one", ranker=rank
+        ).close()
         monkeypatch.setattr(module, "BUSY_SECONDS", 0.05)
 
         holder = sqlite3.connect(db_path)
@@ -1168,7 +1183,9 @@ class TestBusyIndex:
         try:
             with pytest.raises(StoreBusy) as caught:
                 # A tree of its own to record, so opening must write.
-                SqliteVectorStore(db_path, model_id="m", root=tmp_path / "two")
+                SqliteVectorStore(
+                    db_path, model_id="m", root=tmp_path / "two", ranker=rank
+                )
             assert str(db_path) in str(caught.value)
         finally:
             holder.rollback()
@@ -1240,7 +1257,7 @@ class TestWindows:
 
     def test_an_index_from_before_windows_gets_the_table(self, db_path: Path) -> None:
         """An index made before windows keeps its vectors and gains the table."""
-        first = SqliteVectorStore(db_path, model_id="model-a")
+        first = SqliteVectorStore(db_path, model_id="model-a", ranker=rank)
         first.add_vectors({"h1": [1.0, 0.0]})
         first.set_file(Path("a.py"), STAMP, [(make_chunk("f"), "h1")])
         first.close()
@@ -1248,7 +1265,7 @@ class TestWindows:
         db.execute("DROP TABLE windows")
         db.commit()
         db.close()
-        again = SqliteVectorStore(db_path, model_id="model-a")
+        again = SqliteVectorStore(db_path, model_id="model-a", ranker=rank)
         try:
             assert [m.chunk.symbol for m in again.search([1.0, 0.0])] == ["f"]
             again.set_file(
@@ -1279,9 +1296,9 @@ class TestVectorsByHash:
         assert len(store.vectors([f"h{n}" for n in range(1200)])) == 1200
 
     def test_another_model_reads_none(self, db_path: Path) -> None:
-        with SqliteVectorStore(db_path, model_id="model-a") as first:
+        with SqliteVectorStore(db_path, model_id="model-a", ranker=rank) as first:
             first.add_vectors({"a": [1.0, 0.0]})
-        with SqliteVectorStore(db_path, model_id="model-b") as second:
+        with SqliteVectorStore(db_path, model_id="model-b", ranker=rank) as second:
             assert second.vectors(["a"]) == {}
 
 
@@ -1335,7 +1352,7 @@ class TestPlaces:
         }
 
     def test_an_index_from_before_the_column_gets_it(self, db_path: Path) -> None:
-        store = SqliteVectorStore(db_path, model_id="m")
+        store = SqliteVectorStore(db_path, model_id="m", ranker=rank)
         store.set_file(Path("a.py"), STAMP, [(make_chunk("f"), "h")])
         store.close()
         db = sqlite3.connect(db_path)
@@ -1343,7 +1360,7 @@ class TestPlaces:
         db.commit()
         db.close()
 
-        again = SqliteVectorStore(db_path, model_id="m")
+        again = SqliteVectorStore(db_path, model_id="m", ranker=rank)
         try:
             (chunk,) = again.chunks()
             assert (chunk.symbol, chunk.place) == ("f", None)

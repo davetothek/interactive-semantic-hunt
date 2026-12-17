@@ -4,13 +4,16 @@ from pathlib import Path
 
 from ish.adapters.vector_store._catalog import IndexCatalog
 from ish.adapters.vector_store.sqlite import SqliteVectorStore
+from ish.application.ranking import rank
 
 
 def _index(directory: Path, name: str, root: Path | None) -> None:
     """Store an index for *root*, which is made to exist: a gone tree is left out."""
     if root is not None:
         root.mkdir(parents=True, exist_ok=True)
-    SqliteVectorStore(directory / f"{name}.db", model_id="m", root=root).close()
+    SqliteVectorStore(
+        directory / f"{name}.db", model_id="m", root=root, ranker=rank
+    ).close()
 
 
 class TestNaming:
@@ -84,6 +87,7 @@ class TestCovering:
             root=main,
             repository=main / ".git",
             checkout=main,
+            ranker=rank,
         ).close()
         catalog = IndexCatalog(tmp_path)
         assert catalog.covering(worktree / "src", checkout=worktree) is None
@@ -103,6 +107,7 @@ class TestEntries:
             root=tmp_path / "wt" / "src",
             repository=tmp_path / ".git",
             checkout=tmp_path / "wt",
+            ranker=rank,
         ).close()
         (entry,) = IndexCatalog(tmp_path).entries()
         assert entry.tree == tmp_path / "wt" / "src"
@@ -235,6 +240,7 @@ class TestSharedStore:
             root=tmp_path / "one",
             repository=tmp_path / ".git",
             shared=shared,
+            ranker=rank,
         ).close()
         assert shared.exists()
         assert [entry.tree for entry in catalog.entries()] == [tmp_path / "one"]

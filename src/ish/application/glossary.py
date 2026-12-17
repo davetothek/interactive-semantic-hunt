@@ -17,9 +17,9 @@ word. ``the block (AE)`` is not a definition of AE.
 import re
 import threading
 from collections.abc import Sequence
-from dataclasses import dataclass
 
 from ish.domain.chunk import Chunk
+from ish.domain.definition import Definition
 
 # An acronym: a capital letter, then capitals, digits, or a few joiners.
 _SHORT = r"[A-Z][A-Z0-9&/-]{1,9}"
@@ -39,15 +39,6 @@ _STOP = re.compile(r"[.;] | - | – ")
 
 # Markup that wraps words in AsciiDoc and Markdown, and is not the meaning.
 _MARKUP = re.compile(r"[*_`+#]")
-
-
-@dataclass(frozen=True, slots=True)
-class Definition:
-    """Hold one meaning of an acronym and the chunk that writes it."""
-
-    short: str
-    meaning: str
-    chunk: Chunk
 
 
 def long_form(short: str, text: str) -> str | None:
