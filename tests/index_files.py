@@ -26,3 +26,18 @@ def new_files(directory: Path, before: set[str]) -> set[str]:
         for name in listing(directory) - before
         if not any(name == f"{db}{end}" for db in kept for end in COMPANIONS)
     }
+
+
+def below_of(catalog, path: Path) -> dict[Path, Path]:
+    """Map each tree the catalog lists at or below *path* to its index file."""
+    from ish.application import stored
+
+    return {e.tree: e.path for e in stored.below(catalog.entries(), path)}
+
+
+def covering_of(catalog, path: Path, checkout: Path | None = None):
+    """Return the tree and the index file that cover *path*, or None."""
+    from ish.application import stored
+
+    found = stored.covering(catalog.entries(), path, checkout)
+    return None if found is None else (found.tree, found.path)
