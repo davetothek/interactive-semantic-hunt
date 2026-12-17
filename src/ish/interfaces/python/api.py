@@ -608,9 +608,11 @@ class Ish:
         self.prepare(brief)
         read = self._reader_for_answers()
 
-        def fetch(text: str, kinds: Sequence[str], count: int) -> list[Match]:
-            return self.search(
-                text, count, lang=lang, under=under, type=kinds, label=label
+        def fetch(text: str, kinds: Sequence[str], count: int) -> asking.Fetched:
+            return asking.Fetched(
+                self.search(
+                    text, count, lang=lang, under=under, type=kinds, label=label
+                )
             )
 
         return asking.ask(

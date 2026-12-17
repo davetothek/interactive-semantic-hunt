@@ -428,12 +428,11 @@ def ask(
         answer_usage(answer), versions=versions(remote.version, remote.host)
     )
     show_answer(settings, text, usage, brief=brief)
-    reach = remote.reach()
-    if reach.partial:
-        log.warning("%s", reach.missing)
+    if answer.note:
+        log.warning("%s", answer.note)
     if not answer.covered:
         return 2
-    return PARTIAL if reach.partial else 0
+    return PARTIAL if answer.note else 0
 
 
 def mcp(settings: Settings) -> int:

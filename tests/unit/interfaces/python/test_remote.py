@@ -541,32 +541,29 @@ class TestQueryFor:
         assert server.calls == []
 
 
-class TestTheReachOfAServer:
-    """The reach of a server is what its last search sent."""
+class TestTheNoteOfAServer:
+    """The note of a partial answer travels with the answer, not the session."""
 
     NOTE = "/srv/tree has no index. This answer reads the sources beside it."
+    OTHER = "the other question"
 
-    def test_a_partial_answer_of_the_server_reaches_the_session(
-        self, server: Server, model: Model
-    ) -> None:
+    @pytest.fixture()
+    def two(self, server: Server) -> Server:
         found = _found(EXPOSURE)
         server.found[QUESTION] = Sources(found.chunks, (), self.NOTE)
-        remote = RemoteIsh(_settings())
-        assert remote.reach() == Reach()
-        remote.ask(QUESTION)
-        assert remote.reach() == Reach(self.NOTE, beside=True)
-        assert remote.reach().partial
+        server.found[self.OTHER] = _found(EXPOSURE)
+        return server
 
-    def test_a_server_that_sends_no_note_gives_a_full_reach(
-        self, server: Server, model: Model
+    @pytest.mark.parametrize("first", [QUESTION, "the other question"])
+    def test_each_answer_carries_its_own_note(
+        self, first: str, two: Server, model: Model
     ) -> None:
         remote = RemoteIsh(_settings())
+        order = [first, *({QUESTION, self.OTHER} - {first})]
+        notes = {question: remote.ask(question).note for question in order}
+        assert notes == {QUESTION: self.NOTE, self.OTHER: None}
+
+    def test_the_reach_of_a_server_stays_full(self, two: Server, model: Model) -> None:
+        remote = RemoteIsh(_settings())
         remote.ask(QUESTION)
         assert remote.reach() == Reach()
-
-    def test_a_find_reads_the_note_too(self, server: Server) -> None:
-        found = _found(EXPOSURE)
-        server.found["exposure"] = Sources(found.chunks, (), self.NOTE)
-        remote = RemoteIsh(_settings())
-        remote.find("exposure")
-        assert remote.reach().missing == self.NOTE

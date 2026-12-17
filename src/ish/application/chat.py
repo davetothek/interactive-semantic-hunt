@@ -74,6 +74,8 @@ class Reading:
     # its sources, so two readings that search alike are equal.
     conversation: str = field(default="", compare=False)
     numbers: SourceNumbers | None = field(default=None, compare=False)
+    # The text of a partial answer that the reach before the search gave.
+    note: str | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -182,7 +184,7 @@ class Chat:
         question = question.strip()
         if not question:
             raise ValueError("The question is empty.")
-        self._reach()
+        note = self._reach()
         previous = self.last
         queries = (question,)
         carry: tuple[Chunk, ...] = ()
@@ -190,10 +192,9 @@ class Chat:
             queries = self._queries(question, previous)
             carry = cited(previous.answer)
         asked = self._with_history(question)
-        answer = self._ask(asked, Reading(queries, carry, **self._same()), self.brief)
-        # Read the reach again: a server sends the text of a partial
-        # answer with the chunks of the search.
-        turn = Turn(question, answer, asked, self.brief, queries, self._reach())
+        reading = Reading(queries, carry, note=note, **self._same())
+        answer = self._ask(asked, reading, self.brief)
+        turn = Turn(question, answer, asked, self.brief, queries, answer.note or note)
         self._turns.append(turn)
         self._heard()
         return turn
@@ -209,11 +210,12 @@ class Chat:
         last = self.last
         if last is None:
             raise LookupError("There is no answer yet. Ask a question first.")
-        self._reach()
-        answer = self._ask(
-            last.asked, Reading(only=last.answer.sources, **self._same()), False
-        )
-        turn = Turn(last.question, answer, last.asked, False, note=self._reach())
+        # No search runs, so the note of the chunks is the note of the turn
+        # that read them, unless the reach gives one now.
+        note = self._reach() or last.note
+        reading = Reading(only=last.answer.sources, note=note, **self._same())
+        answer = self._ask(last.asked, reading, False)
+        turn = Turn(last.question, answer, last.asked, False, note=answer.note or note)
         self._turns[-1] = turn
         self._heard()
         return turn
