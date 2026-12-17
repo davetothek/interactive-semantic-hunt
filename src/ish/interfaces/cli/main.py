@@ -45,11 +45,13 @@ def _run_query(args: CliArgs) -> int:
     happening, unless ``ish-serve`` keeps it current. The run then reads
     what the server wrote, and says so while the server is mid-refresh,
     because the answer may not hold the latest edit yet. Return 1 for a
-    tree with no index, and build none.
+    tree with no index, and build none. Return 3 when only the sources
+    beside such a tree answer.
     """
     line = ProgressLine()
     with Ish(args.path, settings=args.settings) as ish:
-        if not _refreshed(ish, line):
+        state = _refreshed(ish, line)
+        if state == 1:
             return 1
         kept = ish.kept_by()
         if kept is not None and kept.refreshing:
@@ -73,32 +75,39 @@ def _run_query(args: CliArgs) -> int:
                 openable=False,
             )
             sys.stdout.write(f"{line}\n")
-    return 0
+    return state
 
 
-def _refreshed(ish: Ish, line: ProgressLine) -> bool:
-    """Refresh the stored index behind *line*. Return False when there is none.
+# The exit code of a run of a tree with no index of its own, that read
+# the index of a source beside it. The answer leaves out the tree.
+PARTIAL = 3
 
-    A read builds no index, so say on stderr how to make one.
+
+def _refreshed(ish: Ish, line: ProgressLine) -> int:
+    """Refresh the stored index behind *line*, and say when the tree has none.
+
+    Return 0 to go on with a full answer, ``PARTIAL`` to go on with the
+    sources beside the tree, and 1 to stop. A read builds no index.
     """
     ish.refresh(on_progress=line.show)
     line.clear()
     missing = ish.no_index()
-    if missing is not None:
-        log.warning("%s", missing)
-        return False
-    return True
+    if missing is None:
+        return 0
+    log.warning("%s", missing)
+    return PARTIAL if ish.reads_beside() else 1
 
 
 def _run_ask(args: CliArgs) -> int:
     """Answer the query as a question and print it as Markdown.
 
-    Return 0 when the documents answer it, 2 when they do not, and 1 for
-    a tree with no index, so a script can tell them apart. Show each step
+    Return 0 when the documents answer it, 2 when they do not, 1 for a
+    tree with no index, and 3 for an answer from the sources beside a
+    tree with no index, so a script can tell them apart. Show each step
     on stderr while the models work, and keep stdout for the answer, so
-    it pipes into an editor. End with a blank line and a table on stderr that says where
-    the seconds and tokens went, and the version. Color what goes to a
-    terminal. Return 130 on Ctrl-C, with no traceback.
+    it pipes into an editor. End with a blank line and a table on stderr
+    that says where the seconds and tokens went, and the version. Color
+    what goes to a terminal. Return 130 on Ctrl-C, with no traceback.
     """
     if not args.query:
         log.error("%s needs a question.", "ish ask" if args.command else "--ask")
@@ -128,7 +137,8 @@ def _run_ask(args: CliArgs) -> int:
             files=ish.files,
         )
         try:
-            if not _refreshed(ish, line):
+            state = _refreshed(ish, line)
+            if state == 1:
                 return 1
             answer = ish.ask(
                 args.query,
@@ -155,7 +165,7 @@ def _run_ask(args: CliArgs) -> int:
             )
         usage = format_usage(answer_usage(answer), versions=versions())
         show_answer(args.settings, text, usage, brief=args.brief)
-    return 0 if answer.covered else 2
+    return state if answer.covered else 2
 
 
 def _names_a_server(args: CliArgs) -> bool:
@@ -318,7 +328,8 @@ def _run_chat(args: CliArgs) -> int:
 
     Bring the index up to date first, behind the line a search shows, so
     no reply waits for a walk of the tree. Return 1 for a tree with no
-    index, and build none.
+    index, and build none. Return 3 when only the sources beside such a
+    tree answer.
     """
     from ish.interfaces.cli import chat
 
@@ -333,18 +344,21 @@ def _run_chat(args: CliArgs) -> int:
         chosen = {"type": list(settings.type), "label": list(settings.label)}
         settings = replace(settings, type=(), label=())
     with Ish(args.path, settings=settings) as ish:
-        if not _refreshed(ish, line):
+        state = _refreshed(ish, line)
+        if state == 1:
             return 1
         if terminal:
             # The window lists the sources apart, so it gives the full answer.
-            return chat.in_a_window(ish, brief=False, chosen=chosen)
-        return chat.converse(
-            ish,
-            brief=not args.full,
-            report=report_step,
-            color=resolve_color(args.settings.color, sys.stdout),
-            render=sys.stdout.isatty(),
-        )
+            ended = chat.in_a_window(ish, brief=False, chosen=chosen)
+        else:
+            ended = chat.converse(
+                ish,
+                brief=not args.full,
+                report=report_step,
+                color=resolve_color(args.settings.color, sys.stdout),
+                render=sys.stdout.isatty(),
+            )
+        return ended or state
 
 
 def _run_scan(args: CliArgs) -> int:

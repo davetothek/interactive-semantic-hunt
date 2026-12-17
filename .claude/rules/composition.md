@@ -36,6 +36,7 @@ paths:
   `type_patterns` and the language resolver.
 - `refresh_indexes()` visits each stored tree in turn with federation off,
   and reads the configuration beside each tree, not beside the parent.
+  With `create=False` it builds no index and visits no tree without one.
 
 ## settings.py
 

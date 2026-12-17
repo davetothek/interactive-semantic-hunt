@@ -13,10 +13,19 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - A read builds no index. A search, an answer, a chat, the picker, the
   GUI, `ish doctor`, and each MCP tool that reads write no index file
   for a tree with no index. They say that the tree has no index, and
-  that `ish index PATH` makes one. Only `ish index`, `--refresh`,
+  that `ish index PATH` makes one. When `ish serve` keeps the tree,
+  they say that it builds the index. Only `ish index`, `--refresh`,
   `ish serve`, the Refresh button of the GUI, and the `refresh_index`
   tool build an index. Before, a search of a new tree built its index,
   and a check that only read left an empty index file behind.
+- A search, `ish ask`, and `ish chat` of a tree with no index exit
+  with 1. When a source or place of `sources` beside the tree has an
+  index, they answer from it, say that the tree itself has no index,
+  and exit with 3, so a script can tell a partial answer from a full
+  one. `ish ask` still exits with 2 when the documents do not cover
+  the question.
+- `ish doctor` reports the index of the tree itself. An indexed source
+  beside the tree no longer counts as the index of the tree.
 
 ## 0.19.1 - 2026-12-16
 

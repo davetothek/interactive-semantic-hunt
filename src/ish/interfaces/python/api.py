@@ -367,20 +367,31 @@ class Ish:
         )
 
     def no_index(self) -> str | None:
-        """Return the text that says no index reaches this tree, or None.
+        """Return the text that says this tree has no index, or None.
 
-        A tree reads an index when one is stored for it, or for a source
-        that a search reads beside it. A run that keeps no index on disk
-        always has one.
+        Ask ``stored()``: the index of the tree, one below it, or one
+        above it. An indexed source beside the tree is not an index of
+        the tree, so a search that reads only such a source still gets
+        the text. A run that keeps no index on disk always has one.
+        Name the ``ish-serve`` that keeps the tree, because it builds
+        the index now.
         """
         if self.settings.no_cache or self.stored():
             return None
+        on_a_server = self.files.virtual(self.path)
+        building = not on_a_server and self.kept_by() is not None
+        return no_index(self.path, on_a_server=on_a_server, building=building)
+
+    def reads_beside(self) -> bool:
+        """Return True when a search reads the index of a source beside the tree."""
+        if self.settings.no_cache:
+            return False
         indexes = bootstrap.catalog(self.settings)
-        if bootstrap.sources_beside(
-            self.settings, self.path, self.files, indexes.entries()
-        ):
-            return None
-        return no_index(self.path, on_a_server=self.files.virtual(self.path))
+        return bool(
+            bootstrap.sources_beside(
+                self.settings, self.path, self.files, indexes.entries()
+            )
+        )
 
     def warm(self) -> None:
         """Load the model before the first query waits on it.

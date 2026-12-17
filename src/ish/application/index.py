@@ -29,12 +29,16 @@ from ish.domain.chunk import Chunk
 log = logging.getLogger(__name__)
 
 
-def no_index(tree: Path, *, on_a_server: bool = False) -> str:
+def no_index(tree: Path, *, on_a_server: bool = False, building: bool = False) -> str:
     """Return what a read of *tree* says when no index of it is stored.
 
     Every interface shows this text, so a search, a listing, and a check
     name the same command. Only a refresh reads a tree *on_a_server*.
+    With *building*, an ``ish-serve`` builds the index now, so the text
+    asks for no second build.
     """
+    if building:
+        return f"{tree} has no index yet. ish-serve is building it."
     command = f"ish --refresh {tree}" if on_a_server else f"ish index {tree}"
     return f"{tree} has no index yet. Run {command} to make one."
 

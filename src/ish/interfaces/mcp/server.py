@@ -232,6 +232,9 @@ class IshTools:
         # The threads themselves, so closing can wait for them.
         self._watchers: list[threading.Thread] = []
         self._progress: dict[Path, str] = {}
+        # Trees that refresh_index asked to build. A watch of any other
+        # tree refreshes the indexes that are stored, and builds none.
+        self._builds: set[Path] = set()
         # What each index holds, counted again only when it changed.
         self._status: dict[Path, tuple[tuple[int, float | None], dict[str, Any]]] = {}
         self._closing = threading.Event()
@@ -314,7 +317,9 @@ class IshTools:
             watcher.start()
 
     def watch(self, root: Path) -> None:
-        """Keep *root* current from now on, and look at it right away."""
+        """Keep *root* current from now on, build its index, and look at it now."""
+        with self._lock:
+            self._builds.add(root)
         self._keep_current(root, self._session_for(root), build=True)
         wake = self._watched.get(root)
         if wake is not None:
@@ -352,7 +357,9 @@ class IshTools:
             self._progress[root] = str(step)
 
         try:
-            bootstrap.refresh_indexes(self._settings, root, on_progress=note)
+            bootstrap.refresh_indexes(
+                self._settings, root, on_progress=note, create=root in self._builds
+            )
             # The watch thread has nothing waiting on it, so pay the
             # model load here rather than on the next query.
             session = self._by_root.get(root)

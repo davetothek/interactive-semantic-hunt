@@ -331,6 +331,16 @@ class TestStartup:
 
         simulate(session, test, tmp_path)
 
+    def test_an_empty_index_says_it_holds_no_chunk(self, tmp_path: Path) -> None:
+        session = FakeSession(chunks=[])
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            await user.should_see("The index holds no chunk yet.", marker="status")
+            assert session.indexed == 0
+
+        simulate(session, test, tmp_path)
+
     def test_an_index_that_cannot_be_read_says_why(self, tmp_path: Path) -> None:
         session = FakeSession()
 
