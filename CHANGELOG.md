@@ -15,6 +15,15 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   window. Ctrl-C during a reply of the line chat stops that reply alone,
   and the chat goes on. In the chat window, Ctrl-C with text selected
   copies the text. Ctrl-Q and `/quit` end the chat with 0.
+- The reply of `search_code` holds its results as `results` in its
+  `_meta`: one entry for each result, in the shape of the call, and an
+  empty list when nothing matches. The text stays as it is. The Neovim
+  client and the VS Code extension read the results there, so a line of
+  prose is never a result, and fall back to the lines of the text
+  against an older server. `ish remote mcp` gives an empty `results`
+  when the server finds nothing. Both editors also show a warning after
+  an answer that `ish ask` or `ish remote ask` gives with exit 3, a
+  partial answer.
 
 - A call of `ish mcp` that sends `source` "server" with a `path` now
   fails with the text that `ish remote mcp` gives for a path: "The

@@ -174,10 +174,15 @@ end
 -- Wrap each action of *actions* so that it gets only the results of a
 -- selection, and does nothing when the selection holds none. Every
 -- action of the picker goes through here, so a selected note opens no
--- file. fzf-lua gives an action as a function or as a table with `fn`.
--- An action with `reuse`, such as the toggle of hidden files, reads no
--- selection, so it stays as it is.
-local function results_only(actions)
+-- file. *prose* holds each line the picker wrote as a note, so a note
+-- that looks like a place opens nothing either. fzf-lua gives an action
+-- as a function or as a table with `fn`. An action with `reuse`, such
+-- as the toggle of hidden files, reads no selection, so it stays as it is.
+local function results_only(actions, prose)
+  prose = prose or {}
+  local function kept_entry(entry)
+    return not prose[unrender(entry)] and is_result(entry)
+  end
   local guarded = {}
   for key, action in pairs(actions or {}) do
     local spec = type(action) == 'table' and action or { fn = action }
@@ -187,7 +192,7 @@ local function results_only(actions)
       local fn = spec.fn
       guarded[key] = vim.tbl_extend('force', spec, {
         fn = function(selected, o)
-          local kept = vim.tbl_filter(is_result, selected or {})
+          local kept = vim.tbl_filter(kept_entry, selected or {})
           if #kept > 0 then
             return fn(kept, o)
           end
@@ -376,6 +381,7 @@ function M._pick(server, choice, opts)
   end
 
   local tell = noter()
+  local prose = {}
   require('fzf-lua').fzf_live(function(query)
     local text = query_text(query)
     if text == '' then
@@ -398,6 +404,7 @@ function M._pick(server, choice, opts)
         -- index, rather than a list that looks like no match.
         if #lines == 0 then
           for _, note in ipairs(notes) do
+            prose[note] = true
             write_line(note)
           end
         end
@@ -409,7 +416,7 @@ function M._pick(server, choice, opts)
     previewer = 'builtin',
     fn_transform = render,
     _fmt = { from = unrender },
-    actions = results_only(require('fzf-lua').defaults.actions.files),
+    actions = results_only(require('fzf-lua').defaults.actions.files, prose),
     fzf_opts = { ['--delimiter'] = ':', ['--nth'] = '4..' },
     -- Tab finishes a filter word the way a shell does, and names the
     -- choices when it cannot finish one. The values are not guessable:

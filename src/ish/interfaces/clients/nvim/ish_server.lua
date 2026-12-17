@@ -193,9 +193,11 @@ local function new(argv, paths)
 
   --- Ask the server for results. Calls back with a list of grep-shaped
   --- lines, and a note when there is one: the text of a partial answer,
-  --- from `_meta.note`, or the text of a failed call, with no lines. A
-  --- server older than the note, or `ish remote mcp`, gives no note for a
-  --- partial answer.
+  --- from `_meta.note`, or the text of a failed call, with no lines. The
+  --- lines come from `_meta.results`. A server older than that part, or
+  --- `ish remote mcp` with results, sends none, and the lines of the
+  --- text that look like a result stand in. Such a server, or
+  --- `ish remote mcp`, gives no note for a partial answer.
   function server.search(query, opts, callback)
     if not server.ensure() then
       return callback({})
@@ -225,14 +227,22 @@ local function new(argv, paths)
         -- A tree that reaches no index fails the call with the shared text.
         return callback({}, text ~= '' and text or nil)
       end
+      local meta = type(result._meta) == 'table' and result._meta or {}
       local lines = {}
-      for line in text:gmatch('[^\n]+') do
-        -- "No results for ..." and the note are prose, not results.
-        if M.is_result(line) then
-          table.insert(lines, line)
+      if type(meta.results) == 'table' then
+        for _, entry in ipairs(meta.results) do
+          if type(entry) == 'string' then
+            table.insert(lines, entry)
+          end
+        end
+      else
+        for line in text:gmatch('[^\n]+') do
+          -- "No results for ..." and the note are prose, not results.
+          if M.is_result(line) then
+            table.insert(lines, line)
+          end
         end
       end
-      local meta = type(result._meta) == 'table' and result._meta or {}
       callback(lines, type(meta.note) == 'string' and meta.note or nil)
     end)
   end

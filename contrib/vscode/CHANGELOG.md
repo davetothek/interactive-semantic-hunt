@@ -12,6 +12,13 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
 - The search picker says once in a picker session that the tree has
   no index, when the sources beside it answer. The Chat view shows the
   same text with the turn. It needs an ish newer than 0.19.1.
+- The search picker reads its results from the `results` part of the
+  reply of `search_code`, so a line of prose, such as "No results for
+  'foo:1:2:'", is never a result. Against an older server, it keeps
+  the lines that look like a result.
+- An answer that exits with 3 shows the answer, then a warning that it
+  is partial: the tree has no index, and ish read only the indexed
+  sources beside it.
 
 ## 0.4.0 - 2026-12-13
 

@@ -61,6 +61,20 @@ _internal.remote_command = remote_command
 -- The exit code of an answer that the documents do not cover.
 local NOT_COVERED = 2
 
+-- The exit code of an answer from the indexed sources beside a tree with
+-- no index. Only that answer gives it, here and from a server. The text
+-- of the note is on stderr among other lines, so the client names the
+-- fact the code gives, and not the line.
+local PARTIAL = 3
+local PARTIAL_NOTE = 'This answer is partial. The tree has no index, '
+  .. 'and ish read only the indexed sources beside it.'
+
+-- Return the note of an answer that exited with *code*, or nil.
+local function note_of(code)
+  return code == PARTIAL and PARTIAL_NOTE or nil
+end
+_internal.note_of = note_of
+
 -- Defined below `M.ask`, which uses it.
 local answer
 
@@ -194,6 +208,10 @@ answer = function(question, argv, after)
         fill(buffer, failure(question, result.code, result.stderr))
       else
         fill(buffer, lines_of(text))
+        local note = note_of(result.code)
+        if note then
+          vim.notify('ish: ' .. note, vim.log.levels.WARN)
+        end
       end
       if after then
         after(result.code)

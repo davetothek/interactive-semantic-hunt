@@ -31,6 +31,7 @@ from ish.interfaces.mcp.server import (
     chat_tool,
     chats_tool,
     complete_tool,
+    found_reply,
     list_tool,
     listing_tool,
     narrowing_of,
@@ -64,7 +65,13 @@ class RemoteTools:
         return self._remote.host
 
     def search(self, arguments: Mapping[str, Any]) -> str:
-        """Return the results of the server for a query, as lines."""
+        """Return the results of the server for a query, as lines.
+
+        The server sends its text alone, so a reply with results gives no
+        entries in ``_meta``, and a client reads its lines. A reply with
+        no result gives an empty ``results``, so no client reads its prose
+        as a result.
+        """
         query = _text(arguments, "query")
         lines = self._remote.search(
             query,
@@ -72,7 +79,9 @@ class RemoteTools:
             shape=str(arguments.get("format") or ""),
             **narrowing_of(arguments),
         )
-        return lines or f"{NO_RESULTS} {query!r} on {self.host}."
+        return lines or found_reply(
+            [], None, nothing=f"{NO_RESULTS} {query!r} on {self.host}."
+        )
 
     def ask(self, arguments: Mapping[str, Any]) -> str:
         """Answer a question from the chunks of the server, as JSON.

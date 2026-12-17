@@ -871,6 +871,9 @@ async function answer(
     viewColumn: vscode.ViewColumn.Beside,
     preview: false,
   });
+  if (read.note !== undefined) {
+    void vscode.window.showWarningMessage(`ish: ${read.note}`);
+  }
   return outcome.code;
 }
 

@@ -23,8 +23,8 @@ export interface Outcome {
   cancelled: boolean;
 }
 
-/** An answer to show, or the reason there is none. */
-export type Answer = { markdown: string } | { reason: string };
+/** An answer to show with its note when it is partial, or the reason there is none. */
+export type Answer = { markdown: string; note?: string } | { reason: string };
 
 /**
  * The arguments that ask *question* about the tree at *root*.
@@ -48,16 +48,31 @@ export function remoteAskArgs(question: string): string[] {
 export const NOT_COVERED = 2;
 
 /**
+ * The exit code of an answer from the indexed sources beside a tree with
+ * no index. Only that answer gives it, here and from a server.
+ */
+export const PARTIAL = 3;
+
+/**
+ * The note of a partial answer. The text of the note is on stderr among
+ * other lines, so the client names the fact the code gives, and not the
+ * line.
+ */
+export const PARTIAL_NOTE =
+  "This answer is partial. The tree has no index, and ish read only the indexed sources beside it.";
+
+/**
  * Read an answer out of *outcome*.
  *
  * Judge by the text, not the exit code: a question the documents do not
- * cover exits with 2 and still prints the closest sources. With no
- * text, the reason is the last line ish wrote on stderr.
+ * cover exits with 2 and still prints the closest sources. An answer
+ * that exits with 3 is partial, and carries the note. With no text, the
+ * reason is the last line ish wrote on stderr.
  */
 export function answerOf(outcome: Outcome): Answer {
   const markdown = outcome.stdout.trim();
   if (markdown !== "") {
-    return { markdown };
+    return outcome.code === PARTIAL ? { markdown, note: PARTIAL_NOTE } : { markdown };
   }
   const said = outcome.stderr
     .split("\n")
