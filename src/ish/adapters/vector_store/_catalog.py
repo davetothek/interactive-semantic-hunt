@@ -67,15 +67,23 @@ class IndexCatalog:
         return self.directory / shared_name(_digest(repository.resolve()))
 
     def stamp(self) -> frozenset[str]:
-        """Return the names of the index files, without opening one.
+        """Return the name and the inode of each index file, without opening one.
 
-        The names change when an index appears or goes. A session asks
-        before each use, so the stamp lists the directory and reads no
-        file.
+        The stamp changes when an index appears, goes, or is built again
+        under the same name. A session asks before each use, so the
+        stamp lists the directory and reads no file. The listing gives
+        the inode on POSIX with no further call. A session that reads an
+        index holds its file open, so a file built again in its place
+        gets another inode.
         """
         if not self.directory.is_dir():
             return frozenset()
-        return frozenset(path.name for path in self.directory.glob("*.db"))
+        with os.scandir(self.directory) as found:
+            return frozenset(
+                f"{entry.name}:{entry.inode()}"
+                for entry in found
+                if entry.name.endswith(".db") and not entry.name.startswith(".")
+            )
 
     def entries(self) -> list[IndexEntry]:
         """Return every index file that records its tree, with what it records.

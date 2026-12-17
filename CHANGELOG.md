@@ -86,6 +86,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   again after a sign-in. It showed the server, and searched this machine
   with no word. It now says why, with the text of the failure.
 
+- A resident session, such as the picker or `ish mcp`, reads an index
+  that is forgotten and built again under the same name. It kept
+  reading the forgotten file.
 - `/open` of `ish chat` on a tree here with `base_url` set opens the
   file of the source in the editor. It wrote a copy of the parsed text
   and opened the copy.

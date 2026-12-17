@@ -188,3 +188,31 @@ def test_a_warm_session_lists_the_catalog_no_more_than_this(
     # The first search builds the search of the session. A later search,
     # and a search of what is stored, the path of a keystroke, reuse it.
     assert counts == [1, 0, 0, 1]
+
+
+class TestAnIndexBuiltAgainIsRead:
+    """An index forgotten and built again under the same name joins the search."""
+
+    def test_the_search_reads_the_new_index(self, parent) -> None:
+        root, settings = parent
+        tree = root / "d"
+        tree.mkdir()
+        (tree / "mod.py").write_text("def tree_d():\n    pass\n")
+
+        def build() -> None:
+            search = bootstrap.build_search(
+                replace(settings, federate=False), tree, create=True
+            )
+            search.build_index(tree)
+            search.close()
+
+        build()
+        with Ish(root, settings=settings) as ish:
+            assert "tree_d" in {m.chunk.symbol for m in ish.search("tree", 10)}
+            with Ish(tree, settings=settings) as other:
+                other.forget()
+            (tree / "mod.py").write_text("def tree_e():\n    pass\n")
+            build()
+            found = {m.chunk.symbol for m in ish.search("tree", 10)}
+            assert str(tree.resolve()) in str(ish.status()["indexes"])
+        assert "tree_e" in found
