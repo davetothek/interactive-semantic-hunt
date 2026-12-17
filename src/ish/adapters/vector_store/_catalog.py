@@ -11,7 +11,6 @@ checkout the tree belongs to, when git could name them.
 import hashlib
 import logging
 import os
-from dataclasses import dataclass
 from pathlib import Path
 
 from ish.adapters.vector_store.sqlite import (
@@ -19,6 +18,7 @@ from ish.adapters.vector_store.sqlite import (
     SqliteVectorStore,
     shared_name,
 )
+from ish.application.ports.index_catalog import IndexEntry
 
 log = logging.getLogger(__name__)
 
@@ -45,22 +45,6 @@ def _gone(tree: Path) -> bool:
     except OSError:
         return False
     return False
-
-
-@dataclass(frozen=True, slots=True)
-class IndexEntry:
-    """One stored index: the tree it describes, and where that tree belongs.
-
-    ``present`` says whether the tree is still there. An index outlives
-    a worktree made for one branch and deleted with it, and a search
-    must not answer from it, nor a preview try to open its files.
-    """
-
-    tree: Path
-    path: Path
-    repository: Path | None = None
-    checkout: Path | None = None
-    present: bool = True
 
 
 class IndexCatalog:
