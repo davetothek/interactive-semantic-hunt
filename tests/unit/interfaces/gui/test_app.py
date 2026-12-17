@@ -477,8 +477,8 @@ class TestSearch:
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
             window._ready = False
-            await window.search_view.search_now("alp")
-            assert session.searched[-1] == ("alp", True)
+            await typed(window, "bet", "beta")
+            assert ("bet", True) in session.searched
 
         simulate(session, test, tmp_path)
 
@@ -1142,33 +1142,45 @@ class TestRemote:
 
         simulate(with_server(), test, tmp_path, connect=refuse)
 
+    @pytest.mark.parametrize(
+        "failure",
+        [
+            "The server did not answer: refused",
+            "The server refused your login. Run: ish remote login",
+        ],
+    )
     def test_a_client_that_cannot_be_built_again_reads_this_machine(
-        self, tmp_path: Path
+        self, failure: str, tmp_path: Path
     ) -> None:
+        session = with_server()
         clients: list[Any] = [FakeRemote()]
 
         def connect() -> FakeRemote:
             if not clients:
-                raise ChunkSourceError("The server did not answer: refused")
+                raise ChunkSourceError(failure)
             return clients.pop()
 
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
+            opened: list[int] = []
+            window.trees_view.sign_in = lambda: opened.append(1)
             with user:
                 window.toggle_remote()
             assert window.remote_on
             with user:
                 window.forget_remote()
                 window.set_remote(True)
-            await user.should_see(
-                "The window reads this machine. The server did not answer: refused"
-            )
+            await user.should_see(f"The window reads this machine. {failure}")
             assert not window.remote_on
             assert window.remote is None
+            assert window.remote_button.props["icon"] == "computer"
             assert window.place.text != "docs.example.invalid"
             assert window.state.remote
+            assert opened == ([1] if "ish remote login" in failure else [])
+            await typed(window, "bet", "beta")
+            assert ("bet", True) in session.searched
 
-        simulate(with_server(), test, tmp_path, connect=connect)
+        simulate(session, test, tmp_path, connect=connect)
 
     def test_a_state_that_cannot_be_written_keeps_the_choice_for_this_run(
         self, tmp_path: Path
