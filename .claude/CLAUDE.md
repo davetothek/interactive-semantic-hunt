@@ -242,8 +242,8 @@ types, `pytest-cov` holds the suite at 100 %, and `poethepoet` names the tasks.
 | `poe hooks` | the hook tests under `.claude/hooks/tests` |
 | `poe lint`, `poe format` | ruff over `src`, `tests`, `scripts`, `.claude/hooks` |
 | `poe typecheck` | ty over `src` and `scripts` |
-| `poe nvim` | the tests of the Neovim client, in `nvim --headless --clean` |
-| `poe check` | lint → typecheck → test → hooks → nvim |
+| `poe nvim` | the tests of the Neovim client, in `nvim --headless --clean`. It needs `nvim` on PATH, and the `nvim` job of CI runs it |
+| `poe check` | lint → typecheck → test → hooks |
 | `poe release X.Y.Z` | the version bump on its own branch |
 | `poe release-vscode X.Y.Z` | the version bump of the VS Code extension on its own branch |
 

@@ -158,27 +158,42 @@ end
 -- Whether *entry* of the picker is a result, with a path and a place.
 -- A note is prose, and no action may read it as a file.
 local function is_result(entry)
-  return unrender(entry):match('^[^:]+:%d+:%d+:') ~= nil
+  return require('utils.ish_server').is_result(unrender(entry))
+end
+
+-- The name fzf-lua shows for *action* in its header and help. It finds
+-- the name of one of its own actions by identity, so a wrapper has to
+-- carry the name as `desc`.
+local function action_name(action)
+  local ok, config = pcall(require, 'fzf-lua.config')
+  if ok and type(config) == 'table' and config.get_action_helpstr then
+    return config.get_action_helpstr(action)
+  end
 end
 
 -- Wrap each action of *actions* so that it gets only the results of a
 -- selection, and does nothing when the selection holds none. Every
 -- action of the picker goes through here, so a selected note opens no
 -- file. fzf-lua gives an action as a function or as a table with `fn`.
+-- An action with `reuse`, such as the toggle of hidden files, reads no
+-- selection, so it stays as it is.
 local function results_only(actions)
   local guarded = {}
   for key, action in pairs(actions or {}) do
-    local fn = type(action) == 'table' and action.fn or action
-    if type(fn) ~= 'function' then
+    local spec = type(action) == 'table' and action or { fn = action }
+    if type(spec.fn) ~= 'function' or spec.reuse then
       guarded[key] = action
     else
-      local function wrapped(selected, o)
-        local kept = vim.tbl_filter(is_result, selected or {})
-        if #kept > 0 then
-          return fn(kept, o)
-        end
-      end
-      guarded[key] = type(action) == 'table' and vim.tbl_extend('force', action, { fn = wrapped }) or wrapped
+      local fn = spec.fn
+      guarded[key] = vim.tbl_extend('force', spec, {
+        fn = function(selected, o)
+          local kept = vim.tbl_filter(is_result, selected or {})
+          if #kept > 0 then
+            return fn(kept, o)
+          end
+        end,
+        desc = spec.desc or action_name(action),
+      })
     end
   end
   return guarded

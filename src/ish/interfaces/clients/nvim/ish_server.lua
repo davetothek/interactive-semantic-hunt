@@ -15,6 +15,15 @@
 
 local M = {}
 
+-- Whether *line* is a result in the grep shape, `path:line:column:text`.
+-- The path runs to the first `:line:column:`, so a drive letter, such as
+-- `C:\a.py` or `C:/a.py`, a colon in a file name, and a space all stay in
+-- it. Prose, such as "No results for ..." or a note, has no such place.
+-- The picker and the reply of the server both judge a line here.
+function M.is_result(line)
+  return line:match('^.-[^:]:%d+:%d+:') ~= nil
+end
+
 -- Make a client of the server that *argv* starts. With *paths* false, a
 -- call names no path, because a server searches its own tree.
 local function new(argv, paths)
@@ -219,7 +228,7 @@ local function new(argv, paths)
       local lines = {}
       for line in text:gmatch('[^\n]+') do
         -- "No results for ..." and the note are prose, not results.
-        if line:match('^[^:]+:%d+:%d+:') then
+        if M.is_result(line) then
           table.insert(lines, line)
         end
       end

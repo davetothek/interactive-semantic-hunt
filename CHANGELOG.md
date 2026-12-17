@@ -44,6 +44,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - The Neovim picker says once in a picker session that the tree has no
   index, beside the results of the sources. When the tree reaches no
   index, the picker shows that text in place of an empty list.
+- The Neovim picker keeps a result whose path starts with a drive
+  letter, such as `C:\a.py`, or holds a colon. A selection of a line
+  that is not a result opens nothing.
 - For a tree with no index beside an indexed source, the MCP tools
   `search_code`, `ask`, `chat`, `sources`, and `list` answer from the
   source, as the CLI does, and say that the tree itself has no index:
