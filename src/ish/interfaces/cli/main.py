@@ -371,12 +371,19 @@ def _run_scan(args: CliArgs) -> int:
 
 
 def _run_listing(args: CliArgs) -> int:
-    """List each source, label, or type, with the chunks it holds, one a line."""
+    """List each source, label, or type, with the chunks it holds, one a line.
+
+    Return 1 for a tree with no index, and 3 when only the sources beside
+    such a tree are listed, as a search does.
+    """
     with Ish(args.path, settings=args.settings) as ish:
+        state = _refreshed(ish, ProgressLine())
+        if state == 1:
+            return 1
         entries = ish.listing(args.listed)
     for line in listing_lines(entries):
         sys.stdout.write(f"{line}\n")
-    return 0
+    return state
 
 
 def _run_forget(args: CliArgs) -> int:

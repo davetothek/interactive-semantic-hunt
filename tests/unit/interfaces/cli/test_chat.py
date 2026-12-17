@@ -10,6 +10,7 @@ from ish.application.files import Files
 from ish.application.ports.language_model import LanguageModelError
 from ish.domain.chunk import Chunk
 from ish.interfaces.cli.chat import HELP, PROMPT, converse
+from ish.interfaces.python.api import Reach
 from ish.settings import Settings
 
 WATCHDOG = Chunk(Path("docs/boot.md"), "", "section", "markdown", "Watchdog", 1, 3)
@@ -57,6 +58,9 @@ class Session:
 
     def chat_store(self):
         return None
+
+    def reach(self) -> Reach:
+        return getattr(self, "reached", Reach())
 
     def query_for(self, question: str, history: str) -> str:
         self.queried.append((question, history))
@@ -637,7 +641,8 @@ class TestAFullReplyStreams:
 
 class TestTheChatTakesItsSettings:
     def test_the_history_budgets_come_from_the_settings(self, monkeypatch) -> None:
-        from ish.interfaces.cli import chat as module
+        # Every chat front end starts its chat in conversation.start_chat().
+        from ish.interfaces import conversation as module
 
         given: list[dict] = []
         real = module.Chat

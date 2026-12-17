@@ -30,6 +30,7 @@ from pygments.lexers import get_lexer_by_name
 from pygments.lexers.special import TextLexer
 from pygments.util import ClassNotFound
 
+from ish.application.chat import NothingToRead
 from ish.application.filters import parse_query
 from ish.application.ports.chat_store import StoredChat
 from ish.application.ports.chunk_source import ChunkSourceError
@@ -1111,13 +1112,17 @@ class Window:
                 "`language_model` and `allowed_language_models`."
             )
             return
+        except NothingToRead as exc:
+            # The tree reaches no index, so the chat asked no model.
+            reply.set_content(str(exc))
+            return
         except Exception as exc:
             log.debug("Traceback:", exc_info=True)
             reply.set_content(f"The question failed: {exc}")
             if self.remote_on and needs_login(exc):
                 self.sign_in()
             return
-        reply.set_content(answered.text)
+        reply.set_content(answered.shown)
         self.follow()
         self._list_sources(question, answered.cited)
 

@@ -480,7 +480,7 @@ class ChatApp(App[None]):
                     f"Searched for: {' | '.join(answered.searched)}", classes="question"
                 )
             )
-        await reply.update(answered.text)
+        await reply.update(answered.shown)
         self._list_sources(asked, answered.cited)
 
     def _list_sources(self, asked: str, cited: list[Chunk]) -> None:

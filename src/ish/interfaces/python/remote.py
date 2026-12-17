@@ -30,7 +30,7 @@ from ish.application.glossary import Glossary
 from ish.application.ports.language_model import LanguageModel
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
-from ish.interfaces.python.api import checks, sizes
+from ish.interfaces.python.api import Reach, checks, sizes
 from ish.settings import Settings
 
 if TYPE_CHECKING:
@@ -227,6 +227,10 @@ class RemoteIsh:
             query.input_tokens,
         )
         return query.text
+
+    def reach(self) -> Reach:
+        """Return a full reach: a server answers from the index it keeps."""
+        return Reach()
 
     def prepare(self, brief: bool = False) -> None:
         """Build the language model of an answer, and the rerank model, now.

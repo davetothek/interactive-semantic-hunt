@@ -36,6 +36,7 @@ from ish.domain.chunk import Chunk
 from ish.domain.location import SlideRange
 from ish.interfaces.copies import NO_TEXT
 from ish.interfaces.editor import EditorError
+from ish.interfaces.python.api import Reach
 from ish.interfaces.tui.chat import ChatApp
 from ish.settings import Settings
 
@@ -83,6 +84,9 @@ class Session:
 
     def chat_store(self):
         return None
+
+    def reach(self) -> Reach:
+        return getattr(self, "reached", Reach())
 
     def query_for(self, question: str, history: str) -> str:
         return f"the watchdog: {question}"
@@ -914,5 +918,46 @@ class TestTheStepsOfAReply:
                     await asyncio.sleep(0.02)
                 await pilot.pause(0.3)
                 assert "watchdog resets the board" in replies(app)[-1]
+
+        run(body)
+
+
+class TestATreeWithNoIndex:
+    """The chat window shows what reach() of the session gives.
+
+    The window answered from a place beside a tree with no index with no
+    word of it, and the warning went to stderr behind the window.
+    """
+
+    def test_a_partial_answer_shows_the_note(self) -> None:
+        from ish.application.index import no_index
+
+        session = Session()
+        note = no_index(Path("/tree"))
+        session.reached = Reach(note, beside=True)
+
+        async def body() -> None:
+            app = ChatApp(session)
+            async with app.run_test() as pilot:
+                await ask(app, pilot, "what resets the board?", 1)
+                (reply,) = replies(app)
+                assert "The watchdog resets the board. [1]" in reply
+                assert reply.endswith(f"> {note}")
+
+        run(body)
+
+    def test_a_tree_that_reaches_nothing_asks_no_model(self) -> None:
+        from ish.application.index import no_index
+
+        session = Session()
+        note = no_index(Path("/tree"))
+        session.reached = Reach(note)
+
+        async def body() -> None:
+            app = ChatApp(session)
+            async with app.run_test() as pilot:
+                await ask(app, pilot, "what resets the board?", 1)
+                assert replies(app) == [note]
+                assert session.asked == []
 
         run(body)

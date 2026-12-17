@@ -750,8 +750,10 @@ class TestAnEditBecomesSearchable:
 
     @pytest.fixture()
     def quick(self, project: Path, stub_backend) -> IshTools:
-        """A server that refreshes only when asked."""
-        return IshTools(Settings(git=False, refresh_seconds=0), project)
+        """A server that refreshes only when asked, over a tree with an index."""
+        made = IshTools(Settings(git=False, refresh_seconds=0), project)
+        made._session_for(project.resolve()).index()
+        return made
 
     def _wait_for(self, tools: IshTools, project: Path, symbol: str) -> bool:
         for _ in range(100):
@@ -2014,9 +2016,7 @@ class TestAReadBuildsNoIndex:
     @pytest.mark.parametrize(
         ("tool", "arguments"),
         [
-            ("search", {"query": "load the config"}),
             ("list_chunks", {}),
-            ("listing", {"kind": "types"}),
             ("index_status", {}),
             ("complete_filter", {"query": "type:d"}),
             ("about", {}),
@@ -2034,12 +2034,14 @@ class TestAReadBuildsNoIndex:
     @pytest.mark.parametrize(
         ("tool", "arguments"),
         [
+            ("search", {"query": "load the config"}),
+            ("listing", {"kind": "types"}),
             ("ask", {"question": "how is the config loaded?"}),
             ("chat", {"question": "how is the config loaded?"}),
             ("sources", {"query": "load the config"}),
         ],
     )
-    def test_a_tool_that_answers_names_the_missing_index(
+    def test_a_tool_that_reads_fails_with_the_missing_index(
         self, stored, project: Path, tool: str, arguments: dict
     ) -> None:
         tools, cache = stored
@@ -2049,11 +2051,13 @@ class TestAReadBuildsNoIndex:
         assert sorted(p.name for p in cache.rglob("*")) == before
         assert tools._watchers == []
 
-    def test_a_search_replies_with_the_shared_text(self, stored, project) -> None:
+    def test_a_search_fails_with_the_shared_text(self, stored, project) -> None:
         from ish.application.index import no_index
 
         tools, _cache = stored
-        assert tools.search({"query": "load the config"}) == no_index(project)
+        with pytest.raises(ValueError) as raised:
+            tools.search({"query": "load the config"})
+        assert str(raised.value) == no_index(project)
 
     def test_refresh_index_starts_a_watch(self, stored) -> None:
         tools, _cache = stored
@@ -2118,7 +2122,7 @@ class TestATreeBesideAnIndexedPlace:
         assert new_files(index, before) == set()
 
     def test_index_status_reports_the_tree_itself(self, world) -> None:
-        """index_status counted the chunk of the place as the index of the tree."""
+        """index_status reports the tree itself, and names the place apart."""
         from ish.application.index import no_index
 
         tools, tree, _index = world
@@ -2148,6 +2152,41 @@ class TestATreeBesideAnIndexedPlace:
             lambda question, **kw: Answer(parts=(), covered=False, sources=()),
         )
         assert json.loads(tools.ask({"question": "walrus?"}))["note"] == note
+
+    def test_the_list_tool_gives_the_note(self, world) -> None:
+        from ish.application.index import no_index
+
+        tools, tree, _index = world
+        reply = json.loads(tools.listing({"kind": "types"}))
+        assert reply["note"] == no_index(tree.resolve())
+        assert reply["entries"]
+
+    def test_the_chat_tool_gives_the_note(self, world, monkeypatch) -> None:
+        from ish.application.answer import Answer
+        from ish.application.index import no_index
+
+        tools, tree, _index = world
+        session = tools._session_for(tree.resolve())
+        asked: list[str] = []
+
+        def ask(question, **kw):
+            asked.append(question)
+            return Answer(parts=(), covered=False, sources=())
+
+        monkeypatch.setattr(session, "ask", ask)
+        monkeypatch.setattr(session, "prepare", lambda brief=False: None)
+        reply = json.loads(tools.chat({"question": "walrus?"}))
+        assert reply["note"] == no_index(tree.resolve())
+        assert asked
+
+    def test_every_tool_names_the_note_in_its_description(self, world) -> None:
+        tools, _tree, _index = world
+        offered = {t.name: t.description for t in tools.tools()}
+        offered |= {t.name: t.description for t in tools.tools(over_http=True)}
+        for name in ("ask", "chat", "sources"):
+            assert "partial answer" in offered[name]
+            assert "in 'note'" in offered[name]
+        assert "on the last line, after the results" in offered["search_code"]
 
     def test_about_and_index_exists_count_the_tree_itself(self, world) -> None:
         tools, _tree, _index = world

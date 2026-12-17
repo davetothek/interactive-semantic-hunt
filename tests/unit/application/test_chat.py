@@ -10,6 +10,7 @@ from ish.application.chat import (
     HISTORY_HEADING,
     NOT_COVERED,
     Chat,
+    NothingToRead,
     Reading,
     Turn,
     cited,
@@ -419,3 +420,38 @@ class TestAKeptChat:
         chat.ask("q")
         assert chat.id != "abc"
         assert asked.calls[0][0] == "q"
+
+
+class TestReach:
+    """A chat asks its reach before each answer, as every front end does."""
+
+    @staticmethod
+    def _chat(reach, asked: list[str]) -> Chat:
+        def ask(text, reading, short):
+            asked.append(text)
+            return Answer(parts=(), covered=False, sources=())
+
+        return Chat(ask, reach=reach)
+
+    def test_a_tree_that_reaches_nothing_asks_no_model(self) -> None:
+        asked: list[str] = []
+
+        def nothing() -> str | None:
+            raise NothingToRead("/tree has no index yet.")
+
+        chat = self._chat(nothing, asked)
+        with pytest.raises(NothingToRead, match="no index"):
+            chat.ask("why?")
+        assert asked == []
+        assert chat.turns == ()
+
+    def test_a_partial_answer_carries_the_note(self) -> None:
+        asked: list[str] = []
+        chat = self._chat(lambda: "only the place", asked)
+        assert chat.ask("why?").note == "only the place"
+        assert chat.more().note == "only the place"
+        assert len(asked) == 2
+
+    def test_a_full_answer_has_no_note(self) -> None:
+        chat = self._chat(lambda: None, [])
+        assert chat.ask("why?").note is None
