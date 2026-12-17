@@ -58,7 +58,7 @@ from ish.application.ports.vector_store import (
     VectorStore,
 )
 from ish.application.preview import Reader, read_lines
-from ish.application.progress import REFRESH, Progress, ProgressCallback
+from ish.application.progress import ProgressCallback
 from ish.application.ranking import rank
 from ish.application.scan import Scan
 from ish.application.search import Search
@@ -998,7 +998,7 @@ def build_stores(
             "Pass --refresh to bring them up to date first.",
             len(stale),
             resolved,
-            named_trees(stale),
+            stored.named_trees(stale),
         )
     mine = [] if primary is None else [(resolved, primary)]
     readers = [*mine, *others, *([] if folder else opened(beside))]
@@ -1007,17 +1007,6 @@ def build_stores(
     # A search of the indexes below a tree always reads them as one, so
     # it keeps the scope of each even when only one index is left.
     return primary, _joined(readers, scopes, federated=bool(others))
-
-
-# How many trees a warning names before it counts the rest.
-NAMED_TREES = 3
-
-
-def named_trees(trees: Sequence[Path]) -> str:
-    """Return the first trees of *trees* by name, and a count of the rest."""
-    shown = ", ".join(str(tree) for tree in trees[:NAMED_TREES])
-    rest = len(trees) - NAMED_TREES
-    return f"{shown}, and {rest} more" if rest > 0 else shown
 
 
 def _joined(
@@ -1273,92 +1262,36 @@ def refresh_indexes(
 ) -> list[Path]:
     """Bring every stored index at or below *root* up to date.
 
-    A search of a parent reads the indexes beneath it and writes to
-    none, because choosing one to write to would be wrong. Refreshing
-    therefore means visiting each tree in turn. Return the trees
-    refreshed, in order.
+    Return the trees refreshed, in order. ``application/refresh.py``
+    decides which trees a refresh visits and in what order, and which
+    trees of *kept* it leaves out. Build an index only with *create*,
+    and visit the other checkouts of the repository with *checkouts*.
 
     Read the configuration beside each tree rather than the one beside
     the parent. An index-scope option decides what belongs in an index,
     so refreshing a tree under the parent's options would prune
     everything those options reject: a tree that git ignores, kept by a
-    ``git = false`` of its own, would lose every chunk it holds.
-
-    With *checkouts*, visit the indexes of every other checkout of the
-    repository *root* belongs to as well, wherever on disk they are. One
-    server then keeps a repository current, its worktrees included.
-
-    Visit each place of the ``sources`` option next, and the tree of each
-    source on a server last, because a search reads each of them beside
-    its own. A folder of names visits the sources and places in it
-    alone. Leave out of the result a tree whose server could not be
-    reached, and a place that is not there.
-
-    Refresh only the indexes that are stored, and build none, unless
-    *create* asks: a tree with no index is not visited otherwise. Only
-    an explicit build passes it.
-
-    Visit no tree of *kept*: another process keeps it current, and a
-    second walk beside it would embed the same files again.
+    ``git = false`` of its own, would lose every chunk it holds. Only
+    *overrides* survive that read.
     """
     from dataclasses import replace
 
+    from ish.application import refresh
     from ish.settings import load_settings
 
     resolved = root.resolve()
     files = build_files(settings)
-    identities: dict[Path, RepositoryCheckout] = {}
-    if files.virtual(resolved) and files.mount_of(resolved) is None:
-        trees = files.held_by(resolved)
-    else:
-        indexes = catalog(settings)
-        known = indexes.entries()
-        identity = repository_identity(resolved)
-        entries = stored.indexes_for(known, resolved, identity)
-        if checkouts and identity[0] is not None:
-            visited = {e.tree for e in entries}
-            entries += [
-                e
-                for e in known
-                if e.present and e.repository == identity[0] and e.tree not in visited
-            ]
-        identities = {e.tree: (e.repository, e.checkout) for e in entries}
-        local = sorted(t for t in identities if files.mount_of(t) is None)
-        # A tree with a config file of its own is a tree, not a folder of
-        # indexes, so it keeps an index of its own beside those below it.
-        if create and (
-            not local
-            or (
-                resolved not in local
-                and any(path.is_file() for path in config_names(resolved))
-            )
-        ):
-            local = sorted([resolved, *local])
-        elif not local and stored.covering(known, resolved, identity[1]) is not None:
-            # The search of the tree refreshes the index above it.
-            local = [resolved]
-        trees = [
-            *local,
-            *(t for t in files.places if t not in local),
-            *(t for t in files.roots if t not in local),
-        ]
-        if not create:
-            present = {e.tree for e in known if e.present}
-            trees = [t for t in trees if t in local or t in present]
-    left = [tree for tree in trees if tree in kept]
-    if left:
-        log.info("ish-serve keeps %s current. Leaving them out.", named_trees(left))
-        trees = [tree for tree in trees if tree not in kept]
-    refreshed: list[Path] = []
-    for number, tree in enumerate(trees, start=1):
-        if tree in files.places and not tree.is_dir():
-            log.warning("Cannot refresh %s: it is not a directory.", tree)
-            continue
-        log.info("Refreshing the index for %s", tree)
-        within = None
-        if on_progress is not None:
-            within = _placed(on_progress, tree, number, len(trees))
-            within(Progress(REFRESH))
+    trees, identities = refresh.plan(
+        catalog(settings),
+        resolved,
+        files,
+        repository_identity,
+        lambda tree: any(path.is_file() for path in config_names(tree)),
+        checkouts=checkouts,
+        create=create,
+    )
+
+    def open_search(tree: Path, identity: RepositoryCheckout | None) -> Search:
         # Each tree writes to its own index, so federation must be off.
         per_tree = replace(
             load_settings(overrides or {}, start=tree),
@@ -1366,45 +1299,13 @@ def refresh_indexes(
             refresh=False,
         )
         if files.mount_of(tree) is None:
-            search = build_search(
-                per_tree, tree, identity=identities.get(tree), create=create
-            )
-        else:
-            # A server that is down, or an index another process
-            # fills, stops this tree alone. The trees of this machine
-            # and the other servers still come up to date.
-            tree.mkdir(parents=True, exist_ok=True)
-            try:
-                search = build_search(per_tree, tree, files=files, create=create)
-            except StoreBusy as exc:
-                log.warning("Cannot refresh %s: %s", files.url_of(tree), exc)
-                continue
-        try:
-            search.build_index(tree, within)
-        except OSError as exc:
-            if files.mount_of(tree) is None:
-                raise
-            log.warning("Cannot refresh %s: %s", files.url_of(tree), exc)
-            continue
-        finally:
-            search.close()
-        refreshed.append(tree)
-    return refreshed
+            return build_search(per_tree, tree, identity=identity, create=create)
+        tree.mkdir(parents=True, exist_ok=True)
+        return build_search(per_tree, tree, files=files, create=create)
 
-
-def _placed(
-    report: ProgressCallback, tree: Path, number: int, count: int
-) -> ProgressCallback:
-    """Return *report*, told which tree of how many each step belongs to.
-
-    A count of files says nothing about which tree they are in, and a
-    refresh walks several.
-    """
-
-    def within(step: Progress) -> None:
-        report(step.within(tree, number, count))
-
-    return within
+    return refresh.refresh_trees(
+        trees, identities, files, open_search, on_progress, kept
+    )
 
 
 def build_result_filter(

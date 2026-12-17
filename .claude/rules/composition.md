@@ -42,6 +42,8 @@ paths:
   `type_patterns` and the language resolver.
 - `refresh_indexes()` visits each stored tree in turn with federation off,
   and reads the configuration beside each tree, not beside the parent.
+  `application/refresh.py` decides which trees it visits and in what
+  order. `bootstrap` gives it the search of each tree.
   It builds no index and visits no tree without one unless the caller
   passes `create=True`. Only `ish-serve`, `--refresh`,
   `Ish.refresh_all()`, and the MCP watch of a tree that `refresh_index`

@@ -28,13 +28,19 @@ GIT = REPO / ".git"
 
 
 class FakeCatalog:
-    """A catalog that lists fixed entries and records each forget."""
+    """A catalog that lists fixed entries, and counts each listing and forget.
+
+    Each listing of a real catalog reads every index file, so a test
+    counts them.
+    """
 
     def __init__(self, *entries: IndexEntry) -> None:
         self.listed = list(entries)
         self.forgotten: list[IndexEntry] = []
+        self.listings = 0
 
     def entries(self) -> list[IndexEntry]:
+        self.listings += 1
         return list(self.listed)
 
     def forget(self, entry: IndexEntry) -> list[Path]:
