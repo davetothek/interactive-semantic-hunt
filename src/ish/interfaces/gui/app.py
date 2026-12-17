@@ -30,22 +30,22 @@ from pygments.lexers.special import TextLexer
 from pygments.util import ClassNotFound
 
 from ish.application.chat import NothingToRead
-from ish.application.filters import parse_query
 from ish.application.ports.chat_store import StoredChat
 from ish.application.ports.chunk_source import ChunkSourceError
 from ish.application.ports.language_model import LanguageModelError
 from ish.application.progress import Progress
 from ish.domain.chunk import Chunk
-from ish.domain.match import Match
 from ish.interfaces import chat_log, doctor, editor, heartbeat, launcher, updates
 from ish.interfaces import install as installs
 from ish.interfaces import service as services
 from ish.interfaces import setup as setups
 from ish.interfaces.busy import STEP_LOG_SECONDS, StepLog
 from ish.interfaces.conversation import Conversation
-from ish.interfaces.format import LEXERS, display_path, preview_title, symbol_of
+from ish.interfaces.format import LEXERS, display_path, preview_title
 from ish.interfaces.gui import config, theme
 from ish.interfaces.gui import state as gui_state
+from ish.interfaces.gui.home import needs_login
+from ish.interfaces.gui.search import SearchView
 from ish.interfaces.icons import ICON
 from ish.interfaces.python.session import Session
 from ish.interfaces.worker import DaemonWorker
@@ -135,8 +135,6 @@ requestAnimationFrame(() => {
 # How many trees the Trees view offers to open again.
 RECENT_TREES = 8
 
-PLACEHOLDER = "Search, or narrow with lang:cpp type:doc under:/src/"
-
 
 def code_html(code: str, language: str, start_line: int) -> str:
     """Return *code* as highlighted HTML, its lines numbered from *start_line*.
@@ -213,31 +211,23 @@ class Window:
         self.editor = settings.editor
         self.limit = settings.tui_limit
         delay = settings.tui_debounce_ms if debounce_ms is None else debounce_ms
-        self.debounce = delay / 1000
         self._start = start
-        self._searcher = DaemonWorker("ish-gui-search")
-        self._indexer = DaemonWorker("ish-gui-index")
+        self.indexer = DaemonWorker("ish-gui-index")
         self._asker = DaemonWorker("ish-gui-ask")
         # The types and labels come on a thread of their own, so they
         # never wait behind an index run.
-        self._lister = DaemonWorker("ish-gui-filters")
-        # Which query is the current one. A thread asks, because a
-        # query handed to it cannot be called back.
-        self._generation = 0
+        self.lister = DaemonWorker("ish-gui-filters")
         # Whether the stored index is readable, and whether it is up to date.
-        self._stored = False
+        self.stored = False
         self._ready = False
         # The text of a partial answer, from the sources beside a tree
         # with no index. Each local search shows it.
-        self._note: str | None = None
-        self.results: list[Match] = []
-        self.selected = -1
-        self._rows: list[Any] = []
+        self.note: str | None = None
         # The chat of the Chat view, made at its first question.
         self.conversation: Conversation | None = None
         # The session of the server, built the first time Remote turns on.
         self._connect = connect or self._remote_session
-        self._remote: Any = None
+        self.remote: Any = None
         self.remote_on = False
         self._remote_at_start = self.state.remote
         # The types and labels chosen in the filters, shared by the views.
@@ -285,6 +275,25 @@ class Window:
         self.trees.insert(0, str(session.path))
         del self.trees[RECENT_TREES:]
         self._filter_fields: list[Any] = []
+        self.search_view = SearchView(self, debounce=delay / 1000)
+        # The views, each of which answers for the names it holds.
+        self._views: tuple[Any, ...] = (self.search_view,)
+
+    def __getattr__(self, name: str) -> Any:
+        """Return the member *name* of the view that holds it."""
+        for view in self.__dict__.get("_views", ()):
+            if hasattr(view, name):
+                return getattr(view, name)
+        raise AttributeError(name)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        """Set *name* on the window, or on the view that holds it."""
+        if name not in self.__dict__ and not hasattr(type(self), name):
+            for view in self.__dict__.get("_views", ()):
+                if hasattr(view, name):
+                    setattr(view, name, value)
+                    return
+        super().__setattr__(name, value)
 
     # ------------------------------------------------------------------
     # Layout
@@ -314,7 +323,7 @@ class Window:
                 .props("animated=false")
             ):
                 with ui.tab_panel("search").classes("h-full ish-view"):
-                    self._search_view()
+                    self.search_view.build()
                 with ui.tab_panel("chat").classes("h-full ish-view"):
                     self._chat_view()
                 with ui.tab_panel("trees").classes("h-full overflow-auto"):
@@ -384,34 +393,6 @@ class Window:
         # A window that opens on the Setup view reports no change of view.
         ui.timer(0, self.show_setup, once=True)
 
-    def _search_view(self) -> None:
-        self.query = (
-            ui.input(placeholder=PLACEHOLDER, on_change=lambda e: self.search(e.value))
-            .props("outlined dense autofocus clearable")
-            .classes("w-full")
-            .mark("query")
-        )
-        self.query.on("keydown.down", lambda: self.move(1))
-        self.query.on("keydown.up", lambda: self.move(-1))
-        self.query.on("keydown.enter", self.open_selected)
-        self.query.on("keydown.tab.prevent", self.complete)
-        self._filters_row("search")
-        with ui.splitter(value=40).classes("w-full grow") as split:
-            with split.before:
-                self.listing = ui.column().classes("w-full gap-0").mark("results")
-            with split.after:
-                with ui.row().classes("w-full items-center px-2"):
-                    self.preview_title = (
-                        ui.label("").classes("grow ish-muted").mark("title")
-                    )
-                    ui.button("Open in editor", on_click=self.open_selected).props(
-                        "flat dense no-caps"
-                    )
-                    ui.button("Copy path", on_click=self.copy_path).props(
-                        "flat dense no-caps"
-                    )
-                self.preview = ui.html("").classes("w-full px-2").mark("preview")
-
     def _chat_view(self) -> None:
         with ui.splitter(value=68).classes("w-full h-full") as split:
             with split.before, ui.column().classes("w-full h-full no-wrap pr-2"):
@@ -435,7 +416,7 @@ class Window:
                     ui.button(icon="history", on_click=self.show_kept).props(
                         "flat round"
                     ).tooltip("Kept chats").mark("kept-chats")
-                self._filters_row("chat")
+                self.filters_row("chat")
             with (
                 split.after,
                 ui.column().classes("w-full h-full no-wrap pl-2 gap-1 ish-sidebar"),
@@ -476,7 +457,7 @@ class Window:
         # would have none when the person opens it.
         self._source_texts: dict[Chunk, str] = {}
 
-    def _filters_row(self, view: str) -> None:
+    def filters_row(self, view: str) -> None:
         """Add the type and label filters, which every view shares."""
         with ui.row().classes("w-full no-wrap gap-2"):
             for name, label in FILTER_LABELS.items():
@@ -500,7 +481,11 @@ class Window:
     async def _filters_changed(self) -> None:
         """Search again with the filters the person chose, and remember them."""
         self.remember()
-        await self.search_now(self.query.value or "")
+        await self.search_again()
+
+    async def search_again(self) -> None:
+        """Search again for the query of the Search view."""
+        await self.search_view.search_now(self.search_view.query.value or "")
 
     def filter_words(self) -> str:
         """Return the chosen filters as the words a query writes them in."""
@@ -526,7 +511,7 @@ class Window:
         for name, field in self._filter_fields:
             field.props(f"label='{FILTER_LABELS[name]} · refreshing'")
         try:
-            names = await self._lister.submit(loop, self._filter_names)
+            names = await self.lister.submit(loop, self._filter_names)
         except Exception as exc:
             log.warning("Cannot fetch the types and labels: %s", exc)
             log.debug("Traceback:", exc_info=True)
@@ -760,19 +745,19 @@ class Window:
         """
         loop = asyncio.get_running_loop()
         try:
-            reach = await self._indexer.submit(loop, self.session.reach)
-            held = await self._indexer.submit(loop, self._held)
+            reach = await self.indexer.submit(loop, self.session.reach)
+            held = await self.indexer.submit(loop, self._held)
         except Exception as exc:
             log.debug("Traceback:", exc_info=True)
             self.status.set_text(f"Cannot read the index: {exc}")
             return
-        self._ready = self._stored = True
-        self._note = reach.missing if reach.partial else None
+        self._ready = self.stored = True
+        self.note = reach.missing if reach.partial else None
         if reach.empty or not held:
             self.status.set_text(reach.missing or "The index holds no chunk yet.")
             await self.show_tree_status()
             return
-        await self.search_now(self.query.value or "")
+        await self.search_again()
         await self.show_tree_status()
 
     def _held(self) -> list[Chunk]:
@@ -795,15 +780,15 @@ class Window:
         if not self.remote_on:
             loop = asyncio.get_running_loop()
             try:
-                await self._indexer.submit(
+                await self.indexer.submit(
                     loop, self.session.index, self._progress(loop)
                 )
             except Exception as exc:
                 self.status.set_text(f"Error building the index: {exc}")
                 return
-            self._note = None
+            self.note = None
             self.status.set_text("Ready")
-            await self.search_now(self.query.value or "")
+            await self.search_again()
         await self.show_tree_status()
 
     async def show_tree_status(self) -> None:
@@ -813,18 +798,18 @@ class Window:
         """
         loop = asyncio.get_running_loop()
         if self.remote_on:
-            remote = self._remote
+            remote = self.remote
             self.tree_title.set_text(f"{remote.host}, the tree of the server")
             try:
-                text = await self._indexer.submit(loop, remote.read, "index_status", {})
+                text = await self.indexer.submit(loop, remote.read, "index_status", {})
             except Exception as exc:
                 text = f"The server did not answer: {exc}"
             self.tree_status.clear()
             with self.tree_status:
                 ui.label(text).classes("font-mono whitespace-pre ish-muted")
             return
-        status = await self._indexer.submit(loop, self.session.status)
-        keepers = await self._indexer.submit(loop, self.session.keepers)
+        status = await self.indexer.submit(loop, self.session.status)
+        keepers = await self.indexer.submit(loop, self.session.keepers)
         self.tree_title.set_text(str(self.session.path))
         self.tree_status.clear()
         with self.tree_status:
@@ -846,137 +831,8 @@ class Window:
                 ui.label(str(status["missing"])).classes("ish-muted")
 
     # ------------------------------------------------------------------
-    # Search
+    # The editor
     # ------------------------------------------------------------------
-
-    async def search(self, text: str | None) -> None:
-        """Search for *text* once the person stops typing."""
-        self._generation += 1
-        mine = self._generation
-        await asyncio.sleep(self.debounce)
-        if mine == self._generation:
-            await self.search_now(text or "", mine)
-
-    async def search_now(self, text: str, generation: int | None = None) -> None:
-        """Search for *text* at once, and show the results of the newest query."""
-        if generation is None:
-            self._generation += 1
-            generation = self._generation
-        text = f"{self.filter_words()} {text}".strip()
-        if not self._stored and not self.remote_on:
-            # The index is still opening and held nothing before. It
-            # answers the query itself when it is ready.
-            return
-        words, _typed = parse_query(text)
-        loop = asyncio.get_running_loop()
-        try:
-            found = await self._searcher.submit(
-                loop, self._find_if_current, generation, text, bool(words)
-            )
-        except ValueError:
-            # A half-typed filter is not an error to report.
-            return
-        except Exception as exc:
-            log.debug("Traceback:", exc_info=True)
-            self.status.set_text(f"The search failed: {exc}")
-            if self.remote_on and needs_login(exc):
-                self.sign_in()
-            return
-        if found is None or generation != self._generation:
-            return
-        results, total = found
-        self.show_results(results, scored=bool(words))
-        shown = len(results)
-        if self.remote_on:
-            self.status.set_text(
-                f"{shown} results from {self._remote.host}"
-                if words
-                else f"Type to search {self._remote.host}"
-            )
-            return
-        counted = f"{shown} results" if words else f"{shown} of {total} chunks"
-        self.status.set_text(f"{counted}. {self._note}" if self._note else counted)
-
-    def _find_if_current(
-        self, generation: int, text: str, ranked: bool
-    ) -> tuple[list[Match], int] | None:
-        """Search or list, unless a later keystroke has replaced this query."""
-        if generation != self._generation:
-            return None
-        if self.remote_on:
-            # The server lists nothing without words to search for.
-            found = self._remote.find(text, self.limit) if ranked else []
-            return found, len(found)
-        # Read what is stored. A search that refreshed first would index
-        # the tree, which only Refresh does.
-        if ranked:
-            found = list(self.session.search(text, self.limit, stored=True))
-            return found, len(found)
-        chunks = self.session.chunks(text, stored=True)
-        return [Match(c, 0.0) for c in chunks[: self.limit]], len(chunks)
-
-    def show_results(self, results: list[Match], *, scored: bool) -> None:
-        """Fill the list with *results*, and preview the first one."""
-        self.results = results
-        self._rows = []
-        self.listing.clear()
-        with self.listing:
-            for index, (chunk, score) in enumerate(results):
-                shown = display_path(
-                    chunk.path, self.session.path, self.session.files, openable=False
-                )
-                row = (
-                    ui.item(on_click=lambda i=index: self.select(i, open_it=True))
-                    .props("dense clickable")
-                    .classes("w-full")
-                    .mark(f"result-{index}")
-                )
-                with row, ui.item_section():
-                    ui.item_label(f"{shown}{chunk.location.render()}").classes(
-                        "font-mono text-sm"
-                    )
-                    caption = f"{chunk.kind}  {symbol_of(chunk)}"
-                    if scored:
-                        caption += f"   {score:.2f}"
-                    ui.item_label(caption).props("caption").classes("ish-muted")
-                self._rows.append(row)
-            if not results:
-                ui.label("No results.").classes("ish-muted p-2")
-        self.selected = -1
-        if results:
-            self.select(0)
-        else:
-            self.preview_title.set_text("")
-            self.preview.set_content("")
-
-    def select(self, index: int, *, open_it: bool = False) -> None:
-        """Mark the result at *index*, and show its source in the preview.
-
-        A click on a result that is already marked opens it, as a double
-        click does.
-        """
-        if not 0 <= index < len(self.results):
-            return
-        if open_it and index == self.selected:
-            self.open_selected()
-            return
-        if 0 <= self.selected < len(self._rows):
-            self._rows[self.selected].classes(remove="ish-selected")
-        self.selected = index
-        self._rows[index].classes(add="ish-selected")
-        chunk = self.results[index].chunk
-        self.preview_title.set_text(
-            preview_title(
-                chunk, display_path(chunk.path, self.session.path, self.session.files)
-            )
-        )
-        self.preview.set_content(self.source_html(chunk))
-
-    def move(self, delta: int) -> None:
-        """Move the mark by *delta* without taking focus from the query."""
-        if self.results:
-            last = len(self.results) - 1
-            self.select(max(0, min(last, self.selected + delta)))
 
     def source_html(self, chunk: Chunk) -> str:
         """Return the source of *chunk* as highlighted HTML.
@@ -987,24 +843,9 @@ class Window:
         code = self.source.preview(chunk, self._source_texts.get(chunk))
         return code_html(code, chunk.language, chunk.start_line)
 
-    def complete(self) -> None:
-        """Finish the filter word the query ends in, and name the other choices."""
-        text = self.query.value or ""
-        grown = self.session.complete(text)
-        if grown != text:
-            self.query.set_value(grown)
-        choices = self.session.candidates(grown)
-        if choices:
-            ui.notify("  ".join(choices))
-
-    # ------------------------------------------------------------------
-    # The editor
-    # ------------------------------------------------------------------
-
-    def open_selected(self) -> None:
-        """Open the marked result in the editor, at its first line."""
-        if 0 <= self.selected < len(self.results):
-            self.open_in_editor(self.results[self.selected].chunk)
+    def ask_sign_in(self) -> None:
+        """Ask the person to sign in to the server."""
+        self.sign_in()
 
     def open_in_editor(self, chunk: Chunk) -> None:
         """Open *chunk* where ``opening`` says it opens, or say why it cannot."""
@@ -1031,13 +872,6 @@ class Window:
             self._start(words, file, folder)
         except editor.EditorError as exc:
             ui.notify(str(exc), type="negative", multi_line=True)
-
-    def copy_path(self) -> None:
-        """Copy the marked result as ``path:line``, the way an editor reads it."""
-        if 0 <= self.selected < len(self.results):
-            chunk = self.results[self.selected].chunk
-            ui.clipboard.write(f"{chunk.path}:{chunk.start_line}")
-            ui.notify("Copied")
 
     # ------------------------------------------------------------------
     # Chat
@@ -1132,7 +966,7 @@ class Window:
         """Add the sources of one answer to the sidebar, under its question."""
         if self.remote_on:
             for chunk in cited:
-                text = self._remote.text_of(chunk)
+                text = self.remote.text_of(chunk)
                 if text:
                     self._source_texts[chunk] = text
         with self.source_list:
@@ -1159,7 +993,7 @@ class Window:
         """List the chats kept of the place the window reads, to go on with one."""
         loop = asyncio.get_running_loop()
         source = self.source
-        listed = await self._lister.submit(loop, chat_log.kept, source)
+        listed = await self.lister.submit(loop, chat_log.kept, source)
         with ui.dialog() as dialog, ui.card().classes("w-[40rem]"):
             ui.label("Kept chats").classes("text-lg")
             if not listed:
@@ -1232,7 +1066,7 @@ class Window:
         """Show the state of the service, and each tree with what keeps it."""
         loop = asyncio.get_running_loop()
         try:
-            state, trees, kept = await self._lister.submit(loop, self._read_service)
+            state, trees, kept = await self.lister.submit(loop, self._read_service)
         except Exception as exc:
             self.service_state.set_text(f"Cannot read the service: {exc}")
             return
@@ -1297,7 +1131,7 @@ class Window:
         method = getattr(self._services, action)
         arguments = [os.environ.get("PATH", "")] if action == "install" else []
         try:
-            await self._lister.submit(loop, method, *arguments)
+            await self.lister.submit(loop, method, *arguments)
         except services.ServiceError as exc:
             ui.notify(str(exc), type="negative", multi_line=True)
         await self.show_service()
@@ -1314,7 +1148,7 @@ class Window:
                 self._services.restart()
 
         try:
-            await self._lister.submit(loop, change)
+            await self.lister.submit(loop, change)
         except (ConfigError, services.ServiceError) as exc:
             ui.notify(str(exc), type="negative", multi_line=True)
         self.serve_path.set_value("")
@@ -1357,7 +1191,7 @@ class Window:
             return desk.host, desk.signed_in()
 
         try:
-            host, signed = await self._lister.submit(loop, read)
+            host, signed = await self.lister.submit(loop, read)
         except Exception as exc:
             self.server_state.set_text(f"Cannot read the login: {exc}")
             return
@@ -1399,7 +1233,7 @@ class Window:
             return desk, desk.methods(), desk.password_problem()
 
         try:
-            desk, methods, problem = await self._lister.submit(loop, ask)
+            desk, methods, problem = await self.lister.submit(loop, ask)
         except Exception as exc:
             said.set_text(f"Cannot reach the server: {exc}")
             return
@@ -1448,7 +1282,7 @@ class Window:
                 return
             go.disable()
             try:
-                signed = await self._lister.submit(
+                signed = await self.lister.submit(
                     loop, desk.sign_in, method.value, name, secret
                 )
             except Exception as exc:
@@ -1461,7 +1295,7 @@ class Window:
             ui.notify(f"Signed in to {desk.host} as {signed.user}.")
             background_tasks.create(self.show_server())
             # The client of the server holds the token it was built with.
-            self._remote = None
+            self.remote = None
             self.set_remote(True)
 
         go.on_click(submit)
@@ -1476,11 +1310,11 @@ class Window:
             return desk.host, desk.sign_out()
 
         try:
-            host, removed = await self._lister.submit(loop, out)
+            host, removed = await self.lister.submit(loop, out)
         except Exception as exc:
             ui.notify(f"Cannot sign out: {exc}", type="negative", multi_line=True)
             return
-        self._remote = None
+        self.remote = None
         if self.remote_on:
             self.set_remote(False)
         background_tasks.create(self.show_server())
@@ -1635,8 +1469,8 @@ class Window:
     async def show_setup(self) -> None:
         """List the steps of ish setup, then each target of ish install."""
         loop = asyncio.get_running_loop()
-        steps = await self._lister.submit(loop, self._read_steps)
-        read = await self._lister.submit(loop, self._read_setup)
+        steps = await self.lister.submit(loop, self._read_steps)
+        read = await self.lister.submit(loop, self._read_setup)
         self.setup_list.clear()
         with self.setup_list:
             for step, stood, choices, settings in steps:
@@ -1699,7 +1533,7 @@ class Window:
         """Apply *chosen* for *step*, and show the steps again."""
         loop = asyncio.get_running_loop()
         try:
-            said = await self._lister.submit(loop, step.apply, settings, chosen, typed)
+            said = await self.lister.submit(loop, step.apply, settings, chosen, typed)
         except Exception as exc:
             # The list outlives the button, which a redraw may remove.
             with self.setup_list:
@@ -1745,7 +1579,7 @@ class Window:
         loop = asyncio.get_running_loop()
         step = target.uninstall if remove else target.install
         try:
-            self._setup_said[target.name] = await self._lister.submit(loop, step)
+            self._setup_said[target.name] = await self.lister.submit(loop, step)
         except installs.InstallError as exc:
             self._setup_said.pop(target.name, None)
             ui.notify(str(exc), type="negative", multi_line=True)
@@ -1762,7 +1596,7 @@ class Window:
         with self.health:
             ui.label("Checking...").classes("ish-muted")
         loop = asyncio.get_running_loop()
-        report = await self._lister.submit(
+        report = await self.lister.submit(
             loop, self._doctor, self.session.path, self.session
         )
         self.health.clear()
@@ -1858,12 +1692,12 @@ class Window:
             return
         loop = asyncio.get_running_loop()
         try:
-            session = await self._indexer.submit(loop, self._open_session, tree)
+            session = await self.indexer.submit(loop, self._open_session, tree)
         except Exception as exc:
             ui.notify(f"Cannot open {tree}: {exc}", type="negative", multi_line=True)
             return
         old, self.session = self.session, session
-        await self._indexer.submit(loop, old.close)
+        await self.indexer.submit(loop, old.close)
         self.trees = [str(tree), *[t for t in self.trees if t != str(tree)]]
         del self.trees[RECENT_TREES:]
         self.remember()
@@ -1871,12 +1705,11 @@ class Window:
         self._show_remote()
         self.tree_path.set_value("")
         ui.page_title(f"ish — {tree.name}")
-        self._ready = self._stored = False
-        self._note = None
-        self._generation += 1
+        self._ready = self.stored = False
+        self.note = None
+        self.search_view.clear()
         self.conversation = None
         self.new_chat()
-        self.show_results([], scored=False)
         self.status.set_text("Opening the index...")
         if self.remote_on:
             self.set_remote(False)
@@ -1890,7 +1723,7 @@ class Window:
     @property
     def source(self) -> Session:
         """Return the session the views read: the server, or this machine."""
-        return self._remote if self.remote_on else self.session
+        return self.remote if self.remote_on else self.session
 
     def _remote_session(self) -> Session:
         """Return the session of the server that ``remote`` names.
@@ -1912,7 +1745,7 @@ class Window:
         A chat starts again, because its history is of the other tree.
         With *keep*, remember the side, so the next window opens on it.
         """
-        if on and self._remote is None:
+        if on and self.remote is None:
             if not self.session.settings.remote:
                 ui.notify(
                     "Name the server first: remote in Settings, or ISH_REMOTE.",
@@ -1921,7 +1754,7 @@ class Window:
                 )
                 return
             try:
-                self._remote = self._connect()
+                self.remote = self._connect()
             except ChunkSourceError as exc:
                 if needs_login(exc):
                     self.sign_in()
@@ -1941,14 +1774,15 @@ class Window:
         self._show_remote()
         if keep:
             self.remember()
-        background_tasks.create(self.search_now(self.query.value or ""))
+        search = self.search_view
+        background_tasks.create(search.search_now(search.query.value or ""))
         background_tasks.create(self.show_tree_status())
 
     def _show_remote(self) -> None:
         """Show the side the views read, and name its tree or its server."""
         if self.remote_on:
             self.remote_button.props("icon=cloud color=secondary")
-            self.place.set_text(self._remote.host)
+            self.place.set_text(self.remote.host)
         else:
             self.remote_button.props("icon=computer color=primary")
             self.place.set_text(_short(self.session.path))
@@ -2150,15 +1984,6 @@ def close_windows(children: Callable[[], list[Any]] | None = None) -> None:
     for child in (children or multiprocessing.active_children)():
         child.terminate()
         child.join(timeout=2)
-
-
-def needs_login(exc: BaseException) -> bool:
-    """Return True when *exc* says the person must sign in to the server.
-
-    The client of a server names ``ish remote login`` in each error that
-    a sign-in mends: no token yet, and a login the server refused.
-    """
-    return "ish remote login" in str(exc)
 
 
 def _load_settings(path: Path) -> Any:
