@@ -849,6 +849,22 @@ class TestTheWindowWhileAnAnswerGathers:
 
         run(body)
 
+    def test_ctrl_c_with_text_selected_copies_it_and_the_chat_goes_on(self) -> None:
+        from textual.widgets.input import Selection
+
+        async def body() -> None:
+            app = ChatApp(Session())
+            async with app.run_test() as pilot:
+                field = app.query_one("#question", Input)
+                field.value = "watchdog"
+                field.selection = Selection(0, 5)
+                await pilot.press("ctrl+c")
+                await pilot.pause()
+                assert app.is_running
+                assert app.clipboard == "watch"
+
+        run(body)
+
     def test_quit_works_while_an_answer_gathers(self) -> None:
         session = Session()
         gate = threading.Event()
