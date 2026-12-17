@@ -104,7 +104,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Composition | `src/ish/runtime.py` | The directory where the processes of one user share files while they run |
 | Port | `src/ish/application/ports/parser.py` | `Parser` Protocol, `ParseError`, and `ParserUnavailable` |
 | Port | `src/ish/application/ports/embedder.py` | `Embedder` Protocol |
-| Port | `src/ish/application/ports/vector_store.py` | `VectorReader` and `VectorStore` Protocols, `ResultFilter`, and `Ranker`, the policy a store runs |
+| Port | `src/ish/application/ports/vector_store.py` | `VectorReader`, `VectorStore`, and `Stores` Protocols, `ResultFilter`, and `Ranker`, the policy a store runs |
 | Port | `src/ish/application/ports/language_model.py` | `LanguageModel` Protocol, `Source`, `Reply` |
 | Port | `src/ish/application/ports/link.py` | `LinkResolver` Protocol |
 | Port | `src/ish/application/ports/file_source.py` | `FileSource` Protocol and `FileSourceError`: the files of a tree on a server |
@@ -133,7 +133,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Application | `src/ish/application/access.py` | Access use case: admit a request, sign a user in, give a login token |
 | Application | `src/ish/application/sources.py` | Sources use case: the chunks a search found, with their text and terms |
 | Application | `src/ish/application/chat.py` | Chat use case: the history, the searches of a follow-up, and `/more` |
-| Application | `src/ish/application/stored.py` | Which stored indexes a search reads: below, covering, of one checkout, of the sources beside. Forget an index, and sweep the vectors no index references |
+| Application | `src/ish/application/stored.py` | Which stored indexes a search opens, `select_stores()`: below, covering, of one checkout, of the sources beside. Forget an index, and sweep the vectors no index references |
 | Application | `src/ish/application/refresh.py` | Refresh use case: which stored trees a refresh visits, in what order, and the visit of each |
 | Adapter | `src/ish/adapters/_http.py` | One JSON request over HTTP, and the four ways it fails |
 | Adapter | `src/ish/adapters/_ollama.py` | The daemon host the Ollama embedder and language model share |
