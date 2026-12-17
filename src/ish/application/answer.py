@@ -227,9 +227,12 @@ class Answer:
             wrote to its prompt cache, over every turn.
         cache_read_tokens: Of *input_tokens*, the tokens the backend read
             from its prompt cache, over every turn.
-        note: The text of a partial answer: the tree has no index, and
-            the chunks come from the sources beside it. None for a full
-            answer.
+        note: The text of a partial answer that a search of the answer
+            sent, or that the reach before a chat gave: the tree has no
+            index, and the chunks come from the sources beside it. None
+            when no search and no reach sent one. A front end of a tree
+            here reads the reach before it asks, so outside a chat the
+            note of its partial answer is None too.
     """
 
     parts: tuple[AnswerPart, ...]
