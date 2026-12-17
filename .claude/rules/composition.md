@@ -32,8 +32,10 @@ paths:
   pass it.
 - A decision about which stored indexes to act on lives in the
   application, not here. `bootstrap` builds the catalog and the stores,
-  and passes them in. `application/stored.py` forgets an index and
-  sweeps the shared store, through `Ish.forget()` and `Ish.sweep()`.
+  and passes them in. `application/stored.py` decides which stored
+  indexes a search reads, from one listing of the catalog, and forgets
+  an index and sweeps the shared store, through `Ish.forget()` and
+  `Ish.sweep()`. The catalog adapter lists entries and holds no rule.
 - `build_vocabulary()` reads aliases and categories off the registry once.
   `Ish` caches the result, because a picker narrows on every keystroke.
 - `build_result_filter()` is the one place a query filter is joined to

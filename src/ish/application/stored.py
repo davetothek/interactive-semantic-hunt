@@ -1,13 +1,15 @@
-"""Forget a stored index, and sweep the vectors no index references.
+"""Decide which stored indexes a search reads, a forget removes, and a sweep asks.
 
-Both act on what the catalog lists, never on a walk of the disk. The
-tree of an index is often gone, which is the reason to forget it.
+Each decision acts on what the catalog lists, never on a walk of the
+disk. A caller lists the entries once and passes them to each function,
+because each entry costs one read of an index file.
 """
 
 import logging
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
+from ish.application.files import Files
 from ish.application.ports.index_catalog import (
     IndexCatalog,
     IndexEntry,
@@ -15,6 +17,126 @@ from ish.application.ports.index_catalog import (
 )
 
 log = logging.getLogger(__name__)
+
+
+def below(entries: Sequence[IndexEntry], path: Path) -> list[IndexEntry]:
+    """Return each entry whose tree is present at or below *path*."""
+    wanted = path.resolve()
+    return [
+        e
+        for e in entries
+        if e.present and (e.tree == wanted or wanted in e.tree.parents)
+    ]
+
+
+def covering(
+    entries: Sequence[IndexEntry], path: Path, checkout: Path | None = None
+) -> IndexEntry | None:
+    """Return the entry of the nearest stored index whose tree contains *path*.
+
+    Asking about a directory inside an indexed tree should read what is
+    already there, rather than building a second index for it. Prefer
+    the closest ancestor, which describes the path best.
+
+    A worktree kept under the main checkout lies inside its tree and is
+    another checkout all the same. Name the *checkout* of *path*, and an
+    index of another checkout does not cover it.
+    """
+    wanted = path.resolve()
+    best: IndexEntry | None = None
+    for entry in entries:
+        if not entry.present or entry.tree not in wanted.parents:
+            continue
+        if (
+            checkout is not None
+            and entry.checkout is not None
+            and entry.checkout != checkout
+        ):
+            continue
+        if best is None or len(entry.tree.parts) > len(best.tree.parts):
+            best = entry
+    return best
+
+
+def indexes_for(
+    entries: Sequence[IndexEntry], path: Path, identity: RepositoryCheckout
+) -> list[IndexEntry]:
+    """Return the stored indexes a search of *path* reads.
+
+    Take every index whose tree sits at or below *path*, except the
+    indexes of another checkout of the same repository. A worktree kept
+    under the main checkout, as ``.claude/worktrees/`` keeps them, would
+    otherwise join every search of the main tree and answer with the
+    same chunk once more for each checkout. An index of another
+    repository inside the tree, such as a submodule, stays: it holds
+    other text. A path inside no checkout reads them all, and the reader
+    shows each chunk once.
+
+    *identity* is the repository and the checkout *path* belongs to.
+    """
+    found = below(entries, path)
+    repository, checkout = identity
+    if checkout is None:
+        return found
+    return [
+        e
+        for e in found
+        if e.checkout is None or e.checkout == checkout or e.repository != repository
+    ]
+
+
+def stored_trees(
+    entries: Sequence[IndexEntry],
+    root: Path,
+    identity: RepositoryCheckout,
+    *,
+    federate: bool,
+) -> dict[Path, Path | None]:
+    """Return each stored tree a search of *root* reads, with its repository.
+
+    Take the stored indexes a search of *root* reads. With none, take
+    *root* itself, whose index a search reads or a build writes. A
+    caller asks which of them a server keeps current. With *federate*
+    off, a search reads *root* alone.
+    """
+    resolved = root.resolve()
+    own = {resolved: identity[0]}
+    if not federate:
+        return own
+    found = {e.tree: e.repository for e in indexes_for(entries, resolved, identity)}
+    return found or own
+
+
+def sources_beside(
+    entries: Sequence[IndexEntry],
+    resolved: Path,
+    files: Files,
+    *,
+    federate: bool,
+) -> dict[Path, Path]:
+    """Return the index of each named source that a search of *resolved* adds.
+
+    Map the tree of each source to its index file. A search of the disk
+    reads each source and place of *files* that has an index, beside
+    its own, except a place that holds *resolved*: the search asked for
+    a part of it. A search of a folder of names reads each source and
+    place in the folder. A search inside a tree on a server reads that
+    tree alone, and a search with *federate* off reads no index but its
+    own. The search, its status, and its filter all ask here, so they
+    name the same indexes.
+    """
+    if not federate or files.mount_of(resolved) is not None:
+        return {}
+    if files.virtual(resolved):
+        wanted = set(files.held_by(resolved))
+    else:
+        wanted = {
+            root
+            for root in files.named
+            if not (root == resolved or root in resolved.parents)
+        }
+    return {e.tree: e.path for e in entries if e.present and e.tree in wanted}
+
 
 # Delete the vectors of a shared store that no index names. The first
 # entry opens the store, and the others are the indexes it asks first.

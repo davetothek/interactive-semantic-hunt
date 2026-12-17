@@ -66,51 +66,6 @@ class IndexCatalog:
         """
         return self.directory / shared_name(_digest(repository.resolve()))
 
-    def below(self, path: Path) -> dict[Path, Path]:
-        """Return every stored index whose tree sits at or below *path*.
-
-        Map each tree to its index file. Read the tree from inside each
-        index, because the file name carries only a hash of it.
-        """
-        return {entry.tree: entry.path for entry in self.entries_below(path)}
-
-    def entries_below(self, path: Path) -> list[IndexEntry]:
-        """Return every stored index whose tree is present at or below *path*."""
-        wanted = path.resolve()
-        return [
-            entry
-            for entry in self.entries()
-            if entry.present and (entry.tree == wanted or wanted in entry.tree.parents)
-        ]
-
-    def covering(
-        self, path: Path, checkout: Path | None = None
-    ) -> tuple[Path, Path] | None:
-        """Return the nearest stored index whose tree contains *path*.
-
-        Asking about a directory inside an indexed tree should read what
-        is already there, rather than building a second index for it.
-        Prefer the closest ancestor, which describes the path best.
-
-        A worktree kept under the main checkout lies inside its tree and
-        is another checkout all the same. Name the *checkout* of *path*,
-        and an index of another checkout does not cover it.
-        """
-        wanted = path.resolve()
-        best: IndexEntry | None = None
-        for entry in self.entries():
-            if not entry.present or entry.tree not in wanted.parents:
-                continue
-            if (
-                checkout is not None
-                and entry.checkout is not None
-                and entry.checkout != checkout
-            ):
-                continue
-            if best is None or len(entry.tree.parts) > len(best.tree.parts):
-                best = entry
-        return None if best is None else (best.tree, best.path)
-
     def stamp(self) -> frozenset[str]:
         """Return the names of the index files, without opening one.
 

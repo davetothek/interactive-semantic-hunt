@@ -29,7 +29,7 @@ from types import TracebackType
 from typing import TYPE_CHECKING, Any
 
 from ish import bootstrap
-from ish.application import asking
+from ish.application import asking, stored
 from ish.application.answer import (
     Answer,
     AnswerBlock,
@@ -339,7 +339,11 @@ class Ish:
         caller that decides who refreshes asks here: the warning of a
         search, ``index()``, ``refresh_all()``, and each front end.
         """
-        trees = bootstrap.stored_trees(self.settings, self.path, self.identity)
+        federate = self.settings.federate and not self.settings.no_cache
+        entries = bootstrap.catalog(self.settings).entries() if federate else []
+        trees = stored.stored_trees(
+            entries, self.path, self.identity, federate=federate
+        )
         index, default_index = self._index_dirs()
         return heartbeat.keepers(trees, index=index, default_index=default_index)
 
@@ -356,9 +360,7 @@ class Ish:
         Return the files removed, by tree. Raise ``LookupError`` when no
         index describes a tree there. The vectors stay: see ``sweep()``.
         """
-        from ish.application.stored import forget_index
-
-        return forget_index(bootstrap.catalog(self.settings), self.path)
+        return stored.forget_index(bootstrap.catalog(self.settings), self.path)
 
     def sweep(self) -> int:
         """Delete the vectors no index of the repository of the path references.
@@ -366,9 +368,7 @@ class Ish:
         Return how many went. Raise ``LookupError`` when no index
         belongs to that repository, or, outside one, to the tree.
         """
-        from ish.application.stored import sweep_vectors
-
-        return sweep_vectors(
+        return stored.sweep_vectors(
             bootstrap.catalog(self.settings),
             self.path,
             bootstrap.repository_identity,
@@ -442,11 +442,13 @@ class Ish:
         if self.settings.no_cache:
             return False
         indexes = bootstrap.catalog(self.settings)
+        if indexes.path_for(self.path).exists():
+            return True
+        entries = indexes.entries()
         _repository, checkout = self.identity
         return (
-            indexes.path_for(self.path).exists()
-            or bool(indexes.entries_below(self.path))
-            or indexes.covering(self.path, checkout) is not None
+            bool(stored.below(entries, self.path))
+            or stored.covering(entries, self.path, checkout) is not None
         )
 
     def no_index(self) -> str | None:
@@ -469,10 +471,10 @@ class Ish:
         """Return True when a search reads the index of a source beside the tree."""
         if self.settings.no_cache:
             return False
-        indexes = bootstrap.catalog(self.settings)
+        entries = bootstrap.catalog(self.settings).entries()
         return bool(
-            bootstrap.sources_beside(
-                self.settings, self.path, self.files, indexes.entries()
+            stored.sources_beside(
+                entries, self.path, self.files, federate=self.settings.federate
             )
         )
 
@@ -1128,14 +1130,13 @@ class Ish:
         Name each tree on a server that the search reads beside its own,
         as the search itself decides.
         """
-        known = bootstrap.catalog(self.settings)
+        known = bootstrap.catalog(self.settings).entries()
         found = {
-            entry.tree
-            for entry in bootstrap.indexes_for(known, self.path, identity=self.identity)
+            entry.tree for entry in stored.indexes_for(known, self.path, self.identity)
         }
         found.update(
-            bootstrap.sources_beside(
-                self.settings, self.path, self.files, known.entries()
+            stored.sources_beside(
+                known, self.path, self.files, federate=self.settings.federate
             )
         )
         return sorted(found)
