@@ -686,9 +686,20 @@ class Window:
             except ChunkSourceError as exc:
                 if needs_login(exc):
                     self.ask_sign_in()
+                elif self.remote_on:
+                    ui.notify(
+                        f"The window reads this machine. {exc}",
+                        type="negative",
+                        multi_line=True,
+                    )
                 else:
                     ui.notify(str(exc), type="negative", multi_line=True)
-                return
+                if not self.remote_on:
+                    return
+                # The window is on the server with no client. Read this
+                # machine, and keep the side the person chose for the next
+                # window.
+                on, keep = False, False
         if on != self.remote_on:
             # Show the filters of the other side, and keep those of this one.
             shown = (list(self.types), list(self.labels))

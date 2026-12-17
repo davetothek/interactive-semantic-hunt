@@ -1143,6 +1143,34 @@ class TestRemote:
 
         simulate(with_server(), test, tmp_path, connect=refuse)
 
+    def test_a_client_that_cannot_be_built_again_reads_this_machine(
+        self, tmp_path: Path
+    ) -> None:
+        clients: list[Any] = [FakeRemote()]
+
+        def connect() -> FakeRemote:
+            if not clients:
+                raise ChunkSourceError("The server did not answer: refused")
+            return clients.pop()
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            with user:
+                window.toggle_remote()
+            assert window.remote_on
+            with user:
+                window.forget_remote()
+                window.set_remote(True)
+            await user.should_see(
+                "The window reads this machine. The server did not answer: refused"
+            )
+            assert not window.remote_on
+            assert window.remote is None
+            assert window.place.text != "docs.example.invalid"
+            assert window.state.remote
+
+        simulate(with_server(), test, tmp_path, connect=connect)
+
     def test_a_state_that_cannot_be_written_keeps_the_choice_for_this_run(
         self, tmp_path: Path
     ) -> None:
