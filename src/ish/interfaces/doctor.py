@@ -197,12 +197,12 @@ def check_language_model(
 def check_index(path: Path, session: Any) -> list[Check]:
     """Say what the stored index of the tree at *path* holds.
 
-    Report the tree itself. An indexed source beside it is not its index,
-    and the text of a tree with none comes from the session.
+    Report the tree itself, as the session does. An indexed source
+    beside it is not its index, and the text of a tree with none comes
+    from the session.
     """
     try:
-        missing = session.no_index()
-        status = None if missing else session.status()
+        status = session.status()
     except Exception as exc:
         return [
             Check(
@@ -213,12 +213,12 @@ def check_index(path: Path, session: Any) -> list[Check]:
                 ("index", str(path)),
             )
         ]
-    if status is None or not status["chunks"]:
+    if not status["chunks"]:
         return [
             Check(
                 "Index",
                 WARN,
-                missing or f"{path}: the index holds no chunk.",
+                status["missing"] or f"{path}: the index holds no chunk.",
                 "Or press Refresh in the Trees view of the GUI.",
                 ("index", str(path)),
             )

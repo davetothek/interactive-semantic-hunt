@@ -23,6 +23,7 @@ from ish.application.progress import EMBED, Progress
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 from ish.interfaces import completion
+from ish.interfaces.python.api import Reach
 from ish.interfaces.tui import app as tui_app
 from ish.interfaces.tui.app import IshApp
 from ish.interfaces.tui.theme import DARK_SYNTAX, LIGHT_SYNTAX
@@ -73,6 +74,7 @@ class FakeSession:
         self.parsed: dict[str, str] = {}
         self.files = Files()
         self.missing: str | None = None
+        self.beside = False
 
     def refresh(self, on_progress=None) -> int:
         if on_progress is not None:
@@ -81,8 +83,8 @@ class FakeSession:
             raise RuntimeError(self._fail)
         return len(self._chunks)
 
-    def no_index(self) -> str | None:
-        return self.missing
+    def reach(self) -> Reach:
+        return Reach(self.missing, self.missing is not None and self.beside)
 
     def filters_of(self, query: str = "") -> Filters:
         _text, typed = parse_query(query)
@@ -763,8 +765,8 @@ class TestIndexProgress:
                 release.wait(timeout=5)
                 return len(self._chunks)
 
-            def no_index(self):
-                return None
+            def reach(self):
+                return Reach()
 
         app = IshApp(Held(), Path("."))
         seen: list[str] = []
@@ -982,8 +984,8 @@ class TestStaleWorkIsDropped:
         def refresh(self, on_progress=None):
             return len(self._chunks)
 
-        def no_index(self):
-            return None
+        def reach(self):
+            return Reach()
 
         def filters_of(self, query=""):
             return Filters()
@@ -1094,8 +1096,8 @@ class TestQuittingIsImmediate:
             time.sleep(30)
             return 0
 
-        def no_index(self):
-            return None
+        def reach(self):
+            return Reach()
 
         def filters_of(self, query=""):
             return Filters()
@@ -1190,8 +1192,8 @@ class TestTypingBeforeTheIndexOpens:
             self.release.wait(timeout=self.delay)
             return len(self._chunks)
 
-        def no_index(self):
-            return None
+        def reach(self):
+            return Reach()
 
         def filters_of(self, query=""):
             return Filters()
@@ -1689,8 +1691,8 @@ class TestPaintBeforeTheScan:
             self.refreshed.set()
             return len(self._fresh)
 
-        def no_index(self):
-            return None
+        def reach(self):
+            return Reach()
 
         def filters_of(self, query=""):
             return Filters()
@@ -1936,5 +1938,27 @@ class TestATreeWithNoIndex:
                     await pilot.pause(0.01)
                 assert preview_text(app) == session.missing
                 assert app._index_ready is False
+
+        run(body())
+
+
+class TestATreeBesideAnIndexedPlace:
+    """The picker lists the sources beside a tree with no index, and says so."""
+
+    def test_the_listing_shows_with_the_shared_text(self) -> None:
+        from ish.application.index import no_index
+
+        session = FakeSession()
+        session.missing = no_index(Path("/tree"))
+        session.beside = True
+        app = IshApp(session, Path("."))
+        said: list[str] = []
+        app.notify = lambda message, **kw: said.append(message)  # type: ignore[method-assign]
+
+        async def body():
+            async with app.run_test() as pilot:
+                await _ready(app, pilot)
+                await _until(lambda: said == [session.missing])
+                assert app._index_ready is True
 
         run(body())

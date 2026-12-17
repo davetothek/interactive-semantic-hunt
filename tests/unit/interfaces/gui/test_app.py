@@ -41,6 +41,7 @@ from ish.interfaces import service as services
 from ish.interfaces import setup as setups
 from ish.interfaces.gui import app
 from ish.interfaces.gui import state as gui_state
+from ish.interfaces.python.api import Reach
 from ish.settings import WINDOW, Settings
 
 HOLDS = by_language({"markdown": "doc", "python": "code"})
@@ -67,6 +68,7 @@ class FakeSession:
         chunks: Sequence[Chunk] | None = None,
         *,
         stored: bool = True,
+        beside: bool = False,
         fail_index: str = "",
         fail_search: str = "",
         settings: Settings | None = None,
@@ -83,6 +85,8 @@ class FakeSession:
             ]
         )
         self._stored = stored
+        # An indexed source beside a tree with no index, which a search reads.
+        self._beside = beside
         self._fail_index = fail_index
         self._fail_search = fail_search
         self.searched: list[tuple[str, bool]] = []
@@ -93,11 +97,12 @@ class FakeSession:
         self.listing_fails = False
         self.closed = False
 
-    def no_index(self) -> str | None:
-        return None if self._stored else no_index(self.path)
+    def reach(self) -> Reach:
+        missing = None if self._stored else no_index(self.path)
+        return Reach(missing, missing is not None and self._beside)
 
     def chunks(self, query: str = "", *, stored: bool = False) -> list[Chunk]:
-        if stored and not self._stored:
+        if stored and not (self._stored or self._beside):
             return []
         keep = build_result_filter(self.filters_of(query), HOLDS)
         return [c for c in self._chunks if keep is None or keep(c)]
@@ -122,10 +127,18 @@ class FakeSession:
         return len(self._chunks)
 
     def status(self) -> dict[str, object]:
+        if not self._stored:
+            return {
+                "chunks": 0,
+                "files": 0,
+                "languages": {},
+                "missing": no_index(self.path),
+            }
         return {
             "chunks": len(self._chunks),
             "files": 2,
             "languages": {"python": len(self._chunks)},
+            "missing": None,
         }
 
     def kept_by(self) -> object | None:
@@ -328,6 +341,32 @@ class TestStartup:
             await user.should_see(no_index(Path("/tree")), marker="status")
             assert session.indexed == 0
             assert labels(window) == []
+
+        simulate(session, test, tmp_path)
+
+    def test_a_partial_answer_shows_the_place_and_the_note(
+        self, tmp_path: Path
+    ) -> None:
+        """The window reads the place beside a tree with no index, and says so."""
+        session = FakeSession(stored=False, beside=True)
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            note = no_index(Path("/tree"))
+            await user.should_see(f"2 of 2 chunks. {note}", marker="status")
+            assert labels(window)
+            assert session.indexed == 0
+
+        simulate(session, test, tmp_path)
+
+    def test_the_tree_status_names_a_tree_with_no_index(self, tmp_path: Path) -> None:
+        session = FakeSession(stored=False)
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            await window.show_tree_status()
+            await user.should_see("0 chunks in 0 files")
+            await user.should_see(no_index(Path("/tree")), marker="tree")
 
         simulate(session, test, tmp_path)
 

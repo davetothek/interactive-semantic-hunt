@@ -133,6 +133,23 @@ starting a second index of the same files.
 nvim $(ish -i src/)
 ```
 
+### A tree with no index
+
+A search, a question, and a chat read an index, and build none. Run
+`ish index PATH` to build the index of a tree, or `ish serve PATH` to
+keep it current. A search of a tree with no index says so, names the
+command, and exits with 1. When a source or place of `sources` beside
+the tree has an index, the search answers from it, says that the tree
+itself has no index, and exits with 3.
+
+| exit | search, `ish ask`, and `ish chat` |
+|---|---|
+| 0 | a full answer from the index of the tree |
+| 1 | the tree has no index, and no source beside it has one, or the run failed |
+| 2 | `ish ask` alone: the documents do not cover the question |
+| 3 | a partial answer from the sources beside a tree with no index |
+| 130 | `ish ask` alone: stopped with Ctrl-C |
+
 ## List what a tree holds
 
 `ish list` names what a filter can find:

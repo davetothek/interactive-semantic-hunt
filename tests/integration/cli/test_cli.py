@@ -462,7 +462,9 @@ class TestRefreshReportsProgress:
         (root / "a" / "one.py").write_text("def one():\n    pass\n")
 
         said: list[Progress] = []
-        bootstrap.refresh_indexes(Settings(git=False), root, on_progress=said.append)
+        bootstrap.refresh_indexes(
+            Settings(git=False), root, on_progress=said.append, create=True
+        )
         assert any("Refreshing 1 of 1: proj" == str(step) for step in said)
         assert all(step.tree == root.resolve() for step in said)
 
@@ -671,9 +673,9 @@ class TestRefreshFromTheCommandLine:
         visited: list = []
         original = bootstrap.refresh_indexes
 
-        def watched(settings, root, on_progress=None, overrides=None):
+        def watched(settings, root, on_progress=None, overrides=None, **named):
             visited.append(root)
-            return original(settings, root, on_progress, overrides)
+            return original(settings, root, on_progress, overrides, **named)
 
         monkeypatch.setattr(bootstrap, "refresh_indexes", watched)
         assert main(["one", str(tmp_path), "--refresh", "--no-git"]) == 0

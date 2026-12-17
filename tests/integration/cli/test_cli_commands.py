@@ -441,7 +441,7 @@ class TestATreeBesideAnIndexedPlace:
         monkeypatch.setattr(bootstrap, "build_embedder", lambda s: FakeEmbedder())
         place = tmp_path / "place"
         place.mkdir()
-        (place / "p.md").write_text("# Penguin\n\nThe walrus meets a penguin.\n")
+        (place / "p.md").write_text("# Penguin\n\nThe watchdog resets the board.\n")
         tree = tmp_path / "tree"
         tree.mkdir()
         (tree / "w.md").write_text("# Walrus\n\nThe walrus swims.\n")
@@ -462,6 +462,61 @@ class TestATreeBesideAnIndexedPlace:
         assert "Penguin" in capsys.readouterr().out
         assert no_index(tree.resolve()) in _warnings(caplog)
         assert new_files(tmp_path / "idx", before) == set()
+
+    def test_an_answer_from_the_place_exits_3(
+        self, world, caplog, monkeypatch, capsys
+    ) -> None:
+        from ish.application.index import no_index
+
+        tree, flags = world
+        _model(monkeypatch, FakeModel())
+        assert main(["ask", QUESTION, str(tree), *flags]) == 3
+        assert "The watchdog resets the board" in capsys.readouterr().out
+        assert no_index(tree.resolve()) in _warnings(caplog)
+
+    def test_an_answer_the_place_does_not_cover_exits_2(
+        self, world, monkeypatch
+    ) -> None:
+        tree, flags = world
+        _model(monkeypatch, FakeModel(covered=False))
+        assert main(["ask", QUESTION, str(tree), *flags]) == 2
+
+    def test_a_chat_with_the_place_exits_3(self, world, caplog, monkeypatch) -> None:
+        from ish.application.index import no_index
+
+        tree, flags = world
+        _model(monkeypatch, FakeModel())
+        left = [QUESTION]
+
+        def read(prompt: str) -> str:
+            if not left:
+                raise EOFError
+            return left.pop(0)
+
+        monkeypatch.setattr("builtins.input", read)
+        assert main(["chat", str(tree), *flags]) == 3
+        assert no_index(tree.resolve()) in _warnings(caplog)
+
+    def test_a_chat_stopped_with_ctrl_c_still_exits_130(
+        self, world, monkeypatch
+    ) -> None:
+        from ish.interfaces.cli import chat
+
+        tree, flags = world
+        monkeypatch.setattr(chat, "converse", lambda session, **kw: 130)
+        assert main(["chat", str(tree), *flags]) == 130
+
+
+class TestRefreshBuilds:
+    def test_the_flag_asks_for_a_build(self, project: Path, monkeypatch) -> None:
+        asked: list[bool] = []
+        monkeypatch.setattr(
+            bootstrap,
+            "refresh_indexes",
+            lambda *a, create=False, **k: asked.append(create) or [],
+        )
+        assert main(["--refresh", str(project), *FLAGS]) == 0
+        assert asked == [True]
 
 
 class TestASearchWithAFailingEmbedder:

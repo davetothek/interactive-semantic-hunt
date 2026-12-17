@@ -228,6 +228,9 @@ class Window:
         # Whether the stored index is readable, and whether it is up to date.
         self._stored = False
         self._ready = False
+        # The text of a partial answer, from the sources beside a tree
+        # with no index. Each local search shows it.
+        self._note: str | None = None
         self.results: list[Match] = []
         self.selected = -1
         self._rows: list[Any] = []
@@ -762,15 +765,16 @@ class Window:
         """
         loop = asyncio.get_running_loop()
         try:
+            reach = await self._indexer.submit(loop, self.session.reach)
             held = await self._indexer.submit(loop, self._held)
         except Exception as exc:
             log.debug("Traceback:", exc_info=True)
             self.status.set_text(f"Cannot read the index: {exc}")
             return
         self._ready = self._stored = True
-        if not held:
-            missing = self.session.no_index()
-            self.status.set_text(missing or "The index holds no chunk yet.")
+        self._note = reach.missing if reach.partial else None
+        if reach.empty or not held:
+            self.status.set_text(reach.missing or "The index holds no chunk yet.")
             await self.show_tree_status()
             return
         await self.search_now(self.query.value or "")
@@ -802,6 +806,7 @@ class Window:
             except Exception as exc:
                 self.status.set_text(f"Error building the index: {exc}")
                 return
+            self._note = None
             self.status.set_text("Ready")
             await self.search_now(self.query.value or "")
         await self.show_tree_status()
@@ -837,6 +842,8 @@ class Window:
             ).classes("ish-muted")
             if kept is not None:
                 ui.label("ish-serve keeps this index current.").classes("ish-muted")
+            if status.get("missing"):
+                ui.label(str(status["missing"])).classes("ish-muted")
 
     # ------------------------------------------------------------------
     # Search
@@ -887,9 +894,8 @@ class Window:
                 else f"Type to search {self._remote.host}"
             )
             return
-        self.status.set_text(
-            f"{shown} results" if words else f"{shown} of {total} chunks"
-        )
+        counted = f"{shown} results" if words else f"{shown} of {total} chunks"
+        self.status.set_text(f"{counted}. {self._note}" if self._note else counted)
 
     def _find_if_current(
         self, generation: int, text: str, ranked: bool
@@ -1883,6 +1889,7 @@ class Window:
         self.tree_path.set_value("")
         ui.page_title(f"ish — {tree.name}")
         self._ready = self._stored = False
+        self._note = None
         self._generation += 1
         self.conversation = None
         self.new_chat()

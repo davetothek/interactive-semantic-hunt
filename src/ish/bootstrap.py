@@ -1382,7 +1382,7 @@ def refresh_indexes(
     overrides: Mapping[str, Any] | None = None,
     *,
     checkouts: bool = False,
-    create: bool = True,
+    create: bool = False,
 ) -> list[Path]:
     """Bring every stored index at or below *root* up to date.
 
@@ -1407,8 +1407,9 @@ def refresh_indexes(
     alone. Leave out of the result a tree whose server could not be
     reached, and a place that is not there.
 
-    Without *create*, refresh only the indexes that are stored, and
-    build none: a tree with no index is not visited.
+    Refresh only the indexes that are stored, and build none, unless
+    *create* asks: a tree with no index is not visited otherwise. Only
+    an explicit build passes it.
     """
     from dataclasses import replace
 

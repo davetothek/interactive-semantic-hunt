@@ -42,13 +42,10 @@ class Session:
         self.fail = fail
         self.missing = missing
 
-    def no_index(self) -> str | None:
-        return self.missing or None
-
     def status(self) -> dict[str, object]:
         if self.fail:
             raise RuntimeError(self.fail)
-        return {"chunks": self.chunks, "files": 1}
+        return {"chunks": self.chunks, "files": 1, "missing": self.missing or None}
 
 
 class Remote:

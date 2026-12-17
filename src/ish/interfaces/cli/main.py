@@ -91,11 +91,11 @@ def _refreshed(ish: Ish, line: ProgressLine) -> int:
     """
     ish.refresh(on_progress=line.show)
     line.clear()
-    missing = ish.no_index()
-    if missing is None:
+    reach = ish.reach()
+    if reach.missing is None:
         return 0
-    log.warning("%s", missing)
-    return PARTIAL if ish.reads_beside() else 1
+    log.warning("%s", reach.missing)
+    return PARTIAL if reach.partial else 1
 
 
 def _run_ask(args: CliArgs) -> int:
@@ -485,6 +485,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.path,
                 on_progress=line.show,
                 overrides=args.overrides,
+                create=True,
             )
             line.clear()
         if args.command == INDEX:
