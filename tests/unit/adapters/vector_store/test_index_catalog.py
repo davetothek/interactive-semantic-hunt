@@ -134,13 +134,45 @@ class TestEntries:
 class TestStamp:
     """Verify the stamp names the index files, so a new one changes it."""
 
+    @staticmethod
+    def names(stamp: frozenset[str]) -> set[str]:
+        return {item.rpartition(":")[0] for item in stamp}
+
     def test_a_new_index_changes_the_stamp(self, tmp_path: Path) -> None:
         catalog = IndexCatalog(tmp_path)
         _index(tmp_path, "one", tmp_path / "a")
         before = catalog.stamp()
-        assert before == {"one.db"}
+        assert self.names(before) == {"one.db"}
         _index(tmp_path, "two", tmp_path / "b")
-        assert catalog.stamp() == {"one.db", "two.db"}
+        assert self.names(catalog.stamp()) == {"one.db", "two.db"}
+
+    def test_an_index_built_again_under_its_name_changes_the_stamp(
+        self, tmp_path: Path
+    ) -> None:
+        catalog = IndexCatalog(tmp_path)
+        _index(tmp_path, "one", tmp_path / "a")
+        before = catalog.stamp()
+        # The reader of a session holds the file open while it goes.
+        with (tmp_path / "one.db").open("rb"):
+            for path in tmp_path.glob("one.db*"):
+                path.unlink()
+            _index(tmp_path, "one", tmp_path / "a")
+            assert self.names(catalog.stamp()) == {"one.db"}
+            assert catalog.stamp() != before
+
+    def test_a_write_keeps_the_stamp(self, tmp_path: Path) -> None:
+        catalog = IndexCatalog(tmp_path)
+        _index(tmp_path, "one", tmp_path / "a")
+        before = catalog.stamp()
+        with (tmp_path / "one.db").open("ab") as index:
+            index.write(b"\0")
+        assert catalog.stamp() == before
+
+    def test_other_files_are_not_in_the_stamp(self, tmp_path: Path) -> None:
+        _index(tmp_path, "one", tmp_path / "a")
+        (tmp_path / ".hidden.db").write_bytes(b"")
+        (tmp_path / "one.db-wal").write_bytes(b"")
+        assert self.names(IndexCatalog(tmp_path).stamp()) == {"one.db"}
 
     def test_no_directory_is_an_empty_stamp(self, tmp_path: Path) -> None:
         assert IndexCatalog(tmp_path / "missing").stamp() == frozenset()
