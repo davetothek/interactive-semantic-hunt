@@ -7,6 +7,8 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
 
 ## Unreleased
 
+## 0.5.0 - 2026-12-17
+
 ### Changed
 
 - The search picker says once in a picker session that the tree has
