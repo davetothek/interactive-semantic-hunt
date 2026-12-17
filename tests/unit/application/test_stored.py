@@ -34,7 +34,10 @@ class FakeCatalog:
     counts them.
     """
 
-    def __init__(self, *entries: IndexEntry) -> None:
+    def __init__(
+        self, *entries: IndexEntry, directory: Path = Path("/tmp/idx")
+    ) -> None:
+        self.directory = directory
         self.listed = list(entries)
         self.forgotten: list[IndexEntry] = []
         self.listings = 0
@@ -46,6 +49,9 @@ class FakeCatalog:
     def forget(self, entry: IndexEntry) -> list[Path]:
         self.forgotten.append(entry)
         return [entry.path]
+
+    def path_for(self, root: Path) -> Path:
+        return self.directory / f"{root.name}.db"
 
     def shared_store_for(self, repository: Path) -> Path:
         return Path("/tmp/idx") / f"shared-{repository.name}.db"

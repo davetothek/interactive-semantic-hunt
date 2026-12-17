@@ -202,3 +202,43 @@ class VectorStore(VectorReader, Protocol):
     def set_chunking(self, stamp: str) -> None:
         """Record the chunking stamp the files are read under from now on."""
         ...
+
+
+@runtime_checkable
+class Stores(Protocol):
+    """Contract for opening the stored index of a tree, and reading several as one.
+
+    The application decides which indexes a search reads, which shared
+    store each attaches, and whether their trees nest. An adapter only
+    opens and joins what it is told.
+    """
+
+    def open(
+        self,
+        path: Path,
+        tree: Path,
+        scope: tuple[Path | None, Path | None],
+        shared: Path | None,
+        siblings: Sequence[Path],
+    ) -> VectorStore:
+        """Open the index file *path* of *tree*.
+
+        *scope* is the repository and the checkout of *tree*. *shared*
+        is the store of the vectors of that repository, and *siblings*
+        are the other indexes a sweep of it asks first. Raise
+        ``StoreBusy`` when another process holds the index.
+        """
+        ...
+
+    def federate(
+        self,
+        readers: Sequence[VectorReader],
+        scopes: Sequence[tuple[Path | None, Path | None]],
+        *,
+        disjoint: bool,
+    ) -> VectorReader:
+        """Return a reader of *readers* as one, with the scope of each.
+
+        *disjoint* says that no tree of a reader sits inside another.
+        """
+        ...
