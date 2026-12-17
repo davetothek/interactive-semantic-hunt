@@ -169,3 +169,8 @@ class TestTheNoteOfAnAnswer:
         reading = Reading(queries=("boot order", "start"))
         assert answered(parts, reading=reading).note == "beside the tree"
         assert len(parts.fetched) == 2
+
+    def test_the_last_note_wins_over_an_earlier_note(self, parts: Parts) -> None:
+        parts.notes = ["the first note", "the last note"]
+        reading = Reading(queries=("boot order", "start"))
+        assert answered(parts, reading=reading).note == "the last note"
