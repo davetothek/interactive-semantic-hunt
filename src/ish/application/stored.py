@@ -19,6 +19,17 @@ from ish.application.ports.index_catalog import (
 log = logging.getLogger(__name__)
 
 
+# How many trees a warning names before it counts the rest.
+NAMED_TREES = 3
+
+
+def named_trees(trees: Sequence[Path]) -> str:
+    """Return the first trees of *trees* by name, and a count of the rest."""
+    shown = ", ".join(str(tree) for tree in trees[:NAMED_TREES])
+    rest = len(trees) - NAMED_TREES
+    return f"{shown}, and {rest} more" if rest > 0 else shown
+
+
 def below(entries: Sequence[IndexEntry], path: Path) -> list[IndexEntry]:
     """Return each entry whose tree is present at or below *path*."""
     wanted = path.resolve()

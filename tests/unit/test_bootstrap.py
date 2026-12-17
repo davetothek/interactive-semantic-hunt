@@ -1429,13 +1429,13 @@ class TestFederationWarning:
 
 class TestNamedTrees:
     def test_names_a_few_trees(self) -> None:
-        assert bootstrap.named_trees([Path("/tmp/a"), Path("/tmp/b")]) == (
+        assert stored.named_trees([Path("/tmp/a"), Path("/tmp/b")]) == (
             "/tmp/a, /tmp/b"
         )
 
     def test_counts_the_rest(self) -> None:
         trees = [Path(f"/tmp/{n}") for n in "abcde"]
-        assert bootstrap.named_trees(trees) == "/tmp/a, /tmp/b, /tmp/c, and 2 more"
+        assert stored.named_trees(trees) == "/tmp/a, /tmp/b, /tmp/c, and 2 more"
 
 
 class TestStoredTrees:
