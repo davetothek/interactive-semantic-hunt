@@ -158,6 +158,8 @@ class Window:
         # Whether the stored index is readable, and whether it is up to date.
         self.stored = False
         self._ready = False
+        # Whether open_index() has shown its first listing of the tree.
+        self.listed = False
         # The text of a partial answer, from the sources beside a tree
         # with no index. Each local search shows it.
         self.note: str | None = None
@@ -431,9 +433,11 @@ class Window:
         self.note = reach.missing if reach.partial else None
         if reach.empty or not held:
             self.status.set_text(reach.missing or "The index holds no chunk yet.")
+            self.listed = True
             await self.trees_view.show_tree_status()
             return
         await self.search_again()
+        self.listed = True
         await self.trees_view.show_tree_status()
 
     def _held(self) -> list[Chunk]:
@@ -633,7 +637,7 @@ class Window:
         self.remember()
         self._show_remote()
         ui.page_title(f"ish — {tree.name}")
-        self._ready = self.stored = False
+        self._ready = self.stored = self.listed = False
         self.note = None
         self._forget_views(tree=True)
         self.status.set_text("Opening the index...")

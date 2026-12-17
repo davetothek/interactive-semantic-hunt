@@ -310,11 +310,10 @@ async def ready(window: app.Window) -> None:
     """Wait until the index of the window is open and its first listing shows.
 
     `open_index()` sets `_ready` before it awaits the first listing. A test
-    that searches in that gap makes the window drop the listing. The status
-    leaves its first text only when the listing lands.
+    that searches in that gap makes the window drop the listing.
     """
     for _ in range(100):
-        if window._ready and window.status.text != "Opening the index...":
+        if window.listed:
             return
         await asyncio.sleep(0.02)
     raise AssertionError(f"The index never opened: {window.status.text}")
