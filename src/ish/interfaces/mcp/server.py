@@ -452,9 +452,7 @@ class IshTools:
 
     def search(self, arguments: Mapping[str, Any]) -> str:
         """Rank chunks against a natural-language query."""
-        query = str(arguments.get("query") or "").strip()
-        if not query:
-            raise ValueError("The 'query' argument is required.")
+        query = required(arguments, "query")
 
         root = self._resolve(arguments.get("path"))
         limit = int(arguments.get("limit") or self._settings.limit)
@@ -499,9 +497,7 @@ class IshTools:
         and a link. A question the documents do not cover returns the
         closest sources instead of an answer.
         """
-        question = str(arguments.get("question") or "").strip()
-        if not question:
-            raise ValueError("The 'question' argument is required.")
+        question = required(arguments, "question")
         root = self._resolve(arguments.get("path"))
         session, note = self._reading(root)
         brief = bool(arguments.get("brief"))
@@ -616,10 +612,7 @@ class IshTools:
             if self.side(arguments) == "here":
                 return here(given)
             if arguments.get("source") == "server" and given.get("path"):
-                raise ValueError(
-                    "The server searches its own tree, so a call to it takes no "
-                    "path. Use under to narrow a search."
-                )
+                raise ValueError(NO_PATH)
             # With auto, the path chose the side, and the server takes none.
             given.pop("path", None)
             return getattr(self._server(), _REMOTE_HANDLERS[name])(given)
@@ -662,9 +655,7 @@ class IshTools:
         needs and its text. Each term carries the meaning of an acronym
         the texts use, and the chunk that spells it out.
         """
-        query = str(arguments.get("query") or "").strip()
-        if not query:
-            raise ValueError("The 'query' argument is required.")
+        query = required(arguments, "query")
         root = self._resolve(arguments.get("path"))
         limit = _limit(arguments.get("limit"), self._settings.limit)
         session, note = self._reading(root)
@@ -1363,6 +1354,25 @@ def _noted(reply: dict[str, Any], note: str | None) -> dict[str, Any]:
     and a client shows the note beside it.
     """
     return reply if note is None else {**reply, "note": note}
+
+
+# A server searches its own tree, so a path of this machine means nothing there.
+NO_PATH = (
+    "The server searches its own tree, so a call takes no path. "
+    "Use under to narrow a search."
+)
+
+
+def required(arguments: Mapping[str, Any], name: str) -> str:
+    """Return the text argument *name* of a call, stripped.
+
+    Raise ``ValueError`` for an empty text. The tools of this tree and
+    the tools of a server both read a query or a question here.
+    """
+    text = str(arguments.get(name) or "").strip()
+    if not text:
+        raise ValueError(f"The {name!r} argument is required.")
+    return text
 
 
 def narrowing_of(arguments: Mapping[str, Any]) -> dict[str, Any]:

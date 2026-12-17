@@ -9,12 +9,12 @@ import logging
 import os
 import shutil
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from ish import bootstrap
-from ish.application.answer import FOLLOWING, AnswerStep
+from ish.application.answer import FOLLOWING, Answer, AnswerStep
 from ish.domain.chunk import Chunk
 from ish.interfaces.busy import ProgressLine, Ticker
 from ish.interfaces.cli.args import CHAT, INDEX, LIST, LISTED, CliArgs
@@ -29,6 +29,7 @@ from ish.interfaces.format import (
 )
 from ish.interfaces.log import resolve_color, setup_logging
 from ish.interfaces.python.api import Ish
+from ish.interfaces.python.session import Session
 from ish.settings import Settings
 
 if TYPE_CHECKING:
@@ -128,23 +129,12 @@ def _run_ask(args: CliArgs) -> int:
     line = ProgressLine()
     ticker = Ticker()
     with Ish(args.path, settings=args.settings) as ish:
-        stream = streamed(
-            args.settings,
-            args.query,
-            ish.link,
-            ticker,
-            brief=args.brief,
-            files=ish.files,
-        )
         try:
             state = _refreshed(ish, line)
             if state == 1:
                 return 1
-            answer = ish.ask(
-                args.query,
-                on_step=lambda step: report_step(ticker, step),
-                brief=args.brief,
-                **({"on_block": stream.block} if stream else {}),
+            answer, text = answered(
+                args.settings, ish, args.query, ticker, brief=args.brief
             )
         except KeyboardInterrupt:
             # Ctrl-C reaches a claude child as well, which stops with it.
@@ -155,17 +145,50 @@ def _run_ask(args: CliArgs) -> int:
             return 130
         finally:
             ticker.stop()
-        if stream:
-            text = stream.rest(answer, kind_of=ish.kind_of)
-        elif args.brief:
-            text = format_brief(answer)
-        else:
-            text = format_answer(
-                answer, args.query, ish.link, kind_of=ish.kind_of, files=ish.files
-            )
         usage = format_usage(answer_usage(answer), versions=versions())
         show_answer(args.settings, text, usage, brief=args.brief)
     return state if answer.covered else 2
+
+
+def answered(
+    settings: Settings,
+    session: Session,
+    question: str,
+    ticker: Ticker,
+    *,
+    brief: bool,
+    lang: Sequence[str] = (),
+    under: str = "",
+    type: Sequence[str] = (),
+    label: Sequence[str] = (),
+) -> tuple[Answer, str]:
+    """Answer *question* on *session*, and return the answer and its Markdown.
+
+    ``ish ask`` and ``ish remote ask`` both answer here. Show each step
+    on *ticker*. A terminal gets a full answer a block at a time, as the
+    model writes it, and the text then holds what is left of it.
+    """
+    stream = streamed(
+        settings, question, session.link, ticker, brief=brief, files=session.files
+    )
+    answer = session.ask(
+        question,
+        on_step=lambda step: report_step(ticker, step),
+        brief=brief,
+        lang=lang,
+        under=under,
+        type=type,
+        label=label,
+        **({"on_block": stream.block} if stream else {}),
+    )
+    if stream:
+        return answer, stream.rest(answer, kind_of=session.kind_of)
+    if brief:
+        return answer, format_brief(answer)
+    text = format_answer(
+        answer, question, session.link, kind_of=session.kind_of, files=session.files
+    )
+    return answer, text
 
 
 def _names_a_server(args: CliArgs) -> bool:
@@ -347,17 +370,9 @@ def _run_chat(args: CliArgs) -> int:
         state = _refreshed(ish, line)
         if state == 1:
             return 1
-        if terminal:
-            # The window lists the sources apart, so it gives the full answer.
-            ended = chat.in_a_window(ish, brief=False, chosen=chosen)
-        else:
-            ended = chat.converse(
-                ish,
-                brief=not args.full,
-                report=report_step,
-                color=resolve_color(args.settings.color, sys.stdout),
-                render=sys.stdout.isatty(),
-            )
+        ended = chat.run(
+            ish, args.settings, full=args.full, terminal=terminal, chosen=chosen
+        )
         return ended or state
 
 
