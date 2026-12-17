@@ -1422,7 +1422,7 @@ class TestFederationWarning:
         kept = {(nested / "child").resolve()}
         with caplog.at_level("WARNING"):
             bootstrap.build_search(settings, nested, kept=kept).close()
-        assert "Reading 1 stored indexes" in caplog.text
+        assert "Reading 1 stored index under" in caplog.text
         assert str((nested / "other").resolve()) in caplog.text
         assert str((nested / "child").resolve()) not in caplog.text
 
