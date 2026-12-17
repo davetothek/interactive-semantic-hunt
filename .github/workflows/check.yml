@@ -92,6 +92,20 @@ jobs:
       # the day of a release.
       - run: npm run package -- --out ish.vsix
 
+  # The Neovim client is Lua, and the image has no Neovim. A release
+  # archive is about 12 MB and needs no package manager.
+  nvim:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - name: Install Neovim
+        run: |
+          curl -fsSL https://github.com/neovim/neovim/releases/download/v0.11.5/nvim-linux-x86_64.tar.gz \
+            | tar -xz -C /tmp
+          echo /tmp/nvim-linux-x86_64/bin >> "$GITHUB_PATH"
+      - run: uv run poe nvim
+
   build:
     runs-on: ubuntu-latest
     steps:

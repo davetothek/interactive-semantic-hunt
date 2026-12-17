@@ -3,7 +3,7 @@
 --
 -- Run it from the root of the repository:
 --
---   nvim --headless --clean -c "luafile src/ish/interfaces/clients/nvim/tests/test_source.lua" -c q
+--   uv run poe nvim
 --
 -- It needs neither ish nor fzf-lua. It prints one line for each check, and
 -- exits with an error when one fails.
@@ -199,13 +199,30 @@ check('a new session tells it again', ish._internal.noter()({ NOTE }), { NOTE })
 vim.notify = notify
 
 -- The picker writes the note as its one line when no result came.
-local written
-package.loaded['fzf-lua'].fzf_live = function(fn) written = {}; fn('q')(function(line) table.insert(written, line) end, function() end) end
+local written, picked
+package.loaded['fzf-lua'].fzf_live = function(fn, o)
+  written, picked = {}, o
+  fn('q')(function(line) table.insert(written, line) end, function() end)
+end
+local opened = {}
+package.loaded['fzf-lua'].defaults.actions.files = {
+  enter = function(selected) vim.list_extend(opened, selected) end,
+  ['ctrl-s'] = { fn = function(selected) vim.list_extend(opened, selected) end, reload = false },
+}
+package.loaded['fzf-lua'].utils.strip_ansi_coloring = function(t) return t end
+package.loaded['fzf-lua.utils'] = package.loaded['fzf-lua'].utils
 local saved_search, saved_ensure = server.search, server.ensure
 server.search = function(_, _, cb) cb({}, NOTE) end
 vim.notify = function() end
 ish._pick(server, { use_local = true, use_remote = false }, { cwd = '/tree' })
 check('nothing reached: the picker shows the text', written, { NOTE })
+picked.actions.enter({ NOTE })
+picked.actions['ctrl-s'].fn({ NOTE })
+check('a selected note opens no file', opened, {})
+check('an action that is no function stays', ish._internal.results_only({ x = false }).x, false)
+check('a table action keeps its other keys', picked.actions['ctrl-s'].reload, false)
+picked.actions.enter({ NOTE, '0.50 w.py:1:1:function walrus' })
+check('a selection opens its results alone', opened, { '0.50 w.py:1:1:function walrus' })
 server.search = function(_, _, cb) cb({ 'w.py:1:1:[0.50] function walrus' }, NOTE) end
 package.loaded['fzf-lua'].utils.strip_ansi_coloring = function(t) return t end
 package.loaded['fzf-lua'].utils.ansi_codes = { yellow = function(t) return t end }

@@ -11,7 +11,7 @@ allowed-tools: Bash(uv run *), Bash(bash .claude/skills/check/*), Bash(id *)
 
 # Check
 
-Run the four steps in this order and stop at the first failure. Show the
+Run the five steps in this order and stop at the first failure. Show the
 failing output as it is. Do not summarize a failure away.
 
 ```
@@ -34,6 +34,12 @@ Then the hooks:
 
 ```
 uv run poe hooks
+```
+
+Then the tests of the Neovim client, which need `nvim` on PATH:
+
+```
+uv run poe nvim
 ```
 
 ## When something fails
