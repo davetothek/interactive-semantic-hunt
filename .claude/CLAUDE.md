@@ -17,7 +17,7 @@ root. Read `src/` before a substantial change.
 | prove a ranking change kept accuracy | `/benchmark` |
 | prove what a parser change did to the chunks | `/chunk-diff` |
 | take the before/after number a commit body needs | `/measure` |
-| open a pull request, cut a release | `/pr`, `/release`, `/release-vscode` — only the user invokes these |
+| open a pull request, cut a release | `/pr`, `/release` — only the user invokes these. `/release-vscode` — when the user asks for it |
 | rewrite prose into the house style | `/ste-writing` |
 
 Three hooks run on every matching tool call: `route_model` picks the cheapest
