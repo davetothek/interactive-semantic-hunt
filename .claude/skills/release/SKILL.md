@@ -142,7 +142,7 @@ When the name, an argument, or the reply of one of them changed, say
 that the extension needs a release of its own. Say it also when
 `contrib/vscode/CHANGELOG.md` holds an entry under `## Unreleased`,
 which is a release of the extension still owed. Do not start
-`/release-vscode`: only the user starts it.
+`/release-vscode` from here. It runs when the user asks for it.
 
 ## 11. Report
 
