@@ -1,6 +1,6 @@
 """Render the icon of ish for the menus of macOS and Windows, from its SVG.
 
-The SVG in ``src/ish/interfaces/gui/assets`` is the source. A Linux menu
+The SVG in ``src/ish/interfaces/assets`` is the source. A Linux menu
 reads it as it is. macOS reads an ``.icns`` and Windows an ``.ico``, and
 neither system can draw an SVG for a menu, so the package ships both,
 rendered here. The Marketplace takes a PNG for the listing of the VS
@@ -19,7 +19,7 @@ import cairosvg
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
-ASSETS = ROOT / "src/ish/interfaces/gui/assets"
+ASSETS = ROOT / "src/ish/interfaces/assets"
 SOURCE = ASSETS / "ish-dark.svg"
 
 # The icon of the VS Code extension, which its manifest names.

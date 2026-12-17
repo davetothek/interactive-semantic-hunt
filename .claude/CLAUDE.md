@@ -181,6 +181,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/stream.py` | An answer shown a block at a time, as the model writes it |
 | Interface | `src/ish/interfaces/editor.py` | Choose the editor that opens a result at its line, and start it |
 | Interface | `src/ish/interfaces/launcher.py` | A launcher of the GUI in the application menu of Linux, macOS, or Windows |
+| Interface | `src/ish/interfaces/icons.py`, `assets/` | The icons that the window and the launcher show |
 | Interface | `src/ish/interfaces/log.py` | Logging setup, shared by every entry point |
 | Interface | `src/ish/interfaces/busy.py` | The busy line: spinner, step, rate, and time left |
 | Interface | `src/ish/interfaces/heartbeat.py` | The status file of `ish-serve`, and the nudge beside it |
