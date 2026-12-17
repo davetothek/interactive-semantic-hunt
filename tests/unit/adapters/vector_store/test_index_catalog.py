@@ -172,7 +172,7 @@ class TestStamp:
         assert catalog.stamp() == before
 
     def test_the_stamp_names_the_files_the_listing_reads(self, tmp_path: Path) -> None:
-        """An index of a tree whose name starts with a dot was left out."""
+        """The stamp and the listing count an index of a tree named with a dot."""
         catalog = IndexCatalog(tmp_path)
         _index(tmp_path, "one", tmp_path / "a")
         _index(tmp_path, ".config-1", tmp_path / ".config")

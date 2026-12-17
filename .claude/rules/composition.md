@@ -93,7 +93,11 @@ paths:
 
 ## Ish
 
-- `Ish` is the session every interface shares. Anything every interface must
-  do the same way goes there, not into each interface.
+- `Ish` in `src/ish/interfaces/python/api.py` is the Python interface and
+  the session every interface shares. Anything every interface must do the
+  same way is reached through `Ish`, not written into each interface.
+- Put a new decision in `src/ish/application/`, and make `Ish` call it.
+  `Ish` holds wiring and no new rule of its own. A rule that `Ish` holds
+  now, such as the filter chain below, stays there until it moves.
 - `Ish` resolves the filter chain once: a filter typed into the query beats a
   call argument, which beats configuration.

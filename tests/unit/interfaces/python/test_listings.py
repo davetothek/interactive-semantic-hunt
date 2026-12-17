@@ -219,7 +219,7 @@ class TestAnIndexBuiltAgainIsRead:
 
 
 class TestATreeNamedWithADotIsRead:
-    """A session missed the new index of a tree whose name starts with a dot."""
+    """A session reads the new index of a tree whose name starts with a dot."""
 
     def test_the_search_reads_the_new_index(self, parent) -> None:
         root, settings = parent

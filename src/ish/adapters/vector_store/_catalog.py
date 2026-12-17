@@ -50,7 +50,7 @@ def _gone(tree: Path) -> bool:
 def _index_files(directory: Path) -> list[os.DirEntry[str]]:
     """Return each index file of the catalog in *directory*, by name.
 
-    An index file is a file whose name ends in ``.db``. A name that
+    An index file is an entry whose name ends in ``.db``. A name that
     starts with a dot counts, because an index takes the name of the
     directory of its tree, such as ``.config``. The stamp and the
     listing both ask here, so they judge the same files.

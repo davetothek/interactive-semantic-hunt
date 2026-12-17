@@ -24,10 +24,7 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   when the server finds nothing. Both editors also show a warning after
   an answer that `ish ask` or `ish remote ask` gives with exit 3, a
   partial answer.
-- The warning of a search of stored indexes that no `ish-serve` keeps
-  says "1 stored index" for one index, not "1 stored indexes". The
-  line that counts the indexes a search reads, at `-v`, says "1 index"
-  the same way.
+
 - A call of `ish mcp` that sends `source` "server" with a `path` now
   fails with the text that `ish remote mcp` gives for a path: "The
   server searches its own tree, so a call takes no path."
@@ -91,6 +88,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - A resident session, such as the picker or `ish mcp`, reads an index
   that is forgotten and built again under the same name. It kept
   reading the forgotten file.
+
+- The warning of a search of stored indexes that no `ish-serve` keeps
+  says "1 stored index" for one index, not "1 stored indexes". The
+  line that counts the indexes a search reads, at `-v`, says "1 index"
+  the same way.
+
 - `/open` of `ish chat` on a tree here with `base_url` set opens the
   file of the source in the editor. It wrote a copy of the parsed text
   and opened the copy.
