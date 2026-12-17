@@ -113,6 +113,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Port | `src/ish/application/ports/login_store.py` | `LoginStore` Protocol and `Login`, the hash of a login token as a server keeps it |
 | Port | `src/ish/application/ports/login.py` | `Login` Protocol, `SignedIn`, and `LoginError`: sign this machine in to a server |
 | Port | `src/ish/application/ports/chat_store.py` | `ChatStore` Protocol and `StoredChat`: the chats a user keeps |
+| Port | `src/ish/application/ports/index_catalog.py` | `IndexCatalog` Protocol, `IndexEntry`, and `RepositoryCheckout`: which stored index describes which tree |
 | Application | `src/ish/application/files.py` | `Files`: read a file from the disk, or from the source whose root holds it, and name each source, place, and folder |
 | Application | `src/ish/application/named_sources.py` | `NamedSource`, `parse_sources()`: the places of the `sources` option |
 | Application | `src/ish/application/scan.py` | Scan use case: discover, accept, parse |
@@ -132,6 +133,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Application | `src/ish/application/access.py` | Access use case: admit a request, sign a user in, give a login token |
 | Application | `src/ish/application/sources.py` | Sources use case: the chunks a search found, with their text and terms |
 | Application | `src/ish/application/chat.py` | Chat use case: the history, the searches of a follow-up, and `/more` |
+| Application | `src/ish/application/stored.py` | Forget a stored index, and sweep the vectors no index references |
 | Adapter | `src/ish/adapters/_http.py` | One JSON request over HTTP, and the four ways it fails |
 | Adapter | `src/ish/adapters/_ollama.py` | The daemon host the Ollama embedder and language model share |
 | Adapter | `src/ish/adapters/parser/__init__.py` | `PARSERS` — every language, and the recipe for adding one |

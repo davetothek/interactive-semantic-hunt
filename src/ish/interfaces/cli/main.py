@@ -408,7 +408,7 @@ def _run_forget(args: CliArgs) -> int:
     which is the reason to forget its index.
     """
     try:
-        removed = bootstrap.forget_index(args.settings, args.path)
+        removed = Ish(args.path, settings=args.settings).forget()
     except LookupError as exc:
         log.error("%s", exc)
         return 1
@@ -420,7 +420,7 @@ def _run_forget(args: CliArgs) -> int:
 def _run_sweep(args: CliArgs) -> int:
     """Delete the vectors no index of the repository references, and say how many."""
     try:
-        swept = bootstrap.sweep_vectors(args.settings, args.path)
+        swept = Ish(args.path, settings=args.settings).sweep()
     except LookupError as exc:
         log.error("%s", exc)
         return 1

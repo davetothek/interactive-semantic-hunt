@@ -32,7 +32,7 @@ from ish.adapters.parser import (
     categories,
     spellings,
 )
-from ish.adapters.vector_store._catalog import IndexCatalog, IndexEntry
+from ish.adapters.vector_store._catalog import IndexCatalog
 from ish.application.categories import DOC, Categorizer, compile_categories
 from ish.application.files import Files
 from ish.application.filters import Filters
@@ -44,6 +44,7 @@ from ish.application.languages import LanguageResolver, resolve_with
 from ish.application.named_sources import NamedSource, parse_sources
 from ish.application.ports.chunk_source import ChunkSource
 from ish.application.ports.embedder import Embedder
+from ish.application.ports.index_catalog import IndexEntry, RepositoryCheckout
 from ish.application.ports.language_model import LanguageModel, LanguageModelError
 from ish.application.ports.link import LinkResolver
 from ish.application.ports.parser import Parser
@@ -77,12 +78,9 @@ if TYPE_CHECKING:
     # For the type checker alone. A local search loads no authentication code.
     from ish.application.access import Access
     from ish.application.ports.login import Login
+    from ish.application.stored import Prune
 
 log = logging.getLogger(__name__)
-
-# The repository a tree belongs to and the checkout it is in, as git
-# names them, or None for each when it is in none or git cannot run.
-Identity = tuple[Path | None, Path | None]
 
 
 def plugin_dir() -> Path:
@@ -857,7 +855,7 @@ def build_stores(
     settings: Settings,
     root: Path,
     embedder: Embedder,
-    identity: Identity | None = None,
+    identity: RepositoryCheckout | None = None,
     kept: Collection[Path] = (),
     files: Files | None = None,
     *,
@@ -1025,7 +1023,7 @@ def named_trees(trees: Sequence[Path]) -> str:
 
 
 def stored_trees(
-    settings: Settings, root: Path, identity: Identity | None = None
+    settings: Settings, root: Path, identity: RepositoryCheckout | None = None
 ) -> dict[Path, Path | None]:
     """Return each stored tree a search of *root* reads, with its repository.
 
@@ -1099,7 +1097,7 @@ def indexes_for(
     indexes: IndexCatalog,
     path: Path,
     known: Sequence[IndexEntry] | None = None,
-    identity: Identity | None = None,
+    identity: RepositoryCheckout | None = None,
 ) -> list[IndexEntry]:
     """Return the stored indexes a search of *path* reads.
 
@@ -1134,88 +1132,31 @@ def indexes_for(
     ]
 
 
-def forget_index(settings: Settings, path: Path) -> dict[Path, list[Path]]:
-    """Remove the stored index of every tree at or under *path*.
+def build_prune(settings: Settings) -> "Prune":
+    """Return what deletes the vectors of a shared store that no index names.
 
-    Return the files removed, by tree. A worktree indexes the subtrees
-    that matter, not its top, so the path of a worktree has to reach the
-    indexes below it. Raise ``LookupError`` when no index describes a
-    tree there. Leave the vectors where they are. A checkout at an older
-    commit still needs the vectors of text the main checkout has since
-    changed, and a vector costs a second of embedding to make again.
-    Sweeping is a separate act, through ``sweep_vectors()``.
+    Open the store through the index of *keeper*, which names the store
+    it uses, and ask each of *others* first.
     """
 
-    resolved = path.resolve()
-    indexes = catalog(settings)
-    known = indexes.entries()
-    entries = sorted(
-        (e for e in known if e.tree.is_relative_to(resolved)), key=lambda e: e.tree
-    )
-    if not entries:
-        raise LookupError(f"No stored index describes {resolved} or a tree under it.")
-    removed: dict[Path, list[Path]] = {}
-    for entry in entries:
-        removed[entry.tree] = indexes.forget(entry)
-        log.info(
-            "Removed the index of %s: %d file(s).",
-            entry.tree,
-            len(removed[entry.tree]),
+    def prune(keeper: IndexEntry, others: Sequence[IndexEntry]) -> int:
+        from ish.adapters.vector_store.sqlite import SqliteVectorStore
+
+        store = SqliteVectorStore(
+            keeper.path,
+            model_id=model_id(settings, build_embedder(settings)),
+            root=keeper.tree,
+            repository=keeper.repository,
+            checkout=keeper.checkout,
+            siblings=[e.path for e in others],
+            ranker=rank,
         )
-    for repository in sorted({e.repository for e in entries if e.repository}):
-        log.info(
-            "The vectors stay in %s. Sweep them on purpose with --sweep.",
-            indexes.shared_store_for(repository),
-        )
-    return removed
+        try:
+            return store.prune_vectors()
+        finally:
+            store.close()
 
-
-def sweep_vectors(settings: Settings, path: Path) -> int:
-    """Delete the vectors no index of the repository of *path* references.
-
-    Return how many went. Raise ``LookupError`` when no index belongs to
-    that repository, or, outside one, when no index describes the tree.
-    Every index of the repository is asked first, those whose tree is
-    gone included, so nothing an index still names is taken. Measured
-    on one firmware tree, the vectors no index referenced were what a
-    worktree at an older commit reused: sweeping them took its reuse
-    from 100 % to 87 %. Hence a sweep happens only when asked for.
-    """
-    from ish.adapters.vector_store.sqlite import SqliteVectorStore
-
-    resolved = path.resolve()
-    indexes = catalog(settings)
-    known = indexes.entries()
-    repository, _checkout = repository_identity(resolved)
-    if repository is None:
-        members = [e for e in known if e.tree == resolved]
-        if not members:
-            raise LookupError(
-                f"No stored index describes {resolved}, and it is in no repository."
-            )
-    else:
-        members = [e for e in known if e.repository == repository]
-        if not members:
-            raise LookupError(
-                f"No stored index belongs to the repository of {resolved}."
-            )
-    # The keeper names the store it uses, so none is passed.
-    keeper, *others = members
-    store = SqliteVectorStore(
-        keeper.path,
-        model_id=model_id(settings, build_embedder(settings)),
-        root=keeper.tree,
-        repository=keeper.repository,
-        checkout=keeper.checkout,
-        siblings=[e.path for e in others],
-        ranker=rank,
-    )
-    try:
-        swept = store.prune_vectors()
-    finally:
-        store.close()
-    log.info("Swept %d vector(s) no index references.", swept)
-    return swept
+    return prune
 
 
 def _nests(trees: Sequence[Path]) -> bool:
@@ -1262,7 +1203,7 @@ def build_ignored_by(settings: Settings, root: Path, checkout: Path | None = Non
 def build_scan(
     settings: Settings,
     root: Path,
-    identity: Identity | None = None,
+    identity: RepositoryCheckout | None = None,
     files: Files | None = None,
 ) -> Scan:
     """Wire the scan use case.
@@ -1306,7 +1247,7 @@ def build_scan(
 def build_search(
     settings: Settings,
     root: Path,
-    identity: Identity | None = None,
+    identity: RepositoryCheckout | None = None,
     kept: Collection[Path] = (),
     files: Files | None = None,
     *,
@@ -1454,7 +1395,7 @@ def refresh_indexes(
 
     resolved = root.resolve()
     files = build_files(settings)
-    identities: dict[Path, Identity] = {}
+    identities: dict[Path, RepositoryCheckout] = {}
     if files.virtual(resolved) and files.mount_of(resolved) is None:
         trees = files.held_by(resolved)
     else:

@@ -30,6 +30,10 @@ paths:
   opens the index of the named tree only when that index exists, unless
   the caller passes `create`. Only `Ish.index()` and `refresh_indexes()`
   pass it.
+- A decision about which stored indexes to act on lives in the
+  application, not here. `bootstrap` builds the catalog and the stores,
+  and passes them in. `application/stored.py` forgets an index and
+  sweeps the shared store, through `Ish.forget()` and `Ish.sweep()`.
 - `build_vocabulary()` reads aliases and categories off the registry once.
   `Ish` caches the result, because a picker narrows on every keystroke.
 - `build_result_filter()` is the one place a query filter is joined to

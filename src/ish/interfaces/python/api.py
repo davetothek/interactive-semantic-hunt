@@ -188,7 +188,7 @@ class Ish:
         self._building = threading.Lock()
         self._indexed = False
         self._vocabulary: bootstrap.Vocabulary | None = None
-        self._identity: bootstrap.Identity | None = None
+        self._identity: bootstrap.RepositoryCheckout | None = None
         self._models: dict[bool, LanguageModel] = {}
         self._suffixes: dict[str, str] | None = None
         self._built = False
@@ -236,7 +236,7 @@ class Ish:
         return self._vocabulary
 
     @property
-    def identity(self) -> bootstrap.Identity:
+    def identity(self) -> bootstrap.RepositoryCheckout:
         """Return the repository and the checkout this tree is in, asked once.
 
         Asking git costs a process start, and the answer decides which
@@ -348,6 +348,31 @@ class Ish:
         return (
             bootstrap.index_dir(self.settings),
             bootstrap.index_dir(replace(self.settings, cache_dir="")),
+        )
+
+    def forget(self) -> dict[Path, list[Path]]:
+        """Remove the stored index of every tree at or under the path.
+
+        Return the files removed, by tree. Raise ``LookupError`` when no
+        index describes a tree there. The vectors stay: see ``sweep()``.
+        """
+        from ish.application.stored import forget_index
+
+        return forget_index(bootstrap.catalog(self.settings), self.path)
+
+    def sweep(self) -> int:
+        """Delete the vectors no index of the repository of the path references.
+
+        Return how many went. Raise ``LookupError`` when no index
+        belongs to that repository, or, outside one, to the tree.
+        """
+        from ish.application.stored import sweep_vectors
+
+        return sweep_vectors(
+            bootstrap.catalog(self.settings),
+            self.path,
+            bootstrap.repository_identity,
+            bootstrap.build_prune(self.settings),
         )
 
     def index(self, on_progress: ProgressCallback | None = None) -> int:
