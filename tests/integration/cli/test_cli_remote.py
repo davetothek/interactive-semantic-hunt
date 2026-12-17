@@ -460,10 +460,11 @@ class TestChat:
         monkeypatch.setattr(
             chat,
             "in_a_window",
-            lambda session, **kw: opened.append(kw) or 0,
+            lambda session, **kw: opened.append({"session": session, **kw}) or 0,
         )
         assert run(["remote", "chat", "--label", "specs"]) == 0
-        assert opened[0]["remote"] is True
+        # The window gets the session of the server, which shows its texts.
+        assert type(opened[0]["session"]).__name__ == "RemoteIsh"
         assert tuple(opened[0]["narrowing"]["label"]) == ("specs",)
 
     def test_a_chat_with_the_server(self, served: Served, monkeypatch, capsys) -> None:

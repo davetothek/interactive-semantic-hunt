@@ -41,7 +41,8 @@ from ish.interfaces import service as services
 from ish.interfaces import setup as setups
 from ish.interfaces.gui import app
 from ish.interfaces.gui import state as gui_state
-from ish.interfaces.python.api import Reach
+from ish.interfaces.python.api import Ish, Reach
+from ish.interfaces.python.remote import RemoteIsh
 from ish.settings import WINDOW, Settings
 
 HOLDS = by_language({"markdown": "doc", "python": "code"})
@@ -150,6 +151,10 @@ class FakeSession:
 
     def entries(self, kind: str) -> list[dict]:
         return self.listing(kind, stored=True)
+
+    # Show and open a source as the session of a tree here does.
+    preview = Ish.preview
+    opening = Ish.opening
 
     def listing(self, kind: str, *, stored: bool = False) -> list[dict[str, object]]:
         if self.listing_fails:
@@ -1028,6 +1033,11 @@ class FakeRemote:
 
     def entries(self, kind: str) -> list[dict]:
         return json.loads(self.listing(kind))["entries"]
+
+    # Show and open a source as the session of a server does.
+    preview = RemoteIsh.preview
+    opening = RemoteIsh.opening
+    _sent = RemoteIsh._sent
 
     def listing(self, kind: str) -> str:
         # The shape the list tool of a server answers with.

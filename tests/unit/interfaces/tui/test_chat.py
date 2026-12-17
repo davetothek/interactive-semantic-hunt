@@ -36,7 +36,8 @@ from ish.domain.chunk import Chunk
 from ish.domain.location import SlideRange
 from ish.interfaces.copies import NO_TEXT
 from ish.interfaces.editor import EditorError
-from ish.interfaces.python.api import Reach
+from ish.interfaces.python.api import Ish, Reach
+from ish.interfaces.python.remote import RemoteIsh
 from ish.interfaces.tui.chat import ChatApp
 from ish.settings import Settings
 
@@ -46,8 +47,10 @@ WATCHDOG = Chunk(Path("docs/boot.md"), "", "section", "markdown", "Watchdog", 1,
 class Session:
     """Answer each question from one chunk, and record what was asked."""
 
-    def __init__(self, chunk: Chunk = WATCHDOG) -> None:
+    def __init__(self, chunk: Chunk = WATCHDOG, *, remote: bool = False) -> None:
         self.chunk = chunk
+        # A session of a server shows and opens the text it sent.
+        self.remote = remote
         self.settings = Settings()
         self.files = Files()
         self.asked: list[tuple[str, bool]] = []
@@ -100,6 +103,15 @@ class Session:
     def entries(self, kind: str) -> list[dict]:
         return self.listing(kind, stored=True)
 
+    # Show and open a source as the real session of each place does.
+    _sent = RemoteIsh._sent
+
+    def preview(self, chunk: Chunk, sent: str | None = None) -> str:
+        return (RemoteIsh if self.remote else Ish).preview(self, chunk, sent)  # type: ignore[arg-type]
+
+    def opening(self, chunk: Chunk, sent: str | None = None):
+        return (RemoteIsh if self.remote else Ish).opening(self, chunk, sent)  # type: ignore[arg-type]
+
     def listing(self, kind: str, stored: bool = False) -> list[dict]:
         if self.listing_fails:
             raise RuntimeError("no index")
@@ -109,6 +121,9 @@ class Session:
 
 class Server(Session):
     """A server lists its types and labels as the JSON of its list tool."""
+
+    def __init__(self, chunk: Chunk = WATCHDOG) -> None:
+        super().__init__(chunk, remote=True)
 
     def entries(self, kind: str) -> list[dict]:
         return json.loads(self.listing(kind))["entries"]
@@ -219,11 +234,11 @@ class TestFailures:
         run(body)
 
     def test_a_login_the_server_refused_says_how_to_sign_in(self) -> None:
-        session = Session()
+        session = Session(remote=True)
         session.failure = RuntimeError("refused your login. Run: ish remote login")
 
         async def body() -> None:
-            app = ChatApp(session, remote=True)
+            app = ChatApp(session)
             async with app.run_test() as pilot:
                 await ask(app, pilot, "why?", 1)
                 assert "Sign in with: `ish remote login`" in replies(app)[0]
@@ -314,12 +329,12 @@ class TestSources:
         run(body)
 
     def test_a_source_of_a_server_shows_the_text_it_sent(self) -> None:
-        session = Session()
+        session = Session(remote=True)
         session.texts[WATCHDOG] = "sent by the server"
         bare = replace(WATCHDOG, symbol="Other")
 
         async def body() -> None:
-            app = ChatApp(session, remote=True)
+            app = ChatApp(session)
             async with app.run_test() as pilot:
                 await self.marked(app, pilot)
                 assert app.text_of(WATCHDOG) == "sent by the server"
@@ -385,13 +400,12 @@ class TestOpen:
     ) -> None:
         monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
         editor = Editor()
-        session = Session()
+        session = Session(remote=True)
         session.texts[WATCHDOG] = "sent by the server"
 
         async def body() -> None:
             app = ChatApp(
                 session,
-                remote=True,
                 environ={"VISUAL": "vi"},
                 run=editor,
                 leave=nullcontext,
@@ -432,7 +446,7 @@ def test_the_conversation_reads_the_session(monkeypatch) -> None:
     from ish.interfaces.cli import chat
 
     session = Session()
-    assert chat.in_a_window(session, brief=True, remote=True) == 0
+    assert chat.in_a_window(session, brief=True) == 0
     assert seen == [session]
 
 
@@ -529,7 +543,7 @@ class TestFilters:
 
     def test_a_server_lists_its_types_and_labels(self) -> None:
         async def body() -> None:
-            app = ChatApp(Server(), remote=True)
+            app = ChatApp(Server())
             async with app.run_test():
                 assert await offered(app, "#types", 1) == ["spec"]
 
@@ -619,11 +633,11 @@ class TestPanes:
 class TestPreviewLanguage:
     def test_the_title_names_the_language_and_asciidoc_is_highlighted(self) -> None:
         spec = replace(WATCHDOG, path=Path("spec/wdt.adoc"), language="asciidoc")
-        session = Session(spec)
+        session = Session(spec, remote=True)
         session.texts[spec] = "= Watchdog\n\nIt *resets* the board."
 
         async def body() -> None:
-            app = ChatApp(session, remote=True)
+            app = ChatApp(session)
             async with app.run_test() as pilot:
                 await ask(app, pilot, "why?", 1)
                 app.query_one("#sources", OptionList).highlighted = 1
@@ -716,14 +730,13 @@ class TestOfficeFiles:
     def test_a_deck_of_a_server_opens_as_text(self, tmp_path, monkeypatch) -> None:
         monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
         deck = self.deck(tmp_path)
-        session = Session(deck)
+        session = Session(deck, remote=True)
         session.texts[deck] = "slide three"
         editor = Editor()
 
         async def body() -> None:
             app = ChatApp(
                 session,
-                remote=True,
                 environ={"EDITOR": "vi"},
                 run=editor,
                 leave=nullcontext,
@@ -748,8 +761,7 @@ class TestOfficeFiles:
 
         async def body() -> None:
             app = ChatApp(
-                Session(),
-                remote=True,
+                Session(remote=True),
                 environ={"EDITOR": "vi"},
                 run=editor,
                 leave=nullcontext,
