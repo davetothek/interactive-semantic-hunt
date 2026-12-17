@@ -1,4 +1,4 @@
-"""Test an answer shown on a terminal as the model writes it."""
+"""Test an answer shown as the model writes it."""
 
 from pathlib import Path
 
@@ -12,8 +12,8 @@ from ish.application.answer import (
     AnswerTerm,
 )
 from ish.domain.chunk import Chunk
-from ish.interfaces.cli.stream import CHANGED, StreamedAnswer
 from ish.interfaces.format import answer_text
+from ish.interfaces.stream import CHANGED, StreamedAnswer
 
 A = Chunk(Path("/d/spec/a.adoc"), "", "section", "asciidoc", "Overview > Reset", 1, 9)
 B = Chunk(Path("/d/spec/b.adoc"), "", "section", "asciidoc", "Registers", 3, 4)

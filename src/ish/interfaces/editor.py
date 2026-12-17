@@ -1,4 +1,6 @@
-"""Open a result of the GUI in an editor, at its line.
+"""Choose the editor that opens a result at its line, and start it.
+
+The GUI and the chat of the TUI open a result through this module.
 
 The ``editor`` setting is empty, or a command with ``{file}`` and
 ``{line}``. Empty opens the file in the default application of the
@@ -57,7 +59,7 @@ def command(
 
 
 def start(words: list[str] | None, file: Path | str, cwd: Path | None = None) -> None:
-    """Run *words* apart from the GUI, or open *file* with ``os.startfile``.
+    """Run *words* apart from the interface, or open *file* with ``os.startfile``.
 
     Run in *cwd*, the folder of the tree, so an editor the command
     starts opens in that tree. Raise ``EditorError`` with the command

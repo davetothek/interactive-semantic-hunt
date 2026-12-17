@@ -33,7 +33,7 @@ from ish.settings import Settings
 
 if TYPE_CHECKING:
     from ish.application.files import Files
-    from ish.interfaces.cli.stream import StreamedAnswer
+    from ish.interfaces.stream import StreamedAnswer
 
 log = logging.getLogger("ish.cli")
 
@@ -174,8 +174,8 @@ def streamed(
     """
     if brief or not sys.stdout.isatty():
         return None
-    from ish.interfaces.cli.stream import StreamedAnswer
     from ish.interfaces.cli.terminal import MAX_WIDTH, rendered
+    from ish.interfaces.stream import StreamedAnswer
 
     render = None
     if settings.render:

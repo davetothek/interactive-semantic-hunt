@@ -35,7 +35,7 @@ from ish.application.ports.language_model import LanguageModelError
 from ish.domain.chunk import Chunk
 from ish.domain.location import SlideRange
 from ish.interfaces.copies import NO_TEXT
-from ish.interfaces.gui.editor import EditorError
+from ish.interfaces.editor import EditorError
 from ish.interfaces.tui.chat import ChatApp
 from ish.settings import Settings
 

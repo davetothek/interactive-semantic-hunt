@@ -1,4 +1,4 @@
-"""Test the launcher the GUI puts in the menu of a Linux desktop."""
+"""Test the launcher of the GUI in the application menu."""
 
 import plistlib
 import subprocess
@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from ish.interfaces.gui import launcher
+from ish.interfaces import launcher
 
 
 class TestEntry:

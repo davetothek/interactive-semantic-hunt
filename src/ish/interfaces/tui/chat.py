@@ -49,9 +49,9 @@ from ish.interfaces import chat_log
 from ish.interfaces.busy import STEP_LOG_SECONDS, StepLog
 from ish.interfaces.conversation import Conversation
 from ish.interfaces.copies import opening
+from ish.interfaces.editor import EditorError, start, system_default
 from ish.interfaces.format import display_path, lexer_of, preview_title
-from ish.interfaces.gui.editor import EditorError, start, system_default
-from ish.interfaces.tui.app import DARK_SYNTAX, LIGHT_SYNTAX
+from ish.interfaces.tui.theme import next_theme, syntax_theme
 from ish.interfaces.worker import DaemonWorker
 
 PLACEHOLDER = "Ask about the files. /more for the full answer, /new to start again."
@@ -532,7 +532,7 @@ class ChatApp(App[None]):
         syntax = Syntax(
             self.text_of(chunk),
             lexer_of(chunk),
-            theme=DARK_SYNTAX if self.current_theme.dark else LIGHT_SYNTAX,
+            theme=syntax_theme(self),
             line_numbers=True,
             start_line=chunk.start_line,
             word_wrap=True,
@@ -586,9 +586,7 @@ class ChatApp(App[None]):
 
     def action_cycle_theme(self) -> None:
         """Draw in the next registered theme, and draw the preview again."""
-        names = sorted(self.available_themes)
-        self.theme = names[(names.index(self.theme) + 1) % len(names)]
-        self.notify(f"Theme: {self.theme}")
+        next_theme(self)
         chunk = self._marked(self.query_one("#sources", OptionList).highlighted)
         if chunk is not None:
             self.show_source(chunk)
