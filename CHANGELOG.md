@@ -63,6 +63,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `/open` of `ish chat` on a tree here with `base_url` set opens the
+  file of the source in the editor. It wrote a copy of the parsed text
+  and opened the copy.
+
 - `ish remote ask`, `ish remote chat`, and the `ask` and `chat` tools
   of `ish remote mcp` show the text of a partial answer that a server
   sends. A server whose tree has no index answers from the sources

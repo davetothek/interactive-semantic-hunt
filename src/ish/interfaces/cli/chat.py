@@ -33,7 +33,6 @@ from ish.interfaces import chat_log
 from ish.interfaces.busy import Ticker
 from ish.interfaces.cli.terminal import MAX_WIDTH, grey, rendered, tui_theme
 from ish.interfaces.conversation import start_chat
-from ish.interfaces.copies import opening
 from ish.interfaces.format import display_path, format_chat
 from ish.interfaces.log import resolve_color
 from ish.interfaces.python.session import Session
@@ -227,9 +226,10 @@ class _Loop:
         """Open source N of the last reply in the editor, or show its link.
 
         A source on this machine opens at its first line in ``$VISUAL`` or
-        ``$EDITOR``. A source of a server has no file here, so its text
-        opens from a copy. With no editor, or with no text, show where
-        the source is instead. A source with no link, such as a file of a
+        ``$EDITOR``, and the session says where any other source opens: a
+        source of a server opens from a copy of its text. With no editor,
+        with no text, or for a file that opens in its own program, show
+        where the source is instead. A source with no link, such as a file of a
         tree on a host ish does not know, shows its path.
         """
         if not self.cited:
@@ -248,11 +248,12 @@ class _Loop:
         if editor and parts is not None and parts.scheme == "file":
             self._edit(editor, unquote(parts.path), chunk.start_line)
             return
-        text = self.session.text_of(chunk) if editor else None
-        found = opening(chunk, remote=True, text=text)
-        if editor and found.file is not None:
-            self._edit(editor, str(found.file), found.line)
-            return
+        if editor:
+            found = self.session.opening(chunk)
+            # A file that opens in its own program shows its link instead.
+            if found.file is not None and not found.own_program:
+                self._edit(editor, str(found.file), found.line)
+                return
         if url:
             sys.stdout.write(f"{url}\n")
             return
