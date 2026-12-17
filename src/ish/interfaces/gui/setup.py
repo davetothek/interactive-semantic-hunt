@@ -58,6 +58,9 @@ class SetupView:
             ).classes("ish-muted text-sm")
             self.setup_list = ui.column().classes("w-full gap-1").mark("setup")
 
+    def forget(self) -> None:
+        """Keep the view as it is. Its next show reads the targets of the tree."""
+
     def _read_setup(self) -> list[tuple[Any, Any]]:
         """Return each target of ish install with its state."""
         found = self._targets(self.home.session.path)
