@@ -12,7 +12,7 @@ import pytest
 from ish.application.files import Files
 from ish.application.ports.index_catalog import IndexEntry, RepositoryCheckout
 from ish.application.ports.vector_store import StoreBusy, Stores
-from ish.application.stored import nests, select_stores
+from ish.application.select_stores import nests, select_stores
 from tests.unit.application.fake_source import FakeSource
 from tests.unit.application.test_stored import FakeCatalog
 

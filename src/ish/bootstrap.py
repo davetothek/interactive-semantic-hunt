@@ -61,6 +61,7 @@ from ish.application.progress import ProgressCallback
 from ish.application.ranking import rank
 from ish.application.scan import Scan
 from ish.application.search import Search
+from ish.application.select_stores import select_stores
 from ish.domain.chunk import Chunk
 from ish.paths import config_dir, data_dir
 from ish.runtime import runtime_dir
@@ -858,7 +859,7 @@ def build_stores(
     Return the writable index of the named tree, or None when no index
     may be written, beside the reader a search consults. Persist to disk
     unless the caller asked for a run that leaves none. Otherwise
-    ``stored.select_stores()`` decides which indexes to open, over the
+    ``select_stores()`` decides which indexes to open, over the
     catalog, git, and SQLite stores. *identity* is the repository and
     the checkout of *root*, when the caller knows them. *kept* names the
     trees that another process keeps current. *files* names the trees on
@@ -871,7 +872,7 @@ def build_stores(
         store = PurePythonVectorStore(ranker=rank)
         return store, store
 
-    return stored.select_stores(
+    return select_stores(
         catalog(settings),
         root.resolve(),
         files if files is not None else Files(),

@@ -26,7 +26,7 @@ paths:
   never calls it: `Ish` builds the model on the first question.
 - `build_stores()` returns two things: the index a refresh may write, or
   `None` when a search reads several indexes and may write to none, and the
-  reader a search consults. `stored.select_stores()` decides which
+  reader a search consults. `select_stores.select_stores()` decides which
   indexes it opens. `bootstrap` gives it the catalog and the `Stores`
   over SQLite. A federated reader never sees a write. It
   opens the index of the named tree only when that index exists, unless
@@ -35,7 +35,8 @@ paths:
 - A decision about which stored indexes to act on lives in the
   application, not here. `bootstrap` builds the catalog and the stores,
   and passes them in. `application/stored.py` decides which stored
-  indexes a search reads, from one listing of the catalog, and forgets
+  indexes a search reads, `application/select_stores.py` opens them
+  from one listing of the catalog, and `stored.py` forgets
   an index and sweeps the shared store, through `Ish.forget()` and
   `Ish.sweep()`. The catalog adapter lists entries and holds no rule.
 - `build_vocabulary()` reads aliases and categories off the registry once.
