@@ -28,7 +28,13 @@ test("a question the documents do not cover still has an answer", () => {
 
 test("a partial answer carries its note", () => {
   const outcome = { code: 3, stdout: "# q\n\nAn answer.\n", stderr: "warning\n", cancelled: false };
-  assert.deepEqual(answerOf(outcome), { markdown: "# q\n\nAn answer.", note: PARTIAL_NOTE });
+  assert.deepEqual(answerOf(outcome), { markdown: "# q\n\nAn answer.", note: PARTIAL_NOTE.here });
+});
+
+test("a partial answer of the server carries the note of the server", () => {
+  const outcome = { code: 3, stdout: "# q\n\nAn answer.\n", stderr: "warning\n", cancelled: false };
+  assert.deepEqual(answerOf(outcome, true), { markdown: "# q\n\nAn answer.", note: PARTIAL_NOTE.server });
+  assert.match(PARTIAL_NOTE.server, /ish remote ask/);
 });
 
 test("no text gives the last line of stderr as the reason", () => {

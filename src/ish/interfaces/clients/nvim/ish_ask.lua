@@ -64,14 +64,21 @@ local NOT_COVERED = 2
 -- The exit code of an answer from the indexed sources beside a tree with
 -- no index. Only that answer gives it, here and from a server. The text
 -- of the note is on stderr among other lines, so the client names the
--- fact the code gives, and not the line.
+-- fact the code gives, and not the line. Each text is true for the
+-- command that gave the answer.
 local PARTIAL = 3
-local PARTIAL_NOTE = 'This answer is partial. The tree has no index, '
-  .. 'and ish read only the indexed sources beside it.'
+local PARTIAL_NOTE = {
+  here = 'This answer is partial. This tree has no index, so ish read only the indexed sources beside it. ish ask in a terminal prints the note.',
+  server = 'This answer is partial. The tree of the server has no index. ish remote ask in a terminal prints the note.',
+}
 
--- Return the note of an answer that exited with *code*, or nil.
-local function note_of(code)
-  return code == PARTIAL and PARTIAL_NOTE or nil
+-- Return the note of an answer that exited with *code*, or nil. *remote*
+-- says that `ish remote ask` gave the answer.
+local function note_of(code, remote)
+  if code ~= PARTIAL then
+    return nil
+  end
+  return remote and PARTIAL_NOTE.server or PARTIAL_NOTE.here
 end
 _internal.note_of = note_of
 
@@ -208,7 +215,7 @@ answer = function(question, argv, after)
         fill(buffer, failure(question, result.code, result.stderr))
       else
         fill(buffer, lines_of(text))
-        local note = note_of(result.code)
+        local note = note_of(result.code, argv[2] == 'remote')
         if note then
           vim.notify('ish: ' .. note, vim.log.levels.WARN)
         end

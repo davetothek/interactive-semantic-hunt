@@ -2236,11 +2236,14 @@ class TestATreeBesideAnIndexedPlace:
         tools, tree, _index = world
         for shape in ("plain", "grep", "text"):
             found = tools.search({"query": "walrus", "format": shape})
-            assert found.meta["note"] == no_index(tree.resolve())
-            assert found.splitlines()[-1] == no_index(tree.resolve())
-            # The entries are the text without its last line, the note.
-            assert found.meta["results"]
-            assert "\n".join(found.meta["results"]) == found.rsplit("\n", 1)[0]
+            entries, last = found.rsplit("\n", 1)
+            assert last == no_index(tree.resolve())
+            # An entry of the text shape spans lines, so one entry is not a
+            # line there. Its entries join back into the text.
+            results = found.meta["results"] if shape == "text" else entries.split("\n")
+            assert results
+            assert "\n".join(results) == entries
+            assert found.meta == {"results": results, "note": no_index(tree.resolve())}
 
     def test_a_search_with_no_result_gives_the_note_in_meta(self, world) -> None:
         from ish.application.index import no_index
@@ -2266,9 +2269,11 @@ class TestATreeBesideAnIndexedPlace:
             }
         )
         assert reply is not None
-        meta = reply["result"]["_meta"]
-        assert meta["note"] == no_index(tree.resolve())
-        assert meta["results"] == reply["result"]["content"][0]["text"].split("\n")[:-1]
+        text = reply["result"]["content"][0]["text"]
+        assert reply["result"]["_meta"] == {
+            "results": text.split("\n")[:-1],
+            "note": no_index(tree.resolve()),
+        }
 
     def test_index_status_reports_the_tree_itself(self, world) -> None:
         """index_status reports the tree itself, and names the place apart."""

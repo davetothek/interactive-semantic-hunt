@@ -17,8 +17,8 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
   'foo:1:2:'", is never a result. Against an older server, it keeps
   the lines that look like a result.
 - An answer that exits with 3 shows the answer, then a warning that it
-  is partial: the tree has no index, and ish read only the indexed
-  sources beside it.
+  is partial. The warning says which tree has no index, this tree or the
+  tree of the server, and that the command in a terminal prints the note.
 
 ## 0.4.0 - 2026-12-13
 

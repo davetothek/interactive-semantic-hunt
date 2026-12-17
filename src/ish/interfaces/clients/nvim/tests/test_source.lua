@@ -314,6 +314,10 @@ check('a partial answer shows the answer and its note', asked(3, '# why\n\nAn an
   told = { { 'ish: ' .. ask._internal.note_of(3), vim.log.levels.WARN } },
 })
 check('a full answer shows no note', asked(0, '# why\n\nAn answer.').told, {})
+server.choose = function(_, _, cb) cb({ use_local = false, use_remote = true }) end
+check('a partial answer of the server shows the note of the server', asked(3, '# why\n\nAn answer.').told,
+  { { 'ish: ' .. ask._internal.note_of(3, true), vim.log.levels.WARN } })
+check('the two notes differ', ask._internal.note_of(3, true) ~= ask._internal.note_of(3, false), true)
 vim.system, vim.schedule, vim.fn.executable = saved.system, saved.schedule, saved.executable
 server.choose, vim.notify = saved.choose, saved.notify
 

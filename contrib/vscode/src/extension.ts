@@ -859,7 +859,7 @@ async function answer(
   if (outcome.stderr.trim() !== "") {
     output.appendLine(outcome.stderr.trimEnd());
   }
-  const read = answerOf(outcome);
+  const read = answerOf(outcome, args[0] === "remote");
   if ("reason" in read) {
     void vscode.window.showErrorMessage(`ish gave no answer: ${read.reason}`);
     return outcome.code;
