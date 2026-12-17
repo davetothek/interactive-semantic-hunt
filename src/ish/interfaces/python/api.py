@@ -143,6 +143,7 @@ def checks(
 LISTINGS = ("sources", "labels", "types")
 """What ``Ish.listing()`` lists. A listing of chunks is ``Ish.chunks()``."""
 
+
 def _one_listing[**P, R](method: Callable[P, R]) -> Callable[P, R]:
     """Make *method* of ``Ish`` share one listing of the catalog for its call."""
 
