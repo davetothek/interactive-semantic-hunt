@@ -48,20 +48,24 @@ def targets(tree: ast.AST, package: list[str]) -> list[str]:
     return [name for name in found if name.startswith("ish.interfaces.")]
 
 
-def named_paths(tree: ast.AST) -> list[str]:
-    """Return each path that *tree* names in a front end.
+# The literal part of an f-string that builds a name and no path of this
+# package: the launchd domain ``gui/UID`` of the service.
+NAMES = {("service.py", "gui/")}
+
+
+def named_paths(tree: ast.AST, module: str) -> list[str]:
+    """Return each path that *tree*, the module at *module*, names in a front end.
 
     A path is a string that starts with the name of a front end and a
     slash, or a front end on the right of a ``/`` join, as in
     ``Path(__file__).parent / "gui" / "assets"``.
     """
-    # A literal part of an f-string builds a name, such as the launchd
-    # domain ``gui/UID``, and no path of this package.
     parts = {
         id(value)
         for node in ast.walk(tree)
         if isinstance(node, ast.JoinedStr)
         for value in node.values
+        if isinstance(value, ast.Constant) and (module, value.value) in NAMES
     }
     found: list[str] = []
     for node in ast.walk(tree):
@@ -94,7 +98,10 @@ def crossings(root: Path) -> list[str]:
                 continue
             wrong.append(f"{relative.as_posix()} imports {name}")
         if owner not in FRONT_ENDS:
-            wrong += [f"{relative.as_posix()} names {n}" for n in named_paths(tree)]
+            wrong += [
+                f"{relative.as_posix()} names {n}"
+                for n in named_paths(tree, relative.as_posix())
+            ]
     return wrong
 
 
@@ -159,6 +166,16 @@ class TestSeams:
                 "launcher.py",
                 'ICON = ROOT / "gui/assets/ish-dark.svg"\n',
                 "names gui/assets/ish-dark.svg",
+            ),
+            (
+                "launcher.py",
+                'ICON = f"gui/assets/{name}"\n',
+                "names gui/assets/",
+            ),
+            (
+                "service.py",
+                'ICON = f"gui/assets/{name}"\n',
+                "names gui/assets/",
             ),
         ],
     )
