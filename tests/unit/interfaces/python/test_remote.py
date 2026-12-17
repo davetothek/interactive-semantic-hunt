@@ -452,6 +452,14 @@ class TestRead:
             ("list", {"kind": "types"}),
         ]
 
+    def test_the_entries_of_a_listing_come_from_its_json(
+        self, server: Server, monkeypatch
+    ) -> None:
+        entries = [{"name": "doc", "chunks": 3}]
+        reply = '{"kind": "types", "entries": [{"name": "doc", "chunks": 3}]}'
+        monkeypatch.setattr(server, "read", lambda tool, arguments: reply)
+        assert RemoteIsh(_settings(under="src")).entries("types") == entries
+
 
 class TestAChatReading:
     """A chat reads the server through the same reading as a local chat."""

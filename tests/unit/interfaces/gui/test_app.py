@@ -148,6 +148,9 @@ class FakeSession:
     def close(self) -> None:
         self.closed = True
 
+    def entries(self, kind: str) -> list[dict]:
+        return self.listing(kind, stored=True)
+
     def listing(self, kind: str, *, stored: bool = False) -> list[dict[str, object]]:
         if self.listing_fails:
             raise RuntimeError("no index")
@@ -1022,6 +1025,9 @@ class FakeRemote:
 
     def read(self, tool: str, arguments: dict) -> str:
         return "Index for the server"
+
+    def entries(self, kind: str) -> list[dict]:
+        return json.loads(self.listing(kind))["entries"]
 
     def listing(self, kind: str) -> str:
         # The shape the list tool of a server answers with.

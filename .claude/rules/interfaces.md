@@ -13,6 +13,9 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 
 - Go through `Ish`. It calls `bootstrap.build_scan()` and
   `bootstrap.build_search()`. Do not construct an adapter in an interface.
+- A front end that works with the tree here or with a server takes a
+  `Session`. Call the method of the contract. Do not test which session
+  it is to choose between two spellings of one call.
 - Call `parse_query()` on the text you were given, so `lang:cpp type:doc`
   works the same everywhere.
 - Accept only query-scope options per call: `lang`, `under`, `type`, `label`,

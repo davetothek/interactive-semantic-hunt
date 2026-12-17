@@ -23,11 +23,12 @@ from ish.application.ports.chat_store import StoredChat
 from ish.domain.chunk import Chunk
 from ish.interfaces import chat_log
 from ish.interfaces.format import format_chat
+from ish.interfaces.python.session import Session
 from ish.interfaces.stream import StreamedAnswer
 
 
 def start_chat(
-    session: Any,
+    session: Session,
     ask: Ask,
     *,
     brief: bool,
@@ -107,7 +108,7 @@ class Conversation:
     writes the short answer alone, which streams nothing.
     """
 
-    session: Any
+    session: Session
     brief: bool = False
     narrowing: Callable[[], Mapping[str, object]] = dict
     _chat: Chat | None = field(default=None, init=False)

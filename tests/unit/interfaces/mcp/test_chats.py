@@ -6,6 +6,7 @@ from typing import Any
 import pytest
 
 from ish.application.answer import Answer, AnswerPart
+from ish.application.files import Files
 from ish.application.ports.language_model import LanguageModelError
 from ish.domain.chunk import Chunk
 from ish.interfaces.mcp.chats import MAX_CHATS, Chats
@@ -29,6 +30,7 @@ class Session:
 
     # No test keeps a chat unless it gives a store.
     place = "/tree"
+    files = Files()
 
     def chat_store(self):
         return None

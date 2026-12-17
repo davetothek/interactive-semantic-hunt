@@ -23,7 +23,7 @@ import logging
 import re
 import threading
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from pathlib import Path
 from types import TracebackType
 from typing import TYPE_CHECKING, Any
@@ -52,6 +52,7 @@ from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 from ish.domain.text import decode
 from ish.interfaces import completion, heartbeat
+from ish.interfaces.python.session import Reach
 from ish.settings import Settings, load_settings
 
 if TYPE_CHECKING:
@@ -133,28 +134,6 @@ def checks(
         "judge": reranker if cheap else model,
         "repairs": max(settings.repair_turns, 0),
     }
-
-
-@dataclass(frozen=True)
-class Reach:
-    """What a read of a tree reaches.
-
-    *missing* is the text of a tree with no index, or None. *beside*
-    says that a search still reads an indexed source beside the tree.
-    """
-
-    missing: str | None = None
-    beside: bool = False
-
-    @property
-    def partial(self) -> bool:
-        """Return True for an answer from the sources beside a tree with no index."""
-        return self.missing is not None and self.beside
-
-    @property
-    def empty(self) -> bool:
-        """Return True when a read of the tree reaches no index at all."""
-        return self.missing is not None and not self.beside
 
 
 LISTINGS = ("sources", "labels", "types")
@@ -471,7 +450,7 @@ class Ish:
             )
         )
 
-    def reach(self) -> "Reach":
+    def reach(self) -> Reach:
         """Return what a read of this tree reaches, for every interface.
 
         A tree with an index gives a full answer. A tree with none gives
@@ -999,6 +978,10 @@ class Ish:
             # What the indexed sources beside a tree with no index hold.
             "beside": beside,
         }
+
+    def entries(self, kind: str) -> list[dict[str, object]]:
+        """Return each source, label, or type the index holds, with no refresh."""
+        return self.listing(kind, stored=True)
 
     def listing(
         self,

@@ -14,7 +14,6 @@ pipe gets the line mode of ``cli/chat.py``.
 """
 
 import asyncio
-import json
 import os
 import shlex
 import subprocess
@@ -51,6 +50,7 @@ from ish.interfaces.conversation import Conversation
 from ish.interfaces.copies import opening
 from ish.interfaces.editor import EditorError, start, system_default
 from ish.interfaces.format import display_path, lexer_of, preview_title
+from ish.interfaces.python.session import Session
 from ish.interfaces.tui.theme import next_theme, syntax_theme
 from ish.interfaces.worker import DaemonWorker
 
@@ -199,7 +199,7 @@ class ChatApp(App[None]):
 
     def __init__(
         self,
-        session: Any,
+        session: Session,
         *,
         brief: bool = False,
         narrowing: Mapping[str, object] | None = None,
@@ -312,10 +312,7 @@ class ChatApp(App[None]):
         """Return the types and the labels the tree holds, here or on a server."""
         names: dict[str, list[str]] = {}
         for name, kind in (("type", "types"), ("label", "labels")):
-            if self._remote:
-                entries = json.loads(self.session.listing(kind))["entries"]
-            else:
-                entries = self.session.listing(kind, stored=True)
+            entries = self.session.entries(kind)
             names[name] = [str(entry["name"]) for entry in entries]
         return names
 

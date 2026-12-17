@@ -18,6 +18,7 @@ from ish.application.answer import Answer
 from ish.application.chat import Reading, Turn
 from ish.interfaces import chat_log
 from ish.interfaces.conversation import start_chat
+from ish.interfaces.python.session import Session
 
 # The chats one host keeps. A chat past this count is the one used
 # longest ago, and it goes, so a host that never ends a chat cannot grow
@@ -30,7 +31,7 @@ class _Held:
 
     def __init__(
         self,
-        session: Any,
+        session: Session,
         brief: bool,
         named: str,
         prior: str = "",
@@ -62,7 +63,7 @@ class Chats:
 
     def turn(
         self,
-        session: Any,
+        session: Session,
         arguments: Mapping[str, Any],
         narrowing: Mapping[str, Any],
     ) -> tuple[str, Turn]:
@@ -104,7 +105,7 @@ class Chats:
                 del self._held[next(iter(self._held))]
         return named
 
-    def _kept(self, named: str, session: Any) -> _Held:
+    def _kept(self, named: str, session: Session) -> _Held:
         """Return a chat that goes on with the chat *named* that this machine kept.
 
         Raise ``ValueError`` when no chat of that id is kept, or when it
@@ -123,7 +124,7 @@ class Chats:
         session.prepare(False)
         return _Held(session, False, named, chat_log.resumed(kept))
 
-    def _open(self, named: str, session: Any) -> _Held:
+    def _open(self, named: str, session: Session) -> _Held:
         """Return the chat *named*, and count it as the one used last."""
         with self._lock:
             held = self._held.pop(named, None)

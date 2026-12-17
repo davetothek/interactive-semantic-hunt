@@ -333,6 +333,12 @@ class TestListing:
         assert found["manual"] == 1
         assert found["doc"] == found["config"] == found["bench"] == 0
 
+    def test_the_entries_are_the_stored_listing(
+        self, project: Path, settings: Settings, offline
+    ) -> None:
+        with Ish(project, settings=settings) as ish:
+            assert ish.entries("types") == ish.listing("types", stored=True)
+
     def test_labels_come_from_sources_and_globs(
         self, project: Path, settings: Settings, offline
     ) -> None:
