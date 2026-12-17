@@ -33,9 +33,11 @@ class Parts:
     fetched: list[tuple[str, tuple[str, ...], int]] = field(default_factory=list)
     prefetched: list[tuple[Chunk, ...]] = field(default_factory=list)
 
-    def fetch(self, text: str, kinds: Sequence[str], count: int) -> list[Match]:
+    note: str | None = None
+
+    def fetch(self, text: str, kinds: Sequence[str], count: int) -> asking.Fetched:
         self.fetched.append((text, tuple(kinds), count))
-        return [Match(BOOT, 0.9)]
+        return asking.Fetched([Match(BOOT, 0.9)], self.note)
 
     def read(self, chunk: Chunk) -> str | None:
         return chunk.text
@@ -136,3 +138,20 @@ def test_the_lookup_of_the_session_is_the_one_the_answer_uses(monkeypatch) -> No
     lookup = parts.extras()["lookup"]
     answered(parts, lookup=lookup)
     assert built[0]["lookup"] is lookup
+
+
+class TestTheNoteOfAnAnswer:
+    """The note of a partial answer travels with the search that sent it."""
+
+    def test_the_note_of_a_search_reaches_the_answer(self, parts: Parts) -> None:
+        parts.note = "beside the tree"
+        assert answered(parts).note == "beside the tree"
+
+    def test_a_search_with_no_note_gives_a_full_answer(self, parts: Parts) -> None:
+        assert answered(parts).note is None
+
+    def test_the_note_of_a_reading_is_kept_when_no_search_sends_one(
+        self, parts: Parts
+    ) -> None:
+        reading = Reading(queries=("boot",), note="beside the tree")
+        assert answered(parts, reading=reading).note == "beside the tree"

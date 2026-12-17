@@ -267,9 +267,10 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   its chunks from `bootstrap.build_chunk_source()` and answers through
   `application.asking.ask()`, as a local answer does. Each session gives
   only where a chunk comes from, how a text is read, and the lookup.
-- `RemoteIsh.reach()` gives the `note` that the last `sources` reply of
-  the server sent. A server of an older release sends none, and the
-  reach is full. A chat reads the reach after each answer for its note.
+- The `note` of a `sources` reply belongs to that call. It travels with
+  the chunks, through `asking.ask()`, to `Answer.note` and the note of a
+  turn. No session keeps a note between calls. A server of an older
+  release sends none. A chat asks the reach once a turn, before the search.
 - Build the language model before the first request. A machine with no
   allowed model reads no text of the server.
 - Send a filter only when the call gives it. A filter from the

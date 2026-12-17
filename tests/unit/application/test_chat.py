@@ -456,10 +456,37 @@ class TestReach:
         chat = self._chat(lambda: None, [])
         assert chat.ask("why?").note is None
 
-    def test_the_note_is_the_reach_after_the_answer(self) -> None:
-        """A server sends the note with the chunks of the search."""
-        asked: list[str] = []
-        notes = iter([None, "beside the tree", None, "beside the tree"])
-        chat = self._chat(lambda: next(notes), asked)
+    def test_the_reach_is_asked_once_a_turn(self) -> None:
+        calls: list[int] = []
+
+        def reach() -> str | None:
+            calls.append(1)
+            return None
+
+        chat = self._chat(reach, [])
+        chat.ask("why?")
+        assert len(calls) == 1
+        chat.more()
+        assert len(calls) == 2
+
+    def test_a_reach_that_changes_after_the_search_keeps_the_note_it_read(
+        self,
+    ) -> None:
+        """A tree with no index answered from the sources beside it.
+
+        An index that ish-serve finishes after the search changes nothing
+        about what the turn read, so the turn keeps its note.
+        """
+        notes = iter(["beside the tree", None])
+        chat = self._chat(lambda: next(notes), [])
         assert chat.ask("why?").note == "beside the tree"
-        assert chat.more().note == "beside the tree"
+
+    def test_the_note_of_the_answer_wins(self) -> None:
+        """A server sends its note with the chunks, and the answer carries it."""
+
+        def ask(text, reading, short):
+            return Answer(parts=(), covered=False, sources=(), note="from the server")
+
+        chat = Chat(ask, reach=lambda: None)
+        assert chat.ask("why?").note == "from the server"
+        assert chat.more().note == "from the server"

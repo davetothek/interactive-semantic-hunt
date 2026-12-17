@@ -227,6 +227,9 @@ class Answer:
             wrote to its prompt cache, over every turn.
         cache_read_tokens: Of *input_tokens*, the tokens the backend read
             from its prompt cache, over every turn.
+        note: The text of a partial answer: the tree has no index, and
+            the chunks come from the sources beside it. None for a full
+            answer.
     """
 
     parts: tuple[AnswerPart, ...]
@@ -254,6 +257,7 @@ class Answer:
     reads: int = 0
     cache_write_tokens: int = 0
     cache_read_tokens: int = 0
+    note: str | None = None
 
 
 class SourceNumbers:

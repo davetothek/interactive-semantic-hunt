@@ -97,9 +97,7 @@ class RemoteTools:
             copy=self._copy,
         )
         reply["server"] = {"host": self.host, "version": self._remote.version}
-        return json.dumps(
-            noted(reply, self._remote.reach().missing), ensure_ascii=False
-        )
+        return json.dumps(noted(reply, answer.note), ensure_ascii=False)
 
     def chats(self, arguments: Mapping[str, Any]) -> str:
         """List the chats kept of the server, or give one in full, as JSON."""
