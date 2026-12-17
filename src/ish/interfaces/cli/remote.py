@@ -17,11 +17,9 @@ from pathlib import Path
 
 from ish.interfaces.busy import Ticker
 from ish.interfaces.cli.args import LISTED, add_help_all, add_settings_options
-from ish.interfaces.cli.main import report_step, show_answer, streamed, versions
+from ish.interfaces.cli.main import answered, show_answer, versions
 from ish.interfaces.format import (
     answer_usage,
-    format_answer,
-    format_brief,
     format_usage,
     listing_lines,
 )
@@ -402,19 +400,18 @@ def ask(
     the server. Return 130 on Ctrl-C, with no traceback.
     """
     ticker = Ticker()
-    stream = None
     try:
         remote = RemoteIsh(settings)
-        stream = streamed(settings, question, remote.link, ticker, brief=brief)
-        answer = remote.ask(
+        answer, text = answered(
+            settings,
+            remote,
             question,
+            ticker,
+            brief=brief,
             lang=lang,
             under=under,
             type=type,
             label=label,
-            on_step=lambda step: report_step(ticker, step),
-            brief=brief,
-            **({"on_block": stream.block} if stream else {}),
         )
     except KeyboardInterrupt:
         ticker.stop()
@@ -425,12 +422,6 @@ def ask(
         return _failed(exc)
     finally:
         ticker.stop()
-    if stream:
-        text = stream.rest(answer, kind_of=remote.kind_of)
-    elif brief:
-        text = format_brief(answer)
-    else:
-        text = format_answer(answer, question, remote.link, kind_of=remote.kind_of)
     usage = format_usage(
         answer_usage(answer), versions=versions(remote.version, remote.host)
     )
@@ -579,15 +570,13 @@ def chat(
         remote = RemoteIsh(loop.for_chat(settings))
     except Exception as exc:
         return _failed(exc)
-    if loop.on_a_terminal():
-        return loop.in_a_window(remote, brief=False, narrowing=narrowing, remote=True)
-    return loop.converse(
+    return loop.run(
         remote,
-        brief=not full,
+        settings,
+        full=full,
+        terminal=loop.on_a_terminal(),
         narrowing=narrowing,
-        report=report_step,
-        color=resolve_color(settings.color, sys.stdout),
-        render=sys.stdout.isatty(),
+        remote=True,
     )
 
 

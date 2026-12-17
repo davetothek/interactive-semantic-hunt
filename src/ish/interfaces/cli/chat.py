@@ -35,6 +35,7 @@ from ish.interfaces.cli.terminal import MAX_WIDTH, grey, rendered, tui_theme
 from ish.interfaces.conversation import start_chat
 from ish.interfaces.copies import opening
 from ish.interfaces.format import display_path, format_chat
+from ish.interfaces.log import resolve_color
 from ish.interfaces.python.session import Session
 from ish.interfaces.stream import StreamedAnswer
 from ish.settings import Settings
@@ -272,6 +273,38 @@ def on_a_terminal() -> bool:
     pipe gets the line mode, whose text a program reads.
     """
     return sys.stdin.isatty() and sys.stdout.isatty()
+
+
+def run(
+    session: Session,
+    settings: Settings,
+    *,
+    full: bool,
+    terminal: bool,
+    narrowing: Mapping[str, object] | None = None,
+    chosen: Mapping[str, Sequence[str]] | None = None,
+    remote: bool = False,
+) -> int:
+    """Run the chat on *session*: the window on a *terminal*, else the line loop.
+
+    ``ish chat`` and ``ish remote chat`` both start here. The window lists
+    the sources apart, so it gives the full answer. The line loop gives
+    the brief answer unless *full* asks for the full one.
+    """
+    from ish.interfaces.cli.main import report_step
+
+    if terminal:
+        return in_a_window(
+            session, brief=False, narrowing=narrowing, chosen=chosen, remote=remote
+        )
+    return converse(
+        session,
+        brief=not full,
+        narrowing=narrowing,
+        report=report_step,
+        color=resolve_color(settings.color, sys.stdout),
+        render=sys.stdout.isatty(),
+    )
 
 
 def in_a_window(
