@@ -1669,6 +1669,44 @@ class TestChooseTree:
         simulate(FakeSession(), test, tmp_path)
 
 
+class TestAChangeResetsWhatItMust:
+    """A change of side resets the chat alone. A new tree resets more."""
+
+    def test_a_change_of_side_keeps_the_results_and_the_typed_path(
+        self, tmp_path: Path
+    ) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            await typed(window, "", "alpha", "beta")
+            window.trees_view.tree_path.set_value("/tmp/tree")
+            with user:
+                window.toggle_remote()
+            assert window.remote_on
+            assert labels(window) == ["alpha", "beta"]
+            assert window.trees_view.tree_path.value == "/tmp/tree"
+
+        simulate(with_server(), test, tmp_path, connect=FakeRemote)
+
+    def test_a_new_tree_clears_the_results_and_the_typed_path(
+        self, tmp_path: Path
+    ) -> None:
+        def open_session(tree: Path) -> FakeSession:
+            session = FakeSession(stored=False)
+            session.path = tree
+            return session
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            await typed(window, "", "alpha", "beta")
+            window.trees_view.tree_path.set_value("/tmp/tree")
+            with user:
+                await window.open_tree(tmp_path)
+            assert labels(window) == []
+            assert window.trees_view.tree_path.value == ""
+
+        simulate(FakeSession(), test, tmp_path, open_session=open_session)
+
+
 class TestSteps:
     """The reply said Searching... until the answer came, however long it took."""
 

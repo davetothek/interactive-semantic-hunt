@@ -104,11 +104,12 @@ class SearchView:
         results, total = found
         self.show_results(results, scored=bool(words))
         shown = len(results)
-        if home.remote_on:
+        remote = home.remote if home.remote_on else None
+        if remote is not None:
             home.status.set_text(
-                f"{shown} results from {home.remote.host}"
+                f"{shown} results from {remote.host}"
                 if words
-                else f"Type to search {home.remote.host}"
+                else f"Type to search {remote.host}"
             )
             return
         counted = f"{shown} results" if words else f"{shown} of {total} chunks"
@@ -121,9 +122,10 @@ class SearchView:
         home = self.home
         if generation != self._generation:
             return None
-        if home.remote_on:
+        remote = home.remote if home.remote_on else None
+        if remote is not None:
             # The server lists nothing without words to search for.
-            found = home.remote.find(text, home.limit) if ranked else []
+            found = remote.find(text, home.limit) if ranked else []
             return found, len(found)
         # Read what is stored. A search that refreshed first would index
         # the tree, which only Refresh does.
@@ -133,10 +135,14 @@ class SearchView:
         chunks = home.session.chunks(text, stored=True)
         return [Match(c, 0.0) for c in chunks[: home.limit]], len(chunks)
 
-    def forget(self) -> None:
-        """Drop the query in flight, and show no result."""
-        self._generation += 1
-        self.show_results([], scored=False)
+    def forget(self, *, tree: bool) -> None:
+        """For a new *tree*, drop the query in flight and show no result.
+
+        For a new side, keep the results until the next search replaces them.
+        """
+        if tree:
+            self._generation += 1
+            self.show_results([], scored=False)
 
     def show_results(self, results: list[Match], *, scored: bool) -> None:
         """Fill the list with *results*, and preview the first one."""
