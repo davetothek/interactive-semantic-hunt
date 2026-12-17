@@ -309,15 +309,27 @@ local function asked(code, stdout)
   vim.cmd('close')
   return { shown = shown, told = told }
 end
-check('a partial answer shows the answer and its note', asked(3, '# why\n\nAn answer.'), {
-  shown = { '# why', '', 'An answer.' },
-  told = { { 'ish: ' .. ask._internal.note_of(3), vim.log.levels.WARN } },
-})
+-- Judge a notice by its text, so a note of the wrong command fails.
+local function names(said, here_or_server)
+  local message, level = said[1], said[2]
+  local remote = message:find('ish remote ask', 1, true) ~= nil
+  local plain = message:find('ish ask', 1, true) ~= nil
+  if here_or_server == 'server' then
+    return { remote, level }
+  end
+  return { plain and not remote, level }
+end
+local here_asked = asked(3, '# why\n\nAn answer.')
+check('a partial answer shows the answer', here_asked.shown, { '# why', '', 'An answer.' })
+check('a partial answer shows one notice', #here_asked.told, 1)
+check('the note of the tree here names ish ask, not ish remote ask',
+  names(here_asked.told[1], 'here'), { true, vim.log.levels.WARN })
 check('a full answer shows no note', asked(0, '# why\n\nAn answer.').told, {})
 server.choose = function(_, _, cb) cb({ use_local = false, use_remote = true }) end
-check('a partial answer of the server shows the note of the server', asked(3, '# why\n\nAn answer.').told,
-  { { 'ish: ' .. ask._internal.note_of(3, true), vim.log.levels.WARN } })
-check('the two notes differ', ask._internal.note_of(3, true) ~= ask._internal.note_of(3, false), true)
+local there_asked = asked(3, '# why\n\nAn answer.')
+check('a partial answer of the server shows one notice', #there_asked.told, 1)
+check('the note of the server names ish remote ask',
+  names(there_asked.told[1], 'server'), { true, vim.log.levels.WARN })
 vim.system, vim.schedule, vim.fn.executable = saved.system, saved.schedule, saved.executable
 server.choose, vim.notify = saved.choose, saved.notify
 
