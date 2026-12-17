@@ -133,7 +133,8 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Application | `src/ish/application/access.py` | Access use case: admit a request, sign a user in, give a login token |
 | Application | `src/ish/application/sources.py` | Sources use case: the chunks a search found, with their text and terms |
 | Application | `src/ish/application/chat.py` | Chat use case: the history, the searches of a follow-up, and `/more` |
-| Application | `src/ish/application/stored.py` | Which stored indexes a search opens, `select_stores()`: below, covering, of one checkout, of the sources beside. Forget an index, and sweep the vectors no index references |
+| Application | `src/ish/application/stored.py` | Which stored indexes a search reads: below, covering, of one checkout, of the sources beside. Forget an index, and sweep the vectors no index references |
+| Application | `src/ish/application/select_stores.py` | `select_stores()`: open the stored indexes a search reads and the one a refresh writes, from one listing of the catalog |
 | Application | `src/ish/application/refresh.py` | Refresh use case: which stored trees a refresh visits, in what order, and the visit of each |
 | Adapter | `src/ish/adapters/_http.py` | One JSON request over HTTP, and the four ways it fails |
 | Adapter | `src/ish/adapters/_ollama.py` | The daemon host the Ollama embedder and language model share |
