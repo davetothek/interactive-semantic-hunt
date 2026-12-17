@@ -37,7 +37,7 @@ from ish.interfaces.format import LEXERS
 from ish.interfaces.gui import config, theme
 from ish.interfaces.gui import state as gui_state
 from ish.interfaces.gui.chat import ChatView
-from ish.interfaces.gui.home import needs_login, short_path
+from ish.interfaces.gui.home import View, needs_login, short_path
 from ish.interfaces.gui.search import SearchView
 from ish.interfaces.gui.service import ServiceView
 from ish.interfaces.gui.setup import SetupView
@@ -241,30 +241,14 @@ class Window:
             ),
             load=load or (lambda: _load_settings(session.path)),
         )
-        # The views, each of which answers for the names it holds.
-        self._views: tuple[Any, ...] = (
+        # Each view, in the order a change of tree or of side resets them.
+        self._views: tuple[View, ...] = (
             self.search_view,
             self.chat_view,
             self.trees_view,
             self.service_view,
             self.setup_view,
         )
-
-    def __getattr__(self, name: str) -> Any:
-        """Return the member *name* of the view that holds it."""
-        for view in self.__dict__.get("_views", ()):
-            if hasattr(view, name):
-                return getattr(view, name)
-        raise AttributeError(name)
-
-    def __setattr__(self, name: str, value: Any) -> None:
-        """Set *name* on the window, or on the view that holds it."""
-        if name not in self.__dict__ and not hasattr(type(self), name):
-            for view in self.__dict__.get("_views", ()):
-                if hasattr(view, name):
-                    setattr(view, name, value)
-                    return
-        super().__setattr__(name, value)
 
     # ------------------------------------------------------------------
     # Layout
@@ -841,15 +825,11 @@ class Window:
         self.trees = [str(tree), *[t for t in self.trees if t != str(tree)]]
         del self.trees[RECENT_TREES:]
         self.remember()
-        self.trees_view.show_recent()
         self._show_remote()
-        self.trees_view.tree_path.set_value("")
         ui.page_title(f"ish — {tree.name}")
         self._ready = self.stored = False
         self.note = None
-        self.search_view.clear()
-        self.chat_view.conversation = None
-        self.chat_view.new_chat()
+        self._forget_views()
         self.status.set_text("Opening the index...")
         if self.remote_on:
             self.set_remote(False)
@@ -909,14 +889,26 @@ class Window:
             for name, field in self._filter_fields:
                 field.set_options(list(getattr(self, name)))
         self.remote_on = on
-        self.chat_view.new_chat()
-        self.chat_view.conversation = None
+        self._forget_views()
         self._show_remote()
         if keep:
             self.remember()
         search = self.search_view
         background_tasks.create(search.search_now(search.query.value or ""))
         background_tasks.create(self.trees_view.show_tree_status())
+
+    def forget_remote(self) -> None:
+        """Drop the client of the server, so the next read builds one again.
+
+        The client holds the login token it was built with, so a sign-in
+        or a sign-out drops it.
+        """
+        self.remote = None
+
+    def _forget_views(self) -> None:
+        """Put each view back to its empty state, for another tree or side."""
+        for view in self._views:
+            view.forget()
 
     def _show_remote(self) -> None:
         """Show the side the views read, and name its tree or its server."""

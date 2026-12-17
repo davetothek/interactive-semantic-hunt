@@ -265,8 +265,7 @@ class TreesView:
             dialog.close()
             ui.notify(f"Signed in to {desk.host} as {signed.user}.")
             background_tasks.create(self.show_server())
-            # The client of the server holds the token it was built with.
-            home.remote = None
+            home.forget_remote()
             home.set_remote(True)
 
         go.on_click(submit)
@@ -286,7 +285,7 @@ class TreesView:
         except Exception as exc:
             ui.notify(f"Cannot sign out: {exc}", type="negative", multi_line=True)
             return
-        home.remote = None
+        home.forget_remote()
         if home.remote_on:
             home.set_remote(False)
         background_tasks.create(self.show_server())
@@ -298,6 +297,11 @@ class TreesView:
     # ------------------------------------------------------------------
     # Trees of this machine
     # ------------------------------------------------------------------
+
+    def forget(self) -> None:
+        """List the recent trees again, and clear the path field."""
+        self.show_recent()
+        self.tree_path.set_value("")
 
     def show_recent(self) -> None:
         """List the trees opened last, each one click to open again."""

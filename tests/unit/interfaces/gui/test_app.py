@@ -316,12 +316,12 @@ async def ready(window: app.Window) -> None:
 
 
 def labels(window: app.Window) -> list[str]:
-    return [m.chunk.symbol for m in window.results]
+    return [m.chunk.symbol for m in window.search_view.results]
 
 
 async def typed(window: app.Window, query: str, *symbols: str) -> None:
     """Type *query* as a person does, and wait for the results to show *symbols*."""
-    window.query.set_value(query)
+    window.search_view.query.set_value(query)
     for _ in range(100):
         if labels(window) == list(symbols):
             return
@@ -373,7 +373,7 @@ class TestStartup:
 
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
-            await window.show_tree_status()
+            await window.trees_view.show_tree_status()
             await user.should_see("0 chunks in 0 files")
             await user.should_see(no_index(Path("/tree")), marker="tree")
 
@@ -405,7 +405,7 @@ class TestStartup:
     def test_a_refresh_that_fails_says_why(self, tmp_path: Path) -> None:
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
-            await window.refresh()
+            await window.trees_view.refresh()
             await user.should_see("Error building the index: disk full")
 
         simulate(FakeSession(fail_index="disk full"), test, tmp_path)
@@ -437,25 +437,6 @@ class TestStartup:
         simulate(session, test, tmp_path)
 
 
-class TestTheWindowAnswersForItsViews:
-    def test_a_member_of_a_view_reads_and_writes_through_the_window(
-        self, tmp_path: Path
-    ) -> None:
-        async def test(user: User, window: app.Window) -> None:
-            window.debounce = 0.5
-            assert window.search_view.debounce == 0.5
-            assert window.debounce == 0.5
-
-        simulate(FakeSession(), test, tmp_path)
-
-    def test_a_name_that_no_view_holds_is_no_attribute(self, tmp_path: Path) -> None:
-        async def test(user: User, window: app.Window) -> None:
-            with pytest.raises(AttributeError, match="no_such_member"):
-                _ = window.no_such_member
-
-        simulate(FakeSession(), test, tmp_path)
-
-
 class TestSearch:
     def test_typing_shows_the_ranked_results(self, tmp_path: Path) -> None:
         session = FakeSession()
@@ -478,7 +459,7 @@ class TestSearch:
 
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
-            await window.search_now("type:doc")
+            await window.search_view.search_now("type:doc")
             assert labels(window) == ["guide"]
             await user.should_see("1 of 1 chunks", marker="status")
 
@@ -492,7 +473,7 @@ class TestSearch:
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
             window._ready = False
-            await window.search_now("alp")
+            await window.search_view.search_now("alp")
             assert session.searched[-1] == ("alp", True)
 
         simulate(session, test, tmp_path)
@@ -500,9 +481,9 @@ class TestSearch:
     def test_nothing_found_says_so(self, tmp_path: Path) -> None:
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
-            await window.search_now("zzz")
+            await window.search_view.search_now("zzz")
             await user.should_see("No results.")
-            assert window.preview_title.text == ""
+            assert window.search_view.preview_title.text == ""
 
         simulate(FakeSession(), test, tmp_path)
 
@@ -510,7 +491,7 @@ class TestSearch:
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
             before = labels(window)
-            await window.search_now("under:/[")
+            await window.search_view.search_now("under:/[")
             assert "failed" not in window.status.text
             assert labels(window) == before
 
@@ -519,7 +500,7 @@ class TestSearch:
     def test_a_search_that_fails_says_why(self, tmp_path: Path) -> None:
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
-            await window.search_now("alpha")
+            await window.search_view.search_now("alpha")
             await user.should_see("The search failed: no daemon", marker="status")
 
         session = FakeSession(fail_search="no daemon")
@@ -530,10 +511,10 @@ class TestSearch:
 
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
-            window.debounce = 0.05
-            first = asyncio.create_task(window.search("alp"))
+            window.search_view.debounce = 0.05
+            first = asyncio.create_task(window.search_view.search("alp"))
             await asyncio.sleep(0)
-            await window.search("bet")
+            await window.search_view.search("bet")
             await first
             assert labels(window) == ["beta"]
             assert ("alp", False) not in session.searched
@@ -544,16 +525,16 @@ class TestSearch:
         session = FakeSession(stored=False, fail_index="not yet")
 
         async def test(user: User, window: app.Window) -> None:
-            await window.search_now("alp")
+            await window.search_view.search_now("alp")
             assert session.searched == []
-            assert window.results == []
+            assert window.search_view.results == []
 
         simulate(session, test, tmp_path)
 
     def test_a_replaced_query_is_dropped_on_the_thread(self, tmp_path: Path) -> None:
         async def test(user: User, window: app.Window) -> None:
-            window._generation = 5
-            assert window._find_if_current(4, "alp", True) is None
+            window.search_view._generation = 5
+            assert window.search_view._find_if_current(4, "alp", True) is None
 
         simulate(FakeSession(), test, tmp_path)
 
@@ -572,9 +553,9 @@ class TestSearch:
                 return real(query, limit, stored=stored)
 
             session.search = slow
-            late = asyncio.create_task(window.search_now("alp"))
+            late = asyncio.create_task(window.search_view.search_now("alp"))
             await asyncio.sleep(0.05)
-            window._generation += 1
+            window.search_view._generation += 1
             held.set()
             await late
             assert labels(window) == ["alpha", "beta"]
@@ -587,12 +568,12 @@ class TestSearch:
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
             user.find(marker="query").type("ty").trigger("keydown.tab.prevent")
-            assert window.query.value == "type:"
+            assert window.search_view.query.value == "type:"
             await user.should_see("code  doc")
-            window.query.set_value("plain")
+            window.search_view.query.set_value("plain")
             with user:
-                window.complete()
-            assert window.query.value == "plain"
+                window.search_view.complete()
+            assert window.search_view.query.value == "plain"
 
         simulate(FakeSession(), test, tmp_path)
 
@@ -603,9 +584,9 @@ class TestPreview:
     ) -> None:
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
-            assert window.preview_title.text == "src/alpha.py:1-2 · python"
-            assert 'class="ish-code"' in window.preview.content
-            assert ">alpha<" in window.preview.content
+            assert window.search_view.preview_title.text == "src/alpha.py:1-2 · python"
+            assert 'class="ish-code"' in window.search_view.preview.content
+            assert ">alpha<" in window.search_view.preview.content
 
         simulate(FakeSession(), test, tmp_path)
 
@@ -613,21 +594,21 @@ class TestPreview:
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
             user.find(marker="query").trigger("keydown.down")
-            assert window.selected == 1
-            assert window.preview_title.text == "src/beta.py:5-6 · python"
+            assert window.search_view.selected == 1
+            assert window.search_view.preview_title.text == "src/beta.py:5-6 · python"
             user.find(marker="query").trigger("keydown.down")
-            assert window.selected == 1
+            assert window.search_view.selected == 1
             user.find(marker="query").trigger("keydown.up")
-            assert window.selected == 0
-            window.select(9)
-            assert window.selected == 0
+            assert window.search_view.selected == 0
+            window.search_view.select(9)
+            assert window.search_view.selected == 0
 
         simulate(FakeSession(), test, tmp_path)
 
     def test_no_results_move_nothing(self, tmp_path: Path) -> None:
         async def test(user: User, window: app.Window) -> None:
-            window.move(1)
-            assert window.selected == -1
+            window.search_view.move(1)
+            assert window.search_view.selected == -1
 
         simulate(FakeSession(stored=False, fail_index="x"), test, tmp_path)
 
@@ -636,8 +617,8 @@ class TestPreview:
 
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
-            assert ">deck</span>" in window.preview.content
-            assert ">slide</span>" in window.preview.content
+            assert ">deck</span>" in window.search_view.preview.content
+            assert ">slide</span>" in window.search_view.preview.content
 
         simulate(FakeSession([slide]), test, tmp_path)
 
@@ -680,7 +661,7 @@ class TestEditor:
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
             with user:
-                window.open_selected()
+                window.search_view.open_selected()
                 window.open_in_editor(chunk("beta"))
             assert opened.folders == [tmp_path, Path("/tree/src")]
 
@@ -693,7 +674,7 @@ class TestEditor:
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
             user.find(marker="result-1").click()
-            assert window.selected == 1
+            assert window.search_view.selected == 1
             assert opened.commands == []
             user.find(marker="result-1").click()
             assert opened.commands[0][0] == ["code", "-g", "/tree/src/beta.py:5"]
@@ -717,7 +698,7 @@ class TestEditor:
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
             with user:
-                window.open_selected()
+                window.search_view.open_selected()
             await user.should_see("Cannot run hx")
 
         simulate(FakeSession(), test, tmp_path, start=fail)
@@ -759,8 +740,8 @@ class TestEditor:
 
         async def test(user: User, window: app.Window) -> None:
             with user:
-                window.open_selected()
-            window.copy_path()
+                window.search_view.open_selected()
+            window.search_view.copy_path()
             assert opened.commands == []
 
         simulate(
@@ -810,15 +791,15 @@ class TestChat:
             await user.should_see("The watchdog resets the chip.", retries=50)
             await user.should_see("[1] src/alpha.py:1-2", marker="source")
             assert session.asked
-            assert "disable" in window.source_open.props
+            assert "disable" in window.chat_view.source_open.props
             # The list of sources folds away, and opens again.
-            assert window.source_box.value is True
-            window.source_box.set_value(False)
-            window.source_box.set_value(True)
+            assert window.chat_view.source_box.value is True
+            window.chat_view.source_box.set_value(False)
+            window.chat_view.source_box.set_value(True)
             user.find(marker="source").click()
             await user.should_see("/tree/src/alpha.py:1-2", marker="source-title")
-            assert "disable" not in window.source_open.props
-            assert ">alpha</span>" in window.source_preview.content
+            assert "disable" not in window.chat_view.source_open.props
+            assert ">alpha</span>" in window.chat_view.source_preview.content
             user.find(marker="open-source").click()
             assert opened.commands[0][1] == Path("/tree/src/alpha.py")
 
@@ -831,8 +812,8 @@ class TestChat:
 
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
-            window.question.set_value("what resets?")
-            await window.ask()
+            window.chat_view.question.set_value("what resets?")
+            await window.chat_view.ask()
             await user.should_see("The watchdog resets the chip.", retries=50)
             reply = next(
                 e for e in user.find(kind=ui.markdown).elements if "chip" in e.content
@@ -847,8 +828,8 @@ class TestChat:
 
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
-            window.question.set_value("what resets?")
-            await window.ask()
+            window.chat_view.question.set_value("what resets?")
+            await window.chat_view.ask()
             replies = [
                 e.content
                 for e in user.find(kind=ui.markdown).elements
@@ -870,8 +851,8 @@ class TestChat:
         session.answer = registers
 
         async def test(user: User, window: app.Window) -> None:
-            window.question.set_value("which register?")
-            await window.ask()
+            window.chat_view.question.set_value("which register?")
+            await window.chat_view.ask()
             await user.should_see("IR_ISATR_AHT_SATU", retries=20)
             answer = next(
                 e for e in user.find(kind=ui.markdown).elements if "SATU" in e.content
@@ -894,12 +875,12 @@ class TestChat:
 
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
-            window.question.set_value("what resets?")
-            await window.ask()
+            window.chat_view.question.set_value("what resets?")
+            await window.chat_view.ask()
             await user.should_see("Streamed first.")
             assert (
-                window.conversation._stream is not None
-                and window.conversation._stream.shown
+                window.chat_view.conversation._stream is not None
+                and window.chat_view.conversation._stream.shown
             )
 
         simulate(session, test, tmp_path)
@@ -913,12 +894,12 @@ class TestChat:
         scripts: list[str] = []
 
         async def test(user: User, window: app.Window) -> None:
-            window.messages.client.run_javascript = (  # type: ignore[method-assign]
+            window.chat_view.messages.client.run_javascript = (  # type: ignore[method-assign]
                 lambda code, **_kw: scripts.append(code)
             )
-            window.question.set_value("why?")
-            await window.ask()
-            target = f"getHtmlElement({window.messages.id})"
+            window.chat_view.question.set_value("why?")
+            await window.chat_view.ask()
+            target = f"getHtmlElement({window.chat_view.messages.id})"
             for _ in range(50):
                 follows = [code for code in scripts if target in code]
                 if len(follows) >= 3:
@@ -936,7 +917,7 @@ class TestChat:
         session = FakeSession()
 
         async def test(user: User, window: app.Window) -> None:
-            await window.ask()
+            await window.chat_view.ask()
             assert session.asked == []
 
         simulate(session, test, tmp_path)
@@ -950,8 +931,8 @@ class TestChat:
         session.answer = refuse
 
         async def test(user: User, window: app.Window) -> None:
-            window.question.set_value("why?")
-            await window.ask()
+            window.chat_view.question.set_value("why?")
+            await window.chat_view.ask()
             await user.should_see("allowed_language_models")
 
         simulate(session, test, tmp_path)
@@ -965,8 +946,8 @@ class TestChat:
         session.answer = fail
 
         async def test(user: User, window: app.Window) -> None:
-            window.question.set_value("why?")
-            await window.ask()
+            window.chat_view.question.set_value("why?")
+            await window.chat_view.ask()
             await user.should_see("The question failed: timeout")
 
         simulate(session, test, tmp_path)
@@ -977,20 +958,20 @@ class TestChat:
 
         async def test(user: User, window: app.Window) -> None:
             with user:
-                window.new_chat()
-            window.question.set_value("first?")
-            await window.ask()
+                window.chat_view.new_chat()
+            window.chat_view.question.set_value("first?")
+            await window.chat_view.ask()
             assert (
-                window.conversation is not None
-                and window.conversation.chat.last is not None
+                window.chat_view.conversation is not None
+                and window.chat_view.conversation.chat.last is not None
             )
             with user:
-                window.show_source(chunk("alpha"))
+                window.chat_view.show_source(chunk("alpha"))
             user.find(marker="new-chat").click()
-            assert window.conversation.chat.last is None
+            assert window.chat_view.conversation.chat.last is None
             await user.should_not_see("first?")
             await user.should_not_see(marker="source")
-            assert window.source_preview.content == ""
+            assert window.chat_view.source_preview.content == ""
 
         simulate(session, test, tmp_path)
 
@@ -1003,14 +984,14 @@ class TestChat:
         session.chat_store = lambda: store
 
         async def test(user: User, window: app.Window) -> None:
-            window.question.set_value("first?")
-            await window.ask()
+            window.chat_view.question.set_value("first?")
+            await window.chat_view.ask()
             with user:
-                window.new_chat()
-                await window.show_kept()
+                window.chat_view.new_chat()
+                await window.chat_view.show_kept()
             user.find(marker="kept-chat").click()
             await user.should_see("first?")
-            assert window.conversation.chat.id == store.chats()[0].id
+            assert window.chat_view.conversation.chat.id == store.chats()[0].id
             await user.should_see("[1] ")
 
         simulate(session, test, tmp_path)
@@ -1018,7 +999,7 @@ class TestChat:
     def test_no_kept_chat_says_so(self, tmp_path: Path) -> None:
         async def test(user: User, window: app.Window) -> None:
             with user:
-                await window.show_kept()
+                await window.chat_view.show_kept()
             await user.should_see("No chat of this tree is kept.")
 
         simulate(FakeSession(), test, tmp_path)
@@ -1114,9 +1095,14 @@ class TestRemote:
             await typed(window, "rem", "remote")
             assert server.found[-1] == ("rem", window.limit)
             await user.should_see("1 results from docs.example.invalid")
-            assert "server text of remote" in window.preview.content.replace(
-                '</span> <span class="n">', " "
-            ).replace('<span class="n">', "").replace("</span>", "")
+            assert (
+                "server text of remote"
+                in window.search_view.preview.content.replace(
+                    '</span> <span class="n">', " "
+                )
+                .replace('<span class="n">', "")
+                .replace("</span>", "")
+            )
             user.find(marker="remote").click()
             await user.should_see("/tree", marker="place")
             assert gui_state.load(tmp_path / "state" / "gui.json").remote is False
@@ -1186,7 +1172,7 @@ class TestRemote:
                 window.toggle_remote()
             await typed(window, "rem", "remote")
             with user:
-                window.open_selected()
+                window.search_view.open_selected()
             ((words, file),) = opened.commands
             assert words[:2] == ["code", "-g"]
             assert Path(file).read_text() == "server text of remote"
@@ -1213,7 +1199,7 @@ class TestRemote:
                 window.toggle_remote()
             await typed(window, "rem", "remote")
             with user:
-                window.open_selected()
+                window.search_view.open_selected()
             ((words, file),) = opened.commands
             assert Path(file).name.startswith("plan-1-2-")
             assert Path(file).suffix == ".txt"
@@ -1234,7 +1220,7 @@ class TestRemote:
                 window.toggle_remote()
             await typed(window, "bar", "bare")
             with user:
-                window.open_selected()
+                window.search_view.open_selected()
             await user.should_see("sent no text of this source")
             assert opened.commands == []
 
@@ -1248,7 +1234,7 @@ class TestRemote:
             with user:
                 window.toggle_remote()
             await typed(window, "oth", "other")
-            assert ">sent</span>" in window.preview.content
+            assert ">sent</span>" in window.search_view.preview.content
 
         simulate(with_server(), test, tmp_path, connect=lambda: server)
 
@@ -1260,13 +1246,13 @@ class TestRemote:
         async def test(user: User, window: app.Window) -> None:
             with user:
                 window.toggle_remote()
-            window.question.set_value("first?")
-            await window.ask()
+            window.chat_view.question.set_value("first?")
+            await window.chat_view.ask()
             first = server._chunks[0]
             server.text_of = lambda chunk: None
             with user:
-                window.show_source(first)
-            assert ">server</span>" in window.source_preview.content
+                window.chat_view.show_source(first)
+            assert ">server</span>" in window.chat_view.source_preview.content
             with user:
                 window.open_in_editor(first)
             await user.should_not_see("no link")
@@ -1279,14 +1265,14 @@ class TestRemote:
         session.answer = answered([chunk("alpha")])
 
         async def test(user: User, window: app.Window) -> None:
-            window.question.set_value("local?")
-            await window.ask()
+            window.chat_view.question.set_value("local?")
+            await window.chat_view.ask()
             assert session.asked
             with user:
                 window.toggle_remote()
             await user.should_not_see("local?")
-            window.question.set_value("remote?")
-            await window.ask()
+            window.chat_view.question.set_value("remote?")
+            await window.chat_view.ask()
             assert server.asked
 
         simulate(session, test, tmp_path, connect=lambda: server)
@@ -1383,8 +1369,8 @@ class TestFilters:
 
         async def test(user: User, window: app.Window) -> None:
             window.types, window.labels = ["doc"], ["hwe"]
-            window.question.set_value("why?")
-            await window.ask()
+            window.chat_view.question.set_value("why?")
+            await window.chat_view.ask()
             assert seen[0]["type"] == ["doc"]
             assert seen[0]["label"] == ["hwe"]
 
@@ -1567,9 +1553,9 @@ class TestChooseTree:
             with user:
                 await window.open_tree(tmp_path / "gone")
             await user.should_see("is no folder")
-            window.tree_path.set_value("  ")
+            window.trees_view.tree_path.set_value("  ")
             with user:
-                await window._open_typed()
+                await window.trees_view._open_typed()
             assert made == []
 
         simulate(FakeSession(), test, tmp_path, open_session=self.opener(made))
@@ -1631,7 +1617,7 @@ class TestChooseTree:
                 await asyncio.sleep(0.02)
             assert made == [tmp_path]
             with user:
-                await window.browse()
+                await window.trees_view.browse()
             assert made == [tmp_path]
 
         simulate(
@@ -1698,8 +1684,8 @@ class TestSteps:
         session.answer = ask
 
         async def test(user: User, window: app.Window) -> None:
-            window.question.set_value("why?")
-            asking = asyncio.create_task(window.ask())
+            window.chat_view.question.set_value("why?")
+            asking = asyncio.create_task(window.chat_view.ask())
             # The step shows with its time, and the time in all moves.
             await user.should_see("Choosing 10 of 50 chunks ·", retries=50)
             await user.should_see("s in all")
@@ -1727,8 +1713,8 @@ class TestSteps:
         session.answer = ask
 
         async def test(user: User, window: app.Window) -> None:
-            window.question.set_value("why?")
-            await window.ask()
+            window.chat_view.question.set_value("why?")
+            await window.chat_view.ask()
             await user.should_see("Streamed first.")
             await user.should_not_see("Checking the claims...")
 
@@ -1758,7 +1744,7 @@ class TestTrees:
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
             session._fail_index = "no space"
-            await window.refresh()
+            await window.trees_view.refresh()
             await user.should_see("Error building the index: no space")
 
         simulate(session, test, tmp_path)
@@ -2004,7 +1990,7 @@ class TestSetup:
         completion = FakeTarget("completion", unused)
 
         async def test(user: User, window: app.Window) -> None:
-            await window.show_setup()
+            await window.setup_view.show_setup()
             await user.should_see(
                 "installed, /data/zsh, but zsh does not read it",
                 marker="setup-state-completion",
@@ -2022,7 +2008,7 @@ class TestSetup:
         completion = FakeTarget("completion")
 
         async def test(user: User, window: app.Window) -> None:
-            await window.show_setup()
+            await window.setup_view.show_setup()
             with user:
                 user.find(marker="setup-install-completion").click()
             await user.should_see(
@@ -2051,8 +2037,8 @@ class TestSetup:
         nvim = FakeTarget("nvim", installs.State(True, str(place)))
 
         async def test(user: User, window: app.Window) -> None:
-            window._setup_said["nvim"] = [f"Wrote {place}/ish.lua"]
-            await window.show_setup()
+            window.setup_view._setup_said["nvim"] = [f"Wrote {place}/ish.lua"]
+            await window.setup_view.show_setup()
             await user.should_see(
                 "installed, ~/.local/share/nvim", marker="setup-state-nvim"
             )
@@ -2080,10 +2066,10 @@ class TestSetup:
         service = FakeTarget("service", fail="Add a tree first: ish service add PATH")
 
         async def test(user: User, window: app.Window) -> None:
-            await window.show_setup()
-            window._setup_said["service"] = ["what an earlier step said"]
+            await window.setup_view.show_setup()
+            window.setup_view._setup_said["service"] = ["what an earlier step said"]
             with user:
-                await window.setup_action(service)
+                await window.setup_view.setup_action(service)
             await user.should_see("Add a tree first")
             await user.should_see("not installed", marker="setup-state-service")
             await user.should_not_see(marker="setup-said-service")
@@ -2097,7 +2083,7 @@ class TestSetup:
             state_path=tmp_path / "gui.json",
             service_manager=FakeService(),
         )
-        assert window._targets is installs.targets
+        assert window.setup_view._targets is installs.targets
 
 
 class TestService:
@@ -2111,7 +2097,7 @@ class TestService:
 
     async def shown(self, user: User, window: app.Window) -> None:
         window.tabs.set_value("service")
-        await window.show_service()
+        await window.service_view.show_service()
 
     def test_the_state_and_the_buttons_it_allows(self, home: Path) -> None:
         manager = FakeService()
@@ -2121,10 +2107,12 @@ class TestService:
             await user.should_see("Not installed", marker="service-state")
             await user.should_see("No tree yet")
             # A service with no tree kept the home directory of the user.
-            assert not window._service_buttons["install"].enabled
+            assert not window.service_view._service_buttons["install"].enabled
             with user:
-                await window.change_served(add=[str(home / "fw")])
-            enabled = {a: b.enabled for a, b in window._service_buttons.items()}
+                await window.service_view.change_served(add=[str(home / "fw")])
+            enabled = {
+                a: b.enabled for a, b in window.service_view._service_buttons.items()
+            }
             assert enabled == {
                 "install": True,
                 "uninstall": False,
@@ -2138,9 +2126,9 @@ class TestService:
                     break
                 await asyncio.sleep(0.02)
             assert manager.calls == [("install", "/usr/bin")]
-            await window.show_service()
+            await window.service_view.show_service()
             await user.should_see("Installed, running", marker="service-state")
-            assert window._service_buttons["stop"].enabled
+            assert window.service_view._service_buttons["stop"].enabled
 
         simulate(FakeSession(), test, home, service_manager=manager)
 
@@ -2150,11 +2138,11 @@ class TestService:
 
         async def test(user: User, window: app.Window) -> None:
             with user:
-                await window.change_served(add=[str(home / "fw")])
+                await window.service_view.change_served(add=[str(home / "fw")])
             await user.should_see(
                 "Installed, running, does not start at login", marker="service-state"
             )
-            assert window._service_buttons["install"].enabled
+            assert window.service_view._service_buttons["install"].enabled
 
         simulate(FakeSession(), test, home, service_manager=manager)
 
@@ -2164,7 +2152,7 @@ class TestService:
         async def test(user: User, window: app.Window) -> None:
             await self.shown(user, window)
             await user.should_see("Installed, stopped", marker="service-state")
-            assert window._service_buttons["start"].enabled
+            assert window.service_view._service_buttons["start"].enabled
 
         simulate(FakeSession(), test, home, service_manager=manager)
 
@@ -2173,7 +2161,7 @@ class TestService:
 
         async def test(user: User, window: app.Window) -> None:
             with user:
-                await window.service_action("start")
+                await window.service_view.service_action("start")
             await user.should_see("no systemd")
 
         simulate(FakeSession(), test, home, service_manager=manager)
@@ -2197,7 +2185,7 @@ class TestService:
         async def test(user: User, window: app.Window) -> None:
             await self.shown(user, window)
             with user:
-                await window.change_served(add=[str(window.session.path)])
+                await window.service_view.change_served(add=[str(window.session.path)])
             await user.should_see("not kept current", marker="served-state")
             assert manager.calls == [("restart",)]
             user.find(marker="served-refresh").click()
@@ -2218,16 +2206,16 @@ class TestService:
     def test_a_typed_folder_is_added_and_a_wrong_one_refused(self, home: Path) -> None:
         async def test(user: User, window: app.Window) -> None:
             await self.shown(user, window)
-            window.serve_path.set_value(str(home / "gone"))
+            window.service_view.serve_path.set_value(str(home / "gone"))
             with user:
-                await window._serve_typed()
+                await window.service_view._serve_typed()
             await user.should_see("is no folder")
-            window.serve_path.set_value("  ")
+            window.service_view.serve_path.set_value("  ")
             with user:
-                await window._serve_typed()
-            window.serve_path.set_value(str(home / "fw"))
+                await window.service_view._serve_typed()
+            window.service_view.serve_path.set_value(str(home / "fw"))
             with user:
-                await window._serve_typed()
+                await window.service_view._serve_typed()
             assert services.served() == [home / "fw"]
 
         simulate(FakeSession(), test, home)
@@ -2262,7 +2250,7 @@ class TestService:
                 await asyncio.sleep(0.02)
             assert services.served() == [home / "fw"]
             with user:
-                await window._serve_browse()
+                await window.service_view._serve_browse()
 
         simulate(FakeSession(), test, home, choose_folder=choose, native=True)
 
@@ -2275,11 +2263,11 @@ class TestService:
                 return super().state()
 
         async def test(user: User, window: app.Window) -> None:
-            await window._service_tick()
+            await window.service_view._service_tick()
             assert reads == []
             window.tabs.set_value("service")
             before = len(reads)
-            await window._service_tick()
+            await window.service_view._service_tick()
             assert len(reads) > before
 
         simulate(FakeSession(), test, home, service_manager=Counted())
@@ -2289,7 +2277,7 @@ class TestService:
     ) -> None:
         monkeypatch.setattr(services, "manager", lambda: "the manager")
         window = app.Window(FakeSession(), config_path=tmp_path / "c.toml")
-        assert window._services == "the manager"
+        assert window.service_view._services == "the manager"
 
 
 class Desk:
@@ -2366,7 +2354,7 @@ class TestSignIn:
 
         async def test(user: User, window: app.Window) -> None:
             with user:
-                window.sign_in()
+                window.trees_view.sign_in()
             await until_seen(user, "sign-in-user")
             await user.should_see("Sign in to docs.example.invalid")
             # One method needs no choice, so its field stays hidden.
@@ -2392,7 +2380,7 @@ class TestSignIn:
 
         async def test(user: User, window: app.Window) -> None:
             with user:
-                window.sign_in()
+                window.trees_view.sign_in()
             await until_seen(user, "sign-in-user")
             user.find(marker="sign-in-user").type("dave")
             user.find(marker="sign-in-password").type("wrong")
@@ -2412,7 +2400,7 @@ class TestSignIn:
 
         async def test(user: User, window: app.Window) -> None:
             with user:
-                window.sign_in()
+                window.trees_view.sign_in()
             await until_seen(user, "sign-in-user")
             assert window_field(user, "sign-in-method").visible
             user.find(marker="sign-in-go").click()
@@ -2436,7 +2424,7 @@ class TestSignIn:
     ) -> None:
         async def test(user: User, window: app.Window) -> None:
             with user:
-                window.sign_in()
+                window.trees_view.sign_in()
             for _ in range(100):
                 try:
                     await user.should_see(said, retries=1)
@@ -2453,7 +2441,7 @@ class TestSignIn:
 
         async def test(user: User, window: app.Window) -> None:
             with user:
-                window.sign_in()
+                window.trees_view.sign_in()
             for _ in range(100):
                 try:
                     await user.should_see("Cannot reach the server", retries=1)
@@ -2497,14 +2485,14 @@ class TestSignIn:
         opened: list[int] = []
 
         async def test(user: User, window: app.Window) -> None:
-            window.sign_in = lambda: opened.append(1)
+            window.trees_view.sign_in = lambda: opened.append(1)
             with user:
                 window.toggle_remote()
             # Let the search that switching starts end, so this one runs.
             await asyncio.sleep(0.2)
-            await window.search_now("rem")
-            window.question.set_value("why?")
-            await window.ask()
+            await window.search_view.search_now("rem")
+            window.chat_view.question.set_value("why?")
+            await window.chat_view.ask()
             assert len(opened) == 2
 
         simulate(with_server(), test, tmp_path, connect=lambda: server)
@@ -2513,7 +2501,7 @@ class TestSignIn:
         desk = Desk(signed=SignedIn("dave", 2_000_000_000.0))
 
         async def test(user: User, window: app.Window) -> None:
-            await window.show_server()
+            await window.trees_view.show_server()
             await user.should_see("Signed in to docs.example.invalid as dave until")
             user.find(marker="server-sign-in").click()
             await until_seen(user, "sign-in-title")
@@ -2527,7 +2515,7 @@ class TestSignIn:
                 await asyncio.sleep(0.02)
             await user.should_see("Signed out of docs.example.invalid.", retries=20)
             assert not window.remote_on
-            await window.show_server()
+            await window.trees_view.show_server()
             await user.should_see("Not signed in to docs.example.invalid.")
 
         simulate(
@@ -2540,7 +2528,7 @@ class TestSignIn:
 
     def test_a_login_that_cannot_be_read_says_why(self, tmp_path: Path) -> None:
         async def test(user: User, window: app.Window) -> None:
-            await window.show_server()
+            await window.trees_view.show_server()
             await user.should_see("Cannot read the login: The token file is not JSON.")
 
         simulate(
@@ -2550,7 +2538,7 @@ class TestSignIn:
     def test_sign_out_with_no_token_says_so(self, tmp_path: Path) -> None:
         async def test(user: User, window: app.Window) -> None:
             with user:
-                await window.sign_out()
+                await window.trees_view.sign_out()
             await user.should_see(
                 "No login token of docs.example.invalid is kept here."
             )
@@ -2563,14 +2551,14 @@ class TestSignIn:
 
         async def test(user: User, window: app.Window) -> None:
             with user:
-                await window.sign_out()
+                await window.trees_view.sign_out()
             await user.should_see("Cannot sign out: no file")
 
         simulate(with_server(), test, tmp_path, make_login=refuse)
 
     def test_no_server_named_shows_no_sign_in(self, tmp_path: Path) -> None:
         async def test(user: User, window: app.Window) -> None:
-            await window.show_server()
+            await window.trees_view.show_server()
             await user.should_see("No server is set.")
             await user.should_not_see(marker="server-sign-in")
 
@@ -3194,7 +3182,7 @@ class TestSetupSteps:
 
         async def test(user: User, window: app.Window) -> None:
             with user:
-                await window.show_setup()
+                await window.setup_view.show_setup()
             await user.should_see("No server.")
             await user.should_see("The check failed: down")
             user.find(marker="step-typed-server").type("https://ish.example.com/mcp")
@@ -3218,7 +3206,7 @@ class TestSetupSteps:
 
         async def test(user: User, window: app.Window) -> None:
             with user:
-                await window.show_setup()
+                await window.setup_view.show_setup()
             user.find(marker="step-apply-server").click()
             await user.should_see("Not done: no way")
 
@@ -3236,5 +3224,9 @@ class TestSetupSteps:
             config_path=tmp_path / "config.toml",
             state_path=tmp_path / "gui.json",
         )
-        assert [s.name for s in window._steps] == ["embedding", "answers", "server"]
-        assert window._load().remote == ""
+        assert [s.name for s in window.setup_view._steps] == [
+            "embedding",
+            "answers",
+            "server",
+        ]
+        assert window.setup_view._load().remote == ""

@@ -282,6 +282,11 @@ class ChatView:
         self._source = None
         self.home.source_texts.clear()
 
+    def forget(self) -> None:
+        """Start a chat again, because its history is of the tree before."""
+        self.new_chat()
+        self.conversation = None
+
     def show_source(self, chunk: Chunk) -> None:
         """Show the text of a source in the sidebar, with a button that opens it."""
         self._source = chunk

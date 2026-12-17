@@ -133,7 +133,7 @@ class SearchView:
         chunks = home.session.chunks(text, stored=True)
         return [Match(c, 0.0) for c in chunks[: home.limit]], len(chunks)
 
-    def clear(self) -> None:
+    def forget(self) -> None:
         """Drop the query in flight, and show no result."""
         self._generation += 1
         self.show_results([], scored=False)

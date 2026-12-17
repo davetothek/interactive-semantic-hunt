@@ -220,7 +220,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/copies.py` | Where a source opens: its file, its own program, or a private copy of the text a server sent |
 | Interface | `src/ish/interfaces/worker.py` | `DaemonWorker`, the one search thread of the TUI and the GUI |
 | Interface | `src/ish/interfaces/gui/app.py` | NiceGUI window (`ish gui`): the page, the views it switches, the theme, and the state the views share |
-| Interface | `src/ish/interfaces/gui/home.py` | `Home`, what a view of the window may read and call |
+| Interface | `src/ish/interfaces/gui/home.py` | `Home`, what a view of the window may read and call, and `View`, what the window asks of each view |
 | Interface | `src/ish/interfaces/gui/search.py` | The Search view: a query, its results, and a preview |
 | Interface | `src/ish/interfaces/gui/chat.py` | The Chat view: questions, answers, and their sources |
 | Interface | `src/ish/interfaces/gui/trees.py` | The Trees view: the index of the tree, other trees, and the sign-in to the server |

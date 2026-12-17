@@ -8,21 +8,44 @@ method of the home.
 """
 
 from pathlib import Path
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from ish.domain.chunk import Chunk
 from ish.interfaces.python.session import Session
 from ish.interfaces.worker import DaemonWorker
 
+if TYPE_CHECKING:
+    # Names for the type checker alone. A window of this machine never
+    # loads the client of a server.
+    from ish.interfaces.python.api import Ish
+    from ish.interfaces.python.remote import RemoteIsh
+
+
+class View(Protocol):
+    """What the window asks of each view."""
+
+    def build(self) -> None:
+        """Add the widgets of the view to the page."""
+        ...
+
+    def forget(self) -> None:
+        """Put the view back to its empty state, for another tree or side."""
+        ...
+
 
 class Home(Protocol):
     """What a view of the window may read and call."""
 
-    session: Any
+    # The session of this machine. A view calls what ``Session`` leaves
+    # out: the path, the search, the listing, the status, the keepers,
+    # the index run, and the completion of a filter word.
+    session: "Ish"
     native: bool
     # The trees opened last, newest first. The first is the one open now.
     trees: list[str]
-    remote: Any
+    # The session of the server, set while ``remote_on`` holds. A view
+    # calls what ``Session`` leaves out: the host, the search, and a tool.
+    remote: "RemoteIsh"
     remote_on: bool
     status: Any
     # The icon bar of the views, whose value is the view shown.
@@ -59,6 +82,10 @@ class Home(Protocol):
 
     async def search_again(self) -> None:
         """Search again for the query of the Search view."""
+        ...
+
+    def forget_remote(self) -> None:
+        """Drop the client of the server, so the next read builds one again."""
         ...
 
     async def open_tree(self, tree: Path) -> None:
