@@ -32,6 +32,7 @@ from ish.domain.chunk import Chunk
 from ish.interfaces import chat_log
 from ish.interfaces.busy import Ticker
 from ish.interfaces.cli.terminal import MAX_WIDTH, grey, rendered, tui_theme
+from ish.interfaces.conversation import start_chat
 from ish.interfaces.copies import opening
 from ish.interfaces.format import display_path, format_chat
 from ish.interfaces.stream import StreamedAnswer
@@ -358,15 +359,14 @@ def converse(
     settings = session.settings
 
     def start(prior: str = "", conversation: str = "") -> Chat:
-        return Chat(
+        # The models are built above, so a missing one ends the chat at once.
+        return start_chat(
+            session,
             ask,
             brief=brief,
-            write_query=session.query_for,
-            budget_tokens=settings.chat_history_tokens,
-            query_tokens=settings.chat_query_tokens,
-            on_turn=chat_log.recorder(session),
             prior=prior,
             conversation=conversation,
+            prepared=True,
         )
 
     loop = _Loop(

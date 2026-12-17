@@ -22,7 +22,7 @@ from typing import Any
 from ish import bootstrap
 from ish.application.answer import Answer
 from ish.application.categories import TYPES
-from ish.application.chat import Turn
+from ish.application.chat import NothingToRead, Turn
 from ish.application.files import Files
 from ish.application.grepable import listing, parse_grepable
 from ish.application.progress import Progress
@@ -456,10 +456,7 @@ class IshTools:
         root = self._resolve(arguments.get("path"))
         limit = int(arguments.get("limit") or self._settings.limit)
 
-        try:
-            session, note = self._reading(root)
-        except ValueError as exc:
-            return str(exc)
+        session, note = self._reading(root)
         # The session reads `lang:cpp type:doc` out of the query itself,
         # so an editor can pass the line as typed.
         results = session.search(query, limit, **narrowing_of(arguments))
@@ -633,15 +630,23 @@ class IshTools:
         """Answer one turn of a chat about a tree, as the JSON of ``ask``.
 
         The reply adds ``chat``, the id that the next question passes,
-        and ``searched``, the queries this turn searched for.
+        and ``searched``, the queries this turn searched for. The chat
+        asks ``reach()`` itself, as every chat does: a tree that reaches
+        no index fails the call, and a partial answer gives ``note``.
         """
         root = self._resolve(arguments.get("path"))
-        session, note = self._reading(root)
-        named, turn = self._chats.turn(session, arguments, chat_narrowing(arguments))
+        session = self._session_for(root)
+        self._keep_current(root, session)
+        try:
+            named, turn = self._chats.turn(
+                session, arguments, chat_narrowing(arguments)
+            )
+        except NothingToRead as exc:
+            raise ValueError(str(exc)) from None
         reply = chat_reply(
             named, turn, session.link, session.kind_of, base=root, files=session.files
         )
-        return json.dumps(_noted(reply, note), ensure_ascii=False)
+        return json.dumps(_noted(reply, turn.note), ensure_ascii=False)
 
     def chats(self, arguments: Mapping[str, Any]) -> str:
         """List the chats kept of a tree, or give one in full, as JSON."""
@@ -737,13 +742,14 @@ class IshTools:
         address of a source is for its operator.
         """
         root = self._resolve(arguments.get("path"))
-        session = self._session_for(root)
+        session, note = self._reading(root)
         kind = str(arguments.get("kind") or "")
         entries = session.listing(kind, **narrowing_of(arguments), stored=True)
         if over_http:
             for entry in entries:
                 entry.pop("where", None)
-        return json.dumps({"kind": kind, "entries": entries}, ensure_ascii=False)
+        reply = {"kind": kind, "entries": entries}
+        return json.dumps(_noted(reply, note), ensure_ascii=False)
 
     def index_status(self, arguments: Mapping[str, Any]) -> str:
         """Report what the stored index holds for a path.
@@ -896,7 +902,7 @@ class IshTools:
                         "kind, symbol, language, score, link, and text, and "
                         "'terms' gives the meaning of each acronym the texts "
                         "use, with the chunk that spells it out. The text is "
-                        "empty for a chunk the server cannot read."
+                        "empty for a chunk the server cannot read." + NOTE_IN_JSON
                     ),
                     schema={
                         "type": "object",
@@ -925,6 +931,17 @@ class IshTools:
         return offered
 
 
+# What a reply says about a tree with no index, in the description of
+# each tool that reads one.
+NO_INDEX_TEXT = (
+    " A tree with no index fails the call with a text that says how to "
+    "make one. A tree with no index beside an indexed source of the "
+    "'sources' option answers from that source alone, a partial answer, "
+    "and says so"
+)
+NOTE_IN_JSON = NO_INDEX_TEXT + " in 'note'."
+
+
 def search_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
     """Describe ``search_code``, which *handler* answers."""
     return Tool(
@@ -938,7 +955,7 @@ def search_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
             "question will not appear in the code. A result is a "
             "pointer, not evidence: read the text of a chunk before you "
             "state what it says. Pass format 'text' to get the start of "
-            "each chunk."
+            "each chunk." + NO_INDEX_TEXT + " on the last line, after the results."
         ),
         schema={
             "type": "object",
@@ -977,7 +994,7 @@ def ask_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
             "follows from its sources but no source states it. "
             "'unconfirmed' lists the claims that failed the check: they "
             "are no fact, so do not repeat them as one. Use it "
-            "for questions such as 'how is the watchdog configured'."
+            "for questions such as 'how is the watchdog configured'." + NOTE_IN_JSON
         ),
         schema={
             "type": "object",
@@ -1048,7 +1065,7 @@ def listing_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
             "with how many chunks it holds. Use it to learn which values "
             "the label and type filters take. Returns JSON: 'entries' "
             "gives each name and its count, and a source also gives its "
-            "server, revision, and labels. The filters narrow the count."
+            "server, revision, and labels. The filters narrow the count." + NOTE_IN_JSON
         ),
         schema={
             "type": "object",
@@ -1219,7 +1236,7 @@ def chat_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
             "'chat' out to start a chat. With 'more', the reply is the "
             "full answer of the last question, from what that answer "
             "read. The server keeps the last "
-            f"{MAX_CHATS} chats in memory, and none on disk."
+            f"{MAX_CHATS} chats in memory, and none on disk." + NOTE_IN_JSON
         ),
         schema={
             "type": "object",

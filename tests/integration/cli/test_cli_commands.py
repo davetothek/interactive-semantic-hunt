@@ -411,7 +411,12 @@ class TestATreeWithNoIndex:
 
     @pytest.mark.parametrize(
         "argv",
-        [["search", "watchdog"], ["ask", "what resets the board?"], ["chat"]],
+        [
+            ["search", "watchdog"],
+            ["ask", "what resets the board?"],
+            ["chat"],
+            ["list", "types"],
+        ],
     )
     def test_the_line_says_so_and_writes_no_file(
         self, project: Path, caplog, argv: list[str]
@@ -462,6 +467,15 @@ class TestATreeBesideAnIndexedPlace:
         assert "Penguin" in capsys.readouterr().out
         assert no_index(tree.resolve()) in _warnings(caplog)
         assert new_files(tmp_path / "idx", before) == set()
+
+    def test_a_listing_of_the_place_exits_3(self, world, caplog, capsys) -> None:
+        from ish.application.index import no_index
+
+        tree, flags = world
+        capsys.readouterr()
+        assert main(["list", "types", str(tree), *flags]) == 3
+        assert "doc" in capsys.readouterr().out
+        assert no_index(tree.resolve()) in _warnings(caplog)
 
     def test_an_answer_from_the_place_exits_3(
         self, world, caplog, monkeypatch, capsys

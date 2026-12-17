@@ -52,12 +52,20 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   text in `missing` and what the sources beside it hold in `beside`.
   A caller shows what the session gives, and decides nothing again.
 - `Ish.reach()` alone decides a partial answer: a tree with no index,
-  read through the indexed sources beside it. Every interface asks it.
+  read through the indexed sources beside it. Every front end that
+  searches, answers, chats, or lists asks it, and shows what it gives.
   A partial answer gives the results of those sources and the shared
-  text with them: the CLI on stderr with exit 3, the picker and the
-  window in their status, `search_code` as its last line, and `ask`,
-  `chat`, and `sources` as `note`. A reach with no source gives the
-  text alone: exit 1 on the CLI, and a tool error on MCP.
+  text with them: the CLI on stderr with exit 3, the picker as a notice,
+  the window after its count, `search_code` as its last line, and
+  `ask`, `chat`, `sources`, and `list` as `note`. A reach with no
+  source gives the text alone: exit 1 on the CLI, and a tool error on
+  every MCP tool that reads, `search_code` included.
+- Every chat starts through `conversation.start_chat()`: the GUI, the
+  chat window of the terminal, the line chat, and the `chat` tool. The
+  `Chat` use case asks the reach before each turn. A tree that reaches
+  nothing raises `NothingToRead` before any search or model call, and a
+  partial answer carries the text in the `note` of its turn. A window
+  shows `Reply.shown`, the reply with its note.
 
 ## CLI
 

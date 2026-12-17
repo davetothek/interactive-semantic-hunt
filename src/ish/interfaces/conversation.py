@@ -4,7 +4,9 @@ The GUI and the chat of the TUI show the sources of a reply in a list of
 their own, so the text of a reply lists none. A full reply shows a block
 at a time as the model writes it, and what the model does shows until
 the first block. The chat itself is the ``Chat`` use case, which the
-line mode of ``ish chat`` runs too.
+line mode of ``ish chat`` and the ``chat`` tool run too. Each of them
+starts it through ``start_chat()``, so each asks ``reach()`` of the
+session the same way.
 
 ``reply`` and ``more`` run on the thread of the caller, which waits for
 the model. ``write`` and ``step`` are called on that thread, so a window
@@ -16,12 +18,57 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ish.application.answer import Answer
-from ish.application.chat import Chat, Reading, Turn
+from ish.application.chat import Ask, Chat, NothingToRead, Reading, Turn
 from ish.application.ports.chat_store import StoredChat
 from ish.domain.chunk import Chunk
 from ish.interfaces import chat_log
 from ish.interfaces.format import format_chat
 from ish.interfaces.stream import StreamedAnswer
+
+
+def start_chat(
+    session: Any,
+    ask: Ask,
+    *,
+    brief: bool,
+    prior: str = "",
+    conversation: str = "",
+    prepared: bool = False,
+) -> Chat:
+    """Start a chat on *session* that answers through *ask*.
+
+    Every chat front end starts its chat here: the GUI, the chat window
+    of the terminal, the line chat, and the ``chat`` tool. Each turn
+    asks ``reach()`` of the session first. A tree that reaches no index
+    raises ``NothingToRead`` with the shared text, and a partial answer
+    carries that text as the note of its turn. Build the models of the
+    session after the first reach and before the first search, so a
+    tree with no index says so before a missing model does. *prepared*
+    says the caller built them already.
+    """
+    settings = session.settings
+    built = [prepared]
+
+    def reach() -> str | None:
+        found = session.reach()
+        if found.empty:
+            raise NothingToRead(found.missing)
+        if not built[0]:
+            session.prepare(brief)
+            built[0] = True
+        return found.missing
+
+    return Chat(
+        ask,
+        brief=brief,
+        write_query=session.query_for,
+        budget_tokens=settings.chat_history_tokens,
+        query_tokens=settings.chat_query_tokens,
+        on_turn=chat_log.recorder(session),
+        prior=prior,
+        conversation=conversation,
+        reach=reach,
+    )
 
 
 def _no_link(_chunk: Chunk) -> str:
@@ -35,11 +82,20 @@ def _quiet(_text: str) -> None:
 
 @dataclass(frozen=True, slots=True)
 class Reply:
-    """The Markdown of one reply, its sources by number, and what it searched."""
+    """The Markdown of one reply, its sources by number, and what it searched.
+
+    *note* is the text of a partial answer, which a window shows beside it.
+    """
 
     text: str
     cited: list[Chunk]
     searched: tuple[str, ...] = ()
+    note: str | None = None
+
+    @property
+    def shown(self) -> str:
+        """Return the Markdown a window shows: the reply, then its note."""
+        return self.text if self.note is None else f"{self.text}\n\n> {self.note}"
 
 
 @dataclass
@@ -75,7 +131,8 @@ class Conversation:
         """Answer *question* in the light of the chat so far.
 
         Give *write* the text shown so far each time a block comes, and
-        *step* what the model does until the first block.
+        *step* what the model does until the first block. Raise
+        ``NothingToRead`` with the shared text for a tree with no index.
         """
         return self._run(question, lambda chat: chat.ask(question), write, step)
 
@@ -95,16 +152,10 @@ class Conversation:
 
     def _begin(self, prior: str = "", conversation: str = "") -> Chat:
         """Start the chat, kept as it goes, and going on with *prior* when given."""
-        session = self.session
-        session.prepare(self.brief)
-        settings = session.settings
-        return Chat(
+        return start_chat(
+            self.session,
             self._answer,
             brief=self.brief,
-            write_query=session.query_for,
-            budget_tokens=settings.chat_history_tokens,
-            query_tokens=settings.chat_query_tokens,
-            on_turn=chat_log.recorder(session),
             prior=prior,
             conversation=conversation,
         )
@@ -172,7 +223,7 @@ class Conversation:
             kept = session.text_of(chunk)
             if kept:
                 self._texts[chunk] = kept
-        return Reply(text, cited, turn.searched)
+        return Reply(text, cited, turn.searched, turn.note)
 
     def _answer(self, asked: str, reading: Reading, short: bool) -> Answer:
         """Ask the session, with each block of a full answer to the stream."""

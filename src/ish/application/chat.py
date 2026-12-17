@@ -81,7 +81,9 @@ class Turn:
     """One question of a chat, its answer, and the text the model read.
 
     *searched* holds the queries the first search ran, and is empty when
-    the answer ran no search.
+    the answer ran no search. *note* is the text of a partial answer:
+    the tree has no index, and the answer comes from the sources beside
+    it.
     """
 
     question: str
@@ -89,6 +91,7 @@ class Turn:
     asked: str
     brief: bool
     searched: tuple[str, ...] = ()
+    note: str | None = None
 
 
 # Answer the text the model reads, find the sources as the reading says,
@@ -100,6 +103,19 @@ WriteQuery = Callable[[str, str], str]
 
 # Hear of each turn as it ends: the id of the chat, and every turn so far.
 OnTurn = Callable[[str, tuple[Turn, ...]], None]
+
+# Return the text of a partial answer, or None for a full one. Raise
+# NothingToRead when the tree of the chat reaches no index.
+Reach = Callable[[], str | None]
+
+
+class NothingToRead(LookupError):
+    """Say that the tree of a chat reaches no index, so no model is asked."""
+
+
+def _full() -> str | None:
+    """Reach an index whole: a chat with no question to ask about it."""
+    return None
 
 
 class Chat:
@@ -116,6 +132,7 @@ class Chat:
         on_turn: OnTurn | None = None,
         prior: str = "",
         conversation: str = "",
+        reach: Reach = _full,
     ) -> None:
         """Answer through *ask*, briefly unless *brief* is False.
 
@@ -123,9 +140,12 @@ class Chat:
         for a follow-up with the query *write_query* writes, when it is
         given, from at most *query_tokens* of the history. Give
         *on_turn* each turn as it ends. *prior* is the history of a chat
-        that this one goes on with, under the id *conversation*.
+        that this one goes on with, under the id *conversation*. Ask
+        *reach* before each answer, so a tree with no index sends no
+        question to a model, and a partial answer carries its note.
         """
         self._ask = ask
+        self._reach = reach
         self._write_query = write_query
         self.brief = brief
         self._budget = budget_tokens * CHARS_PER_TOKEN
@@ -156,11 +176,13 @@ class Chat:
 
         Search for a follow-up as ``_queries`` says, and offer the chunks
         the last answer cited beside the results. Raise ``ValueError``
-        for an empty question.
+        for an empty question, and ``NothingToRead`` for a tree with no
+        index, before anything is searched or asked.
         """
         question = question.strip()
         if not question:
             raise ValueError("The question is empty.")
+        note = self._reach()
         previous = self.last
         queries = (question,)
         carry: tuple[Chunk, ...] = ()
@@ -169,7 +191,7 @@ class Chat:
             carry = cited(previous.answer)
         asked = self._with_history(question)
         answer = self._ask(asked, Reading(queries, carry, **self._same()), self.brief)
-        turn = Turn(question, answer, asked, self.brief, queries)
+        turn = Turn(question, answer, asked, self.brief, queries, note)
         self._turns.append(turn)
         self._heard()
         return turn
@@ -185,10 +207,11 @@ class Chat:
         last = self.last
         if last is None:
             raise LookupError("There is no answer yet. Ask a question first.")
+        note = self._reach()
         answer = self._ask(
             last.asked, Reading(only=last.answer.sources, **self._same()), False
         )
-        turn = Turn(last.question, answer, last.asked, False)
+        turn = Turn(last.question, answer, last.asked, False, note=note)
         self._turns[-1] = turn
         self._heard()
         return turn

@@ -29,9 +29,14 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   source beside the tree no longer counts as the index of the tree.
   `index_status` names what such a source holds on a line of its own.
 - For a tree with no index beside an indexed source, the MCP tools
-  `search_code`, `ask`, `chat`, and `sources` answer from the source, as
-  the CLI does, and say that the tree itself has no index: in the last
-  line of `search_code`, and in the `note` of the JSON reply.
+  `search_code`, `ask`, `chat`, `sources`, and `list` answer from the
+  source, as the CLI does, and say that the tree itself has no index:
+  in the last line of `search_code`, and in the `note` of the JSON
+  reply. For a tree that reaches no index, each of them fails the call
+  with that text. `ish list` exits with 1 and 3 as a search does.
+- The chat of the GUI and the chat window of `ish chat` show the note
+  of a partial answer under each reply. For a tree that reaches no
+  index they show the text, and ask no language model.
 
 ## 0.19.1 - 2026-12-16
 

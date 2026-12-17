@@ -782,6 +782,41 @@ class TestChat:
 
         simulate(session, test, tmp_path, start=opened)
 
+    def test_a_partial_answer_shows_the_note(self, tmp_path: Path) -> None:
+        """The chat answered from a place beside a tree with no index, silently."""
+        session = FakeSession(stored=False, beside=True)
+        session.answer = answered([chunk("alpha")])
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            window.question.set_value("what resets?")
+            await window.ask()
+            await user.should_see("The watchdog resets the chip.", retries=50)
+            reply = next(
+                e for e in user.find(kind=ui.markdown).elements if "chip" in e.content
+            )
+            assert reply.content.endswith(f"> {no_index(Path('/tree'))}")
+
+        simulate(session, test, tmp_path)
+
+    def test_a_tree_that_reaches_nothing_asks_no_model(self, tmp_path: Path) -> None:
+        session = FakeSession(stored=False)
+        session.answer = answered([chunk("alpha")])
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            window.question.set_value("what resets?")
+            await window.ask()
+            replies = [
+                e.content
+                for e in user.find(kind=ui.markdown).elements
+                if e.content == no_index(Path("/tree"))
+            ]
+            assert replies
+            assert session.asked == []
+
+        simulate(session, test, tmp_path)
+
     def test_a_name_with_underscores_keeps_them(self, tmp_path: Path) -> None:
         """A register such as IR_ISATR_AHT showed with its middle in italics."""
         session = FakeSession()
@@ -990,6 +1025,9 @@ class FakeRemote:
 
     def chat_store(self):
         return None
+
+    def reach(self) -> Reach:
+        return getattr(self, "reached", Reach())
 
     def query_for(self, question: str, history: str) -> str:
         return question
