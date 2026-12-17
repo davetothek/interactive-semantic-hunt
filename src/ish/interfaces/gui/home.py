@@ -7,6 +7,7 @@ reaches into another view: what two views do together goes through a
 method of the home.
 """
 
+from pathlib import Path
 from typing import Any, Protocol
 
 from ish.domain.chunk import Chunk
@@ -18,6 +19,9 @@ class Home(Protocol):
     """What a view of the window may read and call."""
 
     session: Any
+    native: bool
+    # The trees opened last, newest first. The first is the one open now.
+    trees: list[str]
     remote: Any
     remote_on: bool
     status: Any
@@ -45,6 +49,18 @@ class Home(Protocol):
 
     def filter_words(self) -> str:
         """Return the chosen filters as the words a query writes them in."""
+        ...
+
+    def set_remote(self, on: bool, *, keep: bool = True) -> None:
+        """Read the server when *on*, or this machine, and search again."""
+        ...
+
+    async def search_again(self) -> None:
+        """Search again for the query of the Search view."""
+        ...
+
+    async def open_tree(self, tree: Path) -> None:
+        """Read *tree* from now on, in place of the tree open now."""
         ...
 
     def ask_sign_in(self) -> None:

@@ -30,7 +30,6 @@ from pygments.lexers.special import TextLexer
 from pygments.util import ClassNotFound
 
 from ish.application.ports.chunk_source import ChunkSourceError
-from ish.application.progress import Progress
 from ish.domain.chunk import Chunk
 from ish.interfaces import doctor, editor, heartbeat, launcher, updates
 from ish.interfaces import install as installs
@@ -42,6 +41,7 @@ from ish.interfaces.gui import state as gui_state
 from ish.interfaces.gui.chat import ChatView
 from ish.interfaces.gui.home import needs_login
 from ish.interfaces.gui.search import SearchView
+from ish.interfaces.gui.trees import TreesView
 from ish.interfaces.icons import ICON
 from ish.interfaces.python.session import Session
 from ish.interfaces.worker import DaemonWorker
@@ -215,7 +215,6 @@ class Window:
         self._doctor = checks or doctor.run
         self._services = service_manager or services.manager()
         self._make_launcher = make_launcher or launcher.install_for
-        self._make_login = make_login or _login_desk
         self._launcher_at = launcher_at or launcher.placed
         self._open_session = open_session or _open_session
         self._choose_folder = choose_folder or _system_folder
@@ -250,8 +249,17 @@ class Window:
         self._filter_fields: list[Any] = []
         self.search_view = SearchView(self, debounce=delay / 1000)
         self.chat_view = ChatView(self)
+        self.trees_view = TreesView(
+            self,
+            make_login=make_login or _login_desk,
+            choose_folder=self._choose_folder,
+        )
         # The views, each of which answers for the names it holds.
-        self._views: tuple[Any, ...] = (self.search_view, self.chat_view)
+        self._views: tuple[Any, ...] = (
+            self.search_view,
+            self.chat_view,
+            self.trees_view,
+        )
 
     def __getattr__(self, name: str) -> Any:
         """Return the member *name* of the view that holds it."""
@@ -301,7 +309,7 @@ class Window:
                 with ui.tab_panel("chat").classes("h-full ish-view"):
                     self.chat_view.build()
                 with ui.tab_panel("trees").classes("h-full overflow-auto"):
-                    self._trees_view()
+                    self.trees_view.build()
                 with ui.tab_panel("service").classes("h-full overflow-auto"):
                     self._service_view()
                 with ui.tab_panel("setup").classes("h-full overflow-auto"):
@@ -362,7 +370,7 @@ class Window:
         ui.timer(0, self.load_filters, once=True)
         ui.timer(0, self.open_index, once=True)
         ui.timer(1, self.offer_launcher, once=True)
-        ui.timer(0, self.show_server, once=True)
+        ui.timer(0, self.trees_view.show_server, once=True)
         ui.timer(0, self.look_for_update, once=True)
         # A window that opens on the Setup view reports no change of view.
         ui.timer(0, self.show_setup, once=True)
@@ -441,42 +449,6 @@ class Window:
             entries = self.source.entries(name)
             names[name] = [str(entry["name"]) for entry in entries]
         return names
-
-    def _trees_view(self) -> None:
-        self.tree_title = ui.label(str(self.session.path)).classes("text-lg")
-        self.tree_status = ui.column().classes("w-full").mark("tree")
-        ui.button("Refresh", icon="refresh", on_click=self.refresh).props("no-caps")
-        ui.separator()
-        ui.label("Open a tree").classes("text-lg")
-        with ui.row().classes("w-full items-center no-wrap"):
-            self.tree_path = (
-                ui.input(placeholder="A folder on this machine")
-                .props("outlined dense")
-                .classes("grow")
-                .mark("tree-path")
-            )
-            self.tree_path.on("keydown.enter", self._open_typed)
-            ui.button("Open", on_click=self._open_typed).props("no-caps").mark(
-                "open-tree"
-            )
-            if self.native:
-                ui.button("Browse...", icon="folder_open", on_click=self.browse).props(
-                    "no-caps"
-                ).mark("browse")
-        ui.label("Recent").classes("ish-muted")
-        self.recent = ui.column().classes("w-full gap-0").mark("recent")
-        self._show_recent()
-        ui.separator()
-        ui.label("Server").classes("text-lg")
-        self.server_state = ui.label("").classes("ish-muted").mark("server-state")
-        self.server_buttons = ui.row().classes("gap-2")
-        with self.server_buttons:
-            ui.button("Sign in", icon="login", on_click=self.sign_in).props(
-                "no-caps outline"
-            ).mark("server-sign-in")
-            ui.button("Sign out", icon="logout", on_click=self.sign_out).props(
-                "no-caps outline"
-            ).mark("server-sign-out")
 
     def _service_view(self) -> None:
         self._service_buttons: dict[str, Any] = {}
@@ -665,80 +637,13 @@ class Window:
         self.note = reach.missing if reach.partial else None
         if reach.empty or not held:
             self.status.set_text(reach.missing or "The index holds no chunk yet.")
-            await self.show_tree_status()
+            await self.trees_view.show_tree_status()
             return
         await self.search_again()
-        await self.show_tree_status()
+        await self.trees_view.show_tree_status()
 
     def _held(self) -> list[Chunk]:
         return self.session.chunks(stored=True)
-
-    def _progress(self, loop: asyncio.AbstractEventLoop) -> Callable[[Progress], None]:
-        """Return a callback that shows each step of an index run."""
-
-        def report(step: Progress) -> None:
-            loop.call_soon_threadsafe(self.status.set_text, f"{step}...")
-
-        return report
-
-    async def refresh(self) -> None:
-        """Bring the index up to date again, and show what it holds.
-
-        The index of a server is the server's to refresh, so on the
-        server this reads its status again and changes nothing.
-        """
-        if not self.remote_on:
-            loop = asyncio.get_running_loop()
-            try:
-                await self.indexer.submit(
-                    loop, self.session.index, self._progress(loop)
-                )
-            except Exception as exc:
-                self.status.set_text(f"Error building the index: {exc}")
-                return
-            self.note = None
-            self.status.set_text("Ready")
-            await self.search_again()
-        await self.show_tree_status()
-
-    async def show_tree_status(self) -> None:
-        """Show what the index holds, and who keeps it current.
-
-        On the server, show the status the server writes of its tree.
-        """
-        loop = asyncio.get_running_loop()
-        if self.remote_on:
-            remote = self.remote
-            self.tree_title.set_text(f"{remote.host}, the tree of the server")
-            try:
-                text = await self.indexer.submit(loop, remote.read, "index_status", {})
-            except Exception as exc:
-                text = f"The server did not answer: {exc}"
-            self.tree_status.clear()
-            with self.tree_status:
-                ui.label(text).classes("font-mono whitespace-pre ish-muted")
-            return
-        status = await self.indexer.submit(loop, self.session.status)
-        keepers = await self.indexer.submit(loop, self.session.keepers)
-        self.tree_title.set_text(str(self.session.path))
-        self.tree_status.clear()
-        with self.tree_status:
-            ui.label(f"{status['chunks']} chunks in {status['files']} files").classes(
-                "ish-hit"
-            )
-            languages = status.get("languages") or {}
-            ui.label(
-                "  ".join(f"{name} {count}" for name, count in languages.items())
-            ).classes("ish-muted")
-            if not keepers.unkept:
-                ui.label("ish-serve keeps this index current.").classes("ish-muted")
-            elif keepers.kept:
-                ui.label(
-                    f"ish-serve keeps {len(keepers.kept)} of "
-                    f"{len(keepers.servers)} indexes current."
-                ).classes("ish-muted")
-            if status.get("missing"):
-                ui.label(str(status["missing"])).classes("ish-muted")
 
     # ------------------------------------------------------------------
     # The editor
@@ -755,7 +660,7 @@ class Window:
 
     def ask_sign_in(self) -> None:
         """Ask the person to sign in to the server."""
-        self.sign_in()
+        self.trees_view.sign_in()
 
     def open_in_editor(self, chunk: Chunk) -> None:
         """Open *chunk* where ``opening`` says it opens, or say why it cannot."""
@@ -906,157 +811,6 @@ class Window:
         heartbeat.nudge(tree)
         ui.notify(f"Asked {_short(tree)} to refresh.")
         await self.show_service()
-
-    # ------------------------------------------------------------------
-    # Sign-in
-    # ------------------------------------------------------------------
-
-    async def show_server(self) -> None:
-        """Say in the Trees view whether this machine is signed in to the server."""
-        if not self.session.settings.remote:
-            self.server_state.set_text(
-                "No server is set. Name one with remote in Settings."
-            )
-            self.server_buttons.set_visibility(False)
-            return
-        loop = asyncio.get_running_loop()
-
-        def read() -> tuple[str, Any]:
-            desk = self._make_login(self.session.settings)
-            return desk.host, desk.signed_in()
-
-        try:
-            host, signed = await self.lister.submit(loop, read)
-        except Exception as exc:
-            self.server_state.set_text(f"Cannot read the login: {exc}")
-            return
-        if signed is None:
-            self.server_state.set_text(f"Not signed in to {host}.")
-        else:
-            until = time.strftime("%Y-%m-%d %H:%M", time.localtime(signed.expires))
-            self.server_state.set_text(
-                f"Signed in to {host} as {signed.user} until {until}."
-            )
-
-    def sign_in(self) -> None:
-        """Sign in to the server that ``remote`` names, as ``ish remote login`` does.
-
-        Ask for a password only once the server takes one: it offers a
-        method, and ``password_problem`` allows it. Keep no password: the
-        field is cleared after each try. The login token goes where
-        ``ish remote login`` keeps it.
-        """
-        with ui.dialog() as dialog, ui.card().classes("w-96"):
-            title = ui.label("Sign in").classes("text-lg").mark("sign-in-title")
-            said = (
-                ui.label("Asking the server...")
-                .classes("ish-muted")
-                .mark("sign-in-said")
-            )
-            form = ui.column().classes("w-full gap-2")
-        dialog.open()
-        background_tasks.create(self._fill_sign_in(dialog, title, said, form))
-
-    async def _fill_sign_in(
-        self, dialog: Any, title: Any, said: Any, form: Any
-    ) -> None:
-        """Ask the server how a user signs in, and show the form it allows."""
-        loop = asyncio.get_running_loop()
-
-        def ask() -> tuple[Any, list[str], str]:
-            desk = self._make_login(self.session.settings)
-            return desk, desk.methods(), desk.password_problem()
-
-        try:
-            desk, methods, problem = await self.lister.submit(loop, ask)
-        except Exception as exc:
-            said.set_text(f"Cannot reach the server: {exc}")
-            return
-        title.set_text(f"Sign in to {desk.host}")
-        if not methods:
-            said.set_text(
-                f"{desk.host} offers no sign-in. Ask its operator for a token, "
-                "and set ISH_MCP_TOKEN."
-            )
-            return
-        if problem:
-            said.set_text(problem)
-            return
-        said.set_text("")
-        with form:
-            method = (
-                ui.select(methods, value=methods[0], label="Method")
-                .props("dense outlined")
-                .classes("w-full")
-                .mark("sign-in-method")
-            )
-            method.set_visibility(len(methods) > 1)
-            user = (
-                ui.input("User name")
-                .props("dense outlined autofocus")
-                .classes("w-full")
-                .mark("sign-in-user")
-            )
-            password = (
-                ui.input("Password", password=True, password_toggle_button=True)
-                .props("dense outlined")
-                .classes("w-full")
-                .mark("sign-in-password")
-            )
-            with ui.row().classes("w-full justify-end"):
-                ui.button("Cancel", on_click=dialog.close).props("flat no-caps")
-                go = ui.button("Sign in").props("no-caps").mark("sign-in-go")
-
-        async def submit() -> None:
-            name = (user.value or "").strip()
-            secret = password.value or ""
-            # The password lives in the field until this call alone.
-            password.set_value("")
-            if not name or not secret:
-                said.set_text("Give a user name and a password.")
-                return
-            go.disable()
-            try:
-                signed = await self.lister.submit(
-                    loop, desk.sign_in, method.value, name, secret
-                )
-            except Exception as exc:
-                said.set_text(str(exc))
-                return
-            finally:
-                del secret
-                go.enable()
-            dialog.close()
-            ui.notify(f"Signed in to {desk.host} as {signed.user}.")
-            background_tasks.create(self.show_server())
-            # The client of the server holds the token it was built with.
-            self.remote = None
-            self.set_remote(True)
-
-        go.on_click(submit)
-        password.on("keydown.enter", submit)
-
-    async def sign_out(self) -> None:
-        """Delete the login token of the server, and read this machine again."""
-        loop = asyncio.get_running_loop()
-
-        def out() -> tuple[str, bool]:
-            desk = self._make_login(self.session.settings)
-            return desk.host, desk.sign_out()
-
-        try:
-            host, removed = await self.lister.submit(loop, out)
-        except Exception as exc:
-            ui.notify(f"Cannot sign out: {exc}", type="negative", multi_line=True)
-            return
-        self.remote = None
-        if self.remote_on:
-            self.set_remote(False)
-        background_tasks.create(self.show_server())
-        if removed:
-            ui.notify(f"Signed out of {host}.")
-        else:
-            ui.notify(f"No login token of {host} is kept here.")
 
     # ------------------------------------------------------------------
     # Launcher
@@ -1392,27 +1146,6 @@ class Window:
     # Trees of this machine
     # ------------------------------------------------------------------
 
-    def _show_recent(self) -> None:
-        """List the trees opened last, each one click to open again."""
-        self.recent.clear()
-        with self.recent:
-            for tree in self.trees[1:]:
-                ui.item(tree, on_click=lambda t=tree: self.open_tree(Path(t))).props(
-                    "dense clickable"
-                ).classes("font-mono text-sm ish-line").mark("recent-tree")
-
-    async def _open_typed(self) -> None:
-        """Open the tree whose path the person typed."""
-        typed = (self.tree_path.value or "").strip()
-        if typed:
-            await self.open_tree(Path(typed).expanduser())
-
-    async def browse(self) -> None:
-        """Choose a tree with the folder picker of the system, and open it."""
-        chosen = await self._choose_folder(self.session.path)
-        if chosen is not None:
-            await self.open_tree(chosen)
-
     async def open_tree(self, tree: Path) -> None:
         """Search *tree* from now on, in place of the tree open now.
 
@@ -1436,9 +1169,9 @@ class Window:
         self.trees = [str(tree), *[t for t in self.trees if t != str(tree)]]
         del self.trees[RECENT_TREES:]
         self.remember()
-        self._show_recent()
+        self.trees_view.show_recent()
         self._show_remote()
-        self.tree_path.set_value("")
+        self.trees_view.tree_path.set_value("")
         ui.page_title(f"ish — {tree.name}")
         self._ready = self.stored = False
         self.note = None
@@ -1492,7 +1225,7 @@ class Window:
                 self.remote = self._connect()
             except ChunkSourceError as exc:
                 if needs_login(exc):
-                    self.sign_in()
+                    self.ask_sign_in()
                 else:
                     ui.notify(str(exc), type="negative", multi_line=True)
                 return
@@ -1511,7 +1244,7 @@ class Window:
             self.remember()
         search = self.search_view
         background_tasks.create(search.search_now(search.query.value or ""))
-        background_tasks.create(self.show_tree_status())
+        background_tasks.create(self.trees_view.show_tree_status())
 
     def _show_remote(self) -> None:
         """Show the side the views read, and name its tree or its server."""
@@ -1528,7 +1261,9 @@ class Window:
         self.place_menu.clear()
         with self.place_menu:
             if self.native:
-                ui.menu_item("Browse...", on_click=self.browse).mark("place-browse")
+                ui.menu_item("Browse...", on_click=self.trees_view.browse).mark(
+                    "place-browse"
+                )
             for tree in self.trees:
                 if not self.remote_on and tree == str(self.session.path):
                     continue
@@ -1541,7 +1276,7 @@ class Window:
     def _ask_path(self) -> None:
         """Show the field of the Trees view, where the person types a path."""
         self.tabs.set_value("trees")
-        self.tree_path.run_method("focus")
+        self.trees_view.tree_path.run_method("focus")
 
     # ------------------------------------------------------------------
     # Settings and theme
