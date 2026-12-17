@@ -9,10 +9,11 @@ machine that asks decides which model reads the text.
 """
 
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any, Protocol, runtime_checkable
 
-from ish.application.sources import Sources
 from ish.domain.chunk import Chunk
+from ish.domain.definition import Definition
 
 # The tools of a source that read and change nothing. A call that
 # changes the source, such as a refresh, does not travel.
@@ -21,6 +22,27 @@ READ_TOOLS = ("list_chunks", "list", "index_status", "complete_filter", "about")
 
 class ChunkSourceError(Exception):
     """Report a source that cannot be reached, refuses a call, or answers badly."""
+
+
+@dataclass(frozen=True, slots=True)
+class ChunkText:
+    """Hold one ranked chunk and the text it covers.
+
+    The text is empty when the chunk cannot be read, so the rank of
+    every other chunk stays as the search gave it.
+    """
+
+    chunk: Chunk
+    score: float
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class Sources:
+    """Hold the ranked chunks with their text, and the terms they use."""
+
+    chunks: tuple[ChunkText, ...]
+    terms: tuple[Definition, ...]
 
 
 @runtime_checkable

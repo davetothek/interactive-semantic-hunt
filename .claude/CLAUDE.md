@@ -96,6 +96,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Domain | `src/ish/domain/chunk.py` | `Chunk`, one named region of a file |
 | Domain | `src/ish/domain/match.py` | `Match`, a chunk with its score |
 | Domain | `src/ish/domain/location.py` | `Location`, where a chunk sits: lines, pages, slides, cells, sections |
+| Domain | `src/ish/domain/definition.py` | `Definition`, one meaning of an acronym and the chunk that writes it |
 | Domain | `src/ish/domain/text.py` | `decode()`, the text of a source file: a byte order mark, UTF-8, then the `encodings` option |
 | Composition | `src/ish/bootstrap.py` | Composition root — wiring, selects from the five registries |
 | Composition | `src/ish/settings.py` | Option set — one source of truth for CLI flags and TOML keys |
@@ -103,11 +104,11 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Composition | `src/ish/runtime.py` | The directory where the processes of one user share files while they run |
 | Port | `src/ish/application/ports/parser.py` | `Parser` Protocol, `ParseError`, and `ParserUnavailable` |
 | Port | `src/ish/application/ports/embedder.py` | `Embedder` Protocol |
-| Port | `src/ish/application/ports/vector_store.py` | `VectorReader` and `VectorStore` Protocols |
+| Port | `src/ish/application/ports/vector_store.py` | `VectorReader` and `VectorStore` Protocols, `ResultFilter`, and `Ranker`, the policy a store runs |
 | Port | `src/ish/application/ports/language_model.py` | `LanguageModel` Protocol, `Source`, `Reply` |
 | Port | `src/ish/application/ports/link.py` | `LinkResolver` Protocol |
 | Port | `src/ish/application/ports/file_source.py` | `FileSource` Protocol and `FileSourceError`: the files of a tree on a server |
-| Port | `src/ish/application/ports/chunk_source.py` | `ChunkSource` Protocol and `ChunkSourceError` |
+| Port | `src/ish/application/ports/chunk_source.py` | `ChunkSource` Protocol, `ChunkSourceError`, and `Sources` with its `ChunkText` |
 | Port | `src/ish/application/ports/authenticator.py` | `Authenticator` and `SignIn` Protocols, `Identity`, and the two refusals of a sign-in |
 | Port | `src/ish/application/ports/login_store.py` | `LoginStore` Protocol and `Login`, the hash of a login token as a server keeps it |
 | Port | `src/ish/application/ports/login.py` | `Login` Protocol, `SignedIn`, and `LoginError`: sign this machine in to a server |
@@ -170,6 +171,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Adapter | `src/ish/adapters/vector_store/sqlite/` | Persistent vector store (default): `store.py`, its tables in `_schema.py`, its matrix file in `_matrix.py` |
 | Adapter | `src/ish/adapters/vector_store/pure_python.py` | In-memory vector store (`--no-cache`, tests) |
 | Adapter | `src/ish/adapters/vector_store/federated.py` | Read several indexes as one |
+| Adapter | `src/ish/adapters/vector_store/_words.py` | The words of a name that the lexical index holds |
 | Adapter | `src/ish/adapters/vector_store/_catalog.py` | Which index file describes which tree |
 | Adapter | `src/ish/adapters/file_source/__init__.py` | `FILE_SOURCES` — every server a tree is read from, and the recipe for adding one |
 | Adapter | `src/ish/adapters/file_source/svn.py` | A tree of a Subversion repository, through `svn list` and `svn cat` |

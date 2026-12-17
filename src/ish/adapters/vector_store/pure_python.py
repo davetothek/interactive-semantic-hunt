@@ -10,8 +10,8 @@ import re
 from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 
-from ish.application.ports.vector_store import STALE, FileStamp
-from ish.application.ranking import ResultFilter, rank, split_identifier
+from ish.adapters.vector_store._words import split_identifier
+from ish.application.ports.vector_store import STALE, FileStamp, Ranker, ResultFilter
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 
@@ -47,7 +47,9 @@ class PurePythonVectorStore:
     Exact for MVP-sized repositories with no external dependency.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, *, ranker: Ranker) -> None:
+        """Hold nothing yet. *ranker* is the ranking policy a search runs."""
+        self._rank = ranker
         self._stamps: dict[Path, FileStamp] = {}
         self._chunks: dict[Path, list[tuple[Chunk, str]]] = {}
         self._vectors: dict[str, Sequence[float]] = {}
@@ -145,7 +147,7 @@ class PurePythonVectorStore:
         keep: ResultFilter = None,
     ) -> Sequence[Match]:
         """Rank chunks by vector similarity, fused with a lexical order."""
-        return rank(
+        return self._rank(
             query_vector,
             query_text,
             limit,

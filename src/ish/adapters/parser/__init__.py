@@ -42,6 +42,7 @@ inside the method that needs it, so listing the languages costs nothing.
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from ish.adapters.parser.asciidoc import AsciiDocParser
 from ish.adapters.parser.cpp import cpp_parser
@@ -110,20 +111,22 @@ PARSERS: dict[str, Language] = {
 """Every language ish reads, by the name it is registered under."""
 
 
-def available_parsers(plugins: bool = True) -> dict[str, Language]:
+def available_parsers(plugins: Path | None = None) -> dict[str, Language]:
     """Return every language available: built in, and written by the user.
 
-    A user parser replaces a built-in one of the same language, which is
-    how a project teaches ish about its own dialect of a format.
+    Read the parsers of the user from the directory *plugins*, or none
+    when it is None. A user parser replaces a built-in one of the same
+    language, which is how a project teaches ish about its own dialect
+    of a format.
     """
-    if not plugins:
+    if plugins is None:
         return dict(PARSERS)
 
     # Import here, so a run that loads no plugin never reads the loader,
     # and so the loader may name Language without an import cycle.
     from ish.adapters.parser._plugins import load_parsers
 
-    return {**PARSERS, **load_parsers()}
+    return {**PARSERS, **load_parsers(plugins)}
 
 
 def spellings(parsers: Mapping[str, Language]) -> dict[str, str]:

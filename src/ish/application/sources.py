@@ -8,33 +8,12 @@ holds no file of the tree.
 """
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
 
-from ish.application.glossary import Definition, Glossary, acronyms
+from ish.application.glossary import Glossary, acronyms
+from ish.application.ports.chunk_source import ChunkText, Sources
 from ish.application.preview import read_lines
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
-
-
-@dataclass(frozen=True, slots=True)
-class ChunkText:
-    """Hold one ranked chunk and the text it covers.
-
-    The text is empty when the chunk cannot be read, so the rank of
-    every other chunk stays as the search gave it.
-    """
-
-    chunk: Chunk
-    score: float
-    text: str
-
-
-@dataclass(frozen=True, slots=True)
-class Sources:
-    """Hold the ranked chunks with their text, and the terms they use."""
-
-    chunks: tuple[ChunkText, ...]
-    terms: tuple[Definition, ...]
 
 
 def read_sources(

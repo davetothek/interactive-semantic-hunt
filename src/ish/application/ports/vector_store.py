@@ -7,14 +7,44 @@ indexes can only read, so it satisfies the reader alone, and a search
 over it needs no special case.
 """
 
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
-from ish.application.ranking import ResultFilter
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
+
+ResultFilter = Callable[[Chunk], bool] | None
+"""Say which chunks a search may return. None keeps everything."""
+
+Semantic = Callable[[Sequence[float], int, ResultFilter], list[Match]]
+"""Return the *top* chunks the filter allows, most similar first."""
+
+Lexical = Callable[[str, int, ResultFilter], list[Chunk]]
+"""Return the *top* chunks the filter allows, best lexical match first."""
+
+
+class Ranker(Protocol):
+    """Rank chunks for a query from the two orders a store gives.
+
+    Every store runs the one ranking policy of the application. The
+    composition root gives that policy to each store, so a store holds
+    no copy of it.
+    """
+
+    def __call__(
+        self,
+        query_vector: Sequence[float],
+        query_text: str,
+        limit: int,
+        keep: ResultFilter,
+        *,
+        semantic: Semantic,
+        lexical: Lexical,
+    ) -> list[Match]:
+        """Return the *limit* best matches for a query."""
+        ...
 
 
 class StoreBusy(Exception):

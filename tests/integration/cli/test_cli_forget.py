@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from ish.adapters.vector_store.sqlite import SqliteVectorStore
+from ish.application.ranking import rank
 from ish.interfaces.cli.main import main
 
 
@@ -15,7 +16,9 @@ def indexed(tmp_path: Path, monkeypatch) -> Path:
     tree = tmp_path / "proj"
     tree.mkdir()
     indexes = tmp_path / "idx"
-    SqliteVectorStore(indexes / "proj.db", model_id="m", root=tree.resolve()).close()
+    SqliteVectorStore(
+        indexes / "proj.db", model_id="m", root=tree.resolve(), ranker=rank
+    ).close()
     monkeypatch.setenv("ISH_CACHE_DIR", str(indexes))
     return tree
 
@@ -39,7 +42,7 @@ class TestForget:
         below = indexed / "sub"
         below.mkdir()
         SqliteVectorStore(
-            tmp_path / "idx" / "sub.db", model_id="m", root=below.resolve()
+            tmp_path / "idx" / "sub.db", model_id="m", root=below.resolve(), ranker=rank
         ).close()
         assert main(["--forget", str(indexed)]) == 0
         assert list((tmp_path / "idx").glob("*.db")) == []
@@ -69,7 +72,7 @@ class TestSweep:
             model_name = "stub"
 
             @classmethod
-            def from_option(cls, model, context_tokens=None, pull=False):
+            def from_option(cls, model, context_tokens=None, pull=False, runtime=None):
                 return cls()
 
             def embed_documents(self, texts):
@@ -79,7 +82,9 @@ class TestSweep:
                 return [1.0]
 
         monkeypatch.setitem(bootstrap.EMBEDDERS, "ollama", Backend)
-        store = SqliteVectorStore(tmp_path / "idx" / "proj.db", model_id="m")
+        store = SqliteVectorStore(
+            tmp_path / "idx" / "proj.db", model_id="m", ranker=rank
+        )
         store.add_vectors({"orphan": [1.0]})
         store.close()
         assert main(["--sweep", str(indexed)]) == 0

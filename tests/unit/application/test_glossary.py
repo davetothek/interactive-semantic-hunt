@@ -9,13 +9,13 @@ from pathlib import Path
 import pytest
 
 from ish.application.glossary import (
-    Definition,
     Glossary,
     acronyms,
     definitions,
     long_form,
 )
 from ish.domain.chunk import Chunk
+from ish.domain.definition import Definition
 
 
 def chunk(path: str) -> Chunk:

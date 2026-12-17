@@ -29,7 +29,7 @@ class CountingBackend:
 
     @classmethod
     def from_option(
-        cls, model: str, context_tokens=None, pull=False
+        cls, model: str, context_tokens=None, pull=False, runtime=None
     ) -> "CountingBackend":
         return cls()
 

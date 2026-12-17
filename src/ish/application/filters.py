@@ -14,7 +14,7 @@ from pathlib import Path
 
 from ish.application.categories import Categorizer, category_of
 from ish.application.languages import LanguageResolver, as_typed, unique
-from ish.application.ranking import ResultFilter
+from ish.application.ports.vector_store import ResultFilter
 from ish.domain.chunk import Chunk
 
 # Filters written inside the query itself, as `lang:cpp` or `type:doc`.

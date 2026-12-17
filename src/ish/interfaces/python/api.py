@@ -42,12 +42,13 @@ from ish.application.filters import Filters, parse_query
 from ish.application.glossary import Glossary
 from ish.application.grepable import parse_grepable
 from ish.application.named_sources import parse_abouts, parse_sources
+from ish.application.ports.chunk_source import Sources
 from ish.application.ports.language_model import LanguageModel
 from ish.application.ports.link import LinkResolver
 from ish.application.preview import Reader
 from ish.application.progress import ProgressCallback
 from ish.application.search import Search
-from ish.application.sources import Sources, read_sources
+from ish.application.sources import read_sources
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 from ish.domain.text import decode

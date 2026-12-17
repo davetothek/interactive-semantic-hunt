@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from ish.adapters.vector_store.sqlite import SqliteVectorStore
+from ish.application.ranking import rank
 
 
 @pytest.fixture()
@@ -28,6 +29,7 @@ class TestRecording:
             root=tmp_path / "wt" / "src",
             repository=tmp_path / ".git",
             checkout=tmp_path / "wt",
+            ranker=rank,
         ).close()
         assert SqliteVectorStore.read_identity(db_path) == {
             "root": tmp_path / "wt" / "src",
@@ -38,16 +40,20 @@ class TestRecording:
     def test_only_what_is_known_is_recorded(
         self, db_path: Path, tmp_path: Path
     ) -> None:
-        SqliteVectorStore(db_path, model_id="m", root=tmp_path).close()
+        SqliteVectorStore(db_path, model_id="m", root=tmp_path, ranker=rank).close()
         assert SqliteVectorStore.read_identity(db_path) == {"root": tmp_path}
 
     def test_a_later_opening_adds_what_it_knows(
         self, db_path: Path, tmp_path: Path
     ) -> None:
         """An index made before repositories were recorded learns its own."""
-        SqliteVectorStore(db_path, model_id="m", root=tmp_path).close()
+        SqliteVectorStore(db_path, model_id="m", root=tmp_path, ranker=rank).close()
         SqliteVectorStore(
-            db_path, model_id="m", root=tmp_path, repository=tmp_path / ".git"
+            db_path,
+            model_id="m",
+            root=tmp_path,
+            repository=tmp_path / ".git",
+            ranker=rank,
         ).close()
         identity = SqliteVectorStore.read_identity(db_path)
         assert identity["repository"] == tmp_path / ".git"
@@ -63,19 +69,19 @@ class TestRecording:
             "repository": tmp_path / ".git",
             "checkout": tmp_path,
         }
-        SqliteVectorStore(db_path, **kwargs).close()
+        SqliteVectorStore(db_path, **kwargs, ranker=rank).close()
         watcher = sqlite3.connect(db_path)
         try:
             before = watcher.execute("PRAGMA data_version").fetchone()[0]
             for _ in range(3):
-                SqliteVectorStore(db_path, **kwargs).close()
+                SqliteVectorStore(db_path, **kwargs, ranker=rank).close()
             after = watcher.execute("PRAGMA data_version").fetchone()[0]
         finally:
             watcher.close()
         assert after == before
 
     def test_nothing_known_records_nothing(self, db_path: Path) -> None:
-        SqliteVectorStore(db_path, model_id="m").close()
+        SqliteVectorStore(db_path, model_id="m", ranker=rank).close()
         assert SqliteVectorStore.read_identity(db_path) == {}
 
 

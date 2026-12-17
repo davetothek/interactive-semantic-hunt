@@ -6,15 +6,15 @@ import pytest
 
 from ish import bootstrap
 from ish.application.answer import AnswerStep, AnswerTerm
-from ish.application.glossary import Definition
+from ish.application.ports.chunk_source import ChunkText, Sources
 from ish.application.ports.language_model import (
     LanguageModelError,
     Passage,
     Reply,
     Selection,
 )
-from ish.application.sources import ChunkText, Sources
 from ish.domain.chunk import Chunk
+from ish.domain.definition import Definition
 from ish.interfaces.python import remote as remote_api
 from ish.interfaces.python.remote import RemoteIsh
 from ish.settings import Settings
