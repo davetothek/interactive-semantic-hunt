@@ -324,18 +324,20 @@ def in_a_window(
 ) -> int:
     """Run the chat of the TUI on *session* until the person quits it.
 
+    Return 130 when Ctrl-C ended it, and 0 for /quit or Ctrl-Q.
     *chosen* holds the types and labels that start ticked.
     """
     from ish.interfaces.tui.chat import ChatApp
 
-    ChatApp(
+    app = ChatApp(
         session,
         brief=brief,
         narrowing=narrowing,
         chosen=chosen,
         theme=tui_theme(session.settings.tui_theme),
-    ).run()
-    return 0
+    )
+    app.run()
+    return app.return_code or 0
 
 
 def for_chat(settings: Settings) -> Settings:
@@ -424,9 +426,14 @@ def converse(
     while True:
         try:
             line = read(PROMPT).strip()
-        except (EOFError, KeyboardInterrupt):
+        except EOFError:
             sys.stdout.write("\n")
             return 0
+        except KeyboardInterrupt:
+            # Ctrl-C at the prompt ends the program, as it ends ish ask.
+            # Ctrl-C during a reply stops that reply alone, in reply().
+            sys.stdout.write("\n")
+            return 130
         if not line:
             continue
         if terminal and color:

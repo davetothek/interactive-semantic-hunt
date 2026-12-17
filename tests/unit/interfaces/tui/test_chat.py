@@ -839,6 +839,16 @@ class TestTheWindowWhileAnAnswerGathers:
 
         run(body)
 
+    def test_ctrl_c_ends_the_chat_with_130(self) -> None:
+        async def body() -> None:
+            app = ChatApp(Session())
+            async with app.run_test() as pilot:
+                await pilot.press("ctrl+c")
+                await pilot.pause()
+            assert app.return_code == 130
+
+        run(body)
+
     def test_quit_works_while_an_answer_gathers(self) -> None:
         session = Session()
         gate = threading.Event()
@@ -979,3 +989,13 @@ class TestATreeWithNoIndex:
                 assert session.asked == []
 
         run(body)
+
+
+def test_ctrl_c_in_the_window_gives_130_to_the_shell(monkeypatch) -> None:
+    def interrupted(self) -> None:
+        self._return_code = 130
+
+    monkeypatch.setattr(ChatApp, "run", interrupted)
+    from ish.interfaces.cli import chat
+
+    assert chat.in_a_window(Session(), brief=True) == 130

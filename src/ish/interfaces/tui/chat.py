@@ -181,7 +181,7 @@ class ChatApp(App[None]):
 
     BINDINGS = [
         ("ctrl+q", "quit", "Quit"),
-        ("ctrl+c", "quit", "Quit"),
+        ("ctrl+c", "interrupt", "Quit"),
         ("ctrl+n", "new_chat", "New chat"),
         ("ctrl+o", "open_source", "Open source"),
         ("ctrl+s", "toggle_sources", "Sources"),
@@ -377,6 +377,10 @@ class ChatApp(App[None]):
         box.collapsed = not box.collapsed
         if not box.collapsed:
             self.query_one("#types", SelectionList).focus()
+
+    def action_interrupt(self) -> None:
+        """End the chat as Ctrl-C ends a program, with the exit code 130."""
+        self.exit(return_code=130)
 
     async def on_input_submitted(self, event: Input.Submitted) -> None:
         """Ask the question, or run the command, of the field.

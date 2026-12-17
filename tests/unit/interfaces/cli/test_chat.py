@@ -229,9 +229,12 @@ class TestFailures:
         assert "ish: stopped" in captured.err
         assert captured.out == BRIEF + "\n"
 
-    @pytest.mark.parametrize("end", [EOFError(), KeyboardInterrupt()])
-    def test_ctrl_d_or_ctrl_c_at_the_prompt_ends_the_chat(self, end, capsys) -> None:
-        assert _chat(Session(), end) == 0
+    def test_ctrl_d_at_the_prompt_ends_the_chat(self, capsys) -> None:
+        assert _chat(Session(), EOFError()) == 0
+        assert capsys.readouterr().out == "\n"
+
+    def test_ctrl_c_at_the_prompt_ends_the_chat_with_130(self, capsys) -> None:
+        assert _chat(Session(), KeyboardInterrupt()) == 130
         assert capsys.readouterr().out == "\n"
 
 

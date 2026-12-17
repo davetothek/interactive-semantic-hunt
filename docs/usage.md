@@ -148,7 +148,7 @@ itself has no index, and exits with 3.
 | 1 | the tree has no index, and no source beside it has one, or the run failed |
 | 2 | `ish ask` alone: the documents do not cover the question |
 | 3 | a partial answer from the sources beside a tree with no index |
-| 130 | `ish ask` alone: stopped with Ctrl-C |
+| 130 | `ish ask` and `ish chat`: ended with Ctrl-C |
 
 ## List what a tree holds
 
@@ -448,9 +448,11 @@ the history holds nothing that no answer said.
 
 The history holds only the parts of each answer that cite a source, so
 the model never reads back a claim that no chunk made. It stays in memory,
-and the chat writes none of it to disk. Ctrl-C stops the reply that runs,
-and the chat goes on. `ish remote chat` chats about the tree of a server the
-same way: the server returns chunks, and the answers and the model stay on
+and the chat writes none of it to disk. In the line chat, Ctrl-C during
+a reply stops that reply, and the chat goes on. Ctrl-C at the prompt ends
+the chat with the exit code 130. In the chat window, Ctrl-C ends the
+chat with 130, and Ctrl-Q or `/quit` ends it with 0. `ish remote chat`
+chats about the tree of a server the same way: the server returns chunks, and the answers and the model stay on
 this machine. The server gets the searches, so it sees each query the
 model wrote, as it sees any query, and never an answer.
 
