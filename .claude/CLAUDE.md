@@ -224,6 +224,8 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/gui/search.py` | The Search view: a query, its results, and a preview |
 | Interface | `src/ish/interfaces/gui/chat.py` | The Chat view: questions, answers, and their sources |
 | Interface | `src/ish/interfaces/gui/trees.py` | The Trees view: the index of the tree, other trees, and the sign-in to the server |
+| Interface | `src/ish/interfaces/gui/service.py` | The Service view: ish serve as a service of the user, and the trees it keeps |
+| Interface | `src/ish/interfaces/gui/setup.py` | The Setup view: the steps of `ish setup`, and the targets of `ish install` |
 | Interface | `src/ish/interfaces/gui/config.py` | Write one option to the config file of the user |
 | Interface | `src/ish/interfaces/gui/theme.py` | Gruvbox with hard contrast, dark and light |
 | Interface | `src/ish/interfaces/cli/gui.py` | `ish gui` entry point |
