@@ -6,6 +6,7 @@ a status call several decisions, and each counts here, so a new
 listing fails a test.
 """
 
+import threading
 from dataclasses import replace
 from pathlib import Path
 
@@ -123,3 +124,45 @@ class TestTheListingStaysFresh:
         assert new.resolve() in after
         assert {entry.tree for entry in again} == after
         assert len(listings) == listed
+
+
+class TestEachThreadKeepsItsOwnListing:
+    """Two threads in a call at the same time share no listing and no depth."""
+
+    def test_two_scopes_open_at_once(self, parent, listings) -> None:
+        root, settings = parent
+        entered = [threading.Event(), threading.Event()]
+        a_left = threading.Event()
+        seen: dict[str, tuple[int, object]] = {}
+        failed: list[BaseException] = []
+
+        def run(name: str, mine: threading.Event, other: threading.Event) -> None:
+            try:
+                with ish._listing_shared():
+                    ish._entries()
+                    mine.set()
+                    assert other.wait(5)
+                    if name == "b":
+                        assert a_left.wait(5)
+                if name == "a":
+                    a_left.set()
+                seen[name] = (
+                    getattr(ish._call, "depth", 0),
+                    getattr(ish._call, "listing", None),
+                )
+            except BaseException as exc:  # noqa: BLE001
+                failed.append(exc)
+
+        with Ish(root, settings=settings) as ish:
+            listings.clear()
+            threads = [
+                threading.Thread(target=run, args=("a", entered[0], entered[1])),
+                threading.Thread(target=run, args=("b", entered[1], entered[0])),
+            ]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(10)
+        assert failed == []
+        assert len(listings) == 2
+        assert seen == {"a": (0, None), "b": (0, None)}
