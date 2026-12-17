@@ -40,6 +40,7 @@ class Home(Protocol):
     # out: the path, the search, the listing, the status, the keepers,
     # the index run, and the completion of a filter word.
     session: "Ish"
+    config_path: Path
     native: bool
     # The trees opened last, newest first. The first is the one open now.
     trees: list[str]
@@ -50,6 +51,8 @@ class Home(Protocol):
     status: Any
     # The icon bar of the views, whose value is the view shown.
     tabs: Any
+    # The button that offers a newer ish.
+    update_button: Any
     limit: int
     # Whether the stored index is readable.
     stored: bool
@@ -82,6 +85,26 @@ class Home(Protocol):
 
     async def search_again(self) -> None:
         """Search again for the query of the Search view."""
+        ...
+
+    def add_launcher(self) -> None:
+        """Put a launcher of the tree in the menu, and say where it is."""
+        ...
+
+    def save_mode(self, mode: str) -> None:
+        """Show the theme in *mode*, and write it to the config file."""
+        ...
+
+    def show_mode(self, mode: str) -> None:
+        """Show the theme in *mode*."""
+        ...
+
+    def show_scheme(self, name: str) -> None:
+        """Show the window in color scheme *name*."""
+        ...
+
+    def show_code_style(self, name: str) -> None:
+        """Show code in Pygments style *name*."""
         ...
 
     def forget_remote(self) -> None:
