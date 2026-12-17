@@ -54,25 +54,31 @@ export const NOT_COVERED = 2;
 export const PARTIAL = 3;
 
 /**
- * The note of a partial answer. The text of the note is on stderr among
- * other lines, so the client names the fact the code gives, and not the
- * line.
+ * The note of a partial answer, for an answer of the tree here and for
+ * an answer of the server. The text of the note is on stderr among other
+ * lines, so the client names the fact the code gives, and not the line.
  */
-export const PARTIAL_NOTE =
-  "This answer is partial. The tree has no index, and ish read only the indexed sources beside it.";
+export const PARTIAL_NOTE = {
+  here: "This answer is partial. This tree has no index, so ish read only the indexed sources beside it. ish ask in a terminal prints the note.",
+  server: "This answer is partial. The tree of the server has no index. ish remote ask in a terminal prints the note.",
+};
 
 /**
  * Read an answer out of *outcome*.
  *
  * Judge by the text, not the exit code: a question the documents do not
  * cover exits with 2 and still prints the closest sources. An answer
- * that exits with 3 is partial, and carries the note. With no text, the
+ * that exits with 3 is partial, and carries the note for *remote*, an
+ * answer of `ish remote ask`, or for the tree here. With no text, the
  * reason is the last line ish wrote on stderr.
  */
-export function answerOf(outcome: Outcome): Answer {
+export function answerOf(outcome: Outcome, remote = false): Answer {
   const markdown = outcome.stdout.trim();
   if (markdown !== "") {
-    return outcome.code === PARTIAL ? { markdown, note: PARTIAL_NOTE } : { markdown };
+    if (outcome.code !== PARTIAL) {
+      return { markdown };
+    }
+    return { markdown, note: remote ? PARTIAL_NOTE.server : PARTIAL_NOTE.here };
   }
   const said = outcome.stderr
     .split("\n")
