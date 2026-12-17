@@ -11,9 +11,10 @@ from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 
 from ish.adapters.vector_store._words import split_identifier
-from ish.application.ports.vector_store import STALE, FileStamp, Ranker, ResultFilter
+from ish.application.ports.vector_store import STALE, Ranker, ResultFilter
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
+from ish.domain.stamp import FileStamp
 
 _WORD_RE = re.compile(r"[A-Za-z0-9]+")
 

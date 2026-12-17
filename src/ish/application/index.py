@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ish.application.ports.embedder import Embedder
-from ish.application.ports.vector_store import STALE, FileStamp, VectorStore
+from ish.application.ports.vector_store import STALE, VectorStore
 from ish.application.progress import (
     DISCOVER,
     EMBED,
@@ -25,6 +25,7 @@ from ish.application.progress import (
 from ish.application.scan import Scan
 from ish.application.windows import windows
 from ish.domain.chunk import Chunk
+from ish.domain.stamp import FileStamp
 
 log = logging.getLogger(__name__)
 

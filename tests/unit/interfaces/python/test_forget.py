@@ -6,9 +6,9 @@ from dataclasses import replace
 import pytest
 
 from ish import bootstrap
-from ish.application.ports.vector_store import FileStamp
 from ish.application.ranking import rank
 from ish.domain.chunk import Chunk
+from ish.domain.stamp import FileStamp
 from ish.interfaces.python.api import Ish
 from ish.settings import Settings
 

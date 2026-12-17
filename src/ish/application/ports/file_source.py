@@ -13,7 +13,7 @@ the revision, and the reads after it use that revision.
 from collections.abc import Mapping, Sequence
 from typing import Protocol, runtime_checkable
 
-from ish.application.ports.vector_store import FileStamp
+from ish.domain.stamp import FileStamp
 
 
 class FileSourceError(OSError):

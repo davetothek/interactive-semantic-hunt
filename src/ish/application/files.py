@@ -21,7 +21,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 from ish.application.ports.file_source import FileSource
-from ish.application.ports.vector_store import FileStamp
+from ish.domain.stamp import FileStamp
 
 log = logging.getLogger(__name__)
 

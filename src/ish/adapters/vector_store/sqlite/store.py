@@ -61,7 +61,6 @@ from ish.adapters.vector_store.sqlite._schema import (
 )
 from ish.application.ports.vector_store import (
     STALE,
-    FileStamp,
     Ranker,
     ResultFilter,
     StoreBusy,
@@ -69,6 +68,7 @@ from ish.application.ports.vector_store import (
 from ish.domain.chunk import Chunk
 from ish.domain.location import location_from_dict
 from ish.domain.match import Match
+from ish.domain.stamp import FileStamp
 
 log = logging.getLogger(__name__)
 

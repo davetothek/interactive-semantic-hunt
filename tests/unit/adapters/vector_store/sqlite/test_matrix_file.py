@@ -21,9 +21,9 @@ from ish.adapters.vector_store.sqlite import (
     _matrix,
 )
 from ish.adapters.vector_store.sqlite import store as store_module
-from ish.application.ports.vector_store import FileStamp
 from ish.application.ranking import rank
 from ish.domain.chunk import Chunk
+from ish.domain.stamp import FileStamp
 
 STAMP = FileStamp(mtime_ns=1, size=1)
 TOWARD_F = [1.0, 0.0]

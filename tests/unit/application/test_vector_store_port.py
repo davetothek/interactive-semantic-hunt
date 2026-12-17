@@ -3,9 +3,10 @@
 from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 
-from ish.application.ports.vector_store import FileStamp, VectorReader, VectorStore
+from ish.application.ports.vector_store import VectorReader, VectorStore
 from ish.application.ranking import rank
 from ish.domain.chunk import Chunk
+from ish.domain.stamp import FileStamp
 
 
 class FakeVectorStore:

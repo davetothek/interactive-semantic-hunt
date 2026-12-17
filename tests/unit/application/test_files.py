@@ -6,7 +6,7 @@ import pytest
 
 from ish.application.files import Files
 from ish.application.ports.file_source import FileSource
-from ish.application.ports.vector_store import FileStamp
+from ish.domain.stamp import FileStamp
 from tests.unit.application.fake_source import FakeSource
 
 ROOT = Path("/data/ish/sources/specs")

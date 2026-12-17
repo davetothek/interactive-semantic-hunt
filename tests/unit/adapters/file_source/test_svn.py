@@ -9,7 +9,7 @@ import pytest
 
 from ish.adapters.file_source.svn import SvnSource
 from ish.application.ports.file_source import FileSource, FileSourceError
-from ish.application.ports.vector_store import FileStamp
+from ish.domain.stamp import FileStamp
 
 URL = "https://svn.example.invalid/hw/trunk"
 

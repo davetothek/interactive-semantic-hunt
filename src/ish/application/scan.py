@@ -16,8 +16,8 @@ from ish.application.ports.parser import (
     is_binary,
     is_slow,
 )
-from ish.application.ports.vector_store import FileStamp
 from ish.domain.chunk import Chunk
+from ish.domain.stamp import FileStamp
 from ish.domain.text import check_encodings, decode
 
 log = logging.getLogger(__name__)
