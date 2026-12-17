@@ -706,13 +706,13 @@ class TestRefreshIsNotPerCall:
     def _counted(self, tools: IshTools, project: Path) -> list[int]:
         counted: list[int] = []
         session = tools._session_for(project.resolve())
-        original = session.index
+        original = session.refresh
 
         def watched(on_progress=None):
             counted.append(1)
             return original(on_progress)
 
-        session.index = watched
+        session.refresh = watched
         return counted
 
     def test_a_burst_of_queries_re_checks_once(
@@ -860,6 +860,7 @@ class TestAnEditBecomesSearchable:
 
     def test_the_watch_thread_is_a_daemon(self, quick: IshTools, project: Path) -> None:
         """A refresh in flight must never hold the server open."""
+        quick._session_for(project.resolve()).index()
         quick.search({"query": "config", "path": str(project)})
         try:
             watchers = [
@@ -915,6 +916,7 @@ class TestAnEditBecomesSearchable:
         )
         tools = IshTools(Settings(git=False, refresh_seconds=1), project)
         try:
+            tools._session_for(project.resolve()).index()
             tools.search({"query": "config", "path": str(project)})
             for _ in range(60):
                 if rounds:
@@ -1800,6 +1802,7 @@ class TestOneServerForBothPlaces:
         self, made, project: Path, stub_backend
     ) -> None:
         tools, server = made
+        tools._session_for(project.resolve()).index()
         found = self.handler(tools, "search_code")(
             {"query": "config", "source": "here", "path": str(project)}
         )
@@ -1989,3 +1992,87 @@ class TestEveryRoutedToolReachesTheServer:
         assert set(_REMOTE_HANDLERS) == set(ROUTED)
         for handler in _REMOTE_HANDLERS.values():
             assert callable(getattr(RemoteTools, handler, None)), handler
+
+
+class TestAReadBuildsNoIndex:
+    """A tool that reads writes no file and starts no watch for a tree with none.
+
+    Opening a store created its file, so a read of a tree with no index
+    left an empty index behind it, and a watch thread built a full one.
+    """
+
+    @pytest.fixture()
+    def stored(self, project: Path, tmp_path_factory, stub_backend):
+        from dataclasses import replace
+
+        cache = tmp_path_factory.mktemp("idx")
+        settings = replace(Settings(), git=False, cache_dir=str(cache))
+        made = IshTools(settings, project)
+        yield made, cache
+        made.close()
+
+    @pytest.mark.parametrize(
+        ("tool", "arguments"),
+        [
+            ("search", {"query": "load the config"}),
+            ("list_chunks", {}),
+            ("listing", {"kind": "types"}),
+            ("index_status", {}),
+            ("complete_filter", {"query": "type:d"}),
+            ("about", {}),
+        ],
+    )
+    def test_a_read_writes_no_file_and_starts_no_watch(
+        self, stored, tool: str, arguments: dict
+    ) -> None:
+        tools, cache = stored
+        before = sorted(p.name for p in cache.rglob("*"))
+        getattr(tools, tool)(arguments)
+        assert sorted(p.name for p in cache.rglob("*")) == before
+        assert tools._watchers == []
+
+    @pytest.mark.parametrize(
+        ("tool", "arguments"),
+        [
+            ("ask", {"question": "how is the config loaded?"}),
+            ("chat", {"question": "how is the config loaded?"}),
+            ("sources", {"query": "load the config"}),
+        ],
+    )
+    def test_a_tool_that_answers_names_the_missing_index(
+        self, stored, project: Path, tool: str, arguments: dict
+    ) -> None:
+        tools, cache = stored
+        before = sorted(p.name for p in cache.rglob("*"))
+        with pytest.raises(ValueError, match=f"Run ish index {project}"):
+            getattr(tools, tool)(arguments)
+        assert sorted(p.name for p in cache.rglob("*")) == before
+        assert tools._watchers == []
+
+    def test_a_search_replies_with_the_shared_text(self, stored, project) -> None:
+        from ish.application.index import no_index
+
+        tools, _cache = stored
+        assert tools.search({"query": "load the config"}) == no_index(project)
+
+    def test_refresh_index_starts_a_watch(self, stored) -> None:
+        tools, _cache = stored
+        tools.refresh({})
+        assert len(tools._watchers) == 1
+
+    def test_the_watch_builds_the_index(self, project: Path, stub_backend) -> None:
+        # A refresh reads the settings beside each tree, so the index
+        # lands in the data directory of the test, not in a cache_dir.
+        settings = Settings(git=False)
+        tools = IshTools(settings, project)
+        try:
+            tools._refresh_once(project.resolve())
+            assert list(bootstrap.index_dir(settings).glob("*.db"))
+        finally:
+            tools.close()
+
+    def test_a_tree_with_an_index_is_kept_current(self, stored, project) -> None:
+        tools, _cache = stored
+        tools._session_for(project.resolve()).index()
+        tools.search({"query": "load the config"})
+        assert len(tools._watchers) == 1

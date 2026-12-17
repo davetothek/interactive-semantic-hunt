@@ -39,7 +39,7 @@ from ish.application.filters import Filters
 from ish.application.filters import build_result_filter as make_result_filter
 from ish.application.globs import SourceGlobs, glob_rules, path_labels
 from ish.application.grepable import listing, parse_grepable
-from ish.application.index import Index
+from ish.application.index import Index, no_index
 from ish.application.languages import LanguageResolver, resolve_with
 from ish.application.named_sources import NamedSource, parse_sources
 from ish.application.ports.chunk_source import ChunkSource
@@ -860,6 +860,8 @@ def build_stores(
     identity: Identity | None = None,
     kept: bool = False,
     files: Files | None = None,
+    *,
+    create: bool = False,
 ) -> tuple[VectorStore | None, VectorReader]:
     """Build what a search of *root* reads, and what a refresh of it writes.
 
@@ -874,6 +876,10 @@ def build_stores(
     says another process keeps the indexes current, so a read of
     several needs no warning. *files* names the trees on a server. A
     search of the disk reads the stored index of each beside its own.
+
+    Open the index of the named tree only when it exists, unless
+    *create* asks for a new one. A read of a tree with no index then
+    writes no file, and its reader holds nothing.
     """
     if settings.no_cache:
         from ish.adapters.vector_store.pure_python import PurePythonVectorStore
@@ -953,19 +959,17 @@ def build_stores(
                 log.warning("%s Leaving it out of this search.", exc)
         return found
 
-    # Write to the index of the named tree. Build one only when nothing
-    # below already covers the search, so asking about a parent of
-    # several indexes reads them rather than starting a new one. A
-    # folder of names is no tree, so it has no index of its own.
+    # Write to the index of the named tree. Build one only when the
+    # caller asks and nothing below already covers the search, so asking
+    # about a parent of several indexes reads them rather than starting
+    # a new one. A folder of names is no tree, so it has no index of its
+    # own.
     primary = None
     folder = files.virtual(resolved) and files.mount_of(resolved) is None
     if folder and not existing and not beside:
         # Nothing in the folder holds an index yet. Say so, as an
         # empty answer otherwise reads as a search that found nothing.
-        log.warning(
-            "No source in %s has an index yet. Run ish --refresh first.",
-            resolved,
-        )
+        log.warning("%s", no_index(resolved, on_a_server=True))
         return None, _joined([], scopes, federated=True)
     if not folder and (resolved in existing or not existing):
         covering = None if existing else indexes.covering(resolved, checkout)
@@ -976,14 +980,16 @@ def build_stores(
             )
             store = open_index(db_path, tree)
             return store, _joined([(tree, store), *opened(beside)], scopes)
-        primary = open_index(indexes.path_for(resolved), resolved)
+        own = indexes.path_for(resolved)
+        if create or own.exists():
+            primary = open_index(own, resolved)
 
     others = opened({t: db for t, db in existing.items() if t != resolved})
     others += opened(beside) if folder else []
-    if primary is None and not others:
+    if primary is None and not others and (existing or folder):
         # Every index this search was going to read is held.
         raise StoreBusy(f"Another process holds every index under {resolved}.")
-    if primary is None and not settings.refresh and not kept:
+    if primary is None and others and not settings.refresh and not kept:
         # Nothing here may be written, so a search reads whatever the
         # indexes below already hold. Say so: a stale answer and a fresh
         # one look the same. Stay quiet when a refresh has just run,
@@ -1270,6 +1276,8 @@ def build_search(
     identity: Identity | None = None,
     kept: bool = False,
     files: Files | None = None,
+    *,
+    create: bool = False,
 ) -> Search:
     """Wire the full search use case for one scanned tree.
 
@@ -1277,7 +1285,8 @@ def build_search(
     unless the caller names them, and hand the answer to the scan and
     to the stores. *kept* says another process keeps the indexes
     current. *files* reads each file, and names the trees on a server
-    that a search reads beside its own.
+    that a search reads beside its own. *create* lets the search build
+    the index of *root* when none is stored.
 
     A search of a path in a tree on a server reads that tree alone,
     narrowed to the path. A search of a folder of names reads each
@@ -1308,7 +1317,13 @@ def build_search(
             keep = _inside(resolved, keep, list(beside))
 
     primary, reader = build_stores(
-        settings, root, embedder, identity=identity, kept=kept, files=files
+        settings,
+        root,
+        embedder,
+        identity=identity,
+        kept=kept,
+        files=files,
+        create=create,
     )
     index = None
     if primary is not None:
@@ -1443,14 +1458,16 @@ def refresh_indexes(
             refresh=False,
         )
         if files.mount_of(tree) is None:
-            search = build_search(per_tree, tree, identity=identities.get(tree))
+            search = build_search(
+                per_tree, tree, identity=identities.get(tree), create=True
+            )
         else:
             # A server that is down, or an index another process
             # fills, stops this tree alone. The trees of this machine
             # and the other servers still come up to date.
             tree.mkdir(parents=True, exist_ok=True)
             try:
-                search = build_search(per_tree, tree, files=files)
+                search = build_search(per_tree, tree, files=files, create=True)
             except StoreBusy as exc:
                 log.warning("Cannot refresh %s: %s", files.url_of(tree), exc)
                 continue

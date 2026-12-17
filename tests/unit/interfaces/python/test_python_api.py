@@ -1401,7 +1401,7 @@ class TestPlaces:
             Ish(world.base / "swe", settings=settings) as ish,
         ):
             assert self.found(ish) == set()
-        assert "No source in" in caplog.text
+        assert "has no index yet. Run ish --refresh" in caplog.text
 
 
 class TestATreeOnAServer:
@@ -1545,3 +1545,89 @@ class TestATreeOnAServer:
             assert ish.link(spec) == (
                 "https://svn.example.invalid/hw/trunk/docs/spec.py?p=7"
             )
+
+
+class TestAReadBuildsNoIndex:
+    """A reading method writes no file for a tree with no index.
+
+    Every method opened the store of the tree, and opening a store made
+    its file: ``ish doctor`` left an empty index of 68 KB behind it.
+    """
+
+    @pytest.fixture()
+    def ish(self, project: Path, tmp_path_factory, offline):
+        cache = tmp_path_factory.mktemp("idx")
+        made = Ish(project, settings=Settings(git=False, cache_dir=str(cache)))
+        made.cache = cache  # type: ignore[attr-defined]
+        yield made
+        made.close()
+
+    @staticmethod
+    def files(cache: Path) -> list[str]:
+        return sorted(str(p.relative_to(cache)) for p in cache.rglob("*"))
+
+    @pytest.mark.parametrize(
+        "read",
+        [
+            lambda ish: ish.status(),
+            lambda ish: ish.held(),
+            lambda ish: ish.chunks(),
+            lambda ish: ish.chunks(stored=True),
+            lambda ish: ish.listing("types"),
+            lambda ish: ish.listing("sources", stored=True),
+            lambda ish: ish.search("configure"),
+            lambda ish: ish.search("configure", stored=True),
+            lambda ish: ish.complete("type:d"),
+            lambda ish: ish.candidates("type:d"),
+            lambda ish: ish.warm(),
+            lambda ish: ish.refresh(),
+            lambda ish: ish.stored(),
+            lambda ish: ish.no_index(),
+            lambda ish: ish.warm_reader_plan(),
+        ],
+    )
+    def test_the_index_directory_is_unchanged(self, ish: Ish, read) -> None:
+        before = self.files(ish.cache)
+        read(ish)
+        assert self.files(ish.cache) == before
+
+    def test_a_search_finds_nothing(self, ish: Ish) -> None:
+        assert ish.search("configure") == []
+
+    def test_the_shared_text_names_the_command(self, ish: Ish, project) -> None:
+        from ish.application.index import no_index
+
+        assert ish.no_index() == no_index(project.resolve())
+
+    def test_index_builds_it(self, ish: Ish) -> None:
+        assert ish.index() > 0
+        assert list(ish.cache.glob("*.db"))
+        assert ish.no_index() is None
+
+    def test_index_after_a_read_builds_it(self, ish: Ish) -> None:
+        assert ish.search("configure") == []
+        assert ish.index() > 0
+        assert ish.search("configure")
+
+    def test_refresh_all_builds_it(self, ish: Ish, monkeypatch) -> None:
+        seen: list[Path] = []
+        monkeypatch.setattr(
+            bootstrap,
+            "refresh_indexes",
+            lambda settings, path, on_progress=None: seen.append(path) or [path],
+        )
+        assert ish.refresh_all() == [ish.path]
+        assert seen == [ish.path]
+
+    def test_a_refresh_brings_a_stored_index_up_to_date(self, ish: Ish) -> None:
+        ish.index()
+        assert ish.refresh() > 0
+
+    def test_a_run_in_memory_always_has_an_index(self, project: Path) -> None:
+        assert _ish(project).no_index() is None
+
+    def test_a_source_beside_the_tree_is_an_index(self, ish: Ish, monkeypatch) -> None:
+        monkeypatch.setattr(
+            bootstrap, "sources_beside", lambda *args: {Path("/s"): Path("/s.db")}
+        )
+        assert ish.no_index() is None

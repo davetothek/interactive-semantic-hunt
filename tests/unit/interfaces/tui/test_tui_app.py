@@ -72,13 +72,17 @@ class FakeSession:
         self.queries: list[str] = []
         self.parsed: dict[str, str] = {}
         self.files = Files()
+        self.missing: str | None = None
 
-    def index(self, on_progress=None) -> int:
+    def refresh(self, on_progress=None) -> int:
         if on_progress is not None:
             on_progress(Progress(EMBED, done=1, total=2))
         if self._fail:
             raise RuntimeError(self._fail)
         return len(self._chunks)
+
+    def no_index(self) -> str | None:
+        return self.missing
 
     def filters_of(self, query: str = "") -> Filters:
         _text, typed = parse_query(query)
@@ -752,12 +756,15 @@ class TestIndexProgress:
         release = threading.Event()
 
         class Held(FakeSession):
-            def index(self, on_progress=None):
+            def refresh(self, on_progress=None):
                 if on_progress:
                     on_progress(Progress(EMBED, done=120, total=274))
                 # Wait rather than sleep, so the test never races a clock.
                 release.wait(timeout=5)
                 return len(self._chunks)
+
+            def no_index(self):
+                return None
 
         app = IshApp(Held(), Path("."))
         seen: list[str] = []
@@ -972,8 +979,11 @@ class TestStaleWorkIsDropped:
             self.begun: list[str] = []
             self._chunks = [chunk(f"sym{i}") for i in range(5)]
 
-        def index(self, on_progress=None):
+        def refresh(self, on_progress=None):
             return len(self._chunks)
+
+        def no_index(self):
+            return None
 
         def filters_of(self, query=""):
             return Filters()
@@ -1077,12 +1087,15 @@ class TestQuittingIsImmediate:
         def __init__(self) -> None:
             self.entered = threading.Event()
 
-        def index(self, on_progress=None):
+        def refresh(self, on_progress=None):
             if on_progress is not None:
                 on_progress(Progress(EMBED, done=1, total=100000))
             self.entered.set()
             time.sleep(30)
             return 0
+
+        def no_index(self):
+            return None
 
         def filters_of(self, query=""):
             return Filters()
@@ -1171,11 +1184,14 @@ class TestTypingBeforeTheIndexOpens:
             self.queries: list[str] = []
             self._chunks = [chunk("alpha"), chunk("beta", line=5)]
 
-        def index(self, on_progress=None):
+        def refresh(self, on_progress=None):
             if on_progress is not None:
                 on_progress(Progress(EMBED, done=1, total=2))
             self.release.wait(timeout=self.delay)
             return len(self._chunks)
+
+        def no_index(self):
+            return None
 
         def filters_of(self, query=""):
             return Filters()
@@ -1666,12 +1682,15 @@ class TestPaintBeforeTheScan:
             # hold it open until it has seen what it needs.
             self.release = threading.Event()
 
-        def index(self, on_progress=None):
+        def refresh(self, on_progress=None):
             if on_progress is not None:
                 on_progress(Progress(EMBED, done=1, total=2))
             self.release.wait(timeout=self.delay)
             self.refreshed.set()
             return len(self._fresh)
+
+        def no_index(self):
+            return None
 
         def filters_of(self, query=""):
             return Filters()
@@ -1817,9 +1836,9 @@ class TestWarmUp:
         order: list[str] = []
 
         class Recording(FakeSession):
-            def index(self, on_progress=None) -> int:
-                order.append("index")
-                return super().index(on_progress)
+            def refresh(self, on_progress=None) -> int:
+                order.append("refresh")
+                return super().refresh(on_progress)
 
             def warm(self) -> None:
                 order.append("warm")
@@ -1835,7 +1854,7 @@ class TestWarmUp:
                         break
 
         run(body())
-        assert order == ["index", "warm"]
+        assert order == ["refresh", "warm"]
 
 
 class TestASearchThatEndsAsThePickerQuits:
@@ -1897,3 +1916,25 @@ class TestUpdateNotice:
         app = IshApp(FakeSession(), Path("."), find_update=lambda: None)
         app._find_update = None
         app._look_for_update()
+
+
+class TestATreeWithNoIndex:
+    """The picker builds no index, and says how to make one."""
+
+    def test_the_pane_shows_the_shared_text(self) -> None:
+        from ish.application.index import no_index
+
+        session = FakeSession(chunks=[])
+        session.missing = no_index(Path("/tree"))
+        app = IshApp(session, Path("."))
+
+        async def body():
+            async with app.run_test() as pilot:
+                for _ in range(50):
+                    if preview_text(app) == session.missing:
+                        break
+                    await pilot.pause(0.01)
+                assert preview_text(app) == session.missing
+                assert app._index_ready is False
+
+        run(body())

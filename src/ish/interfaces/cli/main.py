@@ -44,12 +44,13 @@ def _run_query(args: CliArgs) -> int:
     Bring the index up to date first, behind a line that says what is
     happening, unless ``ish-serve`` keeps it current. The run then reads
     what the server wrote, and says so while the server is mid-refresh,
-    because the answer may not hold the latest edit yet.
+    because the answer may not hold the latest edit yet. Return 1 for a
+    tree with no index, and build none.
     """
     line = ProgressLine()
     with Ish(args.path, settings=args.settings) as ish:
-        ish.index(on_progress=line.show)
-        line.clear()
+        if not _refreshed(ish, line):
+            return 1
         kept = ish.kept_by()
         if kept is not None and kept.refreshing:
             line.note(f"ish-serve: {kept.refreshing}")
@@ -75,13 +76,27 @@ def _run_query(args: CliArgs) -> int:
     return 0
 
 
+def _refreshed(ish: Ish, line: ProgressLine) -> bool:
+    """Refresh the stored index behind *line*. Return False when there is none.
+
+    A read builds no index, so say on stderr how to make one.
+    """
+    ish.refresh(on_progress=line.show)
+    line.clear()
+    missing = ish.no_index()
+    if missing is not None:
+        log.warning("%s", missing)
+        return False
+    return True
+
+
 def _run_ask(args: CliArgs) -> int:
     """Answer the query as a question and print it as Markdown.
 
-    Return 0 when the documents answer it, and 2 when they do not, so a
-    script can tell the two apart. Show each step on stderr while the
-    models work, and keep stdout for the answer, so it pipes into an
-    editor. End with a blank line and a table on stderr that says where
+    Return 0 when the documents answer it, 2 when they do not, and 1 for
+    a tree with no index, so a script can tell them apart. Show each step
+    on stderr while the models work, and keep stdout for the answer, so
+    it pipes into an editor. End with a blank line and a table on stderr that says where
     the seconds and tokens went, and the version. Color what goes to a
     terminal. Return 130 on Ctrl-C, with no traceback.
     """
@@ -113,8 +128,8 @@ def _run_ask(args: CliArgs) -> int:
             files=ish.files,
         )
         try:
-            ish.index(on_progress=line.show)
-            line.clear()
+            if not _refreshed(ish, line):
+                return 1
             answer = ish.ask(
                 args.query,
                 on_step=lambda step: report_step(ticker, step),
@@ -302,7 +317,8 @@ def _run_chat(args: CliArgs) -> int:
     """Chat about the files of the path, until the person ends it.
 
     Bring the index up to date first, behind the line a search shows, so
-    no reply waits for a walk of the tree.
+    no reply waits for a walk of the tree. Return 1 for a tree with no
+    index, and build none.
     """
     from ish.interfaces.cli import chat
 
@@ -317,8 +333,8 @@ def _run_chat(args: CliArgs) -> int:
         chosen = {"type": list(settings.type), "label": list(settings.label)}
         settings = replace(settings, type=(), label=())
     with Ish(args.path, settings=settings) as ish:
-        ish.index(on_progress=line.show)
-        line.clear()
+        if not _refreshed(ish, line):
+            return 1
         if terminal:
             # The window lists the sources apart, so it gives the full answer.
             return chat.in_a_window(ish, brief=False, chosen=chosen)

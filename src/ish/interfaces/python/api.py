@@ -41,6 +41,7 @@ from ish.application.files import Files
 from ish.application.filters import Filters, parse_query
 from ish.application.glossary import Glossary
 from ish.application.grepable import parse_grepable
+from ish.application.index import no_index
 from ish.application.named_sources import parse_abouts, parse_sources
 from ish.application.ports.chunk_source import Sources
 from ish.application.ports.language_model import LanguageModel
@@ -120,11 +121,15 @@ class Ish:
     Hold the index open for as long as the object lives. Close it with
     `close()`, or use the object as a context manager.
 
-    Bring the index up to date once, on the first question, and then
-    answer from what is stored. Call `index()` to bring it up to date
-    again; a resident interface does that on a thread, so a question
-    never waits for a walk of the tree. When `ish-serve` keeps the tree
-    current, `index()` reads what it wrote and refreshes nothing.
+    Bring a stored index up to date once, on the first question, and
+    then answer from what is stored. Call `refresh()` to bring it up to
+    date again; a resident interface does that on a thread, so a
+    question never waits for a walk of the tree. When `ish-serve` keeps
+    the tree current, `refresh()` reads what it wrote and refreshes
+    nothing.
+
+    Only `index()` and `refresh_all()` build an index. Every other
+    method reads, and writes no file for a tree with no index.
     """
 
     def __init__(
@@ -146,6 +151,8 @@ class Ish:
         base = settings if settings is not None else load_settings(start=self.path)
         self.settings = replace(base, **overrides) if overrides else base
         self._search: Search | None = None
+        # Whether the search may build the index of this tree.
+        self._creates = False
         # The index files the search was built over. A new one means
         # another process made an index the search does not read.
         self._stamp: frozenset[str] = frozenset()
@@ -230,15 +237,32 @@ class Ish:
 
     @property
     def _use_case(self) -> Search:
+        """Return the use case that reads, building it on first use."""
+        return self._opened(create=False)
+
+    def _opened(self, *, create: bool) -> Search:
         """Return the use case, building it on first use.
 
         Build it again when an index file appeared since. The search
         reads the indexes the catalog held when it was built, and a
         server that outlives a refresh of a new source must read it.
+        Build it again also when *create* asks for the index of this
+        tree, the search was built to read alone, and no index of the
+        tree is stored. A read opens every index that is stored, so only
+        a missing one needs the build.
         """
         with self._building:
             if self._search is not None and self._catalog_stamp() != self._stamp:
                 log.info("A new index is stored. Opening the indexes again.")
+                self._retired.append(self._search)
+                self._search = None
+            if (
+                self._search is not None
+                and create
+                and not self._creates
+                and not self.settings.no_cache
+                and not self.stored()
+            ):
                 self._retired.append(self._search)
                 self._search = None
             if self._search is None:
@@ -248,8 +272,11 @@ class Ish:
                     identity=self.identity,
                     kept=self.kept_by() is not None,
                     files=self.files,
+                    create=create,
                 )
-                # Opening the index of this tree can create its file.
+                self._creates = create
+                # A search that may create the index of this tree makes
+                # its file.
                 self._stamp = self._catalog_stamp()
             return self._search
 
@@ -279,7 +306,7 @@ class Ish:
         )
 
     def index(self, on_progress: ProgressCallback | None = None) -> int:
-        """Bring this tree's index up to date. Return the chunks it holds.
+        """Build or refresh this tree's index. Return the chunks it holds.
 
         Report progress through *on_progress*, since a first index of a
         large tree runs for minutes. Leave the work to `ish-serve` when
@@ -287,12 +314,29 @@ class Ish:
         on a server as it is stored: only ``refresh_all()`` and
         `ish-serve` ask a server.
         """
+        return self._brought_up_to_date(on_progress, create=True)
+
+    def refresh(self, on_progress: ProgressCallback | None = None) -> int:
+        """Refresh the stored index of this tree, and build none.
+
+        Return the chunks it holds, 0 for a tree with no index. A read
+        calls this, so a search of a tree with no index writes no file.
+        ``no_index()`` gives the text that says so.
+        """
+        return self._brought_up_to_date(on_progress, create=False)
+
+    def _brought_up_to_date(
+        self, on_progress: ProgressCallback | None, *, create: bool
+    ) -> int:
+        """Bring the index up to date, and build it only when *create* asks."""
         on_a_server = self.files.virtual(self.path)
         kept = None if on_a_server else self.kept_by()
         if on_a_server:
             held = self.held()
+        elif not create and self.no_index() is not None:
+            held = 0
         elif kept is None:
-            held = self._use_case.build_index(self.path, on_progress)
+            held = self._opened(create=create).build_index(self.path, on_progress)
         else:
             if not self._indexed:
                 log.info(
@@ -309,9 +353,8 @@ class Ish:
     def stored(self) -> bool:
         """Return True when a stored index reaches this tree.
 
-        Read the catalog alone, and open and write no index: the index of
-        the tree, one below it, or one above it that a search would read.
-        An index opened to ask would leave an empty file behind.
+        Read the catalog alone: the index of the tree, one below it, or
+        one above it that a search would read.
         """
         if self.settings.no_cache:
             return False
@@ -323,6 +366,22 @@ class Ish:
             or indexes.covering(self.path, checkout) is not None
         )
 
+    def no_index(self) -> str | None:
+        """Return the text that says no index reaches this tree, or None.
+
+        A tree reads an index when one is stored for it, or for a source
+        that a search reads beside it. A run that keeps no index on disk
+        always has one.
+        """
+        if self.settings.no_cache or self.stored():
+            return None
+        indexes = bootstrap.catalog(self.settings)
+        if bootstrap.sources_beside(
+            self.settings, self.path, self.files, indexes.entries()
+        ):
+            return None
+        return no_index(self.path, on_a_server=self.files.virtual(self.path))
+
     def warm(self) -> None:
         """Load the model before the first query waits on it.
 
@@ -333,9 +392,9 @@ class Ish:
         self._use_case.warm()
 
     def _ensure_indexed(self) -> None:
-        """Bring the index up to date once, before the first question."""
+        """Bring a stored index up to date once, before the first question."""
         if not self._indexed:
-            self.index()
+            self.refresh()
 
     def refresh_all(self, on_progress: ProgressCallback | None = None) -> list[Path]:
         """Bring every index at or below this tree up to date.
