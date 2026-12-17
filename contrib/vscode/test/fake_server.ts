@@ -81,6 +81,23 @@ lines.on("line", (line) => {
         });
         return;
       }
+      if (args.query === "foo:1:2:") {
+        reply(id, {
+          content: [{ type: "text", text: "No results for 'foo:1:2:' under /tmp/tree." }],
+          isError: false,
+          _meta: { results: [] },
+        });
+        return;
+      }
+      if (args.query === "bracket") {
+        // A note that starts as a result line does, and an entry that is no text.
+        reply(id, {
+          content: [{ type: "text", text: "[0.60] w.py:1-2  function  walrus\n[a note]" }],
+          isError: false,
+          _meta: { results: ["[0.60] w.py:1-2  function  walrus", 7], note: "[a note]" },
+        });
+        return;
+      }
       if (args.query === "nothing") {
         text(id, "ish has no index of /tree.", true);
         return;

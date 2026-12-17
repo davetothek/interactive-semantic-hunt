@@ -155,6 +155,27 @@ test("search gives the note of a partial answer from _meta, apart from the lines
   }
 });
 
+test("search with no result gives no line, whatever the prose looks like", async () => {
+  const server = fake();
+  try {
+    assert.deepEqual(await server.search("foo:1:2:", "/tree", 40), { lines: [] });
+  } finally {
+    server.stop();
+  }
+});
+
+test("search reads the results from _meta, not from the text", async () => {
+  const server = fake();
+  try {
+    assert.deepEqual(await server.search("bracket", "/tree", 40), {
+      lines: ["[0.60] w.py:1-2  function  walrus"],
+      note: "[a note]",
+    });
+  } finally {
+    server.stop();
+  }
+});
+
 test("search of a tree that reaches nothing rejects with the text", async () => {
   const server = fake();
   try {

@@ -176,6 +176,23 @@ check('a tree that reaches nothing: the text of the error', searched({
 }), { lines = {}, note = 'ish has no index of /tree.' })
 check('an error with no text: no note', searched({ isError = true }), { lines = {} })
 
+-- The results come from _meta.results, so prose is never a result.
+local PLACE = "No results for 'foo:1:2:' under /tmp/tree."
+check('no result: prose that looks like a place is no result', searched({
+  content = { { type = 'text', text = PLACE } }, _meta = { results = {} },
+}), { lines = {} })
+check('the entries of _meta are the results', searched({
+  content = { { type = 'text', text = 'w.py:1:1:[0.50] function walrus\n' .. NOTE } },
+  _meta = { results = { 'w.py:1:1:[0.50] function walrus' }, note = NOTE },
+}), { lines = { 'w.py:1:1:[0.50] function walrus' }, note = NOTE })
+check('an entry that is no text is left out', searched({
+  content = { { type = 'text', text = 'w.py:1:1:[0.50] function walrus' } },
+  _meta = { results = { 'w.py:1:1:[0.50] function walrus', 7 } },
+}), { lines = { 'w.py:1:1:[0.50] function walrus' } })
+check('an old server with no results part still gives results', searched({
+  content = { { type = 'text', text = 'w.py:1:1:[0.50] function walrus\nb.py:2:1:[0.40] function b' } },
+}), { lines = { 'w.py:1:1:[0.50] function walrus', 'b.py:2:1:[0.40] function b' } })
+
 -- The notes of both sides reach the picker, this tree first.
 local noted = {
   search = function(_, _, cb) cb({}, 'here note') end,
@@ -219,6 +236,10 @@ check('nothing reached: the picker shows the text', written, { NOTE })
 picked.actions.enter.fn({ NOTE })
 picked.actions['ctrl-s'].fn({ NOTE })
 check('a selected note opens no file', opened, {})
+server.search = function(_, _, cb) cb({}, PLACE) end
+ish._pick(server, { use_local = true, use_remote = false }, { cwd = '/tree' })
+picked.actions.enter.fn({ PLACE })
+check('a selected note that looks like a place opens no file', opened, {})
 check('an action that is no function stays', ish._internal.results_only({ x = false }).x, false)
 check('a table action keeps its other keys', picked.actions['ctrl-s'].reload, false)
 picked.actions.enter.fn({ NOTE, '0.50 w.py:1:1:function walrus' })
@@ -269,6 +290,32 @@ local ask = require('utils.ish_ask')
 check('remote command names no path', ask._internal.remote_command('-q is what', { args = { '--brief' } }),
   { 'ish', 'remote', 'ask', '--brief', '--', '-q is what' })
 check('local command as before', ask._internal.command('why', { cwd = '/tree' }), { 'ish', 'ask', '--', 'why', '/tree' })
+
+-- A partial answer shows the answer, then its note.
+check('exit 3 gives the note', ask._internal.note_of(3) ~= nil, true)
+check('another code gives none', { ask._internal.note_of(0), ask._internal.note_of(2) }, {})
+local saved = { system = vim.system, schedule = vim.schedule, executable = vim.fn.executable,
+  choose = server.choose, notify = vim.notify }
+local told = {}
+vim.notify = function(message, level) table.insert(told, { message, level }) end
+vim.schedule = function(fn) fn() end
+vim.fn.executable = function() return 1 end
+server.choose = function(_, _, cb) cb({ use_local = true, use_remote = false }) end
+local function asked(code, stdout)
+  told = {}
+  vim.system = function(_, _, cb) cb({ code = code, stdout = stdout, stderr = '' }) end
+  ask.ask('why', { cwd = '/tree' })
+  local shown = vim.api.nvim_buf_get_lines(0, 0, -1, false)
+  vim.cmd('close')
+  return { shown = shown, told = told }
+end
+check('a partial answer shows the answer and its note', asked(3, '# why\n\nAn answer.'), {
+  shown = { '# why', '', 'An answer.' },
+  told = { { 'ish: ' .. ask._internal.note_of(3), vim.log.levels.WARN } },
+})
+check('a full answer shows no note', asked(0, '# why\n\nAn answer.').told, {})
+vim.system, vim.schedule, vim.fn.executable = saved.system, saved.schedule, saved.executable
+server.choose, vim.notify = saved.choose, saved.notify
 
 print(failures == 0 and 'ALL PASSED' or (failures .. ' FAILED'))
 if failures > 0 then vim.cmd('cq') end

@@ -2157,11 +2157,34 @@ class TestAReadBuildsNoIndex:
             tools.close()
 
     def test_a_full_answer_carries_no_note(self, stored, project) -> None:
-        from ish.interfaces.mcp.protocol import Reply
-
         tools, _cache = stored
         tools._session_for(project.resolve()).index()
-        assert not isinstance(tools.search({"query": "load the config"}), Reply)
+        reply = tools.search({"query": "load the config"})
+        assert "note" not in reply.meta
+        assert reply.meta["results"] == reply.split("\n")
+
+    @pytest.mark.parametrize("shape", ["plain", "grep", "text"])
+    def test_a_full_answer_gives_its_entries_in_meta(
+        self, stored, project, shape: str
+    ) -> None:
+        tools, _cache = stored
+        tools._session_for(project.resolve()).index()
+        reply = tools.search({"query": "load the config", "format": shape})
+        assert reply.meta["results"]
+        assert "\n".join(reply.meta["results"]) == reply
+        if shape == "text":
+            # An entry of the text shape spans lines, so one entry is not a line.
+            assert all("\n" in entry for entry in reply.meta["results"])
+
+    def test_no_result_that_looks_like_a_place_gives_no_entry(
+        self, stored, project
+    ) -> None:
+        """A query such as ``foo:1:2:`` makes prose that looks like a result."""
+        tools, _cache = stored
+        tools._session_for(project.resolve()).index()
+        reply = tools.search({"query": "foo:1:2: lang:cpp"})
+        assert reply.startswith("No results for 'foo:1:2: lang:cpp' under ")
+        assert reply.meta == {"results": []}
 
     def test_a_tree_with_an_index_is_kept_current(self, stored, project) -> None:
         tools, _cache = stored
@@ -2213,8 +2236,11 @@ class TestATreeBesideAnIndexedPlace:
         tools, tree, _index = world
         for shape in ("plain", "grep", "text"):
             found = tools.search({"query": "walrus", "format": shape})
-            assert found.meta == {"note": no_index(tree.resolve())}
+            assert found.meta["note"] == no_index(tree.resolve())
             assert found.splitlines()[-1] == no_index(tree.resolve())
+            # The entries are the text without its last line, the note.
+            assert found.meta["results"]
+            assert "\n".join(found.meta["results"]) == found.rsplit("\n", 1)[0]
 
     def test_a_search_with_no_result_gives_the_note_in_meta(self, world) -> None:
         from ish.application.index import no_index
@@ -2222,7 +2248,7 @@ class TestATreeBesideAnIndexedPlace:
         tools, tree, _index = world
         found = tools.search({"query": "walrus", "lang": ["cpp"]})
         assert found.startswith("No results")
-        assert found.meta == {"note": no_index(tree.resolve())}
+        assert found.meta == {"results": [], "note": no_index(tree.resolve())}
 
     def test_the_call_reply_carries_the_note(self, world) -> None:
         """The note reaches a client as ``_meta`` of the tool result."""
@@ -2240,7 +2266,9 @@ class TestATreeBesideAnIndexedPlace:
             }
         )
         assert reply is not None
-        assert reply["result"]["_meta"] == {"note": no_index(tree.resolve())}
+        meta = reply["result"]["_meta"]
+        assert meta["note"] == no_index(tree.resolve())
+        assert meta["results"] == reply["result"]["content"][0]["text"].split("\n")[:-1]
 
     def test_index_status_reports_the_tree_itself(self, world) -> None:
         """index_status reports the tree itself, and names the place apart."""

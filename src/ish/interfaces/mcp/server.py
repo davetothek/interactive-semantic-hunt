@@ -462,7 +462,9 @@ class IshTools:
         # so an editor can pass the line as typed.
         results = session.search(query, limit, **narrowing_of(arguments))
         if not results:
-            return _with_note([f"{NO_RESULTS} {query!r} under {root}."], note)
+            return found_reply(
+                [], note, nothing=f"{NO_RESULTS} {query!r} under {root}."
+            )
 
         # Write each path from the directory asked about. A caller in
         # another directory resolves it against that one, and the
@@ -487,7 +489,7 @@ class IshTools:
                     matched=matched,
                 )
             )
-        return _with_note(lines, note)
+        return found_reply(lines, note)
 
     def ask(self, arguments: Mapping[str, Any]) -> str:
         """Answer a question from the chunks a search finds, as JSON.
@@ -1335,16 +1337,21 @@ def chat_reply(
     }
 
 
-def _with_note(lines: list[str], note: str | None) -> str:
-    """Return the lines of ``search_code``, with the text of a partial answer.
+def found_reply(results: list[str], note: str | None, *, nothing: str = "") -> Reply:
+    """Return the reply of ``search_code``: the text, and the results as data.
 
-    The text is the last line, for an agent, and ``note`` in ``_meta``, for
-    an editor client, which reads it there and never guesses which line is
-    prose. A full answer gives the lines alone.
+    The text holds one entry for each result, or *nothing* when there is
+    none, and the text of a partial answer as the last line, for an
+    agent. ``_meta`` holds the entries as ``results`` and the text as
+    ``note``, for an editor client, which reads both there and never
+    guesses which line is a result. An entry of the text shape spans
+    lines, so ``results`` holds entries, not lines.
     """
-    if not note:
-        return "\n".join(lines)
-    return Reply("\n".join([*lines, note]), {"note": note})
+    meta: dict[str, Any] = {"results": results}
+    if note:
+        meta["note"] = note
+    shown = [*(results or [nothing]), *([note] if note else [])]
+    return Reply("\n".join(shown), meta)
 
 
 def noted(reply: dict[str, Any], note: str | None) -> dict[str, Any]:

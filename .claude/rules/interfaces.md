@@ -62,7 +62,20 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   the window after its count, `search_code` as its last line and as
   `note` in its `_meta`, and `ask`, `chat`, `sources`, and `list` as
   `note`. An editor client reads the `note` of `_meta` and the text of
-  a failed call, and never a line of the text. A reach with no
+  a failed call, and never a line of the text.
+- `search_code` writes its reply in one place, `found_reply()`. The
+  text keeps its shape for an agent: the results, or "No results for
+  ...", then the note. `_meta` holds `results`, the list of entries,
+  empty when nothing matched, and `note` when there is one. An entry
+  of the text shape spans lines. An editor client takes its results
+  from `results`. It reads the lines of the text only when a server
+  sends no `results`: an older server, or `ish remote mcp` with
+  results, because the server sends that tool its text alone.
+- An editor runs `ish ask` or `ish remote ask` for a question. Exit 3
+  is certain: only a partial answer gives it. The note line on stderr
+  is not certain, because other warnings share the stream. So on exit
+  3 an editor shows the answer, then a warning of its own that the
+  answer is partial. A reach with no
   source gives the text alone: exit 1 on the CLI, and a tool error on
   every MCP tool that reads, `search_code` included.
 - Every chat starts through `conversation.start_chat()`: the GUI, the
