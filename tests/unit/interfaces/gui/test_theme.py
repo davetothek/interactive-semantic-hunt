@@ -1,9 +1,12 @@
-"""Test the Gruvbox theme of the GUI."""
+"""Test the color schemes of the GUI, and the look of its components."""
 
+import re
 import subprocess
+from dataclasses import fields
 from pathlib import Path
 
 import pytest
+from pygments.style import Style
 
 from ish.interfaces.gui import theme
 
@@ -31,12 +34,14 @@ class TestStyleSheet:
     def test_each_mode_keys_on_the_class_quasar_gives_the_body(self) -> None:
         sheet = theme.css()
         assert ".ish-scheme-gruvbox.body--dark { --ish-background: #1d2021;" in sheet
-        assert ".ish-scheme-gruvbox.body--light { --ish-background: #f9f5d7;" in sheet
+        assert ".ish-scheme-gruvbox.body--light { --ish-background: #f2e5bc;" in sheet
+        assert ".ish-scheme-ish.body--light { --ish-background: #f7f6f3;" in sheet
+        assert ".ish-scheme-ish.body--dark { --ish-background: #121212;" in sheet
 
     def test_quasar_draws_its_components_in_the_colors_of_the_mode(self) -> None:
         sheet = theme.css()
-        assert f"--q-primary: {theme.DARK.primary};" in sheet
-        assert f"--q-primary: {theme.LIGHT.primary};" in sheet
+        assert f"--q-primary: {theme.DARK.primary} !important;" in sheet
+        assert f"--q-primary: {theme.PAPER.primary} !important;" in sheet
 
     def test_code_takes_the_gruvbox_style_of_its_mode(self) -> None:
         sheet = theme.css()
@@ -61,16 +66,21 @@ class TestStyleSheet:
         self,
     ) -> None:
         for dark, light in theme.SCHEMES.values():
-            assert dark.syntax in theme.CODE_STYLES
-            assert light.syntax in theme.CODE_STYLES
+            for palette in (dark, light):
+                syntax = palette.syntax
+                assert (
+                    syntax in theme.CODE_STYLES
+                    if isinstance(syntax, str)
+                    else issubclass(syntax, Style)
+                )
 
     def test_the_settings_offer_every_scheme(self) -> None:
         from ish.settings import choices_of
 
         assert choices_of("gui_scheme") == tuple(theme.SCHEMES)
 
-    def test_an_unknown_scheme_shows_gruvbox(self) -> None:
-        assert theme.scheme_class("sepia") == "ish-scheme-gruvbox"
+    def test_an_unknown_scheme_shows_the_default(self) -> None:
+        assert theme.scheme_class("sepia") == "ish-scheme-ish"
 
     def test_a_code_style_outweighs_the_code_of_the_scheme(self) -> None:
         sheet = theme.code_css("monokai")
@@ -158,3 +168,290 @@ class TestDesktopPrefersDark:
     def test_system_takes_what_the_desktop_prefers(self) -> None:
         assert theme.dark_of("system", True) is True
         assert theme.dark_of("dark", False) is True
+
+
+PALETTES = [
+    pytest.param(palette, id=f"{name}-{mode}")
+    for name, pair in theme.SCHEMES.items()
+    for mode, palette in zip(("dark", "light"), pair, strict=True)
+]
+
+# What the window draws on what, and the contrast each pair needs: 4.5:1
+# for text, 3:1 for an icon.
+READS = [
+    *(
+        pytest.param(role, surface, 4.5, id=f"{role}-on-{surface}")
+        for role in ("text", "muted")
+        for surface in (
+            "background",
+            "panel",
+            "field",
+            "chip",
+            "primary_tint",
+            "secondary_tint",
+            "highlight",
+        )
+    ),
+    # A status label on the page, on a pane, and in its pill.
+    *(
+        pytest.param(status, surface, 4.5, id=f"{status}-on-{surface}")
+        for status in ("positive", "negative", "warning")
+        for surface in ("background", "panel", f"{status}_tint")
+    ),
+    # The text of a notification of each status.
+    *(
+        pytest.param("text", f"{status}_tint", 4.5, id=f"notify-{status}")
+        for status in ("positive", "negative", "warning")
+    ),
+    # A filled button, a tooltip, and a plain notification.
+    pytest.param("panel", "text", 4.5, id="filled-button"),
+    # The option chosen in a list, and the button of this machine.
+    pytest.param("primary", "panel", 4.5, id="primary-on-panel"),
+    pytest.param("primary", "background", 4.5, id="primary-on-background"),
+    # The icon of the view shown, on its tint.
+    pytest.param("primary", "primary_tint", 3.0, id="active-tab-icon"),
+    # A link of an answer, and the button of a server.
+    pytest.param("secondary", "panel", 4.5, id="secondary-on-panel"),
+    pytest.param("secondary", "background", 4.5, id="secondary-on-background"),
+    pytest.param("secondary", "secondary_tint", 3.0, id="server-icon-on-tint"),
+]
+
+
+class TestContrast:
+    """Every text and icon the window draws reads on its surface."""
+
+    def test_the_ratio_follows_wcag(self) -> None:
+        assert theme.contrast("#000000", "#ffffff") == pytest.approx(21.0)
+        assert theme.contrast("#ffffff", "#000000") == pytest.approx(21.0)
+        assert theme.contrast("#777777", "#777777") == pytest.approx(1.0)
+        assert theme.contrast("#767676", "#ffffff") == pytest.approx(4.54, abs=0.01)
+
+    @pytest.mark.parametrize("palette", PALETTES)
+    @pytest.mark.parametrize(("role", "surface", "need"), READS)
+    def test_each_role_reads_on_its_surface(
+        self, palette: theme.Palette, role: str, surface: str, need: float
+    ) -> None:
+        ratio = theme.contrast(getattr(palette, role), getattr(palette, surface))
+        assert ratio >= need, f"{role} on {surface}: {ratio:.2f}"
+
+    def test_paper_positive_is_darker_than_the_mockup_to_read_on_its_tint(
+        self,
+    ) -> None:
+        tint = theme.PAPER.positive_tint
+        assert theme.contrast("#2f8f46", tint) < 4.5
+        assert theme.contrast(theme.PAPER.positive, tint) >= 4.5
+
+
+class TestTheIshScheme:
+    def test_it_is_the_default_and_the_first_choice(self) -> None:
+        from ish.settings import Settings, choices_of
+
+        assert Settings().gui_scheme == "ish"
+        assert choices_of("gui_scheme")[0] == "ish"
+        assert theme.DEFAULT_SCHEME == "ish"
+
+    def test_a_light_desktop_gets_paper_and_a_dark_one_ink(self) -> None:
+        from ish.settings import Settings
+
+        dark, light = theme.SCHEMES[Settings().gui_scheme]
+        assert theme.dark_of(Settings().gui_theme, False) is False
+        assert light is theme.PAPER
+        assert theme.dark_of(Settings().gui_theme, True) is True
+        assert dark is theme.INK
+
+    def test_its_code_takes_the_colors_of_paper_and_ink(self) -> None:
+        sheet = theme.css()
+        light = f".ish-scheme-ish.body--light .{theme.CODE_CLASS}"
+        dark = f".ish-scheme-ish.body--dark .{theme.CODE_CLASS}"
+        assert f"{light} .k {{ color: #8250DF }}" in sheet
+        assert f"{dark} .k {{ color: #C9A0FF }}" in sheet
+
+    def test_code_of_a_scheme_sits_on_its_pane(self) -> None:
+        sheet = theme.css()
+        selector = f".ish-scheme-ish.body--light .{theme.CODE_CLASS}"
+        assert f"{selector} {{ background: transparent; }}" in sheet
+        assert f"{selector} .hll {{ background-color: var(--ish-highlight); }}" in sheet
+
+
+def mode_block(sheet: str, name: str, mode: str) -> str:
+    """Return the variables of scheme *name* in *mode*, as the sheet sets them."""
+    block = sheet.split(f".{theme.scheme_class(name)}.body--{mode} {{")[1]
+    return block.split("}", 1)[0]
+
+
+class TestRoles:
+    def test_every_role_is_a_variable_of_every_mode(self) -> None:
+        sheet = theme.css()
+        roles = [f.name for f in fields(theme.Palette) if f.name != "syntax"]
+        for name in theme.SCHEMES:
+            for mode in ("dark", "light"):
+                block = mode_block(sheet, name, mode)
+                for role in roles:
+                    assert f"--ish-{role.replace('_', '-')}: " in block
+
+    def test_a_light_mode_keeps_the_dark_gray_of_quasar(self) -> None:
+        """The class text-dark reads --q-dark, so it stays dark on a light page."""
+        sheet = theme.css()
+        for name in theme.SCHEMES:
+            assert "--q-dark:" not in mode_block(sheet, name, "light")
+            assert "--q-dark:" in mode_block(sheet, name, "dark")
+
+    def test_info_takes_a_color_of_the_palette(self) -> None:
+        sheet = theme.css()
+        block = mode_block(sheet, "ish", "light")
+        assert f"--q-info: {theme.PAPER.secondary} !important;" in block
+
+    def test_each_color_a_notification_names_is_a_role_class(self) -> None:
+        sheet = theme.css()
+        names = re.findall(r'[cC]olor: "([\w-]+)"', theme.NOTIFY_SCRIPT)
+        assert names
+        for name in names:
+            role = name.removeprefix("ish-").replace("-", "_")
+            assert role in {f.name for f in fields(theme.Palette)}
+            assert f".bg-{name} {{" in sheet or f".text-{name} {{" in sheet
+
+    def test_every_type_of_notification_has_its_own_colors(self) -> None:
+        for kind in ("positive", "negative", "warning", "info", "ongoing"):
+            assert f'registerType("{kind}"' in theme.NOTIFY_SCRIPT
+        assert "setDefaults" in theme.NOTIFY_SCRIPT
+
+    def test_a_view_names_no_color(self) -> None:
+        """Every color is a role of theme.py, so a scheme changes every view."""
+        folder = Path(theme.__file__).parent
+        for source in folder.rglob("*.py"):
+            if source.name != "theme.py":
+                assert colors_in(source.read_text()) == [], source.name
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            '.style("color: #fff")',
+            '.style("background: hsl(0 0% 0%)")',
+            '.style("border: 1px solid black")',
+            '.props("color=red")',
+            '.props("text-color=white")',
+            '.classes("text-red-5")',
+            '.classes("bg-primary")',
+            'shade = "#aabbcc"',
+            '.style("color: rgb(0, 0, 0)")',
+        ],
+    )
+    def test_the_search_for_a_color_finds_one(self, text: str) -> None:
+        assert colors_in(text)
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            'ui.link("Add", "#add")',
+            '.style("max-width: 40%")',
+            '.classes("text-lg ish-muted")',
+            '.props("header-class=text-lg")',
+            "# A comment that says red.",
+        ],
+    )
+    def test_the_search_for_a_color_leaves_other_text(self, text: str) -> None:
+        assert colors_in(text) == []
+
+    def test_each_scheme_has_a_swatch_of_its_colors(self) -> None:
+        sheet = theme.css()
+        assert (
+            ".ish-swatch-ish { background: linear-gradient(90deg, #f7f6f3 0 30%, "
+            "#b4460a 30% 50%, #121212 50% 80%, #f0894a 80% 100%); }"
+        ) in sheet
+        for name, classes in theme.swatches().items():
+            assert classes.split() == [theme.SWATCH_CLASS, theme.swatch_class(name)]
+            assert f".{theme.swatch_class(name)} {{" in sheet
+
+
+# The names of colors that a class of Quasar or Tailwind, or a style, may hold.
+COLOR_NAMES = (
+    "red|pink|purple|deep-purple|indigo|blue|light-blue|cyan|teal|green|"
+    "light-green|lime|yellow|amber|orange|deep-orange|brown|grey|gray|"
+    "blue-grey|white|black|primary|secondary|accent|positive|negative|"
+    "warning|info|dark|slate|zinc|neutral|stone|emerald|sky|violet|fuchsia|"
+    "rose|navy|maroon|olive|silver|gold|magenta|crimson|coral|salmon|beige"
+)
+COLOR_PATTERNS = (
+    # A hex color where CSS or a prop holds one, or a string that is one.
+    re.compile(r"[:,(=]\s*#[0-9a-fA-F]{3,8}\b"),
+    re.compile(r"[\"']#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})[\"']"),
+    re.compile(r"\b(?:rgba?|hsla?)\("),
+    re.compile(r"\b(?:text-)?color="),
+    re.compile(rf"\b(?:text|bg)-(?:{COLOR_NAMES})(?:-\d+)?\b"),
+)
+STYLE = re.compile(r"\.style\(\s*([\"'])(.*?)\1")
+NAMED = re.compile(rf"\b(?:{COLOR_NAMES})\b")
+
+
+def colors_in(text: str) -> list[str]:
+    """Return each color that *text* names outside a role."""
+    found = [m.group(0) for pattern in COLOR_PATTERNS for m in pattern.finditer(text)]
+    for style in STYLE.finditer(text):
+        found += NAMED.findall(style.group(2))
+    return found
+
+
+class TestComponents:
+    def test_labels_keep_their_case_and_nothing_ripples(self) -> None:
+        sheet = theme.css()
+        assert ".q-btn { text-transform: none;" in sheet
+        assert ".q-ripple { display: none !important; }" in sheet
+        assert ".q-btn:before { box-shadow: none !important; }" in sheet
+
+    def test_the_keyboard_sees_a_ring_on_each_control(self) -> None:
+        ring = theme.css().split(".q-btn:focus-visible", 1)[1].split("}", 1)[0]
+        assert ".q-toggle:focus-visible" in ring
+        assert "outline: 2px solid var(--ish-primary);" in ring
+        assert "box-shadow: 0 0 0 5px var(--ish-primary-tint);" in ring
+
+    def test_a_focused_field_shows_the_accent_and_its_tint(self) -> None:
+        focused = theme.css().split(".q-field--highlighted .q-field__control:after", 1)
+        rule = focused[1].split("}", 1)[0]
+        assert "border: 1px solid var(--ish-primary);" in rule
+        assert "box-shadow: 0 0 0 3px var(--ish-primary-tint);" in rule
+
+    def test_the_fonts_prefer_inter_and_jetbrains_mono(self) -> None:
+        """The window works offline, so it loads no font file."""
+        assert theme.TEXT_FONT.startswith('"Inter", system-ui, ')
+        assert theme.CODE_FONT.startswith('"JetBrains Mono", ui-monospace, ')
+        sheet = theme.css()
+        assert "@font-face" not in sheet
+        assert "url(" not in sheet
+
+    def test_a_button_takes_its_text_color_from_a_role(self) -> None:
+        """No layer of NiceGUI and no class of Quasar colors the text of a button."""
+        sheet = theme.css()
+        assert theme.BUTTON_PROPS == f"text-color={theme.BUTTON_TEXT}"
+        assert f".text-{theme.BUTTON_TEXT} {{ color: var(--ish-text); }}" in sheet
+        assert (
+            f".q-btn.bg-primary.text-{theme.BUTTON_TEXT} {{ color: var(--ish-panel); }}"
+        ) in sheet
+        assert "@layer" not in sheet
+
+    def test_a_tab_panel_shows_the_page_color(self) -> None:
+        """Quasar paints a tab panel white unless the sheet says otherwise."""
+        assert "body .q-tab-panels { background: transparent; }" in theme.css()
+
+    def test_a_marked_row_takes_the_tint_of_its_side(self) -> None:
+        sheet = theme.css()
+        assert ".ish-selected {\n  background: var(--ish-primary-tint);" in sheet
+        assert (
+            ".ish-remote .ish-selected {\n  background: var(--ish-secondary-tint);"
+        ) in sheet
+
+    def test_a_status_pill_sits_on_the_tint_of_its_status(self) -> None:
+        sheet = theme.css()
+        for level, status in (
+            ("ok", "positive"),
+            ("warn", "warning"),
+            ("fail", "negative"),
+        ):
+            rule = f"background: var(--ish-{status}-tint); }}"
+            assert f".ish-pill.ish-level-{level} {{ {rule}" in sheet
+
+    def test_every_shadow_is_the_lift_of_the_palette(self) -> None:
+        sheet = theme.css()
+        assert "box-shadow: 0 16px 40px var(--ish-lift);" in sheet
+        shaded = [line for line in sheet.splitlines() if "rgba(" in line]
+        assert shaded
+        assert all("--ish-lift: rgba(" in line for line in shaded)

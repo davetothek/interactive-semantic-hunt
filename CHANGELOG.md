@@ -8,6 +8,20 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Changed
+
+- The window of `ish gui` has a new default scheme, `ish`: Paper in the
+  light mode and Ink in the dark mode. A window with no `gui_scheme` set
+  changes from gruvbox to ish. Set `gui_scheme = "gruvbox"` to keep
+  gruvbox.
+- Buttons, fields, menus, and tabs are flat and rounded in every scheme,
+  labels keep their case, and a marked row shows a soft tint. A
+  notification sits on the tint of its status. The scheme list in
+  Settings shows a swatch of each scheme.
+- gruvbox takes an orange accent in place of yellow. solarized, nord,
+  catppuccin, and gruvbox change some text and status colors, so that
+  each text reads at 4.5:1 or more on its surface.
+
 ## 0.20.0 - 2026-12-17
 
 ### Changed
