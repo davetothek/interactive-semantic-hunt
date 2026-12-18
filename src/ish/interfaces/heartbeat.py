@@ -144,8 +144,9 @@ def read(path: Path) -> Status | None:
             last_finished=None if finished is None else float(finished),
             index=_path_or_none(raw.get("index")),
             stage=None if stage is None else str(stage),
-            done=int(raw.get("done", 0)),
-            total=int(raw.get("total", 0)),
+            # A writer may give null for a count it does not know.
+            done=int(raw.get("done") or 0),
+            total=int(raw.get("total") or 0),
             step_tree=_path_or_none(raw.get("step_tree")),
         )
     except (OSError, ValueError, KeyError, TypeError, AttributeError):

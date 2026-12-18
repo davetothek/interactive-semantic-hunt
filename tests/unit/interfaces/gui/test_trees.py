@@ -82,10 +82,41 @@ class TestServing:
         self, tmp_path: Path
     ) -> None:
         other = Path("/other")
-        status = refreshing(tmp_path, Progress(EMBED, 1, 2).within(other, 1, 2))
+        step = Progress(EMBED, 1, 2).within(other, 1, 2)
+        status = refreshing(tmp_path, step)
         fresh = trees.freshness(TREE, 5, kept(status), NOW)
-        assert (fresh.label, fresh.share) == ("Refreshing", None)
-        assert fresh.detail == "ish serve reads other first"
+        assert (fresh.label, fresh.share, fresh.detail) == (
+            "Refreshing other",
+            None,
+            str(step),
+        )
+
+    def test_a_folder_in_an_index_that_embeds_moves_with_it(
+        self, tmp_path: Path
+    ) -> None:
+        """Probe SUB: a folder inside an indexed tree said Up to date."""
+        status = refreshing(tmp_path, Progress(EMBED, 3, 9).within(TREE, 1, 1))
+        fresh = trees.freshness(TREE / "sub", 5, kept(status), NOW)
+        assert (fresh.label, fresh.share, fresh.moving) == (
+            "Refreshing tree",
+            None,
+            True,
+        )
+
+    def test_a_parent_of_indexes_moves_while_one_of_them_embeds(
+        self, tmp_path: Path
+    ) -> None:
+        """Probe PARENT: /tree said Up to date while /tree/a embedded."""
+        child = TREE / "a"
+        busy = refreshing(tmp_path, Progress(EMBED, 3, 9).within(child, 1, 1))
+        idle = written(tmp_path, tree=TREE / "b", last_finished=NOW - 60)
+        keepers = heartbeat.Keepers({child: busy, TREE / "b": idle})
+        fresh = trees.freshness(TREE, 5, keepers, NOW)
+        assert (fresh.label, fresh.share) == ("Refreshing a", None)
+        assert trees.moving(TREE, keepers)
+        calm = heartbeat.Keepers({child: idle, TREE / "b": idle})
+        assert trees.freshness(TREE, 5, calm, NOW).label == "Up to date"
+        assert not trees.moving(TREE, calm)
 
     def test_an_older_server_with_no_numbers_shows_its_text(
         self, tmp_path: Path

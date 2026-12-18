@@ -3944,6 +3944,8 @@ class TestTreeRows:
             # The gone tree offers no build and no refresh, only to forget it.
             await user.should_not_see(marker="build-index")
             assert len(user.find(marker="tree-refresh").elements) == 1
+            # The open tree has its switch, and the gone folder none.
+            assert len(user.find(marker="keep").elements) == 1
             assert made == []
             user.find(marker="tree-forget").click()
             assert str(gone) not in window.trees
@@ -4041,6 +4043,42 @@ class TestTheStatusLineFollowsTheServer:
             assert len(statuses) == read
             # The refresh ends, so the window reads the count again.
             session.servers = {Path("/tree"): server(last_finished=time.time())}
+            await window.trees_view.tick()
+            await until(lambda: len(statuses) > read, "the count was never read")
+            await user.should_see("Up to date", marker="fresh-label")
+
+        simulate(session, test, tmp_path)
+
+    def test_the_pill_of_a_folder_in_an_index_follows_its_server(
+        self, tmp_path: Path
+    ) -> None:
+        """Probe SUB: the open folder inside an indexed tree said Up to date."""
+        session = FakeSession()
+        session.path = Path("/tree/sub")
+        holder = Path("/tree")
+        session.servers = {holder: server(holder, last_finished=time.time() - 60)}
+        statuses: list[int] = []
+        counted = session.status
+
+        def status() -> dict[str, object]:
+            statuses.append(1)
+            return counted()
+
+        session.status = status
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            await until(lambda: bool(statuses), "the status was never read")
+            await user.should_see("Up to date", marker="fresh-label")
+            read = len(statuses)
+            step = Progress(EMBED, 1, 2).within(holder, 1, 1)
+            session.servers = {
+                holder: at_step(holder, step, last_finished=time.time() - 60)
+            }
+            await window.trees_view.tick()
+            await user.should_see("Refreshing tree", marker="fresh-label")
+            assert len(statuses) == read
+            session.servers = {holder: server(holder, last_finished=time.time())}
             await window.trees_view.tick()
             await until(lambda: len(statuses) > read, "the count was never read")
             await user.should_see("Up to date", marker="fresh-label")

@@ -98,19 +98,42 @@ def from_progress(step: Progress) -> Fresh:
 
 
 def serving(tree: Path, status: heartbeat.Status) -> Fresh:
-    """Return the freshness of *tree* while its server refreshes.
+    """Return the freshness of *tree* while a server refreshes an index of it.
 
-    A server that reads another tree of its refresh first says so, and
-    shows no count, because the count is of that tree. A status of an
-    older server holds no numbers, so it shows its text and no bar.
+    A count and a bar show only while the step reads *tree* itself. A
+    step of another tree, such as the tree that holds *tree* or a tree
+    below it, names that tree and shows no bar. A status of an older
+    server holds no numbers, so it shows its text and no bar.
     """
     text = status.refreshing or ""
-    if status.step_tree is not None and status.step_tree != tree:
-        name = status.step_tree.name
-        return Fresh(
-            doctor.WARN, "Refreshing", f"ish serve reads {name} first", moving=True
-        )
+    target = status.step_tree or status.tree
+    if target != tree:
+        return Fresh(doctor.WARN, f"Refreshing {target.name}", text, moving=True)
     return stepping(status.stage, status.done, status.total, text)
+
+
+def servers_of(tree: Path, keepers: heartbeat.Keepers) -> list[heartbeat.Status | None]:
+    """Return the servers that keep the index a search of *tree* reads.
+
+    The index of *tree* itself, when it has one. Else every index that
+    ``keepers()`` names for it: the index of a tree that holds it, or
+    the indexes of the trees below it.
+    """
+    if tree in keepers.servers:
+        return [keepers.servers[tree]]
+    return list(keepers.servers.values())
+
+
+def seen_of(tree: Path, keepers: heartbeat.Keepers) -> tuple:
+    """Return what of the servers of *tree* changes what its index holds."""
+    return tuple(signature(s) for s in servers_of(tree, keepers))
+
+
+def moving(tree: Path, keepers: heartbeat.Keepers) -> bool:
+    """Return True while a server of *tree* refreshes."""
+    return any(
+        s is not None and s.refreshing is not None for s in servers_of(tree, keepers)
+    )
 
 
 def freshness(
@@ -129,9 +152,9 @@ def freshness(
     to date. A search brings any other tree up to date, and a tree that
     ``serve_trees`` names says that no server runs for it.
     """
-    own = keepers.servers.get(tree)
-    if own is not None and own.refreshing is not None:
-        return serving(tree, own)
+    for status in servers_of(tree, keepers):
+        if status is not None and status.refreshing is not None:
+            return serving(tree, status)
     if not chunks:
         return Fresh(doctor.INFO, "No index yet", missing or "", missing=True)
     held = f"{chunks:,} chunks"
@@ -179,16 +202,17 @@ def pill(fresh: Fresh) -> None:
 
 @dataclass(frozen=True, slots=True)
 class Read:
-    """What a read of one tree found: its freshness, its count, and its server.
+    """What a read of one tree found: its freshness, its count, and its servers.
 
-    *keeper* is the tree of the server that keeps it, which a tick looks
-    for among the status files. *seen* is the signature of that server.
+    *keepers* pairs each index that ``keepers()`` names for the tree with
+    the tree of the server that keeps it, or None, which a tick looks for
+    among the status files. *seen* is the signature of those servers.
     """
 
     fresh: Fresh
     chunks: int = 0
-    keeper: Path | None = None
-    seen: tuple | None = None
+    keepers: tuple[tuple[Path, Path | None], ...] = ()
+    seen: tuple = ()
 
 
 class TreesView:
@@ -332,7 +356,7 @@ class TreesView:
         again: list[Path] = []
         now = time.time()
         served = set(self.service.served)
-        for tree, (status, there) in servers.items():
+        for tree, (kept, there) in servers.items():
             read = self._reads.get(tree)
             if not there:
                 self._set_fresh(tree, GONE)
@@ -343,17 +367,10 @@ class TreesView:
             if read.fresh.level == doctor.FAIL:
                 # A tree that cannot be read waits for the next show of Trees.
                 continue
-            seen = signature(status)
-            if seen != read.seen and (status is None or status.refreshing is None):
+            if seen_of(tree, kept) != read.seen and not moving(tree, kept):
                 again.append(tree)
                 continue
-            fresh = freshness(
-                tree,
-                read.chunks,
-                heartbeat.Keepers({tree: status}),
-                now,
-                served=tree in served,
-            )
+            fresh = freshness(tree, read.chunks, kept, now, served=tree in served)
             self._set_fresh(tree, fresh)
         for tree in list(self._building):
             self._redraw(tree)
@@ -364,12 +381,12 @@ class TreesView:
 
     def _read_servers(
         self,
-    ) -> tuple[heartbeat.Keepers | None, dict[Path, tuple[Any, bool]]]:
-        """Return the keepers of the open tree, and the server of each other tree.
+    ) -> tuple[heartbeat.Keepers | None, dict[Path, tuple[heartbeat.Keepers, bool]]]:
+        """Return the keepers of the open tree, and of each other tree.
 
-        Read the status files alone. A tree is kept by the server that
-        kept it at its last read, or by a server of its own path. Say of
-        each tree whether its folder is there.
+        Read the status files alone. An index of a tree is kept by the
+        server that kept it at the last read, or by a server of its own
+        path. Say of each tree whether its folder is there.
         """
         home = self.home
         keepers = None
@@ -381,21 +398,23 @@ class TreesView:
             for s in heartbeat.statuses()
             if s.fresh(now) and heartbeat.alive(s.pid)
         }
-        servers: dict[Path, tuple[Any, bool]] = {}
+        servers: dict[Path, tuple[heartbeat.Keepers, bool]] = {}
         for tree in self._others():
             read = self._reads.get(tree)
-            keeper = read.keeper if read is not None and read.keeper else tree
-            servers[tree] = (live.get(keeper), tree.is_dir())
+            pairs = read.keepers if read is not None and read.keepers else ()
+            # An index with no server at the read finds a server of its own path.
+            found = {key: live.get(server or key) for key, server in pairs}
+            servers[tree] = (
+                heartbeat.Keepers(found or {tree: live.get(tree)}),
+                tree.is_dir(),
+            )
         return keepers, servers
 
     def _tick_open(self, keepers: heartbeat.Keepers) -> None:
         """Show how fresh the open tree is, and read it again after a refresh."""
         path = self.home.session.path
-        before = None if self._keepers is None else self._keepers.servers.get(path)
-        now = keepers.servers.get(path)
-        finished = signature(before) != signature(now) and (
-            now is None or now.refreshing is None
-        )
+        before = None if self._keepers is None else seen_of(path, self._keepers)
+        finished = before != seen_of(path, keepers) and not moving(path, keepers)
         self._show_open(keepers)
         if finished and not self._rereading:
             self._rereading = True
@@ -462,10 +481,12 @@ class TreesView:
             except Exception as exc:
                 found[tree] = Read(Fresh(doctor.FAIL, "Cannot read", str(exc)))
                 continue
-            own = keepers.servers.get(tree)
             fresh = freshness(tree, chunks, keepers, now, served=tree in served)
-            keeper = None if own is None else own.tree
-            found[tree] = Read(fresh, chunks, keeper, signature(own))
+            pairs = tuple(
+                (key, None if server is None else server.tree)
+                for key, server in keepers.servers.items()
+            )
+            found[tree] = Read(fresh, chunks, pairs, seen_of(tree, keepers))
         return found
 
     def _set_fresh(self, tree: Path, fresh: Fresh) -> None:
@@ -554,13 +575,15 @@ class TreesView:
                     )
                 elif fresh.detail:
                     ui.label(fresh.detail).classes("ish-muted text-sm ish-wrap")
-            ui.switch(
-                "Keep current",
-                value=kept,
-                on_change=lambda e, t=tree: self.keep(t, e.value),
-            ).props(f'aria-label="Keep {name} current"').classes("shrink-0").mark(
-                "keep"
-            )
+            # A folder that is gone has nothing to keep current.
+            if not fresh.gone:
+                ui.switch(
+                    "Keep current",
+                    value=kept,
+                    on_change=lambda e, t=tree: self.keep(t, e.value),
+                ).props(f'aria-label="Keep {name} current"').classes("shrink-0").mark(
+                    "keep"
+                )
             with (
                 ui.button(icon="more_horiz")
                 .props(f'flat dense round aria-label="More for {name}"')
