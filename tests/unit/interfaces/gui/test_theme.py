@@ -56,10 +56,10 @@ class TestStyleSheet:
         assert "overflow-x: auto" not in sheet
         assert "overflow-x: hidden !important;" in sheet
 
-    def test_the_icon_bar_never_shrinks(self) -> None:
+    def test_the_rail_never_shrinks(self) -> None:
         """In chat, wide content squeezed the icon bar of the views."""
         sheet = theme.css()
-        assert ".ish-main > .q-tabs { flex: 0 0 auto;" in sheet
+        assert ".ish-main > .ish-rail { flex: 0 0 auto;" in sheet
         assert "white-space: pre-wrap; overflow-wrap: anywhere;" in sheet
 
     def test_every_scheme_has_both_modes_and_a_code_style_pygments_knows(

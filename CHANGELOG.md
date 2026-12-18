@@ -36,6 +36,17 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The window of `ish gui` has a rail of three places: Search, Chat, and
+  Trees. Settings opens from the gear at the foot of the rail, and the
+  theme button sits above it. Trees holds the Service, Embedder, and
+  Health cards, and lists each tree of this machine with how fresh its
+  index is, a bar while it embeds, and a switch to keep it current. The
+  Service and Health views are gone. A `gui_view` of `service` or
+  `health` opens Trees.
+- The setup of `ish gui` shows on its own at the first start, and
+  Settings opens it again with Run the setup again.
+- The status line of `ish gui` shows a pill of how fresh the open tree
+  is. A click on it opens Trees.
 - The window of `ish gui` has a new default scheme, `ish`: Paper in the
   light mode and Ink in the dark mode. A window with no `gui_scheme` set
   changes from gruvbox to ish. Set `gui_scheme = "gruvbox"` to keep

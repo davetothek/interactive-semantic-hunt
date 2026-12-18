@@ -49,7 +49,8 @@ class Home(Protocol):
     remote: "RemoteIsh | None"
     remote_on: bool
     status: Any
-    # The icon bar of the views, whose value is the view shown.
+    # The rail of the places, whose value is the view shown: a place of
+    # the rail, Settings, or the Setup flow.
     tabs: Any
     # The button that offers a newer ish.
     update_button: Any
@@ -105,6 +106,18 @@ class Home(Protocol):
 
     def show_code_style(self, name: str) -> None:
         """Show code in Pygments style *name*."""
+        ...
+
+    def open_setup(self) -> None:
+        """Show the Setup flow on its own, until the person is done with it."""
+        ...
+
+    def close_setup(self) -> None:
+        """Leave the Setup flow for the view it opened from."""
+        ...
+
+    def show_fresh(self, fresh: Any) -> None:
+        """Show in the status line how fresh the index of the open tree is."""
         ...
 
     def forget_remote(self) -> None:
