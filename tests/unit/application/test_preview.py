@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from ish.application.preview import Reader, load_text
+from ish.application.preview import Reader, load_around, load_text
 from ish.domain.chunk import Chunk
 
 
@@ -42,6 +42,34 @@ class TestReadingFromTheFile:
         held = chunk(target, 1, 1)
         target.write_text("new\n")
         assert load_text(held) == "new\n"
+
+
+class TestTheLinesAroundAChunk:
+    """Verify a preview shows the chunk in its file, with its lines marked."""
+
+    def test_the_file_shows_on_each_side(self, tmp_path: Path) -> None:
+        target = tmp_path / "a.py"
+        target.write_text("".join(f"{n}\n" for n in range(1, 11)))
+        around = load_around(chunk(target, 5, 6), context=2)
+        assert around.text == "3\n4\n5\n6\n7\n8\n"
+        assert around.first == 3
+        assert list(around.marked) == [5, 6]
+
+    def test_the_context_stops_at_the_ends_of_the_file(self, tmp_path: Path) -> None:
+        target = tmp_path / "a.py"
+        target.write_text("one\ntwo\nthree\n")
+        around = load_around(chunk(target, 1, 3), context=3)
+        assert around.text == "one\ntwo\nthree\n"
+        assert around.first == 1
+
+    def test_a_chunk_with_its_own_text_marks_all_of_it(self, tmp_path: Path) -> None:
+        around = load_around(chunk(tmp_path / "gone.py", 4, 5, text="a\nb\n"))
+        assert (around.text, around.first, list(around.marked)) == ("a\nb\n", 4, [4, 5])
+
+    def test_a_message_marks_nothing(self, tmp_path: Path) -> None:
+        around = load_around(chunk(tmp_path / "gone.py", 1, 2))
+        assert "no longer exists" in around.text
+        assert list(around.marked) == []
 
 
 class TestChunkThatCarriesItsText:

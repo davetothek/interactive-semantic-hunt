@@ -3,18 +3,18 @@
 The file belongs to the person, so a write changes the one key it names
 and keeps every comment, blank line, and other key in its place. A value
 is checked as the loader reads it before it is written, so the file left
-behind loads. The GUI and ``ish service`` write through it.
+behind loads. The GUI, ``ish service``, and the TUI write through it.
 """
 
 import os
-import tomllib
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 import tomlkit
 from tomlkit.exceptions import ParseError
 
-from ish.settings import ConfigError, option_value, project_configs
+from ish.settings import ConfigError, option_value, set_above_the_user
 
 
 def _document(path: Path) -> tomlkit.TOMLDocument:
@@ -58,18 +58,19 @@ def remove(path: Path, name: str) -> None:
         _save(path, document)
 
 
-def overridden_by(start: Path, name: str) -> Path | None:
-    """Return the config file of the tree at *start* that sets *name*, or None.
+def overridden_by(
+    start: Path,
+    name: str,
+    *,
+    named: str | Path | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> str | None:
+    """Return the source that sets *name* over the file of the user, or None.
 
-    A file of the tree wins over the file of the user, so a value the
-    GUI writes does not apply there. The nearest file is the one that
-    wins.
+    A value written to the file of the user has no effect there, so a
+    front end writes nothing and names the source. ``settings`` decides
+    it, by the precedence its loader uses: the variable ``ISH_NAME``,
+    then the named file, *named* or ``ISH_CONFIG``, else the nearest
+    file of the tree at *start*.
     """
-    for path in reversed(project_configs(start)):
-        try:
-            raw = tomllib.loads(path.read_text(encoding="utf-8"))
-        except (OSError, tomllib.TOMLDecodeError):
-            continue
-        if name in raw:
-            return path
-    return None
+    return set_above_the_user(name, start=start, named=named, environ=environ)

@@ -164,6 +164,7 @@ def _opt(
     scope: str = "index",
     flag: str | None = None,
     table: tuple[str, ...] = (),
+    pairs: bool = False,
     split: str = ",",
     commands: tuple[str, ...] | None = None,
     **cli: Any,
@@ -179,8 +180,10 @@ def _opt(
 
     A list option with *table* also takes, in a file, a table for each
     item, with those keys. The first key is required. The item is the
-    values joined by ``=``, the one string the other sources give. *split*
-    divides the one string of the environment into items.
+    values joined by ``=``, the one string the other sources give. With
+    *pairs*, a file may also give one table whose keys and values are
+    the two values of each item. *split* divides the one string of the
+    environment into items.
 
     Derive the long flag from the field name unless *flag* adds a short
     one. Every option reaches both interfaces — there is deliberately no
@@ -195,6 +198,7 @@ def _opt(
         "scope": scope,
         "flag": flag,
         "table": table,
+        "pairs": pairs,
         "split": split,
         "commands": SECTION_COMMANDS[section] if commands is None else commands,
         "cli": cli,
@@ -237,6 +241,29 @@ class Settings:
     tui_limit: int = field(
         default=50,
         metadata=_opt(PICKER, "Maximum number of results in the TUI.", type=int),
+    )
+    tui_kind_style: str = field(
+        default="text",
+        metadata=_opt(
+            PICKER,
+            "How the TUI shows the kind of a result: a short tag such as fn, "
+            "an icon of a Nerd Font, or nothing.",
+            choices=["text", "nerd", "none"],
+        ),
+    )
+    tui_kinds: tuple[str, ...] = field(
+        default=(),
+        metadata=_opt(
+            PICKER,
+            "Set the tag of a kind in the TUI, as 'kind=tag', such as "
+            "function=λ. A tag of more than three cells is cut. A file "
+            "also takes [[tui_kinds]] tables with kind and tag, or one "
+            "[tui_kinds] table of kind = tag.",
+            table=("kind", "tag"),
+            pairs=True,
+            nargs="+",
+            metavar="KIND=TAG",
+        ),
     )
     ignore: tuple[str, ...] = field(
         default=DEFAULT_IGNORE,
@@ -632,8 +659,9 @@ class Settings:
         default="",
         metadata=_opt(
             PICKER,
-            "Theme for the TUI. Empty takes ansi-light on a light terminal "
-            "and ansi-dark on a dark one, which paint with its colors.",
+            "Theme for the TUI: ish-paper, ish-ink, or a theme of Textual. "
+            "Ctrl+T in the TUI sets it. Empty takes ansi-light on a light "
+            "terminal and ansi-dark on a dark one, which paint with its colors.",
             metavar="NAME",
         ),
     )
@@ -1297,14 +1325,24 @@ def _coerce(
     *,
     table: tuple[str, ...] = (),
     split: str = ",",
+    pairs: bool = False,
 ) -> Any:
     """Convert *value* to the type of the field default.
 
     Take a list item that is a table only for an option with *table*
-    keys. Raise ``ConfigError`` when the value cannot represent that type.
+    keys. With *pairs*, take one table of pairs too. Raise
+    ``ConfigError`` when the value cannot represent that type, and name
+    the forms an option with *pairs* takes.
     """
     try:
         if isinstance(default, tuple):
+            if pairs and isinstance(value, Mapping):
+                # A table that holds the keys of a [[name]] table is one
+                # such table, written with one pair of brackets.
+                if table[0] in value and set(value) <= set(table):
+                    value = [value]
+                else:
+                    value = [_pair(key, item) for key, item in value.items()]
             if isinstance(value, str):
                 value = [part for part in value.split(split) if part]
             if not isinstance(value, Sequence) or isinstance(value, str | bytes):
@@ -1320,9 +1358,27 @@ def _coerce(
             return float(value)
         return str(value)
     except (TypeError, ValueError) as exc:
+        forms = ""
+        if pairs:
+            first, second = table
+            forms = (
+                f". It takes a list of '{first}={second}', [[{name}]] tables "
+                f"with {first} and {second}, or one [{name}] table of "
+                f"{first} = {second}"
+            )
         raise ConfigError(
-            f"Option {name!r} has an invalid value {value!r}: {exc}"
+            f"Option {name!r} has an invalid value {value!r}: {exc}{forms}"
         ) from exc
+
+
+def _pair(key: Any, value: Any) -> str:
+    """Return one item of a table of pairs as ``key=value``.
+
+    Raise ``TypeError`` for a value that is not a word.
+    """
+    if not isinstance(value, str | int | float) or isinstance(value, bool):
+        raise TypeError(f"{key!r} takes a text, not {value!r}")
+    return f"{key}={value}"
 
 
 def _item(item: Any, table: tuple[str, ...]) -> str:
@@ -1396,6 +1452,7 @@ def _accept(source: str, raw: Mapping[str, Any]) -> dict[str, Any]:
             known[key].default,
             table=meta["table"],
             split=meta["split"],
+            pairs=meta["pairs"],
         )
     return accepted
 
@@ -1780,3 +1837,42 @@ def load_settings(
         settings = replace(settings, **_accept("the command line", supplied))
 
     return settings
+
+
+def set_above_the_user(
+    name: str,
+    *,
+    start: Path,
+    named: str | Path | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> str | None:
+    """Return the source that sets option *name* over the user file, or None.
+
+    Follow the precedence of ``load_settings``. The variable ``ISH_NAME``
+    wins over every file. A named file, *named* or else ``ISH_CONFIG``,
+    stands in the place of the files of the tree. Otherwise the nearest
+    file of the tree at *start* that sets *name* wins, unless the option
+    is one that a tree may not set. Return the name of the variable, or
+    the path of the file. A value written to the user file then has no
+    effect, so a front end writes nothing and names this source.
+
+    Skip a file that cannot be read. ``load_settings`` reports it.
+    """
+    environ = environ if environ is not None else os.environ
+    variable = ENV_PREFIX + name.upper()
+    if variable in environ:
+        return variable
+    named = named or environ.get(CONFIG_ENV_VAR)
+    if named:
+        files = [Path(named).expanduser()]
+    elif name in NOT_FROM_A_TREE:
+        files = []
+    else:
+        files = list(reversed(project_configs(start)))
+    for path in files:
+        try:
+            if name in _file_options(path):
+                return str(path)
+        except ConfigError:
+            continue
+    return None

@@ -26,6 +26,13 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   a rendered answer on lines of its own, as before.
 - `--timing`, or `timing = true`, shows the table of time and tokens and
   the version of ish under a rendered answer.
+- Two themes for the picker and the chat, `ish-paper` and `ish-ink`.
+  They read the palettes of the GUI scheme `ish`, so the window and the
+  terminal show the same colors. The ANSI themes stay the default.
+- `tui_kind_style` sets how the picker shows the kind of a result: a
+  short tag, an icon of a Nerd Font, or nothing. `tui_kinds` sets the
+  tag of one kind, such as `function=λ`, also as a `[tui_kinds]`
+  table.
 
 ### Changed
 
@@ -51,6 +58,22 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   the place of the timing table. An answer that cites six sources of
   three files took 42 lines of a terminal, and takes 22. A pipe,
   `--no-render`, and `--brief` show what they showed before.
+- The picker of `ish -i` fits a terminal of 80 columns. A status line
+  names the tree and the state of its index. The query box is at the
+  top, with the count and time of the search. Each result is one line:
+  its kind, its name, its path and first line, and a score bar. A line
+  that does not fit ends in `…`. Below 120 columns the results stand
+  above the preview, and at 120 and more beside it. The preview shows
+  the result in its file and marks its lines. A key bar replaces the
+  footer. `ctrl+g` groups the results by file or lists them flat, and
+  `alt+p` hides or shows the preview. A long path is cut from the left,
+  so the name of the file and the line stay.
+- The picker and the chat keep the theme that `ctrl+t` chose, as
+  `tui_theme` in your config file, when they end. The variable
+  `ISH_TUI_THEME`, a named config file, or the config file of the tree
+  wins over that file. When one of them sets the theme, nothing is
+  written, and the picker names it. The Settings view of the GUI names
+  such a source by the same rule.
 
 ### Fixed
 
