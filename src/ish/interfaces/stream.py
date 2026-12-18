@@ -73,6 +73,15 @@ class StreamedAnswer:
         """Return True once a block of the answer has been shown."""
         return bool(self._shown)
 
+    def links(self) -> dict[int, str]:
+        """Return the link of each source numbered so far, by its number.
+
+        Leave out a source with no link.
+        """
+        numbered = self.cited or list(self._numbers)
+        found = {n: self._link(chunk) for n, chunk in enumerate(numbered, 1)}
+        return {n: url for n, url in found.items() if url}
+
     def block(self, block: AnswerBlock) -> None:
         """Show *block*, after the heading when it is the first one."""
         if not self._shown:

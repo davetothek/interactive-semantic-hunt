@@ -1,6 +1,7 @@
 """Shared presentation helpers for the CLI and TUI."""
 
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 from ish.application.answer import Answer, AnswerBlock, AnswerPart, AnswerTerm
@@ -8,6 +9,7 @@ from ish.application.files import Files
 from ish.application.ports.language_model import IMPLIED
 from ish.application.preview import read_lines
 from ish.domain.chunk import Chunk
+from ish.domain.location import LineRange
 
 # Lines and characters of a chunk that the text shape shows under its
 # result line. Enough for a heading and its first statements, so that a
@@ -588,6 +590,82 @@ def format_usage(usage: Mapping[str, object], versions: str = "") -> str:
     if versions:
         lines += ["", versions]
     return "\n".join(lines)
+
+
+@dataclass(frozen=True, slots=True)
+class SourceLine:
+    """One source of an answer, as a line of a terminal names it.
+
+    *path* is the file as a person reads it, and *where* the place in
+    it: ``:12`` for the first line, or a fragment such as ``#page=3``.
+    *symbol* is the symbol, or the last level of a heading, and empty
+    for a chunk with no name. *kind* is the type, and empty when no type
+    is known.
+    """
+
+    number: int
+    path: str
+    where: str
+    symbol: str
+    kind: str
+    url: str
+
+
+@dataclass(frozen=True, slots=True)
+class SourceList:
+    """The sources of one answer, in the order of their numbers.
+
+    *cited* is False for the closest sources of a question that the
+    documents do not answer.
+    """
+
+    cited: bool
+    lines: tuple[SourceLine, ...]
+
+
+def source_list(
+    covered: bool,
+    sources: Sequence[Chunk],
+    link: Callable[[Chunk], str],
+    kind_of: Callable[[Chunk], str] | None = None,
+    files: Files | None = None,
+) -> SourceList:
+    """Return *sources*, numbered from 1, as the lines of a terminal name them.
+
+    Take each value from the chunk, so no text of a file name or of a
+    heading can change what a line shows.
+    """
+    lines = []
+    for number, chunk in enumerate(sources, 1):
+        place = chunk.location
+        where = f":{place.start}" if isinstance(place, LineRange) else place.render()
+        lines.append(
+            SourceLine(
+                number=number,
+                path=display_path(chunk.path, files=files, openable=False).as_posix(),
+                where=where,
+                symbol=(chunk.symbol or "").rsplit(" > ", 1)[-1],
+                kind=kind_of(chunk) if kind_of else "",
+                url=link(chunk),
+            )
+        )
+    return SourceList(covered, tuple(lines))
+
+
+def answer_footer(answer: Answer) -> str:
+    """Return one line of what an answer took: its time, model, reads, and cost.
+
+    The line stands for the table of ``format_usage`` under a compact
+    answer. Leave out a model or a cost that the answer does not name.
+    """
+    read = len(answer.sources)
+    parts = [
+        f"{answer.seconds:.1f} s",
+        answer.model,
+        f"read {read} chunk" if read == 1 else f"read {read} chunks",
+        f"${answer.cost_usd:.3f}" if answer.cost_usd else "",
+    ]
+    return " · ".join(part for part in parts if part)
 
 
 def _aligned(row: list[str], widths: list[int]) -> str:
