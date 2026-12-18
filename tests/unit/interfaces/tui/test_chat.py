@@ -914,6 +914,58 @@ class TestKeptChats:
 
         run(body)
 
+    def test_a_kept_answer_shows_on_open_and_the_next_question_reads_it(
+        self, tmp_path
+    ) -> None:
+        """`ish chat --continue` opens the window on the last kept chat."""
+        from ish.adapters.chat_store import ChatFolder
+        from ish.interfaces import chat_log
+
+        store = ChatFolder(tmp_path)
+        session = Session()
+        session.chat_store = lambda: store
+        answer = Answer(
+            parts=(AnswerPart("The watchdog resets the board.", (WATCHDOG,)),),
+            covered=True,
+            sources=(WATCHDOG,),
+        )
+        assert chat_log.keep_answer(session, "why?", answer, brief=False)
+        [kept] = store.chats()
+
+        async def body() -> None:
+            app = ChatApp(session, resumed=kept)
+            async with app.run_test() as pilot:
+                await pilot.pause()
+                assert replies(app) == [kept.turns[0].answer]
+                assert "why?" in lines(app, ".question")
+                assert session.asked == []
+                app.query_one("#question", Input).value = "/more"
+                await pilot.press("enter")
+                for _ in range(100):
+                    if "Ask a question to go on" in replies(app)[-1]:
+                        break
+                    await asyncio.sleep(0.02)
+                assert "Ask a question to go on" in replies(app)[-1]
+                await ask(app, pilot, "and then?", 3)
+                [(asked, _brief)] = session.asked
+                assert "Q: why?\nA: The watchdog resets the board." in asked
+                assert asked.endswith("Question: and then?")
+
+        run(body)
+
+    def test_the_window_shows_why_it_starts_empty(self) -> None:
+        """The window hides stderr, so it shows why no kept chat goes on."""
+        notices: list[str] = []
+
+        async def body() -> None:
+            app = ChatApp(Session(), notice="No chat of this tree is kept.")
+            app.notify = lambda message, **_kw: notices.append(message)  # type: ignore[method-assign]
+            async with app.run_test() as pilot:
+                await pilot.pause()
+
+        run(body)
+        assert notices == ["No chat of this tree is kept."]
+
     def test_no_kept_chat_says_so(self) -> None:
         async def body() -> None:
             app = ChatApp(Session())

@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ish.application.answer import Answer
-from ish.application.chat import Ask, Chat, NothingToRead, Reading, Turn
+from ish.application.chat import NO_ANSWER, Ask, Chat, NothingToRead, Reading, Turn
 from ish.application.ports.chat_store import StoredChat
 from ish.domain.chunk import Chunk
 from ish.interfaces import chat_log
@@ -35,6 +35,7 @@ def start_chat(
     prior: str = "",
     conversation: str = "",
     prepared: bool = False,
+    saved: set[str] | None = None,
 ) -> Chat:
     """Start a chat on *session* that answers through *ask*.
 
@@ -45,7 +46,8 @@ def start_chat(
     carries that text as the note of its turn. Build the models of the
     session after the first reach and before the first search, so a
     tree with no index says so before a missing model does. *prepared*
-    says the caller built them already.
+    says the caller built them already. Add the id of the chat to
+    *saved* each time the store keeps it.
     """
     settings = session.settings
     built = [prepared]
@@ -65,7 +67,7 @@ def start_chat(
         write_query=session.query_for,
         budget_tokens=settings.chat_history_tokens,
         query_tokens=settings.chat_query_tokens,
-        on_turn=chat_log.recorder(session),
+        on_turn=chat_log.recorder(session, saved=saved),
         prior=prior,
         conversation=conversation,
         reach=reach,
@@ -111,6 +113,8 @@ class Conversation:
     session: Session
     brief: bool = False
     narrowing: Callable[[], Mapping[str, object]] = dict
+    # The id of each chat of this conversation that the store keeps.
+    saved: set[str] = field(default_factory=set)
     _chat: Chat | None = field(default=None, init=False)
     _stream: StreamedAnswer | None = field(default=None, init=False)
     _step: Callable[[Any], None] | None = field(default=None, init=False)
@@ -144,12 +148,14 @@ class Conversation:
     ) -> Reply:
         """Write the full answer of the last question, from what it read.
 
-        Raise ``LookupError`` before the first answer.
+        Raise ``LookupError`` before the first answer, with the text of
+        ``Chat.more``.
         """
-        last = self._chat.last if self._chat is not None else None
-        if last is None:
-            raise LookupError("There is no answer yet. Ask a question first.")
-        return self._run(last.question, lambda chat: chat.more(), write, step)
+        if self._chat is None:
+            raise LookupError(NO_ANSWER)
+        last = self._chat.last
+        question = last.question if last is not None else ""
+        return self._run(question, lambda chat: chat.more(), write, step)
 
     def _begin(self, prior: str = "", conversation: str = "") -> Chat:
         """Start the chat, kept as it goes, and going on with *prior* when given."""
@@ -159,6 +165,7 @@ class Conversation:
             brief=self.brief,
             prior=prior,
             conversation=conversation,
+            saved=self.saved,
         )
 
     def resume(self, kept: StoredChat) -> None:

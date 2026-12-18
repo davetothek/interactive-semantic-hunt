@@ -524,6 +524,81 @@ class TestChat:
         assert "not an http or https URL" in caplog.text
 
 
+class TestAnAskOfAServerGoesOnAsAChat:
+    """`ish remote ask` keeps its answer, and `ish remote chat --continue` goes on."""
+
+    def test_the_kept_text_shows_and_the_follow_up_reads_it(
+        self, served: Served, monkeypatch, capsys
+    ) -> None:
+        import sys
+
+        model = FakeModel()
+        _model(monkeypatch, model)
+        monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
+        assert run(["remote", "ask", QUESTION, "--color", "never"]) == 0
+        assert capsys.readouterr().err.endswith(
+            "\nFollow up: ish remote chat --continue\n"
+        )
+        [kept] = bootstrap.build_chat_store(Settings()).chats()
+        assert [t.question for t in kept.turns] == [QUESTION]
+        left = ["and how often?"]
+        monkeypatch.setattr(
+            "builtins.input",
+            lambda prompt: left.pop(0) if left else (_ for _ in ()).throw(EOFError()),
+        )
+        assert run(["remote", "chat", "--continue"]) == 0
+        out, err = capsys.readouterr()
+        assert out.startswith(f"{kept.turns[0].answer}\n")
+        assert f"Going on with: {QUESTION}" in err
+        first, second = model.questions
+        assert first == QUESTION
+        assert f"Q: {QUESTION}\nA: The watchdog resets the board" in second
+        assert second.endswith("Question: and how often?")
+
+    def test_a_server_of_the_line_is_named_in_the_follow_up_line(
+        self, served: Served, monkeypatch, capsys
+    ) -> None:
+        """The line works as it is pasted, with no variable that names the server."""
+        import sys
+
+        _model(monkeypatch, FakeModel())
+        monkeypatch.delenv(REMOTE_ENV_VAR)
+        monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
+        argv = ["remote", "ask", QUESTION, "--url", served.url, "--color", "never"]
+        assert run(argv) == 0
+        assert capsys.readouterr().err.endswith(
+            f"\nFollow up: ish remote chat --continue --url {served.url}\n"
+        )
+
+    def test_a_chat_of_the_server_names_the_server(
+        self, served: Served, monkeypatch, capsys
+    ) -> None:
+        import sys
+
+        _model(monkeypatch, FakeModel())
+        monkeypatch.delenv(REMOTE_ENV_VAR)
+        monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
+        left = [QUESTION]
+        monkeypatch.setattr(
+            "builtins.input",
+            lambda prompt: left.pop(0) if left else (_ for _ in ()).throw(EOFError()),
+        )
+        argv = ["remote", "chat", "--continue", "--url", served.url]
+        assert run([*argv, "--color", "never"]) == 0
+        err = capsys.readouterr().err
+        assert "No chat of this server is kept. A new chat starts." in err
+        assert err.endswith(
+            f"Continue later: ish remote chat --continue --url {served.url}\n"
+        )
+
+    def test_a_pipe_gets_no_follow_up_line(
+        self, served: Served, monkeypatch, capsys
+    ) -> None:
+        _model(monkeypatch, FakeModel())
+        assert run(["remote", "ask", QUESTION]) == 0
+        assert "Follow up" not in capsys.readouterr().err
+
+
 NOTE = "The tree of the server has no index. This answer reads the sources beside it."
 
 

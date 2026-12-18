@@ -414,11 +414,41 @@ its lines, in a terminal that follows links. In the line mode:
 On a terminal, Tab finishes a command, and the arrow keys reach the
 questions asked before.
 
+To go on with the last chat of the tree, start the chat with
+`--continue`. The chat shows the kept answer again and asks no model.
+The kept answer shows its sources as paths and lines, with no links.
+The next question reads the kept turns as history, as `/resume N` does.
+`/more` needs an answer of the chat itself, so ask a question first.
+An answer of `ish ask` is a kept chat too, so a follow-up question can
+come after it:
+
+```sh
+ish ask "how is the watchdog configured" docs/
+ish chat --continue docs/
+```
+
+`ish remote chat --continue` goes on with the last chat of the server,
+an answer of `ish remote ask` too. When no chat is kept, or when
+`keep_chats` is off, the chat says so in one line and starts empty.
+
+When you leave a chat that kept a question, on a terminal, the chat
+writes the command that goes on with it later, for example
+`Continue later: ish chat --continue docs/`. The command names the
+path, the `--url` of the server, and the `-c` config file of the line
+that started the chat.
+
 ### Kept chats
 
 ish keeps each chat on this machine, so you can read it again and go on
 with it: the chat of the terminal, the line chat, the Chat view of the
-window, and the Chat view of VS Code. A chat holds each question, its
+window, and the Chat view of VS Code. ish also keeps each answer of
+`ish ask` and `ish remote ask` as a chat of one question. This includes
+a question from Neovim or VS Code, because the editors run `ish ask`.
+Such an answer counts against the limit below, and `--continue` can go
+on with it. On a terminal, `ish ask` shows the command that goes on
+with it, for example `Follow up: ish chat --continue`. The command names
+the path, the `--url` of the server, and the `-c` config file of the
+line that asked. A chat holds each question, its
 answer, and the path and lines of each source it cited. It holds no text
 of a source. A chat of a server is kept on this machine too, never on
 the server.
@@ -426,7 +456,8 @@ the server.
 ish keeps the last 200 chats, for 90 days, in the data directory of the
 user, as `chats/` beside the indexes. Only you can read the files. A
 chat goes on with the history it had: the next question reads it as the
-chat read it when it ran. Turn it off with `keep_chats = false`.
+chat read it when it ran, and it keeps the turns from before with the
+new ones. Turn it off with `keep_chats = false`.
 
 In the window, the history button of the Chat view lists the kept chats.
 In VS Code, the history command of the Chat view lists the chats ish

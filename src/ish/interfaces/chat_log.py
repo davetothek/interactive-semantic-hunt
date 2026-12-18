@@ -2,17 +2,20 @@
 
 The chat of the terminal, the line chat, the window, and the ``chat``
 tool of the MCP server all call ``recorder``, so each keeps a chat the
-same way, through the store of the session. ``resumed`` gives a new
-chat the history of a kept one, so a follow-up reads it as it read the
-chat when it ran.
+same way, through the store of the session. ``keep_answer`` keeps an
+answer of ``ish ask`` the same way, as a chat of one turn. ``resumed``
+gives a new chat the history of a kept one, so a follow-up reads it as
+it read the chat when it ran.
 """
 
 import logging
 import time
+import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from ish.application.answer import Answer
 from ish.application.chat import OnTurn, Turn, cited, said
 from ish.application.ports.chat_store import StoredChat, StoredSource, StoredTurn
 from ish.domain.chunk import Chunk
@@ -26,10 +29,19 @@ def _no_link(_chunk: Chunk) -> str:
     return ""
 
 
-def recorder(session: Session, clock: Callable[[], float] = time.time) -> OnTurn | None:
+def recorder(
+    session: Session,
+    clock: Callable[[], float] = time.time,
+    saved: set[str] | None = None,
+) -> OnTurn | None:
     """Return what keeps each turn of a chat on *session*, or None when none are kept.
 
-    A store that cannot write warns once a turn, and the chat goes on.
+    A chat that goes on with a kept chat has the same id, and holds only
+    its new turns. Keep the turns the store holds under that id in front
+    of them, so the kept chat loses no turn. Add the id of each chat the
+    store holds to *saved*, so a caller knows what this chat kept, apart
+    from what another process kept. A store that cannot write warns once
+    a turn, and the chat goes on.
     """
     store = session.chat_store()
     if store is None:
@@ -38,25 +50,53 @@ def recorder(session: Session, clock: Callable[[], float] = time.time) -> OnTurn
     files = session.files
     base = Path(place) if not place.startswith(("http://", "https://")) else None
     started: dict[str, float] = {}
+    # The turns the store held under each id before this chat wrote to it.
+    earlier: dict[str, tuple[StoredTurn, ...]] = {}
 
     def keep(chat_id: str, turns: tuple[Turn, ...]) -> None:
         now = clock()
         if chat_id not in started:
             kept = store.load(chat_id)
             started[chat_id] = kept.started if kept is not None else now
+            earlier[chat_id] = kept.turns if kept is not None else ()
         stored = StoredChat(
             chat_id,
             place,
             started[chat_id],
             now,
-            tuple(_turn(t, base, files) for t in turns),
+            earlier[chat_id] + tuple(_turn(t, base, files) for t in turns),
         )
         try:
             store.save(stored)
         except OSError as exc:
             log.warning("Cannot keep the chat: %s", exc)
+            return
+        if saved is not None:
+            saved.add(chat_id)
 
     return keep
+
+
+def keep_answer(
+    session: Session,
+    question: str,
+    answer: Answer,
+    *,
+    brief: bool,
+    clock: Callable[[], float] = time.time,
+) -> bool:
+    """Keep *answer* to *question* as a chat of one turn, so a chat goes on with it.
+
+    Keep it through ``recorder``, as a chat keeps each turn. Return True
+    when the store holds it.
+    """
+    saved: set[str] = set()
+    keep = recorder(session, clock, saved)
+    if keep is None:
+        return False
+    chat_id = uuid.uuid4().hex
+    keep(chat_id, (Turn(question, answer, question, brief, note=answer.note),))
+    return chat_id in saved
 
 
 def _turn(turn: Turn, base: Path | None, files: Any) -> StoredTurn:
@@ -78,10 +118,20 @@ def resumed(chat: StoredChat) -> str:
 
 
 def kept(session: Session) -> list[StoredChat]:
-    """Return the chats kept of the place of *session*, the one updated last first."""
+    """Return the chats kept of the place of *session*, the one updated last first.
+
+    Leave out a chat with no turn, such as a file written by hand: there
+    is nothing in it to show or to go on with.
+    """
     store = session.chat_store()
     found = store.chats() if store is not None else []
-    return [c for c in found if c.place == session.place]
+    return [c for c in found if c.place == session.place and c.turns]
+
+
+def last(session: Session) -> StoredChat | None:
+    """Return the chat of the place of *session* that was updated last, or None."""
+    found = kept(session)
+    return found[0] if found else None
 
 
 def listing(session: Session, chat_id: str = "") -> dict[str, Any]:
