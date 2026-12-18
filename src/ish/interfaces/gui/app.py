@@ -1,10 +1,11 @@
 """The window of ``ish gui``: the views of one tree, on the ``Ish`` session.
 
-The icon bar on the left changes the view: Search, Chat, Trees, Service,
-Setup, Health, and Settings. Each view keeps its state while another one
-shows. The window
-runs in the same process as the session and serves no port to another
-machine.
+The rail on the left holds three places: Search, Chat, and Trees. The
+gear at its foot opens Settings, and the button above the gear changes
+the theme. The Setup flow shows on its own at the first start, and
+Settings opens it again. Each view keeps its state while another one
+shows. The window runs in the same process as the session and serves no
+port to another machine.
 
 A search runs on one daemon thread, as in the TUI, with a generation
 stamp on each query, so a keystroke never waits behind a query nobody
@@ -36,13 +37,11 @@ from ish.interfaces.format import LEXERS
 from ish.interfaces.gui import config, theme
 from ish.interfaces.gui import state as gui_state
 from ish.interfaces.gui.chat import ChatView
-from ish.interfaces.gui.health import HealthView
 from ish.interfaces.gui.home import View, needs_login, short_path
 from ish.interfaces.gui.search import SearchView
-from ish.interfaces.gui.service import ServiceView
 from ish.interfaces.gui.settings import SettingsView
 from ish.interfaces.gui.setup import SetupView
-from ish.interfaces.gui.trees import TreesView
+from ish.interfaces.gui.trees import UNREAD, Fresh, TreesView
 from ish.interfaces.icons import ICON
 from ish.interfaces.python.session import Session
 from ish.interfaces.worker import DaemonWorker
@@ -57,17 +56,34 @@ if TYPE_CHECKING:
 log = logging.getLogger("ish.gui")
 
 
+# The places of the rail: the name, the icon, and the label of each.
 VIEWS = (
     ("search", "search", "Search"),
-    ("chat", "forum", "Chat"),
-    ("trees", "account_tree", "Trees"),
-    ("service", "dns", "Service"),
-    ("setup", "download", "Setup"),
-    ("health", "monitor_heart", "Health"),
-    ("settings", "settings", "Settings"),
+    ("chat", "chat_bubble_outline", "Chat"),
+    ("trees", "folder_open", "Trees"),
 )
 
 NAMES = tuple(name for name, _icon, _label in VIEWS)
+
+# Settings opens from the gear, and Setup from Settings or at the first
+# start. Neither is a place of the rail.
+SETTINGS = "settings"
+SETUP = "setup"
+
+# The views the window opens on.
+PLACES = (*NAMES, SETTINGS)
+
+# A view that a state or a config of an older ish names, and the view it
+# opens now. Trees holds the Service and Health views, and Settings
+# opens the Setup flow.
+GONE = {"service": "trees", "health": "trees", "setup": SETTINGS}
+
+
+def place_of(name: str) -> str | None:
+    """Return the view the window opens for *name*, or None when there is none."""
+    name = GONE.get(name, name)
+    return name if name in PLACES else None
+
 
 # The label of each filter field.
 FILTER_LABELS = {"types": "Type", "labels": "Label"}
@@ -131,16 +147,12 @@ class Window:
         self._state_path = state_path or gui_state.default_path()
         self.state = gui_state.load(self._state_path)
         self._launcher_offered = self.state.launcher_offered
-        if settings.gui_view in NAMES:
-            self.view = settings.gui_view
-        else:
-            self.view = self.state.view if self.state.view in NAMES else "search"
+        self.view = place_of(settings.gui_view) or place_of(self.state.view) or "search"
         # A first window, with no state and no config of the user, opens
-        # on the steps that set ish up.
+        # on the steps that set ish up, and then on its view.
         if first_run is None:
             first_run = not self._state_path.exists() and not config_path.exists()
-        if first_run:
-            self.view = "setup"
+        self.first_run = first_run
         self.sidebar = self.state.sidebar
         self.code_style = settings.gui_code_style
         # The code styles whose colors the page holds already.
@@ -204,11 +216,10 @@ class Window:
             self,
             make_login=make_login or _login_desk,
             choose_folder=self._choose_folder,
-        )
-        self.service_view = ServiceView(
-            self,
+            open_session=self._open_session,
             service_manager=service_manager or services.manager(),
-            choose_folder=self._choose_folder,
+            checks=checks or doctor.run,
+            repair=repair or doctor.repair,
         )
         self.setup_view = SetupView(
             self,
@@ -220,20 +231,13 @@ class Window:
             ),
             load=load or (lambda: _load_settings(session.path)),
         )
-        self.health_view = HealthView(
-            self,
-            checks=checks or doctor.run,
-            repair=repair or doctor.repair,
-        )
         self.settings_view = SettingsView(self)
         # Each view, in the order a change of tree or of side resets them.
         self._views: tuple[View, ...] = (
             self.trees_view,
             self.chat_view,
             self.search_view,
-            self.service_view,
             self.setup_view,
-            self.health_view,
             self.settings_view,
         )
 
@@ -254,16 +258,36 @@ class Window:
         ui.query(".nicegui-content").classes("p-0")
         with ui.row().classes("w-full no-wrap gap-0 ish-main"):
             with (
-                ui.tabs(on_change=self._view_changed)
-                .props("vertical")
-                .classes("ish-panel h-full shrink-0")
-                .mark("views") as self.tabs
+                ui.column()
+                .classes("ish-rail h-full shrink-0 no-wrap items-center")
+                .mark("rail") as self.rail
             ):
-                for name, icon, label in VIEWS:
-                    with ui.tab(name, label="", icon=icon):
-                        ui.tooltip(label)
+                ui.label("ish").classes("ish-logo")
+                with (
+                    ui.tabs(on_change=self._view_changed)
+                    .props("vertical no-caps")
+                    .mark("views") as self.tabs
+                ):
+                    for name, icon, label in VIEWS:
+                        ui.tab(name, label=label, icon=icon).mark(f"view-{name}")
+                ui.space()
+                self.toggle = (
+                    ui.button(
+                        icon=theme.ICONS.get(self.mode, theme.ICONS["system"]),
+                        on_click=self.cycle_mode,
+                    )
+                    .props("flat round")
+                    .tooltip("Theme: system, dark, light")
+                    .mark("theme")
+                )
+                self.gear = (
+                    ui.button(icon="settings", on_click=self.open_settings)
+                    .props("flat round")
+                    .tooltip("Settings")
+                    .mark("settings")
+                )
             with (
-                ui.tab_panels(self.tabs, value=self.view)
+                ui.tab_panels(self.tabs, value=SETUP if self.first_run else self.view)
                 .classes("grow h-full min-w-0")
                 .props("animated=false")
             ):
@@ -273,20 +297,16 @@ class Window:
                     self.chat_view.build()
                 with ui.tab_panel("trees").classes("h-full overflow-auto"):
                     self.trees_view.build()
-                with ui.tab_panel("service").classes("h-full overflow-auto"):
-                    self.service_view.build()
-                with ui.tab_panel("setup").classes("h-full overflow-auto"):
-                    self.setup_view.build()
-                with ui.tab_panel("health").classes("h-full overflow-auto"):
-                    self.health_view.build()
-                with ui.tab_panel("settings").classes("h-full overflow-auto"):
+                with ui.tab_panel(SETTINGS).classes("h-full overflow-auto"):
                     self.settings_view.build()
-        self.tabs.set_visibility(self.sidebar)
-        with ui.footer().classes("ish-panel py-0 px-3 items-center"):
+                with ui.tab_panel(SETUP).classes("h-full overflow-auto"):
+                    self.setup_view.build()
+        self._show_rail()
+        with ui.footer().classes("ish-panel py-0 px-3 items-center no-wrap"):
             (
                 ui.button(icon="menu", on_click=self.toggle_sidebar)
                 .props("flat dense round")
-                .tooltip("Show or hide the views")
+                .tooltip("Show or hide the places")
                 .mark("sidebar")
             )
             self.remote_button = (
@@ -295,6 +315,15 @@ class Window:
                 .tooltip("Search this machine, or the server that remote names")
                 .mark("remote")
             )
+            # How fresh the index of the open tree is. A click opens Trees.
+            self.fresh = (
+                ui.button(on_click=lambda: self.tabs.set_value("trees"))
+                .props("flat dense no-caps")
+                .classes("ish-pill shrink-0")
+                .tooltip("Open Trees")
+                .mark("fresh-pill")
+            )
+            self.show_fresh(UNREAD)
             # The tree the views read, and a menu that opens another.
             with (
                 ui.button()
@@ -316,15 +345,6 @@ class Window:
                 .mark("update")
             )
             self.update_button.set_visibility(False)
-            self.toggle = (
-                ui.button(
-                    icon=theme.ICONS.get(self.mode, theme.ICONS["system"]),
-                    on_click=self.cycle_mode,
-                )
-                .props("flat dense round")
-                .tooltip("Theme: system, dark, light")
-                .mark("theme")
-            )
         self._show_remote()
         if self._remote_at_start:
             self.set_remote(True, keep=False)
@@ -335,8 +355,11 @@ class Window:
         ui.timer(1, self.offer_launcher, once=True)
         ui.timer(0, self.trees_view.show_server, once=True)
         ui.timer(0, self.look_for_update, once=True)
-        # A window that opens on the Setup view reports no change of view.
-        ui.timer(0, self.setup_view.show_setup, once=True)
+        # A window that opens on a view reports no change of view.
+        if self.first_run:
+            ui.timer(0, self.setup_view.show_setup, once=True)
+        elif self.view == "trees":
+            ui.timer(0, self.trees_view.opened, once=True)
 
     def filters_row(self, view: str) -> None:
         """Add the type and label filters, which every view shares."""
@@ -500,6 +523,9 @@ class Window:
         asks. The state keeps that it asked, so it asks once.
         """
         if self.state.launcher_offered:
+            return
+        # The Setup flow lists the launcher as a step of its own.
+        if self.tabs.value == SETUP:
             return
         if self._launcher_at(self.session.path).exists():
             return
@@ -773,9 +799,9 @@ class Window:
             ui.menu_item("Open a path...", on_click=self._ask_path).mark("place-path")
 
     def _ask_path(self) -> None:
-        """Show the field of the Trees view, where the person types a path."""
+        """Show Trees, and ask there for the path of a tree."""
         self.tabs.set_value("trees")
-        self.trees_view.tree_path.run_method("focus")
+        self.trees_view.add_tree()
 
     # ------------------------------------------------------------------
     # Settings and theme
@@ -796,23 +822,60 @@ class Window:
         """Keep the view the person opened, so the next window opens on it.
 
         The tabs report their first value as the window opens, which is
-        no choice of the person, so it is not written.
+        no choice of the person, so it is not written. The Setup flow is
+        no view to open on, so it is not written either.
         """
-        if event.value == self.view:
-            return
-        self.view = event.value
-        self.remember()
-        if event.value == "health":
-            self.health_view.opened()
-        if event.value == "service":
-            background_tasks.create(self.service_view.show_service())
-        if event.value == "setup":
+        shown = event.value
+        self._show_rail()
+        if shown == SETUP:
             background_tasks.create(self.setup_view.show_setup())
+            return
+        if shown == "trees":
+            self.trees_view.opened()
+        if shown == self.view:
+            return
+        self.view = shown
+        self.remember()
+
+    def open_settings(self) -> None:
+        """Show Settings, which the gear of the rail opens."""
+        self.tabs.set_value(SETTINGS)
+
+    def open_setup(self) -> None:
+        """Show the Setup flow on its own, until the person is done with it."""
+        self.tabs.set_value(SETUP)
+
+    def close_setup(self) -> None:
+        """Leave the Setup flow for the view it opened from."""
+        self.first_run = False
+        self.tabs.set_value(self.view)
+        # The state then exists, so the next window opens on the view.
+        self.remember()
+
+    def _show_rail(self) -> None:
+        """Show the rail unless the person hid it or the Setup flow shows.
+
+        Mark the gear while Settings shows, as the rail marks a place.
+        """
+        shown = self.tabs.value
+        self.rail.set_visibility(self.sidebar and shown != SETUP)
+        if shown == SETTINGS:
+            self.gear.classes(add="ish-active")
+        else:
+            self.gear.classes(remove="ish-active")
+
+    def show_fresh(self, fresh: Fresh) -> None:
+        """Show in the status line how fresh the index of the open tree is."""
+        self.fresh.clear()
+        self.fresh.classes(replace=f"ish-pill shrink-0 ish-level-{fresh.level}")
+        with self.fresh:
+            ui.icon("circle").classes(f"ish-dot ish-level-{fresh.level}")
+            ui.label(fresh.label).classes("ish-pill-text").mark("fresh-label")
 
     def toggle_sidebar(self) -> None:
-        """Show or hide the icon bar of the views, and remember it."""
+        """Show or hide the rail of the places, and remember it."""
         self.sidebar = not self.sidebar
-        self.tabs.set_visibility(self.sidebar)
+        self._show_rail()
         self.remember()
 
     def remember(self) -> None:

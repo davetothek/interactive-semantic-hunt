@@ -531,8 +531,8 @@ body {{ background: var(--ish-background); color: var(--ish-text); }}
    pane may shrink, text wraps, and a table scrolls in its own box. */
 .ish-main > *, .ish-main .q-tab-panels, .ish-main .q-tab-panel,
 .ish-view, .ish-view * {{ min-width: 0; }}
-/* The icon bar of the views never shrinks, however wide a view is. */
-.ish-main > .q-tabs {{ flex: 0 0 auto; min-width: max-content !important; }}
+/* The rail of the places never shrinks, however wide a view is. */
+.ish-main > .ish-rail {{ flex: 0 0 auto; min-width: max-content !important; }}
 .q-message, .q-message-text, .q-message-text-content {{
   max-width: 100%; min-width: 0;
 }}
@@ -652,6 +652,24 @@ body .q-field__native::placeholder, body .q-field__input::placeholder {{
   color: var(--ish-muted); opacity: 1;
 }}
 
+/* Cards: the panes at the top of the Trees view, and its lists. */
+.ish-card {{
+  background: var(--ish-panel); border: 1px solid var(--ish-border);
+  border-radius: 12px; padding: 16px 18px;
+}}
+.ish-caps {{
+  font-size: 12px; font-weight: 600; letter-spacing: 0.08em;
+  text-transform: uppercase; color: var(--ish-muted);
+}}
+.ish-card.ish-list {{ padding: 0; }}
+.ish-tree-row {{ border-top: 1px solid var(--ish-divider); }}
+.ish-tree-row .q-toggle__inner--truthy {{ color: var(--ish-text); }}
+.ish-fresh {{ width: 260px; flex: 0 0 auto; }}
+.ish-server-icon {{
+  color: var(--ish-secondary); background: var(--ish-secondary-tint);
+  border-radius: 10px; padding: 10px;
+}}
+
 /* Pills: the chips of a filter, and a status. */
 body .q-chip {{
   background: var(--ish-chip); color: var(--ish-text); border-radius: 999px;
@@ -663,6 +681,16 @@ body .q-chip {{
 .ish-pill.ish-level-ok {{ background: var(--ish-positive-tint); }}
 .ish-pill.ish-level-warn {{ background: var(--ish-warning-tint); }}
 .ish-pill.ish-level-fail {{ background: var(--ish-negative-tint); }}
+/* The text of a status pill keeps the text color, and its dot the level. */
+.ish-pill .ish-pill-text {{ color: var(--ish-text); }}
+.ish-pill.ish-open {{ background: var(--ish-primary-tint); color: var(--ish-primary); }}
+.q-btn.ish-pill {{ border-radius: 999px; min-height: 0; }}
+.q-btn.ish-pill .q-btn__content {{ gap: 6px; flex-wrap: nowrap; }}
+.ish-dot {{ font-size: 10px; }}
+.q-linear-progress.ish-progress {{ color: var(--ish-warning) !important; }}
+.ish-progress .q-linear-progress__track {{
+  background: var(--ish-divider); opacity: 1;
+}}
 .{SWATCH_CLASS} {{
   display: inline-block; width: 32px; height: 14px; border-radius: 999px;
   border: 1px solid var(--ish-border); vertical-align: middle;
@@ -700,9 +728,24 @@ body .q-tooltip {{
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ish-secondary) 35%, transparent);
 }}
 
-/* The icon bar of the views: a tinted square marks the view shown. */
-.ish-main > .q-tabs {{ padding: 8px 6px; }}
-.ish-main > .q-tabs .q-tab {{
+/* The rail of the places: a tinted square marks the place shown, and
+   the gear while Settings shows. */
+.ish-rail {{
+  background: var(--ish-panel); border-right: 1px solid var(--ish-border);
+  padding: 12px 8px; gap: 4px;
+}}
+.ish-logo {{
+  display: flex; align-items: center; justify-content: center;
+  width: 40px; height: 40px; margin-bottom: 12px; border-radius: 10px;
+  background: var(--ish-text); color: var(--ish-panel); font-weight: 700;
+}}
+.ish-rail .q-tab {{ min-height: 56px; padding: 6px 10px; }}
+.ish-rail .q-tab__label {{ font-size: 12px; font-weight: 500; }}
+.ish-rail .q-btn {{ color: var(--ish-muted); }}
+.ish-rail .q-btn.ish-active {{
+  color: var(--ish-primary); background: var(--ish-primary-tint);
+}}
+.ish-rail .q-tab {{
   border-radius: 10px; min-height: 44px; margin: 2px 0; color: var(--ish-muted);
 }}
 .q-tab__indicator {{ display: none; }}

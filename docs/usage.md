@@ -825,36 +825,56 @@ ish gui ~/src/firmware
 
 When the extra is missing, `ish gui` on a terminal offers to install it.
 
-The icon bar on the left changes the view:
+The rail on the left holds three places:
 
 - **Search** shows the results and a preview as you type. The arrows move
   the mark, and Enter opens the marked result in an editor. Filters go in
   the query, as in the picker. A search reads the stored index. The
-  window indexes a tree only when Refresh in Trees asks for it.
+  window indexes a tree only when Refresh or Build the index in Trees
+  asks for it.
 - **Chat** answers a question from the tree. The Sources sidebar lists
   the sources of each answer, and a click shows the text of one.
-- **Trees** shows what the index holds, and Refresh brings it up to date.
-  Open another tree of this machine there: type its path, choose it in
-  the folder picker of the system, or click one of the trees opened last.
-- **Service** shows the service that keeps trees current, and the trees
-  it keeps. Install, start, and stop it there, and add or remove a tree.
-  See [Run it as a service](indexing.md#run-it-as-a-service).
-- **Setup** lists what `ish install` sets up: the service, a launcher,
-  the completion of the shell, the Neovim client, the VS Code
-  extension, and the Claude Code plugin. Install, update,
-  or remove each one there. See
-  [set up what works beside ish](#set-up-what-works-beside-ish).
-- **Health** runs the checks of `ish doctor`, below.
-- **Settings** changes an option and writes it to the config file of the
-  user. A write keeps the comments of the file. The options of the
-  window come first.
+- **Trees** shows what ish keeps searchable on this machine, and how
+  fresh it is. Three cards sit at the top:
+  - **Service** says whether the service that keeps trees current runs,
+    and offers the next step: Install, Start, or Restart. Manage
+    installs, starts, stops, and removes it, and adds or removes a tree.
+    See [Run it as a service](indexing.md#run-it-as-a-service).
+  - **Embedder** says whether the embedding backend answers. Change
+    opens the setup, where the Search step chooses the model.
+  - **Health** counts what the checks of `ish doctor` found to fix, and
+    offers the fix of the worst finding. All checks lists every check.
+
+  Below the cards, each tree of this machine has a row: the trees opened
+  last, the trees that `serve_trees` names, and the trees a running
+  `ish serve` keeps. A pill says how fresh the index is: up to date, a
+  refresh with its bar, or no index yet with Build the index. The
+  switch Kept current adds the tree to `serve_trees`, or removes it.
+  The menu of a row opens the tree, or refreshes its index. Add a tree
+  opens another tree of this machine: type its path, or choose it in the
+  folder picker of the system. A last row signs this machine in to the
+  server that `remote` names, or out of it.
+
+The gear at the foot of the rail opens **Settings**. Settings changes an
+option and writes it to the config file of the user. A write keeps the
+comments of the file. The options of the window come first. Run the
+setup again opens the setup.
+
+The setup shows on its own, with no rail. It takes the steps of `ish
+setup`, then lists what `ish install` sets up: the service, a launcher,
+the completion of the shell, the Neovim client, the VS Code extension,
+and the Claude Code plugin. Install, update, or remove each one there.
+See [set up what works beside ish](#set-up-what-works-beside-ish). Done
+goes back to the view it opened from.
 
 The Type and Label fields under the query narrow the search and the
 chat alike. They offer the types and the labels the tree holds, and
 fetch them again each time one opens.
 
-The status bar names the tree the views read. Click it for the folder
-picker, the trees opened last, or a path to type.
+The status bar shows a pill of how fresh the index of the open tree is.
+A click on the pill opens Trees. The status bar then names the tree the
+views read. Click the name for the folder picker, the trees opened last,
+or a path to type.
 
 The window opens a result in the default application of the system, at
 no line. Set `editor` to open it with a command of your own. The window
@@ -874,22 +894,24 @@ already runs.
 A source of a server has no file on this machine. The window opens the
 text the server sent from a copy that only you can read.
 
-The toggle in the status bar changes the theme from system to dark to
+The button above the gear changes the theme from system to dark to
 light. `gui_theme` keeps the choice. `gui_scheme` chooses the colors:
 `ish` (the default: Paper when light, Ink when dark), `gruvbox`,
 `solarized`, `nord`, or `catppuccin`. `gui_code_style` names a
 Pygments style for the code, such as `monokai`. Empty takes the code
-colors of the scheme. The Settings view changes all three at once.
+colors of the scheme. Settings changes all three at once.
 
 The Remote button in the status bar changes between this machine and the
 server that `remote` names. Sign in first with `ish remote login`. On the
 server, search and chat read its tree, and the status bar names the
 server. The window opens on the side it closed on.
 
-The window remembers the view, the icon bar, the side, the filters of
+The window remembers the view, the rail, the side, the filters of
 each side, and the trees opened last in
 `~/.local/state/ish/gui.json`, not in the config file. `gui_view` opens a
-fixed view instead of the last one.
+fixed view instead of the last one: `search`, `chat`, `trees`, or
+`settings`. A view of an older ish opens where it went: `service` and
+`health` open Trees.
 
 On Linux, pywebview draws the window through Qt or GTK, and neither comes
 with `[gui]`: Qt takes about 540 MB. The first `ish gui` on a terminal
@@ -947,8 +969,8 @@ Each choice goes to the config file of the user. The Answers step says
 where an answer sends the text it reads. `--url` asks for the password
 of the server, as `ish remote login` does, and for nothing else.
 
-The Setup view of `ish gui` shows the same steps, and a first window
-opens on it. `ish remote` with no server, and a question with no
+The setup of `ish gui` shows the same steps. A first window, with no
+config file of the user, opens on it, and Settings opens it again. `ish remote` with no server, and a question with no
 language model, offer the step that fixes it, on a terminal.
 
 ## Set up what works beside ish
@@ -983,8 +1005,8 @@ For zsh, the completion goes to `~/.local/share/zsh/site-functions`.
 zsh has no folder of its own for the completions of a user, so it reads
 that folder only when your config names it. `ish install completion`
 asks an interactive zsh, and prints the line for `~/.zshrc` when zsh
-does not read the folder. `ish install`, the Setup view, and `ish
-doctor` say so too. For bash, the completion goes to the folder that
+does not read the folder. `ish install`, the setup of `ish gui`,
+and `ish doctor` say so too. For bash, the completion goes to the folder that
 bash-completion reads.
 
 ## Check the setup
@@ -1013,9 +1035,9 @@ names each ish-serve that runs, and says whether a service keeps trees
 current. It asks
 the embedding backend one query, and pulls no model. It builds the
 language model and asks it nothing. It exits with 1 when a check fails,
-so a script can run it. The Health view of `ish gui` shows the same
-checks. When one command of ish fixes a finding with no prompt, Health
-shows a button that runs it, and then checks again: `ish update`, `ish
+so a script can run it. The Health card in Trees of `ish gui` shows
+the same checks. When one command of ish fixes a finding with no prompt,
+Health shows a button that runs it, and then checks again: `ish update`, `ish
 index PATH`, `ish setup embedding`, `ish service start`, `ish install
 service`, or `ish install CLIENT`. A fix that needs a password or a
 choice, such as a sign-in or an answer model, stays a line of text.

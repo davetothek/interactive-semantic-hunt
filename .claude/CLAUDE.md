@@ -57,7 +57,7 @@ keeps its own hooks.
 |---|---|---|
 | CLI | `ish "query" path` | one shot, ~380 ms including interpreter start |
 | TUI | `ish -i path` | the primary one, an `fzf`-style picker |
-| GUI | `ish gui path` | a NiceGUI desktop window: search, chat, trees, service, setup, health, and settings |
+| GUI | `ish gui path` | a NiceGUI desktop window: a rail of search, chat, and trees, with the service, embedder, and health cards in trees, settings behind a gear, and a setup flow at the first start |
 | MCP | `ish-mcp` | resident, ~58 ms a call, for an agent or an editor |
 | Python | `from ish.interfaces.python.api import Ish` | holds the index open |
 
@@ -214,7 +214,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/service.py` | ish serve as a service of the user: systemd, launchd, and the Task Scheduler, and the trees of `serve_trees` |
 | Interface | `src/ish/interfaces/cli/service.py` | `ish service` entry point |
 | Interface | `src/ish/interfaces/config_file.py` | Write one option to a config file and keep its comments |
-| Interface | `src/ish/interfaces/doctor.py` | The checks of `ish doctor` and of the Health view of the GUI |
+| Interface | `src/ish/interfaces/doctor.py` | The checks of `ish doctor` and of the Embedder and Health cards of the GUI |
 | Interface | `src/ish/interfaces/installed.py` | The version of ish, and the tool that installed it: uv, pipx, mise, or another |
 | Interface | `src/ish/interfaces/extras.py` | Install an extra of ish the way ish was installed |
 | Interface | `src/ish/interfaces/updates.py` | A newer ish on PyPI, asked once a day, and the update command of the tool that installed ish |
@@ -227,17 +227,17 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/clients/` | The files a target copies: the Lua modules of the Neovim client, the completions of zsh and bash, and the Claude Code plugin with its two skills |
 | Interface | `src/ish/interfaces/copies.py` | Where a source opens: its file, its own program, or a private copy of the text a server sent |
 | Interface | `src/ish/interfaces/worker.py` | `DaemonWorker`, the one search thread of the TUI and the GUI |
-| Interface | `src/ish/interfaces/gui/app.py` | NiceGUI window (`ish gui`): the page, the views it switches, the theme, and the state the views share |
+| Interface | `src/ish/interfaces/gui/app.py` | NiceGUI window (`ish gui`): the rail of three places, Settings behind the gear, the Setup flow, the status line with its freshness pill, the theme, and the state the views share |
 | Interface | `src/ish/interfaces/gui/home.py` | `Home`, what a view of the window may read and call, and `View`, what the window asks of each view |
 | Interface | `src/ish/interfaces/gui/search.py` | The Search view: a query, its results, and a preview |
 | Interface | `src/ish/interfaces/gui/chat.py` | The Chat view: questions, answers, and their sources |
-| Interface | `src/ish/interfaces/gui/trees.py` | The Trees view: the index of the tree, other trees, and the sign-in to the server |
-| Interface | `src/ish/interfaces/gui/service.py` | The Service view: ish serve as a service of the user, and the trees it keeps |
-| Interface | `src/ish/interfaces/gui/setup.py` | The Setup view: the steps of `ish setup`, and the targets of `ish install` |
-| Interface | `src/ish/interfaces/gui/health.py` | The Health view: the checks of `ish doctor`, and the fix of a finding |
-| Interface | `src/ish/interfaces/gui/settings.py` | The Settings view: a form built from `Settings`, which writes each change |
+| Interface | `src/ish/interfaces/gui/trees.py` | The Trees view: the cards, each tree of this machine with how fresh it is and whether it is kept, and the sign-in to the server |
+| Interface | `src/ish/interfaces/gui/service.py` | The Service card of Trees: ish serve as a service of the user, and the trees it keeps |
+| Interface | `src/ish/interfaces/gui/setup.py` | The Setup flow: the steps of `ish setup`, and the targets of `ish install` |
+| Interface | `src/ish/interfaces/gui/health.py` | The Embedder and Health cards of Trees: the checks of `ish doctor`, and the fix of a finding |
+| Interface | `src/ish/interfaces/gui/settings.py` | The Settings view behind the gear: a form built from `Settings`, which writes each change, and a way back to the setup |
 | Interface | `src/ish/interfaces/gui/config.py` | Write one option to the config file of the user |
-| Interface | `src/ish/interfaces/gui/theme.py` | The color schemes of the window, each dark and light, with `ish` from `palettes.py` |
+| Interface | `src/ish/interfaces/gui/theme.py` | The color schemes (ish: Paper and Ink from `palettes.py`, the default; gruvbox, solarized, nord, catppuccin) in dark and light, their roles, and the base CSS of the Quasar components |
 | Interface | `src/ish/interfaces/cli/gui.py` | `ish gui` entry point |
 | Interface | `src/ish/interfaces/mcp/protocol.py` | MCP JSON-RPC dispatch |
 | Interface | `src/ish/interfaces/mcp/transport.py` | MCP framing: stdio, and HTTP behind a token |

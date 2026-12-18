@@ -1,7 +1,8 @@
-"""The Setup view of the window: the steps of ish setup, and the targets of ish install.
+"""The Setup flow of the window: the steps of ish setup, and the targets of ish install.
 
-The steps come from ``interfaces/setup.py`` and the targets from
-``interfaces/install.py``. The view adds no step and no target.
+The flow shows on its own at the first start, and Settings opens it
+again. The steps come from ``interfaces/setup.py`` and the targets from
+``interfaces/install.py``. The flow adds no step and no target.
 """
 
 import asyncio
@@ -50,12 +51,18 @@ class SetupView:
 
     def build(self) -> None:
         """Add the widgets of the view to the page."""
-        with ui.column().classes("w-full max-w-4xl mx-auto gap-2"):
-            ui.label("Setup").classes("text-xl")
-            ui.label(
-                "Search, answers, and a server, as ish setup asks them, then "
-                "what works beside ish, as ish install sets it up."
-            ).classes("ish-muted text-sm")
+        with ui.column().classes("w-full max-w-4xl mx-auto gap-2 p-4"):
+            with ui.row().classes("w-full items-start no-wrap"):
+                with ui.column().classes("grow gap-0"):
+                    ui.label("Set up ish").classes("text-3xl font-semibold")
+                    ui.label(
+                        "Search, answers, and a server, as ish setup asks them, "
+                        "then what works beside ish, as ish install sets it up. "
+                        "Each step can wait: Settings opens this again."
+                    ).classes("ish-muted")
+                ui.button("Done", on_click=self.home.close_setup).props(
+                    "no-caps unelevated"
+                ).mark("setup-done")
             self.setup_list = ui.column().classes("w-full gap-1").mark("setup")
 
     def forget(self, *, tree: bool) -> None:

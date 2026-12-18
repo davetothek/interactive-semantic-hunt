@@ -78,6 +78,14 @@ class SettingsView:
             ui.label(f"Each change is written to {self.home.config_path}").classes(
                 "ish-muted text-sm"
             )
+            with ui.row().classes("w-full items-center no-wrap"):
+                ui.label(
+                    "Choose the model of search, the model of answers, and a "
+                    "server again, and install what works beside ish."
+                ).classes("grow ish-muted text-sm")
+                ui.button(
+                    "Run the setup again", icon="tune", on_click=self.home.open_setup
+                ).props("no-caps outline").mark("run-setup")
             self._texts = {}
             # Set while the window shows a value itself, such as a default
             # after a reset, so the change it makes is not written back.
