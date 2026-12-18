@@ -1919,7 +1919,21 @@ class TestSchemes:
             assert field.options[0] == "ish"
             for slot in ("option", "selected-item"):
                 template = field.slots[slot].template
-                assert f"'{theme.SWATCH_CLASS} {theme.SWATCH_CLASS}-'" in template
+                for classes in theme.swatches().values():
+                    assert f'"{classes}"' in template
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_every_button_and_notification_takes_the_colors_of_roles(
+        self, tmp_path: Path
+    ) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            buttons = [b for b in user.find(ui.button).elements if b.text]
+            assert buttons
+            for button in buttons:
+                assert button.props["text-color"] == theme.BUTTON_TEXT
+            with user as client:
+                assert theme.NOTIFY_SCRIPT in client.body_html
 
         simulate(FakeSession(), test, tmp_path)
 

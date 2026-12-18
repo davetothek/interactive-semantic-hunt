@@ -5,6 +5,7 @@ config file of the user and keeps the rest of the file. The window
 applies the options of ``LIVE`` at once.
 """
 
+import json
 from dataclasses import Field
 from typing import Any
 
@@ -31,11 +32,8 @@ TITLES = {WINDOW: "Window"}
 CHOICES = {"gui_code_style": ["", *theme.CODE_STYLES]}
 
 # A scheme shows a swatch of its colors before its name, in the list and
-# in the field. The CSS of the theme colors each swatch.
-_SWATCH = (
-    f"<span :class=\"'{theme.SWATCH_CLASS} {theme.SWATCH_CLASS}-' + props.opt.label\">"
-    "</span>"
-)
+# in the field. The theme names the classes of each swatch and colors it.
+_SWATCH = f"<span :class='{json.dumps(theme.swatches())}[props.opt.label]'></span>"
 SCHEME_OPTION = (
     '<q-item v-bind="props.itemProps">'
     f'<q-item-section side style="min-width: 0">{_SWATCH}</q-item-section>'

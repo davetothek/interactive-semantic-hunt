@@ -244,6 +244,9 @@ class Window:
     def build(self) -> None:
         """Build the page. NiceGUI calls this for each window it opens."""
         ui.add_css(theme.css())
+        # Every button and every notification takes its colors from roles.
+        ui.button.default_props(theme.BUTTON_PROPS)
+        ui.add_body_html(theme.NOTIFY_SCRIPT)
         self.settings_view.forget_fields()
         self.show_scheme(self.scheme)
         self.show_code_style(self.code_style)

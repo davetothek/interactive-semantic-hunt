@@ -42,10 +42,11 @@ ICONS = {"system": "brightness_auto", "dark": "dark_mode", "light": "light_mode"
 # The class of a block of highlighted code, which the syntax colors key on.
 CODE_CLASS = "ish-code"
 
-# The fonts of the window. Each is a font of the system, so the window
-# loads no font file and works offline.
-TEXT_FONT = 'system-ui, "Inter", "Segoe UI", Roboto, sans-serif'
-CODE_FONT = 'ui-monospace, "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace'
+# The fonts of the window: Inter and JetBrains Mono where they are
+# installed, else the fonts of the system. The window loads no font file,
+# so it works offline.
+TEXT_FONT = '"Inter", system-ui, "Segoe UI", Roboto, sans-serif'
+CODE_FONT = '"JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace'
 
 
 class PaperStyle(Style):
@@ -100,8 +101,10 @@ class Palette:
 
     ``primary`` is the accent of this machine, and ``secondary`` the
     accent of a server. A role that ends in ``_tint`` is the soft
-    background of its accent: behind a selected row, a pill, or a focus
-    ring. ``syntax`` names a Pygments style, or is the class of one.
+    background of its color: behind a selected row, a pill, a
+    notification, or a focus ring. Each color reads on its tint, and
+    ``test_theme.TestContrast`` holds every pair the window shows.
+    ``syntax`` names a Pygments style, or is the class of one.
     """
 
     # The page, and a pane on it: a card, a menu, the footer.
@@ -121,13 +124,17 @@ class Palette:
     secondary: str
     secondary_tint: str
     accent: str
+    # The colors of a status, and the background of its pill or notification.
     positive: str
-    # The background of a status pill that says all is well.
     positive_tint: str
     negative: str
+    negative_tint: str
     warning: str
+    warning_tint: str
     # The background of a highlighted line of code.
     highlight: str
+    # The shadow under a menu, a card, or a dialog, as a CSS color.
+    lift: str
     syntax: str | type[Style]
 
 
@@ -150,8 +157,11 @@ PAPER = Palette(
     positive="#257a3a",
     positive_tint="#e8f3ea",
     negative="#b42318",
-    warning="#9a6700",
+    negative_tint="#f8e9e8",
+    warning="#956400",
+    warning_tint="#f5f0e6",
     highlight="#fff3cc",
+    lift="rgba(29, 28, 26, 0.14)",
     syntax=PaperStyle,
 )
 
@@ -173,8 +183,11 @@ INK = Palette(
     positive="#5cc27a",
     positive_tint="#1b2e21",
     negative="#ff7b72",
+    negative_tint="#432b29",
     warning="#d29922",
+    warning_tint="#3b311b",
     highlight="#3a3220",
+    lift="rgba(0, 0, 0, 0.45)",
     syntax=InkStyle,
 )
 
@@ -184,7 +197,7 @@ DARK = Palette(
     field="#32302f",
     border="#3c3836",
     divider="#32302f",
-    chip="#3c3836",
+    chip="#363332",
     text="#ebdbb2",
     muted="#a89984",
     primary="#fe8019",
@@ -194,9 +207,12 @@ DARK = Palette(
     accent="#d3869b",
     positive="#b8bb26",
     positive_tint="#32361e",
-    negative="#fb4934",
+    negative="#fc7565",
+    negative_tint="#4e2e2a",
     warning="#fabd2f",
-    highlight="#3c3836",
+    warning_tint="#4e4329",
+    highlight="#363332",
+    lift="rgba(0, 0, 0, 0.45)",
     syntax="gruvbox-dark",
 )
 
@@ -214,33 +230,39 @@ LIGHT = Palette(
     secondary="#076678",
     secondary_tint="#dce7e0",
     accent="#8f3f71",
-    positive="#79740e",
+    positive="#6a660c",
     positive_tint="#e6e3b9",
     negative="#9d0006",
-    warning="#b57614",
+    negative_tint="#f0dcc2",
+    warning="#8d5c10",
+    warning_tint="#f2e8c4",
     highlight="#f4e1a6",
+    lift="rgba(0, 0, 0, 0.14)",
     syntax="gruvbox-light",
 )
 
 SOLARIZED_DARK = Palette(
     background="#002b36",
     panel="#073642",
-    field="#113e4a",
+    field="#0e3b47",
     border="#2f5662",
     divider="#16424d",
-    chip="#1b4651",
+    chip="#113e4a",
     text="#eee8d5",
-    muted="#93a1a1",
-    primary="#b58900",
-    primary_tint="#264536",
-    secondary="#268bd2",
-    secondary_tint="#0d455c",
+    muted="#97a5a5",
+    primary="#bc9417",
+    primary_tint="#163e3c",
+    secondary="#4b9fda",
+    secondary_tint="#0a3e4f",
     accent="#d33682",
-    positive="#859900",
+    positive="#a5b442",
     positive_tint="#1e4836",
-    negative="#dc322f",
-    warning="#cb4b16",
-    highlight="#2a4735",
+    negative="#e97c7a",
+    negative_tint="#2d353f",
+    warning="#de8c6a",
+    warning_tint="#2a3a3a",
+    highlight="#183e3c",
+    lift="rgba(0, 0, 0, 0.45)",
     syntax="solarized-dark",
 )
 
@@ -250,41 +272,47 @@ SOLARIZED_LIGHT = Palette(
     field="#fdf6e3",
     border="#d3cbb7",
     divider="#e2dcc9",
-    chip="#e4ddc8",
+    chip="#e6e0cb",
     text="#073642",
     muted="#52676f",
-    primary="#b58900",
+    primary="#846400",
     primary_tint="#f4e9c8",
-    secondary="#268bd2",
+    secondary="#1e6ca4",
     secondary_tint="#e3e9e1",
     accent="#d33682",
-    positive="#859900",
+    positive="#606e00",
     positive_tint="#efebc8",
-    negative="#dc322f",
-    warning="#cb4b16",
-    highlight="#ebdbaa",
+    negative="#b42927",
+    negative_tint="#ecd6c4",
+    warning="#a83e12",
+    warning_tint="#ebd8c2",
+    highlight="#ece0b9",
+    lift="rgba(0, 0, 0, 0.14)",
     syntax="solarized-light",
 )
 
 NORD_DARK = Palette(
     background="#2e3440",
     panel="#3b4252",
-    field="#434a59",
+    field="#424959",
     border="#4c566a",
     divider="#474d5c",
-    chip="#4b5160",
+    chip="#434a59",
     text="#eceff4",
-    muted="#b0b8c8",
+    muted="#bbc2d0",
     primary="#88c0d0",
-    primary_tint="#495969",
-    secondary="#81a1c1",
-    secondary_tint="#485366",
+    primary_tint="#424e5e",
+    secondary="#96b1cc",
+    secondary_tint="#424a5c",
     accent="#b48ead",
-    positive="#a3be8c",
+    positive="#bfd2ae",
     positive_tint="#4e585c",
-    negative="#bf616a",
-    warning="#d08770",
-    highlight="#5e5d5d",
+    negative="#dfb0b4",
+    negative_tint="#534856",
+    warning="#e4b9ac",
+    warning_tint="#564e57",
+    highlight="#4c5058",
+    lift="rgba(0, 0, 0, 0.45)",
     syntax="nord",
 )
 
@@ -297,16 +325,19 @@ NORD_LIGHT = Palette(
     chip="#dadde4",
     text="#2e3440",
     muted="#4c566a",
-    primary="#5e81ac",
+    primary="#4e6b8f",
     primary_tint="#d5dde8",
-    secondary="#81a1c1",
+    secondary="#556a7f",
     secondary_tint="#d9e0ea",
     accent="#b48ead",
-    positive="#a3be8c",
+    positive="#5b6a4e",
     positive_tint="#dde4e4",
-    negative="#bf616a",
-    warning="#d08770",
+    negative="#934b52",
+    negative_tint="#e1dbe3",
+    warning="#875849",
+    warning_tint="#e3dfe3",
     highlight="#e6e2d7",
+    lift="rgba(0, 0, 0, 0.14)",
     syntax="friendly",
 )
 
@@ -316,19 +347,22 @@ CATPPUCCIN_DARK = Palette(
     field="#393a4b",
     border="#45475a",
     divider="#3d3e4f",
-    chip="#414253",
+    chip="#404152",
     text="#cdd6f4",
-    muted="#a6adc8",
+    muted="#aab1cb",
     primary="#cba6f7",
-    primary_tint="#4d4764",
+    primary_tint="#433f58",
     secondary="#89b4fa",
-    secondary_tint="#414965",
+    secondary_tint="#3c415a",
     accent="#f5c2e7",
     positive="#a6e3a1",
     positive_tint="#465255",
-    negative="#f38ba8",
+    negative="#f59eb6",
+    negative_tint="#544256",
     warning="#fab387",
-    highlight="#595559",
+    warning_tint="#554950",
+    highlight="#45444e",
+    lift="rgba(0, 0, 0, 0.45)",
     syntax="one-dark",
 )
 
@@ -341,16 +375,19 @@ CATPPUCCIN_LIGHT = Palette(
     chip="#dadde3",
     text="#4c4f69",
     muted="#5c5f77",
-    primary="#8839ef",
-    primary_tint="#dbd4ef",
-    secondary="#1e66f5",
-    secondary_tint="#ced9f0",
+    primary="#8738ed",
+    primary_tint="#ddd8ef",
+    secondary="#1c5fe4",
+    secondary_tint="#d2dbf0",
     accent="#ea76cb",
-    positive="#40a02b",
+    positive="#2c6e1e",
     positive_tint="#d2e0d7",
-    negative="#d20f39",
-    warning="#fe640b",
-    highlight="#e4d2ba",
+    negative="#bb0d33",
+    negative_tint="#e4d3dd",
+    warning="#a84207",
+    warning_tint="#e8dcd8",
+    highlight="#e5d9cb",
+    lift="rgba(0, 0, 0, 0.14)",
     syntax="tango",
 )
 
@@ -370,8 +407,48 @@ DEFAULT_SCHEME = "ish"
 # Every Pygments style, which ``gui_code_style`` may name.
 CODE_STYLES = tuple(sorted(get_all_styles()))
 
-# The roles Quasar draws its own components in.
-_QUASAR = ("primary", "secondary", "accent", "positive", "negative", "warning")
+# The brand colors Quasar draws its own components in, and the role of
+# each. Info has no role of its own, so it takes the accent of a server.
+_QUASAR = {
+    "primary": "primary",
+    "secondary": "secondary",
+    "accent": "accent",
+    "positive": "positive",
+    "negative": "negative",
+    "warning": "warning",
+    "info": "secondary",
+}
+
+# The text color of every button, as the Quasar ``text-color`` prop
+# names it. Quasar then gives a filled button no ``text-white``, and the
+# style sheet colors the text of each kind of button from a role.
+BUTTON_TEXT = "ish-button"
+BUTTON_PROPS = f"text-color={BUTTON_TEXT}"
+
+# Each type of notification sits on the tint of its status, in the text
+# color, with an icon in the status color. Quasar colors a notification
+# with the classes ``bg-NAME`` and ``text-NAME``, and the role classes of
+# the style sheet answer to those names. A module script runs after the
+# deferred script of Quasar.
+_NOTIFY_TYPES = {
+    "positive": ("check_circle", "positive"),
+    "negative": ("error", "negative"),
+    "warning": ("warning", "warning"),
+    "info": ("info", "secondary"),
+}
+NOTIFY_SCRIPT = (
+    '<script type="module">\n'
+    'Quasar.Notify.setDefaults({color: "ish-text", textColor: "ish-panel"});\n'
+    + "".join(
+        f'Quasar.Notify.registerType("{kind}", {{icon: "{icon}", '
+        f'color: "ish-{status}-tint", textColor: "ish-text", '
+        f'iconColor: "ish-{status}"}});\n'
+        for kind, (icon, status) in _NOTIFY_TYPES.items()
+    )
+    + 'Quasar.Notify.registerType("ongoing", {group: false, timeout: 0, '
+    'spinner: true, color: "ish-chip", textColor: "ish-text"});\n'
+    "</script>"
+)
 
 
 def next_mode(mode: str) -> str:
@@ -474,13 +551,27 @@ def swatch_class(name: str) -> str:
     return f"{SWATCH_CLASS}-{name}"
 
 
+def swatches() -> dict[str, str]:
+    """Return the classes of the preview of each scheme, by its name."""
+    return {name: f"{SWATCH_CLASS} {swatch_class(name)}" for name in SCHEMES}
+
+
+# The roles a color class may name. The shadow is no color of a text.
+_COLORS = tuple(f.name for f in fields(Palette) if f.name not in ("lift", "syntax"))
+
+
 def css() -> str:
     """Return the style sheet of every scheme in both modes."""
     parts = []
     for name, (dark, light) in SCHEMES.items():
-        parts.append(_mode(f".{scheme_class(name)}.body--dark", dark))
-        parts.append(_mode(f".{scheme_class(name)}.body--light", light))
+        parts.append(_mode(f".{scheme_class(name)}.body--dark", dark, dark=True))
+        parts.append(_mode(f".{scheme_class(name)}.body--light", light, dark=False))
         parts.append(_swatch(name, dark, light))
+    # A Quasar color prop, such as color=ish-chip, names a role.
+    for role in _COLORS:
+        name = f"ish-{role.replace('_', '-')}"
+        parts.append(f".text-{name} {{ color: var(--{name}); }}")
+        parts.append(f".bg-{name} {{ background: var(--{name}); }}")
     return "\n".join([*parts, _BASE])
 
 
@@ -522,7 +613,7 @@ def _swatch(name: str, dark: Palette, light: Palette) -> str:
     return f".{swatch_class(name)} {{ background: linear-gradient(90deg, {stops}); }}"
 
 
-def _mode(selector: str, palette: Palette) -> str:
+def _mode(selector: str, palette: Palette, *, dark: bool) -> str:
     """Return the variables and the code colors of one mode."""
     roles = [
         f"--ish-{f.name.replace('_', '-')}: {getattr(palette, f.name)};"
@@ -531,12 +622,17 @@ def _mode(selector: str, palette: Palette) -> str:
     ]
     # Quasar writes its own brand colors into the style of the body,
     # which outweighs a class unless the class marks them important.
-    quasar = [f"--q-{name}: {getattr(palette, name)} !important;" for name in _QUASAR]
-    # Quasar draws a dark page and a dark card in its own dark gray.
-    quasar += [
-        f"--q-dark: {palette.panel} !important;",
-        f"--q-dark-page: {palette.background} !important;",
+    quasar = [
+        f"--q-{name}: {getattr(palette, role)} !important;"
+        for name, role in _QUASAR.items()
     ]
+    # Quasar draws a dark page and a dark card in its own dark gray. The
+    # light mode keeps that gray, because the class text-dark names it.
+    if dark:
+        quasar += [
+            f"--q-dark: {palette.panel} !important;",
+            f"--q-dark-page: {palette.background} !important;",
+        ]
     code = HtmlFormatter(style=palette.syntax).get_style_defs(
         f"{selector} .{CODE_CLASS}"
     )
@@ -664,29 +760,25 @@ body .q-tab-panels {{ background: transparent; }}
 .q-btn:not(.q-btn--round) {{ border-radius: 8px; }}
 .q-btn:before {{ box-shadow: none !important; }}
 .q-ripple {{ display: none !important; }}
-/* Quasar keeps its color classes, such as text-primary, in a layer of
-   important rules. An important rule of no layer loses to that layer,
-   so a button takes its color through the variable the class reads. */
+/* Every button gets the Quasar prop text-color={BUTTON_TEXT}, so its
+   text takes this class and no class of Quasar. A flat or an outlined
+   button shows its text in the text color. */
+.text-{BUTTON_TEXT} {{ color: var(--ish-text); }}
 body .q-btn--outline {{ background: var(--ish-panel); }}
-body .q-btn--outline.text-primary, body .q-btn--flat.text-primary {{
-  --q-primary: var(--ish-text);
-}}
 .q-btn--outline:before {{ border-color: var(--ish-border); }}
 .q-btn--outline:hover:before {{ border-color: var(--ish-muted); }}
 /* The one filled button of a row is dark on a light page, and light on
-   a dark one. Only an important rule of the first layer of NiceGUI
-   outweighs the text-white of Quasar. */
+   a dark one. Quasar marks bg-primary important, so the button sets the
+   variable that bg-primary reads. */
 body .q-btn.bg-primary {{ --q-primary: var(--ish-text); }}
-@layer theme {{
-  body .q-btn.bg-primary.text-white {{ color: var(--ish-panel) !important; }}
-}}
+.q-btn.bg-primary.text-{BUTTON_TEXT} {{ color: var(--ish-panel); }}
 /* The side the window reads: this machine, or a server. */
-body .q-btn.ish-local {{ --q-primary: var(--ish-primary); }}
-body .q-btn.ish-server {{ --q-primary: var(--ish-secondary); }}
+.q-btn.ish-local {{ color: var(--ish-primary); }}
+.q-btn.ish-server {{ color: var(--ish-secondary); }}
 
 /* A visible ring for the keyboard: the accent, and its tint around it. */
 .q-btn:focus-visible, .q-tab:focus-visible, .q-item:focus-visible,
-.q-toggle__inner:focus-visible {{
+.q-toggle:focus-visible {{
   outline: 2px solid var(--ish-primary); outline-offset: 1px;
   box-shadow: 0 0 0 5px var(--ish-primary-tint);
 }}
@@ -721,6 +813,8 @@ body .q-chip {{
   border-radius: 999px; background: var(--ish-chip);
 }}
 .ish-pill.ish-level-ok {{ background: var(--ish-positive-tint); }}
+.ish-pill.ish-level-warn {{ background: var(--ish-warning-tint); }}
+.ish-pill.ish-level-fail {{ background: var(--ish-negative-tint); }}
 .{SWATCH_CLASS} {{
   display: inline-block; width: 32px; height: 14px; border-radius: 999px;
   border: 1px solid var(--ish-border); vertical-align: middle;
@@ -730,15 +824,18 @@ body .q-chip {{
 body .q-menu {{
   background: var(--ish-panel); color: var(--ish-text);
   border: 1px solid var(--ish-border); border-radius: 10px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+  box-shadow: 0 8px 24px var(--ish-lift);
 }}
 body .q-card {{
   background: var(--ish-panel); color: var(--ish-text);
   border: 1px solid var(--ish-border); border-radius: 12px;
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.18);
+  box-shadow: 0 16px 40px var(--ish-lift);
 }}
 .q-expansion-item.ish-panel {{ border-radius: 12px; overflow: hidden; }}
-.q-notification {{ border-radius: 10px; }}
+.q-notification {{
+  border-radius: 10px; border: 1px solid var(--ish-border);
+  box-shadow: 0 8px 24px var(--ish-lift);
+}}
 body .q-tooltip {{
   background: var(--ish-text); color: var(--ish-panel);
   border-radius: 6px; font-size: 12px; padding: 4px 8px;
