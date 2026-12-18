@@ -212,3 +212,44 @@ class TestListCommand:
         with pytest.raises(SystemExit):
             CliArgs.from_args(["list", "bananas", "src"])
         assert "invalid choice: 'bananas'" in capsys.readouterr().err
+
+
+class TestTheLineThatGoesOnWithAChat:
+    """The hints of an ask and of the end of a chat name one line, to paste."""
+
+    def test_the_working_directory_is_not_named(self, tmp_path, monkeypatch) -> None:
+        from ish.interfaces.cli.main import continue_line
+
+        monkeypatch.chdir(tmp_path)
+        assert continue_line(path=tmp_path) == "ish chat --continue"
+        assert continue_line(path=tmp_path / "my docs") == (
+            "ish chat --continue 'my docs'"
+        )
+
+    def test_a_path_on_another_drive_is_named_whole(self, monkeypatch) -> None:
+        from ish.interfaces.cli import main
+
+        def other_drive(path):
+            raise ValueError("path is on mount 'D:', start on mount 'C:'")
+
+        monkeypatch.setattr(main.os.path, "relpath", other_drive)
+        assert main.continue_line(path=Path("/srv/docs")) == (
+            "ish chat --continue /srv/docs"
+        )
+
+    def test_the_config_file_of_the_line_is_named(self, tmp_path, monkeypatch) -> None:
+        from ish.interfaces.cli.main import continue_line
+
+        monkeypatch.chdir(tmp_path)
+        assert continue_line(path=tmp_path, config="my ish.toml") == (
+            "ish chat --continue -c 'my ish.toml'"
+        )
+
+    def test_a_server_is_named_only_when_the_line_named_it(self) -> None:
+        from ish.interfaces.cli.main import continue_line
+
+        assert continue_line(server=True) == "ish remote chat --continue"
+        url = "https://ish.example.com/mcp"
+        assert continue_line(server=True, url=url, config="c.toml") == (
+            f"ish remote chat --continue --url {url} -c c.toml"
+        )

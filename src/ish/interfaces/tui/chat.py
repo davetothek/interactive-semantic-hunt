@@ -207,10 +207,17 @@ class ChatApp(App[None]):
         run: Run = subprocess.run,
         leave: Callable[[], AbstractContextManager[Any]] | None = None,
         open_default: Callable[[list[str] | None, Path], None] = start,
+        resumed: StoredChat | None = None,
+        notice: str = "",
+        saved: set[str] | None = None,
     ) -> None:
         super().__init__()
         # The kept chats that /chats listed last, which /resume numbers.
         self._listed: list[StoredChat] = []
+        # The kept chat that the window goes on with when it opens, and
+        # what the window says when it opens.
+        self._resumed = resumed
+        self._notice = notice
         self.session = session
         # The filters that stay as given, such as lang and under. A type
         # or a label starts ticked in its list, and can be unticked.
@@ -222,8 +229,12 @@ class ChatApp(App[None]):
             ]
             for name in ("type", "label")
         }
+        # The ids of the chats this window keeps, for its caller.
         self.conversation = Conversation(
-            session, brief=brief, narrowing=self._narrowing
+            session,
+            brief=brief,
+            narrowing=self._narrowing,
+            saved=set() if saved is None else saved,
         )
         self._wanted_theme = theme
         self._environ = os.environ if environ is None else environ
@@ -271,8 +282,8 @@ class ChatApp(App[None]):
                     yield Static("", id="preview")
         yield Footer()
 
-    def on_mount(self) -> None:
-        """Take the theme of the settings, and the question field."""
+    async def on_mount(self) -> None:
+        """Take the theme of the settings, the question field, and a kept chat."""
         if self._wanted_theme in self.available_themes:
             self.theme = self._wanted_theme
         self.query_one("#question", Input).focus()
@@ -281,6 +292,10 @@ class ChatApp(App[None]):
         self.query_one("#messages", VerticalScroll).anchor()
         self._show_ticked()
         self.run_worker(self.load_filters(), exclusive=True, group="filters")
+        if self._resumed is not None:
+            await self.go_on(self._resumed)
+        if self._notice:
+            self.notify(self._notice)
 
     def on_unmount(self) -> None:
         """Let the threads go. They are daemons, so quitting never waits."""
@@ -543,8 +558,11 @@ class ChatApp(App[None]):
         if not 1 <= number <= len(self._listed):
             self.notify("Name a chat by its number in /chats: /resume N")
             return
-        kept = self._listed[number - 1]
         self.action_new_chat()
+        await self.go_on(self._listed[number - 1])
+
+    async def go_on(self, kept: StoredChat) -> None:
+        """Go on with the chat *kept*, and show its turns as they were kept."""
         self.conversation.resume(kept)
         messages = self.query_one("#messages", VerticalScroll)
         for turn in kept.turns:

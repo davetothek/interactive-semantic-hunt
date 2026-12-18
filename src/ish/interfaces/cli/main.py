@@ -7,10 +7,12 @@ unless it names a program of its own.
 
 import logging
 import os
+import shlex
 import shutil
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import replace
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ish import bootstrap
@@ -30,7 +32,7 @@ from ish.interfaces.format import (
 from ish.interfaces.log import resolve_color, setup_logging
 from ish.interfaces.python.api import Ish
 from ish.interfaces.python.session import Session
-from ish.settings import Settings
+from ish.settings import CONFIG_OPTION, Settings
 
 if TYPE_CHECKING:
     from ish.application.files import Files
@@ -125,6 +127,11 @@ def _run_ask(args: CliArgs) -> int:
             lang=args.overrides.get("lang") or (),
             under=args.overrides.get("under") or "",
             type=args.overrides.get("type") or (),
+            follow_up=continue_line(
+                server=True,
+                url=args.overrides["remote"],
+                config=args.overrides.get(CONFIG_OPTION),
+            ),
         )
     line = ProgressLine()
     ticker = Ticker()
@@ -147,6 +154,16 @@ def _run_ask(args: CliArgs) -> int:
             ticker.stop()
         usage = format_usage(answer_usage(answer), versions=versions())
         show_answer(args.settings, text, usage, brief=args.brief)
+        keep_answer(
+            args.settings,
+            ish,
+            args.query,
+            answer,
+            brief=args.brief,
+            follow_up=continue_line(
+                path=args.path, config=args.overrides.get(CONFIG_OPTION)
+            ),
+        )
     return state if answer.covered else 2
 
 
@@ -189,6 +206,74 @@ def answered(
         answer, question, session.link, kind_of=session.kind_of, files=session.files
     )
     return answer, text
+
+
+def continue_line(
+    *,
+    server: bool = False,
+    path: Path | None = None,
+    url: str = "",
+    config: str | None = None,
+) -> str:
+    """Return the line that goes on with the last chat kept, for a person to paste.
+
+    The hint after an answer of ``ish ask`` and the hint at the end of a
+    chat both show it. Name *path* when it is not the working directory,
+    the server when the line named it with *url*, and the *config* file
+    the line named, so the line reads the same tree under the same
+    settings. A path on another drive of Windows has no relative form,
+    so name it whole.
+    """
+    words = ["ish", "remote", "chat"] if server else ["ish", "chat"]
+    words.append("--continue")
+    if path is not None:
+        try:
+            where = os.path.relpath(path)
+        except ValueError:
+            where = str(path)
+        if where != ".":
+            words.append(where)
+    if url:
+        words += ["--url", url]
+    if config:
+        words += ["-c", config]
+    return shlex.join(words)
+
+
+def hint(settings: Settings, line: str) -> None:
+    """Write *line* on stderr for a person, grey when stderr takes color.
+
+    Write nothing when stderr is no terminal, so a pipe or a script sees
+    no change.
+    """
+    if not sys.stderr.isatty():
+        return
+    if resolve_color(settings.color, sys.stderr):
+        from ish.interfaces.cli.terminal import grey
+
+        line = grey(line)
+    sys.stderr.write(f"{line}\n")
+
+
+def keep_answer(
+    settings: Settings,
+    session: Session,
+    question: str,
+    answer: Answer,
+    *,
+    brief: bool,
+    follow_up: str,
+) -> None:
+    """Keep *answer* as a chat of one turn, and name the command that goes on.
+
+    ``ish ask`` and ``ish remote ask`` both keep their answer here, so
+    *follow_up* goes on with it as a chat. Show the hint only when the
+    store holds the answer.
+    """
+    from ish.interfaces import chat_log
+
+    if chat_log.keep_answer(session, question, answer, brief=brief):
+        hint(settings, f"Follow up: {follow_up}")
 
 
 def _names_a_server(args: CliArgs) -> bool:
@@ -371,7 +456,15 @@ def _run_chat(args: CliArgs) -> int:
         if state == 1:
             return 1
         ended = chat.run(
-            ish, args.settings, full=args.full, terminal=terminal, chosen=chosen
+            ish,
+            args.settings,
+            full=args.full,
+            terminal=terminal,
+            chosen=chosen,
+            go_on=args.continue_chat,
+            follow_up=continue_line(
+                path=args.path, config=args.overrides.get(CONFIG_OPTION)
+            ),
         )
         return ended or state
 

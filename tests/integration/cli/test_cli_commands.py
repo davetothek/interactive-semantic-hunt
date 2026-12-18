@@ -9,7 +9,7 @@ import pytest
 from ish import bootstrap
 from ish.domain.chunk import Chunk
 from ish.interfaces.cli.main import main
-from ish.settings import REMOTE_ENV_VAR
+from ish.settings import REMOTE_ENV_VAR, Settings
 from tests.index_files import listing, new_files
 from tests.integration.cli.test_cli_ask import FLAGS, FakeEmbedder, FakeModel, _model
 
@@ -364,6 +364,157 @@ class TestChat:
         self._typed(monkeypatch, QUESTION)
         assert main(["chat", "--cache-dir", str(project / "idx")]) == 1
         assert "Set language_model" in caplog.text
+
+
+def _kept() -> list:
+    """Return the chats this user keeps, in the data directory the test isolates."""
+    return bootstrap.build_chat_store(Settings()).chats()
+
+
+class TestAnAskGoesOnAsAChat:
+    """An answer of `ish ask` is kept, and `ish chat --continue` goes on with it."""
+
+    @pytest.fixture(autouse=True)
+    def indexed(self, project: Path) -> None:
+        assert main(["index", "--cache-dir", str(project / "idx")]) == 0
+
+    def _typed(self, monkeypatch, *lines: str) -> None:
+        left = list(lines)
+        monkeypatch.setattr(
+            "builtins.input",
+            lambda prompt: left.pop(0) if left else (_ for _ in ()).throw(EOFError()),
+        )
+
+    def test_the_kept_text_shows_and_the_follow_up_reads_it(
+        self, project: Path, monkeypatch, capsys
+    ) -> None:
+        model = FakeModel()
+        _model(monkeypatch, model)
+        idx = ["--cache-dir", str(project / "idx")]
+        assert main(["ask", QUESTION, *idx]) == 0
+        capsys.readouterr()
+        [kept] = _kept()
+        assert [t.question for t in kept.turns] == [QUESTION]
+        assert kept.place == str(project)
+        self._typed(monkeypatch, "and how often?")
+        assert main(["chat", "--continue", *idx]) == 0
+        out, err = capsys.readouterr()
+        assert out.startswith(f"{kept.turns[0].answer}\n")
+        assert f"Going on with: {QUESTION}" in err
+        # The ask read the model once, the follow-up once, and no more.
+        first, second = model.questions
+        assert first == QUESTION
+        assert second.startswith("This is a chat.")
+        assert f"Q: {QUESTION}\nA: The watchdog resets the board" in second
+        assert second.endswith("Question: and how often?")
+
+    def test_continue_twice_reads_the_ask_and_the_follow_up(
+        self, project: Path, monkeypatch, capsys
+    ) -> None:
+        """TestContinuedChatKeepsItsTurns: the second chat lost the ask."""
+        model = FakeModel()
+        _model(monkeypatch, model)
+        idx = ["--cache-dir", str(project / "idx")]
+        assert main(["ask", QUESTION, *idx]) == 0
+        self._typed(monkeypatch, "and how often?")
+        assert main(["chat", "--continue", *idx]) == 0
+        self._typed(monkeypatch, "and at boot?")
+        assert main(["chat", "--continue", *idx]) == 0
+        last = model.questions[-1]
+        assert f"Q: {QUESTION}\n" in last
+        assert "Q: and how often?\n" in last
+        assert last.endswith("Question: and at boot?")
+        [kept] = _kept()
+        questions = [t.question for t in kept.turns]
+        assert questions == [QUESTION, "and how often?", "and at boot?"]
+
+    def test_a_terminal_gets_the_follow_up_line(
+        self, project: Path, monkeypatch, capsys
+    ) -> None:
+        import sys
+
+        _model(monkeypatch, FakeModel())
+        monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
+        from ish.interfaces.cli.terminal import grey
+
+        assert main(["ask", QUESTION, "--cache-dir", str(project / "idx")]) == 0
+        err = capsys.readouterr().err
+        # A terminal takes color, so the line is grey, as the table above it.
+        assert err.endswith(f"{grey('Follow up: ish chat --continue')}\n")
+
+    def test_the_follow_up_line_names_a_path_that_is_not_here(
+        self, project: Path, monkeypatch, capsys
+    ) -> None:
+        import sys
+
+        _model(monkeypatch, FakeModel())
+        monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
+        argv = ["ask", QUESTION, "docs", "--cache-dir", str(project / "idx")]
+        assert main([*argv, "--color", "never"]) == 0
+        err = capsys.readouterr().err
+        assert err.endswith("\nFollow up: ish chat --continue docs\n")
+
+    def test_the_follow_up_line_names_the_config_file_of_the_line(
+        self, project: Path, monkeypatch, capsys
+    ) -> None:
+        import sys
+
+        _model(monkeypatch, FakeModel())
+        (project / "ish.toml").write_text("")
+        monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
+        argv = ["ask", QUESTION, "-c", "ish.toml", "--color", "never"]
+        assert main([*argv, "--cache-dir", str(project / "idx")]) == 0
+        err = capsys.readouterr().err
+        assert err.endswith("\nFollow up: ish chat --continue -c ish.toml\n")
+
+    def test_the_end_of_a_chat_names_the_line_that_goes_on(
+        self, project: Path, monkeypatch, capsys
+    ) -> None:
+        import sys
+
+        _model(monkeypatch, FakeModel())
+        monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
+        self._typed(monkeypatch, QUESTION)
+        argv = ["chat", "docs", "--color", "never"]
+        assert main([*argv, "--cache-dir", str(project / "idx")]) == 0
+        err = capsys.readouterr().err
+        assert err.endswith("Continue later: ish chat --continue docs\n")
+
+    def test_a_pipe_gets_no_follow_up_line_and_the_answer_is_kept(
+        self, project: Path, monkeypatch, capsys
+    ) -> None:
+        _model(monkeypatch, FakeModel())
+        assert main(["ask", QUESTION, "--cache-dir", str(project / "idx")]) == 0
+        assert "Follow up" not in capsys.readouterr().err
+        assert len(_kept()) == 1
+
+    def test_keep_chats_off_keeps_nothing_and_names_no_follow_up(
+        self, project: Path, monkeypatch, capsys
+    ) -> None:
+        import sys
+
+        _model(monkeypatch, FakeModel())
+        monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
+        argv = ["ask", QUESTION, "--no-keep-chats", "--cache-dir", str(project / "idx")]
+        assert main(argv) == 0
+        assert "Follow up" not in capsys.readouterr().err
+        assert _kept() == []
+        self._typed(monkeypatch, "why")
+        argv = ["chat", "--continue", "--no-keep-chats"]
+        assert main([*argv, "--cache-dir", str(project / "idx")]) == 0
+        err = capsys.readouterr().err
+        assert "No chat is kept: keep_chats is off. A new chat starts." in err
+
+    def test_nothing_kept_starts_an_empty_chat(
+        self, project: Path, monkeypatch, capsys
+    ) -> None:
+        model = FakeModel()
+        _model(monkeypatch, model)
+        self._typed(monkeypatch, QUESTION)
+        assert main(["chat", "--continue", "--cache-dir", str(project / "idx")]) == 0
+        err = capsys.readouterr().err
+        assert "No chat of this tree is kept. A new chat starts." in err
+        assert model.questions == [QUESTION]
 
 
 class TestList:

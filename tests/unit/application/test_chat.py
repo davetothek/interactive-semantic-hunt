@@ -110,6 +110,12 @@ class TestMore:
         with pytest.raises(LookupError, match="There is no answer yet"):
             Chat(Asked()).more()
 
+    def test_more_in_a_kept_chat_before_its_own_answer_says_to_ask(self) -> None:
+        """A kept answer holds no chunk, so /more cannot write it again."""
+        chat = Chat(Asked(), prior="Q: why\nA: It resets.")
+        with pytest.raises(LookupError, match="Ask a question to go on"):
+            chat.more()
+
 
 class TestNew:
     def test_new_forgets_the_history(self) -> None:
