@@ -73,6 +73,8 @@ class Keeper:
         self._nudge_path = heartbeat.nudge_for(root)
         self._pacer = Pacer(clock)
         self._doing: str | None = None
+        # The step of the refresh as numbers, which the status carries.
+        self._step: Progress | None = None
         self._last_finished: float | None = None
         self._written = -math.inf
         self._lock = threading.Lock()
@@ -144,6 +146,7 @@ class Keeper:
 
     def status(self) -> heartbeat.Status:
         """Return the status of this tree as it stands now."""
+        step = self._step
         return heartbeat.Status(
             tree=self._root,
             pid=os.getpid(),
@@ -154,6 +157,10 @@ class Keeper:
             refreshing=self._doing,
             last_finished=self._last_finished,
             index=bootstrap.index_dir(self._settings).resolve(),
+            stage=None if step is None else step.stage,
+            done=0 if step is None else step.done,
+            total=0 if step is None else step.total,
+            step_tree=None if step is None else step.tree,
         )
 
     def write(self) -> None:
@@ -169,6 +176,7 @@ class Keeper:
     def _note(self, step: Progress) -> None:
         """Record what the refresh is doing, and write it when enough time passed."""
         self._doing = self._pacer.describe(step)
+        self._step = step
         if self._clock() - self._written >= WRITE_SECONDS:
             self.write()
 
@@ -179,6 +187,7 @@ class Keeper:
         is, so one server serves the main checkout and its worktrees.
         """
         self._doing = "starting"
+        self._step = None
         self.write()
         try:
             bootstrap.refresh_indexes(
@@ -194,6 +203,7 @@ class Keeper:
             log.warning("Cannot refresh %s: %s", self._root, exc)
         finally:
             self._doing = None
+            self._step = None
             seconds = self._settings.refresh_seconds
             self._next = math.inf if seconds <= 0 else self._clock() + seconds
             self.write()

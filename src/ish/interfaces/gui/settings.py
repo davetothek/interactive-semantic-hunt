@@ -12,7 +12,7 @@ from typing import Any
 from nicegui import ui
 
 from ish.interfaces.gui import config, theme
-from ish.interfaces.gui.home import Home
+from ish.interfaces.gui.home import GONE, Home
 from ish.settings import SECTIONS, WINDOW, ConfigError
 
 # Options the window applies at once. Every other option applies when
@@ -124,6 +124,9 @@ class SettingsView:
     def _setting_row(self, f: Field) -> None:
         session = self.home.session
         current = getattr(session.settings, f.name)
+        if f.name == "gui_view":
+            # A view that no place has shows as the view it opens.
+            current = GONE.get(current, current)
         choices = CHOICES.get(f.name) or f.metadata["cli"].get("choices")
         with ui.row().classes(
             "w-full items-start no-wrap gap-4 py-2 ish-setting"
@@ -188,6 +191,17 @@ class SettingsView:
             self._widgets[name].set_value(value)
         finally:
             self._quiet = quiet
+
+    def show_option(self, name: str, value: Any) -> None:
+        """Show *value* of option *name* as the config file holds it, and write nothing.
+
+        A text field keeps that text as the one written last, so leaving
+        the field writes nothing back.
+        """
+        if name in self._texts:
+            value = config.shown(value)
+            self._texts[name] = value
+        self.show_value(name, value)
 
     def save_text(self, f: Field, text: str) -> None:
         """Write the text of a field, when it differs from what the field held.

@@ -186,14 +186,14 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/python/api.py` | `Ish`, the session every interface shares |
 | Interface | `src/ish/interfaces/python/remote.py` | `RemoteIsh`, the session for the tree of a server |
 | Interface | `src/ish/interfaces/python/session.py` | `Session`, the contract `Ish` and `RemoteIsh` both keep, and `Reach` |
-| Interface | `src/ish/interfaces/format.py` | Shared output formatting, and the sources of an answer as a terminal lists them |
+| Interface | `src/ish/interfaces/format.py` | Shared output formatting, the sources of an answer as a terminal lists them, and `cut_left()`, a path cut from the left for a narrow place |
 | Interface | `src/ish/interfaces/stream.py` | An answer shown a block at a time, as the model writes it |
 | Interface | `src/ish/interfaces/editor.py` | Choose the editor that opens a result at its line, and start it |
 | Interface | `src/ish/interfaces/launcher.py` | A launcher of the GUI in the application menu of Linux, macOS, or Windows |
 | Interface | `src/ish/interfaces/icons.py`, `assets/` | The icons that the window and the launcher show |
 | Interface | `src/ish/interfaces/log.py` | Logging setup, shared by every entry point |
 | Interface | `src/ish/interfaces/busy.py` | The busy line: spinner, step, rate, and time left |
-| Interface | `src/ish/interfaces/heartbeat.py` | The status file of `ish-serve`, and the nudge beside it |
+| Interface | `src/ish/interfaces/heartbeat.py` | The status file of `ish-serve`, with the step of a refresh as text and as numbers, and the nudge beside it |
 | Interface | `src/ish/interfaces/daemon.py` | `ish-serve`, the one process that fills an index |
 | Interface | `src/ish/interfaces/completion.py` | Finish a filter word |
 | Interface | `src/ish/interfaces/cli/args.py` | Argument parsing, derived from `Settings` |

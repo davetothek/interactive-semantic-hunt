@@ -59,6 +59,10 @@ class TestWriteAndRead:
             refresh_seconds=30.0,
             refreshing="Reading 3 of 9 files",
             last_finished=12.5,
+            stage="read",
+            done=3,
+            total=9,
+            step_tree=tmp_path / "sub",
         )
         heartbeat.write(path, status)
         assert heartbeat.read(path) == status
@@ -73,6 +77,12 @@ class TestWriteAndRead:
         assert back.checkout is None
         assert back.refreshing is None
         assert back.last_finished is None
+        assert (back.stage, back.done, back.total, back.step_tree) == (
+            None,
+            0,
+            0,
+            None,
+        )
 
     def test_the_directory_is_private(self, tmp_path: Path) -> None:
         path = tmp_path / "run" / "x.status"

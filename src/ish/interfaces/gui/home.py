@@ -14,6 +14,15 @@ from ish.domain.chunk import Chunk
 from ish.interfaces.python.session import Session
 from ish.interfaces.worker import DaemonWorker
 
+# Settings opens from the gear, and Setup from Settings or at the first
+# start. Neither is a place of the rail.
+SETTINGS = "settings"
+SETUP = "setup"
+
+# A view name that no place of the window has, and the view it opens:
+# Trees holds the service and the health, and Settings opens the setup.
+GONE = {"service": "trees", "health": "trees", "setup": SETTINGS}
+
 if TYPE_CHECKING:
     # Names for the type checker alone. A window of this machine never
     # loads the client of a server.
@@ -118,6 +127,14 @@ class Home(Protocol):
 
     def show_fresh(self, fresh: Any) -> None:
         """Show in the status line how fresh the index of the open tree is."""
+        ...
+
+    def forget_tree(self, tree: Path) -> None:
+        """Drop *tree* from the trees opened last."""
+        ...
+
+    def show_option(self, name: str, value: Any) -> None:
+        """Show *value* of option *name* in Settings, as the config file holds it."""
         ...
 
     def forget_remote(self) -> None:

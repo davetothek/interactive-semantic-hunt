@@ -16,11 +16,15 @@ from nicegui import ui
 
 from ish.interfaces import doctor, heartbeat
 from ish.interfaces import service as services
+from ish.interfaces.format import cut_left
 from ish.interfaces.gui.home import Home, short_path
 from ish.settings import ConfigError
 
 # The buttons of the dialog, in the order they show.
 SERVICE_ACTIONS = ("install", "uninstall", "start", "stop", "restart")
+
+# The cells of a path in the dialog: the end of the path, with its tree name.
+PATH_CELLS = 56
 
 
 class ServiceCard:
@@ -202,7 +206,9 @@ class ServiceCard:
                     "w-full items-center no-wrap gap-2 py-1 ish-setting"
                 ):
                     with ui.column().classes("grow gap-0 min-w-0"):
-                        ui.label(short_path(item.tree)).classes("font-mono ish-line")
+                        ui.label(cut_left(short_path(item.tree), PATH_CELLS)).classes(
+                            "font-mono ish-line"
+                        ).tooltip(str(item.tree))
                         doing = services.describe(item, now).split("  ", 1)[1]
                         if not named:
                             doing += ", started outside the service"
@@ -239,18 +245,26 @@ class ServiceCard:
     async def change_served(
         self, add: Sequence[str] = (), remove: Sequence[str] = ()
     ) -> None:
-        """Add or remove trees of serve_trees, and start a running service again."""
+        """Add or remove trees of serve_trees, and start an installed service again.
+
+        The service reads serve_trees once, as it starts, so a new list
+        takes a restart. Settings then shows the list the file holds, so
+        a later edit there writes no list from before.
+        """
         loop = asyncio.get_running_loop()
 
-        def change() -> None:
-            services.change_trees(add, remove)
+        def change() -> list[Path]:
+            trees = services.change_trees(add, remove)
             if self._services.state().installed:
                 self._services.restart()
+            return trees
 
         try:
-            await self.home.lister.submit(loop, change)
+            trees = await self.home.lister.submit(loop, change)
         except (ConfigError, services.ServiceError) as exc:
             ui.notify(str(exc), type="negative", multi_line=True)
+        else:
+            self.home.show_option("serve_trees", tuple(str(t) for t in trees))
         self.serve_path.set_value("")
         await self.show_service()
 

@@ -848,9 +848,12 @@ The rail on the left holds three places:
   Below the cards, each tree of this machine has a row: the trees opened
   last, the trees that `serve_trees` names, and the trees a running
   `ish serve` keeps. A pill says how fresh the index is: up to date, a
-  refresh with its bar, or no index yet with Build the index. The
-  switch Kept current adds the tree to `serve_trees`, or removes it.
-  The menu of a row opens the tree, or refreshes its index. Add a tree
+  refresh with its bar, no index yet with Build the index, or a folder
+  that is gone. The pill follows a refresh of a server while any view
+  shows. The switch Keep current adds the tree to `serve_trees`, or
+  removes it, and starts an installed service again, which reads
+  `serve_trees` as it starts. The menu of a row opens the tree,
+  refreshes its index, or forgets a tree opened before. Add a tree
   opens another tree of this machine: type its path, or choose it in the
   folder picker of the system. A last row signs this machine in to the
   server that `remote` names, or out of it.
@@ -969,9 +972,10 @@ Each choice goes to the config file of the user. The Answers step says
 where an answer sends the text it reads. `--url` asks for the password
 of the server, as `ish remote login` does, and for nothing else.
 
-The setup of `ish gui` shows the same steps. A first window, with no
-config file of the user, opens on it, and Settings opens it again. `ish remote` with no server, and a question with no
-language model, offer the step that fixes it, on a terminal.
+The setup of `ish gui` shows the same steps. A first window opens on
+it when the window has kept no state and the user has no config file.
+Settings opens it again. `ish remote` with no server, and a question
+with no language model, offer the step that fixes it, on a terminal.
 
 ## Set up what works beside ish
 
@@ -1006,8 +1010,8 @@ zsh has no folder of its own for the completions of a user, so it reads
 that folder only when your config names it. `ish install completion`
 asks an interactive zsh, and prints the line for `~/.zshrc` when zsh
 does not read the folder. `ish install`, the setup of `ish gui`,
-and `ish doctor` say so too. For bash, the completion goes to the folder that
-bash-completion reads.
+and `ish doctor` say so too. For bash, the completion goes to the
+folder that bash-completion reads.
 
 ## Check the setup
 
@@ -1037,10 +1041,11 @@ the embedding backend one query, and pulls no model. It builds the
 language model and asks it nothing. It exits with 1 when a check fails,
 so a script can run it. The Health card in Trees of `ish gui` shows
 the same checks. When one command of ish fixes a finding with no prompt,
-Health shows a button that runs it, and then checks again: `ish update`, `ish
-index PATH`, `ish setup embedding`, `ish service start`, `ish install
-service`, or `ish install CLIENT`. A fix that needs a password or a
-choice, such as a sign-in or an answer model, stays a line of text.
+Health shows a button that runs it, and then checks again: `ish
+update`, `ish index PATH`, `ish setup embedding`, `ish service start`,
+`ish install service`, or `ish install CLIENT`. A fix that needs a
+password or a choice, such as a sign-in or an answer model, stays a
+line of text.
 
 ## Update ish
 

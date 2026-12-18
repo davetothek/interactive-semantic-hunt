@@ -29,9 +29,6 @@ HEALTH_ICONS = {
     doctor.INFO: "info",
 }
 
-# The area of the check that the Embedder card shows.
-EMBEDDER = "Embedder"
-
 # The levels of a finding that the person must fix.
 PROBLEMS = (doctor.FAIL, doctor.WARN)
 
@@ -105,9 +102,15 @@ class HealthCard:
                     .classes("text-lg font-medium")
                     .mark("health-title")
                 )
-            self.health_detail = ui.label("").classes("ish-muted").mark("health-detail")
-            with ui.row().classes("gap-2"):
-                self.first_fix = ui.row().classes("gap-2")
+            # At most three lines, and the whole text on hover.
+            with (
+                ui.label("")
+                .classes("ish-muted ish-clamp")
+                .mark("health-detail") as self.health_detail
+            ):
+                ui.tooltip().bind_text_from(self.health_detail, "text")
+            with ui.row().classes("gap-2 w-full min-w-0"):
+                self.first_fix = ui.row().classes("gap-2 min-w-0 max-w-full")
                 ui.button("All checks", on_click=self.all_checks).props(
                     "no-caps outline"
                 ).mark("all-checks")
@@ -165,11 +168,11 @@ class HealthCard:
             "ish " + " ".join(check.repair),
             icon="build",
             on_click=lambda c=check: self.run_repair(c),
-        ).props("no-caps outline dense").classes("shrink-0").mark(marker)
+        ).props("no-caps outline dense").classes("ish-wrap-button").mark(marker)
 
     def _show_embedder(self, report: Sequence[doctor.Check]) -> None:
         """Say in the Embedder card whether the backend answers, and what it runs."""
-        found = next((c for c in report if c.area == EMBEDDER), None)
+        found = next((c for c in report if c.area == doctor.EMBEDDER), None)
         backend = self.home.session.settings.embedder
         if found is None:
             return
