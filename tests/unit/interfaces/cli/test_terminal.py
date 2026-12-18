@@ -236,6 +236,31 @@ class TestRichLoadsOnlyToRender:
         )
         assert result.returncode == 0, result.stderr
 
+    def test_a_query_imports_no_rich(self, tmp_path) -> None:
+        """format.py counts cells with Rich, inside the function that counts."""
+        (tmp_path / "boot.py").write_text("def watchdog():\n    pass\n")
+        code = (
+            "import sys\n"
+            "from ish import bootstrap\n"
+            "from ish.interfaces.cli.main import main\n"
+            "class Fake:\n"
+            "    model_name = 'fake'\n"
+            "    def embed_documents(self, texts):\n"
+            "        return [[1.0, 1.0] for _ in texts]\n"
+            "    def embed_query(self, text):\n"
+            "        return [1.0, 1.0]\n"
+            "bootstrap.build_embedder = lambda settings: Fake()\n"
+            f"code = main(['watchdog', {str(tmp_path)!r}, '--no-cache', "
+            "'--no-git'])\n"
+            "bad = [m for m in sys.modules if m.split('.')[0] == 'rich']\n"
+            "assert code == 0 and not bad, (code, bad)\n"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", code], capture_output=True, text=True
+        )
+        assert result.returncode == 0, result.stderr
+        assert "boot.py" in result.stdout
+
 
 class TestTheThemeOfAPicker:
     """The picker drew the dark theme of Textual on every terminal."""

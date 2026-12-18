@@ -22,6 +22,7 @@ import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
@@ -297,6 +298,8 @@ def run(
     go_on: bool = False,
     follow_up: str = "",
     where: str = "tree",
+    tree: Path | None = None,
+    config: str | None = None,
 ) -> int:
     """Run the chat on *session*: the window on a *terminal*, else the line loop.
 
@@ -327,6 +330,8 @@ def run(
             resumed=resumed,
             notice=notice,
             saved=saved,
+            tree=tree,
+            config=config,
         )
     else:
         ended = converse(
@@ -360,6 +365,8 @@ def in_a_window(
     resumed: StoredChat | None = None,
     notice: str = "",
     saved: set[str] | None = None,
+    tree: Path | None = None,
+    config: str | None = None,
 ) -> int:
     """Run the chat of the TUI on *session* until the person quits it.
 
@@ -368,6 +375,8 @@ def in_a_window(
     *resumed*, the window goes on with that kept chat. The window shows
     *notice* when it opens, because it hides what stderr shows. Add the
     id of each chat the window keeps to *saved*.
+    *tree* and *config* are where the settings came from, which the
+    chat keeps its theme against.
     """
     from ish.interfaces.tui.chat import ChatApp
 
@@ -380,8 +389,14 @@ def in_a_window(
         resumed=resumed,
         notice=notice,
         saved=saved,
+        tree=tree,
+        config=config,
     )
     app.run()
+    if app.theme_failure:
+        from ish.interfaces.cli.main import hint
+
+        hint(session.settings, app.theme_failure)
     return app.return_code or 0
 
 

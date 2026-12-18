@@ -52,8 +52,8 @@ Run the interactive picker and open the selection in your editor. Type to
 search, `up`/`down` or `ctrl+p`/`ctrl+n` to move, `enter` to choose, `ctrl+t`
 to change the theme, `escape` to quit. The picker lists what the index held
 last time before it looks for changes, and answers from that while the
-refresh runs, with the progress in the header. Narrow without leaving the
-query line:
+refresh runs, with the progress in the status line at the top. Narrow
+without leaving the query line:
 
 ```text
 state machine transitions              every language
@@ -663,7 +663,9 @@ builds a language model and sends no text anywhere.
 | `--forget` | Remove the stored index of every tree at or under the path, and stop. The vectors stay |
 | `--sweep` | Delete the vectors no index of the path's repository references, and stop |
 | `--no-cache` | Index in memory only, leaving nothing on disk |
-| `--tui-theme NAME` | Theme for the picker (default: the Textual default) |
+| `--tui-theme NAME` | Theme for the picker and the chat: `ish-paper`, `ish-ink`, or a theme of Textual (default: `ansi-light` or `ansi-dark`, after the terminal) |
+| `--tui-kind-style text\|nerd\|none` | How the picker shows the kind of a result (default `text`) |
+| `--tui-kinds KIND=TAG ...` | The tag of a kind in the picker, such as `function=λ` |
 | `--brief` | With `ish ask`, answer in a sentence or two, with no sources |
 | `--ask`, `--brief` with no command | The spelling of `ish ask` and `ish ask --brief` before the commands. They work for one release and print a warning |
 | `--language-model NAME` | Language model backend that writes answers: `anthropic`, `ollama`, `claude-cli` |
@@ -704,6 +706,73 @@ builds a language model and sends no text anywhere.
 Logs go to stderr, so you can pipe stdout safely. A file that cannot be read
 or parsed is counted in one line; `-v` names them.
 
+## Lay out the picker
+
+The picker fits a terminal of 80 columns. From the top, it shows:
+
+- A status line: the tree, the state of its index, and the place it
+  reads.
+- The query box, with the filters of the query at its right, and the
+  count and time of the search on its border.
+- The results, one line each: the kind, the name, the path and the first
+  line, and a bar of five cells for the score. A part that does not fit
+  ends in `…`.
+- The preview: the result in its file, a few lines on each side, with
+  the lines of the result marked.
+- A key bar.
+
+Below 120 columns the results stand above the preview, and the list is
+flat. At 120 columns and more the two stand side by side, and the list
+groups the results by file. A resize lays the picker out again.
+
+| key | does |
+|---|---|
+| `ctrl+g` | group the results by file, or list them flat |
+| `alt+p` | hide the preview, so that the list gets every row, or show it again |
+| `ctrl+t` | step to the next theme |
+
+`alt+p` is the preview key of ish. `ctrl+v` stays with the query field,
+which cuts and pastes with it. On macOS, set "Option as Meta" in the
+terminal, or press Esc and then p, else the terminal types π.
+
+A path that does not fit is cut from the left, so the name of the file
+and the line stay: `…/sqlite/store.py:104`. A tree outside the working
+directory names its files from the root of the tree.
+
+`tui_kind_style` sets how the kind of a result shows:
+
+| value | shows |
+|---|---|
+| `text` (default) | a short tag: `fn`, `mth`, `cls`, `enm`, `mod`, `prg`, `prp`, `dcl`, `sec`, `tbl`, `sld`, `doc`, or the first three letters of another kind |
+| `nerd` | the symbol icon of editors, from a Nerd Font. Set it only when the terminal draws with a Nerd Font |
+| `none` | no kind column |
+
+`tui_kinds` sets the tag of one kind. The kind column is three cells wide
+in every style, so a longer tag is cut:
+
+```toml
+tui_kind_style = "text"
+tui_kinds = ["function=λ", "class=C"]
+```
+
+A file also takes one table of kind and tag:
+
+```toml
+[tui_kinds]
+function = "λ"
+class = "C"
+```
+
+Or a table for each kind:
+
+```toml
+[[tui_kinds]]
+kind = "method"
+tag = "m"
+```
+
+On the command line: `--tui-kind-style nerd --tui-kinds function=λ`.
+
 ## Theme the picker
 
 The picker and the chat of `ish chat` ask the terminal for its background,
@@ -712,17 +781,34 @@ paint with the colors of the terminal, so they match the scheme it
 already has. A terminal that does not answer is read from `COLORFGBG`,
 and else taken as dark.
 
-`ctrl+t` steps to the next theme while the picker runs and names the one it
-lands on. The choice lasts for that run. Name a theme for each run with
+Two themes are ish's own: `ish-paper`, light, and `ish-ink`, dark. They
+take the colors of the GUI scheme `ish`, Paper and Ink, from the one
+palette both read. They paint their own background, so they
+look the same in every terminal. They are not the default, because a
+terminal that does not answer for its background leaves the light or dark
+choice to a guess, and the ANSI themes follow the colors of the terminal
+whichever way the guess goes.
+
+`ctrl+t` steps to the next theme, in the picker and in the chat, and names
+the one it lands on. When the picker or the chat ends, it writes the theme
+it ended in as `tui_theme` to your config file, once, and only when the
+theme changed. The next picker and chat then start in it.
+
+A source above your config file wins over it: the variable
+`ISH_TUI_THEME`, the file that `--config` or `ISH_CONFIG` names, or else
+the config file of the tree. When one of them sets `tui_theme`, the first
+`ctrl+t` names it, and nothing is written. The Settings view of the GUI
+names such a source by the same rule. Name a theme yourself with
 `tui_theme`, in the config file or as `--tui-theme NAME`:
 
 ```toml
-tui_theme = "solarized-light"
+tui_theme = "ish-ink"
 ```
 
-Textual holds a theme for a light terminal as well as for a dark one, and
-the preview follows: it reads the source in `gruvbox-light` under a light
-theme and in `gruvbox-dark` under a dark one. A name no theme answers to is
+The preview follows the theme. It reads the source in the colors of
+`ish-paper` or `ish-ink` under those themes. Under another theme it reads
+the source in `gruvbox-light` under a light theme and in `gruvbox-dark`
+under a dark one. A name no theme answers to is
 reported in the picker, which then keeps the default.
 
 `NO_COLOR` still wins over all of it. Set it and the picker draws in

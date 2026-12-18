@@ -2994,7 +2994,7 @@ class TestSettings:
         )
 
         async def test(user: User, window: app.Window) -> None:
-            await user.should_see("/tree/ish.toml sets this for the tree.")
+            await user.should_see("/tree/ish.toml sets this, over your config file.")
 
         simulate(FakeSession(), test, tmp_path)
 

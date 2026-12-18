@@ -49,7 +49,7 @@ from ish.interfaces.conversation import Conversation
 from ish.interfaces.editor import EditorError, start, system_default
 from ish.interfaces.format import display_path, lexer_of, preview_title
 from ish.interfaces.python.session import Session
-from ish.interfaces.tui.theme import next_theme, syntax_theme
+from ish.interfaces.tui.theme import ThemeKeeper, register_themes, syntax_theme
 from ish.interfaces.worker import DaemonWorker
 
 PLACEHOLDER = "Ask about the files. /more for the full answer, /new to start again."
@@ -210,8 +210,18 @@ class ChatApp(App[None]):
         resumed: StoredChat | None = None,
         notice: str = "",
         saved: set[str] | None = None,
+        tree: Path | None = None,
+        config: str | Path | None = None,
     ) -> None:
+        """Chat about the files of *session*.
+
+        *tree* is the path the settings of the chat were loaded from, and
+        *config* the config file the command line named. The chat keeps
+        its theme against them. A chat of a server has no tree here, and
+        reads the configuration of the working directory.
+        """
         super().__init__()
+        register_themes(self)
         # The kept chats that /chats listed last, which /resume numbers.
         self._listed: list[StoredChat] = []
         # The kept chat that the window goes on with when it opens, and
@@ -238,6 +248,12 @@ class ChatApp(App[None]):
         )
         self._wanted_theme = theme
         self._environ = os.environ if environ is None else environ
+        self._themes = ThemeKeeper(
+            self, tree or Path.cwd(), named=config, environ=self._environ
+        )
+        # Why the theme could not be kept, for the caller to show after
+        # the chat has left the screen.
+        self.theme_failure = ""
         self._run = run
         # How the chat gives the terminal to an editor, and takes it back.
         self._leave = leave or self.suspend
@@ -286,6 +302,7 @@ class ChatApp(App[None]):
         """Take the theme of the settings, the question field, and a kept chat."""
         if self._wanted_theme in self.available_themes:
             self.theme = self._wanted_theme
+        self._themes.start()
         self.query_one("#question", Input).focus()
         # Keep the end of the chat in view as a reply grows. A scroll of the
         # person lets go of it, and a scroll back to the end takes it again.
@@ -392,6 +409,19 @@ class ChatApp(App[None]):
         box.collapsed = not box.collapsed
         if not box.collapsed:
             self.query_one("#types", SelectionList).focus()
+
+    def exit(
+        self,
+        result: None = None,
+        return_code: int = 0,
+        message: Any | None = None,
+    ) -> None:
+        """Keep the theme the person chose, then end the chat.
+
+        ``theme_failure`` then holds why the theme could not be kept.
+        """
+        self.theme_failure = self._themes.keep()
+        super().exit(result, return_code, message)
 
     def action_interrupt(self) -> None:
         """End the chat as Ctrl-C ends a program, with the exit code 130."""
@@ -589,8 +619,12 @@ class ChatApp(App[None]):
         box.collapsed = not box.collapsed
 
     def action_cycle_theme(self) -> None:
-        """Draw in the next registered theme, and draw the preview again."""
-        next_theme(self)
+        """Draw in the next registered theme, and draw the preview again.
+
+        The chat keeps the theme as it ends, so the next chat and picker
+        start in it.
+        """
+        self._themes.step()
         chunk = self._marked(self.query_one("#sources", OptionList).highlighted)
         if chunk is not None:
             self.show_source(chunk)

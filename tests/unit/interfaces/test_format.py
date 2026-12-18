@@ -8,6 +8,8 @@ from ish.domain.chunk import Chunk
 from ish.interfaces.format import (
     EXCERPT_CHARS,
     EXCERPT_LINES,
+    cell_width,
+    cut_left,
     display_path,
     format_chunk_line,
     format_grep_line,
@@ -16,6 +18,31 @@ from ish.interfaces.format import (
     render,
     symbol_of,
 )
+
+
+class TestCutLeft:
+    """A path is cut from the left, so its file and line stay in view."""
+
+    def test_a_wide_character_takes_two_cells(self) -> None:
+        assert cell_width("文件.py") == 7
+        assert cut_left("目录/文件.py", 9) == "…/文件.py"
+        assert cut_left("目录/文件.py", 8) == "…文件.py"
+
+    def test_a_combining_mark_takes_no_cell(self) -> None:
+        assert cell_width("e\u0301") == 1
+
+    @pytest.mark.parametrize(
+        ("text", "width", "shown"),
+        [
+            ("a/b.py:1", 10, "a/b.py:1"),
+            ("one/two/three/deep_module.py:1", 20, "…/deep_module.py:1"),
+            ("a_long_file_name.py", 8, "…name.py"),
+            ("abc", 1, "…"),
+            ("abc", 0, ""),
+        ],
+    )
+    def test_the_end_of_the_text_stays(self, text: str, width: int, shown: str) -> None:
+        assert cut_left(text, width) == shown
 
 
 def chunk(symbol: str | None = "run") -> Chunk:

@@ -17,7 +17,7 @@ import os
 import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
 
-from ish.interfaces.format import WIDTH, SourceLine, SourceList
+from ish.interfaces.format import WIDTH, SourceLine, SourceList, cell_width
 
 log = logging.getLogger(__name__)
 
@@ -246,9 +246,9 @@ def fitted_footer(line: str, width: int) -> str:
     Leave the tip out first, and then cut the line at the edge.
     """
     width = min(width, WIDTH)
-    if _cells(line + _TIP) <= width:
+    if cell_width(line + _TIP) <= width:
         return line + _TIP
-    if _cells(line) <= width:
+    if cell_width(line) <= width:
         return line
     return _first_cells(line, width - 1) + _CUT
 
@@ -311,8 +311,8 @@ def _single_blanks(lines: list[str]) -> list[str]:
 
 def _question(question: str, width: int, color: bool, theme: str) -> list[str]:
     """Return the lines of *question* after ``❯``, in bold and the accent."""
-    rows = _wrapped(question, width - _cells(_PROMPT))
-    indent = " " * _cells(_PROMPT)
+    rows = _wrapped(question, width - cell_width(_PROMPT))
+    indent = " " * cell_width(_PROMPT)
     shown = [_PROMPT + rows[0], *(indent + row for row in rows[1:])]
     return [_line([(row, "bold ish.accent", "")], width, color, theme) for row in shown]
 
@@ -324,7 +324,7 @@ def _ruled(text: str, style: str, width: int, color: bool, theme: str) -> list[s
     """
     rows = _wrapped(text, width)
     lines = [_line([(row, style, "")], width, color, theme) for row in rows[:-1]]
-    rule = width - _cells(rows[-1]) - 1
+    rule = width - cell_width(rows[-1]) - 1
     parts = [(rows[-1], style, "")]
     if rule > 1:
         parts.append((" " + _RULE * rule, "markdown.hr", ""))
@@ -377,16 +377,16 @@ def _row(
     """
     first = group[0]
     kind = first.kind
-    left = _cells(label) + 1
-    room = width - left - (_cells(kind) + 2 if kind else 0)
-    if kind and room < _cells(first.path.rpartition("/")[2] + first.where):
+    left = cell_width(label) + 1
+    room = width - left - (cell_width(kind) + 2 if kind else 0)
+    if kind and room < cell_width(first.path.rpartition("/")[2] + first.where):
         kind = ""
         room = width - left
     place = _cut(first.path, first.where, room)
-    used = left + _cells(place)
-    symbols = _symbols(group, width - used - 2 - (_cells(kind) + 2 if kind else 0))
+    used = left + cell_width(place)
+    symbols = _symbols(group, width - used - 2 - (cell_width(kind) + 2 if kind else 0))
     middle = f"  {symbols}" if symbols else ""
-    gap = width - used - _cells(middle) - _cells(kind)
+    gap = width - used - cell_width(middle) - cell_width(kind)
     return [
         (label, "ish.accent", ""),
         (" ", "", ""),
@@ -403,12 +403,12 @@ def _cut(path: str, where: str, room: int) -> str:
     the path as fits.
     """
     whole = path + where
-    if _cells(whole) <= room:
+    if cell_width(whole) <= room:
         return whole
     head, slash, name = path.rpartition("/")
     tail = slash + name + where
-    if head and _cells(tail) + 2 <= room:
-        return _first_cells(head, room - _cells(tail) - 1) + _CUT + tail
+    if head and cell_width(tail) + 2 <= room:
+        return _first_cells(head, room - cell_width(tail) - 1) + _CUT + tail
     return _CUT + _last_cells(name + where, room - 1)
 
 
@@ -430,24 +430,17 @@ def _symbols(group: Sequence[SourceLine], room: int) -> str:
     the symbols out.
     """
     joined = " · ".join(dict.fromkeys(s.symbol for s in group if s.symbol))
-    if _cells(joined) <= room:
+    if cell_width(joined) <= room:
         return joined
     counted = f"{len(group)} {_PLURALS.get(group[0].kind, 'chunks')}"
-    return counted if len(group) > 1 and _cells(counted) <= room else ""
-
-
-def _cells(text: str) -> int:
-    """Return the cells of a terminal that *text* takes."""
-    from rich.cells import cell_len
-
-    return cell_len(text)
+    return counted if len(group) > 1 and cell_width(counted) <= room else ""
 
 
 def _first_cells(text: str, size: int) -> str:
     """Return the start of *text* that fits in *size* cells."""
     kept = ""
     for char in text:
-        if _cells(kept + char) > size:
+        if cell_width(kept + char) > size:
             break
         kept += char
     return kept
@@ -457,7 +450,7 @@ def _last_cells(text: str, size: int) -> str:
     """Return the end of *text* that fits in *size* cells."""
     kept = ""
     for char in reversed(text):
-        if _cells(char + kept) > size:
+        if cell_width(char + kept) > size:
             break
         kept = char + kept
     return kept

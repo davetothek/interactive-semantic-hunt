@@ -11,6 +11,7 @@ import math
 import threading
 import time
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 
 from ish.application.files import Files
 from ish.domain.chunk import Chunk
@@ -22,6 +23,10 @@ log = logging.getLogger(__name__)
 # reads its chunks one after another, and the warm-up must not take a
 # turn in the short gap between two of them.
 QUIET_SECONDS = 0.5
+
+# The lines of the file a preview shows above and below a chunk, so a
+# reader sees where the chunk starts and ends.
+CONTEXT_LINES = 3
 
 
 class Reader:
@@ -149,6 +154,54 @@ def load_text(
     """
     if chunk.text:
         return chunk.text
+    lines = _file_lines(chunk, encodings, files)
+    if isinstance(lines, str):
+        return lines
+    return "".join(lines[chunk.start_line - 1 : chunk.end_line])
+
+
+@dataclass(frozen=True, slots=True)
+class Around:
+    """The text a preview shows of a chunk, and where the chunk is in it.
+
+    ``first`` is the number of the first line of ``text``. ``marked``
+    holds the numbers of the lines of the chunk, and is empty when the
+    text is a message in place of the source.
+    """
+
+    text: str
+    first: int
+    marked: range
+
+
+def load_around(
+    chunk: Chunk,
+    encodings: Sequence[str] = (),
+    files: Files | None = None,
+    context: int = CONTEXT_LINES,
+) -> Around:
+    """Return the lines of a chunk with *context* lines of its file on each side.
+
+    A reader sees where the chunk starts and ends in its file. Read as
+    ``load_text`` reads. A chunk that carries its own text shows that
+    text alone, all of it marked. A file that cannot be read shows the
+    message of ``load_text``, with nothing marked.
+    """
+    lines_of_chunk = range(chunk.start_line, chunk.end_line + 1)
+    if chunk.text:
+        return Around(chunk.text, chunk.start_line, lines_of_chunk)
+    lines = _file_lines(chunk, encodings, files)
+    if isinstance(lines, str):
+        return Around(lines, chunk.start_line, range(0))
+    start = max(1, chunk.start_line - context)
+    text = "".join(lines[start - 1 : chunk.end_line + context])
+    return Around(text, start, lines_of_chunk)
+
+
+def _file_lines(
+    chunk: Chunk, encodings: Sequence[str], files: Files | None
+) -> list[str] | str:
+    """Return the lines of the file of *chunk*, or a message that says why not."""
     if chunk.place is not None:
         return (
             f"{chunk.path}{chunk.location.render()} is in a file that is not "
@@ -169,4 +222,4 @@ def load_text(
             f"{chunk.path} has changed since it was indexed.\n"
             f"Re-index to refresh the line numbers."
         )
-    return "".join(lines[chunk.start_line - 1 : chunk.end_line])
+    return lines

@@ -20,6 +20,7 @@ from ish.settings import (
     load_settings,
     option_names,
     project_configs,
+    set_above_the_user,
     tree_files_naming_a_server,
     user_config_path,
 )
@@ -719,6 +720,108 @@ class TestTheLdapPasswordIsNoOption:
             "",
             "",
         )
+
+
+class TestSetAboveTheUser:
+    """The source that sets an option over the user file, by the loader's order."""
+
+    def test_nothing_sets_it(self, tmp_path) -> None:
+        assert set_above_the_user("tui_theme", start=tmp_path, environ={}) is None
+
+    def test_the_file_of_the_tree(self, tmp_path) -> None:
+        tree = tmp_path / ".ish" / "config.toml"
+        _write(tree, "tui_theme = 'ish-ink'\n")
+        found = set_above_the_user("tui_theme", start=tmp_path, environ={})
+        assert found == str(tree)
+
+    def test_the_variable_of_the_option(self, tmp_path) -> None:
+        _write(tmp_path / ".ish" / "config.toml", "tui_theme = 'ish-ink'\n")
+        environ = {"ISH_TUI_THEME": "ish-paper"}
+        found = set_above_the_user("tui_theme", start=tmp_path, environ=environ)
+        assert found == "ISH_TUI_THEME"
+        assert load_settings(start=tmp_path, environ=environ).tui_theme == "ish-paper"
+
+    def test_ish_config_that_sets_it(self, tmp_path) -> None:
+        named = tmp_path / "named.toml"
+        _write(named, "tui_theme = 'ish-ink'\n")
+        environ = {"ISH_CONFIG": str(named)}
+        found = set_above_the_user("tui_theme", start=tmp_path, environ=environ)
+        assert found == str(named)
+
+    def test_ish_config_puts_the_tree_file_aside(self, tmp_path) -> None:
+        """The loader reads a named file in place of the files of the tree."""
+        named = tmp_path / "named.toml"
+        _write(named, "tui_limit = 3\n")
+        _write(tmp_path / ".ish" / "config.toml", "tui_theme = 'ish-ink'\n")
+        environ = {"ISH_CONFIG": str(named)}
+        assert set_above_the_user("tui_theme", start=tmp_path, environ=environ) is None
+        assert load_settings(start=tmp_path, environ=environ).tui_theme == ""
+
+    def test_a_named_file_given_by_the_caller(self, tmp_path) -> None:
+        named = tmp_path / "named.toml"
+        _write(named, "tui_theme = 'ish-ink'\n")
+        found = set_above_the_user("tui_theme", start=tmp_path, named=named, environ={})
+        assert found == str(named)
+
+    def test_a_tree_cannot_set_what_it_may_not(self, tmp_path) -> None:
+        _write(tmp_path / ".ish" / "config.toml", "remote = 'https://x'\n")
+        assert set_above_the_user("remote", start=tmp_path, environ={}) is None
+
+    def test_a_file_that_cannot_be_read_sets_nothing(self, tmp_path) -> None:
+        _write(tmp_path / ".ish" / "config.toml", "= nonsense\n")
+        assert set_above_the_user("tui_theme", start=tmp_path, environ={}) is None
+
+
+class TestTuiKinds:
+    """The tag of a kind comes as `kind=tag`, or as a table of kind and tag."""
+
+    def test_a_list_of_entries(self, tmp_path) -> None:
+        _write(user_config_path(), "tui_kinds = ['function=λ']\n")
+        assert load_settings(start=tmp_path, environ={}).tui_kinds == ("function=λ",)
+
+    def test_a_table_for_each_kind(self, tmp_path) -> None:
+        _write(
+            user_config_path(),
+            "[[tui_kinds]]\nkind = 'function'\ntag = 'λ'\n"
+            "[[tui_kinds]]\nkind = 'class'\ntag = 'C'\n",
+        )
+        assert load_settings(start=tmp_path, environ={}).tui_kinds == (
+            "function=λ",
+            "class=C",
+        )
+
+    def test_one_table_of_kind_and_tag(self, tmp_path) -> None:
+        """The issue writes the tags as one table: function = "λ"."""
+        _write(user_config_path(), "[tui_kinds]\nfunction = 'λ'\nclass = 'C'\n")
+        assert load_settings(start=tmp_path, environ={}).tui_kinds == (
+            "function=λ",
+            "class=C",
+        )
+
+    def test_one_table_of_the_keys_kind_and_tag_is_one_entry(self, tmp_path) -> None:
+        """[tui_kinds] with kind and tag is [[tui_kinds]] with one bracket off.
+
+        Read as pairs, it set the tag of the kind "kind" to "method".
+        """
+        _write(user_config_path(), "[tui_kinds]\nkind = 'method'\ntag = 'm'\n")
+        settings = load_settings(start=tmp_path, environ={})
+        assert settings.tui_kinds == ("method=m",)
+
+    def test_a_wrong_value_names_the_forms(self, tmp_path) -> None:
+        _write(user_config_path(), "[tui_kinds]\nfunction = ['λ']\n")
+        with pytest.raises(ConfigError) as raised:
+            load_settings(start=tmp_path, environ={})
+        message = str(raised.value)
+        assert "'function' takes a text" in message
+        assert "a list of 'kind=tag'" in message
+        assert "[[tui_kinds]] tables with kind and tag" in message
+        assert "one [tui_kinds] table of kind = tag" in message
+
+    def test_a_table_of_pairs_belongs_to_tui_kinds_alone(self, tmp_path) -> None:
+        """Another option of tables keeps its forms."""
+        _write(user_config_path(), "[grepable]\npath = 'x'\nholds = 'y'\n")
+        with pytest.raises(ConfigError, match="expected a list of strings"):
+            load_settings(start=tmp_path, environ={})
 
 
 class TestSources:

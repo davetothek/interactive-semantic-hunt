@@ -39,7 +39,7 @@ from ish.interfaces.editor import EditorError
 from ish.interfaces.python.api import Ish, Reach
 from ish.interfaces.python.remote import RemoteIsh
 from ish.interfaces.tui.chat import ChatApp
-from ish.settings import Settings
+from ish.settings import Settings, user_config_path
 
 WATCHDOG = Chunk(Path("docs/boot.md"), "", "section", "markdown", "Watchdog", 1, 3)
 
@@ -364,6 +364,56 @@ class TestSources:
                 assert app.theme != "no-such-theme"
 
         run(body)
+
+    def test_the_themes_of_ish_are_registered(self) -> None:
+        async def body() -> None:
+            app = ChatApp(Session(), theme="ish-ink")
+            async with app.run_test():
+                assert app.theme == "ish-ink"
+                assert "ish-paper" in app.available_themes
+
+        run(body)
+
+    def test_the_chat_keeps_its_theme_as_it_ends(self, tmp_path) -> None:
+        async def body() -> str:
+            app = ChatApp(Session(), theme="ish-ink", tree=tmp_path, environ={})
+            async with app.run_test() as pilot:
+                await pilot.press("ctrl+t")
+                assert not user_config_path().exists()
+                chosen = app.theme
+                await pilot.press("ctrl+q")
+            return chosen
+
+        chosen = asyncio.run(body())
+        assert user_config_path().read_text() == f'tui_theme = "{chosen}"\n'
+
+    def test_the_tree_of_the_chat_decides_who_sets_the_theme(self, tmp_path) -> None:
+        """ish chat PATH loads the settings of PATH, not of the working directory."""
+        tree_file = tmp_path / ".ish" / "config.toml"
+        tree_file.parent.mkdir()
+        tree_file.write_text('tui_theme = "ish-paper"\n')
+
+        async def body() -> list[str]:
+            app = ChatApp(Session(), theme="ish-ink", tree=tmp_path, environ={})
+            async with app.run_test() as pilot:
+                await pilot.press("ctrl+t")
+                said = [n.message for n in app._notifications]
+                await pilot.press("ctrl+q")
+            return said
+
+        said = asyncio.run(body())
+        assert (
+            f"{tree_file} sets tui_theme, so the next start takes that theme." in said
+        )
+        assert not user_config_path().exists()
+
+    def test_a_chat_with_no_tree_reads_the_working_directory(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        """A chat of a server has no tree here."""
+        monkeypatch.chdir(tmp_path)
+        app = ChatApp(Session())
+        assert app._themes.tree == tmp_path
 
 
 class Editor:

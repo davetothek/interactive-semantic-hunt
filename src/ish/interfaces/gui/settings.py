@@ -125,7 +125,7 @@ class SettingsView:
                 ui.label(f.metadata["help"]).classes("ish-muted text-sm")
                 over = config.overridden_by(session.path, f.name)
                 if over is not None:
-                    ui.label(f"{over} sets this for the tree.").classes(
+                    ui.label(f"{over} sets this, over your config file.").classes(
                         "ish-hit text-sm"
                     )
             with ui.row().classes("items-center no-wrap shrink-0"):
