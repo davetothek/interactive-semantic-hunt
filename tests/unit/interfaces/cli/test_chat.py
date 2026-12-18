@@ -1,6 +1,7 @@
 """Test the loop of `ish chat`: the questions, the commands, and the failures."""
 
 import logging
+import os
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,7 @@ from ish.application.files import Files
 from ish.application.ports.language_model import LanguageModelError
 from ish.domain.chunk import Chunk
 from ish.interfaces.cli.chat import HELP, PROMPT, converse
+from ish.interfaces.conversation import EDIT_CANCELLED
 from ish.interfaces.copies import NO_TEXT, Opening, opening
 from ish.interfaces.python.api import Reach
 from ish.settings import Settings
@@ -23,6 +25,8 @@ class Session:
     def __init__(self, failure: BaseException | None = None) -> None:
         self.failure = failure
         self.asked: list[tuple[str, bool, object]] = []
+        # The filters each question asked with.
+        self.narrowed: list[dict] = []
         self.prepared: list[bool] = []
         self.no_model = False
         self.queried: list[tuple[str, str]] = []
@@ -39,10 +43,16 @@ class Session:
             )
         self.prepared.append(brief)
 
+    def models(self) -> tuple[str, ...]:
+        if getattr(self, "models_fail", False):
+            raise LanguageModelError("No language model is set.")
+        return ("sonnet", "haiku")
+
     def ask(
-        self, question, *, on_step=None, brief=False, reading=None, on_block=None
+        self, question, *, on_step=None, brief=False, reading=None, on_block=None, **kw
     ) -> Answer:
         self.asked.append((question, brief, reading))
+        self.narrowed.append(kw)
         if on_step:
             on_step(AnswerStep(SEARCHING))
         if self.failure is not None:
@@ -206,6 +216,250 @@ class TestCommands:
         assert session.asked == []
 
 
+class TestSteering:
+    """/retry, /edit, /model, /type, /label, and /under steer the next question."""
+
+    @staticmethod
+    def _converse(session: Session, *typed, **given) -> list[str]:
+        read = _lines(*typed)
+        converse(
+            session,
+            brief=True,
+            report=lambda ticker, step: None,
+            read_line=read,
+            terminal=given.pop("terminal", False),
+            **given,
+        )
+        return read.prompts
+
+    def test_retry_asks_the_last_question_again_in_its_place(self, capsys) -> None:
+        session = Session()
+        assert _chat(session, "why", "/retry") == 0
+        assert [asked[0] for asked in session.asked] == ["why", "why"]
+        # A new search, with no history of the turn it replaces.
+        assert session.asked[1][2].queries == ("why",)
+        assert capsys.readouterr().out == BRIEF + BRIEF + "\n"
+
+    def test_retry_after_a_failed_answer_asks_that_question(self, capsys) -> None:
+        """/retry asked the question before the failed one again, and lost it."""
+        session = Session()
+        answer = session.ask
+        calls = [0]
+
+        def ask(question, **kw):
+            calls[0] += 1
+            if calls[0] == 2:
+                raise LanguageModelError("The model is down.")
+            return answer(question, **kw)
+
+        session.ask = ask
+        self._converse(session, "first question", "second question", "/retry")
+        asked = [text.rsplit("Question: ", 1)[-1] for text, _b, _r in session.asked]
+        assert asked == ["first question", "second question"]
+        assert capsys.readouterr().out.count("The watchdog resets the board.") == 2
+
+    def test_retry_before_an_answer_says_so(self, capsys) -> None:
+        session = Session()
+        assert _chat(session, "/retry") == 0
+        assert "There is no answer yet" in capsys.readouterr().err
+        assert session.asked == []
+
+    def test_edit_shows_the_question_and_answers_the_new_one(self, capsys) -> None:
+        session = Session()
+        prompts = self._converse(session, "what does the watchdog doo", "/edit", "why")
+        assert prompts[-2] == "edit> "
+        assert "Change the question: what does the watchdog doo" in (
+            capsys.readouterr().err
+        )
+        assert [asked[0] for asked in session.asked] == [
+            "what does the watchdog doo",
+            "why",
+        ]
+        assert session.asked[1][2].queries == ("why",)
+
+    @pytest.mark.parametrize("ending", ["", EOFError(), KeyboardInterrupt()])
+    def test_an_empty_edit_cancels_and_the_turn_stays(self, ending, capsys) -> None:
+        session = Session()
+        self._converse(session, "why", "/edit", ending)
+        assert EDIT_CANCELLED in capsys.readouterr().err
+        assert len(session.asked) == 1
+
+    def test_edit_before_an_answer_says_so(self, capsys) -> None:
+        session = Session()
+        self._converse(session, "/edit")
+        assert "There is no answer yet" in capsys.readouterr().err
+
+    @staticmethod
+    def _edit_on(monkeypatch, *, stdout_tty: bool, backend: str = "") -> tuple:
+        """Run /edit with a stand-in for readline, and return what it saw."""
+        import sys
+        import types
+
+        hooks: list[object] = []
+        inserted: list[str] = []
+        fake = types.ModuleType("readline")
+        if backend:
+            fake.backend = backend
+        fake.set_startup_hook = lambda hook=None: hooks.append(hook)
+        fake.insert_text = inserted.append
+        fake.set_completer = lambda f: None
+        fake.set_completer_delims = lambda d: None
+        fake.parse_and_bind = lambda s: None
+        monkeypatch.setitem(sys.modules, "readline", fake)
+        monkeypatch.setattr(sys.stdout, "isatty", lambda: stdout_tty)
+        typed = iter(["why", "/edit", "why not"])
+
+        def read(prompt: str) -> str:
+            if prompt == "edit> " and hooks:
+                hooks[-1]()
+            return next(typed)
+
+        session = Session()
+        converse(
+            session,
+            brief=True,
+            report=lambda ticker, step: None,
+            read_line=lambda prompt: _or_end(read, prompt),
+            terminal=True,
+        )
+        assert session.asked[1][0] == "why not"
+        return hooks, inserted
+
+    def test_edit_on_a_terminal_starts_the_line_with_the_question(
+        self, monkeypatch, capsys
+    ) -> None:
+        hooks, inserted = self._edit_on(monkeypatch, stdout_tty=True)
+        assert inserted == ["why"]
+        # The hook goes once the line is read.
+        assert hooks[-1] is None
+        assert "Change the question: why\n" in capsys.readouterr().err
+
+    def test_edit_shows_the_question_when_stdout_is_no_terminal(
+        self, monkeypatch, capsys
+    ) -> None:
+        """Input from a terminal and output to a file showed no question at all.
+
+        readline put the text in a line that the person could not see.
+        """
+        hooks, inserted = self._edit_on(monkeypatch, stdout_tty=False)
+        assert (hooks, inserted) == ([], [])
+        assert "Change the question: why\n" in capsys.readouterr().err
+
+    def test_edit_on_libedit_shows_the_question_and_fills_no_line(
+        self, monkeypatch, capsys
+    ) -> None:
+        hooks, inserted = self._edit_on(
+            monkeypatch, stdout_tty=True, backend="editline"
+        )
+        assert (hooks, inserted) == ([], [])
+        assert "Change the question: why\n" in capsys.readouterr().err
+
+    def test_model_names_the_choices_and_chooses_one(self, capsys) -> None:
+        session = Session()
+        self._converse(session, "/model", "/model haiku", "why", "/model opus")
+        err = capsys.readouterr().err
+        assert "Model: sonnet. Choices: sonnet, haiku.\n" in err
+        assert "Model: haiku. Choices: sonnet, haiku.\n" in err
+        assert "opus is no model of this chat. Choose one of: sonnet, haiku.\n" in err
+        assert session.asked[0][2].model == "haiku"
+
+    def test_model_with_no_model_to_name_says_so(self, capsys) -> None:
+        session = Session()
+        session.models_fail = True
+        self._converse(session, "/model", "why")
+        assert "No language model is set.\n" in capsys.readouterr().err
+        assert len(session.asked) == 1
+
+    def test_a_filter_narrows_the_next_questions_and_the_prompt_shows_it(
+        self, capsys
+    ) -> None:
+        session = Session()
+        prompts = self._converse(
+            session,
+            "/type doc",
+            "/label hwe",
+            "why",
+            "/type",
+            "/label",
+            "/under src/(",
+            "and?",
+        )
+        assert prompts == [
+            "ish> ",
+            "ish type:doc> ",
+            "ish type:doc label:hwe> ",
+            "ish type:doc label:hwe> ",
+            "ish label:hwe> ",
+            "ish> ",
+            "ish> ",
+            "ish> ",
+        ]
+        assert session.narrowed == [{"type": ("doc",), "label": ("hwe",)}, {}]
+        err = capsys.readouterr().err
+        assert "Filters: type:doc label:hwe\n" in err
+        assert "Filters: none\n" in err
+        assert "invalid regular expression" in err
+
+    def test_a_filter_of_the_line_is_a_filter_of_the_chat(self) -> None:
+        session = Session()
+        prompts = self._converse(
+            session,
+            "why",
+            "/under",
+            "and?",
+            narrowing={"lang": ("cpp",), "under": "src/"},
+        )
+        assert prompts[0] == "ish under:src/> "
+        assert session.narrowed == [
+            {"lang": ("cpp",), "under": "src/"},
+            {"lang": ("cpp",)},
+        ]
+
+    def test_a_kept_chat_goes_on_with_the_model_and_the_filters(
+        self, tmp_path, capsys
+    ) -> None:
+        session = TestKeptChats.kept(tmp_path)
+        _kept_answer(session)
+        self._converse(
+            session, "/model haiku", "/type doc", "/chats", "/resume 1", "and?"
+        )
+        assert session.asked[-1][2].model == "haiku"
+        assert session.narrowed[-1] == {"type": ("doc",)}
+
+    def test_each_turn_shows_what_it_took_in_grey(self, capsys) -> None:
+        from ish.interfaces.cli.terminal import grey
+
+        self._converse(Session(), "why", color=True)
+        assert grey("0.0 s · read 1 chunk") in capsys.readouterr().err
+
+    def test_timing_shows_the_table_under_each_turn(self, capsys) -> None:
+        session = Session()
+        session.settings = Settings(timing=True)
+        self._converse(session, "why")
+        assert "total  0.0 s" in capsys.readouterr().err
+
+    def test_a_footer_on_a_terminal_fits_its_width(self, capsys, monkeypatch) -> None:
+        import shutil
+        import sys
+
+        monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
+        monkeypatch.setattr(
+            shutil, "get_terminal_size", lambda: os.terminal_size((80, 24))
+        )
+        self._converse(Session(), "why")
+        assert "0.0 s · read 1 chunk  --timing for the table\n" in (
+            capsys.readouterr().err
+        )
+
+
+def _or_end(read, prompt: str) -> str:
+    """Return what *read* gives, and end the input when it has no more."""
+    try:
+        return read(prompt)
+    except StopIteration:
+        raise EOFError from None
+
+
 class TestFailures:
     def test_no_language_model_stops_before_any_question(self, caplog) -> None:
         session = Session()
@@ -242,12 +496,19 @@ class TestCompletion:
     @pytest.mark.parametrize(
         ("text", "line", "found"),
         [
-            ("/mo", "/mo", ["/more"]),
+            ("/mo", "/mo", ["/more", "/model"]),
+            ("/r", "/r", ["/retry", "/resume"]),
             (
                 "/",
                 "/",
                 [
                     "/more",
+                    "/retry",
+                    "/edit",
+                    "/model",
+                    "/type",
+                    "/label",
+                    "/under",
                     "/sources",
                     "/open",
                     "/new",
@@ -267,7 +528,7 @@ class TestCompletion:
         from ish.interfaces.cli.chat import complete
 
         choices = []
-        for state in range(10):
+        for state in range(20):
             choice = complete(text, state, line)
             if choice is None:
                 break
@@ -970,8 +1231,13 @@ class TestTheEndOfAContinuedChat:
         session = TestKeptChats.kept(tmp_path)
         follow_up = "ish chat --continue docs"
         assert self._run(session, monkeypatch, "why", follow_up=follow_up) == 0
-        # The busy line clears its row, so the line starts a row of its own.
-        assert capsys.readouterr().err.endswith(f"\x1b[2KContinue later: {follow_up}\n")
+        # The busy line clears its row, and what the turn took ends with a
+        # blank line, so the line starts a row of its own.
+        err = capsys.readouterr().err
+        assert err.endswith(
+            f"\r\x1b[2K0.0 s · read 1 chunk  --timing for the table\n\n"
+            f"Continue later: {follow_up}\n"
+        )
 
     def test_a_chat_that_kept_nothing_names_no_line(
         self, tmp_path, capsys, monkeypatch

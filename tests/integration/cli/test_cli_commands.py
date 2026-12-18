@@ -315,14 +315,34 @@ class TestChat:
         monkeypatch.setattr(
             chat,
             "in_a_window",
-            lambda session, *, brief, chosen, **kw: (
-                opened.append((brief, chosen, session.settings.label)) or 0
+            lambda session, *, brief, narrowing, **kw: (
+                opened.append((brief, narrowing, session.settings.label)) or 0
             ),
         )
         argv = ["chat", "--cache-dir", str(project / "idx"), "--label", "specs"]
         assert main(argv) == 0
         # The label starts ticked in the window, and filters no session.
-        assert opened == [(False, {"type": [], "label": ["specs"]}, ())]
+        assert opened == [(False, {"type": [], "label": ["specs"], "under": ""}, ())]
+
+    def test_a_filter_of_the_settings_is_a_filter_of_the_line_chat(
+        self, project: Path, monkeypatch
+    ) -> None:
+        """A type of the line narrowed every search, and /type could not clear it."""
+        from ish.interfaces.cli import chat
+
+        given: list[tuple] = []
+        monkeypatch.setattr(chat, "on_a_terminal", lambda: False)
+        monkeypatch.setattr(
+            chat,
+            "converse",
+            lambda session, *, narrowing, **kw: (
+                given.append((narrowing, session.settings.type, session.settings.under))
+                or 0
+            ),
+        )
+        argv = ["chat", "--cache-dir", str(project / "idx"), "--type", "doc"]
+        assert main([*argv, "--under", "docs/"]) == 0
+        assert given == [({"type": ["doc"], "label": [], "under": "docs/"}, (), "")]
 
     def test_a_chat_answers_and_follows_up(
         self, project: Path, monkeypatch, capsys

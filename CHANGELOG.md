@@ -33,6 +33,22 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   short tag, an icon of a Nerd Font, or nothing. `tui_kinds` sets the
   tag of one kind, such as `function=λ`, also as a `[tui_kinds]`
   table.
+- A chat takes commands that steer the next question, the same in the
+  line mode, the chat on a terminal, and the Chat view of `ish gui`.
+  `/retry` asks the last question again with a new search, and `/edit`
+  puts it in the field to change. Each answer takes the place of the
+  last turn, in the chat and in the kept chat. After a failed answer,
+  both ask that question as a new turn. `/model NAME` answers
+  with another model that the settings name for the backend, such as
+  `haiku`, and `/model` alone names the choices. `/type`, `/label`, and
+  `/under` narrow the next searches, and each alone clears its filter.
+  The prompt, the heading of the filters, or the line below them shows
+  the filters. A type, label, or path of the line or the config file
+  starts as a filter of the chat, so its command clears it. Each reply
+  shows its time, model, chunks read, and cost in one line. The model
+  and the filters last while the chat runs, and a kept chat keeps
+  neither. In `ish gui`, `/type` and `/label` set the filters of the
+  window, which the Search view shares and the window keeps.
 
 ### Changed
 

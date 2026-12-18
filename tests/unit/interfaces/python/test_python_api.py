@@ -1159,6 +1159,79 @@ class TestQueryFor:
             assert ish.query_for("and it?", "Q: a") == "answer: and it?"
 
 
+class TestAChatChoosesAModel:
+    """/model answers with a model that the settings already name, and no other."""
+
+    @staticmethod
+    def _models(monkeypatch, rerank: str | None = "haiku") -> list[tuple[str, bool]]:
+        built: list[tuple[str, bool]] = []
+
+        def build(settings, *, brief=False, tree=None):
+            model = TestAsk.Model()
+            model.model_name = settings.answer_model or "sonnet"
+            built.append((model.model_name, brief))
+            return model
+
+        reranker = None
+        if rerank is not None:
+            reranker = TestAsk.Model()
+            reranker.model_name = rerank
+        monkeypatch.setattr(bootstrap, "build_language_model", build)
+        monkeypatch.setattr(bootstrap, "build_reranker", lambda s: reranker)
+        return built
+
+    def test_the_choices_are_the_answer_and_the_rerank_model(
+        self, project: Path, monkeypatch
+    ) -> None:
+        self._models(monkeypatch)
+        with Ish(project, settings=Settings(no_cache=True, git=False)) as ish:
+            assert ish.models() == ("sonnet", "haiku")
+
+    def test_one_model_is_one_choice(self, project: Path, monkeypatch) -> None:
+        self._models(monkeypatch, rerank="sonnet")
+        with Ish(project, settings=Settings(no_cache=True, git=False)) as ish:
+            assert ish.models() == ("sonnet",)
+        self._models(monkeypatch, rerank=None)
+        with Ish(project, settings=Settings(no_cache=True, git=False)) as ish:
+            assert ish.models() == ("sonnet",)
+
+    def test_a_chosen_model_writes_the_answer_and_is_built_once(
+        self, project: Path, offline, monkeypatch
+    ) -> None:
+        from ish.application.chat import Reading
+        from ish.application.ports.language_model import Selection
+
+        class Chooser:
+            model_name = "haiku"
+
+            def select(self, question, candidates, limit):
+                return Selection(ids=("1",))
+
+        built = self._models(monkeypatch)
+        monkeypatch.setattr(bootstrap, "build_reranker", lambda s: Chooser())
+        with _ish(project) as ish:
+            reading = Reading(("configure",), model="haiku")
+            first = ish.ask("how to configure", reading=reading, brief=True)
+            ish.ask("again", reading=reading, brief=True)
+            default = ish.ask(
+                "how to configure", reading=Reading(("configure",), model="sonnet")
+            )
+        assert (first.model, default.model) == ("haiku", "sonnet")
+        assert built == [("sonnet", True), ("haiku", True), ("sonnet", False)]
+
+    def test_a_model_the_settings_do_not_name_is_never_built(
+        self, project: Path, offline, monkeypatch
+    ) -> None:
+        from ish.application.chat import Reading
+        from ish.application.ports.language_model import LanguageModelError
+
+        built = self._models(monkeypatch, rerank=None)
+        with _ish(project) as ish:
+            with pytest.raises(LanguageModelError, match="opus is no model"):
+                ish.ask("why", reading=Reading(("why",), model="opus"))
+        assert built == [("sonnet", False)]
+
+
 class TestEachQuestionIsAConversation:
     """A question asked again gets a fresh answer, not the session of the first."""
 

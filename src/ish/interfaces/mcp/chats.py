@@ -49,7 +49,9 @@ class _Held:
         )
 
     def _ask(self, asked: str, reading: Reading, short: bool) -> Answer:
-        return self.session.ask(asked, brief=short, reading=reading, **self.narrowing)
+        return self.session.ask(
+            asked, brief=short, reading=reading, **reading.narrowed(self.narrowing)
+        )
 
 
 class Chats:
