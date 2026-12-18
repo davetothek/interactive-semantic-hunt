@@ -8,6 +8,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.20.0 - 2026-12-17
+
 ### Changed
 
 - Ctrl-C that ends `ish chat` or `ish remote chat` gives the exit code
