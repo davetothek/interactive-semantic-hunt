@@ -5,7 +5,6 @@ from pathlib import Path
 import pytest
 
 from ish.domain.chunk import Chunk
-from ish.interfaces import format
 from ish.interfaces.format import (
     EXCERPT_CHARS,
     EXCERPT_LINES,
@@ -1139,27 +1138,3 @@ class TestAnswerFooter:
         chunk = Chunk(Path("/r/a.md"), "", "section", "markdown", "A", 1, 2)
         answer = Answer(parts=(), covered=True, sources=(chunk,), seconds=0.5)
         assert answer_footer(answer) == "0.5 s · read 1 chunk"
-
-
-class TestCutLeft:
-    """A long path in a narrow place keeps its end, the part a reader looks for."""
-
-    def test_a_text_that_fits_stays_whole(self) -> None:
-        assert format.cut_left("~/src/fw", 8) == "~/src/fw"
-
-    def test_a_long_path_keeps_its_last_names(self) -> None:
-        cut = format.cut_left("/tmp/a-very-long-folder/firmware/core", 16)
-        assert cut == "…/firmware/core"
-        assert format.cells(cut) <= 16
-
-    def test_a_name_with_no_folder_in_the_kept_part_is_cut_inside(self) -> None:
-        assert format.cut_left("/a/core-subsystem-of-the-tree", 10) == "…-the-tree"
-
-    @pytest.mark.parametrize(("width", "cut"), [(0, ""), (1, "…")])
-    def test_no_room_leaves_the_ellipsis_alone(self, width: int, cut: str) -> None:
-        assert format.cut_left("/a/b", width) == cut
-
-    def test_a_wide_character_takes_two_cells(self) -> None:
-        assert format.cells("日本") == 4
-        assert format.cells("e\u0301") == 1
-        assert format.cut_left("/x/日本語", 5) == "…本語"

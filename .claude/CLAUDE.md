@@ -186,7 +186,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/python/api.py` | `Ish`, the session every interface shares |
 | Interface | `src/ish/interfaces/python/remote.py` | `RemoteIsh`, the session for the tree of a server |
 | Interface | `src/ish/interfaces/python/session.py` | `Session`, the contract `Ish` and `RemoteIsh` both keep, and `Reach` |
-| Interface | `src/ish/interfaces/format.py` | Shared output formatting, the sources of an answer as a terminal lists them, and `cut_left()`, a path cut from the left for a narrow place |
+| Interface | `src/ish/interfaces/format.py` | Shared output formatting, the sources of an answer as a terminal lists them, and `cut_left()`, a path cut from the left for the picker and the window |
 | Interface | `src/ish/interfaces/stream.py` | An answer shown a block at a time, as the model writes it |
 | Interface | `src/ish/interfaces/editor.py` | Choose the editor that opens a result at its line, and start it |
 | Interface | `src/ish/interfaces/launcher.py` | A launcher of the GUI in the application menu of Linux, macOS, or Windows |

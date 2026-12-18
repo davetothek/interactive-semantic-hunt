@@ -1,6 +1,5 @@
 """Shared presentation helpers for the CLI and TUI."""
 
-import unicodedata
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -987,32 +986,3 @@ def _source_cells(entry: Mapping[str, object]) -> list[str]:
         where += f"@{entry['revision']}"
     labels = entry.get("labels")
     return [where, ",".join(map(str, labels)) if isinstance(labels, list) else ""]
-
-
-def cells(text: str) -> int:
-    """Return how many cells of a terminal *text* takes: two for a wide character."""
-    width = 0
-    for char in text:
-        if unicodedata.combining(char):
-            continue
-        width += 2 if unicodedata.east_asian_width(char) in "WF" else 1
-    return width
-
-
-def cut_left(text: str, width: int) -> str:
-    """Return *text* in at most *width* cells, cut from the left with ``…``.
-
-    A path keeps its last name, the part a reader looks for. Cut at a
-    folder where one falls inside the kept part: ``…/deep/mod.py``.
-    """
-    if cells(text) <= width:
-        return text
-    if width <= 1:
-        return "…"[:width]
-    kept = text
-    while cells(kept) > width - 1:
-        kept = kept[1:]
-    slash = kept.find("/")
-    if 0 < slash < len(kept) - 1:
-        kept = kept[slash:]
-    return f"…{kept}"
