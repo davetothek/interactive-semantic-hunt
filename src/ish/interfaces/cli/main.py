@@ -21,6 +21,8 @@ from ish.domain.chunk import Chunk
 from ish.interfaces.busy import ProgressLine, Ticker
 from ish.interfaces.cli.args import CHAT, INDEX, LIST, LISTED, CliArgs
 from ish.interfaces.format import (
+    SourceList,
+    answer_footer,
     answer_usage,
     format_answer,
     format_brief,
@@ -28,6 +30,7 @@ from ish.interfaces.format import (
     format_usage,
     listing_lines,
     render,
+    source_list,
 )
 from ish.interfaces.log import resolve_color, setup_logging
 from ish.interfaces.python.api import Ish
@@ -140,7 +143,7 @@ def _run_ask(args: CliArgs) -> int:
             state = _refreshed(ish, line)
             if state == 1:
                 return 1
-            answer, text = answered(
+            answer, text, sources = answered(
                 args.settings, ish, args.query, ticker, brief=args.brief
             )
         except KeyboardInterrupt:
@@ -153,7 +156,15 @@ def _run_ask(args: CliArgs) -> int:
         finally:
             ticker.stop()
         usage = format_usage(answer_usage(answer), versions=versions())
-        show_answer(args.settings, text, usage, brief=args.brief)
+        footer = answer_footer(answer)
+        show_answer(
+            args.settings,
+            text,
+            usage,
+            brief=args.brief,
+            footer=footer,
+            sources=sources,
+        )
         keep_answer(
             args.settings,
             ish,
@@ -178,12 +189,15 @@ def answered(
     under: str = "",
     type: Sequence[str] = (),
     label: Sequence[str] = (),
-) -> tuple[Answer, str]:
-    """Answer *question* on *session*, and return the answer and its Markdown.
+) -> tuple[Answer, str, SourceList | None]:
+    """Answer *question* on *session*: the answer, its Markdown, and its sources.
 
     ``ish ask`` and ``ish remote ask`` both answer here. Show each step
     on *ticker*. A terminal gets a full answer a block at a time, as the
-    model writes it, and the text then holds what is left of it.
+    model writes it, and the text then holds what is left of it. When
+    the terminal lists the sources one line for each file, the text
+    leaves them out, and the sources come apart, from the chunks of the
+    answer. Otherwise they are None.
     """
     stream = streamed(
         settings, question, session.link, ticker, brief=brief, files=session.files
@@ -199,13 +213,30 @@ def answered(
         **({"on_block": stream.block} if stream else {}),
     )
     if stream:
-        return answer, stream.rest(answer, kind_of=session.kind_of)
+        text = stream.rest(answer, kind_of=session.kind_of)
+        if not _lists_by_file(settings):
+            return answer, text, None
+        sources = source_list(
+            answer.covered,
+            stream.cited,
+            session.link,
+            session.kind_of,
+            session.files,
+        )
+        return answer, text, sources
     if brief:
-        return answer, format_brief(answer)
+        return answer, format_brief(answer), None
     text = format_answer(
         answer, question, session.link, kind_of=session.kind_of, files=session.files
     )
-    return answer, text
+    return answer, text, None
+
+
+def _lists_by_file(settings: Settings) -> bool:
+    """Return True when a terminal lists the sources one line for each file."""
+    from ish.interfaces.cli.terminal import COMPACT
+
+    return settings.render and settings.source_list == COMPACT
 
 
 def continue_line(
@@ -307,42 +338,78 @@ def streamed(
     """
     if brief or not sys.stdout.isatty():
         return None
-    from ish.interfaces.cli.terminal import MAX_WIDTH, rendered
     from ish.interfaces.stream import StreamedAnswer
 
     render = None
     if settings.render:
-        color = resolve_color(settings.color, sys.stdout)
 
         def render(text: str) -> str:
-            width = min(shutil.get_terminal_size().columns, MAX_WIDTH)
-            return rendered(text, width=width, color=color, theme=settings.render_theme)
+            # A citation of a block opens the source the stream numbered.
+            return drawn(settings, text, links=stream.links())
 
-    return StreamedAnswer(
-        question, link, write=ticker.above, render=render, files=files
+    stream = StreamedAnswer(
+        question,
+        link,
+        write=ticker.above,
+        render=render,
+        files=files,
+        sources=not _lists_by_file(settings),
+    )
+    return stream
+
+
+def drawn(
+    settings: Settings,
+    text: str,
+    links: dict[int, str] | None = None,
+    sources: SourceList | None = None,
+) -> str:
+    """Return the Markdown *text* of an answer in the compact form of a terminal.
+
+    Link each citation through *links*, *sources*, or the sources that
+    *text* lists. End with *sources*, one line for each file.
+    """
+    from ish.interfaces.cli.terminal import compact
+
+    return compact(
+        text,
+        width=shutil.get_terminal_size().columns,
+        color=resolve_color(settings.color, sys.stdout),
+        theme=settings.render_theme,
+        links=links,
+        sources=sources,
     )
 
 
-def show_answer(settings: Settings, answer: str, usage: str, *, brief: bool) -> None:
+def show_answer(
+    settings: Settings,
+    answer: str,
+    usage: str,
+    *,
+    brief: bool,
+    footer: str = "",
+    sources: SourceList | None = None,
+) -> None:
     """Print *answer* on stdout, and below it the *usage* table on stderr.
 
     Print the Markdown as it is, so a copy from the terminal is the text
     that a pipe gets. With ``render``, a terminal shows the full answer
-    rendered, and a pipe still gets the Markdown. Grey the table when its
-    stream takes color. Leave a blank line above the table, so it reads
-    apart from the answer.
+    in its compact form, with *sources* one line for each file, and a
+    pipe still gets the Markdown. Under the compact form, show the one
+    line of *footer* in place of the table, unless ``timing`` asks for
+    the table. Grey the table when its stream
+    takes color. Leave a blank line above the table, so it reads apart
+    from the answer.
     """
-    from ish.interfaces.cli.terminal import MAX_WIDTH, grey, rendered
+    from ish.interfaces.cli.terminal import fitted_footer, grey
 
-    if settings.render and not brief and sys.stdout.isatty():
-        answer = rendered(
-            answer,
-            width=min(shutil.get_terminal_size().columns, MAX_WIDTH),
-            color=resolve_color(settings.color, sys.stdout),
-            theme=settings.render_theme,
-        )
+    compact = settings.render and not brief and sys.stdout.isatty()
+    if compact:
+        answer = drawn(settings, answer, sources=sources)
     sys.stdout.write(f"{answer}\n")
     sys.stdout.flush()
+    if compact and footer and not settings.timing:
+        usage = fitted_footer(footer, shutil.get_terminal_size().columns)
     if resolve_color(settings.color, sys.stderr):
         usage = "\n".join(grey(line) for line in usage.split("\n"))
     sys.stderr.write(f"\n{usage}\n")

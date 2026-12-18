@@ -2,10 +2,12 @@
 
 An answer is Markdown, and a terminal gets it as a pipe does, so a copy
 from the terminal is the text. With ``render``, a terminal shows the
-tables, lists, quotes, and links that the markup stands for.
+tables, lists, quotes, and links that the markup stands for. ``compact``
+draws an answer of ``ish ask`` in 80 columns, with one line for each
+file of its sources. ``rendered`` draws a reply of a chat.
 
-Rich draws the answer. Import Rich inside ``rendered`` alone, so a search
-and a plain answer never load it.
+Rich draws the answer. Import Rich inside the functions that draw, so a
+search and a plain answer never load it.
 """
 
 import functools
@@ -13,7 +15,9 @@ import io
 import logging
 import os
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
+
+from ish.interfaces.format import WIDTH, SourceLine, SourceList
 
 log = logging.getLogger(__name__)
 
@@ -49,7 +53,8 @@ DEFAULT_THEME = "quiet"
 # Every theme gives inline code a style of its own, because the default
 # of Rich paints a black background, which is a stain on a light terminal.
 # The plain themes use dim, not grey, because a chat shows its sources in
-# grey, and they must stand out from the answer.
+# grey, and they must stand out from the answer. ``ish.accent`` is the
+# color of the question and of each citation in the compact form.
 THEMES: dict[str, tuple[dict[str, str], str]] = {
     "quiet": (
         {
@@ -66,6 +71,7 @@ THEMES: dict[str, tuple[dict[str, str], str]] = {
             "markdown.hr": "dim",
             "markdown.link": "blue",
             "markdown.link_url": "dim",
+            "ish.accent": "blue",
         },
         "ansi_dark",
     ),
@@ -84,6 +90,7 @@ THEMES: dict[str, tuple[dict[str, str], str]] = {
             "markdown.hr": "dim",
             "markdown.link": "underline blue",
             "markdown.link_url": "dim",
+            "ish.accent": "blue",
         },
         "ansi_dark",
     ),
@@ -103,17 +110,40 @@ THEMES: dict[str, tuple[dict[str, str], str]] = {
             "markdown.hr": "#585858",
             "markdown.link": "#00AF87",
             "markdown.link_url": "underline #585858",
+            "ish.accent": "#00AF87",
         },
         "github-dark",
     ),
     # The styles of Rich itself.
-    "rich": ({"markdown.code": "bold cyan"}, "ansi_dark"),
+    "rich": ({"markdown.code": "bold cyan", "ish.accent": "blue"}, "ansi_dark"),
 }
 
 # The theme of the sources, when they stand back in grey.
 _QUIET = dict.fromkeys(
     ("markdown.item.number", "markdown.link", "markdown.link_url"), "bright_black"
 )
+
+COMPACT = "compact"
+"""List the sources of a compact answer with one line for each file."""
+FULL = "full"
+"""List the sources of a compact answer as ``rendered`` lists them."""
+
+# A heading of Markdown: its level and its text.
+_HEADING = re.compile(r"^(#{1,6}) (.+)$")
+
+# The grey of a detail beside the answer, as Rich names it.
+_GREY = "bright_black"
+# The thin rule after a heading.
+_RULE = "─"
+# The mark before the question.
+_PROMPT = "❯ "
+# What stands for the text that a line leaves out.
+_CUT = "…"
+# The tip after the footer, which goes first when the footer is too wide.
+_TIP = "  --timing for the table"
+
+# The word for several sources of one type in one file.
+_PLURALS = {"code": "definitions", "doc": "sections", "test": "tests"}
 
 
 def grey(text: str) -> str:
@@ -158,6 +188,311 @@ def rendered(
     return "\n\n".join(drawn)
 
 
+def compact(
+    markdown: str,
+    *,
+    width: int,
+    color: bool,
+    theme: str = DEFAULT_THEME,
+    links: Mapping[int, str] | None = None,
+    sources: SourceList | None = None,
+) -> str:
+    """Return *markdown*, an answer or a piece of it, in its compact form.
+
+    Keep to ``WIDTH`` columns, also on a wider terminal, and count a
+    column as one cell of the terminal. Show the question after ``❯``,
+    and each heading with a thin rule to the edge. With *color*, link
+    each citation to its source in the accent of *theme*: the URL of its
+    number in *links* or *sources*, or in a list of sources that the
+    Markdown holds. End with *sources*, one line for each file, under a
+    heading that counts them. Without *sources*, draw a list of sources
+    in the Markdown as ``rendered`` does.
+    """
+    width = min(width, WIDTH)
+    lines = markdown.split("\n")
+    given = {s.number: s.url for s in (sources.lines if sources else ()) if s.url}
+    given |= links or {}
+    urls = {str(n): url for n, url in given.items()} | _urls(lines)
+    accent = _theme(theme)[0].get("ish.accent", "blue")
+    # Rich draws the label of a link that opens with a click in the style
+    # of its URL, so both styles take the accent.
+    styles = dict.fromkeys(
+        ("markdown.link", "markdown.link_url"), f"underline {accent}"
+    )
+    out: list[str] = []
+    for kind, piece in _pieces(lines):
+        if kind == "question":
+            out += _question(piece[0], width, color, theme)
+        elif kind == "heading":
+            level, text = piece
+            out += _ruled(text, f"markdown.h{len(level)}", width, color, theme)
+        else:
+            drawn = _markdown(piece, width, color, theme, urls, styles)
+            # Keep the blank lines around a run, which part it from the
+            # piece before and after it.
+            out += [""] if piece[0] == "" else []
+            out += drawn.split("\n") if drawn else []
+            out += [""] if piece[-1] == "" else []
+    if sources and sources.lines:
+        out += ["", *_source_lines(sources, width, color, theme)]
+    while out and out[0] == "":
+        out.pop(0)
+    return "\n".join(_single_blanks(out))
+
+
+def fitted_footer(line: str, width: int) -> str:
+    """Return the footer *line* with its tip in *width* cells, at most ``WIDTH``.
+
+    Leave the tip out first, and then cut the line at the edge.
+    """
+    width = min(width, WIDTH)
+    if _cells(line + _TIP) <= width:
+        return line + _TIP
+    if _cells(line) <= width:
+        return line
+    return _first_cells(line, width - 1) + _CUT
+
+
+def _markdown(
+    lines: Sequence[str],
+    width: int,
+    color: bool,
+    theme: str,
+    urls: Mapping[str, str],
+    styles: Mapping[str, str],
+) -> str:
+    """Return the Markdown *lines* drawn by Rich, each citation linked by *urls*."""
+    prepared = "\n".join(line for line, _ in _prepared("\n".join(lines), color, urls))
+    # Rich starts a list with a blank line, and the compact form sets the
+    # blank lines itself.
+    return _drawn(prepared, width, color, theme, styles=styles).strip("\n")
+
+
+def _pieces(lines: Sequence[str]) -> Iterator[tuple[str, list[str]]]:
+    """Yield each piece of an answer that the compact form draws in its own way.
+
+    A piece is the question, a heading with its level, or a run of
+    Markdown between them. The blank line after a heading goes, so the
+    text sits right under its rule.
+    """
+    run: list[str] = []
+    at = 0
+    while at < len(lines):
+        heading = _HEADING.match(lines[at])
+        if heading is None:
+            run.append(lines[at])
+            at += 1
+            continue
+        if run:
+            yield "markdown", run
+            run = []
+        at += 1
+        if at < len(lines) and lines[at] == "":
+            at += 1
+        level, text = heading.groups()
+        if level == "#":
+            yield "question", [text]
+            # The question keeps a blank line below it.
+            run.append("")
+        else:
+            yield "heading", [level, text]
+    if run:
+        yield "markdown", run
+
+
+def _single_blanks(lines: list[str]) -> list[str]:
+    """Return *lines* with no two blank lines in a row."""
+    kept: list[str] = []
+    for line in lines:
+        if not (line == "" and kept and kept[-1] == ""):
+            kept.append(line)
+    return kept
+
+
+def _question(question: str, width: int, color: bool, theme: str) -> list[str]:
+    """Return the lines of *question* after ``❯``, in bold and the accent."""
+    rows = _wrapped(question, width - _cells(_PROMPT))
+    indent = " " * _cells(_PROMPT)
+    shown = [_PROMPT + rows[0], *(indent + row for row in rows[1:])]
+    return [_line([(row, "bold ish.accent", "")], width, color, theme) for row in shown]
+
+
+def _ruled(text: str, style: str, width: int, color: bool, theme: str) -> list[str]:
+    """Return the heading *text* in *style*, and a thin rule to the edge.
+
+    Wrap a heading wider than *width*, and rule its last line.
+    """
+    rows = _wrapped(text, width)
+    lines = [_line([(row, style, "")], width, color, theme) for row in rows[:-1]]
+    rule = width - _cells(rows[-1]) - 1
+    parts = [(rows[-1], style, "")]
+    if rule > 1:
+        parts.append((" " + _RULE * rule, "markdown.hr", ""))
+    return [*lines, _line(parts, width, color, theme)]
+
+
+def _source_lines(
+    sources: SourceList, width: int, color: bool, theme: str
+) -> list[str]:
+    """Return *sources* as one line for each file, under a heading.
+
+    The heading counts the sources, their files, and their types. A line
+    gives the numbers of the sources of its file, the file at the first
+    line of its first source, their symbols, and the type at the edge.
+    """
+    files: dict[str, list[SourceLine]] = {}
+    kinds: dict[str, int] = {}
+    for source in sources.lines:
+        files.setdefault(source.path, []).append(source)
+        if source.kind:
+            kinds[source.kind] = kinds.get(source.kind, 0) + 1
+    count = len(sources.lines)
+    many = "file" if len(files) == 1 else "files"
+    told = (
+        f"Sources · {count} cited from {len(files)} {many}"
+        if sources.cited
+        else f"Closest sources · {count} from {len(files)} {many}"
+    )
+    if kinds:
+        told += ": " + ", ".join(f"{n} {kind}" for kind, n in kinds.items())
+    labels = {
+        path: _numbers([s.number for s in group]) for path, group in files.items()
+    }
+    column = max(map(len, labels.values()))
+    lines = _ruled(told, "markdown.h2", width, color, theme)
+    for path, group in files.items():
+        parts = _row(group, labels[path].ljust(column), width)
+        lines.append(_line(parts, width, color, theme))
+    return lines
+
+
+def _row(
+    group: Sequence[SourceLine], label: str, width: int
+) -> list[tuple[str, str, str]]:
+    """Return the parts of the line of one file, in *width* cells.
+
+    Leave out the type when the file name does not fit beside it, cut a
+    long path in its middle, and count the symbols or leave them out
+    when they do not fit.
+    """
+    first = group[0]
+    kind = first.kind
+    left = _cells(label) + 1
+    room = width - left - (_cells(kind) + 2 if kind else 0)
+    if kind and room < _cells(first.path.rpartition("/")[2] + first.where):
+        kind = ""
+        room = width - left
+    place = _cut(first.path, first.where, room)
+    used = left + _cells(place)
+    symbols = _symbols(group, width - used - 2 - (_cells(kind) + 2 if kind else 0))
+    middle = f"  {symbols}" if symbols else ""
+    gap = width - used - _cells(middle) - _cells(kind)
+    return [
+        (label, "ish.accent", ""),
+        (" ", "", ""),
+        (place, "underline", first.url),
+        (middle, "", ""),
+        (" " * gap + kind if kind else "", _GREY, ""),
+    ]
+
+
+def _cut(path: str, where: str, room: int) -> str:
+    """Return *path* and *where* in *room* cells, cut in the middle of the path.
+
+    Keep the file name and the place in it, and as much of the start of
+    the path as fits.
+    """
+    whole = path + where
+    if _cells(whole) <= room:
+        return whole
+    head, slash, name = path.rpartition("/")
+    tail = slash + name + where
+    if head and _cells(tail) + 2 <= room:
+        return _first_cells(head, room - _cells(tail) - 1) + _CUT + tail
+    return _CUT + _last_cells(name + where, room - 1)
+
+
+def _numbers(numbers: Sequence[int]) -> str:
+    """Return *numbers* in brackets, with a run of numbers as its ends: ``[1,3-5]``."""
+    spans: list[list[int]] = []
+    for number in sorted(numbers):
+        if spans and number == spans[-1][1] + 1:
+            spans[-1][1] = number
+        else:
+            spans.append([number, number])
+    return "[" + ",".join(f"{a}-{b}" if a != b else f"{a}" for a, b in spans) + "]"
+
+
+def _symbols(group: Sequence[SourceLine], room: int) -> str:
+    """Return the symbols of the sources of one file, in *room* cells.
+
+    Join the symbols. When they do not fit, count the sources, or leave
+    the symbols out.
+    """
+    joined = " · ".join(dict.fromkeys(s.symbol for s in group if s.symbol))
+    if _cells(joined) <= room:
+        return joined
+    counted = f"{len(group)} {_PLURALS.get(group[0].kind, 'chunks')}"
+    return counted if len(group) > 1 and _cells(counted) <= room else ""
+
+
+def _cells(text: str) -> int:
+    """Return the cells of a terminal that *text* takes."""
+    from rich.cells import cell_len
+
+    return cell_len(text)
+
+
+def _first_cells(text: str, size: int) -> str:
+    """Return the start of *text* that fits in *size* cells."""
+    kept = ""
+    for char in text:
+        if _cells(kept + char) > size:
+            break
+        kept += char
+    return kept
+
+
+def _last_cells(text: str, size: int) -> str:
+    """Return the end of *text* that fits in *size* cells."""
+    kept = ""
+    for char in reversed(text):
+        if _cells(char + kept) > size:
+            break
+        kept = char + kept
+    return kept
+
+
+def _wrapped(text: str, width: int) -> list[str]:
+    """Return *text* wrapped to *width* cells, with a long word folded."""
+    from rich.console import Console
+    from rich.text import Text
+
+    console = Console(file=io.StringIO(), width=width)
+    rows = Text(text).wrap(console, width, overflow="fold")
+    return [row.plain.rstrip() for row in rows]
+
+
+def _line(
+    parts: Sequence[tuple[str, str, str]], width: int, color: bool, theme: str
+) -> str:
+    """Return one line of *parts*, each a text, its style names, and its link.
+
+    Link a part only with *color*, as a rendered answer does.
+    """
+    from rich.style import Style
+    from rich.text import Text
+
+    out = io.StringIO()
+    console = _console(out, width, color, theme, {})
+    line = Text()
+    for words, names, url in parts:
+        style = sum((console.get_style(name) for name in names.split()), Style())
+        line.append(words, style + Style(link=url) if url and color else style)
+    console.print(line, soft_wrap=True)
+    return _trimmed(out.getvalue())
+
+
 def _theme(name: str) -> tuple[dict[str, str], str]:
     """Return the styles and the code theme of the theme *name*.
 
@@ -180,46 +515,76 @@ def _warn_unknown(name: str) -> None:
 
 
 def _drawn(
-    markdown: str, width: int, color: bool, theme: str, *, quiet: bool = False
+    markdown: str,
+    width: int,
+    color: bool,
+    theme: str,
+    *,
+    quiet: bool = False,
+    styles: Mapping[str, str] | None = None,
 ) -> str:
-    """Return *markdown* drawn by Rich in *theme*, in grey when *quiet*."""
-    from rich.console import Console
+    """Return *markdown* drawn by Rich in *theme*, in grey when *quiet*.
+
+    *styles* replace the styles of the theme with the same names.
+    """
     from rich.markdown import Markdown
-    from rich.theme import Theme
 
     out = io.StringIO()
-    styles, code_theme = _theme(theme)
-    styles = {**styles, **(_QUIET if quiet else {})}
-    console = Console(
+    console = _console(
+        out, width, color, theme, {**(_QUIET if quiet else {}), **(styles or {})}
+    )
+    code_theme = _theme(theme)[1]
+    text = markdown.replace(f"]({_FILE}", f"]({_STAND_IN}")
+    console.print(
+        Markdown(text, hyperlinks=color, code_theme=code_theme),
+        style="bright_black" if quiet else "",
+    )
+    shown = out.getvalue().replace(_STAND_IN, _FILE)
+    return _trimmed(shown)
+
+
+def _console(
+    out: io.StringIO,
+    width: int,
+    color: bool,
+    theme: str,
+    styles: Mapping[str, str],
+):
+    """Return a Rich console that draws on *out* in *theme*, with *styles* on top."""
+    from rich.console import Console
+    from rich.theme import Theme
+
+    return Console(
         file=out,
         width=width,
         force_terminal=True,
         color_system="auto" if color else None,
         no_color=not color,
         highlight=False,
-        theme=Theme(styles),
+        theme=Theme({**_theme(theme)[0], **styles}),
     )
-    text = markdown.replace(f"]({_FILE}", f"]({_STAND_IN}")
-    console.print(
-        Markdown(text, hyperlinks=color, code_theme=code_theme),
-        style="bright_black" if quiet else "",
-    )
-    shown = out.getvalue().replace(_STAND_IN, _FILE).rstrip("\n")
-    return "\n".join(_PADDING.sub("", line).rstrip() for line in shown.split("\n"))
 
 
-def _prepared(markdown: str, linked: bool) -> list[tuple[str, bool]]:
+def _trimmed(shown: str) -> str:
+    """Return the text a console drew, with no padding at the end of a line."""
+    lines = shown.rstrip("\n").split("\n")
+    return "\n".join(_PADDING.sub("", line).rstrip() for line in lines)
+
+
+def _prepared(
+    markdown: str, linked: bool, urls: Mapping[str, str] | None = None
+) -> list[tuple[str, bool]]:
     """Return the lines of *markdown* in a form that Rich reads.
 
     Rich knows no footnote. It reads a definition as the target of a link
     and the lines below it as code. So write each source as an item of a
     numbered list, with its details on lines of their own, and each marker
-    as its number in brackets. When *linked*, the number opens the source.
+    as its number in brackets. When *linked*, the number opens the source:
+    the URL of its number in *urls*, or else in the sources *markdown* lists.
     Pair each line with True when it belongs to a source.
     """
     lines = markdown.split("\n")
-    found = [source for source in map(_SOURCE.match, lines) if source]
-    urls = {source[1] or source[2]: source[4] for source in found}
+    urls = _urls(lines) if urls is None else urls
 
     def marker(match: re.Match[str]) -> str:
         if match[1]:
@@ -244,6 +609,12 @@ def _prepared(markdown: str, linked: bool) -> list[tuple[str, bool]]:
             in_source = False
             out.append((_MARKER.sub(marker, line), False))
     return out
+
+
+def _urls(lines: Sequence[str]) -> dict[str, str]:
+    """Return the URL of each source that *lines* list, by its number."""
+    found = [source for source in map(_SOURCE.match, lines) if source]
+    return {source[1] or source[2]: source[4] for source in found}
 
 
 # The themes of Textual that paint with the colors of the terminal, so a

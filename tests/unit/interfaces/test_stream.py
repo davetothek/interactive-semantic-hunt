@@ -98,3 +98,25 @@ def test_each_piece_is_drawn_when_a_renderer_is_given() -> None:
         screen.text
         == "<# how does it reset>\n<**Short answer:** It resets at boot. [^1]>\n"
     )
+
+
+class TestLinks:
+    """A citation of a streamed block opens its source before the sources show."""
+
+    def test_each_source_numbered_so_far_has_its_link(self) -> None:
+        stream = StreamedAnswer(QUESTION, link, write=Screen())
+        assert stream.links() == {}
+        stream.block(SUMMARY)
+        assert stream.links() == {1: link(A)}
+        stream.block(STEPS)
+        assert stream.links() == {1: link(A), 2: link(B)}
+
+    def test_the_whole_answer_numbers_the_links_after_its_end(self) -> None:
+        stream = StreamedAnswer(QUESTION, link, write=Screen())
+        stream.rest(_answer(STEPS))
+        assert stream.links() == {1: link(B), 2: link(A)}
+
+    def test_a_source_with_no_link_has_none(self) -> None:
+        stream = StreamedAnswer(QUESTION, lambda chunk: "", write=Screen())
+        stream.block(SUMMARY)
+        assert stream.links() == {}
