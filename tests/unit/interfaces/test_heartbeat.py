@@ -84,6 +84,16 @@ class TestWriteAndRead:
             None,
         )
 
+    def test_a_count_of_null_reads_as_zero(self, tmp_path: Path) -> None:
+        """int(None) failed, and the server read as dead."""
+        path = tmp_path / "x.status"
+        path.write_text(
+            '{"tree": "/t", "pid": 1, "updated": 2.0, "done": null, "total": null}'
+        )
+        back = heartbeat.read(path)
+        assert back is not None
+        assert (back.done, back.total) == (0, 0)
+
     def test_the_directory_is_private(self, tmp_path: Path) -> None:
         path = tmp_path / "run" / "x.status"
         heartbeat.write(path, _status(tmp_path))
