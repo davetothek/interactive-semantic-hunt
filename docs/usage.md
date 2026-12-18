@@ -716,7 +716,8 @@ text the server sent from a copy that only you can read.
 
 The toggle in the status bar changes the theme from system to dark to
 light. `gui_theme` keeps the choice. `gui_scheme` chooses the colors:
-`gruvbox`, `solarized`, `nord`, or `catppuccin`. `gui_code_style` names a
+`ish` (the default: Paper when light, Ink when dark), `gruvbox`,
+`solarized`, `nord`, or `catppuccin`. `gui_code_style` names a
 Pygments style for the code, such as `monokai`. Empty takes the code
 colors of the scheme. The Settings view changes all three at once.
 
