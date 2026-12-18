@@ -102,6 +102,37 @@ def preview_title(chunk: Chunk, shown: Path) -> str:
     return f"{shown}{chunk.location.render()} · {chunk.language or 'text'}"
 
 
+def cell_width(text: str) -> int:
+    """Return the cells *text* takes on a terminal.
+
+    A wide character, such as a CJK one, takes two cells, and a combining
+    mark takes none. Rich counts them. Import it here, because this module
+    is on the path of a CLI query, and Rich costs about 61 ms to import.
+    """
+    from rich.cells import cell_len
+
+    return cell_len(text)
+
+
+def cut_left(text: str, width: int) -> str:
+    """Return *text* in at most *width* cells, cut from the left with ``…``.
+
+    A path keeps its file name and line, the part a reader looks for. Cut
+    at a folder where one falls inside the kept part: ``…/deep/mod.py:1``.
+    """
+    if cell_width(text) <= width:
+        return text
+    if width <= 1:
+        return "…"[: max(0, width)]
+    kept = text
+    while cell_width(kept) > width - 1:
+        kept = kept[1:]
+    slash = kept.find("/")
+    if 0 < slash < len(kept) - 1:
+        kept = kept[slash:]
+    return f"…{kept}"
+
+
 def symbol_of(chunk: Chunk) -> str:
     """Return the chunk's name, or a marker when it has none."""
     return chunk.symbol or "<anonymous>"

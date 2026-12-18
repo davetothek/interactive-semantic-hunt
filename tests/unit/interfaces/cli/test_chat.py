@@ -1080,3 +1080,31 @@ class TestAKeptChatWithNoTurns:
         err = capsys.readouterr().err
         assert "No chat of this tree is kept." in err
         assert "Name a chat by its number" in err
+
+
+class TestAThemeThatCannotBeKept:
+    """Textual holds stderr while the chat runs, so a log line there was lost."""
+
+    def test_the_reason_is_shown_after_the_window(self, monkeypatch, capsys) -> None:
+        import sys
+
+        from ish.interfaces.cli import chat
+        from ish.interfaces.tui import chat as window
+
+        class Window:
+            theme_failure = "Cannot keep the theme ish-ink: no file"
+            return_code = 0
+
+            def __init__(self, *args, **kwargs) -> None:
+                self.given = kwargs
+
+            def run(self) -> None:
+                return None
+
+        monkeypatch.setattr(window, "ChatApp", Window)
+        monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
+        session = Session()
+        session.settings = Settings(color="never")
+        assert chat.in_a_window(session, brief=False) == 0
+        err = capsys.readouterr().err
+        assert err == "Cannot keep the theme ish-ink: no file\n"

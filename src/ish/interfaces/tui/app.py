@@ -2,29 +2,99 @@
 
 import asyncio
 import threading
+import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
-from rich.syntax import Syntax
-from textual import work
+from rich.segment import Segment
+from textual import events, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.containers import Horizontal
+from textual.containers import Container, Horizontal
+from textual.content import Content
 from textual.css.query import NoMatches
-from textual.widgets import Footer, Header, Input, OptionList, Static
+from textual.strip import Strip
+from textual.widget import Widget
+from textual.widgets import Input, OptionList, Static
 from textual.widgets.option_list import Option
 
 from ish.application.filters import parse_query
-from ish.application.preview import load_text
+from ish.application.preview import Around, load_around
 from ish.application.progress import Progress
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 from ish.interfaces import updates
-from ish.interfaces.format import format_selection, symbol_of
+from ish.interfaces.format import display_path, lexer_of, symbol_of
 from ish.interfaces.python.api import Ish
-from ish.interfaces.tui.theme import next_theme, syntax_theme
+from ish.interfaces.tui.rows import (
+    Row,
+    first_line,
+    group_heading,
+    group_item,
+    kind_overrides,
+    kind_tag,
+    lines_of,
+    result_line,
+    spread,
+)
+from ish.interfaces.tui.source import Source
+from ish.interfaces.tui.theme import ThemeKeeper, register_themes, syntax_theme
 from ish.interfaces.worker import DaemonWorker
+
+# The width at which the results and the preview stand side by side. A
+# narrower terminal shows the results above the preview.
+WIDE = 120
+
+
+class StatusLine(Widget):
+    """One line with a part at each end, laid out at the width it gets."""
+
+    DEFAULT_CSS = """
+    StatusLine { height: 1; }
+    """
+
+    def __init__(self, *, id: str | None = None) -> None:
+        super().__init__(id=id)
+        self.left = Content("")
+        self.right = Content("")
+
+    def show(self, left: Content, right: Content) -> None:
+        """Show *left* at the left end and *right* at the right end."""
+        self.left = left
+        self.right = right
+        self.refresh()
+
+    def render(self) -> Content:
+        return spread(self.left, self.right, self.size.width)
+
+
+class ResultList(OptionList):
+    """The result list, with a bar at the left of the highlighted row.
+
+    Each row starts with one blank cell for the bar. The bar marks the
+    row in a theme whose highlight is a faint tint.
+    """
+
+    COMPONENT_CLASSES: ClassVar[set[str]] = {
+        *OptionList.COMPONENT_CLASSES,
+        "result-list--bar",
+    }
+
+    DEFAULT_CSS = """
+    ResultList > .result-list--bar {
+        color: $accent;
+        background: $block-cursor-background;
+    }
+    """
+
+    def render_line(self, y: int) -> Strip:
+        line = super().render_line(y)
+        # Every row of this list is one line high.
+        if self.highlighted is None or self.scroll_offset.y + y != self.highlighted:
+            return line
+        bar = Strip([Segment("▌", self.get_component_rich_style("result-list--bar"))])
+        return Strip.join([bar, line.crop(1)])
 
 
 class IshApp(App[Match | None]):
@@ -33,15 +103,60 @@ class IshApp(App[Match | None]):
     CSS = """
     Screen {
         layout: vertical;
+        background: $background;
     }
-    #main-container {
+    #status {
+        padding: 0 1;
+    }
+    #search-box {
+        height: 3;
+        border: round $accent;
+        border-title-color: $accent;
+        border-title-style: bold;
+        border-subtitle-color: $text-muted;
+        padding: 0 1;
+    }
+    #prompt {
+        width: 2;
+        color: $accent;
+        text-style: bold;
+    }
+    #search-input, #search-input:focus {
+        width: 1fr;
+        height: 1;
+        border: none;
+        padding: 0;
+        background: $background;
+        background-tint: $background 0%;
+    }
+    #filters {
+        width: auto;
+        padding: 0 1;
+        background: $panel;
+        color: $foreground;
+    }
+    #main {
         height: 1fr;
+        layout: vertical;
+    }
+    #main.wide {
         layout: horizontal;
     }
-    #results-list {
-        width: 40%;
+    #results-list, #results-list:focus {
         height: 1fr;
-        border: solid $accent;
+        width: 1fr;
+        max-height: 100%;
+        padding: 0;
+        border: round $border-blurred;
+        border-title-color: $foreground;
+        border-title-style: bold;
+        border-subtitle-color: $text-muted;
+        background: $background;
+        background-tint: $background 0%;
+        scrollbar-size-vertical: 1;
+    }
+    #main.wide #results-list {
+        width: 40%;
     }
     /* The query field keeps the focus, so the list is never focused, and
        an ANSI theme draws the highlight of a list without focus in the
@@ -51,15 +166,29 @@ class IshApp(App[Match | None]):
         background: $block-cursor-background;
         text-style: $block-cursor-text-style;
     }
-    #preview-pane {
-        width: 60%;
-        height: 1fr;
-        border: solid $primary;
-        padding: 1;
-        overflow-y: scroll;
+    #results-list > .option-list--option-disabled {
+        color: $foreground;
     }
-    Input {
-        dock: bottom;
+    #preview-pane {
+        width: 1fr;
+        height: 1fr;
+        border: round $border-blurred;
+        border-title-color: $foreground;
+        border-title-style: bold;
+        border-subtitle-color: $text-muted;
+        padding: 0 1;
+        background: $background;
+        overflow-y: auto;
+        scrollbar-size-vertical: 1;
+    }
+    #preview-pane.hidden {
+        display: none;
+    }
+    #keys {
+        height: 1;
+        padding: 0 1;
+        text-wrap: nowrap;
+        text-overflow: ellipsis;
     }
     """
 
@@ -81,6 +210,10 @@ class IshApp(App[Match | None]):
         # which this picker turns off. Without a key here there is no
         # way to change theme while it runs.
         ("ctrl+t", "cycle_theme", "Theme"),
+        ("ctrl+g", "group", "Group"),
+        # Show or hide the preview. ctrl+v stays with the query field,
+        # which cuts and pastes with it.
+        ("alt+p", "toggle_preview", "Preview"),
         # Tab finishes a filter word the way a shell does. The screen
         # binds it to moving focus, and the query field never gives up
         # focus, so the binding takes priority and the key means this.
@@ -96,13 +229,17 @@ class IshApp(App[Match | None]):
         debounce_ms: int = 120,
         theme: str = "",
         find_update: Callable[[], Any] | None = None,
+        config: str | Path | None = None,
     ) -> None:
         """Pick from the tree at *root_path*, through *session*.
 
         *find_update* returns a newer ish, or None. With it, the picker
-        asks on a thread at the start, and names what is out.
+        asks on a thread at the start, and names what is out. *config*
+        is the config file the command line named, which the settings
+        read in place of the files of the tree.
         """
         super().__init__()
+        register_themes(self)
         # The session resolves filters, opens the index, and answers.
         # This interface only draws and asks.
         self.session = session
@@ -112,7 +249,13 @@ class IshApp(App[Match | None]):
         # Take the theme at mount, not here. The app has no screen yet,
         # and a name nobody registered must reach the user.
         self._wanted_theme = theme
+        self._themes = ThemeKeeper(self, root_path, named=config)
+        # Why the theme could not be kept, for the caller to show after
+        # the picker has left the screen.
+        self.theme_failure = ""
         self._find_update = find_update
+        self._kind_style = session.settings.tui_kind_style
+        self._kinds, self._wrong_kinds = kind_overrides(session.settings.tui_kinds)
         # Which search is the current one. A cancelled task cannot stop
         # the thread it already handed work to, so the thread asks.
         self._generation = 0
@@ -134,6 +277,19 @@ class IshApp(App[Match | None]):
         self._searcher = DaemonWorker("ish-search")
         self._current_results: list[Match] = []
         self._all_chunks: list[Chunk] = []
+        # Whether the results show a score: a search does, a listing not.
+        self._scored = False
+        # The result each row of the list shows, or None for the heading
+        # of a file and the space between two files.
+        self._rows: list[int | None] = []
+        # Whether the terminal is wide enough for the panes side by side.
+        self._wide = False
+        # Grouped by file or flat, as the person chose with ctrl+g. None
+        # follows the width: grouped when wide, flat when narrow.
+        self._grouped: bool | None = None
+        self._preview_shown = True
+        # What the status line says of the index.
+        self._state = Content.styled("opening the index", "$text-muted")
 
     def on_unmount(self) -> None:
         """Let the worker threads go when the interface closes."""
@@ -142,15 +298,18 @@ class IshApp(App[Match | None]):
 
     def compose(self) -> ComposeResult:
         """Create child widgets for the app."""
-        yield Header()
-        with Horizontal(id="main-container"):
-            yield OptionList(id="results-list")
+        yield StatusLine(id="status")
+        with Horizontal(id="search-box"):
+            yield Static("❯", id="prompt")
+            yield Input(
+                placeholder="Search, or narrow with lang:cpp type:doc under:/src/",
+                id="search-input",
+            )
+            yield Static("", id="filters")
+        with Container(id="main"):
+            yield ResultList(id="results-list")
             yield Static("Opening the index...", id="preview-pane")
-        yield Input(
-            placeholder="Search, or narrow with lang:cpp type:doc under:/src/",
-            id="search-input",
-        )
-        yield Footer()
+        yield Static("", id="keys")
 
     def on_mount(self) -> None:
         """Take the query, and open the index behind it.
@@ -160,12 +319,47 @@ class IshApp(App[Match | None]):
         typed into reads as an interface that has not started.
         """
         self._take_theme(self._wanted_theme)
+        self._themes.start()
+        self.query_one("#search-box").border_title = "Search"
+        self.query_one(ResultList).border_title = "Results"
+        self.query_one("#filters").display = False
+        self._fit(self.size.width)
+        self._show_state()
+        if self._wrong_kinds:
+            self.notify(
+                f"tui_kinds takes kind=tag, not {', '.join(self._wrong_kinds)}",
+                severity="warning",
+            )
         self.query_one(Input).focus()
         self.build_index()
         if self._find_update is not None:
             threading.Thread(
                 target=self._look_for_update, name="ish-update", daemon=True
             ).start()
+
+    def on_resize(self, event: events.Resize) -> None:
+        """Lay the panes out again for the new width of the terminal."""
+        self._fit(event.size.width)
+
+    def _fit(self, width: int) -> None:
+        """Stand the panes side by side at ``WIDE`` columns and more.
+
+        A flat list is the default when narrow, and a list grouped by
+        file when wide, unless the person chose one with ctrl+g.
+        """
+        wide = width >= WIDE
+        self.query_one("#main").set_class(wide, "wide")
+        if wide != self._wide:
+            self._wide = wide
+            if self._grouped is None and self._current_results:
+                self._show_rows(self._highlighted_result())
+        self._show_keys()
+        self._show_state()
+
+    @property
+    def grouped(self) -> bool:
+        """Return True when the list groups the results by file."""
+        return self._wide if self._grouped is None else self._grouped
 
     def _look_for_update(self) -> None:
         """Name a newer ish in a notice, asked on a thread at the start."""
@@ -213,11 +407,11 @@ class IshApp(App[Match | None]):
             reach = self.session.reach()
             if reach.empty:
                 if self._still_here():
-                    self.call_from_thread(self._say, reach.missing)
+                    self.call_from_thread(self._on_no_index, reach.missing)
                 return
             self._all_chunks = list(self.session.chunks())
             if self._still_here():
-                self.call_from_thread(self._on_index_ready)
+                self.call_from_thread(self._on_index_ready, reach.partial)
                 if reach.partial:
                     # The listing comes from the sources beside the tree.
                     # The preview follows the highlight, so say it apart.
@@ -245,16 +439,67 @@ class IshApp(App[Match | None]):
             self.call_from_thread(self._show_status, str(step))
 
     def _show_status(self, message: str) -> None:
-        """Say what the refresh is doing, where it covers nothing.
+        """Say what the refresh is doing, in the status line.
 
-        The preview pane is free while there is nothing to preview. Once
-        the stored listing is up, the pane shows a chunk, so the message
-        goes to the header instead of over the preview.
+        The preview pane is free while there is nothing to preview, so
+        say it there too. Once the stored listing is up, the pane shows
+        a chunk, and the status line alone says it.
         """
-        if self._current_results:
-            self.sub_title = f"{message}..."
+        self._state = Content.styled(f"{message}…", "$warning")
+        self._show_state()
+        if not self._current_results:
+            self._say(f"{message}...")
+
+    def _show_state(self) -> None:
+        """Write the status line: the tree, the state of its index, and the place."""
+        try:
+            line = self.query_one(StatusLine)
+        except NoMatches:
             return
-        self._say(f"{message}...")
+        tree = self.root_path.resolve()
+        left = [("ish", "bold $accent"), "  ", (tree.name or str(tree), "$foreground")]
+        if self._wide:
+            left.append((f"   {_home(tree.parent)}", "$text-muted"))
+        # Two cells keep the parts apart when the left one is cut.
+        right = Content.assemble(
+            "  ",
+            self._state,
+            ("  ·  ", "$text-disabled"),
+            ("this machine", "$accent"),
+        )
+        line.show(Content.assemble(*left), right)
+
+    def _show_keys(self) -> None:
+        """Write the key bar: each key the picker answers, and what it does now."""
+        try:
+            bar = self.query_one("#keys", Static)
+        except NoMatches:
+            return
+        keys = [
+            ("enter", "open"),
+            ("tab", "complete"),
+            ("^g", "flat" if self.grouped else "group"),
+            ("alt+p", "hide preview" if self._preview_shown else "preview"),
+            ("^t", "theme"),
+            ("esc", "quit"),
+        ]
+        parts: list[tuple[str, str] | str] = []
+        for key, does in keys:
+            parts += [(key, "bold $accent"), (f" {does}  ", "$text-muted")]
+        bar.update(Content.assemble(*parts).rstrip())
+        self.query_one(ResultList).border_subtitle = (
+            "^g flat list" if self.grouped else "^g group by file"
+        )
+
+    def _show_count(self, text: str) -> None:
+        """Write *text*, the count and time of a search, on the query box."""
+        self.query_one("#search-box").border_subtitle = Content(text)
+
+    def _show_filters(self, described: str) -> None:
+        """Show the filters the query sets beside it, or nothing for none."""
+        chip = self.query_one("#filters", Static)
+        chip.update(Content(described))
+        chip.display = bool(described)
 
     def _pane(self) -> Static | None:
         """Return the preview pane, or None once the interface has closed.
@@ -273,6 +518,8 @@ class IshApp(App[Match | None]):
         """Write *message* in the preview pane, while the interface has one."""
         pane = self._pane()
         if pane is not None:
+            pane.border_title = "Preview"
+            pane.border_subtitle = None
             pane.update(message)
 
     def _on_stored_ready(self, chunks: Sequence[Chunk]) -> None:
@@ -286,11 +533,18 @@ class IshApp(App[Match | None]):
             return
         self._show_listing(chunks)
 
-    def _on_index_ready(self) -> None:
+    def _on_index_ready(self, partial: bool = False) -> None:
         """Show what the index holds, and answer anything typed meanwhile."""
         if self._pane() is None:
             return
         self._index_ready = True
+        count = f" · {len(self._all_chunks):,} chunks"
+        self._state = (
+            Content.assemble(("partial", "$warning"), (count, "$text-muted"))
+            if partial
+            else Content.assemble(("up to date", "$success"), (count, "$text-muted"))
+        )
+        self._show_state()
         typed = self.query_one(Input).value
         if typed.strip():
             # Something was typed while the index opened. Answer it.
@@ -299,8 +553,16 @@ class IshApp(App[Match | None]):
         self._say("Index built. Ready to search!")
         self._show_listing(self._all_chunks)
 
+    def _on_no_index(self, missing: str | None) -> None:
+        """Say that the tree has no index, and how to make one."""
+        self._state = Content.styled("no index", "$warning")
+        self._show_state()
+        self._say(str(missing))
+
     def _on_index_error(self, error: str) -> None:
         """Called if background indexing fails."""
+        self._state = Content.styled("index failed", "$error")
+        self._show_state()
         self._say(f"Error building index:\n{error}")
 
     def _show_listing(self, chunks: Sequence[Chunk], described: str = "") -> None:
@@ -314,17 +576,17 @@ class IshApp(App[Match | None]):
         """
         shown = list(chunks[: self.limit])
         self._populate_results([Match(c, 0.0) for c in shown], show_scores=False)
-        counted = (
-            f"{len(shown)} of {len(chunks)}"
+        self._show_count(
+            f"{len(shown):,} of {len(chunks):,}"
             if len(chunks) > len(shown)
-            else str(len(chunks))
+            else f"{len(chunks):,}"
         )
-        self.sub_title = "   ".join(part for part in (described, counted) if part)
+        self._show_filters(described)
 
     def _populate_results(self, results: list[Match], *, show_scores: bool) -> None:
-        """Update the option list.
+        """Show *results* in the list, and the first in the preview.
 
-        Show the score prefix only for search results — the plain chunk
+        Show a score bar only for search results. The plain chunk
         listing has no meaningful scores.
 
         Fill nothing when the interface has closed. A search that ends as
@@ -332,28 +594,96 @@ class IshApp(App[Match | None]):
         fail the worker on the way out.
         """
         try:
-            option_list = self.query_one(OptionList)
+            self.query_one(ResultList)
         except NoMatches:
             return
         self._current_results = results
-        option_list.clear_options()
-
-        for chunk, score in results:
-            locator = (
-                f"{format_selection(chunk, self.session.files, openable=False)}  "
-                f"{symbol_of(chunk)}"
-            )
-            label = f"[{score:.2f}] {locator}" if show_scores else locator
-            option_list.add_option(Option(label))
-
-        if results:
-            option_list.highlighted = 0
-            self._update_preview(0)
-        else:
+        self._scored = show_scores
+        self._show_rows(0)
+        if not results:
             self._say("No results found.")
 
+    def _tag(self, chunk: Chunk) -> str:
+        """Return the kind column of *chunk*, in the kind style of the settings."""
+        return kind_tag(chunk.kind, self._kind_style, self._kinds)
+
+    def _shown(self, chunk: Chunk) -> Path:
+        """Return the path of *chunk* as a person reads it.
+
+        A tree outside the working directory names its files from the
+        root of the tree, which is shorter than the whole path.
+        """
+        files = self.session.files
+        shown = display_path(chunk.path, files=files, openable=False)
+        if shown.is_absolute():
+            root = self.root_path.resolve()
+            return display_path(chunk.path, root, files, openable=False)
+        return shown
+
+    def _show_rows(self, keep: int | None) -> None:
+        """Fill the list from the current results, flat or grouped by file.
+
+        Highlight the result at *keep*, and preview it.
+        """
+        option_list = self.query_one(ResultList)
+        results = self._current_results
+        options: list[Option] = []
+        rows: list[int | None] = []
+        if self.grouped:
+            files: dict[Path, list[int]] = {}
+            for index, (chunk, _score) in enumerate(results):
+                files.setdefault(chunk.path, []).append(index)
+            for members in files.values():
+                if options:
+                    options.append(
+                        Option(Row(lambda width: Content("")), disabled=True)
+                    )
+                    rows.append(None)
+                shown = self._shown(results[members[0]].chunk)
+                options.append(
+                    Option(Row(group_heading(shown, len(members))), disabled=True)
+                )
+                rows.append(None)
+                for index in members:
+                    chunk, score = results[index]
+                    lay = group_item(
+                        self._tag(chunk),
+                        symbol_of(chunk),
+                        lines_of(chunk),
+                        score if self._scored else None,
+                    )
+                    options.append(Option(Row(lay)))
+                    rows.append(index)
+        else:
+            name_width = max((len(symbol_of(c)) for c, _ in results), default=0)
+            for index, (chunk, score) in enumerate(results):
+                lay = result_line(
+                    self._tag(chunk),
+                    symbol_of(chunk),
+                    f"{self._shown(chunk)}{first_line(chunk)}",
+                    score if self._scored else None,
+                    name_width,
+                )
+                options.append(Option(Row(lay)))
+                rows.append(index)
+        self._rows = rows
+        option_list.set_options(options)
+        if keep is not None and keep in rows:
+            option_list.highlighted = rows.index(keep)
+            self._update_preview(keep)
+
+    def _highlighted_result(self) -> int | None:
+        """Return the index of the highlighted result, or None."""
+        return self._result_at(self.query_one(ResultList).highlighted)
+
+    def _result_at(self, row: int | None) -> int | None:
+        """Return the index of the result that row *row* shows, or None."""
+        if row is None or not 0 <= row < len(self._rows):
+            return None
+        return self._rows[row]
+
     def _update_preview(self, index: int) -> None:
-        """Update the preview pane for the highlighted chunk."""
+        """Show the highlighted chunk in its file, with its lines marked."""
         pane = self._pane()
         if (
             pane is None
@@ -367,19 +697,27 @@ class IshApp(App[Match | None]):
         # A chunk with a place, such as a slide, has no lines of its file
         # to show. The session parses the file again for its text.
         parsed = self.session.text_of(chunk) if chunk.place is not None else None
-        code = parsed or load_text(
-            chunk, self.session.settings.encodings, self.session.files
+        around = (
+            Around(parsed, chunk.start_line, range(0))
+            if parsed
+            else load_around(chunk, self.session.settings.encodings, self.session.files)
         )
-        # Highlight with the chunk's own language so every parser renders right.
-        syntax = Syntax(
-            code,
-            chunk.language or "text",
-            theme=syntax_theme(self),
-            line_numbers=True,
-            start_line=chunk.start_line,
-            word_wrap=True,
+        pane.border_title = Content(f"{self._shown(chunk)}{chunk.location.render()}")
+        pane.border_subtitle = Content(
+            " ".join(
+                part for part in (self._tag(chunk).strip(), symbol_of(chunk)) if part
+            )
         )
-        pane.update(syntax)
+        pane.update(
+            Source(
+                around.text,
+                lexer_of(chunk),
+                syntax_theme(self),
+                around.first,
+                around.marked,
+                tint=not self.current_theme.ansi,
+            )
+        )
 
     @work(exclusive=True)
     async def do_search(self, query: str) -> None:
@@ -393,7 +731,7 @@ class IshApp(App[Match | None]):
         # this interface only needs to know whether words remain.
         text, _typed = parse_query(query)
         described = self.session.filters_of(query).describe()
-        self.sub_title = described
+        self._show_filters(described)
 
         if not self._index_ready and not self._stored_ready:
             # The index is still opening and held nothing before. It
@@ -413,13 +751,16 @@ class IshApp(App[Match | None]):
                 return
 
             # Search off the event loop, so the interface keeps drawing.
+            started = time.perf_counter()
             results = await self._off_loop(self._search_if_current, mine, query)
         except ValueError:
             # A half-typed expression is not an error to report.
             return
         if results is None:
             return
+        took = round((time.perf_counter() - started) * 1000)
         self._populate_results(results, show_scores=True)
+        self._show_count(f"{len(results)} · {took} ms")
 
     def _off_loop(self, function, *arguments):
         """Run *function* on the search thread, keeping the interface live."""
@@ -457,37 +798,71 @@ class IshApp(App[Match | None]):
         self, event: OptionList.OptionHighlighted
     ) -> None:
         """Update preview pane when user navigates the results list."""
-        if event.option_index is not None:
-            self._update_preview(event.option_index)
+        index = self._result_at(event.option_index)
+        if index is not None:
+            self._update_preview(index)
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
         """Return the selected chunk and exit."""
-        self._choose(event.option_index)
+        self._choose(self._result_at(event.option_index))
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         """Choose the highlighted result when the user presses enter."""
-        self._choose(self.query_one(OptionList).highlighted)
+        self._choose(self._highlighted_result())
 
     def action_move(self, delta: int) -> None:
-        """Move the highlight without taking focus from the query field."""
-        option_list = self.query_one(OptionList)
-        if not option_list.option_count:
+        """Move the highlight without taking focus from the query field.
+
+        Step over the heading of a file, which is no result.
+        """
+        option_list = self.query_one(ResultList)
+        results = [row for row, index in enumerate(self._rows) if index is not None]
+        if not results or not option_list.option_count:
             return
-        current = option_list.highlighted or 0
-        target = max(0, min(option_list.option_count - 1, current + delta))
+        current = option_list.highlighted
+        at = results.index(current) if current in results else 0
+        target = results[max(0, min(len(results) - 1, at + delta))]
         option_list.highlighted = target
-        self._update_preview(target)
+        if delta < 0 and self.grouped:
+            self._show_heading(target)
+        self._update_preview(self._rows[target] or 0)
+
+    def _show_heading(self, row: int) -> None:
+        """Keep the heading of the file of *row* in view, above it.
+
+        Each row of the list is one line, so a row is its own line. A
+        grouped list starts each file with its heading, a row of no result.
+        """
+        heading = row
+        while self._rows[heading] is not None:
+            heading -= 1
+        option_list = self.query_one(ResultList)
+        if option_list.scroll_offset.y > heading:
+            option_list.scroll_to(y=heading, animate=False, immediate=True)
+
+    def action_group(self) -> None:
+        """Show the results grouped by file, or as a flat list."""
+        self._grouped = not self.grouped
+        self._show_keys()
+        if self._current_results:
+            self._show_rows(self._highlighted_result())
+
+    def action_toggle_preview(self) -> None:
+        """Hide the preview, so the list takes every row, or show it again."""
+        self._preview_shown = not self._preview_shown
+        pane = self.query_one("#preview-pane")
+        pane.set_class(not self._preview_shown, "hidden")
+        self._show_keys()
 
     def action_cycle_theme(self) -> None:
         """Draw in the next registered theme, and name it.
 
-        The choice lasts for this run. `tui_theme` says which theme the
-        next run starts in, so a picker never writes to a file the user
-        owns.
+        The picker keeps the theme as it ends, so the next picker and
+        chat start in it.
         """
-        next_theme(self)
+        self._themes.step()
         # The preview reads its colors as it is built, so build it again.
-        self._update_preview(self.query_one(OptionList).highlighted or 0)
+        self._update_preview(self._highlighted_result() or 0)
 
     def action_complete(self) -> None:
         """Finish the filter word the query ends in, and name the rest.
@@ -506,7 +881,29 @@ class IshApp(App[Match | None]):
         if choices:
             self.notify("  ".join(choices), title="Complete")
 
+    def exit(
+        self,
+        result: Match | None = None,
+        return_code: int = 0,
+        message: Any | None = None,
+    ) -> None:
+        """Keep the theme the person chose, then end the picker.
+
+        ``theme_failure`` then holds why the theme could not be kept.
+        """
+        self.theme_failure = self._themes.keep()
+        super().exit(result, return_code, message)
+
     def _choose(self, index: int | None) -> None:
         """Exit with the result at *index*, if there is one."""
         if index is not None and 0 <= index < len(self._current_results):
             self.exit(self._current_results[index])
+
+
+def _home(path: Path) -> str:
+    """Return *path* with the home directory written as ``~``."""
+    try:
+        inside = path.relative_to(Path.home())
+    except ValueError:
+        return str(path)
+    return "~" if inside == Path() else f"~/{inside}"
