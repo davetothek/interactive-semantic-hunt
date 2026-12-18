@@ -30,6 +30,23 @@ TITLES = {WINDOW: "Window"}
 # The choices of an option whose values the settings cannot list.
 CHOICES = {"gui_code_style": ["", *theme.CODE_STYLES]}
 
+# A scheme shows a swatch of its colors before its name, in the list and
+# in the field. The CSS of the theme colors each swatch.
+_SWATCH = (
+    f"<span :class=\"'{theme.SWATCH_CLASS} {theme.SWATCH_CLASS}-' + props.opt.label\">"
+    "</span>"
+)
+SCHEME_OPTION = (
+    '<q-item v-bind="props.itemProps">'
+    f'<q-item-section side style="min-width: 0">{_SWATCH}</q-item-section>'
+    "<q-item-section>{{ props.opt.label }}</q-item-section>"
+    "</q-item>"
+)
+SCHEME_SELECTED = (
+    f'<span class="row items-center no-wrap q-gutter-x-sm">{_SWATCH}'
+    "<span>{{ props.opt.label }}</span></span>"
+)
+
 
 class SettingsView:
     """Show each option the person can edit, and write each change."""
@@ -129,6 +146,9 @@ class SettingsView:
                         .classes("w-56")
                         .mark(f"setting-{f.name}")
                     )
+                    if f.name == "gui_scheme":
+                        self._widgets[f.name].add_slot("option", SCHEME_OPTION)
+                        self._widgets[f.name].add_slot("selected-item", SCHEME_SELECTED)
                 else:
                     self._texts[f.name] = config.shown(current)
                     field = (

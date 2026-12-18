@@ -8,6 +8,14 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Changed
+
+- The window of `ish gui` has a new default scheme, `ish`: Paper in the
+  light mode and Ink in the dark mode. Buttons, fields, menus, and tabs
+  are flat and rounded, labels keep their case, and a marked row shows a
+  soft tint. The other schemes take the same look, and the scheme list
+  in Settings shows a swatch of each.
+
 ## 0.20.0 - 2026-12-17
 
 ### Changed
