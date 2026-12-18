@@ -286,16 +286,44 @@ out is left out. A server parses its whole tree when it starts, so its
 glossary covers the tree. A local answer knows the acronyms that the
 chunks it read define.
 
-The answer is Markdown. A terminal shows it rendered: a table with its
-columns in line, lists, quotes, and each source as a link that opens with
-a click. Each citation is the number of its source, and it opens that
-source. A pipe or a file always gets the Markdown, and `--brief` stays
+The answer is Markdown. A terminal shows it rendered, in 80 columns or
+less, also on a wider terminal: a table with its columns in line, lists,
+and quotes. The question shows after `❯`, and each heading has a thin
+rule to the edge. Each citation is the number of its source, in the
+accent of the theme, and a click on it opens that source:
+
+```text
+❯ how do I trigger a software reset
+
+Short answer: write 0x01 to CTRL_CMD, then 0x1 to CTRL_GO. [1] [2]
+
+Procedure ──────────────────────────────────────────────────────────────────────
+ 1 Set CTRL_CMD to 0x01, the software reset command. [1]
+ 2 Set CTRL_GO to 0x1 to trigger it. [1] [3]
+
+Sources · 3 cited from 2 files: 2 doc, 1 test ──────────────────────────────────
+[1,3] spec/startup.adoc:329  Reset By Communication · Reset Values           doc
+[2]   tests/reset.yaml:21  Verify Reset By Communication                    test
+```
+
+The sources show one line for each file: the numbers of its sources, the
+file at the first line of its first source, the symbols, and the type. A
+click on the file opens it. When the symbols do not fit, the line counts
+them, such as `3 tests`, or leaves them out. A path too long for the
+line loses its middle, and keeps its file name and line. The heading of
+the sources counts the sources, their files, and their types.
+`--source-list full`, or `source_list = "full"` in the configuration,
+shows each source on lines of its own, with its type, its heading, and
+its directory.
+
+A pipe or a file always gets the Markdown, and `--brief` stays
 plain text. `--no-render` shows the Markdown on a terminal too, so text
 copied from the terminal is the text of the answer. Set `render = false`
 in the configuration to show the Markdown every time, and `--render`
 turns rendering on for one question. With `--color never`, or
-`NO_COLOR=1`, a rendered answer keeps its layout, takes no style, and
-prints each URL beside its label.
+`NO_COLOR=1`, a rendered answer keeps its layout and takes no style. A
+citation is its number alone, a line of the sources names its file, and
+a full list of sources prints each URL beside its label.
 
 `render_theme`, in the config file or as `--render-theme NAME`, sets the
 styles of a rendered answer:
@@ -315,8 +343,21 @@ render_theme = "accent"
 on a light terminal and on a dark one. ish reports a name that no theme
 answers to, and uses `quiet`.
 
-After a blank line, stderr shows where the time and the tokens went, stage
-by stage, in grey, and the version of ish:
+After a blank line under a rendered answer, stderr shows two grey lines.
+The first gives the time, the model, the chunks the answer read, and the
+cost. A narrow terminal shows it without the tip about `--timing`. The
+second gives the command that goes on with the answer as a chat, when
+`keep_chats` is on:
+
+```text
+34.6 s · claude-sonnet-5-5 · read 9 chunks · $0.036  --timing for the table
+Follow up: ish chat --continue
+```
+
+`--timing`, or `timing = true` in the configuration, shows a table in
+its place. The table tells where the time and the tokens went, stage by
+stage, and ends with the version of ish. A pipe, `--no-render`, and
+`--brief` always get the table:
 
 ```text
 stage    time  model                  in    out
@@ -597,6 +638,8 @@ builds a language model and sends no text anywhere.
 | `--color WHEN` | Color the logs, the timing table, and a rendered answer: `auto` (a terminal, unless `NO_COLOR` is set), `always`, or `never` |
 | `--render`, `--no-render` | Render an answer of `ish ask` or `ish chat` on a terminal (default: on). A pipe always gets the Markdown |
 | `--render-theme NAME` | Theme of a rendered answer: `quiet`, `accent`, `glow`, or `rich` (default: `quiet`) |
+| `--source-list {compact,full}` | Sources of a rendered answer of `ish ask`: one line for each file, or each source on lines of its own (default: `compact`) |
+| `--timing`, `--no-timing` | Show the table of time and tokens, and the version, under a rendered answer of `ish ask` (default: off) |
 | `--limit N` | Maximum search results |
 | `--ignore DIR ...` | Directory names to skip (default `.git .venv venv __pycache__`) |
 | `--include REGEX ...` | Index only paths matching these patterns, anchored at the tree root |

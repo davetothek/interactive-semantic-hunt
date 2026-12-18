@@ -9,9 +9,10 @@ import pytest
 
 from ish.application.answer import Answer, AnswerBlock, AnswerPart, AnswerRow
 from ish.domain.chunk import Chunk
+from ish.interfaces import format as fmt
 from ish.interfaces.cli import terminal as term
 from ish.interfaces.cli.terminal import GREY, THEMES, grey, rendered
-from ish.interfaces.format import format_answer
+from ish.interfaces.format import SourceLine, SourceList, format_answer
 
 SOURCE = Chunk(
     path=Path("/docs/spec/a.adoc"),
@@ -334,3 +335,382 @@ class TestAskTheTerminal:
 
         monkeypatch.setitem(sys.modules, "termios", None)
         assert term.background_reply() is None
+
+
+def _plain(text: str) -> str:
+    """Return *text* with no escape code of a style or a link."""
+    return re.sub(r"\033\[[0-9;]*m|\033\]8;[^\033]*\033\\", "", text)
+
+
+def _source(number: int, path: str, where: str, symbol: str, kind: str) -> SourceLine:
+    """Return one source of a list, with a link to its file."""
+    return SourceLine(number, path, where, symbol, kind, f"file:///r/{path}#L{where}")
+
+
+# Five sources of three files, as an answer of `ish ask` cites them.
+SOURCES = SourceList(
+    True,
+    (
+        _source(1, "docs/how.md", ":3", "The gate", "doc"),
+        _source(2, "src/rank.py", ":1", "rank", "code"),
+        _source(
+            3, "tests/test_rank.py", ":1", "test_no_lexical_hit_keeps_order", "test"
+        ),
+        _source(
+            4, "tests/test_rank.py", ":5", "test_prose_asks_the_vector_half", "test"
+        ),
+        _source(5, "docs/how.md", ":7", "Fusion", "doc"),
+    ),
+)
+
+ROOT = Path("/r")
+
+
+def _chunk(path: str, symbol: str | None, start: int = 1) -> Chunk:
+    """Return a chunk of the file *path* under ``/r``."""
+    return Chunk(ROOT / path, "x", "section", "markdown", symbol, start, start + 4)
+
+
+def _kind(chunk: Chunk) -> str:
+    return "test" if "/tests/" in str(chunk.path) else "doc"
+
+
+def _drawn(answer: Answer, width: int = 80, color: bool = False, **named) -> str:
+    """Return *answer* as a terminal shows it, one line for each file of sources."""
+    kind_of = named.get("kind_of", _kind)
+    markdown, cited = fmt.answer_text(
+        answer, "q", lambda c: c.path.as_uri(), kind_of=kind_of, sources=False
+    )
+    listed = fmt.source_list(answer.covered, cited, lambda c: c.path.as_uri(), kind_of)
+    return term.compact(markdown, width=width, color=color, sources=listed)
+
+
+def _cited(*chunks: Chunk) -> Answer:
+    """Return an answer of one part that cites *chunks*."""
+    return Answer(
+        parts=(AnswerPart("Text", chunks),), covered=True, sources=tuple(chunks)
+    )
+
+
+class TestCompact:
+    """An answer of `ish ask` on a terminal, in 80 columns."""
+
+    def test_it_keeps_to_80_columns_on_a_wider_terminal(self) -> None:
+        lines = term.compact(_covered(), width=200, color=False).split("\n")
+        assert max(len(line) for line in lines) == 80
+
+    def test_it_keeps_to_a_narrower_terminal(self) -> None:
+        lines = term.compact(_covered(), width=60, color=False).split("\n")
+        assert "Registers " + "─" * 50 in lines
+        assert max(len(line) for line in lines) == 60
+
+    def test_the_question_is_one_line_after_the_prompt(self) -> None:
+        lines = term.compact(_covered(), width=80, color=False).split("\n")
+        assert lines[:2] == ["❯ how is it split", ""]
+
+    def test_a_long_question_wraps_under_itself(self) -> None:
+        question = " ".join(["word"] * 30)
+        lines = term.compact(f"# {question}\n", width=40, color=False).split("\n")
+        assert lines[0].startswith("❯ word") and lines[1].startswith("  word")
+        assert all(len(line) <= 40 for line in lines)
+
+    def test_a_streamed_question_keeps_one_blank_line_below_it(self) -> None:
+        assert term.compact("# q\n", width=80, color=False) == "❯ q\n"
+
+    def test_a_piece_starts_with_no_blank_line(self) -> None:
+        # The piece before it ends with one.
+        assert term.compact("\n\nIt resets.\n", width=80, color=False) == (
+            "It resets.\n"
+        )
+
+    def test_a_heading_has_a_thin_rule_and_its_text_right_below(self) -> None:
+        lines = term.compact(_covered(), width=80, color=False).split("\n")
+        at = lines.index("Registers " + "─" * 70)
+        assert lines[at + 1].strip()
+
+    def test_a_heading_too_long_for_a_rule_stands_alone(self) -> None:
+        heading = "x" * 79
+        assert term.compact(f"### {heading}", width=80, color=False) == heading
+
+    def test_a_heading_at_the_end_of_a_piece_is_drawn(self) -> None:
+        assert term.compact("### End", width=20, color=False) == "End " + "─" * 16
+
+    def test_the_question_takes_the_accent_of_the_theme(self) -> None:
+        quiet = term.compact("# q\n", width=80, color=True)
+        glow = term.compact("# q\n", width=80, color=True, theme="glow")
+        assert "\033[1;34m❯ q" in quiet
+        assert "\033[1;34m" not in glow and "❯ q" in glow
+
+    def test_without_color_it_holds_no_escape_code(self) -> None:
+        out = term.compact(_covered(), width=80, color=False)
+        assert ESCAPE not in out and "[1]" in out
+
+
+class TestCompactCitations:
+    def test_a_citation_opens_the_url_its_number_links(self) -> None:
+        out = term.compact("It resets. [^1]", width=80, color=True, links={1: URL})
+        assert "\033]8;id=" in out and f";{URL}\033\\" in out
+        assert _plain(out) == "It resets. [1]"
+
+    def test_a_citation_opens_a_source_the_piece_lists(self) -> None:
+        out = term.compact(_covered(), width=80, color=True)
+        summary = next(line for line in out.split("\n") if "Short answer" in line)
+        assert f";{URL}\033\\" in summary
+
+    def test_a_citation_opens_the_url_of_its_source(self) -> None:
+        out = term.compact("It works. [^2]", width=80, color=True, sources=SOURCES)
+        assert ";file:///r/src/rank.py#L:1\033\\" in out.split("\n")[0]
+
+    def test_without_color_a_citation_is_its_number(self) -> None:
+        out = term.compact("It resets. [^1]", width=80, color=False, links={1: URL})
+        assert out == "It resets. [1]"
+
+
+class TestCompactSources:
+    def test_one_line_for_each_file_under_a_heading_that_counts_them(self) -> None:
+        lines = term.compact("", width=80, color=False, sources=SOURCES).split("\n")
+        heading = "Sources · 5 cited from 3 files: 2 doc, 1 code, 2 test"
+        assert lines[0] == f"{heading} " + "─" * (79 - len(heading))
+        # The numbers take one column, so the files line up.
+        assert [line[:6] for line in lines[1:]] == ["[1,5] ", "[2]   ", "[3-4] "]
+        assert [line.split()[:2] for line in lines[1:]] == [
+            ["[1,5]", "docs/how.md:3"],
+            ["[2]", "src/rank.py:1"],
+            ["[3-4]", "tests/test_rank.py:1"],
+        ]
+        assert lines[1].split()[2:] == ["The", "gate", "·", "Fusion", "doc"]
+        assert all(len(line) == 80 for line in lines)
+
+    def test_the_sources_follow_the_text_after_a_blank_line(self) -> None:
+        out = term.compact("It resets. [^1]\n", width=80, color=False, sources=SOURCES)
+        assert out.split("\n")[:3] == ["It resets. [1]", "", out.split("\n")[2]]
+        assert out.split("\n")[2].startswith("Sources · 5 cited")
+
+    def test_symbols_that_do_not_fit_are_counted(self) -> None:
+        lines = term.compact("", width=72, color=False, sources=SOURCES).split("\n")
+        assert lines[3].split()[2:] == ["2", "tests", "test"]
+
+    def test_one_symbol_that_does_not_fit_is_left_out(self) -> None:
+        one = SourceList(True, SOURCES.lines[2:3])
+        row = term.compact("", width=50, color=False, sources=one).split("\n")[1]
+        assert row.split() == ["[3]", "tests/test_rank.py:1", "test"]
+        assert "…" not in row
+
+    def test_a_narrow_row_counts_or_leaves_out_its_symbols(self) -> None:
+        lines = term.compact("", width=40, color=False, sources=SOURCES).split("\n")
+        assert lines[-1].split() == ["[3-4]", "tests/test_rank.py:1", "test"]
+        assert all(len(line) <= 40 for line in lines)
+
+    def test_a_long_path_is_cut_in_its_middle(self) -> None:
+        path = "very/" + "long_directory_name/" * 4 + "file_with_a_long_name.py"
+        one = SourceList(True, (_source(1, path, ":12", "run", "code"),))
+        row = term.compact("", width=60, color=False, sources=one).split("\n")[1]
+        assert row.startswith("[1] very/long_directory_")
+        assert "…/file_with_a_long_name.py:12" in row and row.endswith("code")
+        assert len(row) == 60
+
+    def test_a_file_name_too_long_for_its_type_leaves_out_the_type(self) -> None:
+        name = "a_file_name_that_takes_the_whole_line.py"
+        one = SourceList(True, (_source(1, f"src/{name}", ":3", "run", "code"),))
+        row = term.compact("", width=44, color=False, sources=one).split("\n")[1]
+        assert row == "[1] …" + f"{name}:3"[-39:]
+
+    def test_a_file_name_wider_than_the_line_keeps_its_end(self) -> None:
+        name = "x" * 60 + ".py"
+        one = SourceList(True, (_source(1, name, ":3", "run", ""),))
+        row = term.compact("", width=40, color=False, sources=one).split("\n")[1]
+        assert row == "[1] …" + "x" * 30 + ".py:3"
+
+    def test_the_place_links_to_the_first_source_of_its_file(self) -> None:
+        out = term.compact("", width=80, color=True, sources=SOURCES)
+        row = next(line for line in out.split("\n") if "how.md" in line)
+        assert ";file:///r/docs/how.md#L:3\033\\" in row
+        assert "#L:7" not in row
+
+    def test_the_closest_sources_are_counted_as_found_not_cited(self) -> None:
+        closest = SourceList(False, SOURCES.lines[:1])
+        out = term.compact("", width=80, color=False, sources=closest)
+        assert out.startswith("Closest sources · 1 from 1 file: 1 doc ─")
+
+    def test_a_source_with_no_link_has_none(self) -> None:
+        one = SourceList(True, (SourceLine(1, "a.md", ":1", "A", "doc", ""),))
+        row = term.compact("", width=40, color=True, sources=one).split("\n")[1]
+        assert _plain(row) == "[1] a.md:1  A" + " " * 24 + "doc"
+        assert "\033]8;" not in row
+
+    def test_a_page_is_a_place(self) -> None:
+        one = SourceList(True, (SourceLine(1, "spec.pdf", "#page=3", "", "doc", ""),))
+        row = term.compact("", width=80, color=False, sources=one).split("\n")[1]
+        assert row.split() == ["[1]", "spec.pdf#page=3", "doc"]
+
+    def test_no_sources_draw_no_heading(self) -> None:
+        empty = SourceList(True, ())
+        assert term.compact("Text.", width=80, color=False, sources=empty) == "Text."
+
+    def test_full_lists_each_source_as_rendered_does(self) -> None:
+        lines = term.compact(_covered(), width=80, color=False).split("\n")
+        at = next(n for n, line in enumerate(lines) if line.startswith("Sources"))
+        assert lines[at] == "Sources " + "─" * 72
+        assert lines[at + 1 : at + 4] == [
+            f" 1 a.adoc:12-27 ({URL})",
+            "   Overview › Exposure",
+            "   /docs/spec/",
+        ]
+
+
+class TestASectionNamedSourcesKeepsItsText:
+    """A model may head a section "Sources". The list of sources is apart."""
+
+    def test_the_section_and_its_prose_show(self) -> None:
+        source = _chunk("docs/pll.md", "PLL")
+        blocks = (
+            AnswerBlock("summary", parts=(AnswerPart("Two inputs.", (source,)),)),
+            AnswerBlock(
+                "prose",
+                heading="Sources",
+                parts=(AnswerPart("The PLL takes the crystal.", (source,)),),
+            ),
+        )
+        answer = Answer(
+            parts=tuple(p for b in blocks for p in b.parts),
+            covered=True,
+            sources=(source,),
+            blocks=blocks,
+        )
+        lines = _drawn(answer).split("\n")
+        at = lines.index("Sources " + "─" * 72)
+        assert lines[at + 1] == "The PLL takes the crystal. [1]"
+        assert lines[-1].startswith("[1] /r/docs/pll.md:1  PLL")
+
+
+class TestAHashInAFileName:
+    """Two files whose names differ after a ``#`` stay two files."""
+
+    def test_each_file_keeps_its_line_and_its_link(self) -> None:
+        one, two = _chunk("docs/e#1.md", "One"), _chunk("docs/e#2.md", "Two", 7)
+        out = _drawn(_cited(one, two), color=True)
+        rows = [_plain(line) for line in out.split("\n")[-2:]]
+        assert [row.split()[:2] for row in rows] == [
+            ["[1]", "/r/docs/e#1.md:1"],
+            ["[2]", "/r/docs/e#2.md:7"],
+        ]
+        assert f";{two.path.as_uri()}\033\\" in out.split("\n")[-1]
+
+
+class TestABracketInAFileName:
+    """A file name with brackets shows as a line, not as raw Markdown."""
+
+    def test_the_file_has_its_line(self) -> None:
+        out = _drawn(_cited(_chunk("docs/f[1].md", "Bracket file")))
+        assert out.split("\n")[-1].split() == [
+            "[1]",
+            "/r/docs/f[1].md:1",
+            "Bracket",
+            "file",
+            "doc",
+        ]
+
+
+class TestAnEmptyKind:
+    """A source with no type shows no type, and a heading with " · " stays whole."""
+
+    def test_the_heading_counts_no_type_and_the_symbol_is_whole(self) -> None:
+        source = _chunk("docs/a.md", "Intro · Overview")
+        lines = _drawn(_cited(source), kind_of=lambda chunk: "").split("\n")
+        assert lines[-2].startswith("Sources · 1 cited from 1 file ─")
+        assert lines[-1] == "[1] /r/docs/a.md:1  Intro · Overview"
+
+    def test_a_chunk_with_no_name_shows_no_symbol(self) -> None:
+        lines = _drawn(_cited(_chunk("docs/a.md", None))).split("\n")
+        assert lines[-1].split() == ["[1]", "/r/docs/a.md:1", "doc"]
+        assert "anonymous" not in lines[-1]
+
+
+class TestNoLineIsWiderThanTheTerminal:
+    """Each line keeps to the width, counted in cells, at 40 to 200 columns."""
+
+    QUESTION = (
+        "日本語の質問はどのようにウォッチドッグタイマーがボードをリセットするか"
+        "についてです。とても長い質問です。"
+    )
+
+    def _answer(self) -> Answer:
+        files = [f"src/pkg{i}/mod.py" for i in range(9)] + [
+            "tests/unit/test_x.py",
+            "docs/ünïcode-日本語.md",
+            "very/" + "long_directory_name/" * 6 + "file_with_a_long_name.py",
+        ]
+        chunks = [
+            _chunk(files[i % 12], None if i == 3 else f"見出し_{i}", i + 1)
+            for i in range(15)
+        ]
+        heading = (
+            "How the watchdog timer resets the board when the firmware stops "
+            "feeding it during the boot sequence"
+        )
+        blocks = (
+            AnswerBlock("summary", parts=(AnswerPart("日本語の答え。", chunks[:8]),)),
+            AnswerBlock(
+                "prose", heading=heading, parts=(AnswerPart("Text.", chunks[8:]),)
+            ),
+        )
+        return Answer(
+            parts=tuple(p for b in blocks for p in b.parts),
+            covered=True,
+            sources=tuple(chunks),
+            blocks=blocks,
+        )
+
+    @pytest.mark.parametrize("width", [40, 60, 80, 200])
+    def test_each_line_fits(self, width: int) -> None:
+        from rich.cells import cell_len
+
+        answer = self._answer()
+        markdown, cited = fmt.answer_text(
+            answer,
+            self.QUESTION,
+            lambda c: c.path.as_uri(),
+            kind_of=_kind,
+            sources=False,
+        )
+        listed = fmt.source_list(True, cited, lambda c: c.path.as_uri(), _kind)
+        for color in (False, True):
+            out = term.compact(markdown, width=width, color=color, sources=listed)
+            lines = [_plain(line) for line in out.split("\n")]
+            assert max(cell_len(line) for line in lines) <= min(width, 80)
+        assert lines[0].startswith("❯ 日本語") and lines[1].startswith("  ")
+
+    def test_a_long_heading_wraps_and_rules_its_last_line(self) -> None:
+        heading = "word " * 12
+        lines = term.compact(f"### {heading}", width=40, color=False).split("\n")
+        assert lines[0] == "word word word word word word word word"
+        assert lines[1] == "word word word word " + "─" * 20
+
+
+class TestFittedFooter:
+    LINE = "12.9 s · claude-sonnet-5-5 · read 9 chunks · $0.036"
+
+    def test_the_tip_follows_when_it_fits(self) -> None:
+        assert term.fitted_footer(self.LINE, 200) == (
+            f"{self.LINE}  --timing for the table"
+        )
+
+    def test_the_tip_goes_first(self) -> None:
+        assert term.fitted_footer(self.LINE, 60) == self.LINE
+
+    def test_the_line_is_cut_at_the_edge(self) -> None:
+        assert term.fitted_footer(self.LINE, 20) == self.LINE[:19] + "…"
+
+
+class TestNumbers:
+    @pytest.mark.parametrize(
+        ("numbers", "shown"),
+        [
+            ([2], "[2]"),
+            ([6, 1], "[1,6]"),
+            ([3, 4, 5], "[3-5]"),
+            ([7, 1, 3, 4], "[1,3-4,7]"),
+        ],
+    )
+    def test_a_run_of_numbers_shows_its_ends(self, numbers, shown) -> None:
+        assert term._numbers(numbers) == shown
