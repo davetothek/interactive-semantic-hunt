@@ -7,6 +7,7 @@ tests free of a model and a daemon.
 
 import asyncio
 import json
+import os
 import sys
 import threading
 import time
@@ -314,6 +315,28 @@ def simulate(
 def server(tree: Path = Path("/tree"), **status: Any) -> heartbeat.Status:
     """Return the status of a live ish-serve that keeps *tree*."""
     return heartbeat.Status(tree=tree, pid=1, updated=time.time(), **status)
+
+
+def at_step(tree: Path, step: Progress, **status: Any) -> heartbeat.Status:
+    """Return the status of a live ish-serve of *tree* at *step* of its refresh."""
+    return server(
+        tree,
+        refreshing=str(step),
+        stage=step.stage,
+        done=step.done,
+        total=step.total,
+        step_tree=step.tree,
+        **status,
+    )
+
+
+def serve(tree: Path, **status: Any) -> heartbeat.Status:
+    """Write the status file of a live ish-serve of *tree*, as the server does."""
+    written = heartbeat.Status(
+        tree=tree, pid=os.getpid(), updated=time.time(), **status
+    )
+    heartbeat.write(heartbeat.status_for(tree), written)
+    return written
 
 
 async def ready(window: app.Window) -> None:
@@ -2396,11 +2419,11 @@ class TestService:
                 return super().state()
 
         async def test(user: User, window: app.Window) -> None:
-            await window.trees_view._tick()
+            await window.trees_view.tick()
             assert reads == []
             window.tabs.set_value("trees")
             before = len(reads)
-            await window.trees_view._tick()
+            await window.trees_view.tick()
             assert len(reads) > before
 
         simulate(FakeSession(), test, home, service_manager=Counted())
@@ -3432,6 +3455,38 @@ class TestRail:
 
         simulate(FakeSession(settings=settings), test, tmp_path)
 
+    def test_settings_show_a_view_that_is_gone_as_where_it_went(
+        self, tmp_path: Path
+    ) -> None:
+        settings = replace(Settings(), gui_view="service")
+
+        async def test(user: User, window: app.Window) -> None:
+            assert window.settings_view._widgets["gui_view"].value == "trees"
+
+        simulate(FakeSession(settings=settings), test, tmp_path)
+
+    def test_each_button_with_no_text_has_a_name(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            assert window.gear.props["aria-label"] == "Settings"
+            assert window.toggle.props["aria-label"] == "Theme"
+            (more,) = user.find(marker="tree-menu").elements
+            assert more.props["aria-label"] == "More for tree"
+            (keep,) = user.find(marker="keep").elements
+            assert keep.props["aria-label"] == "Keep tree current"
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_a_long_path_keeps_the_name_of_the_tree(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        session.path = Path("/srv/" + "a-very-long-folder/" * 4 + "core-of-the-tree")
+
+        async def test(user: User, window: app.Window) -> None:
+            shown = window.place.text
+            assert shown.startswith("…") and shown.endswith("/core-of-the-tree")
+            assert len(shown) <= app.PLACE_CELLS
+
+        simulate(session, test, tmp_path)
+
     def test_settings_offer_no_view_that_is_gone(self) -> None:
         from ish.settings import choices_of
 
@@ -3460,9 +3515,12 @@ class TestSetupFlow:
 
         async def test(user: User, window: app.Window) -> None:
             assert not state.exists()
+            # No tree is set up yet, so the status line hides.
+            assert not window.footer.value
             user.find(marker="setup-done").click()
             assert window.tabs.value == "search"
             assert window.rail.visible
+            assert window.footer.value
             assert gui_state.load(state).view == "search"
 
         simulate(FakeSession(), test, tmp_path, first_run=True)
@@ -3526,6 +3584,8 @@ class TestFreshPill:
             report = window.trees_view._progress(loop, Path("/tree"))
             report(Progress(EMBED, done=1, total=2))
             await asyncio.sleep(0.05)
+            # The pill shows the step at the next tick.
+            await window.trees_view.tick()
             await user.should_see("Embedding 1 of 2", marker="fresh-label")
             await user.should_see("Embedded 1 of 2 chunks...", marker="status")
 
@@ -3669,8 +3729,8 @@ class TestTreeRows:
             session.path = tree
             session.servers = {tree: None}
             if tree == trees["embedding"]:
-                doing = "Embedded 312 of 488 chunks, about 3 min left"
-                session.servers = {tree: server(tree, refreshing=doing)}
+                step = Progress(EMBED, 312, 488).within(tree, 1, 1)
+                session.servers = {tree: at_step(tree, step)}
             made.append(session)
             return session
 
@@ -3774,7 +3834,9 @@ class TestTreeRows:
             with user:
                 await window.trees_view.keep(trees["kept"], True)
             assert services.served() == [trees["kept"]]
-            await user.should_see("Kept current", marker="keep")
+            switches = sorted(user.find(marker="keep").elements, key=lambda e: e.id)
+            assert [s.value for s in switches] == [False, True]
+            assert window.settings_view._texts["serve_trees"] == str(trees["kept"])
             with user:
                 await window.trees_view.keep(trees["kept"], False)
             assert services.served() == []
@@ -3812,32 +3874,190 @@ class TestTreeRows:
             open_session=self.opener(trees, made),
         )
 
-    def test_the_view_reads_a_tree_again_while_it_refreshes(
+    def test_a_refresh_that_starts_and_ends_while_trees_shows(
         self, tmp_path: Path, trees: dict[str, Path]
     ) -> None:
+        """A tree up to date showed no refresh of its server until Trees opened."""
+        tree = trees["kept"]
+        serve(tree, last_finished=time.time() - 60)
+        gui_state.save(
+            tmp_path / "state" / "gui.json", gui_state.State(trees=[str(tree)])
+        )
+        made: list[FakeSession] = []
+
+        def open_session(path: Path) -> FakeSession:
+            session = FakeSession()
+            session.path = path
+            session.servers = {path: heartbeat.read(heartbeat.status_for(path))}
+            made.append(session)
+            return session
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            view = window.trees_view
+            await view.show_trees()
+            await user.should_see("Up to date", marker="fresh")
+            opened = len(made)
+            # The tick reads the status files, and opens no session.
+            await view.tick()
+            assert len(made) == opened
+            serve(tree, last_finished=time.time() - 60, refreshing="starting")
+            await view.tick()
+            await user.should_see("Refreshing", marker="fresh")
+            step = Progress(EMBED, 3, 9).within(tree, 1, 1)
+            serve(
+                tree,
+                last_finished=time.time() - 60,
+                refreshing=str(step),
+                stage=step.stage,
+                done=step.done,
+                total=step.total,
+                step_tree=tree,
+            )
+            await view.tick()
+            await user.should_see("Embedding 3 of 9", marker="fresh")
+            assert len(made) == opened
+            # A refresh that ends changes what the index holds: read it.
+            serve(tree, last_finished=time.time())
+            await view.tick()
+            assert len(made) == opened + 1
+            await user.should_see("Up to date", marker="fresh")
+            await user.should_not_see("Embedding 3 of 9")
+
+        simulate(FakeSession(), test, tmp_path, open_session=open_session)
+
+    def test_a_folder_that_is_gone_can_be_forgotten(
+        self, tmp_path: Path, trees: dict[str, Path]
+    ) -> None:
+        gone = tmp_path / "gone"
+        gui_state.save(
+            tmp_path / "state" / "gui.json", gui_state.State(trees=[str(gone)])
+        )
         made: list[FakeSession] = []
 
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
             view = window.trees_view
-            await view._tick()
-            assert made == []
             window.tabs.set_value("trees")
             await view.show_trees()
-            await asyncio.sleep(0.1)
-            # Nothing moves, so a tick reads the service alone.
-            before = len(made)
-            await view._tick()
-            assert len(made) == before
-            window.trees.append(str(trees["embedding"]))
-            await view.show_trees()
-            before = len(made)
-            await view._tick()
-            assert len(made) > before
+            await user.should_see("Folder is gone", marker="fresh")
+            # The gone tree offers no build and no refresh, only to forget it.
+            await user.should_not_see(marker="build-index")
+            assert len(user.find(marker="tree-refresh").elements) == 1
+            assert made == []
+            user.find(marker="tree-forget").click()
+            assert str(gone) not in window.trees
+            assert (
+                str(gone) not in gui_state.load(tmp_path / "state" / "gui.json").trees
+            )
+            await user.should_not_see("Folder is gone")
 
-        simulate(
-            FakeSession(),
-            test,
-            tmp_path,
-            open_session=self.opener(trees, made),
+        simulate(FakeSession(), test, tmp_path, open_session=self.opener(trees, made))
+
+    def test_a_folder_that_is_gone_shows_at_the_tick(
+        self, tmp_path: Path, trees: dict[str, Path]
+    ) -> None:
+        gui_state.save(
+            tmp_path / "state" / "gui.json",
+            gui_state.State(trees=[str(trees["empty"])]),
         )
+        made: list[FakeSession] = []
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            view = window.trees_view
+            await view.show_trees()
+            await user.should_see("No index yet", marker="fresh")
+            trees["empty"].rmdir()
+            await view.tick()
+            await user.should_see("Folder is gone", marker="fresh")
+            trees["empty"].mkdir()
+            await view.tick()
+            await user.should_not_see("Folder is gone")
+            await user.should_see("No index yet", marker="fresh")
+            # A folder gone at the read is read again when it comes back.
+            trees["empty"].rmdir()
+            await view.show_trees()
+            await user.should_see("Folder is gone", marker="fresh")
+            trees["empty"].mkdir()
+            opened = len(made)
+            await view.tick()
+            assert len(made) == opened + 1
+            await user.should_see("No index yet", marker="fresh")
+
+        simulate(FakeSession(), test, tmp_path, open_session=self.opener(trees, made))
+
+    def test_a_tree_that_cannot_be_read_waits_for_trees_to_show_again(
+        self, tmp_path: Path, trees: dict[str, Path]
+    ) -> None:
+        gui_state.save(
+            tmp_path / "state" / "gui.json",
+            gui_state.State(trees=[str(trees["broken"])]),
+        )
+        made: list[FakeSession] = []
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            view = window.trees_view
+            await view.show_trees()
+            await user.should_see("Cannot read", marker="fresh")
+            await view.tick()
+            await user.should_see("Cannot read", marker="fresh")
+
+        simulate(FakeSession(), test, tmp_path, open_session=self.opener(trees, made))
+
+
+class TestTheStatusLineFollowsTheServer:
+    """The pill of the status line moved only when Trees opened again."""
+
+    def test_the_pill_follows_a_refresh_while_search_shows(
+        self, tmp_path: Path
+    ) -> None:
+        session = FakeSession()
+        session.servers = {Path("/tree"): server(last_finished=time.time() - 60)}
+        statuses: list[int] = []
+        counted = session.status
+
+        def status() -> dict[str, object]:
+            statuses.append(1)
+            return counted()
+
+        session.status = status
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            assert window.tabs.value == "search"
+            await until(lambda: bool(statuses), "the status was never read")
+            await user.should_see("Up to date", marker="fresh-label")
+            read = len(statuses)
+            step = Progress(EMBED, 1, 2).within(Path("/tree"), 1, 1)
+            session.servers = {
+                Path("/tree"): at_step(
+                    Path("/tree"), step, last_finished=time.time() - 60
+                )
+            }
+            await window.trees_view.tick()
+            await user.should_see("Embedding 1 of 2", marker="fresh-label")
+            assert len(statuses) == read
+            # The refresh ends, so the window reads the count again.
+            session.servers = {Path("/tree"): server(last_finished=time.time())}
+            await window.trees_view.tick()
+            await until(lambda: len(statuses) > read, "the count was never read")
+            await user.should_see("Up to date", marker="fresh-label")
+
+        simulate(session, test, tmp_path)
+
+    def test_the_pill_of_a_server_side_stays_while_ticks_run(
+        self, tmp_path: Path
+    ) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            with user:
+                window.toggle_remote()
+            await user.should_see(
+                "On docs.example.invalid", marker="fresh-label", retries=20
+            )
+            await window.trees_view.tick()
+            await user.should_see("On docs.example.invalid", marker="fresh-label")
+
+        simulate(with_server(), test, tmp_path, connect=FakeRemote)

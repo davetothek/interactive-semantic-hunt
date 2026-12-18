@@ -101,7 +101,7 @@ the shell that installed it. Each tree that a service keeps waits for
 the embedding backend in turn, so a few large trees keep it busy.
 
 The Service card in Trees of `ish gui` does the same, and the switch
-Kept current of each tree adds it to `serve_trees`. `ish doctor` says
+Keep current of each tree adds it to `serve_trees`. `ish doctor` says
 whether the service runs.
 
 The server writes a status file under `$XDG_RUNTIME_DIR/ish/`, named after

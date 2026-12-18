@@ -94,17 +94,30 @@ class TestTheStatusFile:
         self, keeper: Keeper, tree: Path, monkeypatch
     ) -> None:
         monkeypatch.setattr(daemon, "WRITE_SECONDS", 0.0)
-        seen: list[str | None] = []
+        seen: list[heartbeat.Status | None] = []
 
         def talky(settings, root, on_progress=None, overrides=None, **kwargs):
             on_progress(Progress(READ, 3, 9).within(root, 1, 1))
-            status = heartbeat.read(keeper.status_path)
-            seen.append(None if status is None else status.refreshing)
+            seen.append(heartbeat.read(keeper.status_path))
             return [root]
 
         monkeypatch.setattr(bootstrap, "refresh_indexes", talky)
         keeper.refresh()
-        assert seen == [f"Refreshing 1 of 1: {tree.name}, Reading 3 of 9 files"]
+        (status,) = seen
+        assert status is not None
+        assert status.refreshing == (
+            f"Refreshing 1 of 1: {tree.name}, Reading 3 of 9 files"
+        )
+        # The same step as numbers, so a client reads no text for a bar.
+        assert (status.stage, status.done, status.total, status.step_tree) == (
+            READ,
+            3,
+            9,
+            tree,
+        )
+        after = heartbeat.read(keeper.status_path)
+        assert after is not None
+        assert (after.stage, after.done, after.total) == (None, 0, 0)
 
     def test_writes_while_progress_comes_in_are_bounded(
         self, keeper: Keeper, monkeypatch

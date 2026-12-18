@@ -208,8 +208,8 @@ READS = [
     # The option chosen in a list, and the button of this machine.
     pytest.param("primary", "panel", 4.5, id="primary-on-panel"),
     pytest.param("primary", "background", 4.5, id="primary-on-background"),
-    # The icon of the view shown, on its tint.
-    pytest.param("primary", "primary_tint", 3.0, id="active-tab-icon"),
+    # The label of the place shown, and the "open" pill, on their tint.
+    pytest.param("primary", "primary_tint", 4.5, id="primary-on-primary-tint"),
     # A link of an answer, and the button of a server.
     pytest.param("secondary", "panel", 4.5, id="secondary-on-panel"),
     pytest.param("secondary", "background", 4.5, id="secondary-on-background"),

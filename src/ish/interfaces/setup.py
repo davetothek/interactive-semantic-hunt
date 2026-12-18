@@ -2,7 +2,7 @@
 
 ``ish setup`` asks them on a terminal, ``ish setup --status --json`` says
 how each stands for a program such as the VS Code extension, and the
-Setup view of the window shows them. A command that finds the config
+Setup flow of the window shows them. A command that finds the config
 wrong, such as ``ish remote`` with no server, asks the step that fixes
 it.
 
