@@ -89,6 +89,10 @@ class Home(Protocol):
         """Return the chosen filters as the words a query writes them in."""
         ...
 
+    async def load_filters(self) -> None:
+        """Offer the types and labels the tree holds, and each value chosen."""
+        ...
+
     def set_remote(self, on: bool, *, keep: bool = True) -> None:
         """Read the server when *on*, or this machine, and search again."""
         ...

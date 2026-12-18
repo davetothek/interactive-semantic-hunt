@@ -7,7 +7,14 @@ its own. The chat is the ``Conversation`` the GUI holds too.
 
 The Type and Label filters offer what the tree holds. A type or label of
 the command line starts ticked, and the person can untick it: each
-question asks with what is ticked when it is asked.
+question asks with what is ticked when it is asked. The lists show the
+filters of the chat itself, so a tick and ``/type`` or ``/label`` change
+one state. The heading of the filters names them, ``/under`` too.
+
+``/retry`` and ``/edit`` answer in place of the last turn, and the window
+shows the new turn in its place. ``/edit`` puts the last question in the
+field, and Esc or an empty line cancels it. Each reply shows what it
+took below it.
 
 ``ish chat`` shows this when its input and its output are a terminal. A
 pipe gets the line mode of ``cli/chat.py``.
@@ -17,7 +24,7 @@ import asyncio
 import os
 import shlex
 import subprocess
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any
@@ -28,6 +35,7 @@ from textual.app import App, ComposeResult, SuspendNotSupported
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.strip import Strip
+from textual.widget import Widget
 from textual.widgets import (
     Collapsible,
     Footer,
@@ -45,7 +53,21 @@ from ish.application.ports.language_model import LanguageModelError
 from ish.domain.chunk import Chunk
 from ish.interfaces import chat_log
 from ish.interfaces.busy import STEP_LOG_SECONDS, StepLog
-from ish.interfaces.conversation import Conversation
+from ish.interfaces.conversation import (
+    AGAIN,
+    EDIT_CANCELLED,
+    EDITING,
+    NEW,
+    REPLACE,
+    SAME,
+    STEERING,
+    Conversation,
+    command_of,
+    filters_line,
+    retried_question,
+    standing,
+    taken,
+)
 from ish.interfaces.editor import EditorError, start, system_default
 from ish.interfaces.format import display_path, lexer_of, preview_title
 from ish.interfaces.python.session import Session
@@ -54,7 +76,22 @@ from ish.interfaces.worker import DaemonWorker
 
 PLACEHOLDER = "Ask about the files. /more for the full answer, /new to start again."
 
-COMMANDS = ("/more", "/new", "/chats", "/resume", "/quit")
+COMMANDS = (
+    "/more",
+    "/retry",
+    "/edit",
+    "/model",
+    "/type",
+    "/label",
+    "/under",
+    "/new",
+    "/chats",
+    "/resume",
+    "/quit",
+)
+
+# The filter lists of the window, by the word of the filter.
+TICK_LISTS = (("type", "#types"), ("label", "#labels"))
 
 # The lines that end the chat: the command, and the word of Vim.
 QUIT = ("/quit", ":q")
@@ -107,6 +144,21 @@ class Divider(Static):
         self._dragging = False
         self.release_mouse()
         event.stop()
+
+
+def failed_text(exc: Exception) -> str:
+    """Return the Markdown a reply shows when its answer fails with *exc*."""
+    if isinstance(exc, LanguageModelError):
+        return (
+            f"{exc}\n\nName a language model: `language_model` and "
+            "`allowed_language_models` in the config file."
+        )
+    if isinstance(exc, LookupError):
+        return str(exc)
+    text = f"The question failed: {exc}"
+    if "ish remote login" in str(exc):
+        text += "\n\nSign in with: `ish remote login`"
+    return text
 
 
 class TickList(SelectionList[str]):
@@ -171,6 +223,7 @@ class ChatApp(App[None]):
         text-style: bold;
     }
     .filter-title { color: $text-muted; }
+    .usage { color: $text-muted; margin: 0 0 1 0; }
     #source-title { color: $text-muted; height: 1; }
     #preview-box { height: 1fr; }
     Input { dock: bottom; }
@@ -193,6 +246,7 @@ class ChatApp(App[None]):
         Binding("alt+up", "list(-3)", "Shorter list", priority=True),
         Binding("alt+down", "list(3)", "Taller list", priority=True),
         ("ctrl+t", "cycle_theme", "Theme"),
+        Binding("escape", "cancel_edit", "Cancel edit", show=False),
     ]
 
     def __init__(
@@ -201,7 +255,6 @@ class ChatApp(App[None]):
         *,
         brief: bool = False,
         narrowing: Mapping[str, object] | None = None,
-        chosen: Mapping[str, Sequence[str]] | None = None,
         theme: str = "",
         environ: Mapping[str, str] | None = None,
         run: Run = subprocess.run,
@@ -229,23 +282,27 @@ class ChatApp(App[None]):
         self._resumed = resumed
         self._notice = notice
         self.session = session
-        # The filters that stay as given, such as lang and under. A type
-        # or a label starts ticked in its list, and can be unticked.
-        self._fixed = dict(narrowing or {})
-        self._chosen = {
-            name: [
-                *self._as_list(self._fixed.pop(name, ())),
-                *(chosen or {}).get(name, ()),
-            ]
-            for name in ("type", "label")
-        }
+        # The filters that stay as given, such as lang. A type, a label,
+        # and a path are filters of the chat, which its commands change.
+        # A type or a label starts ticked in its list, and can be unticked.
+        filters, self._fixed = taken(narrowing)
         # The ids of the chats this window keeps, for its caller.
         self.conversation = Conversation(
             session,
             brief=brief,
             narrowing=self._narrowing,
             saved=set() if saved is None else saved,
+            filters=filters,
         )
+        # True while the field holds the last question for /edit.
+        self.editing = False
+        # The widgets of the last turn, and where its sources start in the
+        # list, which /retry and /edit replace.
+        self._last_shown: list[Widget] = []
+        self._last_sources = 0
+        # The question and the reply of an answer that failed, which a new
+        # turn for that question takes the place of.
+        self._failed_shown: list[Widget] = []
         self._wanted_theme = theme
         self._environ = os.environ if environ is None else environ
         self._themes = ThemeKeeper(
@@ -281,13 +338,14 @@ class ChatApp(App[None]):
             with Vertical(id="side"):
                 # Folded: its heading names what is ticked.
                 with Collapsible(title="Filters", collapsed=True, id="filters-box"):
+                    filters = self.conversation.chat.filters
                     for name, title, widget in (
                         ("type", "Type", "types"),
                         ("label", "Label", "labels"),
                     ):
                         yield Static(title, classes="filter-title")
                         yield TickList(
-                            *((value, value, True) for value in self._chosen[name]),
+                            *((value, value, True) for value in getattr(filters, name)),
                             id=widget,
                         )
                 with Collapsible(title="Sources", collapsed=False, id="sources-box"):
@@ -319,21 +377,9 @@ class ChatApp(App[None]):
         self._asker.stop()
         self._lister.stop()
 
-    @staticmethod
-    def _as_list(value: object) -> list[str]:
-        """Return a filter value of the command line as a list of words."""
-        if isinstance(value, str):
-            return [value] if value else []
-        return [str(v) for v in value] if isinstance(value, Sequence) else []
-
     def _narrowing(self) -> dict[str, object]:
-        """Return the filters of the next question: the fixed and the ticked."""
-        given = dict(self._fixed)
-        for name, widget in (("type", "#types"), ("label", "#labels")):
-            ticked = list(self.query_one(widget, SelectionList).selected)
-            if ticked:
-                given[name] = ticked
-        return given
+        """Return the filters of the next question that the chat does not hold."""
+        return dict(self._fixed)
 
     def _names(self) -> dict[str, list[str]]:
         """Return the types and the labels the tree holds, here or on a server."""
@@ -365,20 +411,40 @@ class ChatApp(App[None]):
             )
 
     def on_selection_list_selected_changed(
-        self, _event: SelectionList.SelectedChanged
+        self, event: SelectionList.SelectedChanged
     ) -> None:
-        """Name what is ticked on the heading, as the next question asks it."""
+        """Make what is ticked the filter of the chat, and name it on the heading."""
+        listed = event.selection_list
+        for name, widget in TICK_LISTS:
+            if listed.id == widget.removeprefix("#"):
+                self.conversation.chat.narrow(name, " ".join(listed.selected))
         self._show_ticked()
 
     def _show_ticked(self) -> None:
-        """Write the ticked filters on the heading of the filters."""
-        words = [
-            f"{name}:{','.join(ticked)}"
-            for name, widget in (("type", "#types"), ("label", "#labels"))
-            if (ticked := list(self.query_one(widget, SelectionList).selected))
-        ]
+        """Write the filters of the chat on the heading of the filters."""
         box = self.query_one("#filters-box", Collapsible)
-        box.title = f"Filters: {' '.join(words) if words else 'none'}"
+        box.title = filters_line(self.conversation.chat.filters)
+
+    def _tick_filters(self) -> None:
+        """Tick in each list what the filters of the chat hold, and nothing else.
+
+        Add a value the list does not offer, so a filter of a command
+        shows where the person can untick it.
+        """
+        filters = self.conversation.chat.filters
+        for name, widget in TICK_LISTS:
+            listed = self.query_one(widget, SelectionList)
+            wanted = getattr(filters, name)
+            have = {
+                listed.get_option_at_index(i).value for i in range(listed.option_count)
+            }
+            listed.add_options(
+                [(value, value) for value in wanted if value not in have]
+            )
+            listed.deselect_all()
+            for value in wanted:
+                listed.select(value)
+        self._show_ticked()
 
     def action_side(self, change: int) -> None:
         """Widen the sidebar by *change* percent of the screen, or narrow it."""
@@ -435,6 +501,8 @@ class ChatApp(App[None]):
         """
         line = event.value.strip()
         if not line:
+            if self.editing:
+                self.action_cancel_edit()
             return
         if line in QUIT:
             self.exit()
@@ -444,36 +512,98 @@ class ChatApp(App[None]):
             self.notify(WAIT)
             return
         event.input.value = ""
-        if line == "/new":
+        editing, self.editing = self.editing, False
+        conversation = self.conversation
+        word, value = command_of(line)
+        if editing and not line.startswith("/"):
+            self._start_reply(
+                line,
+                lambda write, step: conversation.edit(line, write, step),
+                turn=standing(conversation.chat),
+            )
+        elif line == "/new":
             self.action_new_chat()
         elif line == "/more":
-            self._start_reply("/more", self.conversation.more)
+            self._start_reply("/more", conversation.more, turn=SAME)
+        elif word == "/retry":
+            self._start_reply(
+                retried_question(conversation.chat),
+                conversation.retry,
+                turn=standing(conversation.chat),
+            )
+        elif word == "/edit":
+            self.begin_edit(event.input)
+        elif word in STEERING:
+            self.steer(word, value)
         elif line == "/chats":
             await self.show_kept()
-        elif line.split()[0] == "/resume":
+        elif word == "/resume":
             await self.resume(line.split()[1:])
         elif line.startswith("/"):
             self.notify(f"{line} is no command. Use {', '.join(COMMANDS)}.")
         else:
             self._start_reply(
-                line, lambda write, step: self.conversation.reply(line, write, step)
+                line, lambda write, step: conversation.reply(line, write, step)
             )
 
-    def _start_reply(self, asked: str, run: Callable[..., Any]) -> None:
-        """Mark the chat as answering, and run the reply as a worker."""
-        self.answering = True
-        self.run_worker(self._reply(asked, run), group="reply")
+    def begin_edit(self, field: Input) -> None:
+        """Put the last question in *field*, for the person to change and send."""
+        try:
+            field.value = self.conversation.last_question()
+        except LookupError as exc:
+            self.notify(str(exc))
+            return
+        field.cursor_position = len(field.value)
+        self.editing = True
+        self.notify(EDITING)
 
-    async def _reply(self, asked: str, run: Callable[..., Any]) -> None:
+    def action_cancel_edit(self) -> None:
+        """Stop an edit of the last question, and keep the last turn."""
+        if not self.editing:
+            return
+        self.editing = False
+        self.query_one("#question", Input).value = ""
+        self.notify(EDIT_CANCELLED)
+
+    def steer(self, word: str, value: str) -> None:
+        """Run the command *word* that steers the chat, and say what it set."""
+        try:
+            said = self.conversation.steer(word, value)
+        except (ValueError, LanguageModelError) as exc:
+            self.notify(str(exc), severity="warning")
+            return
+        if word != "/model":
+            self._tick_filters()
+        self.notify(said)
+
+    def _start_reply(
+        self, asked: str, run: Callable[..., Any], *, turn: str = NEW
+    ) -> None:
+        """Mark the chat as answering, and run the reply as a worker.
+
+        *turn* says how the reply stands to the last turn of the chat.
+        """
+        self.answering = True
+        self.run_worker(self._reply(asked, run, turn), group="reply")
+
+    async def _reply(self, asked: str, run: Callable[..., Any], turn: str) -> None:
         """Show *asked*, run the reply on the thread, and show it as it comes."""
         try:
-            await self._show_reply(asked, run)
+            await self._show_reply(asked, run, turn)
         finally:
             self.answering = False
 
-    async def _show_reply(self, asked: str, run: Callable[..., Any]) -> None:
+    async def _show_reply(
+        self, asked: str, run: Callable[..., Any], turn: str = NEW
+    ) -> None:
+        """Show the reply that *run* writes, and keep the view as the chat is.
+
+        Every reply that the chat holds in its last turn, a ``/more`` and
+        a failed reply too, goes when a reply takes the place of that turn.
+        """
         messages = self.query_one("#messages", VerticalScroll)
-        await messages.mount(Static(asked, classes="question"))
+        question = Static(asked, classes="question")
+        await messages.mount(question)
         log = StepLog()
         reply = Markdown(log.markdown())
         await messages.mount(reply)
@@ -495,34 +625,55 @@ class ChatApp(App[None]):
             self.call_from_thread(log.step, done)
 
         loop = asyncio.get_running_loop()
+        parts: list[Widget] = [question, reply]
         try:
             try:
                 answered = await self._asker.submit(loop, run, show, step)
             finally:
                 stepping.stop()
-        except LanguageModelError as exc:
-            await reply.update(
-                f"{exc}\n\nName a language model: `language_model` and "
-                "`allowed_language_models` in the config file."
-            )
-            return
-        except LookupError as exc:
-            await reply.update(str(exc))
-            return
         except Exception as exc:
-            text = f"The question failed: {exc}"
-            if "ish remote login" in str(exc):
-                text += "\n\nSign in with: `ish remote login`"
-            await reply.update(text)
+            await reply.update(failed_text(exc))
+            if turn in (REPLACE, SAME):
+                self._last_shown.extend(parts)
+            elif turn == AGAIN:
+                self._failed_shown.extend(parts)
+            else:
+                self._failed_shown = parts
             return
         if answered.searched and answered.searched != (asked,):
-            await messages.mount(
-                Static(
-                    f"Searched for: {' | '.join(answered.searched)}", classes="question"
-                )
+            searched = Static(
+                f"Searched for: {' | '.join(answered.searched)}", classes="question"
             )
+            await messages.mount(searched)
+            parts.append(searched)
         await reply.update(answered.shown)
+        usage = Static(answered.usage, classes="usage", markup=False)
+        await messages.mount(usage)
+        parts.append(usage)
+        if turn == SAME:
+            self._last_shown.extend(parts)
+        else:
+            if turn == REPLACE:
+                await self._drop_last()
+            if turn == AGAIN:
+                for widget in self._failed_shown:
+                    await widget.remove()
+            self._failed_shown = []
+            self._last_shown = parts
+            self._last_sources = len(self._sources)
         self._list_sources(asked, answered.cited)
+
+    async def _drop_last(self) -> None:
+        """Remove each reply of the turn that a reply took the place of.
+
+        Remove its sources too, those of a ``/more`` among them.
+        """
+        for widget in self._last_shown:
+            await widget.remove()
+        listed = self.query_one("#sources", OptionList)
+        for index in range(len(self._sources) - 1, self._last_sources - 1, -1):
+            listed.remove_option_at_index(index)
+        del self._sources[self._last_sources :]
 
     def _list_sources(self, asked: str, cited: list[Chunk]) -> None:
         """Add the sources of one reply to the list, under its question."""
@@ -609,6 +760,9 @@ class ChatApp(App[None]):
         self.query_one("#messages", VerticalScroll).remove_children()
         self.query_one("#sources", OptionList).clear_options()
         self._sources.clear()
+        self._last_shown = []
+        self._last_sources = 0
+        self._failed_shown = []
         self.query_one("#source-title", Static).update("")
         self.query_one("#preview", Static).update("")
         self.notify("The chat starts again.")

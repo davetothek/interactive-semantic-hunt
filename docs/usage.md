@@ -399,7 +399,8 @@ just below the list, so a reply lists no sources of its own:
 
 | key | what it does |
 |---|---|
-| Enter | ask the question of the field, or run `/more`, `/new`, `/chats`, `/resume N`, or `/quit` (also `:q`) |
+| Enter | ask the question of the field, or run `/more`, a command of [Steer a question](#steer-a-question), `/new`, `/chats`, `/resume N`, or `/quit` (also `:q`) |
+| Esc | cancel `/edit`, and keep the last question |
 | Tab | move between the question field and the list of sources |
 | ctrl+o | open the marked source in `$VISUAL` or `$EDITOR`, at its first line |
 | ctrl+s | fold the list of sources away, or open it again |
@@ -447,13 +448,68 @@ its lines, in a terminal that follows links. In the line mode:
 | `/more` | the full answer of the last question, from the chunks it read, with no new search |
 | `/sources` | the chunks the last answer read |
 | `/open N` | open source N of the last reply in `$VISUAL` or `$EDITOR`, at its first line, or show its link. A source of a server opens as a copy of the text the answer read, in a file only you can read under the run-time directory |
-| `/new` | forget the chat so far |
+| `/new` | forget the chat so far, and keep the model and the filters |
 | `/chats` | the chats kept of this tree, the one updated last first |
 | `/resume N` | show chat N of `/chats` again, and go on with it |
 | `/quit` | end the chat, as Ctrl-D does |
 
 On a terminal, Tab finishes a command, and the arrow keys reach the
 questions asked before.
+
+#### Steer a question
+
+These commands work the same in the line mode, in the chat on a
+terminal, and in the Chat view of `ish gui`:
+
+| command | what it does |
+|---|---|
+| `/retry` | ask the last question again, with a new search. The new turn takes the place of the last turn |
+| `/edit` | put the last question in the field to change it. Enter asks it in place of the last turn. Esc or an empty line cancels, and the last turn stays |
+| `/model NAME` | answer the next questions with model `NAME`. `/model` alone names the model in use and the choices |
+| `/type KIND` | search only chunks of `KIND`, such as `code`, `doc`, or `test`. `/type` alone clears it |
+| `/label NAME` | search only files with label `NAME`. `/label` alone clears it |
+| `/under PATH` | search only paths that the pattern `PATH` matches. `/under` alone clears it |
+
+The choices of `/model` are the models the settings name for the
+backend: `answer_model`, and `rerank_model` when it is set or the
+backend has a default, such as `sonnet` and `haiku` for `claude-cli`. A
+name that is not a choice is refused in one line. `/model` never
+changes the backend, so a text goes to no place that the settings do
+not send it already. Each reply shows what it took below it in one
+line, as `ish ask` shows it: the time, the model, the chunks read, and
+the cost. `--timing`, or `timing = true`, shows the table instead.
+
+The filter words read as in a query. `/type code test` searches for
+either type, and `/label hwe sys` for files with both labels. A filter
+word in a question still wins over the filter of the chat. The prompt
+of the line mode shows the filters, such as `ish type:doc>`. The chat
+on a terminal ticks a type or a label in its Type and Label lists and
+names each filter on the heading. A value that names a filter, such as
+`/type lang:cpp`, is refused: give the value alone.
+
+A `--type`, `--label`, or `--under` of the line, or a `type`, `label`,
+or `under` of a config file, starts as a filter of the chat. So the
+command alone clears it, and the prompt or the heading names it.
+
+In the Chat view of `ish gui`, `/type` and `/label` set the Type and
+Label filters of the window. The Search view shares them, and the
+window keeps them for its next start. `/under` and `/model` last while
+the chat runs, as in the other chats. The line below the filters names
+each filter of the chat.
+
+Except for the Type and Label of the window, the model and the filters
+last while the chat runs. A kept chat keeps neither, so a chat that
+goes on with it starts with the model of the settings. `/resume N` in
+a chat that runs keeps the model and the filters of that chat. After
+`/retry` or `/edit`, the kept chat holds the new turn in place of the
+last one. Both need an answer of the chat itself, so in a chat that
+goes on with a kept one, ask a question first. Each `/retry` and
+`/edit` starts a new session of the model, so it pays the cache write
+of a first question.
+
+When the answer to a question fails, `/retry` asks that question again
+as a new turn, and `/edit` puts that question in the field. The turn
+before it stays.
 
 To go on with the last chat of the tree, start the chat with
 `--continue`. The chat shows the kept answer again and asks no model.
@@ -639,7 +695,7 @@ builds a language model and sends no text anywhere.
 | `--render`, `--no-render` | Render an answer of `ish ask` or `ish chat` on a terminal (default: on). A pipe always gets the Markdown |
 | `--render-theme NAME` | Theme of a rendered answer: `quiet`, `accent`, `glow`, or `rich` (default: `quiet`) |
 | `--source-list {compact,full}` | Sources of a rendered answer of `ish ask`: one line for each file, or each source on lines of its own (default: `compact`) |
-| `--timing`, `--no-timing` | Show the table of time and tokens, and the version, under a rendered answer of `ish ask` (default: off) |
+| `--timing`, `--no-timing` | Show the table of time and tokens, and the version, under a rendered answer of `ish ask`. A pipe of `ish ask` always gets the table. Each reply of `ish chat` shows a one-line summary, on a pipe too, and the table with this option (default: off) |
 | `--limit N` | Maximum search results |
 | `--ignore DIR ...` | Directory names to skip (default `.git .venv venv __pycache__`) |
 | `--include REGEX ...` | Index only paths matching these patterns, anchored at the tree root |

@@ -505,6 +505,37 @@ class TestAChatReading:
         assert server.calls == []
 
 
+class TestAChatChoosesAModel:
+    """/model of a chat of a server picks a model of this machine, as here."""
+
+    def test_the_rerank_model_is_a_choice_and_writes_the_answer(
+        self, server: Server, monkeypatch
+    ) -> None:
+        from ish.application.chat import Reading
+
+        built: list[str] = []
+
+        def build(settings, **_):
+            made = Model()
+            made.model_name = settings.answer_model or "writer"
+            built.append(made.model_name)
+            return made
+
+        rerank = TestRerank.Chooser()
+        rerank.model_name = "cheap"
+        monkeypatch.setattr(bootstrap, "build_language_model", build)
+        monkeypatch.setattr(bootstrap, "build_reranker", lambda s: rerank)
+        remote = RemoteIsh(_settings())
+        assert remote.models() == ("writer", "cheap")
+        answer = remote.ask(QUESTION, reading=Reading((QUESTION,), model="cheap"))
+        remote.ask(QUESTION, reading=Reading((QUESTION,), model="cheap"))
+        assert answer.model == "cheap"
+        # Each model is built once, and only a model the settings name.
+        assert built == ["writer", "cheap"]
+        with pytest.raises(LanguageModelError, match="Choose one of: writer, cheap"):
+            remote.ask(QUESTION, reading=Reading((QUESTION,), model="other"))
+
+
 class TestTheTextsKeptAreThoseOfTheLastAnswer:
     """A server over MCP runs for days, so the texts kept do not grow."""
 

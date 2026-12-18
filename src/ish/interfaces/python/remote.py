@@ -25,7 +25,7 @@ from ish.application.glossary import Glossary
 from ish.application.ports.language_model import LanguageModel
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
-from ish.interfaces.python.api import answer_parts
+from ish.interfaces.python.api import answer_parts, chosen_model, model_names
 from ish.interfaces.python.session import Reach
 from ish.settings import Settings
 
@@ -57,6 +57,8 @@ class RemoteIsh:
         self.settings = settings
         self._source = bootstrap.build_chunk_source(settings)
         self._models: dict[bool, LanguageModel] = {}
+        # The models a chat chose in place of the one of the settings.
+        self._others: dict[tuple[bool, str], LanguageModel] = {}
         self._built = False
         self._reranker: LanguageModel | None = None
         # What the acronyms of the tree stand for, as the server sent them.
@@ -145,6 +147,14 @@ class RemoteIsh:
         *on_block*, as for ``Ish.ask``.
         """
         self.prepare(brief)
+        model = chosen_model(
+            self._models,
+            self._others,
+            self._reranker,
+            self.settings,
+            brief,
+            reading.model if reading is not None else "",
+        )
         label = _labels(question, label)
 
         def fetch(text: str, kinds: Sequence[str], count: int) -> asking.Fetched:
@@ -165,7 +175,7 @@ class RemoteIsh:
             read=self._texts.get,
             **answer_parts(
                 self.settings,
-                self._models[brief],
+                model,
                 self._reranker,
                 brief,
                 glossary=self._glossary,
@@ -230,6 +240,11 @@ class RemoteIsh:
         if self._reranker is None and not self._built:
             self._reranker = bootstrap.build_reranker(self.settings)
             self._built = True
+
+    def models(self) -> tuple[str, ...]:
+        """Return the models a chat may answer with, as ``Ish.models`` does."""
+        self.prepare()
+        return model_names(self._models[False], self._reranker)
 
     def read(self, tool: str, arguments: Mapping[str, Any]) -> str:
         """Return what the read-only *tool* of the server answers with.

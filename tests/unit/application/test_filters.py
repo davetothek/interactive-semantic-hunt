@@ -83,6 +83,13 @@ class TestDescribeFilters:
         assert "/src/" in described
         assert "doc" in described
 
+    def test_the_words_of_the_filters_read_back_to_the_same_filters(self) -> None:
+        filters = Filters(("cpp",), "src/", ("doc", "test"), ("hwe,sys", "specs"))
+        words = filters.words()
+        assert words == ("lang:cpp type:doc,test label:hwe,sys label:specs under:src/")
+        assert parse_query(words) == ("", filters)
+        assert Filters().words() == ""
+
     def test_empty_filters_are_falsy(self) -> None:
         assert not Filters()
         assert Filters(type=("doc",))

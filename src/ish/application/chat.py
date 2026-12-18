@@ -14,14 +14,23 @@ it. Either way, the chunks the last answer cited are offered again
 beside the results. No model summarizes the history: past its budget,
 it keeps the recent turns whole and only the questions of the older
 ones.
+
+A person steers the next questions of a chat. ``retry`` and ``edit``
+answer in place of the last turn, ``narrow`` sets a filter of the
+searches, and ``use_model`` names another model of the same backend.
+Each front end calls these, so each command works the same in all of
+them. The filters and the model last while the chat runs: a kept chat
+holds neither.
 """
 
 import logging
 import uuid
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from typing import Any
 
 from ish.application.answer import Answer, SourceNumbers
+from ish.application.filters import Filters, build_result_filter, parse_query
 from ish.application.ports.language_model import LanguageModel, LanguageModelError
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
@@ -55,9 +64,27 @@ NO_CLAIM = "The answer cited no source."
 # What /more says before the first answer of a chat.
 NO_ANSWER = "There is no answer yet. Ask a question first."
 
+# What a command about the last answer says in a chat that goes on with a
+# kept chat, before its own first answer. The kept turns hold no chunk to
+# write a full answer from, and no question this chat can answer again.
+NEEDS_A_TURN = "{} needs an answer of this chat. Ask a question to go on."
+
 # What /more says in a chat that goes on with a kept chat, before its own
-# first answer. The kept turns hold no chunk to write a full answer from.
-GO_ON = "/more needs an answer of this chat. Ask a question to go on."
+# first answer.
+GO_ON = NEEDS_A_TURN.format("/more")
+
+# The filters that a command of a chat sets, by the word of the query.
+FILTER_WORDS = ("type", "label", "under")
+
+# Every filter word a query writes before a colon.
+QUERY_WORDS = ("lang", *FILTER_WORDS)
+
+
+def no_such_model(name: str, choices: Sequence[str]) -> str:
+    """Return the one line that refuses the model *name*, and names *choices*."""
+    offered = ", ".join(choices) or "none"
+    return f"{name} is no model of this chat. Choose one of: {offered}."
+
 
 # Punctuation that ends a clause, which no space comes before.
 _CLOSERS = ".,;:!?)"
@@ -83,6 +110,39 @@ class Reading:
     numbers: SourceNumbers | None = field(default=None, compare=False)
     # The text of a partial answer that the reach before the search gave.
     note: str | None = field(default=None, compare=False)
+    # The filters of the chat, which every search of the answer runs under.
+    filters: Filters = Filters()
+    # The model that writes the answer. Empty names the one of the settings.
+    model: str = field(default="", compare=False)
+
+    def narrowed(self, given: Mapping[str, Any]) -> dict[str, Any]:
+        """Return the filters *given* with each filter of the chat in its place.
+
+        A front end gives filters of its own, such as the languages of
+        the command line. A filter that the chat sets wins over them.
+        """
+        found = dict(given)
+        for name in FILTER_WORDS:
+            value = getattr(self.filters, name)
+            if value:
+                found[name] = value
+        return found
+
+
+@dataclass(frozen=True, slots=True)
+class Models:
+    """The model that answers the next questions of a chat, and the choices.
+
+    The first choice is the model of the settings.
+    """
+
+    in_use: str
+    choices: tuple[str, ...]
+
+    def __str__(self) -> str:
+        if not self.choices:
+            return "No model to choose from."
+        return f"Model: {self.in_use}. Choices: {', '.join(self.choices)}."
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,6 +177,10 @@ OnTurn = Callable[[str, tuple[Turn, ...]], None]
 # NothingToRead when the tree of the chat reaches no index.
 PartialNote = Callable[[], str | None]
 
+# Return the models an answer of a chat may use, the one of the settings
+# first.
+ModelNames = Callable[[], Sequence[str]]
+
 
 class NothingToRead(LookupError):
     """Say that the tree of a chat reaches no index, so no model is asked."""
@@ -125,6 +189,19 @@ class NothingToRead(LookupError):
 def _full() -> str | None:
     """Reach an index whole: a chat with no question to ask about it."""
     return None
+
+
+def _no_models() -> tuple[str, ...]:
+    """Offer no model: a chat with no session to give its models."""
+    return ()
+
+
+def _asked(question: str) -> str:
+    """Return *question* with no space around it. Raise ``ValueError`` when empty."""
+    question = question.strip()
+    if not question:
+        raise ValueError("The question is empty.")
+    return question
 
 
 class Chat:
@@ -142,6 +219,9 @@ class Chat:
         prior: str = "",
         conversation: str = "",
         reach: PartialNote = _full,
+        filters: Filters | None = None,
+        models: ModelNames = _no_models,
+        model: str = "",
     ) -> None:
         """Answer through *ask*, briefly unless *brief* is False.
 
@@ -152,6 +232,8 @@ class Chat:
         that this one goes on with, under the id *conversation*. Ask
         *reach* before each answer, so a tree with no index sends no
         question to a model, and a partial answer carries its note.
+        Search under *filters*. Answer with *model*, one of the names
+        that *models* gives, or with the model of the settings.
         """
         self._ask = ask
         self._reach = reach
@@ -164,6 +246,16 @@ class Chat:
         self._numbers = SourceNumbers()
         self._on_turn = on_turn
         self._prior = prior
+        self._filters = filters if filters is not None else Filters()
+        self._models = models
+        self._model = model
+        # The conversation that a model that keeps a session resumes. An
+        # answer in place of the last turn starts a new one, so the model
+        # never reads the answer it replaces.
+        self._session = self._conversation
+        # The question whose answer failed, which /retry and /edit ask
+        # again as a new turn, or None.
+        self._failed: str | None = None
 
     @property
     def id(self) -> str:
@@ -180,6 +272,16 @@ class Chat:
         """Return every turn of the chat, oldest first."""
         return tuple(self._turns)
 
+    @property
+    def filters(self) -> Filters:
+        """Return the filters that the next searches of the chat run under."""
+        return self._filters
+
+    @property
+    def model(self) -> str:
+        """Return the model chosen for the next answers, or empty for the default."""
+        return self._model
+
     def ask(self, question: str) -> Turn:
         """Answer *question* in the light of the chat so far.
 
@@ -188,9 +290,99 @@ class Chat:
         for an empty question, and ``NothingToRead`` for a tree with no
         index, before anything is searched or asked.
         """
-        question = question.strip()
-        if not question:
-            raise ValueError("The question is empty.")
+        return self._answer(_asked(question))
+
+    @property
+    def failed(self) -> str | None:
+        """Return the question whose answer failed, or None.
+
+        ``retry`` and ``edit`` ask it as a new turn, and replace no turn.
+        """
+        return self._failed
+
+    def retry(self) -> Turn:
+        """Ask the last question again, with a new search.
+
+        Ask the question whose answer failed as a new turn. Else answer
+        the last question in place of its turn. Raise ``LookupError``
+        before the first answer, as ``more`` does.
+        """
+        if self._failed is not None:
+            return self._answer(self._failed)
+        return self._again(self._latest("/retry").question)
+
+    def edit(self, question: str) -> Turn:
+        """Answer *question*, changed from the last question.
+
+        In place of a question whose answer failed, ask it as a new turn.
+        Else answer it in place of the last turn, and drop its answer.
+        Raise ``ValueError`` for an empty question, and ``LookupError``
+        before the first answer, as ``more`` does.
+        """
+        question = _asked(question)
+        if self._failed is not None:
+            return self._answer(question)
+        self._latest("/edit")
+        return self._again(question)
+
+    def last_question(self) -> str:
+        """Return the question for a person to change before ``edit``.
+
+        Return the question whose answer failed, or else the last one.
+        Raise ``LookupError`` before the first answer, as ``more`` does.
+        """
+        if self._failed is not None:
+            return self._failed
+        return self._latest("/edit").question
+
+    def _latest(self, command: str) -> Turn:
+        """Return the last turn, or raise ``LookupError`` that names *command*."""
+        last = self.last
+        if last is None:
+            raise LookupError(
+                NEEDS_A_TURN.format(command) if self._prior else NO_ANSWER
+            )
+        return last
+
+    def _again(self, question: str) -> Turn:
+        """Answer *question* in place of the last turn.
+
+        The history of the answer leaves out the turn it replaces. When
+        the answer fails, the last turn stays, and so does the session
+        of the model. The turn is kept, and heard, only after the answer.
+        """
+        dropped = self._turns.pop()
+        session, self._session = self._session, uuid.uuid4().hex
+        try:
+            turn = self._turn(question)
+        except BaseException:
+            self._turns.append(dropped)
+            self._session = session
+            raise
+        return self._kept(turn)
+
+    def _answer(self, question: str) -> Turn:
+        """Answer *question* after the turns of the chat, and keep the turn.
+
+        When the answer fails, remember *question*, so ``retry`` and
+        ``edit`` ask it again. An answer forgets it.
+        """
+        try:
+            turn = self._turn(question)
+        except BaseException:
+            self._failed = question
+            raise
+        self._failed = None
+        return self._kept(turn)
+
+    def _kept(self, turn: Turn) -> Turn:
+        """Add *turn* to the chat, and tell the listener of the turns."""
+        self._turns.append(turn)
+        self._heard()
+        return turn
+
+    def _turn(self, question: str) -> Turn:
+        """Answer *question* after the turns of the chat, and keep nothing."""
         note = self._reach()
         previous = self.last
         queries = (question,)
@@ -199,12 +391,65 @@ class Chat:
             queries = self._queries(question, previous)
             carry = cited(previous.answer)
         asked = self._with_history(question)
-        reading = Reading(queries, carry, note=note, **self._same())
+        reading = Reading(
+            queries,
+            carry,
+            note=note,
+            filters=self._filters,
+            model=self._model,
+            **self._same(),
+        )
         answer = self._ask(asked, reading, self.brief)
-        turn = Turn(question, answer, asked, self.brief, queries, answer.note or note)
-        self._turns.append(turn)
-        self._heard()
-        return turn
+        return Turn(question, answer, asked, self.brief, queries, answer.note or note)
+
+    def narrow(self, word: str, value: str = "") -> Filters:
+        """Narrow the searches of the next questions by the filter *word*.
+
+        *word* is ``type``, ``label``, or ``under``. *value* holds the
+        words that a query writes after ``word:``, apart by spaces. Two
+        types are either type, and two labels are both labels. An empty
+        *value* clears the filter. Return the filters of the chat. Raise
+        ``ValueError`` for another word, for a value that names a filter,
+        such as ``lang:cpp``, for more than one path, and for a path that
+        is no regular expression.
+        """
+        if word not in FILTER_WORDS:
+            raise ValueError(
+                f"{word} is no filter of a chat. Use /type, /label, or /under, "
+                f"or write {word}: in the question."
+            )
+        words = value.split()
+        for part in (piece for word_ in words for piece in word_.split(",")):
+            named, colon, rest = part.partition(":")
+            if colon and named in QUERY_WORDS:
+                raise ValueError(
+                    f"{part} names a filter. Give the {word} alone, "
+                    f"as in /{word} {rest or 'NAME'}."
+                )
+        if word == "under" and len(words) > 1:
+            raise ValueError("Give one path: /under PATH")
+        _text, found = parse_query(" ".join(f"{word}:{part}" for part in words))
+        build_result_filter(found)
+        self._filters = replace(self._filters, **{word: getattr(found, word)})
+        return self._filters
+
+    def models(self) -> Models:
+        """Return the model that answers the next questions, and the choices."""
+        choices = tuple(self._models())
+        in_use = self._model or (choices[0] if choices else "")
+        return Models(in_use, choices)
+
+    def use_model(self, name: str) -> Models:
+        """Answer the next questions with the model *name*, one of the choices.
+
+        Raise ``ValueError`` for a name that is not a choice, so no other
+        model of the backend, and no other backend, gets a text.
+        """
+        choices = tuple(self._models())
+        if name not in choices:
+            raise ValueError(no_such_model(name, choices))
+        self._model = "" if name == choices[0] else name
+        return Models(name, choices)
 
     def more(self) -> Turn:
         """Write the full answer of the last question, from what it read.
@@ -221,7 +466,9 @@ class Chat:
         # No search runs, so the note of the chunks is the note of the turn
         # that read them, unless the reach gives one now.
         note = self._reach() or last.note
-        reading = Reading(only=last.answer.sources, note=note, **self._same())
+        reading = Reading(
+            only=last.answer.sources, note=note, model=self._model, **self._same()
+        )
         answer = self._ask(last.asked, reading, False)
         turn = Turn(last.question, answer, last.asked, False, note=answer.note or note)
         self._turns[-1] = turn
@@ -253,16 +500,19 @@ class Chat:
         """Forget the history, as if the chat started now.
 
         Start a new conversation, so a model that keeps a session starts
-        a new one, and number the sources from 1 again.
+        a new one, and number the sources from 1 again. Keep the filters
+        and the model, which steer the questions and are no history.
         """
         self._turns.clear()
         self._conversation = uuid.uuid4().hex
+        self._session = self._conversation
         self._numbers = SourceNumbers()
         self._prior = ""
+        self._failed = None
 
     def _same(self) -> dict:
         """Return the conversation and the numbering every answer of the chat shares."""
-        return {"conversation": self._conversation, "numbers": self._numbers}
+        return {"conversation": self._session, "numbers": self._numbers}
 
     def _with_history(self, question: str) -> str:
         """Return *question* with the history the budget holds above it.
