@@ -619,8 +619,7 @@ class Settings:
         default="system",
         metadata=_opt(
             WINDOW,
-            "Mode of the Gruvbox theme of the GUI. "
-            "System follows the operating system.",
+            "Mode of the color scheme of the GUI. System follows the operating system.",
             choices=["system", "dark", "light"],
         ),
     )
@@ -641,11 +640,12 @@ class Settings:
         ),
     )
     gui_scheme: str = field(
-        default="gruvbox",
+        default="ish",
         metadata=_opt(
             WINDOW,
-            "Color scheme of the GUI, in the mode that gui_theme chooses.",
-            choices=["gruvbox", "solarized", "nord", "catppuccin"],
+            "Color scheme of the GUI, in the mode that gui_theme chooses. "
+            "ish is Paper in the light mode and Ink in the dark mode.",
+            choices=["ish", "gruvbox", "solarized", "nord", "catppuccin"],
         ),
     )
     gui_code_style: str = field(

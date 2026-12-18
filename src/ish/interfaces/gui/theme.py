@@ -6,6 +6,10 @@ Quasar marks the body ``body--dark`` or ``body--light``, the window
 marks it ``ish-scheme-NAME``, and the CSS keys each scheme and mode on
 those classes. A change of mode, by the person or by the
 operating system, then needs no new style.
+
+The base style sheet gives the Quasar components one look in every
+scheme: flat, rounded, thin lines, labels in sentence case, and no
+ripple. It names roles alone, so a scheme changes only its palette.
 """
 
 import configparser
@@ -17,7 +21,18 @@ from dataclasses import dataclass, fields
 from pathlib import Path
 
 from pygments.formatters.html import HtmlFormatter
+from pygments.style import Style
 from pygments.styles import get_all_styles
+from pygments.token import (
+    Comment,
+    Error,
+    Keyword,
+    Name,
+    Number,
+    String,
+    Text,
+    Token,
+)
 
 MODES = ("system", "dark", "light")
 
@@ -27,153 +42,330 @@ ICONS = {"system": "brightness_auto", "dark": "dark_mode", "light": "light_mode"
 # The class of a block of highlighted code, which the syntax colors key on.
 CODE_CLASS = "ish-code"
 
+# The fonts of the window. Each is a font of the system, so the window
+# loads no font file and works offline.
+TEXT_FONT = 'system-ui, "Inter", "Segoe UI", Roboto, sans-serif'
+CODE_FONT = 'ui-monospace, "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace'
+
+
+class PaperStyle(Style):
+    """The code colors of the light mode of the ``ish`` scheme."""
+
+    name = "ish-paper"
+    background_color = "#ffffff"
+    highlight_color = "#fff3cc"
+    line_number_color = "#6f6b64"
+    styles = {
+        Token: "#1d1c1a",
+        Text: "#1d1c1a",
+        Comment: "italic #6e7781",
+        Keyword: "#8250df",
+        Keyword.Constant: "#0550ae",
+        Name.Function: "#953800",
+        Name.Class: "#953800",
+        Name.Decorator: "#953800",
+        Name.Builtin: "#0550ae",
+        String: "#0a3069",
+        Number: "#0550ae",
+        Error: "#b42318",
+    }
+
+
+class InkStyle(Style):
+    """The code colors of the dark mode of the ``ish`` scheme."""
+
+    name = "ish-ink"
+    background_color = "#1a1a19"
+    highlight_color = "#3a3220"
+    line_number_color = "#8a857c"
+    styles = {
+        Token: "#e6e3dc",
+        Text: "#e6e3dc",
+        Comment: "italic #8b949e",
+        Keyword: "#c9a0ff",
+        Keyword.Constant: "#79c0ff",
+        Name.Function: "#ffa657",
+        Name.Class: "#ffa657",
+        Name.Decorator: "#ffa657",
+        Name.Builtin: "#79c0ff",
+        String: "#9ecbff",
+        Number: "#79c0ff",
+        Error: "#ff7b72",
+    }
+
 
 @dataclass(frozen=True, slots=True)
 class Palette:
-    """The colors of one mode, by role, and the Pygments style of its code."""
+    """The colors of one mode, by role, and the Pygments style of its code.
 
+    ``primary`` is the accent of this machine, and ``secondary`` the
+    accent of a server. A role that ends in ``_tint`` is the soft
+    background of its accent: behind a selected row, a pill, or a focus
+    ring. ``syntax`` names a Pygments style, or is the class of one.
+    """
+
+    # The page, and a pane on it: a card, a menu, the footer.
     background: str
     panel: str
+    # The inside of an input field.
+    field: str
+    # The line around a pane or a field, and the softer line between rows.
     border: str
+    divider: str
+    # The background of a pill: a filter, a kind, a status.
+    chip: str
     text: str
     muted: str
     primary: str
+    primary_tint: str
     secondary: str
+    secondary_tint: str
     accent: str
     positive: str
+    # The background of a status pill that says all is well.
+    positive_tint: str
     negative: str
     warning: str
-    syntax: str
+    # The background of a highlighted line of code.
+    highlight: str
+    syntax: str | type[Style]
 
+
+# Paper: warm off-white surfaces, near-black text, an orange accent for
+# this machine and a teal one for a server.
+PAPER = Palette(
+    background="#f7f6f3",
+    panel="#ffffff",
+    field="#ffffff",
+    border="#e6e3dd",
+    divider="#eeebe5",
+    chip="#f1efea",
+    text="#1d1c1a",
+    muted="#64605a",
+    primary="#b4460a",
+    primary_tint="#fceee4",
+    secondary="#0b6e7f",
+    secondary_tint="#e2f1f3",
+    accent="#8250df",
+    positive="#257a3a",
+    positive_tint="#e8f3ea",
+    negative="#b42318",
+    warning="#9a6700",
+    highlight="#fff3cc",
+    syntax=PaperStyle,
+)
+
+# Ink: the dark mode of Paper.
+INK = Palette(
+    background="#121212",
+    panel="#1a1a19",
+    field="#222220",
+    border="#2c2b29",
+    divider="#252422",
+    chip="#2a2927",
+    text="#eceae4",
+    muted="#a09b91",
+    primary="#f0894a",
+    primary_tint="#35241a",
+    secondary="#4fb8c9",
+    secondary_tint="#14302f",
+    accent="#c9a0ff",
+    positive="#5cc27a",
+    positive_tint="#1b2e21",
+    negative="#ff7b72",
+    warning="#d29922",
+    highlight="#3a3220",
+    syntax=InkStyle,
+)
 
 DARK = Palette(
     background="#1d2021",
     panel="#282828",
+    field="#32302f",
     border="#3c3836",
+    divider="#32302f",
+    chip="#3c3836",
     text="#ebdbb2",
     muted="#a89984",
-    primary="#fabd2f",
+    primary="#fe8019",
+    primary_tint="#3e2d1c",
     secondary="#83a598",
+    secondary_tint="#2a3431",
     accent="#d3869b",
     positive="#b8bb26",
+    positive_tint="#32361e",
     negative="#fb4934",
-    warning="#fe8019",
+    warning="#fabd2f",
+    highlight="#3c3836",
     syntax="gruvbox-dark",
 )
 
 LIGHT = Palette(
-    background="#f9f5d7",
-    panel="#fbf1c7",
+    background="#f2e5bc",
+    panel="#f9f5d7",
+    field="#fbf1c7",
     border="#d5c4a1",
-    text="#3c3836",
-    muted="#7c6f64",
-    primary="#b57614",
+    divider="#e3d3ad",
+    chip="#ebdbb2",
+    text="#282828",
+    muted="#5d5550",
+    primary="#af3a03",
+    primary_tint="#f6ddbf",
     secondary="#076678",
+    secondary_tint="#dce7e0",
     accent="#8f3f71",
     positive="#79740e",
+    positive_tint="#e6e3b9",
     negative="#9d0006",
-    warning="#af3a03",
+    warning="#b57614",
+    highlight="#f4e1a6",
     syntax="gruvbox-light",
 )
 
 SOLARIZED_DARK = Palette(
     background="#002b36",
     panel="#073642",
-    border="#586e75",
-    text="#93a1a1",
-    muted="#839496",
+    field="#113e4a",
+    border="#2f5662",
+    divider="#16424d",
+    chip="#1b4651",
+    text="#eee8d5",
+    muted="#93a1a1",
     primary="#b58900",
+    primary_tint="#264536",
     secondary="#268bd2",
+    secondary_tint="#0d455c",
     accent="#d33682",
     positive="#859900",
+    positive_tint="#1e4836",
     negative="#dc322f",
     warning="#cb4b16",
+    highlight="#2a4735",
     syntax="solarized-dark",
 )
 
 SOLARIZED_LIGHT = Palette(
     background="#fdf6e3",
     panel="#eee8d5",
-    border="#93a1a1",
-    text="#586e75",
-    muted="#839496",
+    field="#fdf6e3",
+    border="#d3cbb7",
+    divider="#e2dcc9",
+    chip="#e4ddc8",
+    text="#073642",
+    muted="#52676f",
     primary="#b58900",
+    primary_tint="#f4e9c8",
     secondary="#268bd2",
+    secondary_tint="#e3e9e1",
     accent="#d33682",
     positive="#859900",
+    positive_tint="#efebc8",
     negative="#dc322f",
     warning="#cb4b16",
+    highlight="#ebdbaa",
     syntax="solarized-light",
 )
 
 NORD_DARK = Palette(
     background="#2e3440",
     panel="#3b4252",
+    field="#434a59",
     border="#4c566a",
+    divider="#474d5c",
+    chip="#4b5160",
     text="#eceff4",
-    muted="#7b88a1",
+    muted="#b0b8c8",
     primary="#88c0d0",
+    primary_tint="#495969",
     secondary="#81a1c1",
+    secondary_tint="#485366",
     accent="#b48ead",
     positive="#a3be8c",
+    positive_tint="#4e585c",
     negative="#bf616a",
     warning="#d08770",
+    highlight="#5e5d5d",
     syntax="nord",
 )
 
 NORD_LIGHT = Palette(
     background="#eceff4",
     panel="#e5e9f0",
+    field="#f5f7fa",
     border="#d8dee9",
+    divider="#d7dbe2",
+    chip="#dadde4",
     text="#2e3440",
     muted="#4c566a",
     primary="#5e81ac",
+    primary_tint="#d5dde8",
     secondary="#81a1c1",
+    secondary_tint="#d9e0ea",
     accent="#b48ead",
     positive="#a3be8c",
+    positive_tint="#dde4e4",
     negative="#bf616a",
     warning="#d08770",
+    highlight="#e6e2d7",
     syntax="friendly",
 )
 
 CATPPUCCIN_DARK = Palette(
     background="#1e1e2e",
     panel="#313244",
+    field="#393a4b",
     border="#45475a",
+    divider="#3d3e4f",
+    chip="#414253",
     text="#cdd6f4",
     muted="#a6adc8",
     primary="#cba6f7",
+    primary_tint="#4d4764",
     secondary="#89b4fa",
+    secondary_tint="#414965",
     accent="#f5c2e7",
     positive="#a6e3a1",
+    positive_tint="#465255",
     negative="#f38ba8",
     warning="#fab387",
+    highlight="#595559",
     syntax="one-dark",
 )
 
 CATPPUCCIN_LIGHT = Palette(
     background="#eff1f5",
     panel="#e6e9ef",
+    field="#eff1f5",
     border="#ccd0da",
+    divider="#d8dbe1",
+    chip="#dadde3",
     text="#4c4f69",
-    muted="#6c6f85",
+    muted="#5c5f77",
     primary="#8839ef",
+    primary_tint="#dbd4ef",
     secondary="#1e66f5",
+    secondary_tint="#ced9f0",
     accent="#ea76cb",
     positive="#40a02b",
+    positive_tint="#d2e0d7",
     negative="#d20f39",
     warning="#fe640b",
+    highlight="#e4d2ba",
     syntax="tango",
 )
 
 # Each scheme, with its dark and its light palette. ``gui_scheme`` names
-# one, and Gruvbox is the default.
+# one, and ``ish`` is the default and the first a person sees.
 SCHEMES = {
+    "ish": (INK, PAPER),
     "gruvbox": (DARK, LIGHT),
     "solarized": (SOLARIZED_DARK, SOLARIZED_LIGHT),
     "nord": (NORD_DARK, NORD_LIGHT),
     "catppuccin": (CATPPUCCIN_DARK, CATPPUCCIN_LIGHT),
 }
+
+# The scheme a window shows when it is given no scheme it knows.
+DEFAULT_SCHEME = "ish"
 
 # Every Pygments style, which ``gui_code_style`` may name.
 CODE_STYLES = tuple(sorted(get_all_styles()))
@@ -262,14 +454,24 @@ def _gtk_settings(path: Path) -> dict[str, str]:
 def scheme_class(name: str) -> str:
     """Return the class of the body that shows scheme *name*.
 
-    An unknown name shows Gruvbox, because a window always shows a theme.
+    An unknown name shows the default scheme, because a window always
+    shows a theme.
     """
-    return f"ish-scheme-{name if name in SCHEMES else 'gruvbox'}"
+    return f"ish-scheme-{name if name in SCHEMES else DEFAULT_SCHEME}"
 
 
 def style_class(name: str) -> str:
     """Return the class of the body that shows code in Pygments style *name*."""
     return f"ish-style-{name}"
+
+
+# The class of the small preview of a scheme, beside its name in a list.
+SWATCH_CLASS = "ish-swatch"
+
+
+def swatch_class(name: str) -> str:
+    """Return the class that colors the preview of scheme *name*."""
+    return f"{SWATCH_CLASS}-{name}"
 
 
 def css() -> str:
@@ -278,6 +480,7 @@ def css() -> str:
     for name, (dark, light) in SCHEMES.items():
         parts.append(_mode(f".{scheme_class(name)}.body--dark", dark))
         parts.append(_mode(f".{scheme_class(name)}.body--light", light))
+        parts.append(_swatch(name, dark, light))
     return "\n".join([*parts, _BASE])
 
 
@@ -291,25 +494,64 @@ def code_css(style: str) -> str:
     return HtmlFormatter(style=style).get_style_defs(f"{selector} .{CODE_CLASS}")
 
 
+def contrast(foreground: str, background: str) -> float:
+    """Return the contrast ratio of two colors ``#rrggbb``, as WCAG 2 defines it."""
+    lighter, darker = sorted(
+        (_luminance(foreground), _luminance(background)), reverse=True
+    )
+    return (lighter + 0.05) / (darker + 0.05)
+
+
+def _luminance(color: str) -> float:
+    """Return the relative luminance of a color ``#rrggbb``."""
+    channels = []
+    for start in (1, 3, 5):
+        value = int(color[start : start + 2], 16) / 255
+        linear = value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4
+        channels.append(linear)
+    red, green, blue = channels
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+
+def _swatch(name: str, dark: Palette, light: Palette) -> str:
+    """Return the preview of scheme *name*: its light page and accent, then its dark."""
+    stops = (
+        f"{light.background} 0 30%, {light.primary} 30% 50%, "
+        f"{dark.background} 50% 80%, {dark.primary} 80% 100%"
+    )
+    return f".{swatch_class(name)} {{ background: linear-gradient(90deg, {stops}); }}"
+
+
 def _mode(selector: str, palette: Palette) -> str:
     """Return the variables and the code colors of one mode."""
     roles = [
-        f"--ish-{f.name}: {getattr(palette, f.name)};"
+        f"--ish-{f.name.replace('_', '-')}: {getattr(palette, f.name)};"
         for f in fields(palette)
         if f.name != "syntax"
     ]
-    quasar = [f"--q-{name}: {getattr(palette, name)};" for name in _QUASAR]
+    # Quasar writes its own brand colors into the style of the body,
+    # which outweighs a class unless the class marks them important.
+    quasar = [f"--q-{name}: {getattr(palette, name)} !important;" for name in _QUASAR]
     # Quasar draws a dark page and a dark card in its own dark gray.
-    quasar += [f"--q-dark: {palette.panel};", f"--q-dark-page: {palette.background};"]
+    quasar += [
+        f"--q-dark: {palette.panel} !important;",
+        f"--q-dark-page: {palette.background} !important;",
+    ]
     code = HtmlFormatter(style=palette.syntax).get_style_defs(
         f"{selector} .{CODE_CLASS}"
     )
-    return f"{selector} {{ {' '.join(roles + quasar)} }}\n{code}"
+    # The code of a scheme sits on its pane, as text does, and a
+    # highlighted line takes the highlight of the palette.
+    pane = (
+        f"{selector} .{CODE_CLASS} {{ background: transparent; }}\n"
+        f"{selector} .{CODE_CLASS} .hll {{ background-color: var(--ish-highlight); }}"
+    )
+    return f"{selector} {{ {' '.join(roles + quasar)} }}\n{code}\n{pane}"
 
 
 # The page never scrolls. Each pane scrolls inside itself, so a small
 # window shows no scroll bar around the whole window.
-_BASE = f"""
+_LAYOUT = f"""
 html, body {{ height: 100%; overflow: hidden; }}
 body {{ background: var(--ish-background); color: var(--ish-text); }}
 .q-footer {{ height: 40px; }}
@@ -335,7 +577,7 @@ body {{ background: var(--ish-background); color: var(--ish-text); }}
 .ish-view .q-splitter__panel, .ish-main .q-tab-panel {{
   overflow-x: hidden !important;
 }}
-.ish-setting + .ish-setting {{ border-top: 1px solid var(--ish-border); }}
+.ish-setting + .ish-setting {{ border-top: 1px solid var(--ish-divider); }}
 .ish-level-ok {{ color: var(--ish-positive); }}
 .ish-level-warn {{ color: var(--ish-warning); }}
 .ish-level-fail {{ color: var(--ish-negative); }}
@@ -371,37 +613,27 @@ body {{ background: var(--ish-background); color: var(--ish-text); }}
 .ish-answer em {{ font-style: italic; }}
 .ish-panel {{ background: var(--ish-panel); border: 1px solid var(--ish-border); }}
 .ish-muted {{ color: var(--ish-muted); }}
-.ish-said {{ font-family: monospace; white-space: pre-wrap; overflow-wrap: anywhere; }}
+.ish-said {{ white-space: pre-wrap; overflow-wrap: anywhere; }}
 .ish-hit {{ color: var(--ish-warning); }}
-.ish-selected {{ background: var(--ish-border); }}
-.{CODE_CLASS} {{ background: var(--ish-panel); font-family: monospace; }}
-.{CODE_CLASS} {{ max-width: 100%; }}
-.{CODE_CLASS} pre {{
-  margin: 0; white-space: pre-wrap; overflow-wrap: anywhere;
-  font-family: monospace;
-}}
+.{CODE_CLASS} {{ background: var(--ish-panel); max-width: 100%; }}
+.{CODE_CLASS} pre {{ margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }}
 .ish-line {{
   display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   max-width: 100%;
 }}
 .ish-source {{ min-height: 0; padding: 1px 4px; }}
 .{CODE_CLASS} .linenos {{ color: var(--ish-muted); padding-right: 1em; }}
-.q-tab--active {{ color: var(--ish-primary); }}
-.q-message-text {{ color: var(--ish-panel); }}
-.q-message-text--sent {{ color: var(--ish-border); }}
-.q-message-text-content {{ color: var(--ish-text); }}
-.q-message-name {{ color: var(--ish-muted); }}
 .ish-answer table {{ border-collapse: collapse; margin: 0.5em 0; }}
 .ish-answer th, .ish-answer td {{
   border: 1px solid var(--ish-border); padding: 2px 8px; text-align: left;
 }}
 .ish-answer th {{ background: var(--ish-background); }}
-.ish-answer td:first-child {{ font-family: monospace; }}
+.ish-answer td:first-child {{ font-family: {CODE_FONT}; }}
 .ish-answer code {{
-  font-family: monospace; background: var(--ish-background); padding: 0 3px;
+  background: var(--ish-chip); padding: 0 4px; border-radius: 4px;
 }}
 .ish-answer pre {{
-  background: var(--ish-background); padding: 6px;
+  background: var(--ish-background); padding: 8px; border-radius: 8px;
   white-space: pre-wrap; overflow-wrap: anywhere;
 }}
 .ish-answer h1 {{ font-size: 1.3em; font-weight: 600; margin: 0.7em 0 0.3em; }}
@@ -411,3 +643,141 @@ body {{ background: var(--ish-background); color: var(--ish-text); }}
 }}
 .ish-answer a {{ color: var(--ish-secondary); }}
 """
+
+# The look of the Quasar components the views use. A rule that starts
+# with ``body`` outweighs a rule of Quasar for the dark mode, which
+# names one class more than the rule it changes.
+_COMPONENTS = f"""
+/* Text in the font of the system, and code in its monospace font. */
+html body {{ font-family: {TEXT_FONT}; -webkit-font-smoothing: antialiased; }}
+body button, body input, body textarea, body .q-field__native {{
+  font-family: inherit;
+}}
+body .font-mono, body code, body pre, body kbd, .ish-said, .{CODE_CLASS},
+.{CODE_CLASS} pre {{ font-family: {CODE_FONT}; }}
+
+/* Quasar paints a tab panel white, and a dark one gray. */
+body .q-tab-panels {{ background: transparent; }}
+
+/* Buttons: flat, rounded, in sentence case, with no ripple. */
+.q-btn {{ text-transform: none; letter-spacing: normal; font-weight: 500; }}
+.q-btn:not(.q-btn--round) {{ border-radius: 8px; }}
+.q-btn:before {{ box-shadow: none !important; }}
+.q-ripple {{ display: none !important; }}
+/* Quasar keeps its color classes, such as text-primary, in a layer of
+   important rules. An important rule of no layer loses to that layer,
+   so a button takes its color through the variable the class reads. */
+body .q-btn--outline {{ background: var(--ish-panel); }}
+body .q-btn--outline.text-primary, body .q-btn--flat.text-primary {{
+  --q-primary: var(--ish-text);
+}}
+.q-btn--outline:before {{ border-color: var(--ish-border); }}
+.q-btn--outline:hover:before {{ border-color: var(--ish-muted); }}
+/* The one filled button of a row is dark on a light page, and light on
+   a dark one. Only an important rule of the first layer of NiceGUI
+   outweighs the text-white of Quasar. */
+body .q-btn.bg-primary {{ --q-primary: var(--ish-text); }}
+@layer theme {{
+  body .q-btn.bg-primary.text-white {{ color: var(--ish-panel) !important; }}
+}}
+/* The side the window reads: this machine, or a server. */
+body .q-btn.ish-local {{ --q-primary: var(--ish-primary); }}
+body .q-btn.ish-server {{ --q-primary: var(--ish-secondary); }}
+
+/* A visible ring for the keyboard: the accent, and its tint around it. */
+.q-btn:focus-visible, .q-tab:focus-visible, .q-item:focus-visible,
+.q-toggle__inner:focus-visible {{
+  outline: 2px solid var(--ish-primary); outline-offset: 1px;
+  box-shadow: 0 0 0 5px var(--ish-primary-tint);
+}}
+
+/* Input fields: a thin line, the field color, and the ring when focused. */
+.q-field--outlined .q-field__control {{
+  border-radius: 10px; background: var(--ish-field);
+}}
+body .q-field--outlined .q-field__control:before {{
+  border: 1px solid var(--ish-border);
+}}
+body .q-field--outlined .q-field__control:hover:before {{
+  border-color: var(--ish-muted);
+}}
+body .q-field--outlined.q-field--highlighted .q-field__control:after {{
+  border: 1px solid var(--ish-primary);
+  box-shadow: 0 0 0 3px var(--ish-primary-tint);
+}}
+body .q-field__native, body .q-field__input {{ color: var(--ish-text); }}
+body .q-field__label, body .q-field__marginal {{ color: var(--ish-muted); }}
+body .q-field--highlighted .q-field__label {{ color: var(--ish-primary); }}
+body .q-field__native::placeholder, body .q-field__input::placeholder {{
+  color: var(--ish-muted); opacity: 1;
+}}
+
+/* Pills: the chips of a filter, and a status. */
+body .q-chip {{
+  background: var(--ish-chip); color: var(--ish-text); border-radius: 999px;
+}}
+.ish-pill {{
+  display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px;
+  border-radius: 999px; background: var(--ish-chip);
+}}
+.ish-pill.ish-level-ok {{ background: var(--ish-positive-tint); }}
+.{SWATCH_CLASS} {{
+  display: inline-block; width: 32px; height: 14px; border-radius: 999px;
+  border: 1px solid var(--ish-border); vertical-align: middle;
+}}
+
+/* Menus, cards, and dialogs: the pane color, a line, and a soft shadow. */
+body .q-menu {{
+  background: var(--ish-panel); color: var(--ish-text);
+  border: 1px solid var(--ish-border); border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+}}
+body .q-card {{
+  background: var(--ish-panel); color: var(--ish-text);
+  border: 1px solid var(--ish-border); border-radius: 12px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.18);
+}}
+.q-expansion-item.ish-panel {{ border-radius: 12px; overflow: hidden; }}
+.q-notification {{ border-radius: 10px; }}
+body .q-tooltip {{
+  background: var(--ish-text); color: var(--ish-panel);
+  border-radius: 6px; font-size: 12px; padding: 4px 8px;
+}}
+
+/* Rows: rounded, and a soft tint behind the one marked. */
+.q-item {{ border-radius: 8px; }}
+.ish-selected {{
+  background: var(--ish-primary-tint);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ish-primary) 35%, transparent);
+}}
+.ish-remote .ish-selected {{
+  background: var(--ish-secondary-tint);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ish-secondary) 35%, transparent);
+}}
+
+/* The icon bar of the views: a tinted square marks the view shown. */
+.ish-main > .q-tabs {{ padding: 8px 6px; }}
+.ish-main > .q-tabs .q-tab {{
+  border-radius: 10px; min-height: 44px; margin: 2px 0; color: var(--ish-muted);
+}}
+.q-tab__indicator {{ display: none; }}
+body .q-tab--active {{
+  color: var(--ish-primary); background: var(--ish-primary-tint);
+}}
+
+/* Thin lines between panes and rows. */
+body .q-splitter__separator {{ background: var(--ish-border); }}
+body .q-separator {{ background: var(--ish-divider); }}
+body .q-footer {{
+  background: var(--ish-panel); color: var(--ish-text);
+  border: 0; border-top: 1px solid var(--ish-border);
+}}
+
+/* Chat bubbles: a question on a chip, an answer on the pane. */
+.q-message-text {{ color: var(--ish-panel); border-radius: 12px; }}
+.q-message-text--sent {{ color: var(--ish-chip); }}
+.q-message-text-content {{ color: var(--ish-text); }}
+.q-message-name {{ color: var(--ish-muted); }}
+"""
+
+_BASE = _LAYOUT + _COMPONENTS

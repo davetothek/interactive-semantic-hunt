@@ -734,13 +734,21 @@ class Window:
             view.forget(tree=tree)
 
     def _show_remote(self) -> None:
-        """Show the side the views read, and name its tree or its server."""
+        """Show the side the views read, and name its tree or its server.
+
+        The body carries ``ish-remote`` while the views read a server, so
+        a marked row takes the accent of the server.
+        """
         remote = self.remote if self.remote_on else None
         if remote is not None:
-            self.remote_button.props("icon=cloud color=secondary")
+            self.remote_button.props("icon=cloud")
+            self.remote_button.classes(remove="ish-local", add="ish-server")
+            ui.query("body").classes(add="ish-remote")
             self.place.set_text(remote.host)
         else:
-            self.remote_button.props("icon=computer color=primary")
+            self.remote_button.props("icon=computer")
+            self.remote_button.classes(remove="ish-server", add="ish-local")
+            ui.query("body").classes(remove="ish-remote")
             self.place.set_text(short_path(self.session.path))
         self._show_places()
 
