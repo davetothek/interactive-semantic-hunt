@@ -190,6 +190,22 @@ class TestPick:
         assert "dummy.py:10" in capsys.readouterr().out
         assert app.call_args.args[1] == project.resolve()
 
+    def test_a_theme_that_cannot_be_kept_is_shown_after_the_picker(
+        self, project: Path, monkeypatch, capsys
+    ) -> None:
+        """Textual holds stderr while the picker runs, so a log line was lost."""
+        import sys
+
+        app = MagicMock()
+        app.return_value.run.return_value = None
+        app.return_value.theme_failure = "Cannot keep the theme ish-ink: no file"
+        monkeypatch.setattr("ish.interfaces.tui.app.IshApp", app)
+        monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
+
+        assert main(["pick", str(project), *FLAGS, "--color", "never"]) == 0
+        err = capsys.readouterr().err
+        assert err.endswith("Cannot keep the theme ish-ink: no file\n")
+
     def test_a_path_that_does_not_exist_is_an_error(
         self, project: Path, caplog
     ) -> None:

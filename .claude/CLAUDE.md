@@ -203,9 +203,12 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/cli/chat.py` | The loop of `ish chat` and `ish remote chat` |
 | Interface | `src/ish/interfaces/cli/complete.py` | `ish-complete` entry point |
 | Interface | `src/ish/interfaces/cli/terminal.py` | An answer rendered for a terminal: the compact form of `ish ask` in 80 columns, with one line for each file of its sources and a one-line footer, the rendered reply of a chat, and the grey of the timing table |
-| Interface | `src/ish/interfaces/tui/app.py` | Textual TUI (`ish -i`) |
+| Interface | `src/ish/interfaces/tui/app.py` | Textual TUI (`ish -i`): the picker, its layout, and its keys |
+| Interface | `src/ish/interfaces/tui/rows.py` | One line of the result list, laid out at the width it gets: kind, name, place, score |
+| Interface | `src/ish/interfaces/tui/source.py` | The source in the preview of the picker, with the lines of a result marked |
+| Interface | `src/ish/interfaces/tui/theme.py` | The Textual themes `ish-paper` and `ish-ink`, the Pygments theme of the preview, and the theme a TUI keeps as it ends |
+| Interface | `src/ish/interfaces/palettes.py` | Paper and Ink, the palettes and code styles of the scheme `ish` that the GUI and the TUI share |
 | Interface | `src/ish/interfaces/tui/chat.py` | The chat of `ish chat` on a terminal, with its sources beside it |
-| Interface | `src/ish/interfaces/tui/theme.py` | The syntax palettes of the TUI, and the step to the next theme |
 | Interface | `src/ish/interfaces/conversation.py` | One chat as a window shows it: each reply, and its sources apart |
 | Interface | `src/ish/interfaces/chat_log.py` | Keep each chat of every front end, list the kept chats, and go on with one |
 | Interface | `src/ish/interfaces/service.py` | ish serve as a service of the user: systemd, launchd, and the Task Scheduler, and the trees of `serve_trees` |
@@ -234,7 +237,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/gui/health.py` | The Health view: the checks of `ish doctor`, and the fix of a finding |
 | Interface | `src/ish/interfaces/gui/settings.py` | The Settings view: a form built from `Settings`, which writes each change |
 | Interface | `src/ish/interfaces/gui/config.py` | Write one option to the config file of the user |
-| Interface | `src/ish/interfaces/gui/theme.py` | Gruvbox with hard contrast, dark and light |
+| Interface | `src/ish/interfaces/gui/theme.py` | The color schemes of the window, each dark and light, with `ish` from `palettes.py` |
 | Interface | `src/ish/interfaces/cli/gui.py` | `ish gui` entry point |
 | Interface | `src/ish/interfaces/mcp/protocol.py` | MCP JSON-RPC dispatch |
 | Interface | `src/ish/interfaces/mcp/transport.py` | MCP framing: stdio, and HTTP behind a token |

@@ -5,9 +5,13 @@ A fake search use case keeps the tests free of a model and a daemon.
 """
 
 import asyncio
+import re
+import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -23,11 +27,14 @@ from ish.application.progress import EMBED, Progress
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 from ish.interfaces import completion
+from ish.interfaces.palettes import InkStyle, PaperStyle
 from ish.interfaces.python.api import Reach
 from ish.interfaces.tui import app as tui_app
-from ish.interfaces.tui.app import IshApp
+from ish.interfaces.tui.app import IshApp, ResultList, StatusLine
+from ish.interfaces.tui.app import _home as app_home
+from ish.interfaces.tui.source import Source
 from ish.interfaces.tui.theme import DARK_SYNTAX, LIGHT_SYNTAX
-from ish.settings import Settings
+from ish.settings import Settings, user_config_path
 
 # What the registered languages hold, the way the real session reads it
 # off the registry and hands it to the filter.
@@ -207,12 +214,36 @@ def preview_content(app: IshApp):
 
 def preview_style(app: IshApp):
     """Return the Pygments style class the preview reads the source in."""
-    return preview_content(app)._theme._pygments_style_class
+    return preview_content(app).syntax._theme._pygments_style_class
 
 
 def preview_text(app: IshApp) -> str:
-    """Read the preview pane as plain text."""
-    return str(preview_content(app))
+    """Read the preview pane as plain text: a source, or a message."""
+    content = preview_content(app)
+    if isinstance(content, Source):
+        return "\n".join(content.plain(200))
+    return str(content)
+
+
+def row_text(app: IshApp, row: int, width: int = 76) -> str:
+    """Read row *row* of the result list as plain text, at *width* cells."""
+    return app.query_one(OptionList).get_option_at_index(row).prompt.plain(width)
+
+
+def count_of(app: IshApp) -> str:
+    """Read the count and time of a search, on the border of the query box."""
+    return app.query_one("#search-box").border_subtitle or ""
+
+
+def filters_shown(app: IshApp) -> str:
+    """Read the filters beside the query, or nothing when none shows."""
+    chip = app.query_one("#filters", Static)
+    return str(chip.content) if chip.display else ""
+
+
+def status_text(app: IshApp) -> str:
+    """Read the status line at the top as plain text."""
+    return app.query_one(StatusLine).render().plain
 
 
 class TestStartup:
@@ -247,9 +278,9 @@ class TestStartup:
         async def body():
             async with app.run_test() as pilot:
                 await _ready(app, pilot)
-                label = app.query_one(OptionList).get_option_at_index(0).prompt
-                assert "alpha" in str(label)
-                assert "[0.00]" not in str(label)
+                label = row_text(app, 0)
+                assert "alpha" in label
+                assert "━" not in label
 
         run(body())
 
@@ -303,8 +334,8 @@ class TestSearching:
                 await _ready(app, pilot)
                 await pilot.press(*"alpha")
                 await asyncio.sleep(SETTLE)
-                label = str(app.query_one(OptionList).get_option_at_index(0).prompt)
-                assert label.startswith("[0.91]")
+                # 0.91 fills five cells of five.
+                assert row_text(app, 0).endswith(" ━━━━━")
 
         run(body())
 
@@ -324,7 +355,7 @@ class TestSearching:
 
                 options = app.query_one(OptionList)
                 assert options.option_count == 2
-                assert "[" not in str(options.get_option_at_index(0).prompt)
+                assert "━" not in row_text(app, 0)
 
         run(body())
 
@@ -353,7 +384,7 @@ class TestPreview:
         async def body():
             async with app.run_test() as pilot:
                 await _ready(app, pilot)
-                syntax = preview_content(app)
+                syntax = preview_content(app).syntax
                 assert syntax.lexer.name.lower() == "markdown"
 
         run(body())
@@ -711,7 +742,7 @@ class TestInlineFilters:
                 await _ready(app, pilot)
                 await pilot.press(*"lang:markdown alpha")
                 await asyncio.sleep(SETTLE)
-                return app.sub_title
+                return filters_shown(app)
 
         assert "markdown" in run(body())
 
@@ -727,11 +758,11 @@ class TestInlineFilters:
                 for _ in range(len("lang:markdown")):
                     await pilot.press("backspace")
                 await asyncio.sleep(SETTLE)
-                return app.sub_title
+                return filters_shown(app), count_of(app)
 
-        shown = run(body())
-        assert "lang" not in shown
-        assert shown.isdigit()
+        shown, counted = run(body())
+        assert shown == ""
+        assert counted.isdigit()
 
     def test_a_half_typed_expression_does_not_crash(self) -> None:
         """`under:(` is not yet a valid expression."""
@@ -859,7 +890,7 @@ class TestQueryLineFilters:
                 await _ready(app, pilot)
                 await pilot.press(*"type:doc alpha")
                 await asyncio.sleep(SETTLE)
-                assert "doc" in app.sub_title
+                assert "doc" in filters_shown(app)
 
         run(body())
 
@@ -920,7 +951,7 @@ class TestListingIsCapped:
         async def body() -> None:
             async with app.run_test() as pilot:
                 await _ready(app, pilot)
-                assert app.sub_title == "25 of 500"
+                assert count_of(app) == "25 of 500"
 
         run(body())
 
@@ -930,7 +961,7 @@ class TestListingIsCapped:
         async def body() -> None:
             async with app.run_test() as pilot:
                 await _ready(app, pilot)
-                assert app.sub_title == "3"
+                assert count_of(app) == "3"
 
         run(body())
 
@@ -957,8 +988,8 @@ class TestListingIsCapped:
                 await _ready(app, pilot)
                 await pilot.press(*"lang:python")
                 await asyncio.sleep(SETTLE)
-                assert "lang: python" in app.sub_title
-                assert "25 of 500" in app.sub_title
+                assert "lang: python" in filters_shown(app)
+                assert count_of(app) == "25 of 500"
 
         run(body())
 
@@ -1088,6 +1119,7 @@ class TestQuittingIsImmediate:
 
         def __init__(self) -> None:
             self.entered = threading.Event()
+            self.settings = Settings()
 
         def refresh(self, on_progress=None):
             if on_progress is not None:
@@ -1315,6 +1347,21 @@ class TestAMessageAfterTheWindowClosed:
                 await self._closed(app, pilot)
                 app.query_one(OptionList).highlighted = 1
                 await pilot.pause()
+
+        run(body())
+
+    def test_a_step_of_the_index_finds_no_status_line(self) -> None:
+        """The status line and the key bar go with the window too."""
+        app = IshApp(FakeSession(), Path("."))
+
+        async def body() -> None:
+            async with app.run_test() as pilot:
+                await self._closed(app, pilot)
+                await app.query_one(StatusLine).remove()
+                await app.query_one("#keys", Static).remove()
+                app._show_status("Embedded 1 of 2 chunks")
+                app._show_keys()
+                assert not app.query(StatusLine)
 
         run(body())
 
@@ -1774,17 +1821,16 @@ class TestPaintBeforeTheScan:
 
         assert run(body()) == [("alpha", True)]
 
-    def test_progress_goes_to_the_header_over_a_listing(self) -> None:
+    def test_progress_goes_to_the_status_line_over_a_listing(self) -> None:
         """The pane shows a chunk now, so the message must not cover it."""
         app = IshApp(self.Stored(), Path("."), limit=5)
 
         async def body():
             async with app.run_test():
-                for _ in range(100):
-                    await asyncio.sleep(0.02)
-                    if app._current_results and "Embedded" in str(app.sub_title):
-                        break
-                return str(app.sub_title), preview_text(app)
+                await _until(
+                    lambda: app._current_results and "Embedded" in status_text(app)
+                )
+                return status_text(app), preview_text(app)
 
         header, pane = run(body())
         assert "Embedded 1 of 2 chunks" in header
@@ -1962,3 +2008,611 @@ class TestATreeBesideAnIndexedPlace:
                 assert app._index_ready is True
 
         run(body())
+
+
+def two_files() -> list[Chunk]:
+    """Return three chunks in two files, ranked so the files interleave."""
+    return [
+        chunk("alpha_one", line=1),
+        replace(chunk("alpha_two", line=3), path=Path("src/other.py")),
+        chunk("alpha_three", line=9),
+    ]
+
+
+def screen_line(widget, y: int) -> str:
+    """Read line *y* of *widget* as the terminal shows it."""
+    return "".join(segment.text for segment in widget.render_line(y))
+
+
+class TestTheLayoutFollowsTheWidth:
+    """At 80 columns the results stand above the preview, and wide beside it."""
+
+    def test_80_columns_stack_the_panes(self) -> None:
+        app = IshApp(FakeSession(), Path("."))
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                results = app.query_one(ResultList).region
+                preview = app.query_one("#preview-pane").region
+                assert results.x == preview.x
+                assert results.bottom <= preview.y
+                assert results.width == preview.width == 80
+                assert not app.query_one("#main").has_class("wide")
+
+        run(body())
+
+    def test_120_columns_stand_the_panes_side_by_side(self) -> None:
+        app = IshApp(FakeSession(), Path("."))
+
+        async def body():
+            async with app.run_test(size=(120, 32)) as pilot:
+                await _ready(app, pilot)
+                results = app.query_one(ResultList).region
+                preview = app.query_one("#preview-pane").region
+                assert results.y == preview.y
+                assert results.right <= preview.x
+                assert app.query_one("#main").has_class("wide")
+
+        run(body())
+
+    def test_a_resize_lays_the_panes_out_again(self) -> None:
+        app = IshApp(FakeSession(two_files()), Path("."))
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                assert None not in app._rows
+                await pilot.resize_terminal(130, 32)
+                await _until(lambda: app.query_one("#main").has_class("wide"))
+                # A wide list groups by file, so a heading leads it.
+                assert app._rows[0] is None
+                await pilot.resize_terminal(80, 24)
+                await _until(lambda: not app.query_one("#main").has_class("wide"))
+                assert None not in app._rows
+
+        run(body())
+
+    def test_each_box_has_its_title(self) -> None:
+        app = IshApp(FakeSession(), Path("."))
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                assert app.query_one("#search-box").border_title == "Search"
+                assert app.query_one(ResultList).border_title == "Results"
+                pane = app.query_one("#preview-pane")
+                assert pane.border_title == "src/mod.py:1-2"
+                assert pane.border_subtitle == "fn alpha"
+
+        run(body())
+
+
+class TestAResultLineAt80Columns:
+    """One line for each result: kind, name, place, and score, cut with …."""
+
+    def test_a_line_fits_and_shows_each_part(self) -> None:
+        app = IshApp(FakeSession(), Path("."))
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                await pilot.press(*"alpha")
+                await _until(lambda: app._scored)
+                results = app.query_one(ResultList)
+                width = results.scrollable_content_region.width
+                line = screen_line(results, 0)
+                assert len(line) == width
+                assert line.startswith("▌fn  alpha  src/mod.py:1")
+                assert line.endswith("━━━━━")
+
+        run(body())
+
+    def test_a_long_line_ends_in_an_ellipsis(self) -> None:
+        deep = replace(
+            chunk("alpha"),
+            path=Path("src/" + "/".join(["a_rather_long_folder"] * 4) + "/mod.py"),
+        )
+        app = IshApp(FakeSession([deep]), Path("."))
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                await pilot.press(*"alpha")
+                await _until(lambda: app._scored)
+                results = app.query_one(ResultList)
+                line = screen_line(results, 0)
+                assert len(line) == results.scrollable_content_region.width
+                # The path is cut from the left, so the name and line stay.
+                shown = line.removesuffix("━━━━━").rstrip()
+                assert shown.startswith("▌fn  alpha  …/")
+                assert shown.endswith("/a_rather_long_folder/mod.py:1")
+
+        run(body())
+
+    def test_only_the_highlighted_row_has_the_bar(self) -> None:
+        app = IshApp(FakeSession(), Path("."))
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                results = app.query_one(ResultList)
+                assert screen_line(results, 0).startswith("▌")
+                assert screen_line(results, 1).startswith(" ")
+                await pilot.press("down")
+                await pilot.pause()
+                assert screen_line(results, 0).startswith(" ")
+                assert screen_line(results, 1).startswith("▌")
+
+        run(body())
+
+    def test_a_search_names_its_count_and_time(self) -> None:
+        app = IshApp(FakeSession(), Path("."))
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                await pilot.press(*"alpha")
+                await _until(lambda: app._scored)
+                return count_of(app)
+
+        assert re.fullmatch(r"1 · \d+ ms", run(body()))
+
+
+class TestGroupedOrFlat:
+    """ctrl+g groups the results by file, or lists them flat."""
+
+    def test_the_key_groups_and_flattens(self) -> None:
+        app = IshApp(FakeSession(two_files()), Path("."))
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                keys = app.query_one("#keys", Static)
+                results = app.query_one(ResultList)
+                assert app._rows == [0, 1, 2]
+                assert "^g group" in str(keys.content)
+                assert results.border_subtitle == "^g group by file"
+                await pilot.press("ctrl+g")
+                # A heading, two results of mod.py, a space, a heading,
+                # and the result of other.py.
+                assert app._rows == [None, 0, 2, None, None, 1]
+                assert "^g flat" in str(keys.content)
+                assert results.border_subtitle == "^g flat list"
+                assert row_text(app, 0).startswith("src/mod.py")
+                await pilot.press("ctrl+g")
+                assert app._rows == [0, 1, 2]
+
+        run(body())
+
+    def test_the_highlighted_result_stays_through_the_key(self) -> None:
+        app = IshApp(FakeSession(two_files()), Path("."))
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                await pilot.press("down")
+                await pilot.press("ctrl+g")
+                return app._highlighted_result()
+
+        assert run(body()) == 1
+
+    def test_moving_steps_over_the_headings(self) -> None:
+        app = IshApp(FakeSession(two_files()), Path("."))
+
+        async def body():
+            async with app.run_test(size=(120, 32)) as pilot:
+                await _ready(app, pilot)
+                seen = [app._highlighted_result()]
+                for _ in range(3):
+                    await pilot.press("down")
+                    seen.append(app._highlighted_result())
+                return seen
+
+        # The order of the screen: mod.py holds 0 and 2, other.py holds 1.
+        assert run(body()) == [0, 2, 1, 1]
+
+    def test_enter_chooses_the_result_of_the_row(self) -> None:
+        app = IshApp(FakeSession(two_files()), Path("."))
+
+        async def body():
+            async with app.run_test(size=(120, 32)) as pilot:
+                await _ready(app, pilot)
+                await pilot.press("down", "down", "enter")
+
+        run(body())
+        assert app.return_value is not None
+        assert app.return_value.chunk.symbol == "alpha_two"
+
+    def test_the_key_with_nothing_listed_is_safe(self) -> None:
+        app = IshApp(FakeSession(chunks=[]), Path("."))
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await pilot.pause()
+                await pilot.press("ctrl+g")
+                return app._rows
+
+        assert run(body()) == []
+
+    def test_a_heading_chooses_nothing(self) -> None:
+        app = IshApp(FakeSession(two_files()), Path("."))
+
+        async def body():
+            async with app.run_test(size=(120, 32)) as pilot:
+                await _ready(app, pilot)
+                app._choose(app._result_at(0))
+                assert app._result_at(99) is None
+                assert app._result_at(None) is None
+
+        run(body())
+        assert app.return_value is None
+
+
+class TestThePreviewKey:
+    """ctrl+v hides the preview, so the list takes every row."""
+
+    def test_the_key_hides_and_shows_the_preview(self) -> None:
+        app = IshApp(FakeSession(), Path("."))
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                pane = app.query_one("#preview-pane")
+                keys = app.query_one("#keys", Static)
+                await pilot.press("alt+p")
+                await pilot.pause()
+                assert pane.display is False
+                assert app.query_one(ResultList).region.height > 12
+                assert "alt+p preview" in str(keys.content)
+                await pilot.press("alt+p")
+                await pilot.pause()
+                assert pane.display is True
+                assert "alt+p hide preview" in str(keys.content)
+
+        run(body())
+
+    def test_ctrl_v_stays_with_the_query_field(self) -> None:
+        """The field cuts and pastes with ctrl+v, as a Windows terminal does."""
+        app = IshApp(FakeSession(), Path("."))
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                await pilot.press("ctrl+v")
+                await pilot.pause()
+                assert app.query_one("#preview-pane").display is True
+
+        run(body())
+
+
+class TestTheKindStyle:
+    """tui_kind_style sets the kind column, and tui_kinds a tag of one kind."""
+
+    @pytest.mark.parametrize(
+        ("style", "start"),
+        [("text", " fn  alpha"), ("nerd", " \uea8c   alpha"), ("none", " alpha")],
+    )
+    def test_each_style(self, style: str, start: str) -> None:
+        settings = Settings(tui_kind_style=style)
+        app = IshApp(FakeSession(settings=settings), Path("."))
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                return row_text(app, 0)
+
+        assert run(body()).startswith(start)
+
+    def test_an_override_names_a_kind(self) -> None:
+        settings = Settings(tui_kinds=("function=λ",))
+        app = IshApp(FakeSession(settings=settings), Path("."))
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                pane = app.query_one("#preview-pane")
+                return row_text(app, 0), pane.border_subtitle
+
+        line, subtitle = run(body())
+        assert line.startswith(" λ   alpha")
+        assert subtitle == "λ alpha"
+
+    def test_a_wrong_override_is_named(self) -> None:
+        settings = Settings(tui_kinds=("function",))
+        app = IshApp(FakeSession(settings=settings), Path("."))
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                return [n.message for n in app._notifications]
+
+        assert "tui_kinds takes kind=tag, not function" in run(body())
+
+
+class TestTheStatusLine:
+    """The line at the top names the tree, the state of its index, and the place."""
+
+    def test_an_index_up_to_date(self) -> None:
+        app = IshApp(FakeSession(), Path("."))
+
+        async def body():
+            async with app.run_test(size=(120, 24)) as pilot:
+                await _ready(app, pilot)
+                return status_text(app)
+
+        line = run(body())
+        assert line.startswith(f"ish  {Path.cwd().name}")
+        assert line.endswith("up to date · 2 chunks  ·  this machine")
+
+    def test_a_wide_terminal_names_the_folder_too(self) -> None:
+        app = IshApp(FakeSession(), Path("."))
+
+        async def body():
+            async with app.run_test(size=(250, 32)) as pilot:
+                await _ready(app, pilot)
+                return status_text(app)
+
+        assert app_home(Path.cwd().parent) in run(body())
+
+    def test_a_failed_index(self) -> None:
+        app = IshApp(FakeSession(fail="Cannot reach Ollama"), Path("."))
+
+        async def body():
+            async with app.run_test(size=(80, 24)):
+                await _until(lambda: "index failed" in status_text(app))
+
+        run(body())
+
+    def test_a_tree_with_no_index(self) -> None:
+        session = FakeSession()
+        session.missing = "No index here."
+        app = IshApp(session, Path("."))
+
+        async def body():
+            async with app.run_test(size=(80, 24)):
+                await _until(lambda: "no index" in status_text(app))
+
+        run(body())
+
+    def test_a_partial_answer(self) -> None:
+        session = FakeSession()
+        session.missing = "No index here."
+        session.beside = True
+        app = IshApp(session, Path("."))
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                return status_text(app)
+
+        assert "partial · 2 chunks" in run(body())
+
+    def test_the_home_folder_reads_as_a_tilde(self) -> None:
+        assert app_home(Path.home()) == "~"
+        assert app_home(Path.home() / "src") == "~/src"
+        assert app_home(Path("/srv/trees")) == "/srv/trees"
+
+
+class TestThePreviewMarksTheChunk:
+    """The preview shows the chunk in its file, and tints the lines of the chunk."""
+
+    def test_the_lines_of_the_chunk_are_marked(self, tmp_path: Path) -> None:
+        source = tmp_path / "a.py"
+        source.write_text("".join(f"x{n} = {n}\n" for n in range(1, 21)))
+        held = Chunk(source, "", "function", "python", "f", 8, 10)
+        app = IshApp(FakeSession(chunks=[held]), Path("."))
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                return preview_content(app)
+
+        shown = run(body())
+        assert shown.first == 5
+        assert shown.tinted() == [8, 9, 10]
+        assert "x13 = 13" in shown.code
+
+    def test_an_ansi_theme_marks_the_lines_by_their_numbers(self) -> None:
+        """A tint under the colors of Pygments is not legible in every terminal."""
+        app = IshApp(FakeSession(), Path("."), theme="ansi-dark")
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                return preview_content(app)
+
+        shown = run(body())
+        assert shown.tint is False
+        assert shown.tinted() == []
+
+
+class TestTheThemesOfIsh:
+    """ish-paper and ish-ink are registered beside the themes of Textual."""
+
+    def test_both_are_registered(self) -> None:
+        app = IshApp(FakeSession(), Path("."))
+        assert {"ish-paper", "ish-ink"} <= set(app.available_themes)
+
+    @pytest.mark.parametrize("theme", ["ish-paper", "ish-ink"])
+    def test_the_preview_reads_source_in_the_colors_of_the_theme(self, theme) -> None:
+        app = IshApp(FakeSession(), Path("."), theme=theme)
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                return app.theme, preview_style(app)
+
+        name, style = run(body())
+        assert name == theme
+        assert style is {"ish-paper": PaperStyle, "ish-ink": InkStyle}[theme]
+
+
+class TestTheThemeIsKeptAtTheEnd:
+    """The picker writes the theme the person chose once, as it ends."""
+
+    @staticmethod
+    def _writes(monkeypatch) -> list[tuple[str, object]]:
+        from ish.interfaces import config_file
+
+        written: list[tuple[str, object]] = []
+        write = config_file.write
+
+        def recording(path, name, value):
+            written.append((name, value))
+            return write(path, name, value)
+
+        monkeypatch.setattr(config_file, "write", recording)
+        return written
+
+    @staticmethod
+    def _step_and_quit(app: IshApp, steps: int = 1):
+        async def body():
+            async with app.run_test() as pilot:
+                await _ready(app, pilot)
+                for _ in range(steps):
+                    await pilot.press("ctrl+t")
+                chosen = app.theme
+                said = [n.message for n in app._notifications]
+                await pilot.press("escape")
+                return chosen, said
+
+        return run(body())
+
+    def test_many_steps_write_once(self, tmp_path: Path, monkeypatch) -> None:
+        written = self._writes(monkeypatch)
+        app = IshApp(FakeSession(), tmp_path, theme="ish-ink")
+        chosen, _said = self._step_and_quit(app, steps=3)
+        assert written == [("tui_theme", chosen)]
+        assert user_config_path().read_text() == f'tui_theme = "{chosen}"\n'
+
+    def test_nothing_is_written_while_the_picker_runs(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        written = self._writes(monkeypatch)
+        app = IshApp(FakeSession(), tmp_path, theme="ish-ink")
+
+        async def body():
+            async with app.run_test() as pilot:
+                await _ready(app, pilot)
+                await pilot.press("ctrl+t")
+                return list(written)
+
+        assert run(body()) == []
+
+    def test_an_unchanged_theme_is_not_written(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        written = self._writes(monkeypatch)
+        app = IshApp(FakeSession(), tmp_path, theme="ish-ink")
+        self._step_and_quit(app, steps=0)
+        assert written == []
+
+    def test_a_tree_that_sets_the_theme_is_named(self, tmp_path: Path) -> None:
+        tree_file = tmp_path / ".ish" / "config.toml"
+        tree_file.parent.mkdir()
+        tree_file.write_text('tui_theme = "ish-paper"\n')
+        app = IshApp(FakeSession(), tmp_path, theme="ish-ink")
+        _chosen, said = self._step_and_quit(app, steps=2)
+        named = f"{tree_file} sets tui_theme, so the next start takes that theme."
+        assert said.count(named) == 1
+        assert not user_config_path().exists()
+
+    def test_the_variable_of_the_option_is_named(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        monkeypatch.setenv("ISH_TUI_THEME", "ish-ink")
+        app = IshApp(FakeSession(), tmp_path, theme="ish-ink")
+        _chosen, said = self._step_and_quit(app)
+        assert (
+            "ISH_TUI_THEME sets tui_theme, so the next start takes that theme." in said
+        )
+        assert not user_config_path().exists()
+
+    def test_a_named_config_file_is_named(self, tmp_path: Path) -> None:
+        named = tmp_path / "named.toml"
+        named.write_text('tui_theme = "ish-ink"\n')
+        app = IshApp(FakeSession(), tmp_path, theme="ish-ink", config=named)
+        _chosen, said = self._step_and_quit(app)
+        assert f"{named} sets tui_theme, so the next start takes that theme." in said
+        assert not user_config_path().exists()
+
+    def test_a_theme_that_cannot_be_kept_reaches_the_caller(
+        self, tmp_path: Path
+    ) -> None:
+        """Textual holds stderr while it runs, so a log line there was lost."""
+        user_config_path().parent.mkdir(parents=True, exist_ok=True)
+        user_config_path().write_text("this is = = not toml\n")
+        app = IshApp(FakeSession(), tmp_path, theme="ish-ink")
+        chosen, _said = self._step_and_quit(app)
+        assert app.theme_failure.startswith(f"Cannot keep the theme {chosen}: ")
+        assert user_config_path().read_text() == "this is = = not toml\n"
+
+    def test_a_kept_theme_leaves_no_failure(self, tmp_path: Path) -> None:
+        app = IshApp(FakeSession(), tmp_path, theme="ish-ink")
+        self._step_and_quit(app)
+        assert app.theme_failure == ""
+
+
+class TestTheHeadingStaysInView:
+    """Moving up in a grouped list shows the file of the highlighted row."""
+
+    def test_the_heading_shows_above_the_first_result_of_its_file(self) -> None:
+        many = [
+            replace(chunk(f"alpha_{n}"), path=Path(f"src/m{n:02}.py"))
+            for n in range(20)
+        ]
+        app = IshApp(FakeSession(many), Path("."))
+
+        async def body():
+            async with app.run_test(size=(120, 32)) as pilot:
+                await _ready(app, pilot)
+                results = app.query_one(ResultList)
+                for _ in range(19):
+                    await pilot.press("down")
+                hidden: list[int] = []
+                for _ in range(19):
+                    await pilot.press("up")
+                    await pilot.pause()
+                    row = results.highlighted or 0
+                    if results.scroll_offset.y > row - 1:
+                        hidden.append(row)
+                return hidden
+
+        assert run(body()) == []
+
+
+class TestATreeOutsideTheWorkingDirectory:
+    def test_paths_read_from_the_root_of_the_tree(self, tmp_path: Path) -> None:
+        held = replace(chunk("alpha"), path=tmp_path / "pkg" / "mod.py")
+        app = IshApp(FakeSession([held]), tmp_path)
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                pane = app.query_one("#preview-pane")
+                return row_text(app, 0), pane.border_title
+
+        line, title = run(body())
+        assert "  pkg/mod.py:1" in line
+        assert title == "pkg/mod.py:1-2"
+
+
+class TestTheStartPathLoadsNoWriter:
+    """The writer of a config file loads tomlkit, which a picker must not pay for."""
+
+    def test_the_picker_and_the_chat_import_no_tomlkit(self) -> None:
+        done = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import sys\n"
+                "import ish.interfaces.tui.app, ish.interfaces.tui.chat\n"
+                "print(*sorted(m for m in sys.modules if m.startswith("
+                "('tomlkit', 'ish.interfaces.config_file'))))",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert done.stdout.strip() == ""

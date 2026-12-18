@@ -84,12 +84,19 @@ class TestOverriddenBy:
         (tmp_path / "ish.toml").write_text("tui_limit = 3\n", encoding="utf-8")
         nearest = inner / ".ish" / "config.toml"
         nearest.write_text("tui_limit = 4\n", encoding="utf-8")
-        assert config.overridden_by(inner, "tui_limit") == nearest
+        assert config.overridden_by(inner, "tui_limit") == str(nearest)
         assert config.overridden_by(inner, "editor") is None
 
     def test_a_file_that_is_not_toml_sets_nothing(self, tmp_path: Path) -> None:
         (tmp_path / "ish.toml").write_text("= nonsense", encoding="utf-8")
         assert config.overridden_by(tmp_path, "tui_limit") is None
+
+    def test_the_variable_of_the_option_is_named(self, tmp_path: Path) -> None:
+        """The window and the picker ask the same rule of the settings."""
+        found = config.overridden_by(
+            tmp_path, "tui_limit", environ={"ISH_TUI_LIMIT": "3"}
+        )
+        assert found == "ISH_TUI_LIMIT"
 
 
 class TestForm:

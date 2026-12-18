@@ -464,8 +464,11 @@ def _run_tui(args: CliArgs) -> int:
             debounce_ms=args.settings.tui_debounce_ms,
             theme=tui_theme(args.settings.tui_theme),
             find_update=lambda: updates.available(args.settings.check_updates),
+            config=args.overrides.get(CONFIG_OPTION),
         )
         selected = app.run()
+    if app.theme_failure:
+        hint(args.settings, app.theme_failure)
 
     if selected:
         chunk, _score = selected
@@ -532,6 +535,8 @@ def _run_chat(args: CliArgs) -> int:
             follow_up=continue_line(
                 path=args.path, config=args.overrides.get(CONFIG_OPTION)
             ),
+            tree=args.path,
+            config=args.overrides.get(CONFIG_OPTION),
         )
         return ended or state
 
