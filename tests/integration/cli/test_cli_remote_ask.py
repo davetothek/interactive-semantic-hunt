@@ -54,6 +54,19 @@ class TestRemoteAsk:
             "Use: ish remote ask QUESTION --url URL"
         ]
 
+    def test_the_follow_up_line_names_the_server_of_the_flag(
+        self, flagged: Served, monkeypatch, capsys
+    ) -> None:
+        import sys
+
+        _model(monkeypatch, FakeModel())
+        monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
+        argv = ["--ask", QUESTION, "--remote", flagged.url, "--color", "never"]
+        assert main(argv) == 0
+        assert capsys.readouterr().err.endswith(
+            f"\nFollow up: ish remote chat --continue --url {flagged.url}\n"
+        )
+
     def test_the_warning_keeps_the_address_of_the_server_out_of_the_log(
         self, flagged: Served, monkeypatch, caplog
     ) -> None:

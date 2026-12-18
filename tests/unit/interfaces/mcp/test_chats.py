@@ -9,7 +9,7 @@ from ish.application.answer import Answer, AnswerPart
 from ish.application.files import Files
 from ish.application.ports.language_model import LanguageModelError
 from ish.domain.chunk import Chunk
-from ish.interfaces.mcp.chats import MAX_CHATS, Chats
+from ish.interfaces.mcp.chats import MAX_CHATS, MORE_OF_A_KEPT_CHAT, Chats
 from ish.interfaces.python.api import Reach
 from ish.settings import Settings
 
@@ -166,3 +166,21 @@ class TestAKeptChat:
         assert named == first
         assert len(chats) == MAX_CHATS
         assert "Q: why does it reset?" in session.asked[-1][0]
+
+    def test_more_of_a_kept_chat_before_it_answers_names_no_slash_command(
+        self, tmp_path
+    ) -> None:
+        """A host passes 'more' and knows no /more of a chat."""
+        from ish.adapters.chat_store import ChatFolder
+
+        store = ChatFolder(tmp_path)
+        session = Session()
+        session.chat_store = lambda: store
+        chats = Chats()
+        first, _turn = ask(chats, session, question="why does it reset?")
+        chats.close()
+        with pytest.raises(ValueError) as raised:
+            ask(chats, session, more=True, chat=first)
+        assert str(raised.value) == MORE_OF_A_KEPT_CHAT
+        assert "/more" not in str(raised.value)
+        assert len(session.asked) == 1

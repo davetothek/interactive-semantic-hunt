@@ -41,7 +41,7 @@ _USAGE = {
     ASK: "%(prog)s [options] question [path]",
     PICK: "%(prog)s [options] [path]",
     INDEX: "%(prog)s [options] [path]",
-    CHAT: "%(prog)s [--full] [options] [path]",
+    CHAT: "%(prog)s [--full] [--continue] [options] [path]",
     LIST: "%(prog)s [options] [chunks|sources|labels|types] [path]",
 }
 
@@ -90,7 +90,8 @@ _DESCRIPTION = {
     CHAT: (
         "Chat about the files of a tree. Each reply answers from the chunks a\n"
         "search finds, with the sources cited, and the chat keeps what was asked\n"
-        "while it runs. /help in the chat names its commands."
+        "while it runs. /help in the chat names its commands. --continue goes on\n"
+        "with the last chat kept of the tree, an answer of ish ask too."
     ),
     LIST: (
         "List what the index of a tree holds. chunks lists each chunk on the\n"
@@ -232,6 +233,13 @@ def build_parser(
             "--full",
             action="store_true",
             help="Reply with the full answer. A reply is short by default.",
+        )
+        # Long only: -c names the config file.
+        parser.add_argument(
+            "--continue",
+            dest="continue_chat",
+            action="store_true",
+            help="Go on with the last chat kept of the tree, an answer of ish ask too.",
         )
     elif not command:
         parser.add_argument(
@@ -390,6 +398,8 @@ class CliArgs:
     command: str = ""
     # `ish chat --full`: reply with the full answer.
     full: bool = False
+    # `ish chat --continue`: go on with the last chat kept of the tree.
+    continue_chat: bool = False
     # `ish list KIND`: what to list.
     listed: str = ""
     # The flags as given, so a tree below can resolve its own
@@ -463,6 +473,7 @@ class CliArgs:
         brief = getattr(args, "brief", False)
         return cls(
             full=getattr(args, "full", False),
+            continue_chat=getattr(args, "continue_chat", False),
             listed=listed,
             path=path,
             query=query_val,

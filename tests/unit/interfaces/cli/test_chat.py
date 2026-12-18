@@ -793,3 +793,290 @@ class TestKeptChats:
     def test_no_kept_chat_says_so(self, capsys) -> None:
         _chat(Session(), "/chats")
         assert "No chat of this tree is kept." in capsys.readouterr().err
+
+
+ASKED = "what does the watchdog do"
+
+
+def _kept_answer(session: Session) -> str:
+    """Keep an answer of `ish ask` for *session*, and return the text kept."""
+    from ish.interfaces import chat_log
+
+    answer = Answer(
+        parts=(AnswerPart("The watchdog resets the board.", (WATCHDOG,)),),
+        covered=True,
+        sources=(WATCHDOG,),
+    )
+    assert chat_log.keep_answer(session, ASKED, answer, brief=False)
+    [kept] = session.chat_store().chats()
+    return kept.turns[0].answer
+
+
+def _typed_input(monkeypatch, session: Session, *typed: str) -> list[int]:
+    """Give *typed* to ``input``, and record how many questions each prompt saw."""
+    left = list(typed)
+    seen: list[int] = []
+
+    def read(prompt: str) -> str:
+        seen.append(len(session.asked))
+        if not left:
+            raise EOFError
+        return left.pop(0)
+
+    monkeypatch.setattr("builtins.input", read)
+    return seen
+
+
+class TestContinue:
+    """`ish chat --continue` goes on with the last kept chat, an answer of ask too."""
+
+    def test_the_kept_text_shows_with_no_model_call_and_the_next_question_reads_it(
+        self, tmp_path, capsys, monkeypatch
+    ) -> None:
+        from ish.interfaces.cli.chat import run
+
+        session = TestKeptChats.kept(tmp_path)
+        shown = _kept_answer(session)
+        seen = _typed_input(monkeypatch, session, "and then?")
+        assert run(session, Settings(), full=False, terminal=False, go_on=True) == 0
+        out, err = capsys.readouterr()
+        assert out.startswith(f"{shown}\n")
+        assert f"Going on with: {ASKED}" in err
+        # No model read the kept answer again before the next question.
+        assert seen[0] == 0
+        [(asked, _brief, _reading)] = session.asked
+        assert f"Q: {ASKED}\nA: The watchdog resets the board." in asked
+        assert asked.endswith("Question: and then?")
+
+    def test_nothing_kept_says_so_and_starts_an_empty_chat(
+        self, tmp_path, capsys, monkeypatch
+    ) -> None:
+        from ish.interfaces.cli.chat import run
+
+        session = TestKeptChats.kept(tmp_path)
+        _typed_input(monkeypatch, session, "why")
+        assert run(session, Settings(), full=False, terminal=False, go_on=True) == 0
+        err = capsys.readouterr().err
+        assert "No chat of this tree is kept. A new chat starts.\n" in err
+        assert session.asked[0][0] == "why"
+
+    def test_keep_chats_off_says_so_and_starts_an_empty_chat(
+        self, capsys, monkeypatch
+    ) -> None:
+        from ish.interfaces.cli.chat import run
+
+        session = Session()
+        session.settings = Settings(keep_chats=False)
+        _typed_input(monkeypatch, session, "why")
+        assert run(session, Settings(), full=False, terminal=False, go_on=True) == 0
+        err = capsys.readouterr().err
+        assert "No chat is kept: keep_chats is off. A new chat starts.\n" in err
+        assert session.asked[0][0] == "why"
+
+    def test_the_window_gets_the_kept_chat(self, tmp_path, monkeypatch) -> None:
+        from ish.interfaces.cli import chat
+
+        session = TestKeptChats.kept(tmp_path)
+        _kept_answer(session)
+        given: list = []
+        monkeypatch.setattr(
+            chat, "in_a_window", lambda s, **kw: given.append(kw["resumed"]) or 0
+        )
+        assert chat.run(session, Settings(), full=False, terminal=True, go_on=True) == 0
+        assert given[0].title == ASKED
+
+    def test_chats_lists_a_kept_ask_and_resume_reaches_it(
+        self, tmp_path, capsys
+    ) -> None:
+        session = TestKeptChats.kept(tmp_path)
+        _kept_answer(session)
+        assert _chat(session, "/chats", "/resume 1", "and then?") == 0
+        out = capsys.readouterr().out
+        assert f"1 question  {ASKED}" in out
+        assert session.asked[-1][0].startswith("This is a chat.")
+
+
+class TestContinuedChatKeepsItsTurns:
+    """A chat that went on with a kept chat kept only its new turns.
+
+    The next ``--continue`` or ``/resume`` then read no history of the
+    turns before them.
+    """
+
+    def test_continue_twice_reads_the_ask_and_the_follow_up(
+        self, tmp_path, capsys, monkeypatch
+    ) -> None:
+        from ish.interfaces.cli.chat import run
+
+        session = TestKeptChats.kept(tmp_path)
+        _kept_answer(session)
+        _typed_input(monkeypatch, session, "and then?")
+        assert run(session, Settings(), full=False, terminal=False, go_on=True) == 0
+        _typed_input(monkeypatch, session, "and after?")
+        assert run(session, Settings(), full=False, terminal=False, go_on=True) == 0
+        asked = session.asked[-1][0]
+        assert f"Q: {ASKED}\n" in asked
+        assert "Q: and then?\n" in asked
+        assert asked.endswith("Question: and after?")
+        [kept] = session.chat_store().chats()
+        assert [t.question for t in kept.turns] == [ASKED, "and then?", "and after?"]
+
+    def test_resume_twice_reads_every_turn_before(self, tmp_path, capsys) -> None:
+        session = TestKeptChats.kept(tmp_path)
+        _chat(session, "first")
+        _chat(session, "/chats", "/resume 1", "second")
+        _chat(session, "/chats", "/resume 1", "third")
+        asked = session.asked[-1][0]
+        assert "Q: first\n" in asked and "Q: second\n" in asked
+        [kept] = session.chat_store().chats()
+        assert [t.question for t in kept.turns] == ["first", "second", "third"]
+
+
+class TestTheEndOfAContinuedChat:
+    """What `--continue` and the end of a chat say, and when."""
+
+    @staticmethod
+    def _run(session, monkeypatch, *typed, tty=True, **kw) -> int:
+        import sys
+
+        from ish.interfaces.cli.chat import run
+
+        monkeypatch.setattr(sys.stderr, "isatty", lambda: tty)
+        _typed_input(monkeypatch, session, *typed)
+        settings = Settings(color="never")
+        return run(session, settings, full=False, terminal=False, **kw)
+
+    def test_more_right_after_continue_says_to_ask(
+        self, tmp_path, capsys, monkeypatch
+    ) -> None:
+        session = TestKeptChats.kept(tmp_path)
+        _kept_answer(session)
+        assert self._run(session, monkeypatch, "/more", go_on=True) == 0
+        err = capsys.readouterr().err
+        assert "Ask a question to go on." in err
+        assert "There is no answer yet" not in err
+        assert session.asked == []
+
+    def test_a_server_says_no_chat_of_this_server(
+        self, tmp_path, capsys, monkeypatch
+    ) -> None:
+        session = TestKeptChats.kept(tmp_path)
+        self._run(session, monkeypatch, go_on=True, where="server")
+        assert "No chat of this server is kept." in capsys.readouterr().err
+
+    def test_a_chat_that_kept_a_turn_names_the_line_that_goes_on(
+        self, tmp_path, capsys, monkeypatch
+    ) -> None:
+        session = TestKeptChats.kept(tmp_path)
+        follow_up = "ish chat --continue docs"
+        assert self._run(session, monkeypatch, "why", follow_up=follow_up) == 0
+        # The busy line clears its row, so the line starts a row of its own.
+        assert capsys.readouterr().err.endswith(f"\x1b[2KContinue later: {follow_up}\n")
+
+    def test_a_chat_that_kept_nothing_names_no_line(
+        self, tmp_path, capsys, monkeypatch
+    ) -> None:
+        session = TestKeptChats.kept(tmp_path)
+        _kept_answer(session)
+        self._run(session, monkeypatch, "/help", follow_up="ish chat --continue")
+        assert "Continue later" not in capsys.readouterr().err
+
+    def test_a_chat_another_process_keeps_meanwhile_names_no_line(
+        self, tmp_path, capsys, monkeypatch
+    ) -> None:
+        """An editor ask during a chat with no question showed the line."""
+        import sys
+
+        from ish.interfaces.cli.chat import run
+
+        session = TestKeptChats.kept(tmp_path)
+        monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
+
+        def read(prompt: str) -> str:
+            # Another process keeps a chat of the same tree, then the
+            # person leaves this chat with no question.
+            if not session.chat_store().chats():
+                _kept_answer(session)
+            raise EOFError
+
+        monkeypatch.setattr("builtins.input", read)
+        follow_up = "ish chat --continue"
+        settings = Settings(color="never")
+        assert (
+            run(session, settings, full=False, terminal=False, follow_up=follow_up) == 0
+        )
+        assert len(session.chat_store().chats()) == 1
+        assert "Continue later" not in capsys.readouterr().err
+
+    def test_a_pipe_gets_no_line(self, tmp_path, capsys, monkeypatch) -> None:
+        session = TestKeptChats.kept(tmp_path)
+        self._run(session, monkeypatch, "why", tty=False, follow_up="ish chat")
+        assert "Continue later" not in capsys.readouterr().err
+        assert len(session.chat_store().chats()) == 1
+
+    def test_keep_chats_off_names_no_line(self, capsys, monkeypatch) -> None:
+        session = Session()
+        session.settings = Settings(keep_chats=False)
+        self._run(session, monkeypatch, "why", follow_up="ish chat --continue")
+        assert "Continue later" not in capsys.readouterr().err
+
+    def test_the_window_shows_the_notice_and_the_line_comes_after_it(
+        self, tmp_path, capsys, monkeypatch
+    ) -> None:
+        """The window hides stderr, so it shows the notice itself."""
+        import sys
+
+        from ish.interfaces.cli import chat
+
+        session = TestKeptChats.kept(tmp_path)
+        given: list = []
+
+        def window(s, **kw):
+            given.append(kw["notice"])
+            # The window keeps a turn of its own chat.
+            kw["saved"].add("this-window")
+            return 130
+
+        monkeypatch.setattr(chat, "in_a_window", window)
+        monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
+        code = chat.run(
+            session,
+            Settings(color="never"),
+            full=False,
+            terminal=True,
+            go_on=True,
+            follow_up="ish chat --continue",
+        )
+        assert code == 130
+        assert given == ["No chat of this tree is kept. A new chat starts."]
+        err = capsys.readouterr().err
+        assert err.endswith("\nContinue later: ish chat --continue\n")
+
+
+class TestAKeptChatWithNoTurns:
+    """A chat file with no turn made --continue and /resume fail with IndexError."""
+
+    @staticmethod
+    def _empty(tmp_path) -> Session:
+        import json
+
+        session = TestKeptChats.kept(tmp_path)
+        made = {"id": "hand", "place": "/tree", "started": 1.0, "updated": 9.0}
+        (tmp_path / "hand.json").write_text(json.dumps({**made, "turns": []}))
+        return session
+
+    def test_continue_leaves_it_out(self, tmp_path, capsys, monkeypatch) -> None:
+        session = self._empty(tmp_path)
+        _typed_input(monkeypatch, session, "why")
+        from ish.interfaces.cli.chat import run
+
+        assert run(session, Settings(), full=False, terminal=False, go_on=True) == 0
+        assert "No chat of this tree is kept." in capsys.readouterr().err
+        assert session.asked[0][0] == "why"
+
+    def test_chats_leaves_it_out(self, tmp_path, capsys) -> None:
+        session = self._empty(tmp_path)
+        assert _chat(session, "/chats", "/resume 1") == 0
+        err = capsys.readouterr().err
+        assert "No chat of this tree is kept." in err
+        assert "Name a chat by its number" in err
