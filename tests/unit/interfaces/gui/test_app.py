@@ -39,7 +39,7 @@ from ish.interfaces import doctor, editor, heartbeat, launcher, updates
 from ish.interfaces import install as installs
 from ish.interfaces import service as services
 from ish.interfaces import setup as setups
-from ish.interfaces.gui import app, home
+from ish.interfaces.gui import app, home, theme
 from ish.interfaces.gui import state as gui_state
 from ish.interfaces.python.api import Ish, Reach
 from ish.interfaces.python.remote import RemoteIsh
@@ -1092,9 +1092,15 @@ class TestRemote:
 
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
+            assert "ish-local" in window.remote_button.classes
+            assert "ish-remote" not in window_body(user).classes
             user.find(marker="remote").click()
             await user.should_see("docs.example.invalid", marker="place")
             assert gui_state.load(tmp_path / "state" / "gui.json").remote is True
+            # The side shows in the accent of the server, and so does a mark.
+            assert "ish-server" in window.remote_button.classes
+            assert "ish-local" not in window.remote_button.classes
+            assert "ish-remote" in window_body(user).classes
             assert not (tmp_path / "config.toml").exists()
             await typed(window, "rem", "remote")
             assert server.found[-1] == ("rem", window.limit)
@@ -1110,6 +1116,8 @@ class TestRemote:
             user.find(marker="remote").click()
             await user.should_see("/tree", marker="place")
             assert gui_state.load(tmp_path / "state" / "gui.json").remote is False
+            assert "ish-local" in window.remote_button.classes
+            assert "ish-remote" not in window_body(user).classes
 
         simulate(with_server(), test, tmp_path, connect=lambda: server)
 
@@ -1900,7 +1908,32 @@ class TestSchemes:
             assert "ish-scheme-gruvbox" not in body.classes
             assert 'gui_scheme = "solarized"' in (tmp_path / "config.toml").read_text()
             user.find(marker="reset-gui_scheme").click()
-            assert "ish-scheme-gruvbox" in window_body(user).classes
+            assert "ish-scheme-ish" in window_body(user).classes
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_each_scheme_shows_a_swatch_of_its_colors(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            field = window.settings_view._widgets["gui_scheme"]
+            assert field.options == list(theme.SCHEMES)
+            assert field.options[0] == "ish"
+            for slot in ("option", "selected-item"):
+                template = field.slots[slot].template
+                for classes in theme.swatches().values():
+                    assert f'"{classes}"' in template
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_every_button_and_notification_takes_the_colors_of_roles(
+        self, tmp_path: Path
+    ) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            buttons = [b for b in user.find(ui.button).elements if b.text]
+            assert buttons
+            for button in buttons:
+                assert button.props["text-color"] == theme.BUTTON_TEXT
+            with user as client:
+                assert theme.NOTIFY_SCRIPT in client.body_html
 
         simulate(FakeSession(), test, tmp_path)
 
@@ -2211,6 +2244,8 @@ class TestService:
             await window.service_view.show_service()
             await user.should_see("Installed, running", marker="service-state")
             assert window.service_view._service_buttons["stop"].enabled
+            state = window.service_view.service_state.classes
+            assert {"ish-pill", "ish-level-ok"} <= set(state)
 
         simulate(FakeSession(), test, home, service_manager=manager)
 

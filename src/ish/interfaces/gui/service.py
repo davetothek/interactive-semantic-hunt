@@ -116,7 +116,7 @@ class ServiceView:
         if state.installed and not state.enabled:
             said, level = f"{said}, does not start at login", doctor.WARN
         self.service_state.set_text(said)
-        self.service_state.classes(replace=f"ish-level-{level} font-medium")
+        self.service_state.classes(replace=f"ish-pill ish-level-{level} font-medium")
         allowed = {
             # A service with no tree would have nothing to keep. Install
             # enables a service that someone disabled, too.
