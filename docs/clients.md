@@ -89,7 +89,10 @@ map('n', '<leader>fa', function() require('utils.ish_ask').ask() end,
 
 It asks for the question and opens the split at once, with the seconds it
 has waited. When `ish ask` returns, the split holds the answer as
-Markdown. The model of this machine writes the answer, so the language
+Markdown. ish keeps the answer as a chat of one question, as for an
+`ish ask` in a shell. It counts against the limit of kept chats, and
+`ish chat --continue` can go on with it. `keep_chats = false` turns
+this off. The model of this machine writes the answer, so the language
 model and the filter words in the question are the ones a shell uses. See
 [This tree, a server, or both](#this-tree-a-server-or-both) for where the
 question goes. It needs `ish` on PATH. A call can give the question, the tree, and more flags:
@@ -147,7 +150,10 @@ Press `Ctrl+Alt+I` and type. The highlighted chunk shows
 in the editor beside the picker, Enter opens it with its lines selected, and
 Tab finishes a filter word. While the index refreshes, the status bar shows
 `ish ███░░░░░ 38%`. `ish: Ask a question` runs `ish ask` and opens the
-answer as a Markdown document beside the editor. The Chat view in the
+answer as a Markdown document beside the editor. ish keeps the answer
+as a chat of one question, which counts against the limit of kept
+chats, and `ish chat --continue` can go on with it. `keep_chats = false`
+turns this off. The Chat view in the
 secondary side bar holds a chat about the tree, with follow-up
 questions and the sources of each reply, through the `chat` tool of the
 server. It needs `ish-mcp` on PATH,
@@ -210,8 +216,10 @@ the queries of the turn, `text`, the reply as Markdown with `[n]`
 markers, and `cited`, the source of each marker. Pass the id with the next question, and the
 server reads it in the light of the turns before it. With `more`, the
 reply is the full answer of the last question of a brief chat. The
-server keeps the last 16 chats in memory and none on disk, and a server
-over HTTP has no `chat`, as it has no `ask`.
+server holds the last 16 chats in memory. It also keeps each turn on
+disk, in the kept chats of this machine, as `ish chat` does, unless
+`keep_chats` is off. A server over HTTP has no `chat`, as it has no
+`ask`.
 
 ### One server for this tree and a server
 

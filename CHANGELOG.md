@@ -8,6 +8,21 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+
+- `ish ask` and `ish remote ask` keep each answer as a chat of one
+  question, when `keep_chats` is on. `ish chat --continue` and `ish
+  remote chat --continue` go on with the last chat kept of the tree or
+  the server, an answer of `ask` too. The chat shows the kept answer
+  again with no new model call, and the next question reads it as
+  history. On a terminal, `ask` names the command in a grey line on
+  stderr: `Follow up: ish chat --continue`. A chat that kept a question
+  writes `Continue later: ish chat --continue` when you leave it. Each
+  line names the path, the `--url` of the server, and the `-c` config
+  file of the line that started it. `/chats` lists a kept answer, and
+  `/resume N` goes on with it. An `ish ask` from Neovim or VS Code is
+  kept too.
+
 ### Changed
 
 - The window of `ish gui` has a new default scheme, `ish`: Paper in the
@@ -21,6 +36,15 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - gruvbox takes an orange accent in place of yellow. solarized, nord,
   catppuccin, and gruvbox change some text and status colors, so that
   each text reads at 4.5:1 or more on its surface.
+
+### Fixed
+
+- A chat that goes on with a kept chat keeps its earlier turns:
+  `/resume N`, a kept chat of the window, and the `chat` tool with the
+  id of a kept chat. Such a chat kept only its new turns, so the next
+  resume read no history of the earlier ones.
+- `/chats` leaves out a kept chat with no question, such as a file
+  written by hand. `/resume N` of such a chat stopped with an error.
 
 ## 0.20.0 - 2026-12-17
 

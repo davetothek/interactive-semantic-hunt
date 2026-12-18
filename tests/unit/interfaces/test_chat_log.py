@@ -71,6 +71,14 @@ class TestRecorder:
     def test_no_store_keeps_nothing(self) -> None:
         assert chat_log.recorder(Session(None)) is None
 
+    def test_a_new_chat_keeps_its_own_turns_alone(self, tmp_path: Path) -> None:
+        store = ChatFolder(tmp_path, clock=lambda: 50.0)
+        store.save(StoredChat("other", "/tree", 1.0, 2.0, (StoredTurn("Q", "A", "A"),)))
+        keep = chat_log.recorder(Session(store), clock=lambda: 30.0)
+        keep("abc", (turn("one"),))
+        keep("abc", (turn("one"), turn("two")))
+        assert [t.question for t in store.load("abc").turns] == ["one", "two"]
+
     def test_a_server_is_a_place_with_no_folder(self, tmp_path: Path) -> None:
         store = ChatFolder(tmp_path, clock=lambda: 1.0)
         keep = chat_log.recorder(Session(store, "https://ish.example.com/mcp"))
@@ -137,3 +145,84 @@ class TestKept:
         one = StoredChat("b", "/tree", 0.0, 0.0, (StoredTurn("Only", "", ""),))
         assert chat_log.summary(one).endswith("1 question  Only")
         assert StoredChat("c", "/tree", 0.0, 0.0).title == ""
+
+
+class TestAnAnswerIsKeptAsAChat:
+    """An answer of `ish ask` is a chat of one turn, so a chat goes on with it."""
+
+    def test_the_answer_is_one_turn_under_an_id_of_an_ask(self, tmp_path) -> None:
+        store = ChatFolder(tmp_path, clock=lambda: 50.0)
+        session = Session(store)
+        kept = chat_log.keep_answer(
+            session, "How does it boot?", answer(), brief=False, clock=lambda: 7.0
+        )
+        assert kept is True
+        [chat] = store.chats()
+        assert (chat.place, chat.started, chat.updated) == ("/tree", 7.0, 7.0)
+        [only] = chat.turns
+        assert only.question == "How does it boot?"
+        assert only.said == "It arms the watchdog."
+        assert "It arms the watchdog." in only.answer
+        assert only.sources[0].path == "/tree/boot.c"
+        assert chat_log.last(session) == chat
+
+    def test_no_store_keeps_nothing(self) -> None:
+        assert chat_log.keep_answer(Session(None), "Q", answer(), brief=True) is False
+
+    def test_a_store_that_cannot_write_keeps_nothing(self, caplog) -> None:
+        class Broken:
+            def load(self, _id):
+                return None
+
+            def save(self, _chat):
+                raise OSError("disk full")
+
+        kept = chat_log.keep_answer(Session(Broken()), "Q", answer(), brief=True)
+        assert kept is False
+        assert "Cannot keep the chat: disk full" in caplog.text
+
+
+class TestContinuedChatKeepsItsTurns:
+    """A chat that went on with a kept chat saved only its new turns.
+
+    The kept turns were lost, so a second ``--continue`` or ``/resume``
+    read no history of them.
+    """
+
+    def test_the_kept_turns_stay_in_front_of_the_new_ones(self, tmp_path) -> None:
+        store = ChatFolder(tmp_path, clock=lambda: 50.0)
+        store.save(
+            StoredChat("abc", "/tree", 3.0, 4.0, (StoredTurn("Asked", "A", "S"),))
+        )
+        keep = chat_log.recorder(Session(store), clock=lambda: 30.0)
+        keep("abc", (turn("one"),))
+        keep("abc", (turn("one"), turn("two")))
+        kept = store.load("abc")
+        assert [t.question for t in kept.turns] == ["Asked", "one", "two"]
+        assert (kept.started, kept.updated) == (3.0, 30.0)
+
+
+class TestTheLastKeptChat:
+    def test_the_chat_updated_last_of_the_place(self, tmp_path: Path) -> None:
+        store = ChatFolder(tmp_path, clock=lambda: 9.0)
+        store.save(stored("old", updated=2.0))
+        store.save(stored("new", updated=5.0))
+        store.save(stored("other", "/elsewhere", updated=8.0))
+        found = chat_log.last(Session(store))
+        assert found is not None and found.id == "new"
+
+    def test_nothing_kept_is_none(self, tmp_path: Path) -> None:
+        assert chat_log.last(Session(ChatFolder(tmp_path))) is None
+        assert chat_log.last(Session(None)) is None
+
+
+class TestAKeptChatWithNoTurnsIsLeftOut:
+    """A chat file with no turn made --continue and /resume fail with IndexError."""
+
+    def test_kept_and_last_leave_it_out(self, tmp_path: Path) -> None:
+        store = ChatFolder(tmp_path, clock=lambda: 9.0)
+        store.save(stored("full", updated=2.0))
+        store.save(StoredChat("empty", "/tree", 0.0, 5.0, ()))
+        session = Session(store)
+        assert [c.id for c in chat_log.kept(session)] == ["full"]
+        assert chat_log.last(session).id == "full"

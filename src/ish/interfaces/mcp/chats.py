@@ -25,6 +25,12 @@ from ish.interfaces.python.session import Session
 # the process without a bound.
 MAX_CHATS = 16
 
+# What 'more' says for a chat opened again from the store, before it answers.
+MORE_OF_A_KEPT_CHAT = (
+    "'more' needs an answer that this chat wrote since it was opened again. "
+    "Ask a question with this 'chat' to go on."
+)
+
 
 class _Held:
     """One chat, the session it reads, and the filters of the call under way."""
@@ -73,7 +79,8 @@ class Chats:
         write the full answer of the last question of the chat. Pass
         *narrowing* to the search of this turn, as keywords of ``ask``.
         Raise ``ValueError`` for a call that names no question, a chat
-        that is not open, or a chat of another tree.
+        that is not open, a chat of another tree, or ``more`` for a kept
+        chat before it answers.
         """
         more = bool(arguments.get("more"))
         question = str(arguments.get("question") or "").strip()
@@ -85,6 +92,10 @@ class Chats:
         if named:
             held = self._open(named, session)
             held.narrowing = dict(narrowing)
+            if more and held.chat.last is None:
+                # A chat opened again from the store holds no chunk to write
+                # a full answer from. A host knows no command of a chat.
+                raise ValueError(MORE_OF_A_KEPT_CHAT)
             return named, held.chat.more() if more else held.chat.ask(question)
         # The chat builds the models after its reach and before its first
         # search, so a machine with no allowed model says so before then.

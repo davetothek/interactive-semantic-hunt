@@ -294,25 +294,61 @@ def run(
     terminal: bool,
     narrowing: Mapping[str, object] | None = None,
     chosen: Mapping[str, Sequence[str]] | None = None,
+    go_on: bool = False,
+    follow_up: str = "",
+    where: str = "tree",
 ) -> int:
     """Run the chat on *session*: the window on a *terminal*, else the line loop.
 
     ``ish chat`` and ``ish remote chat`` both start here. The window lists
     the sources apart, so it gives the full answer. The line loop gives
-    the brief answer unless *full* asks for the full one.
+    the brief answer unless *full* asks for the full one. With *go_on*,
+    go on with the last chat kept of the place, as ``/resume`` does.
+    *where* names the place, a tree or a server, when none is kept.
+    When the chat kept a turn, name *follow_up*, the line that goes on
+    with it later, after the window has left the screen.
     """
-    from ish.interfaces.cli.main import report_step
+    from ish.interfaces.cli.main import hint, report_step
 
+    resumed = chat_log.last(session) if go_on else None
+    notice = ""
+    if go_on and resumed is None:
+        notice = nothing_kept(session, where)
+        sys.stderr.write(f"{notice}\n")
+    # The ids of the chats that this chat kept. Another process can keep a
+    # chat of the same place meanwhile, and that is no turn of this chat.
+    saved: set[str] = set()
     if terminal:
-        return in_a_window(session, brief=False, narrowing=narrowing, chosen=chosen)
-    return converse(
-        session,
-        brief=not full,
-        narrowing=narrowing,
-        report=report_step,
-        color=resolve_color(settings.color, sys.stdout),
-        render=sys.stdout.isatty(),
-    )
+        ended = in_a_window(
+            session,
+            brief=False,
+            narrowing=narrowing,
+            chosen=chosen,
+            resumed=resumed,
+            notice=notice,
+            saved=saved,
+        )
+    else:
+        ended = converse(
+            session,
+            brief=not full,
+            narrowing=narrowing,
+            report=report_step,
+            color=resolve_color(settings.color, sys.stdout),
+            render=sys.stdout.isatty(),
+            resumed=resumed,
+            saved=saved,
+        )
+    if follow_up and saved:
+        hint(settings, f"Continue later: {follow_up}")
+    return ended
+
+
+def nothing_kept(session: Session, where: str) -> str:
+    """Return why no kept chat of the *where* of *session* goes on."""
+    if not session.settings.keep_chats:
+        return "No chat is kept: keep_chats is off. A new chat starts."
+    return f"No chat of this {where} is kept. A new chat starts."
 
 
 def in_a_window(
@@ -321,11 +357,17 @@ def in_a_window(
     brief: bool,
     narrowing: Mapping[str, object] | None = None,
     chosen: Mapping[str, Sequence[str]] | None = None,
+    resumed: StoredChat | None = None,
+    notice: str = "",
+    saved: set[str] | None = None,
 ) -> int:
     """Run the chat of the TUI on *session* until the person quits it.
 
     Return 130 when Ctrl-C ended it, and 0 for /quit or Ctrl-Q.
-    *chosen* holds the types and labels that start ticked.
+    *chosen* holds the types and labels that start ticked. With
+    *resumed*, the window goes on with that kept chat. The window shows
+    *notice* when it opens, because it hides what stderr shows. Add the
+    id of each chat the window keeps to *saved*.
     """
     from ish.interfaces.tui.chat import ChatApp
 
@@ -335,6 +377,9 @@ def in_a_window(
         narrowing=narrowing,
         chosen=chosen,
         theme=tui_theme(session.settings.tui_theme),
+        resumed=resumed,
+        notice=notice,
+        saved=saved,
     )
     app.run()
     return app.return_code or 0
@@ -364,6 +409,8 @@ def converse(
     color: bool = False,
     render: bool = False,
     terminal: bool | None = None,
+    resumed: StoredChat | None = None,
+    saved: set[str] | None = None,
 ) -> int:
     """Run the chat on *session* until the person ends it. Return an exit code.
 
@@ -376,7 +423,9 @@ def converse(
     the model writes it, and draw each reply, its sources in grey with
     *color*. The ``render`` setting off leaves the Markdown as it is.
     Send the filters of *narrowing* with each question. A filter word in
-    a question still wins over them.
+    a question still wins over them. With *resumed*, go on with that kept
+    chat, as ``/resume`` does. Add the id of each chat the store keeps to
+    *saved*.
     """
     read = read_line or input
     terminal = sys.stdin.isatty() if terminal is None else terminal
@@ -409,6 +458,7 @@ def converse(
             prior=prior,
             conversation=conversation,
             prepared=True,
+            saved=saved,
         )
 
     loop = _Loop(
@@ -420,9 +470,19 @@ def converse(
         draw=render and settings.render,
         theme=settings.render_theme,
     )
+
+    def go_on(chosen: StoredChat) -> None:
+        # Show the last answer as it was kept. No model reads it again.
+        loop.chat = start(chat_log.resumed(chosen), chosen.id)
+        loop.cited = []
+        sys.stdout.write(f"{chosen.turns[-1].answer}\n")
+        sys.stderr.write(f"Going on with: {chosen.title}\n")
+
     if terminal:
         _use_readline()
     sys.stderr.write("Ask about the files. /help names the commands.\n")
+    if resumed is not None:
+        go_on(resumed)
     while True:
         try:
             line = read(PROMPT).strip()
@@ -471,11 +531,7 @@ def converse(
             if chosen is None:
                 sys.stderr.write("Name a chat by its number in /chats: /resume N\n")
             else:
-                loop.chat = start(chat_log.resumed(chosen), chosen.id)
-                loop.cited = []
-                last = chosen.turns[-1]
-                sys.stdout.write(f"{last.answer}\n")
-                sys.stderr.write(f"Going on with: {chosen.title}\n")
+                go_on(chosen)
         elif word == "/sources":
             loop.sources()
         elif word == "/open":

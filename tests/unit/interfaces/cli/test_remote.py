@@ -152,7 +152,16 @@ class TestTheOptions:
 
     def test_every_option_is_one_of_the_list(self) -> None:
         args = build_parser().parse_intermixed_args(["search", "q"])
-        own = {"command", "words", "brief", "config", "method", "user", "full"}
+        own = {
+            "command",
+            "words",
+            "brief",
+            "config",
+            "method",
+            "user",
+            "full",
+            "continue_chat",
+        }
         assert set(vars(args)) == set(OPTIONS) | own
 
     def test_lang_takes_a_name_this_machine_does_not_know(self) -> None:
@@ -565,6 +574,16 @@ class TestTheLineOfChat:
                 "--full is an option of ish remote chat.",
             ),
             (["mcp", "--full"], "--full is an option of ish remote chat."),
+            (
+                ["ask", "why", "--continue"],
+                "--continue is an option of ish remote chat.",
+            ),
+            (["logout", "--continue"], "--continue is an option of ish remote chat."),
+            (
+                ["list", "--continue"],
+                "ish remote list takes no --brief, --full, --continue, --method, "
+                "or --user.",
+            ),
         ],
     )
     def test_the_line_is_refused(self, line, error, nowhere, caplog) -> None:

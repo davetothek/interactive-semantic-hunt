@@ -52,6 +52,13 @@ NOT_COVERED = "The sources do not cover it."
 # What a turn says of an answer with no part that cites a source.
 NO_CLAIM = "The answer cited no source."
 
+# What /more says before the first answer of a chat.
+NO_ANSWER = "There is no answer yet. Ask a question first."
+
+# What /more says in a chat that goes on with a kept chat, before its own
+# first answer. The kept turns hold no chunk to write a full answer from.
+GO_ON = "/more needs an answer of this chat. Ask a question to go on."
+
 # Punctuation that ends a clause, which no space comes before.
 _CLOSERS = ".,;:!?)"
 
@@ -205,11 +212,12 @@ class Chat:
         Run no search and no rerank: the chunks are those the last answer
         read. The full answer takes the place of the last turn, so the
         history holds the longer text. Raise ``LookupError`` before the
-        first answer.
+        first answer, with a text that says how to go on when the chat
+        goes on with a kept chat.
         """
         last = self.last
         if last is None:
-            raise LookupError("There is no answer yet. Ask a question first.")
+            raise LookupError(GO_ON if self._prior else NO_ANSWER)
         # No search runs, so the note of the chunks is the note of the turn
         # that read them, unless the reach gives one now.
         note = self._reach() or last.note

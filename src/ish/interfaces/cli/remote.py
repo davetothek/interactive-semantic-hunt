@@ -17,7 +17,14 @@ from pathlib import Path
 
 from ish.interfaces.busy import Ticker
 from ish.interfaces.cli.args import LISTED, add_help_all, add_settings_options
-from ish.interfaces.cli.main import PARTIAL, answered, show_answer, versions
+from ish.interfaces.cli.main import (
+    PARTIAL,
+    answered,
+    continue_line,
+    keep_answer,
+    show_answer,
+    versions,
+)
 from ish.interfaces.format import (
     answer_usage,
     format_usage,
@@ -89,7 +96,7 @@ _LINES = {
     MCP: "%(prog)s mcp [options]",
     LOGIN: "%(prog)s login [--method NAME] [--user NAME] [options]",
     LOGOUT: "%(prog)s logout [options]",
-    CHAT: "%(prog)s chat [--full] [options]",
+    CHAT: "%(prog)s chat [--full] [--continue] [options]",
     LIST: "%(prog)s list [chunks|sources|labels|types] [options]",
 }
 
@@ -152,7 +159,8 @@ _DESCRIPTION = {
         "Chat about the tree of the server, with the language model of this\n"
         "machine. A filter of the line applies to each question. Type /more\n"
         "for the full answer, /chats and /resume N for a kept chat, and :q to\n"
-        "end.\n"
+        "end. --continue goes on with the last chat kept of the server, an\n"
+        "answer of ish remote ask too.\n"
         "\n"
         f"{_SERVER}"
     ),
@@ -175,7 +183,13 @@ _USE = (
 
 
 # The options of this program, and the commands each one is for.
-_OWN = {"brief": (ASK,), "full": (CHAT,), "method": (LOGIN,), "user": (LOGIN,)}
+_OWN = {
+    "brief": (ASK,),
+    "full": (CHAT,),
+    "continue_chat": (CHAT,),
+    "method": (LOGIN,),
+    "user": (LOGIN,),
+}
 
 
 def build_parser(
@@ -214,6 +228,15 @@ def build_parser(
         action="store_true",
         help=shown("full")
         or "In a chat, reply with the full answer. A reply is short by default.",
+    )
+    # Long only: -c names the config file.
+    parser.add_argument(
+        "--continue",
+        dest="continue_chat",
+        action="store_true",
+        help=shown("continue_chat")
+        or "Go on with the last chat kept of the server, an answer of "
+        "ish remote ask too.",
     )
     parser.add_argument(
         "--method",
@@ -263,8 +286,8 @@ def _problem(args: argparse.Namespace, settings: Settings) -> str:
         return _list_problem(args)
     if args.method or args.user:
         return "--method and --user are options of ish remote login."
-    if args.full:
-        return "--full is an option of ish remote chat."
+    if args.full or args.continue_chat:
+        return _chat_only(args)
     text = _TEXT[args.command]
     if not args.words or not args.words[0].strip():
         return f"ish remote {args.command} needs a {text}."
@@ -302,17 +325,25 @@ def _bare_problem(args: argparse.Namespace) -> str:
         return f"ish remote {command} takes no --lang, --under, --type, or --label."
     if command != LOGIN and (args.method or args.user):
         return "--method and --user are options of ish remote login."
-    if command != CHAT and args.full:
-        return "--full is an option of ish remote chat."
+    if command != CHAT and (args.full or args.continue_chat):
+        return _chat_only(args)
     return ""
+
+
+def _chat_only(args: argparse.Namespace) -> str:
+    """Return the problem of --full or --continue on a line of another command."""
+    flag = "--full" if args.full else "--continue"
+    return f"{flag} is an option of ish remote chat."
 
 
 def _list_problem(args: argparse.Namespace) -> str:
     """Return what is wrong with a line of ``ish remote list``, or nothing."""
     if len(args.words) > 1 or (args.words and args.words[0] not in LISTED):
         return f"ish remote list takes one of {', '.join(LISTED)}, and no path."
-    if args.brief or args.full or args.method or args.user:
-        return "ish remote list takes no --brief, --full, --method, or --user."
+    if args.brief or args.full or args.continue_chat or args.method or args.user:
+        return (
+            "ish remote list takes no --brief, --full, --continue, --method, or --user."
+        )
     return ""
 
 
@@ -391,6 +422,7 @@ def ask(
     under: str = "",
     type: Sequence[str] = (),
     label: Sequence[str] = (),
+    follow_up: str = "ish remote chat --continue",
 ) -> int:
     """Answer *question* from the chunks of the server. Return an exit code.
 
@@ -399,7 +431,8 @@ def ask(
     as an answer from a local tree does. Show the text of such an answer
     on stderr. Show each step on stderr while the
     models work. End with the table of seconds and tokens, which names
-    the server. Return 130 on Ctrl-C, with no traceback.
+    the server. Return 130 on Ctrl-C, with no traceback. Keep the
+    answer, and name *follow_up*, the line that goes on with it.
     """
     ticker = Ticker()
     try:
@@ -430,6 +463,7 @@ def ask(
     show_answer(settings, text, usage, brief=brief)
     if answer.note:
         log.warning("%s", answer.note)
+    keep_answer(settings, remote, question, answer, brief=brief, follow_up=follow_up)
     if not answer.covered:
         return 2
     return PARTIAL if answer.note else 0
@@ -563,12 +597,16 @@ def chat(
     *,
     full: bool = False,
     narrowing: Mapping[str, object] | None = None,
+    go_on: bool = False,
+    follow_up: str = "",
 ) -> int:
     """Chat about the tree of the server, until the person ends it.
 
     The server returns chunks, and the model of this machine writes each
     reply. The history of the chat stays on this machine. *narrowing*
-    holds the filters of the line, which every question sends.
+    holds the filters of the line, which every question sends. With
+    *go_on*, go on with the last chat kept of the server. *follow_up* is
+    the line that goes on with the chat later.
     """
     from ish.interfaces.cli import chat as loop
 
@@ -582,6 +620,9 @@ def chat(
         full=full,
         terminal=loop.on_a_terminal(),
         narrowing=narrowing,
+        go_on=go_on,
+        follow_up=follow_up,
+        where="server",
     )
 
 
@@ -650,10 +691,20 @@ def main(argv: list[str] | None = None) -> int:
         return login(settings, args.method, args.user)
     if args.command == LOGOUT:
         return logout(settings)
+    # The line that goes on with a chat, as this line named the server.
+    follow_up = continue_line(server=True, url=args.remote or "", config=args.config)
     if args.command == CHAT:
-        return chat(settings, full=args.full, narrowing=narrowing)
+        return chat(
+            settings,
+            full=args.full,
+            narrowing=narrowing,
+            go_on=args.continue_chat,
+            follow_up=follow_up,
+        )
     if args.command == ASK:
-        return ask(settings, args.words[0], brief=args.brief, **narrowing)
+        return ask(
+            settings, args.words[0], brief=args.brief, follow_up=follow_up, **narrowing
+        )
     if args.command == LIST:
         kind = args.words[0] if args.words else LISTED[0]
         return listing(settings, kind, **narrowing)
