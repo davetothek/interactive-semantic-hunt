@@ -22,6 +22,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   file of the line that started it. `/chats` lists a kept answer, and
   `/resume N` goes on with it. An `ish ask` from Neovim or VS Code is
   kept too.
+- `--source-list full`, or `source_list = "full"`, lists each source of
+  a rendered answer on lines of its own, as before.
+- `--timing`, or `timing = true`, shows the table of time and tokens and
+  the version of ish under a rendered answer.
 
 ### Changed
 
@@ -36,6 +40,17 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - gruvbox takes an orange accent in place of yellow. solarized, nord,
   catppuccin, and gruvbox change some text and status colors, so that
   each text reads at 4.5:1 or more on its surface.
+- An answer of `ish ask` and `ish remote ask` on a terminal is compact.
+  It keeps to 80 columns, also on a wider terminal. The question shows
+  as one line after `❯`, and each heading has a thin rule. Each citation
+  links to its source in the accent of the theme, also while the answer
+  streams. The sources show one line for each file. A line gives the
+  numbers of its sources, the first line, the symbols, and the type. A
+  heading counts them, such as `Sources · 6 cited from 3 files: 2 doc,
+  1 code, 3 test`. One grey line of time, model, chunks, and cost takes
+  the place of the timing table. An answer that cites six sources of
+  three files took 42 lines of a terminal, and takes 22. A pipe,
+  `--no-render`, and `--brief` show what they showed before.
 
 ### Fixed
 

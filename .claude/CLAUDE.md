@@ -186,7 +186,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/python/api.py` | `Ish`, the session every interface shares |
 | Interface | `src/ish/interfaces/python/remote.py` | `RemoteIsh`, the session for the tree of a server |
 | Interface | `src/ish/interfaces/python/session.py` | `Session`, the contract `Ish` and `RemoteIsh` both keep, and `Reach` |
-| Interface | `src/ish/interfaces/format.py` | Shared output formatting |
+| Interface | `src/ish/interfaces/format.py` | Shared output formatting, and the sources of an answer as a terminal lists them |
 | Interface | `src/ish/interfaces/stream.py` | An answer shown a block at a time, as the model writes it |
 | Interface | `src/ish/interfaces/editor.py` | Choose the editor that opens a result at its line, and start it |
 | Interface | `src/ish/interfaces/launcher.py` | A launcher of the GUI in the application menu of Linux, macOS, or Windows |
@@ -202,7 +202,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/cli/remote.py` | The remote program: search a server, or answer from it |
 | Interface | `src/ish/interfaces/cli/chat.py` | The loop of `ish chat` and `ish remote chat` |
 | Interface | `src/ish/interfaces/cli/complete.py` | `ish-complete` entry point |
-| Interface | `src/ish/interfaces/cli/terminal.py` | An answer rendered for a terminal, and the grey of the timing table |
+| Interface | `src/ish/interfaces/cli/terminal.py` | An answer rendered for a terminal: the compact form of `ish ask` in 80 columns, with one line for each file of its sources and a one-line footer, the rendered reply of a chat, and the grey of the timing table |
 | Interface | `src/ish/interfaces/tui/app.py` | Textual TUI (`ish -i`) |
 | Interface | `src/ish/interfaces/tui/chat.py` | The chat of `ish chat` on a terminal, with its sources beside it |
 | Interface | `src/ish/interfaces/tui/theme.py` | The syntax palettes of the TUI, and the step to the next theme |

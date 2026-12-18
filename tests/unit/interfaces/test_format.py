@@ -1084,3 +1084,30 @@ class TestAnswerWithoutItsSources:
         text, sources = answer_text(answer, "why?", lambda c: "", sources=False)
         assert sources == [near]
         assert "Closest sources" not in text
+
+
+class TestAnswerFooter:
+    """One line under a compact answer stands for the table of its usage."""
+
+    def test_it_names_the_time_the_model_the_reads_and_the_cost(self) -> None:
+        from ish.application.answer import Answer
+        from ish.interfaces.format import answer_footer
+
+        chunk = Chunk(Path("/r/a.md"), "", "section", "markdown", "A", 1, 2)
+        answer = Answer(
+            parts=(),
+            covered=True,
+            sources=(chunk, chunk),
+            model="sonnet",
+            seconds=12.94,
+            cost_usd=0.0364,
+        )
+        assert answer_footer(answer) == "12.9 s · sonnet · read 2 chunks · $0.036"
+
+    def test_it_leaves_out_what_the_answer_does_not_name(self) -> None:
+        from ish.application.answer import Answer
+        from ish.interfaces.format import answer_footer
+
+        chunk = Chunk(Path("/r/a.md"), "", "section", "markdown", "A", 1, 2)
+        answer = Answer(parts=(), covered=True, sources=(chunk,), seconds=0.5)
+        assert answer_footer(answer) == "0.5 s · read 1 chunk"

@@ -550,6 +550,28 @@ class Settings:
             metavar="NAME",
         ),
     )
+    source_list: str = field(
+        default="compact",
+        metadata=_opt(
+            OUTPUT,
+            "Sources of a rendered answer: compact shows one line for each "
+            "file, full shows each source with its type, heading, and "
+            "directory. A pipe always gets the full Markdown.",
+            commands=("ask", REMOTE_ASK),
+            choices=["compact", "full"],
+        ),
+    )
+    timing: bool = field(
+        default=False,
+        metadata=_opt(
+            OUTPUT,
+            "Show the table of seconds and tokens, and the version, under a "
+            "rendered answer, in place of its one-line summary. A pipe "
+            "always gets the table.",
+            commands=("ask", REMOTE_ASK),
+            action="boolean_optional",
+        ),
+    )
     verbosity: int = field(
         default=0,
         metadata=_opt(

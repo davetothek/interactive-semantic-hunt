@@ -26,6 +26,7 @@ from ish.interfaces.cli.main import (
     versions,
 )
 from ish.interfaces.format import (
+    answer_footer,
     answer_usage,
     format_usage,
     listing_lines,
@@ -73,6 +74,8 @@ OPTIONS = (
     "color",
     "render",
     "render_theme",
+    "source_list",
+    "timing",
     "verbosity",
     "language_model",
     "answer_model",
@@ -437,7 +440,7 @@ def ask(
     ticker = Ticker()
     try:
         remote = RemoteIsh(settings)
-        answer, text = answered(
+        answer, text, sources = answered(
             settings,
             remote,
             question,
@@ -460,7 +463,14 @@ def ask(
     usage = format_usage(
         answer_usage(answer), versions=versions(remote.version, remote.host)
     )
-    show_answer(settings, text, usage, brief=brief)
+    show_answer(
+        settings,
+        text,
+        usage,
+        brief=brief,
+        footer=answer_footer(answer),
+        sources=sources,
+    )
     if answer.note:
         log.warning("%s", answer.note)
     keep_answer(settings, remote, question, answer, brief=brief, follow_up=follow_up)
