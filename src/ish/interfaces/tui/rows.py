@@ -6,7 +6,7 @@ is a Visual that lays itself out when it is drawn. A part that does not
 fit ends in ``…``, and a line never wraps.
 """
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from textual.content import Content
@@ -15,8 +15,8 @@ from textual.strip import Strip
 from textual.style import Style
 from textual.visual import RenderOptions, Visual
 
-from ish.domain.chunk import Chunk
 from ish.interfaces.format import cell_width, cut_left
+from ish.interfaces.results import tag_of
 
 # The cells of the kind column in every style but `none`, so the names
 # start in one column.
@@ -43,108 +43,16 @@ LINES_WIDTH = 9
 
 KIND_STYLES = ("text", "nerd", "none")
 
-# The short tag of each kind in the `text` style. Another kind shows
-# its first three letters.
-TEXT_TAGS = {
-    "function": "fn",
-    "async_function": "fn",
-    "method": "mth",
-    "async_method": "mth",
-    "class": "cls",
-    "struct": "cls",
-    "union": "cls",
-    "interface": "cls",
-    "enum": "enm",
-    "module": "mod",
-    "namespace": "mod",
-    "package": "mod",
-    "section": "sec",
-    "page": "sec",
-    "paragraph": "sec",
-    "table": "tbl",
-    "sheet": "tbl",
-    "slide": "sld",
-    "document": "doc",
-    "file": "doc",
-    "program": "prg",
-    "property": "prp",
-    "declaration": "dcl",
-}
-
-# The codicons of Nerd Fonts for the `nerd` style: the symbol icons that
-# VS Code and lspkind show. Each sits at its codicon code point. A
-# section and a document take the book, as the outline of VS Code shows
-# a Markdown heading.
-_METHOD = "\uea8c"  # symbol-method
-_CLASS = "\ueb5b"  # symbol-class
-_STRUCT = "\uea91"  # symbol-structure
-_INTERFACE = "\ueb61"  # symbol-interface
-_ENUM = "\uea95"  # symbol-enum
-_NAMESPACE = "\uea8b"  # symbol-namespace
-_BOOK = "\ueaa4"  # book
-_ARRAY = "\uea8a"  # symbol-array
-_FILE = "\ueb60"  # symbol-file
-_PROPERTY = "\ueb65"  # symbol-property
-_MISC = "\ueb63"  # symbol-misc
-
-NERD_ICONS = {
-    "function": _METHOD,
-    "async_function": _METHOD,
-    "method": _METHOD,
-    "async_method": _METHOD,
-    "class": _CLASS,
-    "struct": _STRUCT,
-    "union": _STRUCT,
-    "interface": _INTERFACE,
-    "enum": _ENUM,
-    "module": _NAMESPACE,
-    "namespace": _NAMESPACE,
-    "package": _NAMESPACE,
-    "program": _NAMESPACE,
-    "property": _PROPERTY,
-    "section": _BOOK,
-    "page": _BOOK,
-    "paragraph": _BOOK,
-    "table": _ARRAY,
-    "sheet": _ARRAY,
-    "slide": _FILE,
-    "document": _BOOK,
-    "file": _FILE,
-}
-
-
-def kind_overrides(entries: Sequence[str]) -> tuple[dict[str, str], list[str]]:
-    """Return the tag of each kind that *entries* set, and each entry that is wrong.
-
-    An entry is ``kind=tag``. An entry with no ``=``, no kind, or no tag
-    is wrong.
-    """
-    tags: dict[str, str] = {}
-    wrong: list[str] = []
-    for entry in entries:
-        kind, equals, tag = entry.partition("=")
-        if not equals or not kind.strip() or not tag.strip():
-            wrong.append(entry)
-            continue
-        tags[kind.strip()] = tag.strip()
-    return tags, wrong
-
 
 def kind_tag(kind: str, style: str, overrides: Mapping[str, str]) -> str:
     """Return the kind column of a result of *kind*, in *style*.
 
-    An override wins in every style but `none`. The column is
-    ``KIND_WIDTH`` cells wide, so a longer tag is cut. `none` gives no
-    column.
+    ``tag_of()`` decides the tag. The column is ``KIND_WIDTH`` cells
+    wide, so a longer tag is cut. `none` gives no column.
     """
-    if style == "none":
+    tag = tag_of(kind, style, overrides)
+    if not tag:
         return ""
-    if kind in overrides:
-        tag = overrides[kind]
-    elif style == "nerd":
-        tag = NERD_ICONS.get(kind, _MISC)
-    else:
-        tag = TEXT_TAGS.get(kind, kind[:KIND_WIDTH])
     return Content(tag).truncate(KIND_WIDTH, pad=True).plain
 
 
@@ -162,20 +70,6 @@ def fit(content: Content, width: int) -> Content:
     if width <= 0:
         return Content("")
     return content.truncate(width, ellipsis=True, pad=True)
-
-
-def first_line(chunk: Chunk) -> str:
-    """Return where *chunk* starts, as it follows the path: ``:69``."""
-    if chunk.place is not None:
-        return chunk.location.render()
-    return f":{chunk.start_line}"
-
-
-def lines_of(chunk: Chunk) -> str:
-    """Return the lines of *chunk* without the path: ``69-84``."""
-    if chunk.place is not None:
-        return chunk.location.render()
-    return f"{chunk.start_line}-{chunk.end_line}"
 
 
 def _kind(tag: str) -> list[Content]:

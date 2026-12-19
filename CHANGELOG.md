@@ -104,6 +104,25 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   tree whose folder is gone says so, and its menu forgets it. The
   Service and Health views are gone. A `gui_view` of `service` or
   `health` opens Trees.
+- Search in `ish gui` groups the results by file, as the picker does.
+  A file shows its folder in grey and its name in bold. Each result has
+  a row with its kind, name, lines, and a short bar of its score.
+- The preview of Search names the path and marks the lines that hold a
+  word of the query. Open in editor (`o`) and Copy path (`y`) sit beside
+  it.
+- A filter word turns into a chip in the query of Search. The types of
+  the results show as facets, with the count of each on the page. A
+  second click on a facet searches the whole tree for its type.
+- The keys of the picker work in Search: `/`, `j` and `k`, `ctrl+n` and
+  `ctrl+p`, Enter, `alt+p` for the preview, and `?` for every key. Tab
+  moves to the next control. A bar of keys shows in the status line.
+- An empty query in Search shows the queries searched last and the trees
+  of this machine. It shows no list of every chunk. Each side keeps its
+  own queries.
+- A switch "This machine | server" beside the query of Search changes the
+  side. The side read shows in its accent. A small button in the status
+  line changes the side from every view. The Type and Label fields stay
+  in Chat, and Search shows them as chips.
 - The setup of `ish gui` shows on its own at the first start, and
   Settings opens it again with Run the setup again.
 - The status line of `ish gui` shows a pill of how fresh the open tree

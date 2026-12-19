@@ -75,6 +75,8 @@ class Home(Protocol):
     labels: list[str]
     # The text of each source a server sent, by its chunk.
     source_texts: dict[Chunk, str]
+    # The queries searched last, newest first, which an empty query shows.
+    queries: list[str]
 
     @property
     def source(self) -> Session:
@@ -153,8 +155,12 @@ class Home(Protocol):
         """Ask the person to sign in to the server."""
         ...
 
-    def source_html(self, chunk: Chunk) -> str:
-        """Return the source of *chunk* as highlighted HTML."""
+    def source_html(self, chunk: Chunk, query: str = "") -> str:
+        """Return the source of *chunk* as HTML, each hit of *query* marked."""
+        ...
+
+    def remember(self) -> None:
+        """Write what the window shows to its state, or say why it cannot."""
         ...
 
     def open_in_editor(self, chunk: Chunk) -> None:

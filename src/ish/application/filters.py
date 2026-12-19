@@ -17,8 +17,11 @@ from ish.application.languages import LanguageResolver, as_typed, unique
 from ish.application.ports.vector_store import ResultFilter
 from ish.domain.chunk import Chunk
 
-# Filters written inside the query itself, as `lang:cpp` or `type:doc`.
-_INLINE_FILTER = re.compile(r"(?:^|\s)(lang|under|type|label):(\S+)")
+# The keys of a filter written inside the query itself, as `lang:cpp`
+# or `type:doc`. A front end that reads a filter word as the person
+# types it takes the keys from here.
+FILTER_KEYS = ("lang", "under", "type", "label")
+_INLINE_FILTER = re.compile(rf"(?:^|\s)({'|'.join(FILTER_KEYS)}):(\S+)")
 
 
 @dataclass(frozen=True, slots=True)
