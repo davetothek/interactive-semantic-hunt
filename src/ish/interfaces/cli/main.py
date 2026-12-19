@@ -36,6 +36,7 @@ from ish.interfaces.format import (
 from ish.interfaces.log import resolve_color, setup_logging
 from ish.interfaces.python.api import Ish
 from ish.interfaces.python.session import Session
+from ish.interfaces.threads import cap_blas_threads
 from ish.settings import CONFIG_OPTION, Settings
 
 if TYPE_CHECKING:
@@ -55,6 +56,7 @@ def _run_query(args: CliArgs) -> int:
     tree with no index, and build none. Return 3 when only the sources
     beside such a tree answer.
     """
+    cap_blas_threads()
     line = ProgressLine()
     with Ish(args.path, settings=args.settings) as ish:
         state = _refreshed(ish, line)
@@ -138,6 +140,7 @@ def _run_ask(args: CliArgs) -> int:
             ),
             copy=args.copy,
         )
+    cap_blas_threads()
     line = ProgressLine()
     ticker = Ticker()
     with Ish(args.path, settings=args.settings) as ish:
@@ -517,6 +520,7 @@ def _run_index(args: CliArgs) -> int:
     Name ``ish-serve`` when it keeps the tree. It does the work then, and
     the count is what it has stored so far.
     """
+    cap_blas_threads()
     line = ProgressLine()
     with Ish(args.path, settings=args.settings) as ish:
         ish.index(on_progress=line.show)
@@ -546,6 +550,7 @@ def _run_chat(args: CliArgs) -> int:
     """
     from ish.interfaces.cli import chat
 
+    cap_blas_threads()
     line = ProgressLine()
     settings = chat.for_chat(args.settings)
     terminal = chat.on_a_terminal()
@@ -594,6 +599,7 @@ def _run_listing(args: CliArgs) -> int:
     Return 1 for a tree with no index, and 3 when only the sources beside
     such a tree are listed, as a search does.
     """
+    cap_blas_threads()
     with Ish(args.path, settings=args.settings) as ish:
         state = _refreshed(ish, ProgressLine())
         if state == 1:
@@ -622,6 +628,7 @@ def _run_forget(args: CliArgs) -> int:
 
 def _run_sweep(args: CliArgs) -> int:
     """Delete the vectors no index of the repository references, and say how many."""
+    cap_blas_threads()
     try:
         swept = Ish(args.path, settings=args.settings).sweep()
     except LookupError as exc:
@@ -704,6 +711,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.settings.refresh:
+            cap_blas_threads()
             line = ProgressLine()
             with Ish(args.path, settings=args.settings) as ish:
                 ish.refresh_all(line.show, args.overrides)

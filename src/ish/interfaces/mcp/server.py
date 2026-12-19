@@ -16,11 +16,10 @@ that process writes, and passes a request for a refresh on to it.
 import gc
 import json
 import logging
-import os
 import sys
 import threading
 import time
-from collections.abc import Callable, Iterator, Mapping, MutableMapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from ipaddress import IPv4Network, IPv6Network
 from pathlib import Path
@@ -57,6 +56,7 @@ from ish.interfaces.mcp.protocol import Reply, Server, Tool
 from ish.interfaces.mcp.transport import TOKEN_VARIABLE, HttpTransport
 from ish.interfaces.python.api import LISTINGS, Ish
 from ish.interfaces.signals import parent_watched, terminated_as_interrupt
+from ish.interfaces.threads import cap_blas_threads
 from ish.settings import Settings, choices_of, load_settings
 
 log = logging.getLogger("ish.mcp")
@@ -73,15 +73,6 @@ RELEASE_RETRY_SECONDS = 30.0
 # The tools that a client polls. A call of one keeps the idle time as it
 # was, and starts no refresh, so a poll does not keep a server awake.
 PASSIVE_TOOLS = frozenset({"index_status"})
-
-# The threads of the OpenBLAS of numpy in a server, when the user sets
-# no count. Each of them spins for a while after a search, so 24 of them
-# cost 0.86 s of CPU for one search of 70,000 chunks, and 4 of them
-# cost 0.06 s, in less time.
-BLAS_THREADS = "4"
-BLAS_VARIABLE = "OPENBLAS_NUM_THREADS"
-# The counts that OpenBLAS honors. A user who sets one of them chose.
-USER_THREAD_VARIABLES = (BLAS_VARIABLE, "OMP_NUM_THREADS", "MKL_NUM_THREADS")
 
 SERVER_NAME = "ish"
 
@@ -1990,36 +1981,6 @@ def trim_heap(load: Callable[[], Any] | None = None) -> bool:
         return False
     trim(0)
     return True
-
-
-def cap_blas_threads(
-    environ: MutableMapping[str, str] | None = None,
-    load: Callable[[], object] | None = None,
-) -> bool:
-    """Load numpy with ``BLAS_THREADS`` threads, unless the user set a count.
-
-    OpenBLAS reads the count once, as numpy loads it. So set the count,
-    load numpy, and take the count away again. No child process, such
-    as the reader of a PDF, gets it. A count that the user set in any of
-    ``USER_THREAD_VARIABLES`` stays, for every process, and numpy loads
-    with it. Return True when this set the count.
-    """
-    env = os.environ if environ is None else environ
-    if any(name in env for name in USER_THREAD_VARIABLES):
-        return False
-    env[BLAS_VARIABLE] = BLAS_THREADS
-    try:
-        (load or _load_numpy)()
-    finally:
-        del env[BLAS_VARIABLE]
-    return True
-
-
-def _load_numpy() -> object:
-    """Load numpy, and with it OpenBLAS."""
-    import numpy
-
-    return numpy
 
 
 def installed_version() -> str:
