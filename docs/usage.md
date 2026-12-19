@@ -1043,11 +1043,10 @@ When the extra is missing, `ish gui` on a terminal offers to install it.
 
 The rail on the left holds three places:
 
-- **Search** shows the results and a preview as you type. The arrows move
-  the mark, and Enter opens the marked result in an editor. Filters go in
-  the query, as in the picker. A search reads the stored index. The
-  window indexes a tree only when Refresh or Build the index in Trees
-  asks for it.
+- **Search** shows the results and a preview as you type. See
+  [Search in the window](#search-in-the-window). A search reads the
+  stored index. The window indexes a tree only when Refresh or Build the
+  index in Trees asks for it.
 - **Chat** answers a question from the tree. The Sources sidebar lists
   the sources of each answer, and a click shows the text of one.
 - **Trees** shows what ish keeps searchable on this machine, and how
@@ -1086,9 +1085,9 @@ and the Claude Code plugin. Install, update, or remove each one there.
 See [set up what works beside ish](#set-up-what-works-beside-ish). Done
 goes back to the view it opened from.
 
-The Type and Label fields under the query narrow the search and the
-chat alike. They offer the types and the labels the tree holds, and
-fetch them again each time one opens.
+The Type and Label fields of Chat narrow the chat and the search alike.
+They offer the types and the labels the tree holds, and fetch them
+again each time one opens. Search shows them as chips in its query.
 
 The status bar shows a pill of how fresh the index of the open tree is.
 A click on the pill opens Trees. The status bar then names the tree the
@@ -1121,13 +1120,16 @@ light. `gui_theme` keeps the choice. `gui_scheme` chooses the colors:
 Pygments style for the code, such as `monokai`. Empty takes the code
 colors of the scheme. Settings changes all three at once.
 
-The Remote button in the status bar changes between this machine and the
-server that `remote` names. Sign in first with `ish remote login`. On the
-server, search and chat read its tree, and the status bar names the
-server. The window opens on the side it closed on.
+The switch "This machine | server" beside the query of Search changes
+between this machine and the server that `remote` names. The button at
+the left of the status line does the same from every view. The side read
+shows in its accent: orange for this machine, teal for the server, in the
+`ish` scheme. Sign in first with `ish remote login`. On the server,
+search and chat read its tree, and the status bar names the server. The
+window opens on the side it closed on.
 
-The window remembers the view, the rail, the side, the filters of
-each side, and the trees opened last in
+The window remembers the view, the rail, the side, the filters and the
+queries searched last of each side, and the trees opened last in
 `~/.local/state/ish/gui.json`, not in the config file. `gui_view` opens a
 fixed view instead of the last one: `search`, `chat`, `trees`, or
 `settings`. A view of an older ish opens where it went: `service` and
@@ -1164,6 +1166,49 @@ Settings has an "Add to the menu" button:
 On Linux and macOS the launcher keeps the `PATH` of the shell that made
 it, so the window finds a command such as `claude` that a tool manager
 puts on it.
+
+### Search in the window
+
+The results group by file, as the picker groups them. A file shows once,
+at the rank of its best result: its folder in grey, then its name. Each
+result of the file has one row: its kind, its name, its lines, and a
+short bar of its score. The preview names the path of the marked result,
+its name, its kind, and its lines. It marks each line that holds a word
+of the query. Open in editor (`o`) opens the result, and Copy path (`y`)
+copies it as `path:line`.
+
+A filter word turns into a chip when you type a space after it, such as
+`type:doc` or `lang:python`. The × of a chip removes its filter, and
+Backspace in an empty query removes the last chip. Tab in the query
+finishes a filter word whose key you wrote, such as `lang:py`. The types and labels chosen in Chat show as
+chips too.
+
+The types of the results on the page show above the list as facets,
+each with its count: All, Code, Tests, Docs. A facet shows the results
+of its type on the page alone. A second click on the facet, or Search
+all, adds its type as a chip and searches the whole tree again.
+
+An empty query shows the queries searched last and the trees of this
+machine: the trees opened last, and the trees that `serve_trees` names.
+The server side shows its own queries, and no tree. A click on a query
+searches it again, with its chips. The window keeps a query when you
+open, copy, or mark one of its results.
+
+The keys work as in the picker. A letter goes to the query while the
+query has the focus. The bar at the right of the status line shows the
+first keys, and `?` shows them all:
+
+| Key | What it does |
+|---|---|
+| `/` | Go to the query. |
+| `j`, `k`, `↓`, `↑` | Move the mark. |
+| `ctrl+n`, `ctrl+p` | Move the mark, also in the query. |
+| Enter, `o` | Open the marked result. Enter does it in the query too. |
+| `y` | Copy the path and line of the marked result. |
+| `alt+p` | Show or hide the preview, as in the picker. |
+| Tab, Shift+Tab | Go to the next or the last control. In the query, Tab finishes a filter word whose key you wrote, such as `type:co`, when there is something to finish. |
+| Esc | Leave the query. |
+| `?` | Show every key. A key moves nothing while a dialog is open. |
 
 ## Set up ish
 

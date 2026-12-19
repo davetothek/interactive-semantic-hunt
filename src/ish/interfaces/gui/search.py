@@ -1,25 +1,236 @@
-"""The Search view of the window: a query, its results, and a preview.
+"""The Search view of the window: a query, its results by file, and a preview.
 
 A search runs on one daemon thread, as in the TUI, with a generation
 stamp on each query, so a keystroke never waits behind a query nobody
 wants.
+
+The query field holds the filters as chips and the words as text. A
+filter word turns into a chip when a space follows it at the cursor. The
+browser lifts the word out of the field, so a fast typist loses no
+letter to a round trip. The results group by file, as the picker of the
+terminal groups them, and the types of the results show as facets with
+a count each. The keys of the picker move through the results, while
+the query field keeps the keys it needs.
 """
 
 import asyncio
+import html
+import json
 import logging
+import re
+import time
+from collections.abc import Sequence
+from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
-from nicegui import ui
+from nicegui import background_tasks, ui
+from nicegui.events import GenericEventArguments, KeyEventArguments
 
-from ish.application.filters import parse_query
+from ish.application.filters import FILTER_KEYS, parse_query
 from ish.domain.match import Match
-from ish.interfaces.format import display_path, preview_title, symbol_of
-from ish.interfaces.gui.home import Home, needs_login
+from ish.interfaces.format import display_path, symbol_of
+from ish.interfaces.gui.home import Home, needs_login, short_path
+from ish.interfaces.gui.trees import listed
+from ish.interfaces.results import group_by_file, kind_label, lines_of
 from ish.interfaces.worker import DaemonWorker
 
 log = logging.getLogger("ish.gui")
 
 PLACEHOLDER = "Search, or narrow with lang:cpp type:doc under:/src/"
+
+# A filter word, as ``type:code``: a key of ``filters.py`` and a value.
+_KEYS = "|".join(FILTER_KEYS)
+FILTER_WORD = re.compile(rf"(?<!\S)((?:{_KEYS}):\S+)")
+
+# The keys of the query that the browser decides on, as it alone knows
+# the cursor and the text at the moment of the key. It sends a small
+# dict, and the view acts on it:
+# - a space after a filter word at the cursor lifts the word out of the
+#   field, and sends it before the field changes, so the chip and the
+#   rest arrive in order and a fast typist loses no letter;
+# - Tab finishes a filter word whose key the person wrote, as ``type:co``.
+#   A word with no ``:`` keeps Tab for the focus, and so does a filter
+#   word with nothing to finish. Shift+Tab always moves the focus back;
+# - alt+p shows or hides the preview, by the physical key, as macOS
+#   writes another letter for it;
+# - Backspace in an empty field drops the last chip.
+# A key that an input method composes is left alone.
+QUERY_KEYS_SCRIPT = """(event) => {
+  if (event.isComposing || event.keyCode === 229) return;
+  const field = event.target;
+  const at = field.selectionStart;
+  const before = field.value.slice(0, at);
+  if (event.altKey && event.code === "KeyP") {
+    event.preventDefault();
+    emit({preview: true});
+    return;
+  }
+  if (event.ctrlKey || event.altKey || event.metaKey) return;
+  if (event.key === "Backspace") {
+    if (field.value === "") emit({drop: true});
+    return;
+  }
+  if (event.key === "Tab") {
+    if (event.shiftKey) return;
+    const word = before.match(/(?:^|\\s)(\\S+)$/);
+    if (word && KEY_LIST.some((k) => word[1].startsWith(k + ":"))) {
+      event.preventDefault();
+      emit({complete: true});
+    }
+    return;
+  }
+  if (event.key !== " " || at !== field.selectionEnd) return;
+  const found = before.match(/(^|\\s)((?:KEYS):\\S+)$/);
+  if (!found) return;
+  event.preventDefault();
+  const left = before.slice(0, found.index + found[1].length);
+  let right = field.value.slice(at);
+  if (left === "" || left.endsWith(" ")) right = right.replace(/^ +/, "");
+  field.value = left + right;
+  field.setSelectionRange(left.length, left.length);
+  emit({lift: found[2]});
+  field.dispatchEvent(new Event("input", {bubbles: true}));
+}""".replace("KEY_LIST", json.dumps(list(FILTER_KEYS))).replace("KEYS", _KEYS)
+
+# How many queries the window remembers, newest first.
+RECENT_QUERIES = 8
+
+# The label of each built-in type in a facet. Another type shows its name.
+FACET_LABELS = {"code": "Code", "test": "Tests", "doc": "Docs", "config": "Config"}
+
+# The keys of the view: the caps of each, and what it does. The key bar
+# shows the first ones, and ``?`` shows them all.
+KEYS: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("/",), "search"),
+    (("j", "k"), "move"),
+    (("Enter",), "open"),
+    (("alt+p",), "preview"),
+    (("?",), "keys"),
+    (("ctrl+n", "ctrl+p"), "move, also in the query"),
+    (("↓", "↑"), "move, also in the query"),
+    (("o",), "open in the editor"),
+    (("y",), "copy the path"),
+    (("Tab",), "next control, or finish a filter word in the query"),
+    (("Esc",), "leave the query"),
+)
+BAR_KEYS = 5
+
+# A key outside a field that the page takes from the browser: ``/``
+# opens no find bar while the Search view shows. Tab keeps moving the
+# focus, so the keyboard reaches every control.
+KEYS_SCRIPT = """
+<script>
+// Remember whether the focus was last in the list of results. A new
+// search redraws the list, and the focus falls to the page with no event,
+// so the next mark takes it back. See REVEAL_SCRIPT.
+document.addEventListener("focusin", (event) => {
+  window.ishListFocus = !!event.target.closest(".ish-results");
+}, true);
+document.addEventListener("keydown", (event) => {
+  const focus = document.activeElement;
+  const tag = focus ? focus.tagName : "";
+  if (["INPUT", "TEXTAREA", "SELECT", "BUTTON"].includes(tag)) return;
+  const view = document.querySelector(".ish-search-view");
+  if (!view || !view.offsetParent) return;
+  if (event.key === "/") event.preventDefault();
+}, true);
+</script>
+"""
+
+# Keep the marked row in view, as a picker of the terminal does. Scroll
+# the list alone, so the query and the facets stay where they are. A
+# row that goes up keeps the line of its heading in view too. While the
+# focus is in the list, it moves with the mark. A new search that
+# redraws the list while it holds the focus gives the focus to its mark.
+REVEAL_SCRIPT = """
+(() => {
+  const row = getHtmlElement(ID);
+  const box = row && row.closest(".ish-results");
+  if (!box) return;
+  const focus = document.activeElement;
+  const fell = (!focus || focus === document.body) && window.ishListFocus;
+  if (focus !== row && (fell || box.contains(focus))) row.focus({preventScroll: true});
+  const r = row.getBoundingClientRect(), b = box.getBoundingClientRect();
+  if (r.top < b.top) box.scrollTop += r.top - b.top - 32;
+  else if (r.bottom > b.bottom) box.scrollTop += r.bottom - b.bottom + 4;
+})();
+"""
+
+# Move the focus to the control after the query, as Tab does. A filter
+# word with nothing to finish gives Tab back to the focus.
+NEXT_CONTROL_SCRIPT = """
+(() => {
+  const field = document.activeElement;
+  const all = [...document.querySelectorAll(
+    "a[href], button, input, select, textarea, [tabindex]")]
+    .filter((e) => e.tabIndex >= 0 && !e.disabled && e.offsetParent !== null);
+  const next = all[all.indexOf(field) + 1];
+  if (next) next.focus();
+})();
+"""
+
+# What the preview says while no result is marked.
+NOTHING_MARKED = (
+    '<p class="ish-muted ish-hint">Type to search, or pick a search you ran '
+    "before. Press ? for the keys.</p>"
+)
+
+
+def lift_filters(text: str) -> tuple[list[str], str]:
+    """Return each filter word of *text*, and the words of *text* without them."""
+    return FILTER_WORD.findall(text), " ".join(FILTER_WORD.sub(" ", text).split())
+
+
+def facets(kinds: Sequence[str]) -> list[tuple[str, int]]:
+    """Return each type of *kinds* with its count: the built-in ones first."""
+    counts: dict[str, int] = {}
+    for kind in kinds:
+        counts[kind] = counts.get(kind, 0) + 1
+    order = [*FACET_LABELS, *sorted(set(counts) - set(FACET_LABELS))]
+    return [(kind, counts[kind]) for kind in order if kind in counts]
+
+
+def facet_label(kind: str) -> str:
+    """Return the label of the facet of type *kind*."""
+    return FACET_LABELS.get(kind, kind.capitalize())
+
+
+def server_name(remote: str) -> str:
+    """Return the host that the URL *remote* names, as the client of a server does."""
+    return urlsplit(remote).netloc or remote
+
+
+def _escaped(text: str) -> str:
+    return html.escape(text, quote=True)
+
+
+def row_html(kind: str, name: str, lines: str, score: float | None) -> str:
+    """Return the HTML of one result: its kind, name, lines, and score bar."""
+    bar = ""
+    if score is not None:
+        fill = round(max(0.0, min(1.0, score)) * 100)
+        bar = (
+            f'<span class="ish-score" role="img" aria-label="Score {score:.2f}" '
+            f'style="--ish-fill: {fill}%"></span>'
+        )
+    return (
+        f'<span class="ish-kind">{_escaped(kind)}</span>'
+        f'<span class="ish-sym">{_escaped(name)}</span>'
+        f'<span class="ish-lines">{_escaped(lines)}</span>{bar}'
+    )
+
+
+def heading_html(shown: Path, count: int) -> str:
+    """Return the HTML of the heading of a file: its folder, name, and count."""
+    folder = "" if str(shown.parent) == "." else f"{shown.parent}/"
+    matches = "1 match" if count == 1 else f"{count} matches"
+    return (
+        '<i class="material-icons ish-file-icon" aria-hidden="true">description</i>'
+        f'<span class="ish-folder">{_escaped(folder)}</span>'
+        f'<span class="ish-file">{_escaped(shown.name)}</span>'
+        f'<span class="ish-count">{matches}</span>'
+    )
 
 
 class SearchView:
@@ -33,37 +244,258 @@ class SearchView:
         # query handed to it cannot be called back.
         self._generation = 0
         self.results: list[Match] = []
+        # The type of each result, for the facets.
+        self.kinds: list[str] = []
+        # The type the facets show, or every type when empty.
+        self.facet = ""
+        # The index of each result shown, in the order of the list.
+        self.order: list[int] = []
         self.selected = -1
-        self._rows: list[Any] = []
+        self._rows: dict[int, Any] = {}
+        # The filter words of the query, shown as chips.
+        self.words: list[str] = []
+        # The whole query of the results shown, for the hits of the preview.
+        self._shown_query = ""
+        self.preview_shown = True
+        self.empty_shown = False
+        # The chips the field shows, which a Backspace removes from the end.
+        self._drawn: list[tuple[str, str]] = []
+        # The time of the last search, and the total it found.
+        self._took = 0
+        self._total = 0
+
+    # ------------------------------------------------------------------
+    # Layout
+    # ------------------------------------------------------------------
 
     def build(self) -> None:
         """Add the widgets of the view to the page."""
+        ui.add_body_html(KEYS_SCRIPT)
+        self.keys = ui.keyboard(on_key=self.on_key).mark("keys")
+        with ui.column().classes("w-full h-full gap-0 no-wrap ish-search-view"):
+            with ui.row().classes("w-full items-center no-wrap ish-search-head"):
+                self._build_query()
+                self._build_side()
+            with (
+                ui.splitter(value=40)
+                .classes("w-full grow ish-search-split")
+                .mark("split") as self.split
+            ):
+                with (
+                    self.split.before,
+                    ui.column().classes("w-full h-full gap-0 no-wrap"),
+                ):
+                    with ui.row().classes("w-full items-center ish-facets") as row:
+                        self.facet_row = row.mark("facets")
+                    # The list scrolls in its own box, below the facets. It
+                    # holds the options alone, in a group for each file. The
+                    # empty query and a search that finds nothing draw in a
+                    # box of their own.
+                    self.listing = (
+                        ui.column()
+                        .classes("w-full gap-0 ish-results")
+                        .props('role=listbox aria-label="Results"')
+                        .mark("results")
+                    )
+                    self.empty_box = (
+                        ui.column()
+                        .classes("w-full gap-0 ish-results")
+                        .mark("empty-box")
+                    )
+                    self.query.props(f"aria-controls={self.listing.html_id}")
+                with self.split.after:
+                    self._build_preview()
+        # The filters the window remembers show as chips from the start.
+        self.show_chips()
+
+    def _build_query(self) -> None:
         self.query = (
             ui.input(placeholder=PLACEHOLDER, on_change=lambda e: self.search(e.value))
-            .props("outlined dense autofocus clearable")
-            .classes("w-full")
+            # The query is a combobox of the list, so a screen reader
+            # names the marked result as ctrl+n and the arrows move it.
+            .props(
+                'outlined dense autofocus aria-label="Search the tree" '
+                "role=combobox aria-autocomplete=list aria-expanded=false"
+            )
+            .classes("grow ish-query")
             .mark("query")
         )
+        with self.query.add_slot("prepend"):
+            ui.icon("search").classes("ish-muted")
+            self.chips = ui.row().classes("no-wrap items-center gap-1").mark("chips")
+        with self.query.add_slot("append"):
+            ui.label("/").classes("ish-kbd")
         self.query.on("keydown.down", lambda: self.move(1))
         self.query.on("keydown.up", lambda: self.move(-1))
+        self.query.on("keydown.ctrl.n.prevent", lambda: self.move(1))
+        self.query.on("keydown.ctrl.p.prevent", lambda: self.move(-1))
         self.query.on("keydown.enter", self.open_selected)
-        self.query.on("keydown.tab.prevent", self.complete)
-        self.home.filters_row("search")
-        with ui.splitter(value=40).classes("w-full grow") as split:
-            with split.before:
-                self.listing = ui.column().classes("w-full gap-0").mark("results")
-            with split.after:
-                with ui.row().classes("w-full items-center px-2"):
-                    self.preview_title = (
-                        ui.label("").classes("grow ish-muted").mark("title")
+        self.query.on("keydown.esc", lambda: self.query.run_method("blur"))
+        self.query.on("keydown", self._query_key, js_handler=QUERY_KEYS_SCRIPT)
+
+    def _build_side(self) -> None:
+        """Add the switch of the side the views read: this machine, or the server."""
+        with (
+            ui.row()
+            .classes("no-wrap items-center ish-side shrink-0")
+            .props('role=group aria-label="Where to search"')
+            .mark("side")
+        ):
+            self.local_button = (
+                ui.button(
+                    "This machine",
+                    icon="computer",
+                    on_click=lambda: self.home.set_remote(False),
+                )
+                .props("flat no-caps")
+                .classes("ish-side-local")
+                .mark("side-local")
+            )
+            remote = self.home.session.settings.remote
+            self.server_button = (
+                ui.button(
+                    server_name(remote) if remote else "Server",
+                    icon="dns",
+                    on_click=lambda: self.home.set_remote(True),
+                )
+                .props("flat no-caps")
+                .classes("ish-side-server")
+                .mark("side-server")
+            )
+        self.show_side(None)
+
+    def show_side(self, host: str | None) -> None:
+        """Mark the side the views read: the server *host*, or this machine."""
+        on, off = (self.server_button, self.local_button)
+        if host is None:
+            on, off = off, on
+        else:
+            self.server_button.set_text(host)
+        on.classes(add="ish-on")
+        on.props("aria-pressed=true")
+        off.classes(remove="ish-on")
+        off.props("aria-pressed=false")
+
+    def _build_preview(self) -> None:
+        with ui.column().classes("w-full h-full gap-0 no-wrap ish-preview"):
+            with ui.row().classes(
+                "w-full items-end no-wrap ish-preview-head"
+            ) as self.head:
+                with ui.column().classes("gap-1 ish-preview-name"):
+                    self.crumb = (
+                        ui.label("").classes("ish-crumb ish-line").mark("crumb")
                     )
-                    ui.button("Open in editor", on_click=self.open_selected).props(
-                        "flat dense no-caps"
-                    )
-                    ui.button("Copy path", on_click=self.copy_path).props(
-                        "flat dense no-caps"
-                    )
-                self.preview = ui.html("").classes("w-full px-2").mark("preview")
+                    with ui.row().classes("w-full items-center no-wrap gap-3"):
+                        self.title = (
+                            ui.label("").classes("ish-title ish-line").mark("title")
+                        )
+                        self.meta = (
+                            ui.label("").classes("ish-muted text-xs ish-meta")
+                        ).mark("meta")
+                with ui.row().classes("no-wrap gap-2 shrink-0"):
+                    with ui.button("Copy path", on_click=self.copy_path).props(
+                        "outline no-caps"
+                    ):
+                        ui.label("y").classes("ish-kbd")
+                    with ui.button("Open in editor", on_click=self.open_selected).props(
+                        "unelevated no-caps"
+                    ):
+                        ui.label("o").classes("ish-kbd")
+            self.preview = (
+                ui.html("").classes("w-full grow ish-preview-code").mark("preview")
+            )
+        self.head.set_visibility(False)
+
+    def key_bar(self) -> Any:
+        """Add the bar of the first keys, which the status line shows with Search."""
+        with ui.row().classes("no-wrap items-center ish-keybar").mark("keybar") as bar:
+            for caps, what in KEYS[:BAR_KEYS]:
+                with ui.row().classes("no-wrap items-center gap-1"):
+                    for cap in caps:
+                        ui.label(cap).classes("ish-kbd")
+                    ui.label(what)
+        return bar
+
+    # ------------------------------------------------------------------
+    # The query
+    # ------------------------------------------------------------------
+
+    def query_text(self, text: str) -> str:
+        """Return the whole query: the chosen filters, the chips, and *text*."""
+        parts = [self.home.filter_words(), *self.words, text.strip()]
+        return " ".join(part for part in parts if part)
+
+    def chip_words(self) -> list[tuple[str, str]]:
+        """Return each chip: what it says, and where it comes from.
+
+        The types and labels chosen in the filters of the window are
+        chips too, so the query shows each filter a search applies.
+        """
+        home = self.home
+        chips = []
+        if home.types:
+            chips.append(("type:" + ",".join(home.types), "types"))
+        if home.labels:
+            chips.append(("label:" + ",".join(home.labels), "labels"))
+        chips += [(word, "") for word in self.words]
+        return chips
+
+    def show_chips(self) -> None:
+        """Draw a chip for each filter, with a button that removes it."""
+        self._drawn = self.chip_words()
+        self.chips.clear()
+        with self.chips:
+            for word, chosen in self._drawn:
+                with (
+                    ui.row().classes("no-wrap items-center gap-0 ish-chip").mark("chip")
+                ):
+                    ui.label(word)
+                    ui.button(
+                        icon="close",
+                        on_click=lambda w=word, c=chosen: self.remove_chip(w, c),
+                    ).props(
+                        f'flat dense round size=xs aria-label="Remove {word}"'
+                    ).mark("chip-remove")
+
+    async def remove_chip(self, word: str, chosen: str = "") -> None:
+        """Drop the filter *word*, and search again without it."""
+        if chosen:
+            setattr(self.home, chosen, [])
+            self.home.remember()
+        elif word in self.words:
+            self.words.remove(word)
+        self.show_chips()
+        await self.search_now(self.query.value or "")
+
+    async def _drop_last_chip(self) -> None:
+        """Drop the last chip the field shows, when Backspace finds it empty.
+
+        A filter the field does not show is never dropped unseen.
+        """
+        if self._drawn:
+            await self.remove_chip(*self._drawn[-1])
+
+    def _query_key(self, event: GenericEventArguments) -> None:
+        """Act on a key of the query that the browser decided on, at once.
+
+        A chip must land before the change of the field that follows it.
+        Dropping a chip searches again, so it runs as a task of its own.
+        """
+        key = dict(event.args)
+        if "lift" in key:
+            self.add_chip(str(key["lift"]))
+        elif key.get("preview"):
+            self.toggle_preview()
+        elif key.get("complete"):
+            self.complete()
+        elif key.get("drop"):
+            background_tasks.create(self._drop_last_chip())
+
+    def add_chip(self, word: str) -> None:
+        """Show the filter *word* as a chip. The next search applies it."""
+        if word not in self.words:
+            self.words.append(word)
+        self.show_chips()
 
     async def search(self, text: str | None) -> None:
         """Search for *text* once the person stops typing."""
@@ -79,16 +511,17 @@ class SearchView:
         if generation is None:
             self._generation += 1
             generation = self._generation
-        text = f"{home.filter_words()} {text}".strip()
+        query = self.query_text(text)
         if not home.stored and not home.remote_on:
             # The index is still opening and held nothing before. It
             # answers the query itself when it is ready.
             return
-        words, _typed = parse_query(text)
+        words, _typed = parse_query(query)
         loop = asyncio.get_running_loop()
+        began = time.perf_counter()
         try:
             found = await self._searcher.submit(
-                loop, self._find_if_current, generation, text, bool(words)
+                loop, self._find_if_current, generation, query, bool(words)
             )
         except ValueError:
             # A half-typed filter is not an error to report.
@@ -101,10 +534,24 @@ class SearchView:
             return
         if found is None or generation != self._generation:
             return
-        results, total = found
-        self.show_results(results, scored=bool(words))
-        shown = len(results)
+        took = round((time.perf_counter() - began) * 1000)
+        results, total, kinds = found
         remote = home.remote if home.remote_on else None
+        if not query:
+            self.show_empty()
+            if remote is not None:
+                home.status.set_text(f"Type to search {remote.host}")
+                return
+            counted = f"{total} chunks"
+            if home.note:
+                # A tree with no index holds no chunk, and the note says why.
+                counted = f"{counted}. {home.note}" if total else home.note
+            home.status.set_text(counted)
+            return
+        self._shown_query = query
+        self._took, self._total = took, total
+        self.show_results(results, kinds, scored=bool(words))
+        shown = len(results)
         if remote is not None:
             home.status.set_text(
                 f"{shown} results from {remote.host}"
@@ -117,98 +564,41 @@ class SearchView:
 
     def _find_if_current(
         self, generation: int, text: str, ranked: bool
-    ) -> tuple[list[Match], int] | None:
-        """Search or list, unless a later keystroke has replaced this query."""
+    ) -> tuple[list[Match], int, list[str]] | None:
+        """Search or list, unless a later keystroke has replaced this query.
+
+        Read the type of each result here too, so the facets cost the
+        page nothing.
+        """
         home = self.home
         if generation != self._generation:
             return None
+        source = home.source
         remote = home.remote if home.remote_on else None
+        if not text:
+            # An empty query lists nothing. It names the stored count.
+            return [], 0 if remote is not None else home.session.held(), []
         if remote is not None:
             # The server lists nothing without words to search for.
             found = remote.find(text, home.limit) if ranked else []
-            return found, len(found)
-        # Read what is stored. A search that refreshed first would index
-        # the tree, which only Refresh does.
-        if ranked:
+            total = len(found)
+        elif ranked:
+            # Read what is stored. A search that refreshed first would
+            # index the tree, which only Refresh does.
             found = list(home.session.search(text, home.limit, stored=True))
-            return found, len(found)
-        chunks = home.session.chunks(text, stored=True)
-        return [Match(c, 0.0) for c in chunks[: home.limit]], len(chunks)
-
-    def forget(self, *, tree: bool) -> None:
-        """For a new *tree*, drop the query in flight and show no result.
-
-        For a new side, keep the results until the next search replaces them.
-        """
-        if tree:
-            self._generation += 1
-            self.show_results([], scored=False)
-
-    def show_results(self, results: list[Match], *, scored: bool) -> None:
-        """Fill the list with *results*, and preview the first one."""
-        session = self.home.session
-        self.results = results
-        self._rows = []
-        self.listing.clear()
-        with self.listing:
-            for index, (chunk, score) in enumerate(results):
-                shown = display_path(
-                    chunk.path, session.path, session.files, openable=False
-                )
-                row = (
-                    ui.item(on_click=lambda i=index: self.select(i, open_it=True))
-                    .props("dense clickable")
-                    .classes("w-full")
-                    .mark(f"result-{index}")
-                )
-                with row, ui.item_section():
-                    ui.item_label(f"{shown}{chunk.location.render()}").classes(
-                        "font-mono text-sm"
-                    )
-                    caption = f"{chunk.kind}  {symbol_of(chunk)}"
-                    if scored:
-                        caption += f"   {score:.2f}"
-                    ui.item_label(caption).props("caption").classes("ish-muted")
-                self._rows.append(row)
-            if not results:
-                ui.label("No results.").classes("ish-muted p-2")
-        self.selected = -1
-        if results:
-            self.select(0)
+            total = len(found)
         else:
-            self.preview_title.set_text("")
-            self.preview.set_content("")
-
-    def select(self, index: int, *, open_it: bool = False) -> None:
-        """Mark the result at *index*, and show its source in the preview.
-
-        A click on a result that is already marked opens it, as a double
-        click does.
-        """
-        if not 0 <= index < len(self.results):
-            return
-        if open_it and index == self.selected:
-            self.open_selected()
-            return
-        if 0 <= self.selected < len(self._rows):
-            self._rows[self.selected].classes(remove="ish-selected")
-        self.selected = index
-        self._rows[index].classes(add="ish-selected")
-        chunk = self.results[index].chunk
-        session = self.home.session
-        self.preview_title.set_text(
-            preview_title(chunk, display_path(chunk.path, session.path, session.files))
-        )
-        self.preview.set_content(self.home.source_html(chunk))
-
-    def move(self, delta: int) -> None:
-        """Move the mark by *delta* without taking focus from the query."""
-        if self.results:
-            last = len(self.results) - 1
-            self.select(max(0, min(last, self.selected + delta)))
+            chunks = home.session.chunks(text, stored=True)
+            found = [Match(c, 0.0) for c in chunks[: home.limit]]
+            total = len(chunks)
+        return found, total, [source.kind_of(chunk) for chunk, _score in found]
 
     def complete(self) -> None:
-        """Finish the filter word the query ends in, and name the other choices."""
+        """Finish the filter word the query ends in, and name the other choices.
+
+        With nothing to finish and no choice to name, Tab moves the focus
+        on, as it does outside a filter word.
+        """
         session = self.home.session
         text = self.query.value or ""
         grown = session.complete(text)
@@ -217,15 +607,399 @@ class SearchView:
         choices = session.candidates(grown)
         if choices:
             ui.notify("  ".join(choices))
+        elif grown == text:
+            self.query.client.run_javascript(NEXT_CONTROL_SCRIPT)
+
+    # ------------------------------------------------------------------
+    # The empty query
+    # ------------------------------------------------------------------
+
+    def show_empty(self) -> None:
+        """Show the queries searched last, and the trees of this machine.
+
+        The server side shows its own queries, and no tree of this machine.
+        """
+        self.results, self.kinds, self.order = [], [], []
+        self._rows = {}
+        self.selected = -1
+        self.empty_shown = True
+        self.facet_row.clear()
+        self.facet_row.set_visibility(False)
+        self._show_preview(None)
+        home = self.home
+        self.listing.clear()
+        self.listing.set_visibility(False)
+        self.query.props("aria-expanded=false", remove="aria-activedescendant")
+        self.empty_box.clear()
+        self.empty_box.set_visibility(True)
+        with (
+            self.empty_box,
+            ui.column().classes("w-full gap-1 ish-empty").mark("empty"),
+        ):
+            ui.label("Recent searches").classes("ish-caps")
+            if not home.queries:
+                ui.label("The queries you search show here.").classes(
+                    "ish-muted text-sm"
+                )
+            for query in home.queries[:RECENT_QUERIES]:
+                ui.button(
+                    query, icon="history", on_click=lambda q=query: self.use_query(q)
+                ).props("flat no-caps align=left").classes("ish-recent").mark(
+                    "recent-query"
+                )
+            if home.remote_on:
+                return
+            ui.label("Trees").classes("ish-caps pt-4")
+            kept = [Path(t).expanduser() for t in home.session.settings.serve_trees]
+            for tree in listed(home.trees, kept, []):
+                self._tree_row(tree, kept=tree in kept)
+
+    def _tree_row(self, tree: Path, *, kept: bool) -> None:
+        open_now = tree == self.home.session.path
+        with (
+            ui.button(on_click=lambda t=tree: self.home.open_tree(t))
+            .props(f'flat no-caps align=left aria-label="Open {tree.name}"')
+            .classes("ish-recent")
+            .mark("empty-tree") as row
+        ):
+            ui.icon("folder_open")
+            with ui.column().classes("gap-0 items-start min-w-0"):
+                ui.label(tree.name or str(tree)).classes("font-medium")
+                ui.label(short_path(tree)).classes("ish-muted text-xs ish-line")
+            if open_now:
+                ui.label("open").classes("ish-pill ish-open text-xs shrink-0")
+            if kept:
+                ui.label("kept current").classes("ish-pill text-xs shrink-0")
+        if open_now:
+            row.disable()
+
+    async def use_query(self, query: str) -> None:
+        """Search again for a query searched before, with its filters as chips."""
+        words, rest = lift_filters(query + " ")
+        self.words = words
+        self.show_chips()
+        rest = rest.strip()
+        if (self.query.value or "") != rest:
+            self.query.set_value(rest)
+        else:
+            await self.search_now(rest)
+
+    def keep_query(self) -> None:
+        """Remember the query of the results the person uses, newest first."""
+        query = " ".join([*self.words, (self.query.value or "").strip()]).strip()
+        queries = self.home.queries
+        if not query or (queries and queries[0] == query):
+            return
+        self.home.queries = [query, *[q for q in queries if q != query]][
+            :RECENT_QUERIES
+        ]
+        self.home.remember()
+
+    # ------------------------------------------------------------------
+    # The results
+    # ------------------------------------------------------------------
+
+    def forget(self, *, tree: bool) -> None:
+        """For a new *tree*, drop the query in flight and show no result.
+
+        For a new side, keep the results until the next search replaces them.
+        """
+        if tree:
+            self._generation += 1
+            self.show_results([], [], scored=False)
+
+    def show_results(
+        self, results: list[Match], kinds: list[str], *, scored: bool
+    ) -> None:
+        """Fill the list with *results* by file, and preview the first one."""
+        self.empty_shown = False
+        self.results = results
+        self.kinds = kinds
+        self._scored = scored
+        if self.facet not in kinds:
+            self.facet = ""
+        self._show_facets()
+        self._fill()
+
+    def counted(self) -> str:
+        """Return what the line above the list says of the results shown.
+
+        A facet counts the results of this page alone, and says so.
+        """
+        shown = len(self.results)
+        if not self._scored:
+            return f"{shown} of {self._total} chunks"
+        if self.facet:
+            alone = sum(kind == self.facet for kind in self.kinds)
+            return f"{alone} of {shown} on this page · {self._took} ms"
+        return f"{shown} results · {self._took} ms"
+
+    def _show_facets(self) -> None:
+        self.facet_row.clear()
+        self.facet_row.set_visibility(bool(self.results))
+        with self.facet_row:
+            self.count = (
+                ui.label(self.counted()).classes("ish-muted text-xs pr-2").mark("count")
+            )
+            with (
+                ui.row()
+                .classes("items-center gap-1")
+                .props('role=group aria-label="Types on this page"')
+            ):
+                self._facet_button("", f"All {len(self.results)}")
+                for kind, count in facets(self.kinds):
+                    self._facet_button(kind, f"{facet_label(kind)} {count}")
+            if self.facet:
+                ui.button(
+                    f"Search all {facet_label(self.facet).lower()}",
+                    on_click=lambda: self.search_type(self.facet),
+                ).props("flat dense no-caps").classes("ish-search-all").mark(
+                    "facet-search-all"
+                )
+
+    def _facet_button(self, kind: str, text: str) -> None:
+        on = kind == self.facet
+        button = (
+            ui.button(text, on_click=lambda k=kind: self.choose_facet(k))
+            .props(f"flat dense no-caps aria-pressed={'true' if on else 'false'}")
+            .classes("ish-facet")
+            .mark(f"facet-{kind or 'all'}")
+        )
+        if on:
+            button.classes(add="ish-on")
+        if kind:
+            button.tooltip(f"Show the {facet_label(kind).lower()} of this page")
+
+    async def choose_facet(self, kind: str) -> None:
+        """Show the results of type *kind* alone, or every result when empty.
+
+        A second click on the facet shown searches the whole tree for it.
+        """
+        if kind and kind == self.facet:
+            await self.search_type(kind)
+            return
+        self.facet = kind
+        self._show_facets()
+        self._fill()
+
+    async def search_type(self, kind: str) -> None:
+        """Search the whole tree for results of type *kind*, as a chip of the query."""
+        self.facet = ""
+        self.add_chip(f"type:{kind}")
+        await self.search_now(self.query.value or "")
+
+    def _fill(self) -> None:
+        """Draw the results of the facet, grouped by file, and mark the first.
+
+        Each row is one element, and each heading one more. The page
+        holds ``limit`` results at most, as the search gives them,
+        because a widget for each chunk of a large tree costs seconds
+        before the first keystroke.
+        """
+        session = self.home.session
+        results = self.results
+        self._rows = {}
+        self.order = []
+        self.listing.clear()
+        with self.listing:
+            for group in group_by_file(results):
+                members = [
+                    i
+                    for i in group.members
+                    if not self.facet or self.kinds[i] == self.facet
+                ]
+                if not members:
+                    continue
+                shown = display_path(
+                    group.path, session.path, session.files, openable=False
+                )
+                # A group of options for each file, named by its path. The
+                # heading shows the path, so a screen reader skips it.
+                box = ui.column().classes("w-full gap-0").props("role=group")
+                box._props["aria-label"] = str(shown)
+                with box:
+                    ui.html(heading_html(shown, len(members)), sanitize=False).classes(
+                        "ish-group"
+                    ).props("aria-hidden=true").mark("group")
+                    for index in members:
+                        self._rows[index] = self._row(index)
+                        self.order.append(index)
+        self.listing.set_visibility(bool(self.order))
+        self.empty_box.clear()
+        self.empty_box.set_visibility(not results)
+        if not results:
+            with self.empty_box:
+                ui.label("No results.").classes("ish-muted p-4")
+        self.query.props(
+            f"aria-expanded={'true' if self.order else 'false'}",
+            remove="aria-activedescendant",
+        )
+        self.selected = -1
+        if self.order:
+            self.select(self.order[0])
+        else:
+            self._show_preview(None)
+
+    def _row(self, index: int) -> Any:
+        """Add the row of the result at *index*: one element, an option."""
+        chunk, score = self.results[index]
+        return (
+            ui.html(
+                row_html(
+                    kind_label(chunk.kind),
+                    symbol_of(chunk),
+                    lines_of(chunk),
+                    score if self._scored else None,
+                ),
+                sanitize=False,
+            )
+            .classes("ish-result")
+            .props("role=option aria-selected=false tabindex=-1")
+            .on("click", lambda: self.select(index, open_it=True))
+            .mark(f"result-{index}")
+        )
+
+    def select(self, index: int, *, open_it: bool = False) -> None:
+        """Mark the result at *index*, and show its source in the preview.
+
+        A click on a result that is already marked opens it, as a double
+        click does.
+        """
+        if index not in self._rows:
+            return
+        if open_it and index == self.selected:
+            self.open_selected()
+            return
+        if self.selected in self._rows:
+            before = self._rows[self.selected]
+            before.classes(remove="ish-selected")
+            before.props("aria-selected=false tabindex=-1")
+        self.selected = index
+        row = self._rows[index]
+        row.classes(add="ish-selected")
+        # The marked row is the one Tab reaches in the list, and the one
+        # the combobox names.
+        row.props("aria-selected=true tabindex=0")
+        self.query.props(f"aria-activedescendant={row.html_id}")
+        row.client.run_javascript(REVEAL_SCRIPT.replace("ID", str(row.id)))
+        if open_it:
+            self.keep_query()
+        self._show_preview(index)
+
+    def _show_preview(self, index: int | None) -> None:
+        """Show the result at *index* in the preview, or nothing for None."""
+        if index is None:
+            self.crumb.set_text("")
+            self.title.set_text("")
+            self.meta.set_text("")
+            self.preview.set_content(NOTHING_MARKED if self.empty_shown else "")
+            self.head.set_visibility(False)
+            return
+        chunk = self.results[index].chunk
+        session = self.home.session
+        shown = display_path(chunk.path, session.path, session.files)
+        self.crumb.set_text("  /  ".join(shown.parts))
+        self.title.set_text(symbol_of(chunk))
+        # A doc names its section in the font of text, as the mockup does.
+        if self.kinds[index] == "doc":
+            self.title.classes(add="ish-title-doc")
+        else:
+            self.title.classes(remove="ish-title-doc")
+        where = (
+            f"lines {chunk.start_line}–{chunk.end_line}"
+            if chunk.place is None
+            else lines_of(chunk)
+        )
+        self.meta.set_text(f"{kind_label(chunk.kind)} · {where}")
+        self.preview.set_content(self.home.source_html(chunk, self._shown_query))
+        self.head.set_visibility(True)
+
+    def move(self, delta: int) -> None:
+        """Move the mark by *delta* in the order of the list."""
+        if not self.order:
+            return
+        at = self.order.index(self.selected) if self.selected in self.order else 0
+        target = self.order[max(0, min(len(self.order) - 1, at + delta))]
+        self.select(target)
+        self.keep_query()
 
     def open_selected(self) -> None:
         """Open the marked result in the editor, at its first line."""
         if 0 <= self.selected < len(self.results):
+            self.keep_query()
             self.home.open_in_editor(self.results[self.selected].chunk)
 
     def copy_path(self) -> None:
         """Copy the marked result as ``path:line``, the way an editor reads it."""
         if 0 <= self.selected < len(self.results):
+            self.keep_query()
             chunk = self.results[self.selected].chunk
             ui.clipboard.write(f"{chunk.path}:{chunk.start_line}")
             ui.notify("Copied")
+
+    def toggle_preview(self) -> None:
+        """Show or hide the preview, and give the list its width."""
+        self.preview_shown = not self.preview_shown
+        if self.preview_shown:
+            self.split.classes(remove="ish-no-preview")
+        else:
+            self.split.classes(add="ish-no-preview")
+
+    # ------------------------------------------------------------------
+    # Keys
+    # ------------------------------------------------------------------
+
+    def on_key(self, event: KeyEventArguments) -> None:
+        """Answer a key pressed outside a text field, while Search shows.
+
+        The keyboard element ignores a key while a field has the focus,
+        so a letter typed in the query never moves the list. A key does
+        nothing while a dialog is open.
+        """
+        if not event.action.keydown or self.home.tabs.value != "search":
+            return
+        if self._dialog_open():
+            return
+        name = event.key.name
+        ctrl = event.modifiers.ctrl
+        if ctrl and name in ("n", "p"):
+            self.move(1 if name == "n" else -1)
+            return
+        if event.modifiers.alt and event.key.code == "KeyP":
+            self.toggle_preview()
+            return
+        if ctrl or event.modifiers.alt or event.modifiers.meta:
+            return
+        if name == "/":
+            self.query.run_method("focus")
+        elif name in ("j", "ArrowDown"):
+            self.move(1)
+        elif name in ("k", "ArrowUp"):
+            self.move(-1)
+        elif name in ("Enter", "o"):
+            self.open_selected()
+        elif name == "y":
+            self.copy_path()
+        elif name == "?":
+            self.show_keys()
+
+    def _dialog_open(self) -> bool:
+        """Return True while a dialog of the window is open."""
+        elements = self.keys.client.elements.values()
+        return any(isinstance(e, ui.dialog) and e.value for e in elements)
+
+    def show_keys(self) -> None:
+        """Show every key of the view in a dialog, which Esc closes."""
+        with ui.dialog() as dialog, ui.card().classes("ish-keys").mark("key-overlay"):
+            ui.label("Keys").classes("text-lg font-medium")
+            with ui.grid(columns="auto 1fr").classes("items-center gap-x-4 gap-y-2"):
+                for caps, what in KEYS:
+                    with ui.row().classes("no-wrap gap-1"):
+                        for cap in caps:
+                            ui.label(cap).classes("ish-kbd")
+                    ui.label(what)
+            ui.label(
+                "A letter goes to the query while the query has the focus."
+            ).classes("ish-muted text-xs")
+        dialog.on("hide", dialog.delete)
+        dialog.open()

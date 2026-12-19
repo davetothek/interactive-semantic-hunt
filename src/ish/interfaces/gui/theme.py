@@ -781,6 +781,189 @@ body .q-footer {{
   border: 0; border-top: 1px solid var(--ish-border);
 }}
 
+/* Search: the query and the switch of the side on the pane, the list on
+   the page, and the preview on the pane. */
+.ish-search-view {{ min-height: 0; }}
+.ish-search-head {{
+  background: var(--ish-panel); border-bottom: 1px solid var(--ish-border);
+  padding: 12px 20px; gap: 12px;
+}}
+body .ish-query.q-field--outlined .q-field__control {{
+  border-radius: 12px; min-height: 46px;
+}}
+body .ish-query.q-field--outlined .q-field__control:before {{
+  border: 1px solid var(--ish-primary);
+}}
+body .ish-query.q-field--outlined.q-field--highlighted .q-field__control:after {{
+  box-shadow: 0 0 0 4px var(--ish-primary-tint);
+}}
+body.ish-remote .ish-query.q-field--outlined .q-field__control:before,
+body.ish-remote .ish-query.q-field--outlined.q-field--highlighted
+  .q-field__control:after {{
+  border-color: var(--ish-secondary);
+}}
+body.ish-remote .ish-query.q-field--outlined.q-field--highlighted
+  .q-field__control:after {{
+  box-shadow: 0 0 0 4px var(--ish-secondary-tint);
+}}
+.ish-query .q-field__native {{ font-size: 15px; }}
+.ish-chip {{
+  padding: 1px 2px 1px 8px; border-radius: 7px; background: var(--ish-chip);
+  color: var(--ish-text); font-family: {CODE_FONT}; font-size: 12px;
+  white-space: nowrap;
+}}
+.ish-chip .q-btn {{ color: var(--ish-muted); }}
+.ish-kbd {{
+  display: inline-block; font-family: {CODE_FONT}; font-size: 11px;
+  line-height: 16px; padding: 0 5px; border: 1px solid var(--ish-border);
+  border-bottom-width: 2px; border-radius: 5px; color: var(--ish-muted);
+  background: var(--ish-field); white-space: nowrap;
+}}
+.q-btn .ish-kbd {{ margin-left: 8px; }}
+.q-btn.bg-primary .ish-kbd {{
+  background: transparent; color: var(--ish-panel);
+  border-color: color-mix(in srgb, var(--ish-panel) 45%, transparent);
+}}
+/* The switch of the side: the side read sits raised on the pane, in its
+   accent. An accent on the field color reads below 4.5:1 in some schemes. */
+.ish-side {{
+  background: var(--ish-chip); border-radius: 11px; padding: 3px; gap: 2px;
+}}
+.ish-side .q-btn {{
+  color: var(--ish-text); border-radius: 8px; min-height: 38px; padding: 0 12px;
+}}
+.ish-side .q-btn.ish-on {{
+  background: var(--ish-panel); font-weight: 600;
+  box-shadow: 0 1px 2px var(--ish-lift);
+}}
+.ish-side .q-btn.ish-on.ish-side-local {{ color: var(--ish-primary); }}
+.ish-side .q-btn.ish-on.ish-side-server {{ color: var(--ish-secondary); }}
+/* The list of results, and the facets of its types above it. */
+/* Each half holds a box that scrolls, so a half itself never scrolls. */
+.ish-search-split > .q-splitter__panel {{ overflow: hidden !important; }}
+.ish-search-split .q-splitter__before {{ background: var(--ish-background); }}
+.ish-search-split .q-splitter__after {{ background: var(--ish-panel); }}
+.ish-search-split.ish-no-preview .q-splitter__before {{ width: 100% !important; }}
+.ish-search-split.ish-no-preview .q-splitter__after,
+.ish-search-split.ish-no-preview .q-splitter__separator {{ display: none; }}
+.ish-facets {{
+  padding: 10px 16px; gap: 6px; border-bottom: 1px solid var(--ish-divider);
+}}
+.q-btn.ish-facet {{
+  border-radius: 999px; border: 1px solid var(--ish-border);
+  background: var(--ish-field); min-height: 26px; padding: 0 10px;
+  font-size: 12px; font-weight: 500;
+}}
+.q-btn.ish-facet.ish-on {{
+  background: var(--ish-text); border-color: var(--ish-text);
+  color: var(--ish-panel);
+}}
+.ish-results {{
+  flex: 1 1 0; min-height: 0; overflow-y: auto; padding: 4px 0 12px;
+}}
+.ish-facets {{ flex: 0 0 auto; }}
+.ish-group {{
+  align-self: stretch;
+  display: flex; align-items: baseline; gap: 6px; padding: 10px 16px 4px;
+  font-family: {CODE_FONT}; font-size: 12px; min-width: 0;
+}}
+.ish-group .ish-file-icon {{
+  font-size: 14px; color: var(--ish-muted); align-self: center;
+}}
+/* The folder gives way first, then the name of the file, and the count
+   always shows. */
+.ish-group .ish-folder {{
+  color: var(--ish-muted); white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; min-width: 0; flex: 0 1000 auto;
+}}
+.ish-group .ish-file {{
+  color: var(--ish-text); font-weight: 600; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; min-width: 0; flex: 0 1 auto;
+}}
+.ish-group .ish-count {{
+  margin-left: auto; padding-left: 8px; font-family: {TEXT_FONT}; font-size: 11px;
+  color: var(--ish-muted); white-space: nowrap; flex: none;
+}}
+.ish-result {{
+  align-self: stretch;
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center; gap: 10px; margin: 1px 8px; padding: 6px 10px 6px 28px;
+  border-radius: 9px; cursor: pointer; outline: none;
+}}
+.ish-result:hover {{ background: var(--ish-chip); }}
+.ish-result:focus-visible {{
+  outline: 2px solid var(--ish-primary); outline-offset: 1px;
+}}
+.ish-remote .ish-result:focus-visible {{ outline-color: var(--ish-secondary); }}
+.ish-result .ish-kind {{
+  font-family: {CODE_FONT}; font-size: 10.5px; padding: 2px 6px;
+  border-radius: 5px; background: var(--ish-chip); color: var(--ish-muted);
+  white-space: nowrap;
+}}
+.ish-result.ish-selected .ish-kind {{ background: var(--ish-field); }}
+.ish-result .ish-sym {{
+  font-family: {CODE_FONT}; font-size: 13px; font-weight: 500;
+  color: var(--ish-text); white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis;
+}}
+.ish-result .ish-lines {{
+  font-family: {CODE_FONT}; font-size: 11.5px; color: var(--ish-muted);
+  white-space: nowrap;
+}}
+/* A short bar of the score: filled in the muted color, and in the
+   accent of the side on the marked row. */
+.ish-score {{
+  display: block; width: 38px; height: 4px; border-radius: 2px;
+  background: linear-gradient(90deg, var(--ish-muted) var(--ish-fill),
+    var(--ish-border) 0);
+}}
+.ish-selected .ish-score {{
+  background: linear-gradient(90deg, var(--ish-primary) var(--ish-fill),
+    var(--ish-border) 0);
+}}
+.ish-remote .ish-selected .ish-score {{
+  background: linear-gradient(90deg, var(--ish-secondary) var(--ish-fill),
+    var(--ish-border) 0);
+}}
+/* The empty query: the queries searched last, and the trees. */
+.ish-empty {{ padding: 16px; }}
+.q-btn.ish-recent {{ width: 100%; justify-content: flex-start; }}
+.q-btn.ish-recent .q-btn__content {{
+  flex-wrap: nowrap; gap: 10px; min-width: 0; text-align: left;
+}}
+/* The preview: a breadcrumb, the name, the buttons, then the source. */
+.ish-preview-head {{
+  padding: 14px 24px 12px; gap: 12px; border-bottom: 1px solid var(--ish-divider);
+}}
+.ish-preview-name {{ flex: 1 1 0; min-width: 0; overflow: hidden; }}
+.ish-preview-name .ish-title {{ flex: 0 1 auto; }}
+.ish-preview-name .ish-meta {{ flex: 0 0 auto; white-space: nowrap; }}
+.ish-hint {{ padding: 24px; }}
+.q-btn.ish-recent .ish-pill {{ white-space: nowrap; }}
+.ish-crumb {{ font-family: {CODE_FONT}; font-size: 12px; color: var(--ish-muted); }}
+.ish-title {{
+  font-family: {CODE_FONT}; font-size: 20px; font-weight: 600;
+  letter-spacing: -0.01em;
+}}
+.ish-title.ish-title-doc {{ font-family: {TEXT_FONT}; }}
+.ish-preview-code {{ overflow: auto; min-height: 0; padding: 10px 0; }}
+/* A long line scrolls sideways and never wraps under the line numbers.
+   A marked line spans the width of the longest line. */
+.ish-preview-code .{CODE_CLASS} pre {{
+  line-height: 22px; font-size: 13px; white-space: pre;
+  width: max-content; min-width: 100%;
+}}
+.ish-preview-code .{CODE_CLASS} .linenos {{
+  display: inline-block; width: 56px; text-align: right; padding-right: 18px;
+}}
+.ish-preview-code .{CODE_CLASS} .hll {{ display: block; }}
+/* The keys of Search at the right of the status line. */
+.ish-keybar {{ gap: 12px; font-size: 12px; color: var(--ish-muted); flex: 0 0 auto; }}
+@media (max-width: 1000px) {{ .ish-keybar {{ display: none; }} }}
+.ish-keys {{ min-width: 360px; }}
+.q-btn.ish-search-all {{ font-size: 12px; color: var(--ish-primary); }}
+.ish-remote .q-btn.ish-search-all {{ color: var(--ish-secondary); }}
+
 /* Chat bubbles: a question on a chip, an answer on the pane. */
 .q-message-text {{ color: var(--ish-panel); border-radius: 12px; }}
 .q-message-text--sent {{ color: var(--ish-chip); }}

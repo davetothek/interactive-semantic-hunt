@@ -24,6 +24,12 @@ from ish.domain.match import Match
 from ish.interfaces import updates
 from ish.interfaces.format import display_path, format_selection, lexer_of, symbol_of
 from ish.interfaces.python.api import Ish
+from ish.interfaces.results import (
+    first_line,
+    group_by_file,
+    kind_overrides,
+    lines_of,
+)
 from ish.interfaces.tui.frame import (
     FRAME_CSS,
     HERE,
@@ -37,12 +43,9 @@ from ish.interfaces.tui.frame import (
 )
 from ish.interfaces.tui.rows import (
     Row,
-    first_line,
     group_heading,
     group_item,
-    kind_overrides,
     kind_tag,
-    lines_of,
     result_line,
 )
 from ish.interfaces.worker import DaemonWorker
@@ -539,21 +542,18 @@ class IshApp(Framed[Match | None]):
         options: list[Option] = []
         rows: list[int | None] = []
         if self.grouped:
-            files: dict[Path, list[int]] = {}
-            for index, (chunk, _score) in enumerate(results):
-                files.setdefault(chunk.path, []).append(index)
-            for members in files.values():
+            for group in group_by_file(results):
                 if options:
                     options.append(
                         Option(Row(lambda width: Content("")), disabled=True)
                     )
                     rows.append(None)
-                shown = self._shown(results[members[0]].chunk)
+                shown = self._shown(results[group.members[0]].chunk)
                 options.append(
-                    Option(Row(group_heading(shown, len(members))), disabled=True)
+                    Option(Row(group_heading(shown, len(group.members))), disabled=True)
                 )
                 rows.append(None)
-                for index in members:
+                for index in group.members:
                     chunk, score = results[index]
                     lay = group_item(
                         self._tag(chunk),
