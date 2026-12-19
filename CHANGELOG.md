@@ -227,6 +227,13 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   reads this machine again. A click on it did nothing.
 - A click on the side that `ish gui` reads already, in the switch of
   Search, keeps the chat. It started the chat again.
+- A YAML or JSON entry keeps its last line when a file has no final
+  newline, and when a JSON entry closes inside its line. The chunk, its
+  preview, and its embedding left that line out. Many chunks of a
+  pretty-printed JSON file end one line later, so the next refresh reads
+  every file again and embeds that text once. On a large tree of
+  generated JSON files this can take hours. Search keeps working
+  meanwhile.
 
 ## 0.20.0 - 2026-12-17
 
