@@ -538,6 +538,20 @@ its lines, in a terminal that follows links. In the line mode:
 On a terminal, Tab finishes a command, and the arrow keys reach the
 questions asked before.
 
+In the chat on a terminal, and in the Chat view of `ish gui`, a `/` at
+the start of the question lists the commands, each with what it takes
+and what it does. Typing narrows the list. The arrow keys move in it.
+Tab takes the marked command into the field. Enter on a part of a
+name, or on a `/` alone, finishes the name and runs nothing, because a
+command can cost a model call. Enter runs a command when you wrote its
+whole name, or when you chose it with the arrow keys and it needs
+nothing more. Esc closes the list. After
+`/model`, `/type`, or `/label` and a space, the list offers the models
+you may choose, or the types or labels the tree holds. No value is
+marked at first, so Enter runs `/model` alone, which names the
+choices. Under the keymap `vim`, Esc closes the list first, and the
+field stays in the insert mode. The normal mode shows no list.
+
 #### Steer a question
 
 These commands work the same in the line mode, in the chat on a

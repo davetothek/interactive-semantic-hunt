@@ -35,7 +35,7 @@ import re
 import secrets
 import sys
 import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Coroutine, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -56,22 +56,30 @@ from ish.interfaces.conversation import (
     EDIT_CANCELLED,
     EDITING,
     KEEPING,
+    LABELS,
+    MODELS,
     NEW,
     NOT_READ_AGAIN,
     READING_AGAIN,
     REPLACE,
     REPLACING,
     STEERING,
+    TYPES,
     Conversation,
     KeptText,
     Reply,
+    Suggestion,
+    chat_commands,
     command_of,
     filters_line,
+    first_mark,
     forked_line,
     kept_chunk,
+    picked,
     read_kept,
     retried_question,
     standing,
+    suggestions,
 )
 from ish.interfaces.format import (
     SOURCES_HEADINGS,
@@ -153,13 +161,37 @@ CHIP_SCRIPT = """(event) => {
   if (chip) emit(chip.dataset.ishCite);
 }"""
 
-# Enter sends the question, and Shift+Enter writes a new line. A key that
-# an input method composes is left alone.
-ENTER_SCRIPT = """(event) => {
-  if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
-  if (event.keyCode === 229) return;
+# The keys of the question that the browser decides on, as it alone knows
+# whether the list of the commands shows at the moment of the key. While
+# it shows, the arrows move its mark, and Tab and Enter take the marked
+# line, with the text the field holds. Else Enter sends the question, and
+# Shift+Enter writes a new line. Esc closes the list, or cancels /edit. A
+# key that an input method composes is left alone.
+COMPOSER_KEYS_SCRIPT = """(event) => {
+  if (event.isComposing || event.keyCode === 229) return;
+  if (event.key === "Escape") {
+    emit({escape: true});
+    return;
+  }
+  const plain = !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey;
+  const list = document.getElementById("LIST");
+  const open = !!(list && list.offsetParent !== null
+    && list.querySelector("[role=option]"));
+  if (open && plain) {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      emit({move: event.key === "ArrowDown" ? 1 : -1});
+      return;
+    }
+    if (event.key === "Tab" || event.key === "Enter") {
+      event.preventDefault();
+      emit({pick: true, enter: event.key === "Enter", text: event.target.value});
+      return;
+    }
+  }
+  if (event.key !== "Enter" || event.shiftKey) return;
   event.preventDefault();
-  emit();
+  emit({send: true});
 }"""
 
 # Show "Ask about this" below a text selected in an answer, and keep the
@@ -295,16 +327,20 @@ PANEL_ICONS = {
 KEYS: tuple[tuple[tuple[str, ...], str], ...] = (
     (("Enter",), "send the question"),
     (("Shift+Enter",), "a new line in the question"),
+    (("/",), "the commands, at the start of the question"),
+    (("↓", "↑"), "move in the list of the commands"),
+    (("Tab", "Enter"), "take the marked command, or its value"),
     (("ctrl+n",), "a new chat"),
     ((CHATS_KEY,), "hide or show the chats"),
     ((SOURCES_KEY,), "hide or show the sources"),
     ((OPEN_KEY,), "commands"),
-    (("Esc",), "cancel /edit"),
+    (("Esc",), "close the list of the commands, or cancel /edit"),
     (("?",), "keys"),
 )
 
-# The commands of the Chat view.
+# The commands of the Chat view, and what the list of the commands offers.
 COMMANDS = (*REPLACING, *STEERING, *KEEPING)
+OFFERED = chat_commands(COMMANDS)
 
 # The most characters of a quote that the question field takes.
 QUOTE_CHARS = 400
@@ -621,6 +657,17 @@ class ChatView:
         self._boxes: dict[str, Any] = {}
         self._toggles: dict[str, Any] = {}
         self._tips: dict[str, Any] = {}
+        # The lines of the list of the commands, the marked one, each line
+        # shown, the values each list of values holds, the lists asked of
+        # the side the window reads, and the text whose list Esc closed.
+        self._slash: list[Suggestion] = []
+        self._slash_mark = -1
+        # True once the arrows moved the mark, so Enter runs a choice.
+        self._slash_moved = False
+        self._slash_rows: list[Any] = []
+        self._values: dict[str, list[str]] = {}
+        self._asked: set[str] = set()
+        self._closed_for: str | None = None
 
     # ------------------------------------------------------------------
     # Layout
@@ -714,15 +761,36 @@ class ChatView:
 
     def _build_composer(self) -> None:
         with ui.column().classes("w-full ish-composer-box"):
+            # The field names the marked line, so the list takes no focus.
+            self.slash_list = (
+                ui.column()
+                .classes("w-full gap-0 ish-slash")
+                .props('role=listbox aria-label="Commands"')
+                .mark("slash")
+            )
+            self.slash_list.set_visibility(False)
             with ui.column().classes("w-full gap-1 ish-composer"):
+                # The question is a combobox of the list of the commands.
                 self.question = (
-                    ui.textarea(placeholder=PLACEHOLDER)
-                    .props('borderless autogrow rows=1 aria-label="Question"')
+                    ui.textarea(
+                        placeholder=PLACEHOLDER,
+                        on_change=lambda e: self.show_slash(e.value or ""),
+                    )
+                    .props(
+                        'borderless autogrow rows=1 aria-label="Question" '
+                        "role=combobox aria-autocomplete=list aria-expanded=false "
+                        f"aria-controls={self.slash_list.html_id}"
+                    )
                     .classes("w-full")
                     .mark("question")
                 )
-                self.question.on("keydown", self.ask, js_handler=ENTER_SCRIPT)
-                self.question.on("keydown.escape", self.cancel_edit)
+                self.question.on(
+                    "keydown",
+                    self._composer_key,
+                    js_handler=COMPOSER_KEYS_SCRIPT.replace(
+                        "LIST", self.slash_list.html_id
+                    ),
+                )
                 self.question.on("keydown.ctrl.n.prevent", self.new_chat)
                 with ui.row().classes("w-full items-center no-wrap gap-2"):
                     with ui.element("div").classes("ish-composer-filters"):
@@ -883,6 +951,156 @@ class ChatView:
                     with ui.column().classes("gap-0 items-start min-w-0 w-full"):
                         ui.label(kept.name).classes("ish-chat-name ish-line")
                         ui.label(chat_meta(kept)).classes("ish-muted text-xs")
+
+    # ------------------------------------------------------------------
+    # The list of the commands
+    # ------------------------------------------------------------------
+
+    def show_slash(self, line: str) -> None:
+        """List the commands, or the values of one, that *line* starts.
+
+        Esc closes the list until the text changes. Ask for the values of
+        a command the first time the line names it.
+        """
+        if line != self._closed_for:
+            self._closed_for = None
+        self._want_values(line)
+        found: list[Suggestion] = []
+        if self._closed_for is None:
+            found = suggestions(line, OFFERED, self._values)
+        self._slash = found
+        self._slash_rows = []
+        self.slash_list.clear()
+        with self.slash_list:
+            for index, suggestion in enumerate(found):
+                self._slash_rows.append(self._slash_row(index, suggestion))
+        self.slash_list.set_visibility(bool(found))
+        self.question.props(f"aria-expanded={'true' if found else 'false'}")
+        self._slash_mark = -1
+        self._slash_moved = False
+        self.question.props(remove="aria-activedescendant")
+        mark = first_mark(line)
+        if found and mark >= 0:
+            self._mark_slash(mark)
+
+    def _slash_row(self, index: int, suggestion: Suggestion) -> Any:
+        """Add the line of *suggestion* at *index*: one element, an option."""
+        detail = (
+            f'<span class="ish-slash-detail">{html.escape(suggestion.detail)}</span>'
+            if suggestion.detail
+            else ""
+        )
+        name = f'<span class="ish-slash-name">{html.escape(suggestion.label)}</span>'
+        return (
+            ui.html(name + detail, sanitize=False)
+            .classes("ish-slash-row")
+            .props("role=option aria-selected=false")
+            .on("click", lambda: self._slash_clicked(index))
+            .mark("slash-row")
+        )
+
+    def _mark_slash(self, index: int) -> None:
+        """Mark the line at *index*, and name it to a screen reader."""
+        if 0 <= self._slash_mark < len(self._slash_rows):
+            before = self._slash_rows[self._slash_mark]
+            before.classes(remove="ish-selected")
+            before.props("aria-selected=false")
+        self._slash_mark = index
+        row = self._slash_rows[index]
+        row.classes(add="ish-selected")
+        row.props("aria-selected=true")
+        self.question.props(f"aria-activedescendant={row.html_id}")
+        reveal(row)
+
+    def move_slash(self, step: int) -> None:
+        """Move the mark by *step*, and stop at the first and the last line."""
+        if self._slash_rows:
+            self._slash_moved = True
+            last = len(self._slash_rows) - 1
+            self._mark_slash(max(0, min(last, self._slash_mark + step)))
+
+    def pick_slash(self, text: str, *, enter: bool) -> Coroutine[Any, Any, None] | None:
+        """Take the marked line into the field, and send it when ``picked()`` says.
+
+        *text* is what the field held at the key, which a fast typist may
+        have changed since the list was drawn. Return the question to
+        send, for the handler to return: NiceGUI awaits a coroutine that
+        a handler returns in the slot of its element, where a reply and a
+        notice find the page.
+        """
+        if text != (self.question.value or ""):
+            self.question.set_value(text)
+        chosen, send = picked(
+            text, self._slash, self._slash_mark, enter=enter, moved=self._slash_moved
+        )
+        if chosen != text:
+            self.question.set_value(chosen)
+        if send:
+            self.show_slash("")
+            return self.ask()
+        self.question.run_method("focus")
+        return None
+
+    def close_slash(self) -> None:
+        """Close the list of the commands until the text of the field changes."""
+        self._closed_for = self.question.value or ""
+        self.show_slash(self._closed_for)
+
+    def _slash_clicked(self, index: int) -> None:
+        """Take the line at *index*, as Tab takes the marked one."""
+        self._mark_slash(index)
+        self.pick_slash(self.question.value or "", enter=False)
+
+    def _composer_key(
+        self, event: GenericEventArguments
+    ) -> Coroutine[Any, Any, None] | None:
+        """Act on a key of the question that the browser decided on.
+
+        Act at once, and return the question to send, which NiceGUI
+        awaits in the slot of the field.
+        """
+        key = dict(event.args) if isinstance(event.args, dict) else {}
+        if key.get("escape"):
+            if self._slash:
+                self.close_slash()
+            else:
+                self.cancel_edit()
+        elif "move" in key:
+            self.move_slash(int(key["move"]))
+        elif key.get("pick"):
+            text = str(key.get("text", self.question.value or ""))
+            return self.pick_slash(text, enter=bool(key.get("enter")))
+        elif key.get("send"):
+            return self.ask()
+        return None
+
+    def _want_values(self, line: str) -> None:
+        """Ask for the values that *line* needs, once for the side the window reads."""
+        for kind, start in (
+            (MODELS, "/model "),
+            (TYPES, "/type "),
+            (LABELS, "/label "),
+        ):
+            if line.startswith(start) and kind not in self._asked:
+                self._asked.add(kind)
+                background_tasks.create(self._load_values(kind))
+
+    async def _load_values(self, kind: str) -> None:
+        """Offer the models, the types, or the labels of the side the window reads."""
+        source = self.home.source
+
+        def names() -> list[str]:
+            if kind == MODELS:
+                return list(source.models())
+            return [str(entry["name"]) for entry in source.entries(kind)]
+
+        loop = asyncio.get_running_loop()
+        try:
+            self._values[kind] = await self.home.lister.submit(loop, names)
+        except Exception as exc:
+            log.warning("Cannot list the %s: %s", kind, exc)
+            return
+        self.show_slash(self.question.value or "")
 
     # ------------------------------------------------------------------
     # Asking
@@ -1514,8 +1732,11 @@ class ChatView:
     def forget(self, *, tree: bool) -> None:
         """Start a chat again, because its history is of the tree or side before.
 
-        List the kept chats of the tree or side the window reads now.
+        List the kept chats of the tree or side the window reads now, and
+        ask for the values of the commands again.
         """
+        self._values = {}
+        self._asked = set()
         if tree:
             self.conversation = None
             self.new_chat()

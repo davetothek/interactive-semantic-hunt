@@ -18,6 +18,22 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   `gui_chat_list` and `gui_chat_sources` keep the choice in the config
   file, as `gui_theme` keeps the theme. A citation chip shows the hidden
   sources. `?` outside the question shows the keys of Chat.
+- A `/` at the start of the question lists the commands of the chat,
+  each with what it takes and what it does, in the chat on a terminal
+  and in the Chat view of the window. Typing narrows the list. The
+  arrows move in it, Tab or Enter takes a command, and Esc closes it.
+  Enter runs a command only when its whole name is written, or when
+  the arrows chose it. On a part of a name, it finishes the name.
+  After `/model`, `/type`, or `/label` and a space, the list offers the
+  models, the types, or the labels. Under the keymap `vim`, Esc closes
+  the list first and keeps the insert mode. The window names the list
+  to a screen reader as the list of the question field.
+
+### Changed
+
+- `/help` of the line chat lists `/help` too, and its text comes from
+  the one list of the commands that the chat on a terminal and the
+  window show.
 
 ### Fixed
 

@@ -189,6 +189,22 @@ def source_line(
     return lay
 
 
+def command_line(label: str, detail: str) -> Callable[[int], Content]:
+    """Return the layout of one line of the list of the commands of the chat.
+
+    The line starts with one blank cell for the bar of the highlighted
+    row, then the command or the value in the accent, then what it does.
+    """
+
+    def lay(width: int) -> Content:
+        line = Content.assemble(" ", (label, "bold $accent"))
+        if detail:
+            line = Content.assemble(line, "  ", (detail, "$text-muted"))
+        return fit(line, width)
+
+    return lay
+
+
 def question_heading(question: str) -> Callable[[int], Content]:
     """Return the layout of a question above its sources in the list of the chat."""
 

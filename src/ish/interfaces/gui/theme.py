@@ -1118,6 +1118,28 @@ button.ish-cite:hover, .ish-cite.ish-on {{
 .ish-send-hint {{ flex: 0 1 auto; min-width: 0; }}
 @media (max-width: 1400px) {{ .ish-send-hint {{ display: none; }} }}
 .q-btn.ish-send {{ width: 36px; height: 36px; border-radius: 10px; }}
+/* The commands of a chat, over the question while it starts with "/". */
+.ish-slash {{
+  max-width: 820px; max-height: 280px; overflow-y: auto; margin-bottom: 8px;
+  padding: 6px; border: 1px solid var(--ish-border); border-radius: 12px;
+  background: var(--ish-panel); box-shadow: 0 8px 24px var(--ish-lift);
+}}
+.ish-slash-row {{
+  display: flex; align-items: baseline; gap: 12px; padding: 6px 10px;
+  border-radius: 8px; cursor: pointer; min-width: 0; align-self: stretch;
+}}
+.ish-slash-row:hover {{ background: var(--ish-chip); }}
+.ish-slash-row.ish-selected {{ background: var(--ish-primary-tint); }}
+.ish-remote .ish-slash-row.ish-selected {{ background: var(--ish-secondary-tint); }}
+.ish-slash-name {{
+  flex: none; font-family: {CODE_FONT}; font-size: 13px; font-weight: 600;
+  color: var(--ish-primary); white-space: nowrap;
+}}
+.ish-remote .ish-slash-name {{ color: var(--ish-secondary); }}
+.ish-slash-detail {{
+  flex: 1 1 auto; min-width: 0; font-size: 12.5px; color: var(--ish-muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}}
 /* "Ask about this" shows below a text selected in an answer. */
 .q-btn.ish-quote-ask {{
   display: none; position: fixed; z-index: 3000;

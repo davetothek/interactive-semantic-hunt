@@ -461,3 +461,21 @@ class TestTheCommandsThatKeepAChat:
     def test_a_command_that_keeps_needs_the_chat(self, command) -> None:
         with pytest.raises(ValueError, match="needs the 'chat'"):
             call(Chats(), Reasoned(), command=command)
+
+
+class TestTheCommandsOfTheToolFollowTheOneList:
+    """The tool kept its own names, which could leave the one list."""
+
+    def test_each_command_is_one_of_the_list(self) -> None:
+        from ish.interfaces.conversation import CHAT_COMMANDS
+        from ish.interfaces.mcp import chats
+
+        names = [command.name for command in CHAT_COMMANDS]
+        assert set(chats.COMMANDS) <= set(names)
+        assert list(chats.COMMANDS) == [n for n in names if n in chats.COMMANDS]
+
+    def test_the_description_of_the_tool_names_each_command(self) -> None:
+        from ish.interfaces.mcp import chats, server
+
+        for name in (*chats.COMMANDS, "/export"):
+            assert f"'{name}" in server.COMMAND_DESCRIPTION, name

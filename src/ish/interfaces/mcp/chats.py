@@ -39,6 +39,7 @@ from ish.interfaces.conversation import (
     REPLACING,
     SAME,
     STEERING,
+    chat_commands,
     command_of,
     fork,
     forked_line,
@@ -70,8 +71,14 @@ PINNING = ("/pin", "/unpin")
 # The commands about the chat itself, which take no question.
 ABOUT_THE_CHAT = ("/why", "/fork")
 
-# The commands the 'command' argument takes.
-COMMANDS = (*REPLACING, "/more", *STEERING, *PINNING, *ABOUT_THE_CHAT)
+# The commands the 'command' argument takes, as ``CHAT_COMMANDS`` lists
+# and names them, so the tool takes no command that the list lacks.
+COMMANDS = tuple(
+    command.name
+    for command in chat_commands(
+        (*REPLACING, "/more", *STEERING, *PINNING, *ABOUT_THE_CHAT)
+    )
+)
 
 # What the tool says to /export.
 NO_EXPORT = (

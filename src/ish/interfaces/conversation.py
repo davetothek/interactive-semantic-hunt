@@ -25,6 +25,7 @@ so each front end gives the sources of the last reply it showed.
 """
 
 import os
+import textwrap
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import InitVar, dataclass, field, replace
@@ -71,6 +72,216 @@ EDITING = "Change the question, then press Enter. Esc cancels."
 
 # The commands that keep and reuse a chat.
 KEEPING = ("/pin", "/unpin", "/fork", "/export", "/why")
+
+# The lists of values that a front end offers for the argument of a
+# command, by name.
+MODELS, TYPES, LABELS = "models", "types", "labels"
+
+
+@dataclass(frozen=True, slots=True)
+class ChatCommand:
+    """One command of a chat: its name, what it takes, and what it does.
+
+    *argument* names what follows the name, and is empty for none.
+    *values* names the list of values that a front end offers for the
+    argument: ``MODELS``, ``TYPES``, or ``LABELS``, or empty for none.
+    """
+
+    name: str
+    argument: str
+    description: str
+    values: str = ""
+
+    @property
+    def usage(self) -> str:
+        """Return the name with what it takes, as ``/model NAME``."""
+        return f"{self.name} {self.argument}".rstrip()
+
+
+# Every command of a chat, in the order a list shows them. The line chat
+# runs each of them. The chat of the terminal and the Chat view of the
+# window take the commands they run through ``chat_commands()``.
+CHAT_COMMANDS = (
+    ChatCommand("/more", "", "the full answer of the last question, from what it read"),
+    ChatCommand("/retry", "", "ask the last question again, with a new search"),
+    ChatCommand(
+        "/edit", "", "change the last question, and ask it in place of the last turn"
+    ),
+    ChatCommand(
+        "/model",
+        "NAME",
+        "answer with model NAME. /model alone names the choices",
+        MODELS,
+    ),
+    ChatCommand(
+        "/type", "KIND", "search only chunks of KIND. /type alone clears it", TYPES
+    ),
+    ChatCommand(
+        "/label",
+        "NAME",
+        "search only files with label NAME. /label alone clears it",
+        LABELS,
+    ),
+    ChatCommand(
+        "/under", "PATH", "search only paths that PATH matches. /under alone clears it"
+    ),
+    ChatCommand(
+        "/pin",
+        "N",
+        "read source N of the last answer in each next answer. "
+        "/pin alone names the pins",
+    ),
+    ChatCommand("/unpin", "", "let the search alone choose what each answer reads"),
+    ChatCommand(
+        "/why", "", "why the last answer read each source: score, slot, rerank"
+    ),
+    ChatCommand("/sources", "", "the chunks the last answer read"),
+    ChatCommand("/open", "N", "open source N in your editor, or show its link"),
+    ChatCommand(
+        "/new", "", "forget the chat so far, and keep the model and the filters"
+    ),
+    ChatCommand("/chats", "", "the chats kept of this tree, the last first"),
+    ChatCommand("/resume", "N", "go on with chat N of /chats"),
+    ChatCommand(
+        "/fork", "N", "go on with a new chat that keeps turns 1 to N of this one"
+    ),
+    ChatCommand(
+        "/export",
+        "[md|json] [PATH]",
+        "write the chat with the path and lines of its sources",
+    ),
+    ChatCommand("/help", "", "these commands"),
+    ChatCommand("/quit", "", "end the chat"),
+)
+
+
+def chat_commands(names: Sequence[str]) -> tuple[ChatCommand, ...]:
+    """Return the commands of *names*, in the order of ``CHAT_COMMANDS``.
+
+    Raise ``KeyError`` for a name that is no command of a chat, so a
+    front end cannot offer a command that the list does not describe.
+    """
+    known = {command.name: command for command in CHAT_COMMANDS}
+    for name in names:
+        if name not in known:
+            raise KeyError(f"{name} is no command of a chat.")
+    return tuple(c for c in CHAT_COMMANDS if c.name in names)
+
+
+@dataclass(frozen=True, slots=True)
+class Suggestion:
+    """One line of the list that a ``/`` at the start of a question shows.
+
+    *text* is what the field holds once the person picks the line.
+    *label* is what the line shows first, and *detail* what it does.
+    *complete* says the picked line asks for nothing more, so Enter
+    sends it.
+    """
+
+    text: str
+    label: str
+    detail: str
+    complete: bool
+
+
+def suggestions(
+    line: str,
+    commands: Sequence[ChatCommand],
+    values: Mapping[str, Sequence[str]],
+) -> list[Suggestion]:
+    """Return the commands, or the values of one command, that *line* starts.
+
+    A line that starts with ``/`` and holds no space gives each command
+    whose name it starts. A command name, a space, and the start of a
+    value gives each value of the list of that command, from *values*,
+    that starts with it and is not all of it. A question, a value of no
+    list, and a second word give none.
+    """
+    if not line.startswith("/") or "\n" in line:
+        return []
+    word, space, rest = line.partition(" ")
+    if not space:
+        return [
+            Suggestion(
+                command.name + (" " if command.argument else ""),
+                command.usage,
+                command.description,
+                not command.argument,
+            )
+            for command in commands
+            if command.name.startswith(word)
+        ]
+    command = next((c for c in commands if c.name == word), None)
+    if command is None or not command.values or " " in rest:
+        return []
+    return [
+        Suggestion(f"{word} {value}", value, "", True)
+        for value in values.get(command.values, ())
+        if value.startswith(rest) and value != rest
+    ]
+
+
+def first_mark(line: str) -> int:
+    """Return the line that a new list of *line* marks: the first command, or none.
+
+    A list of commands marks its first, so Enter or Tab finishes the
+    name. A list of values marks none, so Enter sends the command as it
+    is, such as ``/model`` that names the choices.
+    """
+    return -1 if " " in line else 0
+
+
+def picked(
+    line: str,
+    found: Sequence[Suggestion],
+    marked: int,
+    *,
+    enter: bool,
+    moved: bool = False,
+) -> tuple[str, bool]:
+    """Return the text of the field after a pick from *found*, and whether to send it.
+
+    A command can cost a model call, so Enter never runs a name that the
+    person did not write or choose. Tab takes the marked line, or the
+    first, and sends nothing. Enter sends the line as it is when no line
+    is marked, or when it holds the whole name of the marked command.
+    Enter takes a line that the person *moved* the mark to with the
+    arrows, and sends it when it asks for nothing more. Else Enter only
+    finishes the name, as Tab does.
+    """
+    if not 0 <= marked < len(found):
+        if enter or not found:
+            return line, enter
+        marked = 0
+    choice = found[marked]
+    if enter and line.strip() == choice.text.strip():
+        return line, True
+    return choice.text, enter and moved and choice.complete
+
+
+def help_lines(commands: Sequence[ChatCommand], width: int = 80) -> str:
+    """Return a line for each of *commands*: its name and arguments, and what it does.
+
+    A long usage takes a line of its own, and a long description goes
+    on below, under the start of the descriptions.
+    """
+    lines = []
+    indent = " " * 15
+    for command in commands:
+        usage = command.usage
+        if len(usage) > 11:
+            lines.append(f"  {usage}")
+            first = indent
+        else:
+            first = f"  {usage:<13}"
+        lines += textwrap.wrap(
+            command.description,
+            width,
+            initial_indent=first,
+            subsequent_indent=indent,
+        )
+    return "\n".join(lines) + "\n"
+
 
 # What /pin alone and /unpin say when no source is pinned.
 NO_PIN = "No source is pinned. /pin N pins source N of the last answer."

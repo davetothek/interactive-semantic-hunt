@@ -36,6 +36,7 @@ from tests.unit.interfaces.gui.test_app import (
     FakeSession,
     Opened,
     answered,
+    answered_once,
     chunk,
     every_chunk,
     replies,
@@ -855,7 +856,8 @@ class TestKeys:
 
         async def test(user: User, window: app.Window) -> None:
             window.chat_view.question.set_value("what resets?")
-            user.find(marker="question").trigger("keydown")
+            # The browser decides that Enter sends, as no list shows.
+            user.find(marker="question").trigger("keydown", {"send": True})
             for _ in range(100):
                 if window.chat_view.turns:
                     break
@@ -1322,3 +1324,256 @@ class TestTheSidePanels:
         plain = home.key_script("ctrl+b", "x")
         assert 'event.key.toLowerCase() !== "b"' in plain
         assert "querySelector" not in plain
+
+
+def composer_key(user: User, **key: Any) -> None:
+    """Send a key of the question, as the browser decides on it."""
+    user.find(marker="question").trigger("keydown", key)
+
+
+def slash_labels(window: app.Window) -> list[str]:
+    return [s.label for s in window.chat_view._slash]
+
+
+class TestTheListOfTheCommands:
+    """A / at the start of the question lists the commands of the chat."""
+
+    def test_a_slash_lists_the_commands_and_marks_the_first(
+        self, tmp_path: Path
+    ) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            user.find(marker="question").type("/")
+            assert slash_labels(window)[:3] == ["/retry", "/edit", "/model NAME"]
+            listing = window.chat_view.slash_list
+            assert listing.visible
+            assert listing.props["role"] == "listbox"
+            question = view.question
+            assert question.props["role"] == "combobox"
+            assert question.props["aria-expanded"] == "true"
+            assert question.props["aria-controls"] == listing.html_id
+            first = view._slash_rows[0]
+            assert question.props["aria-activedescendant"] == first.html_id
+            assert first.props["aria-selected"] == "true"
+            await user.should_see("ask the last question again", marker="slash")
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_typing_narrows_and_a_question_hides_the_list(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            view.question.set_value("/un")
+            assert slash_labels(window) == ["/under PATH", "/unpin"]
+            view.question.set_value("why?")
+            assert slash_labels(window) == []
+            assert not window.chat_view.slash_list.visible
+            assert view.question.props["aria-expanded"] == "false"
+            assert "aria-activedescendant" not in view.question.props
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_the_arrows_move_and_stop_at_the_ends(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            view.question.set_value("/un")
+            composer_key(user, move=1)
+            assert view._slash_mark == 1
+            composer_key(user, move=1)
+            assert view._slash_mark == 1
+            composer_key(user, move=-1)
+            composer_key(user, move=-1)
+            assert view._slash_mark == 0
+            assert view._slash_rows[0].props["aria-selected"] == "true"
+            assert view._slash_rows[1].props["aria-selected"] == "false"
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_enter_on_a_part_of_a_name_finishes_it_and_runs_nothing(
+        self, tmp_path: Path
+    ) -> None:
+        """/ then Enter ran /retry, and a command can cost a model call."""
+        session = FakeSession()
+        session.answer = citing(chunk("alpha"))
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            await sent(window, "what resets?")
+            view.question.set_value("/")
+            composer_key(user, pick=True, enter=True, text="/")
+            assert view.question.value == "/retry"
+            view.question.set_value("/ret")
+            composer_key(user, pick=True, enter=True, text="/ret")
+            assert view.question.value == "/retry"
+            # The handler acts at once, and returned no question to send.
+            assert session.asked == ["what resets?"]
+            # The whole name is written now, so Enter runs it.
+            composer_key(user, pick=True, enter=True, text="/retry")
+            for _ in range(100):
+                if len(session.asked) == 2:
+                    break
+                await asyncio.sleep(0.02)
+            assert session.asked == ["what resets?", "what resets?"]
+            assert view.question.value == ""
+
+        simulate(session, test, tmp_path)
+
+    def test_enter_runs_a_command_the_arrows_chose(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        session.answer = citing(chunk("alpha"))
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            await sent(window, "what resets?")
+            view.question.set_value("/re")
+            composer_key(user, move=1)
+            composer_key(user, move=-1)
+            composer_key(user, pick=True, enter=True, text="/re")
+            for _ in range(100):
+                if len(session.asked) == 2:
+                    break
+                await asyncio.sleep(0.02)
+            assert session.asked == ["what resets?", "what resets?"]
+
+        simulate(session, test, tmp_path)
+
+    def test_tab_takes_a_command_and_its_values_follow(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            view.question.set_value("/mo")
+            composer_key(user, pick=True, enter=False, text="/mo")
+            assert view.question.value == "/model "
+            for _ in range(100):
+                if slash_labels(window):
+                    break
+                await asyncio.sleep(0.02)
+            # The models of the session, with none marked, so Enter sends
+            # /model as it is.
+            assert slash_labels(window) == ["sonnet", "haiku"]
+            assert view._slash_mark == -1
+            composer_key(user, move=1)
+            composer_key(user, move=1)
+            composer_key(user, pick=True, enter=True, text="/model ")
+            await user.should_see("haiku", marker="chat-model")
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_the_types_follow_type(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            view.question.set_value("/type ")
+            for _ in range(100):
+                if slash_labels(window):
+                    break
+                await asyncio.sleep(0.02)
+            assert slash_labels(window) == ["code", "doc"]
+            view.question.set_value("/type d")
+            assert slash_labels(window) == ["doc"]
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_a_list_of_values_that_fails_offers_none(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        session.no_model = True
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            view.question.set_value("/model ")
+            await asyncio.sleep(0.1)
+            assert slash_labels(window) == []
+
+        simulate(session, test, tmp_path)
+
+    def test_esc_closes_the_list_until_the_text_changes(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            view.question.set_value("/re")
+            composer_key(user, escape=True)
+            assert slash_labels(window) == []
+            assert view.question.value == "/re"
+            view.question.set_value("/r")
+            assert slash_labels(window)
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_esc_with_no_list_cancels_an_edit(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        session.answer = citing(chunk("alpha"))
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            await sent(window, "what resets?")
+            with user:
+                await sent(window, "/edit")
+            assert view.editing
+            composer_key(user, escape=True)
+            assert not view.editing
+
+        simulate(session, test, tmp_path)
+
+    def test_a_pick_reads_the_text_the_field_held_at_the_key(
+        self, tmp_path: Path
+    ) -> None:
+        """A fast typist wrote a letter more than the list was drawn for."""
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            view.question.set_value("/un")
+            composer_key(user, pick=True, enter=False, text="/unp")
+            assert view.question.value == "/unpin"
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_a_click_on_a_line_takes_it(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            view.question.set_value("/un")
+            user.find(marker="slash-row", content="/unpin").click()
+            assert view.question.value == "/unpin"
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_enter_with_no_list_sends_the_question(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        session.answer = citing(chunk("alpha"))
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            window.chat_view.question.set_value("what resets?")
+            composer_key(user, send=True)
+            await answered_once(window)
+            assert session.asked == ["what resets?"]
+
+        simulate(session, test, tmp_path)
+
+    def test_a_new_side_asks_for_the_values_again(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            view.question.set_value("/type ")
+            for _ in range(100):
+                if slash_labels(window):
+                    break
+                await asyncio.sleep(0.02)
+            with user:
+                view.forget(tree=False)
+            assert view._values == {} and view._asked == set()
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_the_keys_of_the_question_are_decided_in_the_browser(self) -> None:
+        script = chat.COMPOSER_KEYS_SCRIPT
+        assert 'document.getElementById("LIST")' in script
+        assert 'emit({pick: true, enter: event.key === "Enter"' in script
+        assert "emit({send: true})" in script

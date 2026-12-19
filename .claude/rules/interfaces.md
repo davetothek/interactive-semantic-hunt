@@ -130,6 +130,14 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   citation as `[n]` where an answer writes `[^n]`.
 - Import Rich only inside the function that renders an answer. A search
   and a plain answer must not load it.
+- `conversation.CHAT_COMMANDS` is the one list of the commands of a
+  chat, each with what it takes and what it does. The help and the Tab
+  of the line chat, the list that a `/` opens over the question in the
+  TUI and the GUI, through `suggestions()` and `picked()`, and the
+  commands of the `chat` tool read it. Enter of that list runs only a
+  whole name, or one the arrows chose.
+  The VS Code extension keeps a list of its own, because the server
+  serves none.
 
 ## TUI
 

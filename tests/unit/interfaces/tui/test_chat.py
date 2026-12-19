@@ -1986,4 +1986,183 @@ class TestAReadInProgressIsNotStartedAgain:
                 assert app._reading == set()
                 assert app._kept[chunk] is not None
 
+
+def slashed(app: ChatApp) -> list[str]:
+    """Return what each line of the list of the commands shows."""
+    listed = app.query_one("#slash", OptionList)
+    if not listed.has_class("shown"):
+        return []
+    return [s.label for s in app._slash]
+
+
+class TestTheListOfTheCommands:
+    """A / at the start of the question lists the commands, over the field."""
+
+    def test_a_slash_lists_the_commands_and_typing_narrows_them(self) -> None:
+        async def body() -> None:
+            app = ChatApp(Session())
+            async with app.run_test() as pilot:
+                await pilot.press("slash")
+                assert slashed(app)[:3] == ["/more", "/retry", "/edit"]
+                assert app.query_one("#slash", OptionList).highlighted == 0
+                await pilot.press("u", "n")
+                assert slashed(app) == ["/under PATH", "/unpin"]
+                await pilot.press("down")
+                assert app.query_one("#slash", OptionList).highlighted == 1
+                await pilot.press("down")
+                assert app.query_one("#slash", OptionList).highlighted == 1
+                await pilot.press("up", "up")
+                assert app.query_one("#slash", OptionList).highlighted == 0
+
+        run(body)
+
+    def test_tab_takes_a_command_and_its_values_follow(self) -> None:
+        async def body() -> None:
+            app = ChatApp(Session())
+            async with app.run_test() as pilot:
+                await pilot.pause()
+                await pilot.press("slash", "t", "y")
+                await pilot.press("tab")
+                field = app.query_one("#question", Input)
+                assert field.value == "/type "
+                assert field.has_focus
+                for _ in range(100):
+                    if slashed(app):
+                        break
+                    await pilot.pause(0.02)
+                assert slashed(app) == ["code", "doc"]
+                assert app.query_one("#slash", OptionList).highlighted is None
+                await pilot.press("tab")
+                assert field.value == "/type code"
+                # A whole value lists nothing, so Enter sends the command.
+                assert slashed(app) == []
+                await pilot.press("enter")
+                await pilot.pause()
+                assert app.conversation.chat.filters.type == ("code",)
+
+        run(body)
+
+    def test_enter_on_a_part_of_a_name_finishes_it_and_runs_nothing(self) -> None:
+        """/ then Enter ran /more, and a command can cost a model call."""
+
+        async def body() -> None:
+            app = ChatApp(Session())
+            async with app.run_test() as pilot:
+                await ask(app, pilot, "why?", 1)
+                field = app.query_one("#question", Input)
+                await pilot.press("slash", "enter")
+                assert field.value == "/more"
+                field.value = ""
+                await pilot.press("slash", "r", "e", "t", "enter")
+                assert field.value == "/retry"
+                await pilot.pause()
+                assert len(app.session.asked) == 1
+                # The whole name is written now, so Enter runs it.
+                await pilot.press("enter")
+                for _ in range(100):
+                    if len(app.session.asked) == 2:
+                        break
+                    await pilot.pause(0.02)
+                assert [q for q, _ in app.session.asked] == ["why?", "why?"]
+                assert field.value == ""
+                assert slashed(app) == []
+
+        run(body)
+
+    def test_enter_runs_a_command_the_arrows_chose(self) -> None:
+        async def body() -> None:
+            app = ChatApp(Session())
+            async with app.run_test() as pilot:
+                await ask(app, pilot, "why?", 1)
+                await pilot.press("slash", "r", "down", "up", "enter")
+                for _ in range(100):
+                    if len(app.session.asked) == 2:
+                        break
+                    await pilot.pause(0.02)
+                assert [q for q, _ in app.session.asked] == ["why?", "why?"]
+
+        run(body)
+
+    def test_the_models_follow_model(self) -> None:
+        async def body() -> None:
+            app = ChatApp(Session())
+            async with app.run_test() as pilot:
+                await pilot.press("slash", "m", "o", "d", "tab")
+                for _ in range(100):
+                    if slashed(app):
+                        break
+                    await pilot.pause(0.02)
+                assert slashed(app) == ["sonnet", "haiku"]
+
+        run(body)
+
+    def test_models_that_cannot_be_named_say_why(self) -> None:
+        notices: list[str] = []
+        session = Session()
+        session.no_model = True
+
+        async def body() -> None:
+            app = ChatApp(session)
+            app.notify = lambda message, **_kw: notices.append(message)  # type: ignore[method-assign]
+            async with app.run_test() as pilot:
+                await pilot.press("slash", "m", "o", "d", "tab")
+                for _ in range(100):
+                    if notices:
+                        break
+                    await pilot.pause(0.02)
+                assert slashed(app) == []
+
+        run(body)
+        assert any("Cannot name the models" in n for n in notices)
+
+    def test_esc_closes_the_list_and_stays_in_the_field(self) -> None:
+        async def body() -> None:
+            app = ChatApp(Session())
+            async with app.run_test() as pilot:
+                await pilot.press("slash", "r")
+                await pilot.press("escape")
+                assert slashed(app) == []
+                field = app.query_one("#question", Input)
+                assert field.value == "/r"
+                assert field.has_focus
+                await pilot.press("e")
+                assert slashed(app) == ["/retry", "/resume N"]
+
+        run(body)
+
+    def test_vim_esc_closes_the_list_and_keeps_the_insert_mode(self) -> None:
+        async def body() -> None:
+            app = ChatApp(Session(), environ={})
+            app.modes.use("vim")
+            async with app.run_test() as pilot:
+                await pilot.press("slash", "r")
+                assert slashed(app) == ["/retry", "/resume N"]
+                await pilot.press("escape")
+                assert slashed(app) == []
+                assert not app.modes.normal
+                # A second Esc goes to the normal mode, which shows no list.
+                await pilot.press("escape")
+                assert app.modes.normal
+                await pilot.press("i")
+                assert not app.modes.normal
+                await pilot.press("e")
+                assert slashed(app) == ["/retry", "/resume N"]
+                await pilot.press("escape")
+                await pilot.press("escape")
+                assert app.modes.normal
+                assert slashed(app) == []
+
+        run(body)
+
+    def test_with_no_list_the_keys_do_what_they_did(self) -> None:
+        async def body() -> None:
+            app = ChatApp(Session())
+            async with app.run_test() as pilot:
+                await ask(app, pilot, "why?", 1)
+                await pilot.press("up", "down")
+                assert app.query_one("#question", Input).value == ""
+                await pilot.press("tab")
+                # Tab moves the focus to the sources, as before.
+                assert not app.query_one("#question", Input).has_focus
+
         run(body)

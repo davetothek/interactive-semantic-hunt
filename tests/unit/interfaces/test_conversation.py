@@ -15,28 +15,38 @@ from ish.application.ports.chat_store import StoredChat, StoredSource, StoredTur
 from ish.domain.chunk import Chunk
 from ish.interfaces.conversation import (
     AGAIN,
+    CHAT_COMMANDS,
+    LABELS,
     MAY_HAVE_CHANGED,
+    MODELS,
     NO_PIN,
     NO_REASON,
     NOT_READ_AGAIN,
     READ_AGAIN,
     REPLACE,
+    TYPES,
     Conversation,
     KeptText,
+    Suggestion,
+    chat_commands,
     command_of,
     export,
     export_form,
     exports,
     filters_line,
+    first_mark,
     fork,
     forked_line,
+    help_lines,
     kept_chunk,
+    picked,
     pin,
     read_kept,
     retried_question,
     standing,
     steer,
     steering_words,
+    suggestions,
     taken,
     unpin,
     why,
@@ -544,4 +554,162 @@ class TestASourceOfAKeptChat:
         found = read_kept(session, chunk, since=0.0)
         assert found == KeptText(
             "a.py is gone from the tree.", NOT_READ_AGAIN, False, chunk
+        )
+
+
+class TestTheCommandsOfAChat:
+    """One list of the commands, with what each takes and what it does."""
+
+    def test_each_front_end_offers_commands_the_list_describes(self) -> None:
+        from ish.interfaces.cli import chat as line_chat
+        from ish.interfaces.tui import chat as tui_chat
+
+        names = [c.name for c in CHAT_COMMANDS]
+        assert len(names) == len(set(names))
+        assert list(line_chat.COMMANDS) == names
+        assert {c.name for c in tui_chat.OFFERED} == set(tui_chat.COMMANDS)
+
+    def test_a_name_the_list_does_not_hold_is_refused(self) -> None:
+        with pytest.raises(KeyError, match="/nope is no command of a chat"):
+            chat_commands(["/retry", "/nope"])
+
+    def test_the_commands_keep_the_order_of_the_list(self) -> None:
+        assert [c.name for c in chat_commands(["/why", "/retry"])] == [
+            "/retry",
+            "/why",
+        ]
+
+    def test_a_usage_names_what_a_command_takes(self) -> None:
+        found = {c.name: c for c in CHAT_COMMANDS}
+        assert found["/model"].usage == "/model NAME"
+        assert found["/retry"].usage == "/retry"
+        assert found["/model"].values == MODELS
+        assert found["/type"].values == TYPES
+        assert found["/label"].values == LABELS
+
+
+class TestSuggestions:
+    COMMANDS = chat_commands(["/retry", "/model", "/type", "/under", "/new"])
+    VALUES = {MODELS: ["sonnet", "haiku"], TYPES: ["code", "doc", "test"]}
+
+    def test_a_slash_lists_every_command(self) -> None:
+        found = suggestions("/", self.COMMANDS, self.VALUES)
+        assert [s.label for s in found] == [
+            "/retry",
+            "/model NAME",
+            "/type KIND",
+            "/under PATH",
+            "/new",
+        ]
+        assert found[0].detail == "ask the last question again, with a new search"
+
+    def test_the_start_of_a_name_narrows_the_list(self) -> None:
+        found = suggestions("/re", self.COMMANDS, self.VALUES)
+        assert found == [
+            Suggestion(
+                "/retry",
+                "/retry",
+                "ask the last question again, with a new search",
+                True,
+            )
+        ]
+        (model,) = suggestions("/mo", self.COMMANDS, self.VALUES)
+        assert (model.text, model.complete) == ("/model ", False)
+
+    def test_a_command_and_a_space_list_its_values(self) -> None:
+        found = suggestions("/type ", self.COMMANDS, self.VALUES)
+        assert [(s.text, s.label, s.complete) for s in found] == [
+            ("/type code", "code", True),
+            ("/type doc", "doc", True),
+            ("/type test", "test", True),
+        ]
+        assert [
+            s.label for s in suggestions("/type d", self.COMMANDS, self.VALUES)
+        ] == ["doc"]
+
+    def test_a_whole_value_lists_nothing_so_enter_sends_it(self) -> None:
+        assert suggestions("/model haiku", self.COMMANDS, self.VALUES) == []
+
+    def test_a_question_a_list_of_no_values_and_a_second_word_list_nothing(
+        self,
+    ) -> None:
+        for line in ("why?", "", "/under s", "/type code doc", "/nope ", "/x\ny"):
+            assert suggestions(line, self.COMMANDS, self.VALUES) == [], line
+        assert suggestions("/model ", self.COMMANDS, {}) == []
+        assert suggestions("/nope", self.COMMANDS, self.VALUES) == []
+
+
+class TestAPick:
+    COMMANDS = chat_commands(["/retry", "/model", "/type"])
+    VALUES = {MODELS: ["sonnet", "haiku"]}
+
+    def found(self, line: str) -> list[Suggestion]:
+        return suggestions(line, self.COMMANDS, self.VALUES)
+
+    def test_a_list_of_commands_marks_the_first_and_one_of_values_none(self) -> None:
+        assert first_mark("/mo") == 0
+        assert first_mark("/model ") == -1
+
+    def test_enter_on_a_part_of_a_name_finishes_it_and_runs_nothing(self) -> None:
+        """/ then Enter ran the first command, and a command can cost a model call."""
+        assert picked("/re", self.found("/re"), 0, enter=True) == ("/retry", False)
+        assert picked("/", self.found("/"), 0, enter=True) == ("/retry", False)
+
+    def test_enter_runs_a_name_written_whole(self) -> None:
+        assert picked("/retry", self.found("/retry"), 0, enter=True) == (
+            "/retry",
+            True,
+        )
+
+    def test_enter_runs_a_command_the_arrows_chose(self) -> None:
+        found = self.found("/")
+        assert picked("/", found, 0, enter=True, moved=True) == ("/retry", True)
+        assert picked("/", found, 1, enter=True, moved=True) == ("/model ", False)
+        values = self.found("/model ")
+        assert picked("/model ", values, 1, enter=True, moved=True) == (
+            "/model haiku",
+            True,
+        )
+
+    def test_enter_takes_a_command_that_asks_for_more_and_waits(self) -> None:
+        assert picked("/mo", self.found("/mo"), 0, enter=True) == ("/model ", False)
+
+    def test_enter_sends_a_name_written_whole(self) -> None:
+        """/model alone names the choices, so Enter sends it as written."""
+        assert picked("/model", self.found("/model"), 0, enter=True) == (
+            "/model",
+            True,
+        )
+
+    def test_enter_with_no_mark_sends_the_line(self) -> None:
+        assert picked("/model ", self.found("/model "), -1, enter=True) == (
+            "/model ",
+            True,
+        )
+
+    def test_tab_takes_the_mark_or_the_first_and_sends_nothing(self) -> None:
+        values = self.found("/model ")
+        assert picked("/model ", values, -1, enter=False) == ("/model sonnet", False)
+        assert picked("/model ", values, 1, enter=False) == ("/model haiku", False)
+        assert picked("/r", self.found("/r"), 0, enter=False) == ("/retry", False)
+
+    def test_tab_with_nothing_found_changes_nothing(self) -> None:
+        assert picked("why", [], -1, enter=False) == ("why", False)
+
+
+class TestHelpLines:
+    def test_a_short_usage_and_its_description_share_a_line(self) -> None:
+        (retry,) = chat_commands(["/retry"])
+        assert help_lines([retry]) == (
+            "  /retry       ask the last question again, with a new search\n"
+        )
+
+    def test_a_long_usage_takes_a_line_and_a_long_description_wraps(self) -> None:
+        pin, export = chat_commands(["/export", "/pin"])
+        assert help_lines([pin, export]) == (
+            "  /pin N       read source N of the last answer in each next answer. "
+            "/pin alone\n"
+            "               names the pins\n"
+            "  /export [md|json] [PATH]\n"
+            "               write the chat with the path and lines of its sources\n"
         )
