@@ -43,7 +43,11 @@ class Status:
     """What a server last said about the tree it keeps current.
 
     *updated* is the wall clock of the write. *refreshing* names the
-    step a refresh is at, or None between refreshes. *repository* and
+    step a refresh is at, or None between refreshes. *stage*, *done*,
+    *total*, and *step_tree* give the same step as numbers, so a client
+    draws a bar without reading the text: the stage of ``Progress``, its
+    counts, and the tree it reads when the refresh visits several. A
+    status of an older server holds no numbers. *repository* and
     *checkout* are what git says of the tree, so a client can tell
     whether the refresh of the server reaches its own path. *index* is
     the directory of the indexes the server writes, or None for a server
@@ -59,6 +63,10 @@ class Status:
     refreshing: str | None = None
     last_finished: float | None = None
     index: Path | None = None
+    stage: str | None = None
+    done: int = 0
+    total: int = 0
+    step_tree: Path | None = None
 
     def fresh(self, now: float | None = None) -> bool:
         """Return True while the server that wrote this counts as alive."""
@@ -124,6 +132,7 @@ def read(path: Path) -> Status | None:
         raw = json.loads(path.read_text(encoding="utf-8"))
         refreshing = raw.get("refreshing")
         finished = raw.get("last_finished")
+        stage = raw.get("stage")
         return Status(
             tree=Path(raw["tree"]),
             pid=int(raw["pid"]),
@@ -134,6 +143,11 @@ def read(path: Path) -> Status | None:
             refreshing=None if refreshing is None else str(refreshing),
             last_finished=None if finished is None else float(finished),
             index=_path_or_none(raw.get("index")),
+            stage=None if stage is None else str(stage),
+            # A writer may give null for a count it does not know.
+            done=int(raw.get("done") or 0),
+            total=int(raw.get("total") or 0),
+            step_tree=_path_or_none(raw.get("step_tree")),
         )
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
