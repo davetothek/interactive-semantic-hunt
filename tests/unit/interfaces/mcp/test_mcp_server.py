@@ -2184,13 +2184,82 @@ class TestAReadBuildsNoIndex:
         tools._session_for(project.resolve()).index()
         reply = tools.search({"query": "foo:1:2: lang:cpp"})
         assert reply.startswith("No results for 'foo:1:2: lang:cpp' under ")
-        assert reply.meta == {"results": []}
+        assert reply.meta == {"results": [], "entries": []}
 
     def test_a_tree_with_an_index_is_kept_current(self, stored, project) -> None:
         tools, _cache = stored
         tools._session_for(project.resolve()).index()
         tools.search({"query": "load the config"})
         assert len(tools._watchers) == 1
+
+
+class TestTheEntriesOfASearch:
+    """An editor client reads each result as data, with a line of what it holds."""
+
+    @pytest.fixture()
+    def tools(self, tmp_path: Path, tmp_path_factory, stub_backend):
+        from dataclasses import replace
+
+        (tmp_path / "rank.py").write_text(
+            'def fuse(a, b):\n    """Merge two ranked lists."""\n    return a\n'
+        )
+        cache = tmp_path_factory.mktemp("idx")
+        settings = replace(Settings(), git=False, cache_dir=str(cache))
+        made = IshTools(settings, tmp_path)
+        made._session_for(tmp_path.resolve()).index()
+        yield made
+        made.close()
+
+    @pytest.fixture()
+    def found(self, tools):
+        return tools.search({"query": "merge ranked lists", "format": "plain"})
+
+    def test_the_text_shape_gives_the_summary_of_its_excerpt(self, tools) -> None:
+        # The excerpt is the whole chunk here, so it stands for the read.
+        found = tools.search({"query": "merge ranked lists", "format": "text"})
+        assert found.meta["entries"][0]["summary"] == "Merge two ranked lists."
+
+    def test_each_result_has_an_entry_in_the_order_of_the_results(self, found) -> None:
+        entries = found.meta["entries"]
+        assert len(entries) == len(found.meta["results"])
+        for entry, line in zip(entries, found.meta["results"], strict=True):
+            assert f"{entry['path']}:" in line
+            assert line.endswith(f"  {entry['symbol']}")
+
+    def test_an_entry_says_where_and_what_the_chunk_is(self, found) -> None:
+        entry = found.meta["entries"][0]
+        assert entry["path"] == "rank.py"
+        assert entry["location"] == {"kind": "lines", "start": 1, "end": 3}
+        assert (entry["kind"], entry["symbol"], entry["type"]) == (
+            "function",
+            "fuse",
+            "code",
+        )
+        assert entry["summary"] == "Merge two ranked lists."
+        assert isinstance(entry["score"], float)
+
+    def test_a_file_of_a_tree_on_a_server_is_not_read_for_a_summary(
+        self, tmp_path: Path
+    ) -> None:
+        from types import SimpleNamespace
+
+        from ish.application.files import Files
+        from ish.domain.chunk import Chunk
+        from tests.unit.application.fake_source import FakeSource
+
+        root = tmp_path / "specs"
+        source = FakeSource({"a.py": b'"""Say what a does."""\n'})
+        session = SimpleNamespace(
+            files=Files({root: source}),
+            settings=Settings(),
+            link=lambda chunk: "https://example.invalid/a.py",
+            kind_of=lambda chunk: "code",
+        )
+        chunk = Chunk(root / "a.py", "", "module", "python", "a", 1, 1)
+        (entry,) = server_module.result_entries(session, [(chunk, 0.5)], tmp_path)
+        assert entry["summary"] == ""
+        assert entry["path"] == "specs/a.py"
+        assert source.reads == []
 
 
 class TestATreeBesideAnIndexedPlace:
@@ -2243,7 +2312,12 @@ class TestATreeBesideAnIndexedPlace:
             results = found.meta["results"] if shape == "text" else entries.split("\n")
             assert results
             assert "\n".join(results) == entries
-            assert found.meta == {"results": results, "note": no_index(tree.resolve())}
+            assert [entry["symbol"] for entry in found.meta["entries"]] == ["penguin"]
+            assert found.meta == {
+                "results": results,
+                "entries": found.meta["entries"],
+                "note": no_index(tree.resolve()),
+            }
 
     def test_a_search_with_no_result_gives_the_note_in_meta(self, world) -> None:
         from ish.application.index import no_index
@@ -2251,7 +2325,11 @@ class TestATreeBesideAnIndexedPlace:
         tools, tree, _index = world
         found = tools.search({"query": "walrus", "lang": ["cpp"]})
         assert found.startswith("No results")
-        assert found.meta == {"results": [], "note": no_index(tree.resolve())}
+        assert found.meta == {
+            "results": [],
+            "entries": [],
+            "note": no_index(tree.resolve()),
+        }
 
     def test_the_call_reply_carries_the_note(self, world) -> None:
         """The note reaches a client as ``_meta`` of the tool result."""
@@ -2270,10 +2348,13 @@ class TestATreeBesideAnIndexedPlace:
         )
         assert reply is not None
         text = reply["result"]["content"][0]["text"]
-        assert reply["result"]["_meta"] == {
+        meta = reply["result"]["_meta"]
+        assert meta == {
             "results": text.split("\n")[:-1],
+            "entries": meta["entries"],
             "note": no_index(tree.resolve()),
         }
+        assert len(meta["entries"]) == len(meta["results"])
 
     def test_index_status_reports_the_tree_itself(self, world) -> None:
         """index_status reports the tree itself, and names the place apart."""

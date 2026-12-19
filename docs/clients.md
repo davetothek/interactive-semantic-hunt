@@ -146,10 +146,20 @@ VS Code, or `ish index` in a shell. A save refreshes only a tree that is searche
 Marketplace, through the `code` command of VS Code. The Extensions view
 of VS Code finds it as `@id:davetothek.ish`. Its source is in
 `contrib/vscode/`. It drives the same `ish-mcp` server from a QuickPick.
-Press `Ctrl+Alt+I` and type. The highlighted chunk shows
-in the editor beside the picker, Enter opens it with its lines selected, and
-Tab finishes a filter word. While the index refreshes, the status bar shows
-`ish ███░░░░░ 38%`. `ish: Ask a question` runs `ish ask` and opens the
+Press `Ctrl+Alt+I` and type, or select text first to search for it.
+The results are grouped by folder, and each row shows the symbol, the
+file and the line, and the first line of a docstring or the path of
+the headings of a section. That line is the first line as the file
+writes it, the same text a search already returns. The highlighted chunk shows in the editor
+beside the picker, Enter opens it and marks its lines for a moment, and
+Tab finishes a filter word. The buttons of a row open the chunk to the
+side, copy `path:line`, and start a question about it in the Chat view.
+The status bar shows the index and the side, such as `ish · 12,431
+chunks · this machine`, or `ish · embedding 312 of 488 chunks` while
+the index refreshes, or `ish · server not answering` when a call to the
+server fails. A click on it refreshes the index, restarts the servers, or
+chooses the side. The rows read the `entries` of the reply of `search_code`, which
+an `ish-mcp` newer than 0.20.0 sends. `ish: Ask a question` runs `ish ask` and opens the
 answer as a Markdown document beside the editor. ish keeps the answer
 as a chat of one question, which counts against the limit of kept
 chats, and `ish chat --continue` can go on with it. `keep_chats = false`

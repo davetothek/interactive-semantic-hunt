@@ -98,6 +98,17 @@ lines.on("line", (line) => {
         });
         return;
       }
+      if (args.query === "entries") {
+        reply(id, {
+          content: [{ type: "text", text: "[0.60] w.py:1-2  function  walrus" }],
+          isError: false,
+          _meta: {
+            results: ["[0.60] w.py:1-2  function  walrus"],
+            entries: [{ path: "w.py", kind: "function", symbol: "walrus" }],
+          },
+        });
+        return;
+      }
       if (args.query === "nothing") {
         text(id, "ish has no index of /tree.", true);
         return;

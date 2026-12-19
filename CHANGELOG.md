@@ -58,6 +58,13 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   and the filters last while the chat runs, and a kept chat keeps
   neither. In `ish gui`, `/type` and `/label` set the filters of the
   window, which the Search view shares and the window keeps.
+- The reply of `search_code` holds each result as data in `entries` of
+  its `_meta`: the path, the location, the kind, the symbol, the type,
+  the score, and a summary. The summary is the first line of a
+  docstring or a comment of code, or the first line of prose of a
+  section. It comes from a file on the disk alone, so a tree on a
+  server gets an empty summary and no extra fetch. The results of the
+  VS Code extension show it.
 
 ### Changed
 
