@@ -226,7 +226,10 @@ Each claim of an answer carries the words of a source it rests on. With
    imply it, or do not support it.
 
 A claim that a source implies and does not state starts with
-"Inference:". A claim that fails either step leaves the answer. The model
+"Inference:". A step or a point that opens with a block of code shows
+its citations on the line of its number or bullet, above the block.
+When it cites nothing, that line says "Code:", so the list stays one
+list in every reader. A claim that fails either step leaves the answer. The model
 gets one turn to fix it: to quote the right words, to search again when
 `--ask-turns` allows it, or to leave the claim out. What still fails
 shows in a block of its own, with the reason and the source it cited, so

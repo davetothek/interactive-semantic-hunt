@@ -9,17 +9,19 @@ copies the answer. A part of an answer is quoted into the question.
 
 import asyncio
 import random
+import re
 import time
 from dataclasses import replace
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
+import pytest
 from nicegui import ui
 from nicegui.testing.user import User
 
 from ish.adapters.chat_store import ChatFolder
-from ish.application.answer import Answer, AnswerPart
+from ish.application.answer import Answer, AnswerBlock, AnswerPart
 from ish.application.ports.chat_store import StoredChat, StoredSource, StoredTurn
 from ish.domain.chunk import Chunk
 from ish.interfaces.gui import app, chat
@@ -186,6 +188,102 @@ class TestReplyHtml:
         html = chat.reply_html("```python\ndef f():\n    pass\n```\n")
         assert '<div class="ish-code">' in html
         assert '<span class="k">def</span>' in html
+
+
+class TestAFencedBlockOfAnAnswer:
+    """The Chat view got the code of an answer as one line of a paragraph.
+
+    So no answer reached the code colors of the scheme. It now shows the
+    block as code, in those colors, with no chip in it.
+    """
+
+    CODE = "```python\ndef f(a):\n    x = [2]\n\n    return a[2]\n```"
+
+    def test_an_answer_shows_its_block_in_the_code_colors(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        alpha = chunk("alpha")
+        part = AnswerPart(f"Call it so:\n\n{self.CODE}", (alpha,))
+        session.answer = answered([alpha], [AnswerBlock("prose", parts=(part,))])
+
+        async def test(user: User, window: app.Window) -> None:
+            await sent(window, "how?")
+            (shown,) = replies(user)
+            assert f'<div class="{chat.CODE_CLASS}">' in shown
+            code = shown.split("<pre>", 1)[1].split("</pre>", 1)[0]
+            assert '<span class="k">def</span>' in code
+            assert "\n\n" in code and "ish-cite" not in code
+            assert shown.count('class="ish-cite"') == 1
+
+        simulate(session, test, tmp_path)
+
+    def test_a_cited_step_and_gap_that_end_in_code_close_it(self) -> None:
+        from ish.interfaces.format import format_chat
+
+        alpha = chunk("alpha")
+        code = "```python\nx = [2]\n```"
+        answer = Answer(
+            parts=(),
+            covered=True,
+            sources=(alpha,),
+            blocks=(
+                AnswerBlock("steps", parts=(AnswerPart(f"Set:\n{code}", (alpha,)),)),
+                AnswerBlock("gaps", parts=(AnswerPart(f"Unset:\n{code}", (alpha,)),)),
+            ),
+        )
+        text, _ = format_chat(answer, "q", lambda c: "", brief=False, sources=False)
+        shown = chat.reply_html(text, {1: chat.Chip("tok-1", "alpha")})
+        codes = [piece.split("</pre>", 1)[0] for piece in shown.split("<pre>")[1:]]
+        assert len(codes) == 2
+        assert all("ish-cite" not in code and "2" in code for code in codes)
+        assert shown.count('data-ish-cite="tok-1"') == 2
+
+    def test_a_step_and_a_gap_that_open_with_code_stay_in_their_list(self) -> None:
+        """A mark alone on its line merged the step into the one above it."""
+        from ish.interfaces.format import format_chat
+
+        alpha, beta = chunk("alpha"), chunk("beta", 5)
+        code = "```sh\nmake [2]\n```"
+        answer = Answer(
+            parts=(),
+            covered=True,
+            sources=(alpha, beta),
+            blocks=(
+                AnswerBlock(
+                    "steps",
+                    parts=(AnswerPart("First.", (alpha,)), AnswerPart(code, (beta,))),
+                ),
+                AnswerBlock(
+                    "gaps",
+                    parts=(AnswerPart("One gap.", (alpha,)), AnswerPart(code, (beta,))),
+                ),
+            ),
+        )
+        text, _ = format_chat(answer, "q", lambda c: "", brief=False, sources=False)
+        shown = chat.reply_html(text)
+        tags = re.findall(r"<(/?(?:ol|ul|li|pre))\b", shown)
+        item = ["li", "/li", "li", "pre", "/pre", "/li"]
+        assert tags == ["ol", *item, "/ol", "ul", *item, "/ul"]
+
+    @pytest.mark.parametrize(
+        "fence", ["```python {.x}", "```python title", "~~~py`thon title"]
+    )
+    def test_an_info_string_of_several_words_shows_as_code(self, fence: str) -> None:
+        """markdown2 read a fence with more than one word after it as text."""
+        shown = chat.reply_html(f"{fence}\nx = [2]\n{fence[:3]}\n")
+        code = shown.split("<pre>", 1)[1].split("</pre>", 1)[0]
+        assert '<span class="n">x</span>' in code and "ish-cite" not in code
+
+    def test_a_block_of_tildes_shows_as_code(self) -> None:
+        text = "Text [1]\n~~~python\n```\na = b [2]\n````\n~~~\nafter [3]"
+        shown = chat.reply_html(text)
+        code = shown.split("<pre>", 1)[1].split("</pre>", 1)[0]
+        assert "```" in code and "````" in code and "ish-cite" not in code
+        assert shown.count('class="ish-cite"') == 2
+
+    def test_a_block_no_line_closes_shows_as_code(self) -> None:
+        shown = chat.reply_html("Text [1]\n```py\ndef f():\n    return x [2]")
+        code = shown.split("<pre>", 1)[1].split("</pre>", 1)[0]
+        assert "return" in code and "ish-cite" not in code
 
 
 class TestKeptChatLines:

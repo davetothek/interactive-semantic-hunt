@@ -25,6 +25,7 @@ from textual.widgets import (
 from ish.application.answer import (
     SEARCHING,
     Answer,
+    AnswerBlock,
     AnswerPart,
     AnswerStep,
 )
@@ -1664,5 +1665,73 @@ class TestBracketsAreText:
                 said = [n.message for n in app._notifications]
                 assert "Filters: under:docs/[ab]" in said
                 assert app.is_running
+
+        run(body)
+
+
+class TestAFencedBlockShowsItsLines:
+    """The chat showed the code of a reply as one line of a paragraph."""
+
+    CODE = "```python\ndef f(a):\n    x = [2]\n\n    return a[2]\n```"
+
+    def _session(self, *, stream: bool) -> Session:
+        code = self.CODE
+
+        class Fenced(Session):
+            def ask(self, question: str, **kw: Any) -> Answer:
+                answer = super().ask(question, **kw)
+                part = AnswerPart(f"Call it so:\n\n{code}", (self.chunk,))
+                blocks: tuple[AnswerBlock, ...] = ()
+                if stream:
+                    blocks = (AnswerBlock("prose", parts=(part,)),)
+                    kw["on_block"](blocks[0])
+                return replace(answer, parts=(part,), blocks=blocks)
+
+        return Fenced()
+
+    @pytest.mark.parametrize("stream", [False, True])
+    def test_the_reply_shows_the_code_as_a_block(self, stream: bool) -> None:
+        from textual.widgets._markdown import MarkdownFence
+
+        async def body() -> None:
+            app = ChatApp(self._session(stream=stream), brief=False)
+            async with app.run_test() as pilot:
+                await ask(app, pilot, "how?", 1)
+                (reply,) = replies(app)
+                assert f"{self.CODE}\n[1]" in reply
+                assert "searched again" not in reply
+                (fence,) = app.query(MarkdownFence)
+                assert fence.code == "def f(a):\n    x = [2]\n\n    return a[2]"
+                # The brackets of the code stay out of each paragraph, so
+                # none of them is marked as a citation.
+                shown = [p.content.plain for p in app.query(CitedParagraph)]
+                assert shown == ["Call it so:", "[1]"]
+
+        run(body)
+
+    def test_a_cited_step_and_gap_that_end_in_code_close_it(self) -> None:
+        from textual.widgets._markdown import MarkdownFence
+
+        code = "```python\nx = [2]\n```"
+
+        class Laid(Session):
+            def ask(self, question: str, **kw: Any) -> Answer:
+                answer = super().ask(question, **kw)
+                step = AnswerPart(f"Set:\n{code}", (self.chunk,))
+                gap = AnswerPart(f"Unset:\n{code}", (self.chunk,))
+                blocks = (
+                    AnswerBlock("steps", parts=(step,)),
+                    AnswerBlock("gaps", parts=(gap,)),
+                )
+                return replace(answer, parts=(step, gap), blocks=blocks)
+
+        async def body() -> None:
+            app = ChatApp(Laid(), brief=False)
+            async with app.run_test() as pilot:
+                await ask(app, pilot, "how?", 1)
+                fences = list(app.query(MarkdownFence))
+                assert [fence.code for fence in fences] == ["x = [2]", "x = [2]"]
+                shown = [p.content.plain for p in app.query(CitedParagraph)]
+                assert shown == ["Set:", "[1]", "Not in the documents", "Unset:", "[1]"]
 
         run(body)

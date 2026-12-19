@@ -1162,13 +1162,14 @@ class TestAsk:
         def __init__(self, covered: bool = True) -> None:
             self.covered = covered
             self.sources: list = []
+            self.text = "It loads the config"
 
         def answer(self, question, sources, conversation=""):
             from ish.application.ports.language_model import Passage, Reply
 
             self.sources = list(sources)
             return Reply(
-                passages=(Passage("It loads the config", ("1",)), Passage(".")),
+                passages=(Passage(self.text, ("1",)), Passage(".")),
                 covered=self.covered,
                 input_tokens=50,
                 output_tokens=6,
@@ -1245,6 +1246,19 @@ class TestAsk:
         assert "It loads the config" in markdown
         assert "## Sources" in markdown
         assert reply["citations"][0]["url"] in markdown
+
+    def test_each_field_keeps_a_fenced_block_whole(
+        self, tools: IshTools, project: Path, stub_backend, model
+    ) -> None:
+        """The marks of a part that ended in code stood on its closing fence."""
+        import json
+
+        code = "```toml\nkey  = [2]\n\nother = 1\n```"
+        model.text = f"It loads the config:\n\n{code}"
+        reply = json.loads(tools.ask({"question": "config", "path": str(project)}))
+        assert reply["answer"].endswith(f"{code}\n[1].")
+        assert reply["layout"][0]["text"] == reply["answer"]
+        assert f"{code}\n[^1].\n" in reply["markdown"]
 
     def test_an_uncovered_reply_carries_markdown_with_the_closest_sources(
         self, tools: IshTools, project: Path, stub_backend, model

@@ -12,6 +12,7 @@ from ish.application.ports.language_model import IMPLIED
 from ish.application.preview import read_heads, read_lines
 from ish.domain.chunk import Chunk
 from ish.domain.location import LineRange
+from ish.domain.text import CODE_SPAN, fenced_lines, fences, in_fence
 
 # Lines and characters of a chunk that the text shape shows under its
 # result line. Enough for a heading and its first statements, so that a
@@ -31,6 +32,10 @@ MATCHED = "(the part of this chunk that matched best; the chunk holds more)"
 INFERENCE = "Inference: "
 # The same mark on a row of a table, after the citations of the row.
 INFERENCE_ROW = " (inference)"
+
+# What the line of the mark of an item says when the item opens with
+# code and cites nothing.
+CODE_LEAD = "Code:"
 
 # The heading of the claims that failed the check.
 UNCONFIRMED_HEADING = (
@@ -620,7 +625,7 @@ def spaced(number: int) -> str:
 # write it: `` [^n]`` or `` [n]``, after a space or at the start of a
 # line, and not the text of a link. A bracket right after a word, as in
 # ``x[2]``, is an index and no citation.
-_CITATION = re.compile(r"(`[^`\n]*`)|(?<!\S)\[\^?(\d+)\](?!\()")
+_CITATION = re.compile(rf"({CODE_SPAN})|(?<!\S)\[\^?(?P<number>\d+)\](?!\()")
 
 
 @dataclass(frozen=True, slots=True)
@@ -633,25 +638,33 @@ class Citation:
 
 
 def citations(text: str) -> list[Citation]:
-    """Return each citation of *text* that is outside a code span, in order.
+    """Return each citation of *text* outside a code span and a fenced block, in order.
 
     An answer rendered on a terminal, the chat window of the TUI, and
     the Chat view of the GUI find a citation here, so each marks the
     same brackets.
     """
+    found = fences(text)
     return [
-        Citation(m.start(), m.end(), int(m[2]))
+        Citation(m.start(), m.end(), int(m["number"]))
         for m in _CITATION.finditer(text)
-        if m[2] is not None
+        if m["number"] is not None and not in_fence(m.start(), found)
     ]
 
 
 def mark_citations(text: str, mark: Callable[[int], str]) -> str:
-    """Return *text* with each citation outside a code span as *mark* of its number.
+    """Return *text* with each citation outside code as *mark* of its number.
 
-    A code span stays as it is.
+    A code span and a fenced block stay as they are.
     """
-    return _CITATION.sub(lambda m: m[1] or mark(int(m[2])), text)
+    found = fences(text)
+
+    def marked(m: re.Match[str]) -> str:
+        if m[1] or in_fence(m.start(), found):
+            return m[0]
+        return mark(int(m["number"]))
+
+    return _CITATION.sub(marked, text)
 
 
 def number_citations(
@@ -665,6 +678,8 @@ def number_citations(
     it, and mark each part of the text with the numbers it cites. Chunk
     *n* of the list is citation ``[n]``. Continue *numbers* when given,
     so a layout of several blocks numbers its citations once, in order.
+    Write no mark and no text on the line of a fence, so each fenced
+    block of the answer opens and closes where its part says.
     """
     numbers = {} if numbers is None else numbers
     text = ""
@@ -677,20 +692,63 @@ def number_citations(
         body = part.text.rstrip()
         ending = part.text[len(body) :]
         if part.basis == IMPLIED:
-            body = f"{INFERENCE}{body.lstrip()}"
-        piece = f"{body}{marks}{ending}"
-        # A model may split sentences into parts with no space between
-        # them. Add one, but never before punctuation that ends a clause.
-        if (
-            text
-            and piece
-            and not text[-1].isspace()
-            and not piece[0].isspace()
-            and piece[0] not in ".,;:!?)"
-        ):
-            text += " "
-        text += piece
+            body = _inferred(body)
+        text = _spliced(text, f"{_after(body, marks)}{ending}")
     return text.strip(), list(numbers)
+
+
+def _spliced(text: str, piece: str) -> str:
+    """Return *text* with the next part of an answer, *piece*, after it.
+
+    A model may split sentences into parts with no space between them.
+    Add one, but never before punctuation that ends a clause. Put a
+    fence on a line of its own: start a new line after a block of code,
+    and before a part that opens with one.
+    """
+    if not (text and piece):
+        return f"{text}{piece}"
+    if fenced_lines(text)[-1] or fenced_lines(piece)[0]:
+        if text.endswith("\n") or piece.startswith("\n"):
+            return f"{text}{piece}"
+        return f"{text.rstrip(' ')}\n{piece.lstrip(' ')}"
+    if not text[-1].isspace() and not piece[0].isspace() and piece[0] not in ".,;:!?)":
+        return f"{text} {piece}"
+    return f"{text}{piece}"
+
+
+def _after(text: str, tail: str) -> str:
+    """Return *text* with *tail*, such as the marks of a claim, after it.
+
+    When *text* ends in a line of code, start *tail* on a line of its
+    own, so the block closes and *tail* stays out of it.
+    """
+    if tail and fenced_lines(text)[-1]:
+        return f"{text}\n{tail.lstrip()}"
+    return f"{text}{tail}"
+
+
+def _item(text: str, tail: str) -> str:
+    """Return the text of an item of a list: *text* with *tail* after it.
+
+    An item that opens with code writes *tail* on the line of its mark,
+    or ``CODE_LEAD`` when *tail* is empty, and the block below it. A
+    mark alone on its line, or a fence on the line of the mark, breaks
+    the list in markdown2.
+    """
+    if fenced_lines(text)[0]:
+        return f"{tail.lstrip() or CODE_LEAD}\n{text}"
+    return _after(text, tail)
+
+
+def _before(head: str, text: str) -> str:
+    """Return *head*, such as the number of a step, with *text* after it.
+
+    When *text* opens with a fence, end *head* with a newline, because a
+    fence after other text on its line opens no block.
+    """
+    if fenced_lines(text)[0]:
+        return f"{head.rstrip()}\n{text}"
+    return f"{head}{text}"
 
 
 # Columns an answer wraps to. A heading stays on one line, and a link is
@@ -747,9 +805,8 @@ def answer_text(
             lines += block_lines(block, numbers, mark)
     elif answer.covered:
         text, _ = number_citations(answer, numbers, mark=mark)
-        for paragraph in text.split("\n\n"):
-            if paragraph.strip():
-                lines += [_fill(paragraph), ""]
+        for paragraph in _paragraphs(text):
+            lines += [_fill(paragraph), ""]
     lines += unconfirmed_lines(answer)
     tail, cited = answer_tail(
         answer,
@@ -776,8 +833,8 @@ def unconfirmed_lines(answer: Answer) -> list[str]:
     for part in answer.unconfirmed:
         places = ", ".join(f"{c.path.name}{c.location.render()}" for c in part.cites)
         cited = f" Cites {places}." if places else ""
-        text = f"{part.text.strip()} ({part.note}.){cited}"
-        lines += _fill(text, "> - ").replace("\n> - ", "\n>   ").split("\n")
+        text = _item(part.text.strip(), f" ({part.note}.){cited}")
+        lines += _fill(text, "> - ", ">   ").split("\n")
     return [*lines, ""]
 
 
@@ -1229,26 +1286,27 @@ def _render(
     """Render one block as Markdown lines, numbering new citations in order."""
     lines = [f"### {block.heading}", ""] if block.heading else []
     if block.kind == "summary":
-        return [_fill(f"**Short answer:** {_joined(block.parts, numbers, mark)}")]
+        return [
+            _fill(_before("**Short answer:** ", _joined(block.parts, numbers, mark)))
+        ]
     if block.kind == "gaps":
         lines = ["> **Not in the documents**", ">"]
         for part in block.parts:
-            text = f"{part.text.strip()}{_marks(part.cites, numbers, mark)}"
-            lines += _fill(text, "> - ").replace("\n> - ", "\n>   ").split("\n")
+            text = _item(part.text.strip(), _marks(part.cites, numbers, mark))
+            lines += _fill(text, "> - ", ">   ").split("\n")
         return lines
     if block.kind == "steps":
         for n, part in enumerate(block.parts, 1):
             marker = f"{n}. "
-            text = f"{marker}{_claimed(part)}{_marks(part.cites, numbers, mark)}"
+            text = f"{marker}{_item(_claimed(part), _marks(part.cites, numbers, mark))}"
             lines.append(_fill(text, "", " " * len(marker)))
         return lines
     if block.kind == "table":
         if block.parts:
             lines += [_fill(_joined(block.parts, numbers, mark)), ""]
         return lines + _table(block, numbers, mark)
-    for paragraph in _joined(block.parts, numbers, mark).split("\n\n"):
-        if paragraph.strip():
-            lines += [_fill(paragraph), ""]
+    for paragraph in _paragraphs(_joined(block.parts, numbers, mark)):
+        lines += [_fill(paragraph), ""]
     return lines[:-1] if lines and lines[-1] == "" else lines
 
 
@@ -1284,7 +1342,16 @@ def _table(
 def _claimed(part: AnswerPart) -> str:
     """Return the text of *part*, marked as an inference when its sources imply it."""
     text = part.text.strip()
-    return f"{INFERENCE}{text}" if part.basis == IMPLIED else text
+    return _inferred(text) if part.basis == IMPLIED else text
+
+
+def _inferred(text: str) -> str:
+    """Return *text* marked as an inference.
+
+    A text that opens with a fence takes the mark on a line of its own,
+    because a fence after other text opens no block.
+    """
+    return _before(INFERENCE, text.lstrip())
 
 
 def quotes_by_chunk(answer: Answer) -> dict[Chunk, list[str]]:
@@ -1310,19 +1377,58 @@ def _cell(text: str) -> str:
     return _one_line(text).replace("|", "\\|")
 
 
+def _paragraphs(text: str) -> list[str]:
+    """Return the paragraphs of *text*: each piece between two newlines in a row.
+
+    Two newlines in a row inside a fenced block end no paragraph, so a
+    block of code with a blank line stays one piece. A piece of
+    whitespace alone is no paragraph.
+    """
+    found = fences(text)
+    pieces: list[str] = []
+    start = 0
+    for gap in re.finditer("\n\n", text):
+        if not in_fence(gap.start(), found):
+            pieces.append(text[start : gap.start()])
+            start = gap.end()
+    pieces.append(text[start:])
+    return [piece for piece in pieces if piece.strip()]
+
+
 def _fill(text: str, indent: str = "", hanging: str | None = None) -> str:
-    """Wrap *text* to ``WIDTH``, never inside a word.
+    """Wrap the prose of *text* to ``WIDTH``, never inside a word.
 
     Start the first line with *indent*, and every later line with
-    *hanging*, which is *indent* unless given.
+    *hanging*, which is *indent* unless given. Keep each line of a
+    fenced block as it is, after the same indent, because a line of code
+    means what its spaces and breaks say. Start the prose after a block
+    on a line of its own.
     """
+    hanging = indent if hanging is None else hanging
+    lines: list[str] = []
+    start = 0
+    spans = [(fence.start, fence.end) for fence in fences(text)]
+    for opened, closed in [*spans, (len(text), len(text))]:
+        prose = text[start:opened]
+        if prose.strip():
+            lines.append(_wrapped(prose, hanging if lines else indent, hanging))
+        for line in text[opened:closed].split("\n") if closed > opened else ():
+            lead = hanging if lines else indent
+            # A blank line of code takes no spaces at its end.
+            lines.append(f"{lead}{line}" if line else lead.rstrip())
+        start = closed
+    return "\n".join(lines)
+
+
+def _wrapped(text: str, indent: str, hanging: str) -> str:
+    """Wrap *text* as one paragraph to ``WIDTH``, never inside a word."""
     import textwrap
 
     return textwrap.fill(
         _one_line(text),
         width=WIDTH,
         initial_indent=indent,
-        subsequent_indent=indent if hanging is None else hanging,
+        subsequent_indent=hanging,
         break_long_words=False,
         break_on_hyphens=False,
     )

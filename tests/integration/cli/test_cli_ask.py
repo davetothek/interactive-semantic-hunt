@@ -960,3 +960,155 @@ class TestCompactAnswer:
         out = capsys.readouterr().out
         assert "Closest sources · 2 from 2 files: 2 doc ─" in out
         assert "[1] docs/boot.md:1  Watchdog" in out
+
+
+# The code of a model answer: a block of Python with an indented body,
+# blank lines, and brackets that cite nothing, then a block of tildes.
+FENCED_CODE = (
+    "```python\n"
+    "# Return the third item.\n"
+    "def f(a):\n"
+    "    # the third item [2]\n"
+    "\n"
+    "\n"
+    "    items = [2]\n"
+    "    return a[2]\n"
+    "```\n"
+    "\n"
+    "A shell runs it:\n"
+    "\n"
+    "~~~sh\n"
+    "make  run\n"
+    "~~~"
+)
+
+# A model answer that holds the code, with prose before it.
+FENCED = f"Call `f` on the list:\n\n{FENCED_CODE}"
+
+
+class FencedModel(FakeModel):
+    """A model whose answer holds fenced code, in a section or as plain passages."""
+
+    def __init__(self, *, sections: bool = True) -> None:
+        super().__init__()
+        self.sections = sections
+        self.streamed = False
+
+    def answer(self, question, sources, on_block=None, conversation=""):
+        from ish.application.ports.language_model import Block
+
+        self.streamed = on_block is not None
+        watchdog = next(s.id for s in sources if "watchdog" in s.text)
+        quoted = (Quote(watchdog, WATCHDOG),)
+        passage = Passage(FENCED, (watchdog,), quoted)
+        if not self.sections:
+            return Reply(passages=(passage,), covered=True)
+        blocks = (
+            Block(
+                "summary",
+                passages=(Passage("It resets the board.", (watchdog,), quoted),),
+            ),
+            Block("prose", heading="Example", passages=(passage,)),
+        )
+        for block in blocks if on_block else ():
+            on_block(block)
+        return Reply(passages=(passage,), covered=True, blocks=blocks)
+
+
+class TestAFencedBlockStaysWhole:
+    """A fenced block of an answer showed as one line of text.
+
+    The answer filled each paragraph into one line, the lines of the
+    code too. The code keeps its lines now, on every stream.
+    """
+
+    ARGS = ["ask", "what does the watchdog do", "--no-check-claims"]
+
+    @pytest.mark.parametrize("sections", [True, False])
+    def test_the_markdown_keeps_each_line_of_the_block(
+        self, project: Path, monkeypatch, capsys, sections: bool
+    ) -> None:
+        _model(monkeypatch, FencedModel(sections=sections))
+        assert main([*self.ARGS, str(project), *FLAGS]) == 0
+        out = capsys.readouterr().out
+        assert f"Call `f` on the list:\n\n{FENCED_CODE}\n[^1]\n" in out
+        assert "[^2]" not in out and out.count("[2]") == 3
+
+    @pytest.mark.parametrize("stream", [False, True])
+    def test_render_shows_the_block_as_code(
+        self, project: Path, monkeypatch, capsys, stream: bool
+    ) -> None:
+        model = FencedModel()
+        _model(monkeypatch, model)
+        monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
+        check = [] if stream else ["--check-claims"]
+        argv = [*self.ARGS, *check, str(project), *FLAGS, "--color", "never"]
+        assert main([*argv, "--render"]) == 0
+        assert model.streamed is stream
+        shown = [line.strip() for line in capsys.readouterr().out.split("\n")]
+        code = [
+            "# Return the third item.",
+            "def f(a):",
+            "# the third item [2]",
+            "items = [2]",
+            "return a[2]",
+        ]
+        at = shown.index(code[0])
+        assert [line for line in shown[at : at + 7] if line] == code
+        assert "make  run" in shown and "[1]" in shown
+        assert not any("```" in line or "~~~" in line for line in shown)
+
+    def test_a_stream_keeps_the_block_whole(
+        self, project: Path, monkeypatch, capsys
+    ) -> None:
+        """A terminal shows each block as it arrives, with the text a pipe gets."""
+        _model(monkeypatch, FencedModel())
+        assert main([*self.ARGS, str(project), *FLAGS]) == 0
+        piped = capsys.readouterr().out
+        model = FencedModel()
+        _model(monkeypatch, model)
+        monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
+        assert main([*self.ARGS, str(project), *FLAGS, "--no-render"]) == 0
+        assert model.streamed is True
+        assert capsys.readouterr().out == piped
+        assert f"{FENCED_CODE}\n[^1]\n" in piped
+
+    def test_a_reply_parsed_from_json_keeps_the_brackets_of_its_code(
+        self, project: Path, monkeypatch, capsys
+    ) -> None:
+        """The parser of claude-cli and ollama read `return a[2]` as `return a`."""
+        import json
+
+        from ish.adapters.language_model._grounded import parse_step
+
+        code = "```python\ndef f(a):\n    return a[2]\nx = [16]\n```"
+
+        class Parsed(FakeModel):
+            def answer(self, question, sources, on_block=None, conversation=""):
+                watchdog = next(s.id for s in sources if "watchdog" in s.text)
+                quotes = [{"source_id": watchdog, "text": WATCHDOG}]
+                passages = [
+                    f"Call `a[2]` and `x = [16]` [{watchdog}]:",
+                    code,
+                    "It resets the board [16].",
+                ]
+                section = {
+                    "heading": "Code",
+                    "style": "prose",
+                    "columns": [],
+                    "rows": [],
+                    "passages": [
+                        {"text": text, "source_ids": [watchdog], "quotes": quotes}
+                        for text in passages
+                    ],
+                }
+                data = {"covered": True, "sections": [section], "gaps": []}
+                return parse_step(json.dumps(data), self.model_name)
+
+        _model(monkeypatch, Parsed())
+        assert main([*self.ARGS, str(project), *FLAGS]) == 0
+        out = capsys.readouterr().out
+        assert (
+            f"Call `a[2]` and `x = [16]`: [^1]\n{code}\n[^1] It resets the board. [^1]"
+            in out
+        )

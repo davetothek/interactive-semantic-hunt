@@ -254,6 +254,19 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A fenced block of code in an answer keeps its lines and its spaces:
+  in `ish ask` and its `--copy`, in `--render`, in the chat on a
+  terminal, in the Chat view of the window, and in the `ask` and `chat`
+  tools. The answer joined the block into one line of text. A block in
+  a step, in a point the sources leave open, or in the short answer
+  stays whole too. A step or a point that ends in code has its
+  citations on the line below the block. One that opens with code has
+  them on the line of its number or bullet, above the block, or the
+  word `Code:` when it cites nothing. The Chat
+  view now shows the block in the code colors of the scheme, a block
+  fenced with `~~~` too. A bracket in code, such as `[2]`, is code and
+  no citation. The `claude-cli` and `ollama` models keep it too: they
+  dropped each `[n]`, so `return a[2]` read `return a`.
 - The chat on a terminal shows a question, a kept question, a title, a
   filter, and a notice as written. It read each as markup, so a
   question such as `why [/] is it` ended the window, and `[bold]` was
