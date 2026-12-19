@@ -7,6 +7,8 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
 
 ## Unreleased
 
+## 0.6.0 - 2026-12-19
+
 ### Changed
 
 - The search picker groups the results by folder. Each row shows the
