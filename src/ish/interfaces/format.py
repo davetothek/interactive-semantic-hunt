@@ -1,5 +1,7 @@
 """Shared presentation helpers for the CLI and TUI."""
 
+import re
+import unicodedata
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -7,7 +9,7 @@ from pathlib import Path
 from ish.application.answer import Answer, AnswerBlock, AnswerPart, AnswerTerm
 from ish.application.files import Files
 from ish.application.ports.language_model import IMPLIED
-from ish.application.preview import read_lines
+from ish.application.preview import read_heads, read_lines
 from ish.domain.chunk import Chunk
 from ish.domain.location import LineRange
 
@@ -136,6 +138,331 @@ def cut_left(text: str, width: int) -> str:
 def symbol_of(chunk: Chunk) -> str:
     """Return the chunk's name, or a marker when it has none."""
     return chunk.symbol or "<anonymous>"
+
+
+# The characters of a summary line. A list row shows one line, so a
+# longer one is cut.
+SUMMARY_CHARS = 120
+
+# The lines from the head of a chunk that a summary looks at. A
+# docstring or a comment that tells what code does sits near its head.
+SUMMARY_LINES = 12
+
+# The marks that open a line comment, by language, longest first, so
+# that `///` is taken whole before `//`. A language not here gets the
+# first line of its text that holds a word.
+LINE_MARKS = {
+    "python": ("#",),
+    "cpp": ("///", "//!", "//"),
+    "systemverilog": ("///", "//"),
+}
+
+# The marks that open a block comment or a docstring, by language, and
+# the mark that closes each.
+BLOCK_MARKS = {
+    "python": (('"""', '"""'), ("'''", "'''")),
+    "cpp": (("/**", "*/"), ("/*!", "*/"), ("/*", "*/")),
+    "systemverilog": (("/**", "*/"), ("/*", "*/")),
+}
+
+# The prefix a docstring of Python can carry: r or u. A bytes literal
+# and an f-string are no docstring.
+STRING_PREFIX = re.compile(r"^[rRuU]?(?=\"\"\"|''')")
+
+# A string literal on one line, whose brackets open nothing.
+STRING_LITERAL = re.compile(r"\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'")
+
+# The mark of a directive of the preprocessor, by language. A directive
+# is no head when code follows, and a comment inside a conditional block
+# can describe code that is not compiled.
+DIRECTIVE = {"cpp": "#", "systemverilog": "`"}
+CONDITIONAL_OPEN = re.compile(r"^(?:#\s*if|`ifn?def\b)")
+CONDITIONAL_CLOSE = re.compile(r"^(?:#\s*endif|`endif\b)")
+
+# A comment that says nothing of the code: a shebang, a coding cookie,
+# a modeline, a license tag, or a copyright line.
+BOILERPLATE = re.compile(
+    r"^(?:!|-\*-|vim?:|SPDX-|copyright\b|\(c\)|©|[@\\]file\b|.*\bcoding[:=])",
+    re.IGNORECASE,
+)
+
+# The tag of Doxygen that opens a summary, which the summary drops.
+BRIEF = re.compile(r"^[@\\](?:brief|short)\s+")
+
+# A control character of ASCII or Latin-1, which a list row cannot show.
+CONTROL = re.compile(r"[\x00-\x08\x0a-\x1f\x7f-\x9f]")
+
+# The characters of a line that a summary reads. It shows at most
+# ``SUMMARY_CHARS``, so a longer line costs nothing more to clean.
+LINE_CHARS = 512
+
+# The languages whose chunks are sections of prose under a heading.
+PROSE_LANGUAGES = frozenset({"markdown", "asciidoc"})
+
+# A line that opens or closes a fenced block of Markdown. AsciiDoc
+# takes it too.
+FENCE = re.compile(r"^(?:```|~~~)")
+
+# A line that opens or closes a delimited block of AsciiDoc: a listing,
+# a literal, a passthrough, a quote, a sidebar, a comment, an example,
+# or a table. Markdown reads such a line as a rule or an underline.
+ASCIIDOC_DELIMITER = re.compile(
+    r"^(?:-{4,}|\.{4,}|\+{4,}|_{4,}|\*{4,}|/{4,}|={4,}|\|===)$"
+)
+
+# A line of a section that is no prose: a heading, a table row, an HTML
+# comment, or an image.
+NOT_PROSE = re.compile(r"^(?:#|\||<!--|!\[)")
+
+# A line of AsciiDoc that is no prose: a heading, an attribute, an
+# anchor, a comment, a block title, or a block macro such as `include::`.
+ASCIIDOC_NOT_PROSE = re.compile(r"^(?:=|\[|:|//|\.[^.\s]|\w[\w-]*::\S)")
+
+# An item of a description list of AsciiDoc: `term:: text`. The text is
+# the prose. A term with no text has its text on the next line.
+DESCRIPTION = re.compile(r"^.*?\S(?::{2,4}|;;)(?:\s+(.*))?$")
+
+# The underline of a setext heading of Markdown.
+SETEXT = re.compile(r"^(?:=+|-+)$")
+
+# The mark of an item of a list, or of a quote, in Markdown or AsciiDoc.
+LIST_MARK = re.compile(r"^(?:[-*+]|\d+\.|\.+|\*+|>)\s+")
+
+# The label of an admonition of AsciiDoc, which the summary drops.
+ADMONITION = re.compile(r"^(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION):\s+")
+
+
+def summary_of(chunk: Chunk, text: str | None) -> str:
+    """Return one line that says what *chunk* holds, or "" when none does.
+
+    A list of results shows this line under the name, as it is written
+    in the file, which is the text a search in the text shape returns.
+    For code, take a docstring or a comment at the head of the chunk:
+    before its first line of code, or right after the head of the
+    definition. Take the head line when there is none. For a section,
+    take the first line of prose under the heading. For any other
+    language, take the first line that holds a word.
+    """
+    if not text:
+        return ""
+    cleaned = [_clean(line) for line in text.splitlines()[:SUMMARY_LINES]]
+    lines = [line for line in cleaned if line]
+    if chunk.language in PROSE_LANGUAGES:
+        found = _prose(cleaned, asciidoc=chunk.language == "asciidoc")
+    elif chunk.language in LINE_MARKS:
+        found = _code(lines, chunk.language)
+    else:
+        found = next((line for line in lines if _worded(line)), "")
+    return _cut(found)
+
+
+def result_summaries(
+    chunks: Sequence[Chunk],
+    files: Files | None = None,
+    encodings: Sequence[str] = (),
+    texts: Sequence[str | None] | None = None,
+) -> list[str]:
+    """Return the summary line of each of *chunks*, for a list of results.
+
+    Take the text of a chunk from *texts* when the caller has it, from
+    the chunk when it carries some, and from the head of the chunk in
+    its file otherwise. Read each file once, and only the lines up to
+    the last head it needs. Read no file of a tree on a server: a search
+    would send a fetch for each result. A chunk of a slide or a page has
+    no lines to read, so it gets no summary.
+    """
+    known = list(texts) if texts is not None else [None] * len(chunks)
+    # The heads of each file, each read once, though several chunks of one
+    # minified file all start at its first line.
+    spans: dict[Path, dict[tuple[int, int], list[int]]] = {}
+    for index, chunk in enumerate(chunks):
+        if known[index] is None and chunk.text:
+            known[index] = chunk.text
+        if known[index] is not None or chunk.place is not None:
+            continue
+        if files is not None and files.virtual(chunk.path):
+            continue
+        head = (chunk.start_line, min(SUMMARY_LINES, _span(chunk)))
+        spans.setdefault(chunk.path, {}).setdefault(head, []).append(index)
+    summaries = [""] * len(chunks)
+    for path, by_head in spans.items():
+        texts_read = read_heads(path, list(by_head), encodings)
+        for indexes, text in zip(by_head.values(), texts_read, strict=True):
+            # One summary for each head: the chunks of a file share a language.
+            summary = summary_of(chunks[indexes[0]], text)
+            for index in indexes:
+                summaries[index] = summary
+    for index, (chunk, text) in enumerate(zip(chunks, known, strict=True)):
+        if text is not None:
+            summaries[index] = summary_of(chunk, text)
+    return summaries
+
+
+def _span(chunk: Chunk) -> int:
+    """Return how many lines *chunk* covers."""
+    return chunk.end_line - chunk.start_line + 1
+
+
+def _clean(line: str) -> str:
+    """Return *line* without control and format characters, such as U+202E."""
+    line = CONTROL.sub("", line[:LINE_CHARS].replace("\t", " "))
+    if not line.isascii():
+        line = "".join(c for c in line if unicodedata.category(c) not in ("Cc", "Cf"))
+    return line.strip()
+
+
+def _code(lines: list[str], language: str) -> str:
+    """Return the docstring or comment at the head of code, else the head line."""
+    mark = DIRECTIVE.get(language)
+    index = 0
+    # The conditional blocks open at *index*, and the first directive.
+    depth = 0
+    first = ""
+    while index < len(lines):
+        line = lines[index]
+        if mark is not None and line.startswith(mark):
+            first = first or line
+            if CONDITIONAL_OPEN.match(line):
+                depth += 1
+            elif CONDITIONAL_CLOSE.match(line):
+                depth = max(0, depth - 1)
+            index += 1
+            continue
+        said, after = _comment(lines, index, language)
+        if after == index:
+            break
+        if said and depth == 0:
+            return said
+        index = after
+    if index >= len(lines):
+        return first
+    # A decorator belongs to the definition below it.
+    while language == "python" and index < len(lines) - 1 and lines[index][0] == "@":
+        index += 1
+    head = lines[index]
+    # The head runs on while a bracket stays open, as a signature of
+    # several lines does.
+    depth = 0
+    while index < len(lines):
+        depth += _depth(lines[index])
+        index += 1
+        if depth <= 0:
+            break
+    said, _ = _comments(lines, index, language)
+    return said or head
+
+
+def _comments(lines: list[str], index: int, language: str) -> tuple[str, int]:
+    """Return the first useful text of the comments from *index* on.
+
+    Return "" with it when the comments say nothing, and the index of
+    the first line that is no comment.
+    """
+    while index < len(lines):
+        said, after = _comment(lines, index, language)
+        if after == index:
+            return "", index
+        if said:
+            return said, after
+        index = after
+    return "", index
+
+
+def _comment(lines: list[str], index: int, language: str) -> tuple[str, int]:
+    """Read the comment that starts at *index*.
+
+    Return its first useful text, and the index after it. Return the
+    same index when the line opens no comment.
+    """
+    line = STRING_PREFIX.sub("", lines[index], count=1)
+    for opener, closer in BLOCK_MARKS.get(language, ()):
+        if not line.startswith(opener):
+            continue
+        rest = line[len(opener) :]
+        while True:
+            closed = closer in rest
+            said = _words(rest.split(closer)[0].lstrip("*#/ "))
+            index += 1
+            if said or closed or index >= len(lines):
+                # Step over the rest of the block, so the code after it is next.
+                while not closed and index < len(lines):
+                    closed = closer in lines[index]
+                    index += 1
+                return said, index
+            rest = lines[index]
+    for mark in LINE_MARKS.get(language, ()):
+        if line.startswith(mark):
+            rest = line[len(mark) :]
+            # A run of slashes is one mark. A `#!` is a shebang, which
+            # the boilerplate test reads by its `!`.
+            return _words(rest.lstrip("/!") if mark[0] == "/" else rest), index + 1
+    return "", index
+
+
+def _words(text: str) -> str:
+    """Return the text of a comment, or "" when it says nothing of the code."""
+    text = BRIEF.sub("", text.strip())
+    if not _worded(text) or BOILERPLATE.match(text):
+        return ""
+    return text
+
+
+def _worded(text: str) -> bool:
+    """Return True when *text* holds a letter or a digit, not marks alone."""
+    return any(character.isalnum() for character in text)
+
+
+def _depth(line: str) -> int:
+    """Return how many round and square brackets *line* leaves open.
+
+    A bracket inside a string literal opens nothing.
+    """
+    line = STRING_LITERAL.sub("", line)
+    return line.count("(") + line.count("[") - line.count(")") - line.count("]")
+
+
+def _prose(lines: list[str], *, asciidoc: bool) -> str:
+    """Return the first line of prose of a section, outside each block.
+
+    *lines* keeps its blank lines, because a blank line ends a paragraph
+    and tells the underline of a heading from a rule.
+    """
+    inside: re.Pattern[str] | None = None
+    for index, line in enumerate(lines):
+        if not line:
+            continue
+        if inside is not None:
+            if inside.match(line):
+                inside = None
+            continue
+        if FENCE.match(line):
+            inside = FENCE
+            continue
+        if asciidoc and ASCIIDOC_DELIMITER.match(line):
+            inside = re.compile(f"^{re.escape(line)}$")
+            continue
+        if NOT_PROSE.match(line) or not _worded(line):
+            continue
+        if asciidoc:
+            if ASCIIDOC_NOT_PROSE.match(line):
+                continue
+            described = DESCRIPTION.match(line)
+            if described is not None:
+                text = described.group(1) or ""
+                if _worded(text):
+                    return text
+                continue
+        elif index + 1 < len(lines) and SETEXT.match(lines[index + 1]):
+            continue  # the text of a setext heading
+        return ADMONITION.sub("", LIST_MARK.sub("", line))
+    return ""
+
+
+def _cut(text: str) -> str:
+    """Return *text* in at most ``SUMMARY_CHARS`` characters, cut with ``…``."""
+    if len(text) <= SUMMARY_CHARS:
+        return text
+    return text[: SUMMARY_CHARS - 1].rstrip() + "…"
 
 
 def format_result_line(

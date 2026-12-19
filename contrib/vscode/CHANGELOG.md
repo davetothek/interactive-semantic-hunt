@@ -7,6 +7,31 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
 
 ## Unreleased
 
+### Changed
+
+- The search picker groups the results by folder. Each row shows the
+  symbol, the file and the line, and the first line of a docstring or
+  the path of the headings of a section. The score is gone. The title
+  names the side, the count of the results, and the time. The first
+  line needs an ish newer than 0.20.0, and an older ish shows the kind.
+- An opened result is in the center, with the cursor at its first
+  line, and its lines are marked for a moment.
+- The status bar item stays in view. It shows the chunks of the index
+  and the side, such as `ish · 12,431 chunks · this machine`, or the
+  step of a refresh that runs. It asks again every 30 seconds while the
+  window has focus, and less often after a failure. A server whose
+  process stopped shows as `ish · server stopped`, and a server that
+  gave no answer as `ish · server not answering`. A click offers a
+  refresh, a restart, and the choice of the side.
+
+### Added
+
+- The buttons of a row open the result to the side, copy `path:line`,
+  and open the Chat view with a question about the result started.
+  `Ctrl+Enter` (`Cmd+Enter` on a Mac) also opens the result to the side.
+- With text selected, `Ctrl+Alt+I` searches for that text. The context
+  menu of the editor has `Search ish for the selection`.
+
 ## 0.5.0 - 2026-12-17
 
 ### Changed

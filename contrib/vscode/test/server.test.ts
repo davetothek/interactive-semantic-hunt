@@ -176,6 +176,18 @@ test("search reads the results from _meta, not from the text", async () => {
   }
 });
 
+test("search passes on the entries of _meta beside the lines", async () => {
+  const server = fake();
+  try {
+    assert.deepEqual(await server.search("entries", "/tree", 40), {
+      lines: ["[0.60] w.py:1-2  function  walrus"],
+      entries: [{ path: "w.py", kind: "function", symbol: "walrus" }],
+    });
+  } finally {
+    server.stop();
+  }
+});
+
 test("search of a tree that reaches nothing rejects with the text", async () => {
   const server = fake();
   try {

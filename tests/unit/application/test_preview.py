@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from ish.application.preview import Reader, load_around, load_text
+from ish.application.preview import Reader, load_around, load_text, read_heads
 from ish.domain.chunk import Chunk
 
 
@@ -133,6 +133,91 @@ class TestEncodings:
         target.write_bytes("# ウォッチドッグ\n".encode("shift_jis"))
         assert read_lines(chunk(target, 1, 1), ("shift_jis",)) == "# ウォッチドッグ\n"
         assert read_lines(chunk(target, 1, 1)) is None
+
+
+class TestReadHeads:
+    """read_heads reads the first lines of each chunk of a file, in one pass."""
+
+    def test_each_head_gives_its_lines(self, tmp_path: Path) -> None:
+        target = tmp_path / "a.py"
+        target.write_text("".join(f"line {n}\n" for n in range(1, 101)))
+        heads = read_heads(target, [(90, 2), (3, 2), (4, 1)])
+        assert heads == ["line 90\nline 91\n", "line 3\nline 4\n", "line 4\n"]
+
+    def test_a_head_past_the_end_gives_what_is_there(self, tmp_path: Path) -> None:
+        target = tmp_path / "a.py"
+        target.write_text("one\ntwo\n")
+        assert read_heads(target, [(2, 5), (9, 2)]) == ["two\n", None]
+        # A head that starts where an earlier head found the end.
+        assert read_heads(target, [(2, 5), (3, 1)]) == ["two\n", None]
+
+    def test_a_lone_cr_ends_a_line_as_the_parser_reads_it(self, tmp_path: Path) -> None:
+        target = tmp_path / "a.py"
+        target.write_bytes(b"def a():\r    '''A.'''\r\rdef b():\r    '''B.'''\r")
+        assert read_heads(target, [(4, 2), (1, 1)]) == [
+            "def b():\n    '''B.'''\n",
+            "def a():\n",
+        ]
+
+    def test_a_long_line_ends_its_head(self, tmp_path: Path) -> None:
+        from ish.application.preview import HEAD_LINE_BYTES
+
+        target = tmp_path / "min.json"
+        long = b"[" + b"1," * HEAD_LINE_BYTES + b"1]\n"
+        target.write_bytes(b"head\n" + long + b"third\nfourth\n")
+        first, again, later = read_heads(target, [(1, 3), (1, 2), (3, 2)])
+        assert first == again
+        assert first is not None
+        assert first.startswith("head\n[1,1,")
+        assert len(first) == len("head\n") + HEAD_LINE_BYTES
+        # The lines after the long one keep their numbers.
+        assert later == "third\nfourth\n"
+
+    def test_a_head_that_starts_in_a_long_line_gives_nothing(
+        self, tmp_path: Path
+    ) -> None:
+        """Every chunk of a minified file starts in its one long line."""
+        from ish.application.preview import HEAD_LINE_BYTES
+
+        target = tmp_path / "min.json"
+        target.write_bytes(b"[" + b"1," * HEAD_LINE_BYTES + b"1]\nsecond\n")
+        assert read_heads(target, [(1, 3), (1, 1), (2, 1)]) == [
+            None,
+            None,
+            "second\n",
+        ]
+
+    def test_a_cut_drops_a_character_that_it_split(self, tmp_path: Path) -> None:
+        from ish.application.preview import HEAD_LINE_BYTES
+
+        target = tmp_path / "a.md"
+        target.write_bytes(b"# T\n" + b"a" * (HEAD_LINE_BYTES - 1) + "é more".encode())
+        (head,) = read_heads(target, [(1, 2)])
+        assert head == "# T\n" + "a" * (HEAD_LINE_BYTES - 1)
+        # A cut that splits a lead byte from the next byte drops it too.
+        target.write_bytes(b"# T\n" + b"a" * (HEAD_LINE_BYTES - 2) + "€ more".encode())
+        (head,) = read_heads(target, [(1, 2)])
+        assert head == "# T\n" + "a" * (HEAD_LINE_BYTES - 2)
+
+    def test_line_endings_read_as_one_newline(self, tmp_path: Path) -> None:
+        target = tmp_path / "a.py"
+        target.write_bytes(b"one\r\ntwo\r\n")
+        assert read_heads(target, [(2, 1)]) == ["two\n"]
+
+    def test_the_configured_encoding_reads_a_head(self, tmp_path: Path) -> None:
+        target = tmp_path / "a.py"
+        target.write_bytes("one\nblåbær\n".encode("cp1252"))
+        assert read_heads(target, [(2, 1)], ("cp1252",)) == ["blåbær\n"]
+        assert read_heads(target, [(1, 1), (2, 1)]) == ["one\n", None]
+
+    def test_a_wide_encoding_is_decoded_whole(self, tmp_path: Path) -> None:
+        target = tmp_path / "a.py"
+        target.write_bytes("one\ntwo\nthree\n".encode("utf-16"))
+        assert read_heads(target, [(2, 2), (7, 1)]) == ["two\nthree\n", None]
+
+    def test_a_file_that_is_gone_gives_nothing(self, tmp_path: Path) -> None:
+        assert read_heads(tmp_path / "gone.py", [(1, 2)]) == [None]
+        assert read_heads(tmp_path / "gone.py", []) == []
 
 
 class TestReadLines:

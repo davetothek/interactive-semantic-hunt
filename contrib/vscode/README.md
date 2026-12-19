@@ -43,9 +43,41 @@ as the index grows.
 
 ## Use
 
-Type to search. Move the highlight and the chunk shows in the editor
-beside the picker, with its lines selected. Press Enter to open it for
-editing, or Escape to go back to where you were.
+Type to search. With text selected, `Ctrl+Alt+I` starts the search with
+that text, and `Search ish for the selection` in the context menu of
+the editor does the same.
+
+The results are grouped by folder, best match first. Each row shows
+the symbol, then the file and the line, and below them the first line
+of a docstring or a comment, or the path of the headings of a section.
+That line is the first line as the file writes it, the same text a
+search already returns. It comes from a file of this machine, so a
+result of a tree on a server shows its kind. The title names the side, the count, and the time of the search:
+`ish: tree · this machine · 6 results · 38 ms`.
+
+Move the highlight and the chunk shows in the editor beside the
+picker, with its lines selected. Press Enter to open it for editing, or
+Escape to go back to where you were. An opened chunk is in the center,
+with the cursor at its first line, and its lines are marked for a
+moment. The buttons of a row:
+
+| button | what it does |
+|---|---|
+| split | open the chunk to the side. `Ctrl+Enter` (`Cmd+Enter` on a Mac) does the same |
+| copy | copy `path:line`, the way an editor and a terminal open it |
+| chat | open the Chat view with a question about the chunk started |
+
+The status bar item on the right shows the index and the side:
+`ish · 12,431 chunks · this machine`, or `ish · embedding 312 of 488
+chunks` while a refresh runs. It asks the server again every 30 seconds
+while the window has focus, and never while the picker searches. It
+starts no server of its own. When the process of the server stopped,
+it shows `ish · server stopped`. When a call failed or took longer
+than a minute, it shows `ish · server not answering`. It asks less
+often after each failure, at most every 5 minutes. A restart ends the
+watch of a refresh, so nothing calls the stopped server again. A click offers a refresh, a restart
+of the servers, and the choice of the side, which is the `ish.source`
+setting of the workspace.
 
 Narrow without leaving the query line, with the same words every ish
 interface takes:
@@ -123,6 +155,8 @@ new one, and the view says so.
 | `ish: Ask this tree or the server` | choose where a new chat asks |
 | `ish: Search by meaning` | open the picker over the workspace folder of the file in view |
 | `ish: Search below this file's directory` | the same, with `under:` set to the file's directory |
+| `ish: Search ish for the selection` | open the picker with the selected text as the query |
+| `ish: Refresh the index or choose the side` | the menu of the status bar item |
 | `ish: Ask a question` | answer a question from this tree or the server, in a Markdown document beside the editor |
 | `ish: Refresh the index` | build the index of this folder, or bring it up to date, and show the progress |
 | `ish: Restart the server` | stop every `ish-mcp` this window started |

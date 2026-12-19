@@ -49,22 +49,28 @@ export interface Completion {
 }
 
 /**
- * What `search_code` answers: one line for each result, and the text of
- * a partial answer when the tree has no index and the sources beside it
- * answered. The lines come from `_meta.results`. A server older than that
- * part, or `ish remote mcp` with results, sends none, and the lines of the
- * text that look like a result stand in. Such a server, or
- * `ish remote mcp`, gives no note.
+ * What `search_code` answers: one line for each result, each result as
+ * data when the server sends it, and the text of a partial answer when
+ * the tree has no index and the sources beside it answered.
+ *
+ * The lines come from `_meta.results`, and the data from
+ * `_meta.entries`. A server older than `_meta.results`, and
+ * `ish remote mcp` with results, send no `_meta.results`, so the lines of
+ * the text that look like a result stand in. Only a local server of a
+ * newer ish sends `_meta.entries`. A server of an older ish, and
+ * `ish remote mcp`, send no note.
  */
 export interface Found {
   lines: string[];
+  /** Each result as data, from `_meta.entries`, when the server sends them. */
+  entries?: unknown[];
   note?: string;
 }
 
 interface ToolResult {
   content?: Array<{ type: string; text?: string }>;
   isError?: boolean;
-  _meta?: { note?: unknown; results?: unknown };
+  _meta?: { note?: unknown; results?: unknown; entries?: unknown };
 }
 
 export class IshServer {
@@ -236,6 +242,10 @@ export class IshServer {
         : // "No results for ..." and the note are prose, not results.
           text.split("\n").filter((line) => line.startsWith("[")),
     };
+    const entries = result._meta?.entries;
+    if (Array.isArray(entries)) {
+      found.entries = entries;
+    }
     const note = result._meta?.note;
     if (typeof note === "string" && note !== "") {
       found.note = note;
