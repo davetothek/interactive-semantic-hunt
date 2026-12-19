@@ -312,3 +312,22 @@ class TestLanguageStamp:
 
     def test_stub_files_are_claimed(self, parser: PythonParser) -> None:
         assert ".pyi" in parser.suffixes
+
+
+class TestAFileWithAByteOrderMark:
+    """A UTF-8 byte order mark at the start of a file is no part of the code."""
+
+    def test_the_file_gives_the_chunks_of_the_same_file_without_it(
+        self, parser: PythonParser
+    ) -> None:
+        import codecs
+
+        from ish.domain.text import decode
+
+        raw = b"def a():\n    return 1\n\n\nclass B:\n    pass\n"
+        plain = parser.parse(DUMMY_PATH, decode(raw))
+        marked = parser.parse(DUMMY_PATH, decode(codecs.BOM_UTF8 + raw))
+        assert [(c.symbol, c.start_line, c.end_line, c.text) for c in marked] == [
+            (c.symbol, c.start_line, c.end_line, c.text) for c in plain
+        ]
+        assert [c.symbol for c in marked] == ["a", "B"]

@@ -227,6 +227,22 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   reads this machine again. A click on it did nothing.
 - A click on the side that `ish gui` reads already, in the switch of
   Search, keeps the chat. It started the chat again.
+- A YAML or JSON entry keeps its last line when a file has no final
+  newline, and when a JSON entry closes inside its line. The chunk, its
+  preview, and its embedding left that line out. Many chunks of a
+  pretty-printed JSON file end one line later, so the next refresh reads
+  every file again and embeds that text once. On a large tree of
+  generated JSON files this can take hours. Search keeps working
+  meanwhile.
+- A result whose first line is the last line of a file with no final
+  newline shows its summary in the results of VS Code. It showed none
+  for such a line in a UTF-8 file, and showed it for a UTF-16 file.
+- A Python file that starts with a UTF-8 byte order mark gives its
+  chunks. It gave none, because the parser rejected the mark. A
+  Markdown file with the mark keeps its first heading. The mark is no
+  text, as the UTF-16 and UTF-32 marks are not, and no line number
+  changes. The next refresh reads every file again and embeds only the
+  text it has not seen.
 
 ## 0.20.0 - 2026-12-17
 

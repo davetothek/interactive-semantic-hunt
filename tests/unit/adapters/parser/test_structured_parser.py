@@ -340,3 +340,49 @@ class TestTheCapIsAnAttribute:
         assert len(yaml_parser.parse(YML, source)) == 1
         yaml_parser.limit = 12
         assert len(yaml_parser.parse(YML, source)) > 1
+
+
+class TestAFileWithNoFinalNewline:
+    """The last entry of a file keeps its last line when LF does not end it."""
+
+    def test_the_last_yaml_entry_keeps_its_last_line(self, yaml_parser) -> None:
+        source = "- name: a\n  v: 0\n- name: b\n  v: 1"
+        chunks = yaml_parser.parse(YML, source)
+        last = chunks[-1]
+        assert last.symbol == "spec > b"
+        assert (last.start_line, last.end_line) == (3, 4)
+        assert last.text == "- name: b\n  v: 1"
+        assert "".join(c.text for c in chunks) == source
+
+    def test_the_last_json_entry_keeps_its_last_line(self, json_parser) -> None:
+        source = '[\n  {"name": "a",\n   "v": 0},\n  {"name": "b",\n   "v": 1}\n]'
+        chunks = json_parser.parse(JSN, source)
+        last = chunks[-1]
+        assert last.symbol == "data > b"
+        assert (last.start_line, last.end_line) == (4, 5)
+        assert last.text == '  {"name": "b",\n   "v": 1}\n'
+
+    def test_a_final_newline_gives_the_same_range(self, yaml_parser) -> None:
+        source = "- name: a\n  v: 0\n- name: b\n  v: 1"
+        bare = yaml_parser.parse(YML, source)
+        ended = yaml_parser.parse(YML, source + "\n")
+        assert [(c.start_line, c.end_line) for c in bare] == [
+            (c.start_line, c.end_line) for c in ended
+        ]
+
+    def test_a_flow_entry_ends_on_the_line_of_its_closing_mark(
+        self, json_parser
+    ) -> None:
+        source = '[\n  {"name": "a",\n   "v": 0},\n  {"name": "b",\n   "v": 1}\n]\n'
+        spans = [(c.start_line, c.end_line) for c in json_parser.parse(JSN, source)]
+        assert spans == [(1, 3), (4, 5)]
+
+    def test_cuddled_json_entries_share_the_line_that_closes_one(
+        self, json_parser
+    ) -> None:
+        # One line holds the end of "a" and the start of "b". A chunk is a
+        # range of whole lines, so both chunks hold that line.
+        source = '[{\n "name": "a"\n}, {\n "name": "b"\n}]'
+        first, second = json_parser.parse(JSN, source)
+        assert (first.start_line, first.end_line) == (1, 3)
+        assert (second.start_line, second.end_line) == (3, 5)
