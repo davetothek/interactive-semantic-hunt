@@ -19,7 +19,6 @@ from typing import Any
 
 import pytest
 from nicegui import ui
-from nicegui.elements.markdown import prepare_content
 from nicegui.elements.query import QueryElement
 from nicegui.testing.user import User
 from nicegui.testing.user_simulation import user_simulation
@@ -40,7 +39,7 @@ from ish.interfaces import doctor, editor, heartbeat, launcher, updates
 from ish.interfaces import install as installs
 from ish.interfaces import service as services
 from ish.interfaces import setup as setups
-from ish.interfaces.gui import app, home, search, theme
+from ish.interfaces.gui import app, chat, home, search, theme
 from ish.interfaces.gui import state as gui_state
 from ish.interfaces.python.api import Ish, Reach
 from ish.interfaces.python.remote import RemoteIsh
@@ -855,6 +854,20 @@ def answered(sources: Sequence[Chunk], blocks: Sequence[AnswerBlock] = ()):
     return ask
 
 
+def replies(user: User) -> list[str]:
+    """Return the HTML of each reply the Chat view shows, oldest first."""
+    return [e.content for e in user.find(marker="reply").elements]
+
+
+async def answered_once(window: app.Window) -> None:
+    """Wait until the Chat view shows its first turn."""
+    for _ in range(100):
+        if window.chat_view.turns:
+            return
+        await asyncio.sleep(0.02)
+    raise AssertionError("No turn showed.")
+
+
 class TestChat:
     def test_a_question_shows_the_answer_and_its_sources(self, tmp_path: Path) -> None:
         session = FakeSession()
@@ -864,18 +877,14 @@ class TestChat:
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
             user.find(marker="question").type("what resets?")
-            user.find(kind=ui.button, content="Ask").click()
-            await user.should_see("The watchdog resets the chip.", retries=50)
-            await user.should_see("[1] src/alpha.py:1-2", marker="source")
+            user.find(marker="send").click()
+            await answered_once(window)
+            assert "The watchdog resets the chip." in replies(user)[0]
+            await user.should_see("src/alpha.py:1-2", marker="source")
+            await user.should_see("Cited 1", marker="cited-count")
             assert session.asked
-            assert "disable" in window.chat_view.source_open.props
-            # The list of sources folds away, and opens again.
-            assert window.chat_view.source_box.value is True
-            window.chat_view.source_box.set_value(False)
-            window.chat_view.source_box.set_value(True)
+            assert window.chat_view.source_preview is None
             user.find(marker="source").click()
-            await user.should_see("/tree/src/alpha.py:1-2", marker="source-title")
-            assert "disable" not in window.chat_view.source_open.props
             assert ">alpha</span>" in window.chat_view.source_preview.content
             user.find(marker="open-source").click()
             assert opened.commands[0][1] == Path("/tree/src/alpha.py")
@@ -891,11 +900,10 @@ class TestChat:
             await ready(window)
             window.chat_view.question.set_value("what resets?")
             await window.chat_view.ask()
-            await user.should_see("The watchdog resets the chip.", retries=50)
-            reply = next(
-                e for e in user.find(kind=ui.markdown).elements if "chip" in e.content
-            )
-            assert reply.content.endswith(f"> {no_index(Path('/tree'))}")
+            reply = replies(user)[0]
+            assert "The watchdog resets the chip." in reply
+            note = chat.reply_html(f"> {no_index(Path('/tree'))}").strip()
+            assert reply.rstrip().endswith(note)
 
         simulate(session, test, tmp_path)
 
@@ -907,12 +915,7 @@ class TestChat:
             await ready(window)
             window.chat_view.question.set_value("what resets?")
             await window.chat_view.ask()
-            replies = [
-                e.content
-                for e in user.find(kind=ui.markdown).elements
-                if e.content == no_index(Path("/tree"))
-            ]
-            assert replies
+            assert replies(user) == [chat.reply_html(no_index(Path("/tree")))]
             assert session.asked == []
 
         simulate(session, test, tmp_path)
@@ -930,11 +933,7 @@ class TestChat:
         async def test(user: User, window: app.Window) -> None:
             window.chat_view.question.set_value("which register?")
             await window.chat_view.ask()
-            await user.should_see("IR_ISATR_AHT_SATU", retries=20)
-            answer = next(
-                e for e in user.find(kind=ui.markdown).elements if "SATU" in e.content
-            )
-            html = prepare_content(answer.content, " ".join(answer.extras))
+            html = replies(user)[0]
             assert "IR_ISATR_AHT_SATU" in html
             assert "<em>" not in html
 
@@ -1043,12 +1042,14 @@ class TestChat:
                 and window.chat_view.conversation.chat.last is not None
             )
             with user:
-                window.chat_view.show_source(chunk("alpha"))
+                window.chat_view.select_source(window.chat_view.turns[0].number, 0)
+            assert window.chat_view.source_preview is not None
             user.find(marker="new-chat").click()
             assert window.chat_view.conversation.chat.last is None
             await user.should_not_see("first?")
             await user.should_not_see(marker="source")
-            assert window.chat_view.source_preview.content == ""
+            assert window.chat_view.source_preview is None
+            assert window.chat_view.turns == []
 
         simulate(session, test, tmp_path)
 
@@ -1063,20 +1064,26 @@ class TestChat:
         async def test(user: User, window: app.Window) -> None:
             window.chat_view.question.set_value("first?")
             await window.chat_view.ask()
+            # The chat just asked lists at once, marked as the one shown.
+            await user.should_see("first?", marker="kept-chat")
+            await user.should_see("Today")
+            row = user.find(marker="kept-chat").elements.pop()
+            assert "ish-on" in row.classes
             with user:
                 window.chat_view.new_chat()
-                await window.chat_view.show_kept()
+            assert "ish-on" not in user.find(marker="kept-chat").elements.pop().classes
             user.find(marker="kept-chat").click()
-            await user.should_see("first?")
+            await user.should_see("first?", marker="asked")
             assert window.chat_view.conversation.chat.id == store.chats()[0].id
-            await user.should_see("[1] ")
+            assert 'data-ish-n="1"' in replies(user)[0]
+            await user.should_see("src/alpha.py:1-2", marker="source")
 
         simulate(session, test, tmp_path)
 
     def test_no_kept_chat_says_so(self, tmp_path: Path) -> None:
         async def test(user: User, window: app.Window) -> None:
             with user:
-                await window.chat_view.show_kept()
+                await window.chat_view.show_chats()
             await user.should_see("No chat of this tree is kept.")
 
         simulate(FakeSession(), test, tmp_path)
@@ -1111,10 +1118,7 @@ class TestChatSteering:
             await sent(window, "what resets?")
             await sent(window, "/retry")
             assert session.asked == ["what resets?", "what resets?"]
-            replies = [
-                e for e in user.find(kind=ui.markdown).elements if "chip" in e.content
-            ]
-            assert len(replies) == 1
+            assert len([r for r in replies(user) if "chip" in r]) == 1
             assert len(user.find(marker="source").elements) == 1
             assert len(window.chat_view.conversation.chat.turns) == 1
 
@@ -1139,15 +1143,12 @@ class TestChatSteering:
             await sent(window, "what resets?")
             await sent(window, "why does it reset?")
             await sent(window, "/retry")
-            await user.should_see("The question failed: Again.")
+            assert [r for r in replies(user) if "The question failed: Again." in r]
             await sent(window, "/retry")
-            await user.should_not_see("The question failed")
+            assert not [r for r in replies(user) if "The question failed" in r]
             turns = window.chat_view.conversation.chat.turns
             assert [t.question for t in turns] == ["what resets?", "why does it reset?"]
-            replies = [
-                e for e in user.find(kind=ui.markdown).elements if "chip" in e.content
-            ]
-            assert len(replies) == 2
+            assert len([r for r in replies(user) if "chip" in r]) == 2
 
         simulate(session, test, tmp_path)
 
@@ -1319,13 +1320,10 @@ class TestChatSteering:
         async def test(user: User, window: app.Window) -> None:
             await sent(window, "what resets?")
             await sent(window, "/retry")
-            await user.should_see("The question failed: The server is down.")
+            assert [r for r in replies(user) if "server is down." in r]
             await sent(window, "/retry")
-            await user.should_not_see("The question failed")
-            replies = [
-                e for e in user.find(kind=ui.markdown).elements if "chip" in e.content
-            ]
-            assert len(replies) == 1
+            assert not [r for r in replies(user) if "The question failed" in r]
+            assert len([r for r in replies(user) if "chip" in r]) == 1
             assert len(user.find(marker="source").elements) == 1
 
         simulate(session, test, tmp_path)
@@ -1627,7 +1625,7 @@ class TestRemote:
             first = server._chunks[0]
             server.text_of = lambda chunk: None
             with user:
-                window.chat_view.show_source(first)
+                window.chat_view.select_source(window.chat_view.turns[0].number, 0)
             assert ">server</span>" in window.chat_view.source_preview.content
             with user:
                 window.open_in_editor(first)

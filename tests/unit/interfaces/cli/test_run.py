@@ -270,7 +270,8 @@ class TestTheGuiStaysOutOfASearch:
                 "    run(['search', 'query', '--version'])\n"
                 "except SystemExit:\n"
                 "    pass\n"
-                "heavy = ('nicegui', 'tomlkit', 'webview', 'ish.interfaces.gui')\n"
+                "heavy = ('nicegui', 'tomlkit', 'webview', 'markdown2', "
+                "'ish.interfaces.gui')\n"
                 "print(*sorted(m for m in sys.modules if m.startswith(heavy)))",
             ],
             capture_output=True,

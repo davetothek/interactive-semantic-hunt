@@ -136,6 +136,15 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   side. The side read shows in its accent. A small button in the status
   line changes the side from every view. The Type and Label fields stay
   in Chat, and Search shows them as chips.
+- Chat in `ish gui` has three columns: the kept chats at the left with
+  New chat and `ctrl+n`, the chat, and the sources of one answer at the
+  right. Each citation is a chip that shows its source on hover and
+  selects it on a click. The panel lists the cited sources first, then
+  the ones read, and marks each new one. Below each answer, Open the
+  cited in the editor, Copy, and what the answer read, took, and cost.
+  Select a part of an answer, and Ask about this quotes it into the
+  question. Enter sends a question, and Shift+Enter writes a new line.
+  The history button is gone.
 - The setup of `ish gui` shows on its own at the first start, and
   Settings opens it again with Run the setup again.
 - The status line of `ish gui` shows a pill of how fresh the open tree
@@ -190,6 +199,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   the answer under way, such as `claude`, before they end. They left it
   running, and it spent the quota of the person. On Linux and macOS
   they also end so when the process that started them goes away.
+- A number in brackets right after a word, such as `x[2]` of a register,
+  no longer shows as a citation in `ish ask --render`, the chat of the
+  terminal, and the window. A citation follows a space or starts a line,
+  and a bracket in code stays code.
 - A chat that goes on with a kept chat keeps its earlier turns:
   `/resume N`, a kept chat of the window, and the `chat` tool with the
   id of a kept chat. Such a chat kept only its new turns, so the next

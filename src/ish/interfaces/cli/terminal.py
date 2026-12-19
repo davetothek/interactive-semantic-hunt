@@ -17,7 +17,13 @@ import os
 import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
 
-from ish.interfaces.format import WIDTH, SourceLine, SourceList, cell_width
+from ish.interfaces.format import (
+    WIDTH,
+    SourceLine,
+    SourceList,
+    cell_width,
+    mark_citations,
+)
 
 log = logging.getLogger(__name__)
 
@@ -36,9 +42,6 @@ _STAND_IN = "ish-file://"
 # A source of an answer: a footnote definition, or an item of a numbered
 # list of sources, that holds one link.
 _SOURCE = re.compile(r"^(?:\[\^(\d+)\]:|(\d+)\.) (\[[^\]\n]+\]\((\S+)\))$")
-# A code span, which stays as it is, or the marker of a source: a
-# footnote, or a number in brackets after a space, which is no link.
-_MARKER = re.compile(r"(`[^`\n]*`)|\[\^(\d+)\]|(?<!\S)\[(\d+)\](?!\()")
 
 # Spaces in a style at the end of a line, which Rich adds to fill the
 # width. A copied line would keep them.
@@ -579,10 +582,8 @@ def _prepared(
     lines = markdown.split("\n")
     urls = _urls(lines) if urls is None else urls
 
-    def marker(match: re.Match[str]) -> str:
-        if match[1]:
-            return match[1]
-        number = match[2] or match[3]
+    def marker(cited: int) -> str:
+        number = str(cited)
         if linked and number in urls:
             return f"[\\[{number}\\]]({urls[number]})"
         return f"\\[{number}\\]"
@@ -600,7 +601,7 @@ def _prepared(
             out.append((f"   {line.strip()}", True))
         else:
             in_source = False
-            out.append((_MARKER.sub(marker, line), False))
+            out.append((mark_citations(line, marker), False))
     return out
 
 
