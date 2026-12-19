@@ -20,7 +20,7 @@ import shlex
 import shutil
 import subprocess
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -28,12 +28,29 @@ from urllib.parse import unquote, urlsplit
 
 from ish.application.answer import Answer
 from ish.application.chat import Chat, Reading, Turn
+from ish.application.filters import Filters
 from ish.application.ports.chat_store import StoredChat
+from ish.application.ports.language_model import LanguageModelError
 from ish.domain.chunk import Chunk
 from ish.interfaces import chat_log
 from ish.interfaces.busy import Ticker
-from ish.interfaces.cli.terminal import MAX_WIDTH, grey, rendered, tui_theme
-from ish.interfaces.conversation import start_chat
+from ish.interfaces.cli.terminal import (
+    MAX_WIDTH,
+    fitted_footer,
+    grey,
+    rendered,
+    tui_theme,
+)
+from ish.interfaces.conversation import (
+    EDIT_CANCELLED,
+    STEERING,
+    command_of,
+    retried_question,
+    start_chat,
+    steer,
+    taken,
+    turn_usage,
+)
 from ish.interfaces.format import display_path, format_chat
 from ish.interfaces.log import resolve_color
 from ish.interfaces.python.session import Session
@@ -44,19 +61,51 @@ log = logging.getLogger("ish.cli")
 
 PROMPT = "ish> "
 
-COMMANDS = ("/more", "/sources", "/open", "/new", "/chats", "/resume", "/help", "/quit")
+# The prompt of the line that changes the last question.
+EDIT_PROMPT = "edit> "
+
+COMMANDS = (
+    "/more",
+    "/retry",
+    "/edit",
+    "/model",
+    "/type",
+    "/label",
+    "/under",
+    "/sources",
+    "/open",
+    "/new",
+    "/chats",
+    "/resume",
+    "/help",
+    "/quit",
+)
 
 HELP = """\
 Ask a question about the files, and ask again from the answer.
-  /more     the full answer of the last question, from what it read
-  /sources  the chunks the last answer read
-  /open N   open source N of the last reply in $EDITOR, or show its link
-  /new      forget the chat so far
-  /chats    the chats kept of this tree, the last first
-  /resume N go on with chat N of /chats
-  /quit     end the chat, as Ctrl-D does
+  /more        the full answer of the last question, from what it read
+  /retry       ask the last question again, with a new search
+  /edit        change the last question, and ask it in place of the last turn
+  /model NAME  answer with model NAME. /model alone names the choices
+  /type KIND   search only chunks of KIND. /type alone clears it
+  /label NAME  search only files with label NAME. /label alone clears it
+  /under PATH  search only paths that PATH matches. /under alone clears it
+  /sources     the chunks the last answer read
+  /open N      open source N of the last reply in $EDITOR, or show its link
+  /new         forget the chat so far, and keep the model and the filters
+  /chats       the chats kept of this tree, the last first
+  /resume N    go on with chat N of /chats
+  /quit        end the chat, as Ctrl-D does
+The prompt shows the filters. A kept chat keeps no model and no filter.
 Tab finishes a command.
 """
+
+
+def prompt_of(filters: Filters) -> str:
+    """Return the prompt of the chat, with the filters of the next searches."""
+    words = filters.words()
+    return f"ish {words}> " if words else PROMPT
+
 
 # Move up a line, to its start, and clear it, so a sent question can be
 # written again in grey where it was typed.
@@ -85,9 +134,8 @@ def _use_readline() -> None:
     A Python built on libedit, as uv installs it, reads its own syntax
     for a key binding and ignores the one of GNU readline.
     """
-    try:
-        import readline
-    except ImportError:
+    readline = _readline()
+    if readline is None:
         return
     readline.set_completer(
         lambda text, state: complete(text, state, readline.get_line_buffer())
@@ -190,6 +238,14 @@ class _Loop:
             text = self._drawn(text)
         sys.stdout.write(f"{text}\n\n")
         sys.stdout.flush()
+        # What the turn took, beside it, as ish ask shows it below an answer.
+        timing = self.session.settings.timing
+        usage = turn_usage(turn.answer, timing=timing)
+        if not timing and sys.stderr.isatty():
+            usage = fitted_footer(usage, shutil.get_terminal_size().columns)
+        if self.color:
+            usage = "\n".join(grey(line) for line in usage.split("\n"))
+        sys.stderr.write(f"{usage}\n\n")
 
     def _drawn(self, text: str) -> str:
         """Return the Markdown *text* drawn for the terminal, its sources grey."""
@@ -271,11 +327,39 @@ class _Loop:
         except OSError as exc:
             log.error("Cannot start %s: %s", editor, exc)
 
-    def sent(self, line: str) -> None:
+    def sent(self, line: str, prompt: str = PROMPT) -> None:
         """Write the question just sent again, in grey, where it was typed."""
         width = shutil.get_terminal_size().columns
-        rows = max(1, -(-(len(PROMPT) + len(line)) // width))
-        sys.stdout.write(_UP * rows + grey(PROMPT + line) + "\n")
+        rows = max(1, -(-(len(prompt) + len(line)) // width))
+        sys.stdout.write(_UP * rows + grey(prompt + line) + "\n")
+
+
+def _readline() -> Any:
+    """Return the `readline` module, or None on a system without it."""
+    try:
+        import readline
+    except ImportError:
+        return None
+    return readline
+
+
+def edited(read: Callable[[str], str], text: str, *, terminal: bool) -> str:
+    """Return the question *text* as the person changes it.
+
+    Show *text* first, always, so a person sees it whatever the line
+    shows. When input and output are both a *terminal*, the line starts
+    as *text* too, through GNU `readline`. libedit puts no text in the
+    line, so a Python built on it gets the shown text alone.
+    """
+    sys.stderr.write(f"Change the question: {text}\n")
+    module = _readline() if terminal else None
+    if module is None or _is_libedit(module):
+        return read(EDIT_PROMPT)
+    module.set_startup_hook(lambda: module.insert_text(text))
+    try:
+        return read(EDIT_PROMPT)
+    finally:
+        module.set_startup_hook()
 
 
 def on_a_terminal() -> bool:
@@ -294,7 +378,6 @@ def run(
     full: bool,
     terminal: bool,
     narrowing: Mapping[str, object] | None = None,
-    chosen: Mapping[str, Sequence[str]] | None = None,
     go_on: bool = False,
     follow_up: str = "",
     where: str = "tree",
@@ -326,7 +409,6 @@ def run(
             session,
             brief=False,
             narrowing=narrowing,
-            chosen=chosen,
             resumed=resumed,
             notice=notice,
             saved=saved,
@@ -361,7 +443,6 @@ def in_a_window(
     *,
     brief: bool,
     narrowing: Mapping[str, object] | None = None,
-    chosen: Mapping[str, Sequence[str]] | None = None,
     resumed: StoredChat | None = None,
     notice: str = "",
     saved: set[str] | None = None,
@@ -370,9 +451,9 @@ def in_a_window(
 ) -> int:
     """Run the chat of the TUI on *session* until the person quits it.
 
-    Return 130 when Ctrl-C ended it, and 0 for /quit or Ctrl-Q.
-    *chosen* holds the types and labels that start ticked. With
-    *resumed*, the window goes on with that kept chat. The window shows
+    Return 130 when Ctrl-C ended it, and 0 for /quit or Ctrl-Q. A type
+    or a label of *narrowing* starts ticked. With *resumed*, the window
+    goes on with that kept chat. The window shows
     *notice* when it opens, because it hides what stderr shows. Add the
     id of each chat the window keeps to *saved*.
     *tree* and *config* are where the settings came from, which the
@@ -384,7 +465,6 @@ def in_a_window(
         session,
         brief=brief,
         narrowing=narrowing,
-        chosen=chosen,
         theme=tui_theme(session.settings.tui_theme),
         resumed=resumed,
         notice=notice,
@@ -437,10 +517,11 @@ def converse(
     question. With *render*, stdout faces a person: show a full reply as
     the model writes it, and draw each reply, its sources in grey with
     *color*. The ``render`` setting off leaves the Markdown as it is.
-    Send the filters of *narrowing* with each question. A filter word in
-    a question still wins over them. With *resumed*, go on with that kept
-    chat, as ``/resume`` does. Add the id of each chat the store keeps to
-    *saved*.
+    Send the filters of *narrowing* with each question. A type, a label,
+    or a path of it starts as a filter of the chat, which its command
+    changes. A filter word in a question still wins over them. With
+    *resumed*, go on with that kept chat, as ``/resume`` does. Add the
+    id of each chat the store keeps to *saved*.
     """
     read = read_line or input
     terminal = sys.stdin.isatty() if terminal is None else terminal
@@ -450,6 +531,7 @@ def converse(
         log.error("%s", exc)
         return 1
     ticker: list[Ticker] = []
+    filters, rest = taken(narrowing)
 
     def ask(asked: str, reading: Reading, short: bool) -> Answer:
         stream = loop.stream
@@ -459,13 +541,14 @@ def converse(
             brief=short,
             reading=reading,
             **({"on_block": stream.block} if stream and not short else {}),
-            **(narrowing or {}),
+            **reading.narrowed(rest),
         )
 
     settings = session.settings
 
-    def start(prior: str = "", conversation: str = "") -> Chat:
+    def start(prior: str = "", conversation: str = "", now: Chat | None = None) -> Chat:
         # The models are built above, so a missing one ends the chat at once.
+        # A chat that takes the place of *now* keeps its model and filters.
         return start_chat(
             session,
             ask,
@@ -474,6 +557,8 @@ def converse(
             conversation=conversation,
             prepared=True,
             saved=saved,
+            filters=now.filters if now else filters,
+            model=now.model if now else "",
         )
 
     loop = _Loop(
@@ -488,7 +573,7 @@ def converse(
 
     def go_on(chosen: StoredChat) -> None:
         # Show the last answer as it was kept. No model reads it again.
-        loop.chat = start(chat_log.resumed(chosen), chosen.id)
+        loop.chat = start(chat_log.resumed(chosen), chosen.id, loop.chat)
         loop.cited = []
         sys.stdout.write(f"{chosen.turns[-1].answer}\n")
         sys.stderr.write(f"Going on with: {chosen.title}\n")
@@ -499,8 +584,9 @@ def converse(
     if resumed is not None:
         go_on(resumed)
     while True:
+        prompt = prompt_of(loop.chat.filters)
         try:
-            line = read(PROMPT).strip()
+            line = read(prompt).strip()
         except EOFError:
             sys.stdout.write("\n")
             return 0
@@ -512,7 +598,7 @@ def converse(
         if not line:
             continue
         if terminal and color:
-            loop.sent(line)
+            loop.sent(line, prompt)
         if not line.startswith("/"):
             loop.reply(
                 lambda question=line: loop.chat.ask(question),
@@ -521,11 +607,24 @@ def converse(
             )
             continue
         words = line.split()
-        word = words[0]
+        word, value = command_of(line)
         if word == "/quit":
             return 0
         if word == "/help":
             sys.stdout.write(HELP)
+        elif word in STEERING:
+            try:
+                sys.stderr.write(f"{steer(loop.chat, word, value)}\n")
+            except (ValueError, LanguageModelError) as exc:
+                sys.stderr.write(f"{exc}\n")
+        elif word == "/retry":
+            loop.reply(
+                loop.chat.retry,
+                question=retried_question(loop.chat),
+                full=not loop.chat.brief,
+            )
+        elif word == "/edit":
+            _edit(loop, read, terminal=terminal)
         elif word == "/new":
             loop.chat.new()
             loop.cited = []
@@ -553,6 +652,29 @@ def converse(
             loop.open(words)
         else:
             sys.stderr.write(f"{word} is no command of the chat. /help names them.\n")
+
+
+def _edit(loop: _Loop, read: Callable[[str], str], *, terminal: bool) -> None:
+    """Let the person change the last question, and answer it in place of its turn.
+
+    An empty line, Ctrl-C, or Ctrl-D cancels, and the last turn stays.
+    """
+    try:
+        question = loop.chat.last_question()
+    except LookupError as exc:
+        sys.stderr.write(f"{exc}\n")
+        return
+    try:
+        both = terminal and sys.stdout.isatty()
+        changed = edited(read, question, terminal=both).strip()
+    except (EOFError, KeyboardInterrupt):
+        changed = ""
+    if not changed:
+        sys.stderr.write(f"{EDIT_CANCELLED}\n")
+        return
+    loop.reply(
+        lambda: loop.chat.edit(changed), question=changed, full=not loop.chat.brief
+    )
 
 
 def _pick(listed: list[StoredChat], words: list[str]) -> StoredChat | None:

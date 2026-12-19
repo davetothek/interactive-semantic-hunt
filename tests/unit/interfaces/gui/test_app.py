@@ -178,6 +178,11 @@ class FakeSession:
     def prepare(self, brief: bool = False) -> None:
         pass
 
+    def models(self) -> tuple[str, ...]:
+        if getattr(self, "no_model", False):
+            raise LanguageModelError("No language model is set.")
+        return ("sonnet", "haiku")
+
     # No test keeps a chat unless it gives a store.
     place = "/tree"
 
@@ -1042,6 +1047,255 @@ class TestChat:
         simulate(FakeSession(), test, tmp_path)
 
 
+async def sent(window: app.Window, line: str) -> None:
+    """Send *line* from the field of the Chat view, as Enter sends it."""
+    window.chat_view.question.set_value(line)
+    await window.chat_view.ask()
+
+
+class TestChatSteering:
+    """/retry, /edit, /model, and the filter commands, in the Chat view."""
+
+    @staticmethod
+    def _session() -> tuple[FakeSession, list[dict]]:
+        session = FakeSession()
+        given: list[dict] = []
+        answer = answered([chunk("alpha")])
+
+        def ask(question: str, **kwargs: Any) -> Answer:
+            given.append(kwargs)
+            return answer(question, **kwargs)
+
+        session.answer = ask
+        return session, given
+
+    def test_retry_takes_the_place_of_the_last_turn(self, tmp_path: Path) -> None:
+        session, _given = self._session()
+
+        async def test(user: User, window: app.Window) -> None:
+            await sent(window, "what resets?")
+            await sent(window, "/retry")
+            assert session.asked == ["what resets?", "what resets?"]
+            replies = [
+                e for e in user.find(kind=ui.markdown).elements if "chip" in e.content
+            ]
+            assert len(replies) == 1
+            assert len(user.find(marker="source").elements) == 1
+            assert len(window.chat_view.conversation.chat.turns) == 1
+
+        simulate(session, test, tmp_path)
+
+    def test_retry_after_a_failed_answer_shows_a_new_turn(self, tmp_path: Path) -> None:
+        """The view replaced the turn before a failed answer, and lost it."""
+        session, _given = self._session()
+        answer = session.answer
+        failures = [None, RuntimeError("The server is down."), RuntimeError("Again.")]
+
+        def ask(question: str, **kwargs: Any) -> Answer:
+            failure = failures.pop(0) if failures else None
+            if failure is not None:
+                raise failure
+            assert answer is not None
+            return answer(question, **kwargs)
+
+        session.answer = ask
+
+        async def test(user: User, window: app.Window) -> None:
+            await sent(window, "what resets?")
+            await sent(window, "why does it reset?")
+            await sent(window, "/retry")
+            await user.should_see("The question failed: Again.")
+            await sent(window, "/retry")
+            await user.should_not_see("The question failed")
+            turns = window.chat_view.conversation.chat.turns
+            assert [t.question for t in turns] == ["what resets?", "why does it reset?"]
+            replies = [
+                e for e in user.find(kind=ui.markdown).elements if "chip" in e.content
+            ]
+            assert len(replies) == 2
+
+        simulate(session, test, tmp_path)
+
+    def test_retry_before_an_answer_says_so(self, tmp_path: Path) -> None:
+        session, _given = self._session()
+
+        async def test(user: User, window: app.Window) -> None:
+            await sent(window, "/retry")
+            await user.should_see("There is no answer yet. Ask a question first.")
+            assert session.asked == []
+
+        simulate(session, test, tmp_path)
+
+    def test_edit_puts_the_question_in_the_field_and_replaces_the_turn(
+        self, tmp_path: Path
+    ) -> None:
+        session, _given = self._session()
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            await sent(window, "what resets?")
+            with user:
+                await sent(window, "/edit")
+            assert view.question.value == "what resets?"
+            assert view.editing
+            await sent(window, "why does it reset?")
+            assert not view.editing
+            assert [t.question for t in view.conversation.chat.turns] == [
+                "why does it reset?"
+            ]
+            await user.should_not_see("what resets?")
+
+        simulate(session, test, tmp_path)
+
+    def test_esc_or_an_empty_line_cancels_an_edit(self, tmp_path: Path) -> None:
+        session, _given = self._session()
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            await sent(window, "what resets?")
+            with user:
+                await sent(window, "/edit")
+                view.cancel_edit()
+                assert (view.editing, view.question.value) == (False, "")
+                await sent(window, "/edit")
+                await sent(window, "")
+                assert not view.editing
+                # Esc with no edit under way changes nothing.
+                view.cancel_edit()
+            assert session.asked == ["what resets?"]
+
+        simulate(session, test, tmp_path)
+
+    def test_edit_before_an_answer_says_so(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                await sent(window, "/edit")
+            assert not window.chat_view.editing
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_model_chooses_the_model_of_the_next_questions(
+        self, tmp_path: Path
+    ) -> None:
+        session, given = self._session()
+
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                await sent(window, "/model")
+                await sent(window, "/model haiku")
+                await sent(window, "/model opus")
+            await sent(window, "what resets?")
+            assert given[0]["reading"].model == "haiku"
+
+        simulate(session, test, tmp_path)
+
+    def test_model_with_no_model_set_warns(self, tmp_path: Path) -> None:
+        session, _given = self._session()
+        session.no_model = True
+
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                await sent(window, "/model")
+            assert window.chat_view.conversation.chat.model == ""
+
+        simulate(session, test, tmp_path)
+
+    def test_a_filter_command_sets_the_filters_of_the_window(
+        self, tmp_path: Path
+    ) -> None:
+        session, given = self._session()
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            with user:
+                await sent(window, "/type doc")
+                await sent(window, "/under src/")
+                await sent(window, "/under (")
+                await sent(window, "/later")
+            assert window.types == ["doc"]
+            await user.should_see("Filters: type:doc under:src/", marker="chat-filters")
+            await sent(window, "what resets?")
+            assert (given[0]["type"], given[0]["under"]) == (("doc",), "src/")
+            with user:
+                await sent(window, "/type")
+            assert window.types == []
+            await user.should_see("Filters: under:src/", marker="chat-filters")
+            assert session.asked == ["what resets?"]
+
+        simulate(session, test, tmp_path)
+
+    def test_each_reply_shows_what_it_took(self, tmp_path: Path) -> None:
+        session, _given = self._session()
+
+        async def test(user: User, window: app.Window) -> None:
+            await sent(window, "what resets?")
+            await user.should_see("0.0 s · read 1 chunk", marker="usage")
+
+        simulate(session, test, tmp_path)
+
+    def test_a_kept_chat_goes_on_with_the_model_and_the_filters(
+        self, tmp_path: Path
+    ) -> None:
+        """A kept chat went on without the path that /under had set."""
+        from ish.adapters.chat_store import ChatFolder
+
+        session, given = self._session()
+        store = ChatFolder(tmp_path / "chats")
+        session.chat_store = lambda: store
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            with user:
+                await sent(window, "/model haiku")
+                await sent(window, "/type doc")
+                await sent(window, "/label hwe")
+                await sent(window, "/under src/")
+            await sent(window, "first?")
+            with user:
+                window.chat_view.resume(store.chats()[0])
+            await sent(window, "and?")
+            last = given[-1]
+            assert last["reading"].model == "haiku"
+            assert (last["type"], last["label"], last["under"]) == (
+                ("doc",),
+                ("hwe",),
+                "src/",
+            )
+
+        simulate(session, test, tmp_path)
+
+    def test_retry_drops_every_reply_of_the_turn_it_replaces(
+        self, tmp_path: Path
+    ) -> None:
+        """A failed retry left its question and its error beside the new turn."""
+        session, _given = self._session()
+        answer = session.answer
+        failures = [None, RuntimeError("The server is down."), None]
+
+        def ask(question: str, **kwargs: Any) -> Answer:
+            failure = failures.pop(0)
+            if failure is not None:
+                raise failure
+            assert answer is not None
+            return answer(question, **kwargs)
+
+        session.answer = ask
+
+        async def test(user: User, window: app.Window) -> None:
+            await sent(window, "what resets?")
+            await sent(window, "/retry")
+            await user.should_see("The question failed: The server is down.")
+            await sent(window, "/retry")
+            await user.should_not_see("The question failed")
+            replies = [
+                e for e in user.find(kind=ui.markdown).elements if "chip" in e.content
+            ]
+            assert len(replies) == 1
+            assert len(user.find(marker="source").elements) == 1
+
+        simulate(session, test, tmp_path)
+
+
 class FakeRemote:
     """Stand in for RemoteIsh: a server that finds by symbol."""
 
@@ -1458,8 +1712,8 @@ class TestFilters:
             window.types, window.labels = ["doc"], ["hwe"]
             window.chat_view.question.set_value("why?")
             await window.chat_view.ask()
-            assert seen[0]["type"] == ["doc"]
-            assert seen[0]["label"] == ["hwe"]
+            assert seen[0]["type"] == ("doc",)
+            assert seen[0]["label"] == ("hwe",)
 
         simulate(session, test, tmp_path)
 

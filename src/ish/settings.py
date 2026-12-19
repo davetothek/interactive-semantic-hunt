@@ -593,9 +593,10 @@ class Settings:
         metadata=_opt(
             OUTPUT,
             "Show the table of seconds and tokens, and the version, under a "
-            "rendered answer, in place of its one-line summary. A pipe "
-            "always gets the table.",
-            commands=("ask", REMOTE_ASK),
+            "rendered answer of ask, in place of its one-line summary. A pipe "
+            "of ask always gets the table. A chat shows the one-line summary "
+            "under each reply, on a pipe too, and the table with this option.",
+            commands=("ask", "chat", REMOTE_ASK, REMOTE_CHAT),
             action="boolean_optional",
         ),
     )

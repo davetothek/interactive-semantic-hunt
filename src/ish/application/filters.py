@@ -80,6 +80,21 @@ class Filters:
             parts.append(f"label: {' and '.join(self.label)}")
         return "   ".join(parts)
 
+    def words(self) -> str:
+        """Return the filters as the words a query writes them in, or an empty string.
+
+        ``parse_query()`` reads the words back to the same filters.
+        """
+        parts = []
+        if self.lang:
+            parts.append("lang:" + ",".join(self.lang))
+        if self.type:
+            parts.append("type:" + ",".join(self.type))
+        parts.extend(f"label:{group}" for group in self.label)
+        if self.under:
+            parts.append(f"under:{self.under}")
+        return " ".join(parts)
+
 
 def _words(group: str) -> tuple[str, ...]:
     """Return each word of *group*, a list joined by commas, once."""
