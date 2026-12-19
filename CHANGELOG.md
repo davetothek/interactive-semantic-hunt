@@ -11,6 +11,13 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 ### Added
 
 - `ish gui -v` logs the steps of the window, and `-vv` every detail.
+- The Chat view of the window hides and shows the list of the kept chats
+  and the panel of the sources, so the chat alone can take the width. A
+  button in the head of the chat, `ctrl+b`, and `ctrl+alt+b` do it, or
+  `cmd+b` and `cmd+alt+b` on macOS, and so does the command palette.
+  `gui_chat_list` and `gui_chat_sources` keep the choice in the config
+  file, as `gui_theme` keeps the theme. A citation chip shows the hidden
+  sources. `?` outside the question shows the keys of Chat.
 
 ### Fixed
 

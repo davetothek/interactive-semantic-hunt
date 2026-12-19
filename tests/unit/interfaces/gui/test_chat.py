@@ -20,6 +20,7 @@ from typing import Any
 import pytest
 from nicegui import ui
 from nicegui.testing.user import User
+from nicegui.testing.user_interaction import UserInteraction
 
 from ish.adapters.chat_store import ChatFolder
 from ish.application.answer import Answer, AnswerBlock, AnswerPart
@@ -27,7 +28,7 @@ from ish.application.ports.chat_store import StoredChat, StoredSource, StoredTur
 from ish.domain.chunk import Chunk
 from ish.interfaces import clipboard, updates
 from ish.interfaces.conversation import MAY_HAVE_CHANGED, NOT_READ_AGAIN, READ_AGAIN
-from ish.interfaces.gui import app, chat, theme
+from ish.interfaces.gui import app, chat, home, theme
 from ish.interfaces.python.session import Reread
 from ish.settings import Settings
 from tests.unit.interfaces.gui.test_app import (
@@ -1157,3 +1158,167 @@ class TestNoPageClipboardInTheWindow:
             assert page_clipboard(window.update_button.client) != []
 
         simulate(FakeSession(), test, tmp_path)
+
+
+def panel_key(user: User, window: app.Window, name: str) -> None:
+    """Send the event that the key of the side panel *name* sends from the page."""
+    layout = window.chat_view.keys.client.layout
+    UserInteraction(user, {layout}, None).trigger(chat.PANEL_EVENTS[name])
+
+
+class TestTheSidePanels:
+    """The kept chats and the sources hide and show, and the window keeps the choice."""
+
+    def test_a_button_hides_the_chats_and_the_config_file_keeps_it(
+        self, tmp_path: Path
+    ) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            button = user.find(marker="toggle-chats").elements.pop()
+            box = window.chat_view._boxes[chat.CHATS]
+            assert box.visible
+            assert button.props["aria-expanded"] == "true"
+            assert button.props["aria-controls"] == box.html_id
+            assert button.props["aria-label"] == "Chats"
+            user.find(marker="toggle-chats").click()
+            assert not box.visible
+            assert button.props["aria-expanded"] == "false"
+            assert not view.panel_shown(chat.CHATS)
+            assert "gui_chat_list = false" in (tmp_path / "config.toml").read_text()
+            # Settings shows what the file holds.
+            assert window.settings_view._widgets["gui_chat_list"].value is False
+            user.find(marker="toggle-chats").click()
+            assert box.visible
+            assert "gui_chat_list = true" in (tmp_path / "config.toml").read_text()
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_the_window_opens_with_the_panels_the_config_file_hides(
+        self, tmp_path: Path
+    ) -> None:
+        settings = Settings(gui_chat_list=False, gui_chat_sources=False)
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            assert not window.chat_view._boxes[chat.CHATS].visible
+            assert not window.chat_view._boxes[chat.SOURCES].visible
+            sources = user.find(marker="toggle-sources").elements.pop()
+            assert sources.props["aria-expanded"] == "false"
+
+        simulate(FakeSession(settings=settings), test, tmp_path)
+
+    def test_a_key_hides_and_shows_a_panel_while_chat_shows(
+        self, tmp_path: Path
+    ) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            panel_key(user, window, chat.SOURCES)
+            assert not view.panel_shown(chat.SOURCES)
+            assert "gui_chat_sources = false" in (tmp_path / "config.toml").read_text()
+            panel_key(user, window, chat.SOURCES)
+            assert view.panel_shown(chat.SOURCES)
+            # A key of Chat does nothing while another view shows.
+            window.tabs.set_value("search")
+            panel_key(user, window, chat.CHATS)
+            assert view.panel_shown(chat.CHATS)
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_a_key_does_nothing_while_a_dialog_is_open(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            with user:
+                view.show_keys()
+            panel_key(user, window, chat.CHATS)
+            assert view.panel_shown(chat.CHATS)
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_a_chip_shows_the_sources_the_person_hid(self, tmp_path: Path) -> None:
+        session = FakeSession(settings=Settings(gui_chat_sources=False))
+        session.answer = citing(chunk("alpha"))
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            await sent(window, "what resets?")
+            assert not view.panel_shown(chat.SOURCES)
+            user.find(marker="messages").trigger("click", token_of(view, 1))
+            assert view.panel_shown(chat.SOURCES)
+            assert window.chat_view._boxes[chat.SOURCES].visible
+            # A look at one source writes no choice.
+            assert not (tmp_path / "config.toml").exists()
+
+        simulate(session, test, tmp_path)
+
+    def test_settings_shows_or_hides_a_panel_at_once(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            field = window.settings_view._widgets["gui_chat_sources"]
+            field.set_value(False)
+            assert not window.chat_view.panel_shown(chat.SOURCES)
+            assert "gui_chat_sources = false" in (tmp_path / "config.toml").read_text()
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_a_config_file_that_cannot_be_written_says_why(
+        self, tmp_path: Path
+    ) -> None:
+        (tmp_path / "config.toml").write_text("this is = = not toml\n")
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            user.find(marker="toggle-chats").click()
+            await user.should_see("config.toml")
+            # The panel hides all the same, for this window.
+            assert not window.chat_view.panel_shown(chat.CHATS)
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_the_palette_hides_and_shows_each_panel(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            actions = {a.title: a for a in window.palette_actions()}
+            hide = actions["Hide the chats"]
+            assert hide.detail == f"Also {chat.CHATS_KEY} in Chat"
+            assert "Hide the sources" in actions
+            window.tabs.set_value("search")
+            hide.run()
+            assert window.tabs.value == "chat"
+            assert not window.chat_view.panel_shown(chat.CHATS)
+            actions = {a.title: a for a in window.palette_actions()}
+            assert "Show the chats" in actions
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_question_mark_shows_the_keys_of_chat(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            press(user, "?")
+            await user.should_see(marker="key-overlay")
+            await user.should_see(chat.CHATS_KEY, marker="key-overlay")
+            await user.should_see(chat.SOURCES_KEY, marker="key-overlay")
+            # A second ? opens no second dialog.
+            press(user, "?")
+            assert len(user.find(marker="key-overlay").elements) == 1
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_macos_takes_cmd_and_other_systems_ctrl(self) -> None:
+        assert chat.panel_keys("darwin") == ("cmd+b", "cmd+alt+b")
+        assert chat.panel_keys("linux") == ("ctrl+b", "ctrl+alt+b")
+
+    def test_the_key_of_the_sources_reads_the_place_of_the_letter(self) -> None:
+        """macOS writes another letter with alt, so the place of the key counts."""
+        script = home.key_script("ctrl+alt+b", "x", scope=".ish-chat-view")
+        assert "if (!event.ctrlKey || !event.altKey || event.metaKey" in script
+        assert 'event.code !== "KeyB"' in script
+        assert 'document.querySelector(".ish-chat-view")' in script
+        # AltGr types a letter, and Windows reports it as ctrl and alt.
+        assert 'event.getModifierState("AltGraph")) return;' in script
+        plain = home.key_script("ctrl+b", "x")
+        assert 'event.key.toLowerCase() !== "b"' in plain
+        assert "querySelector" not in plain

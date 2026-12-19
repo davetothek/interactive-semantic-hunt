@@ -29,7 +29,7 @@ from typing import Any
 from nicegui import background_tasks, ui
 from nicegui.events import GenericEventArguments
 
-from ish.interfaces.gui.home import SETUP, Home, dialog_open, reveal
+from ish.interfaces.gui.home import SETUP, Home, dialog_open, key_script, reveal
 
 # The groups of the list, in the order they show.
 TREES = "Open a tree"
@@ -57,24 +57,10 @@ def open_key(platform: str = sys.platform) -> str:
 def open_script(key: str) -> str:
     """Return the script that opens the palette on *key*, from anywhere in the page.
 
-    It catches the key before a text field does, so the key works in a
-    field too. The browser keeps the key for its own search field unless
-    the page takes it. A key that an input method composes is left alone.
+    The browser keeps the key for its own search field unless the page
+    takes it, as ``key_script()`` does.
     """
-    modifier, other = (
-        ("metaKey", "ctrlKey") if key == "cmd+k" else ("ctrlKey", "metaKey")
-    )
-    return f"""
-<script>
-document.addEventListener("keydown", (event) => {{
-  if (event.isComposing || event.keyCode === 229) return;
-  if (!event.{modifier} || event.{other} || event.altKey || event.shiftKey) return;
-  if (event.key.toLowerCase() !== "k") return;
-  event.preventDefault();
-  emitEvent("{OPEN_EVENT}");
-}}, true);
-</script>
-"""
+    return key_script(key, OPEN_EVENT)
 
 
 # The key that opens the palette here.

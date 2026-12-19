@@ -33,6 +33,7 @@ import html
 import logging
 import re
 import secrets
+import sys
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -79,7 +80,15 @@ from ish.interfaces.format import (
     mark_citations,
     source_list,
 )
-from ish.interfaces.gui.home import Home, dialog_open, needs_login, reveal
+from ish.interfaces.gui.home import (
+    Home,
+    dialog_open,
+    key_script,
+    keys_dialog,
+    needs_login,
+    reveal,
+)
+from ish.interfaces.gui.palette import OPEN_KEY
 from ish.interfaces.gui.theme import CODE_CLASS
 from ish.interfaces.results import lines_of
 from ish.interfaces.worker import DaemonWorker
@@ -253,6 +262,46 @@ TIP_SCRIPT = """
 
 # The widest a tip grows, in pixels, in a column wide enough for it.
 TIP_WIDTH = 420
+
+
+def panel_keys(platform: str = sys.platform) -> tuple[str, str]:
+    """Return the keys that hide or show the chats and the sources on *platform*.
+
+    The keys are those of the side bars of VS Code. macOS keeps ``ctrl+b``
+    to move back a letter in a text field, so the keys take ``cmd`` there,
+    as the key of the palette does.
+    """
+    held = "cmd" if platform == "darwin" else "ctrl"
+    return f"{held}+b", f"{held}+alt+b"
+
+
+CHATS_KEY, SOURCES_KEY = panel_keys()
+
+# The option that keeps each side panel, the global event of its key,
+# what its button and the palette call it, and the icon of its button
+# while the panel is hidden and while it shows.
+CHATS, SOURCES = "gui_chat_list", "gui_chat_sources"
+PANEL_EVENTS = {CHATS: "ish-chat-list", SOURCES: "ish-chat-sources"}
+PANEL_ACTIONS = {
+    CHATS: ("chats", CHATS_KEY, "view_sidebar"),
+    SOURCES: ("sources", SOURCES_KEY, "vertical_split"),
+}
+PANEL_ICONS = {
+    CHATS: {False: "last_page", True: "first_page"},
+    SOURCES: {False: "first_page", True: "last_page"},
+}
+
+# The keys of the view, which ``?`` shows outside the question field.
+KEYS: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("Enter",), "send the question"),
+    (("Shift+Enter",), "a new line in the question"),
+    (("ctrl+n",), "a new chat"),
+    ((CHATS_KEY,), "hide or show the chats"),
+    ((SOURCES_KEY,), "hide or show the sources"),
+    ((OPEN_KEY,), "commands"),
+    (("Esc",), "cancel /edit"),
+    (("?",), "keys"),
+)
 
 # The commands of the Chat view.
 COMMANDS = (*REPLACING, *STEERING, *KEEPING)
@@ -566,6 +615,12 @@ class ChatView:
         self._kept_round = 0
         # The loop of the window, which a title from its thread goes to.
         self._loop: asyncio.AbstractEventLoop | None = None
+        # Whether each side panel shows, by the option that keeps it, with
+        # its box and the button that hides or shows it.
+        self._shown: dict[str, bool] = {CHATS: True, SOURCES: True}
+        self._boxes: dict[str, Any] = {}
+        self._toggles: dict[str, Any] = {}
+        self._tips: dict[str, Any] = {}
 
     # ------------------------------------------------------------------
     # Layout
@@ -574,6 +629,10 @@ class ChatView:
     def build(self) -> None:
         """Add the widgets of the view to the page."""
         ui.add_body_html(QUOTE_SCRIPT)
+        for name, event in PANEL_EVENTS.items():
+            key = PANEL_ACTIONS[name][1]
+            ui.add_body_html(key_script(key, event, scope=".ish-chat-view"))
+            ui.on(event, lambda n=name: self._panel_key(n))
         ui.add_body_html(TIP_SCRIPT.replace("TIP_WIDTH", str(TIP_WIDTH)))
         self.keys = ui.keyboard(on_key=self.on_key).mark("chat-keys")
         with ui.row().classes("w-full h-full no-wrap gap-0 ish-chat-view"):
@@ -597,6 +656,9 @@ class ChatView:
         )
         self.quote_button.on("click", self._quote_clicked, js_handler=QUOTE_CLICK)
         self.home.source_texts.clear()
+        settings = self.home.session.settings
+        self.show_panel(CHATS, settings.gui_chat_list)
+        self.show_panel(SOURCES, settings.gui_chat_sources)
         self._show_head()
         self._show_sources()
         self._draw_chats()
@@ -607,7 +669,9 @@ class ChatView:
             ui.column()
             .classes("h-full no-wrap shrink-0 ish-chats")
             .props('role=navigation aria-label="Chats"')
+            .mark("chats-panel") as box
         ):
+            self._boxes[CHATS] = box
             with (
                 ui.button(on_click=self.new_chat)
                 .props("outline no-caps")
@@ -622,6 +686,7 @@ class ChatView:
 
     def _build_head(self) -> None:
         with ui.row().classes("w-full items-center no-wrap ish-chat-head"):
+            self._toggle_button(CHATS)
             with (
                 ui.label("")
                 .classes("ish-chat-title ish-line")
@@ -633,6 +698,19 @@ class ChatView:
             self.model_label = (
                 ui.label("").classes("ish-muted text-xs shrink-0").mark("chat-model")
             )
+            self._toggle_button(SOURCES)
+
+    def _toggle_button(self, name: str) -> None:
+        """Add the button that hides or shows the side panel that *name* keeps."""
+        thing = PANEL_ACTIONS[name][0]
+        with (
+            ui.button(on_click=lambda: self.toggle_panel(name))
+            .props(f'flat round dense aria-label="{thing.capitalize()}"')
+            .classes("shrink-0 ish-panel-toggle")
+            .mark(f"toggle-{thing}") as button
+        ):
+            self._tips[name] = ui.tooltip("")
+        self._toggles[name] = button
 
     def _build_composer(self) -> None:
         with ui.column().classes("w-full ish-composer-box"):
@@ -674,7 +752,9 @@ class ChatView:
             ui.column()
             .classes("h-full no-wrap gap-0 shrink-0 ish-sources")
             .props('role=complementary aria-label="Sources"')
+            .mark("sources-panel") as box
         ):
+            self._boxes[SOURCES] = box
             with ui.row().classes("w-full items-center no-wrap ish-sources-head"):
                 ui.label("Sources").classes("ish-sources-title")
                 self.cited_count = (
@@ -686,6 +766,43 @@ class ChatView:
             self.source_list = (
                 ui.column().classes("w-full no-wrap ish-source-cards").mark("sources")
             )
+
+    # ------------------------------------------------------------------
+    # The side panels
+    # ------------------------------------------------------------------
+
+    def panel_shown(self, name: str) -> bool:
+        """Return True while the side panel that option *name* keeps shows."""
+        return self._shown[name]
+
+    def show_panel(self, name: str, shown: bool) -> None:
+        """Show or hide the side panel that option *name* keeps.
+
+        Its button names the panel it controls, says whether the panel
+        shows, and names the key that does the same.
+        """
+        self._shown[name] = shown
+        box, button = self._boxes[name], self._toggles[name]
+        box.set_visibility(shown)
+        thing, key, _icon = PANEL_ACTIONS[name]
+        button.props(
+            f"icon={PANEL_ICONS[name][shown]} "
+            f"aria-expanded={'true' if shown else 'false'} "
+            f"aria-controls={box.html_id}"
+        )
+        self._tips[name].set_text(f"{'Hide' if shown else 'Show'} the {thing} · {key}")
+
+    def toggle_panel(self, name: str) -> None:
+        """Hide or show the side panel that option *name* keeps, and keep the choice."""
+        shown = not self._shown[name]
+        self.show_panel(name, shown)
+        self.home.save_option(name, shown)
+
+    def _panel_key(self, name: str) -> None:
+        """Answer the key of a side panel, while Chat shows and no dialog is open."""
+        if self.home.tabs.value != "chat" or dialog_open(self.keys.client):
+            return
+        self.toggle_panel(name)
 
     # ------------------------------------------------------------------
     # The head and the kept chats
@@ -1143,6 +1260,11 @@ class ChatView:
         shown = self._turn(number)
         if shown is None or not 0 <= index < len(shown.sources):
             return
+        if not self._shown[SOURCES]:
+            # A chip shows its source in the panel that the person hid.
+            # The config file keeps the choice: a look at one source
+            # changes no choice.
+            self.show_panel(SOURCES, True)
         if (self.panel_turn, self.selected) == (number, index):
             return
         self.panel_turn, self.selected = number, index
@@ -1299,18 +1421,25 @@ class ChatView:
     # ------------------------------------------------------------------
 
     def on_key(self, event: KeyEventArguments) -> None:
-        """Start a new chat on ``ctrl+n``, while Chat shows and no dialog is open.
+        """Answer a key outside a text field, while Chat shows and no dialog is open.
 
-        The question field takes ``ctrl+n`` itself, because the keyboard
+        ``ctrl+n`` starts a new chat, and ``?`` shows the keys. The
+        question field takes ``ctrl+n`` itself, because the keyboard
         element ignores a key while a field has the focus.
         """
         if not event.action.keydown or self.home.tabs.value != "chat":
             return
-        if not (event.modifiers.ctrl and event.key.name == "n"):
-            return
         if dialog_open(self.keys.client):
             return
-        self.new_chat()
+        modifiers = event.modifiers
+        if modifiers.ctrl and event.key.name == "n":
+            self.new_chat()
+        elif event.key.name == "?" and not (modifiers.ctrl or modifiers.alt):
+            self.show_keys()
+
+    def show_keys(self) -> None:
+        """Show every key of the view in a dialog, which Esc closes."""
+        keys_dialog(KEYS, "? shows the keys while the question has no focus.")
 
     # ------------------------------------------------------------------
     # Kept chats and a new chat

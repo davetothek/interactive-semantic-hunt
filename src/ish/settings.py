@@ -724,6 +724,26 @@ class Settings:
             choices=["ish", "gruvbox", "solarized", "nord", "catppuccin"],
         ),
     )
+    gui_chat_list: bool = field(
+        default=True,
+        metadata=_opt(
+            WINDOW,
+            "Show the kept chats at the left of the Chat view of the GUI. "
+            "ctrl+b, or cmd+b on macOS, hides or shows them, and the GUI "
+            "keeps the choice here.",
+            action="boolean_optional",
+        ),
+    )
+    gui_chat_sources: bool = field(
+        default=True,
+        metadata=_opt(
+            WINDOW,
+            "Show the sources of an answer at the right of the Chat view of "
+            "the GUI. ctrl+alt+b, or cmd+alt+b on macOS, hides or shows them, "
+            "and the GUI keeps the choice here.",
+            action="boolean_optional",
+        ),
+    )
     gui_code_style: str = field(
         default="",
         metadata=_opt(

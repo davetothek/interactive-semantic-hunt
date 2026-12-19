@@ -1202,6 +1202,8 @@ light. `gui_theme` keeps the choice. `gui_scheme` chooses the colors:
 `solarized`, `nord`, or `catppuccin`. `gui_code_style` names a
 Pygments style for the code, such as `monokai`. Empty takes the code
 colors of the scheme. Settings changes all three at once.
+`gui_chat_list` and `gui_chat_sources` show or hide the two side panels
+of Chat.
 
 The switch "This machine | server" beside the query of Search changes
 between this machine and the server that `remote` names. The button at
@@ -1339,6 +1341,15 @@ cite. A source that no earlier answer of the chat read is marked new.
 A click on a source shows its text, and Open opens it in the editor. A
 link in an answer shows as text, so no click leads the window away.
 
+The buttons at the two ends of the head of the chat hide or show the
+kept chats and the sources, so the chat alone can take the width.
+`ctrl+b` does it for the kept chats and `ctrl+alt+b` for the sources, in
+the question field too, or `cmd+b` and `cmd+alt+b` on macOS. The
+command palette offers both. `gui_chat_list` and `gui_chat_sources` keep
+the choice in the config file, and Settings changes them too. A click on
+a citation chip shows the sources while they are hidden. `?` outside the
+question shows the keys of Chat.
+
 A kept chat keeps where each source is, not its text. When you open a
 kept chat, a click on a source reads its lines again: from the file for
 a tree of this machine, and from the server for a tree of a server. A
@@ -1361,7 +1372,8 @@ window. The palette lists three groups:
   reads the server. The server reads the server, as the switch does.
   The side the window reads already changes nothing, so a chat goes on.
 - **Commands**: search the server or this machine, refresh this tree,
-  add a tree, show the status of each tree, start a new chat, and use
+  add a tree, show the status of each tree, hide or show the kept chats
+  and the sources of Chat, start a new chat, and use
   the theme of the system, the dark theme, or the light theme. Each
   command does what its button or key does. Refresh nudges the `ish
   serve` that keeps the tree, as the Refresh of Trees does. On the
