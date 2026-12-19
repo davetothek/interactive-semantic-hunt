@@ -12,6 +12,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 - `ish gui -v` logs the steps of the window, and `-vv` every detail.
 
+### Fixed
+
+- With `-vv`, the log names each config file once, and again only when its options change. A refresh reads the file beside each tree again, and the log named it on every read.
+
 ## 0.21.0 - 2026-12-19
 
 ### Added

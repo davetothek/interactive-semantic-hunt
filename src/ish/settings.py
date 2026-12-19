@@ -1667,8 +1667,23 @@ def _file_options(path: Path) -> Mapping[str, Any]:
     except tomllib.TOMLDecodeError as exc:
         raise ConfigError(f"Cannot parse {path}: {exc}") from exc
 
-    log.debug("Read config from %s", path)
+    _log_read(path, raw)
     return _options_in(path, raw)
+
+
+# The config files already logged, with the options each held. A refresh
+# reads the file beside each tree again, so the log names a file once,
+# and again only when its options change.
+_LOGGED: dict[Path, str] = {}
+
+
+def _log_read(path: Path, raw: Mapping[str, Any]) -> None:
+    """Log the first read of *path*, and each read after its options changed."""
+    seen = repr(raw)
+    if _LOGGED.get(path) == seen:
+        return
+    _LOGGED[path] = seen
+    log.debug("Read config from %s", path)
 
 
 # Options that a file in a tree may not set. A tree that names the
