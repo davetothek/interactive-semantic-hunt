@@ -4,6 +4,7 @@ import json
 import logging
 import subprocess
 import sys
+import uuid
 import zlib
 from pathlib import Path
 
@@ -274,9 +275,10 @@ class TestTheChildCommand:
 def test_no_process_outlives_a_stopped_child() -> None:
     """The child starts a process that holds the pipes, as docling's workers do.
 
-    The process group of the child is gone after the timeout.
+    The process group of the child is gone after the timeout. The marker is
+    unique to this run, so a second suite on the machine cannot match it.
     """
-    marker = "ish-test-grandchild-marker"
+    marker = f"ish-test-grandchild-{uuid.uuid4().hex}"
     hang = (
         "import subprocess, sys, time\n"
         "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)', "
