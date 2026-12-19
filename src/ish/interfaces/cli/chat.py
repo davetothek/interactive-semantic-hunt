@@ -17,7 +17,7 @@ each a link to its file at its lines.
 import logging
 import shutil
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -41,11 +41,18 @@ from ish.interfaces.conversation import (
     EDIT_CANCELLED,
     STEERING,
     command_of,
+    export,
+    fork,
+    forked_line,
+    pin,
     retried_question,
     start_chat,
     steer,
+    steering_words,
     taken,
     turn_usage,
+    unpin,
+    why,
 )
 from ish.interfaces.format import display_path, format_chat
 from ish.interfaces.log import resolve_color
@@ -68,11 +75,16 @@ COMMANDS = (
     "/type",
     "/label",
     "/under",
+    "/pin",
+    "/unpin",
+    "/why",
     "/sources",
     "/open",
     "/new",
     "/chats",
     "/resume",
+    "/fork",
+    "/export",
     "/help",
     "/quit",
 )
@@ -86,20 +98,27 @@ Ask a question about the files, and ask again from the answer.
   /type KIND   search only chunks of KIND. /type alone clears it
   /label NAME  search only files with label NAME. /label alone clears it
   /under PATH  search only paths that PATH matches. /under alone clears it
+  /pin N       read source N of the last answer in each next answer.
+               /pin alone names the pins
+  /unpin       let the search alone choose what each answer reads
+  /why         why the last answer read each source: score, slot, rerank
   /sources     the chunks the last answer read
   /open N      open source N in your editor, or show its link
   /new         forget the chat so far, and keep the model and the filters
   /chats       the chats kept of this tree, the last first
   /resume N    go on with chat N of /chats
+  /fork N      go on with a new chat that keeps turns 1 to N of this one
+  /export [md|json] [PATH]
+               write the chat with the path and lines of its sources
   /quit        end the chat, as Ctrl-D does
-The prompt shows the filters. A kept chat keeps no model and no filter.
-Tab finishes a command.
+The prompt shows the filters and the pins. A kept chat keeps no model,
+no filter, and no pin. Tab finishes a command.
 """
 
 
-def prompt_of(filters: Filters) -> str:
-    """Return the prompt of the chat, with the filters of the next searches."""
-    words = filters.words()
+def prompt_of(filters: Filters, pins: Sequence[Chunk] = ()) -> str:
+    """Return the prompt of the chat, with the filters and the pins of the next."""
+    words = steering_words(filters, pins)
     return f"ish {words}> " if words else PROMPT
 
 
@@ -236,7 +255,7 @@ class _Loop:
         sys.stdout.flush()
         # What the turn took, beside it, as ish ask shows it below an answer.
         timing = self.session.settings.timing
-        usage = turn_usage(turn.answer, timing=timing)
+        usage = turn_usage(turn.answer, timing=timing, unread=turn.unread)
         if not timing and sys.stderr.isatty():
             usage = fitted_footer(usage, shutil.get_terminal_size().columns)
         if self.color:
@@ -516,7 +535,8 @@ def converse(
 
     def start(kept: StoredChat | None = None, now: Chat | None = None) -> Chat:
         # The models are built above, so a missing one ends the chat at once.
-        # A chat that takes the place of *now* keeps its model and filters.
+        # A chat that takes the place of *now* keeps its model, filters, and
+        # pins.
         return start_chat(
             session,
             ask,
@@ -526,6 +546,7 @@ def converse(
             saved=saved,
             filters=now.filters if now else filters,
             model=now.model if now else "",
+            pins=now.pins if now else (),
         )
 
     loop = _Loop(
@@ -543,7 +564,7 @@ def converse(
         loop.chat = start(chosen, loop.chat)
         loop.cited = []
         sys.stdout.write(f"{chosen.turns[-1].answer}\n")
-        sys.stderr.write(f"Going on with: {chosen.title}\n")
+        sys.stderr.write(f"Going on with: {chosen.name}\n")
 
     if terminal:
         _use_readline()
@@ -551,7 +572,7 @@ def converse(
     if resumed is not None:
         go_on(resumed)
     while True:
-        prompt = prompt_of(loop.chat.filters)
+        prompt = prompt_of(loop.chat.filters, loop.chat.pins)
         try:
             line = read(prompt).strip()
         except EOFError:
@@ -613,6 +634,8 @@ def converse(
                 sys.stderr.write("Name a chat by its number in /chats: /resume N\n")
             else:
                 go_on(chosen)
+        elif word in ("/pin", "/unpin", "/why", "/fork", "/export"):
+            _keeping(loop, word, value, go_on)
         elif word == "/sources":
             loop.sources()
         elif word == "/open":
@@ -642,6 +665,34 @@ def _edit(loop: _Loop, read: Callable[[str], str], *, terminal: bool) -> None:
     loop.reply(
         lambda: loop.chat.edit(changed), question=changed, full=not loop.chat.brief
     )
+
+
+def _keeping(
+    loop: _Loop, word: str, value: str, go_on: Callable[[StoredChat], None]
+) -> None:
+    """Run a command that keeps or reuses the chat, through ``conversation.py``.
+
+    ``/why`` lists on stdout, as ``/sources`` does. The others say what
+    they did on stderr. ``/fork`` goes on with the new chat.
+    """
+    session = loop.session
+    files = session.files
+    try:
+        if word == "/pin":
+            sys.stderr.write(f"{pin(loop.chat, loop.cited, value, files)}\n")
+        elif word == "/unpin":
+            sys.stderr.write(f"{unpin(loop.chat)}\n")
+        elif word == "/why":
+            reasons = why(loop.chat, loop.cited, files, session.kind_of)
+            sys.stdout.write(f"{reasons}\n")
+        elif word == "/fork":
+            kept = fork(session, loop.chat, value)
+            go_on(kept)
+            sys.stderr.write(f"{forked_line(kept)}\n")
+        else:
+            sys.stderr.write(f"{export(session, loop.chat, value)}\n")
+    except (LookupError, ValueError) as exc:
+        sys.stderr.write(f"{exc}\n")
 
 
 def _pick(listed: list[StoredChat], words: list[str]) -> StoredChat | None:

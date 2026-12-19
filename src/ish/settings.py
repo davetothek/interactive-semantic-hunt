@@ -1019,6 +1019,16 @@ class Settings:
             action="boolean_optional",
         ),
     )
+    chat_titles: bool = field(
+        default=True,
+        metadata=_opt(
+            ANSWERS,
+            "Let the rerank model write a short title for each kept chat, in "
+            "one call after its first answer. Off, or with no rerank model, the "
+            "first question names the chat.",
+            action="boolean_optional",
+        ),
+    )
     ask_actions: bool = field(
         default=False,
         metadata=_opt(

@@ -29,6 +29,7 @@ from ish.application.ports.language_model import (
     Reply,
     Selection,
     Source,
+    Title,
     Verdicts,
 )
 
@@ -186,6 +187,13 @@ class AnthropicLanguageModel:
             _grounded.query_prompt(question, history),
         )
         return _grounded.parse_query(text, self.model_name, read, wrote)
+
+    def title(self, turn: str) -> Title:
+        """Write the title of a chat, with structured output."""
+        text, read, wrote = self._structured(
+            self._prompts.title, _grounded.TITLE_SCHEMA, _grounded.title_prompt(turn)
+        )
+        return _grounded.parse_title(text, self.model_name, read, wrote)
 
     def _post(self, payload: dict[str, object]) -> dict:
         """Send one request and return the decoded reply."""

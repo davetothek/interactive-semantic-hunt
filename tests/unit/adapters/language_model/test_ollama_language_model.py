@@ -246,6 +246,27 @@ class TestCheck:
         assert verdicts == Verdicts(("implied",), 40, 5)
 
 
+class TestTitle:
+    def test_title_sends_the_title_schema(self, recorder) -> None:
+        recorder.reply = {
+            "message": {"content": '{"title": "\\"Watchdog reset\\"."}'},
+            "prompt_eval_count": 25,
+            "eval_count": 4,
+        }
+        title = _model().title("Q: watchdog\nA: It resets.")
+        body = json.loads(recorder.requests[0][0].data)
+        assert body["format"] == _grounded.TITLE_SCHEMA
+        assert body["messages"][0]["content"] == PROMPTS.title
+        assert body["messages"][1]["content"] == _grounded.title_prompt(
+            "Q: watchdog\nA: It resets."
+        )
+        assert (title.text, title.input_tokens, title.output_tokens) == (
+            "Watchdog reset",
+            25,
+            4,
+        )
+
+
 class TestQuery:
     def test_query_sends_the_query_schema(self, recorder) -> None:
         recorder.reply = {

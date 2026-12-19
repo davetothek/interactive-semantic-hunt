@@ -1141,6 +1141,12 @@ class TestQueryFor:
             self.asked.append((question, history))
             return Query(f"{self.model_name}: {question}", input_tokens=9)
 
+        def title(self, turn):
+            from ish.application.ports.language_model import Title
+
+            self.asked.append(("title", turn))
+            return Title(f"{self.model_name} title", input_tokens=9)
+
     def test_the_rerank_model_writes_it(self, project: Path, monkeypatch) -> None:
         answer, rerank = self.Writer("answer"), self.Writer("rerank")
         monkeypatch.setattr(bootstrap, "build_language_model", lambda s, **_: answer)
@@ -1157,6 +1163,57 @@ class TestQueryFor:
         monkeypatch.setattr(bootstrap, "build_reranker", lambda s: None)
         with Ish(project, settings=Settings(no_cache=True, git=False)) as ish:
             assert ish.query_for("and it?", "Q: a") == "answer: and it?"
+
+
+class TestTheTitleOfAChat:
+    """The rerank model alone writes the title of a chat, in one call."""
+
+    @staticmethod
+    def _turn():
+        from ish.application.answer import Answer
+        from ish.application.chat import Turn
+
+        return Turn("why?", Answer(parts=(), covered=False, sources=()), "why?", True)
+
+    def test_the_rerank_model_writes_it(self, project: Path, monkeypatch) -> None:
+        answer, rerank = TestQueryFor.Writer("answer"), TestQueryFor.Writer("rerank")
+        monkeypatch.setattr(bootstrap, "build_language_model", lambda s, **_: answer)
+        monkeypatch.setattr(bootstrap, "build_reranker", lambda s: rerank)
+        with Ish(project, settings=Settings(no_cache=True, git=False)) as ish:
+            ish.prepare(brief=True)
+            assert ish.title(self._turn()) == "rerank title"
+            # A brief chat builds no full answer model for its title.
+            assert list(ish._models) == [True]
+        assert answer.asked == []
+        assert rerank.asked == [("title", "Q: why?\nA: The sources do not cover it.")]
+
+    def test_the_title_has_a_rerank_model_of_its_own(
+        self, project: Path, monkeypatch
+    ) -> None:
+        """The thread of a title shared the rerank instance that claude-cli changes."""
+        built: list[TestQueryFor.Writer] = []
+
+        def build(settings):
+            built.append(TestQueryFor.Writer(f"rerank{len(built)}"))
+            return built[-1]
+
+        answer = TestQueryFor.Writer("answer")
+        monkeypatch.setattr(bootstrap, "build_language_model", lambda s, **_: answer)
+        monkeypatch.setattr(bootstrap, "build_reranker", build)
+        with Ish(project, settings=Settings(no_cache=True, git=False)) as ish:
+            ish.prepare()
+            assert ish.title(self._turn()) == "rerank1 title"
+            assert ish.title(self._turn()) == "rerank1 title"
+        assert [w.model_name for w in built] == ["rerank0", "rerank1"]
+        assert built[0].asked == []
+
+    def test_no_rerank_model_writes_none(self, project: Path, monkeypatch) -> None:
+        answer = TestQueryFor.Writer("answer")
+        monkeypatch.setattr(bootstrap, "build_language_model", lambda s, **_: answer)
+        monkeypatch.setattr(bootstrap, "build_reranker", lambda s: None)
+        with Ish(project, settings=Settings(no_cache=True, git=False)) as ish:
+            assert ish.title(self._turn()) == ""
+        assert answer.asked == []
 
 
 class TestAChatChoosesAModel:

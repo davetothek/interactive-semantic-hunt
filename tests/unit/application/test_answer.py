@@ -1097,3 +1097,38 @@ class TestAConversation:
         numbers = SourceNumbers()
         a, b = make_chunk("a"), make_chunk("b")
         assert (numbers.of(a), numbers.of(b), numbers.of(a)) == ("1", "2", "1")
+
+
+class TestAPinnedChunk:
+    """A chat pins a source, and each next answer reads it, whatever it finds."""
+
+    def test_a_pin_reads_first_past_the_choice_of_the_rerank(self) -> None:
+        a, b, pinned = (
+            make_chunk("a", "A text"),
+            make_chunk("b", "B text"),
+            make_chunk("pinned", "Pinned text"),
+        )
+        model = FakeModel()
+        result = AnswerQuestion(
+            search=searching(a, b),
+            model=model,
+            reranker=FakeReranker(("2",)),
+            pinned=(pinned,),
+        ).answer("q")
+        assert [s.text for s in model.calls[0][1]] == ["Pinned text", "B text"]
+        assert result.sources == (pinned, b)
+
+    def test_a_pin_the_search_found_too_reads_once(self) -> None:
+        a, b = make_chunk("a", "A text"), make_chunk("b", "B text")
+        result = AnswerQuestion(
+            search=searching(a, b), model=FakeModel(), pinned=(b,)
+        ).answer("q")
+        assert result.sources == (b, a)
+
+    def test_a_pin_reads_when_the_search_finds_nothing(self) -> None:
+        pinned = make_chunk("pinned", "Pinned text")
+        result = AnswerQuestion(
+            search=searching(), model=FakeModel(), pinned=(pinned,)
+        ).answer("q")
+        assert result.covered
+        assert result.sources == (pinned,)

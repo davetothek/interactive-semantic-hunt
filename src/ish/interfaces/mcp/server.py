@@ -1439,9 +1439,10 @@ def chats_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
         description=(
             "List the chats this machine kept of a tree, the one updated "
             "last first: 'chat', the id that chat takes to go on with it, "
-            "'title', 'questions', 'started', and 'updated'. With 'chat', "
-            "return that chat in full: each question, its answer as "
-            "Markdown, and its sources."
+            "'title', 'questions', 'started', and 'updated'. A title is the "
+            "one the rerank model wrote after the first answer, else the "
+            "first question. With 'chat', return that chat in full: each "
+            "question, its answer as Markdown, and its sources."
         ),
         schema={
             "type": "object",
@@ -1553,9 +1554,18 @@ COMMAND_DESCRIPTION = (
     "'model'. With no 'chat', it checks the value and keeps no chat: "
     "send it again with the first question. A command that steers "
     "with a 'question' runs first, and the answer uses what it set. "
-    "'/edit' takes its question from 'question' too. Any other command "
-    "with a 'question', and any command with 'more', is refused. "
-    "'/retry', '/edit', and '/more' need the 'chat'."
+    "'/pin N' makes each next answer read source N of the last reply, "
+    "whatever the search finds, '/pin' alone names the pins, and "
+    "'/unpin' clears them. Each can come with a 'question', as a "
+    "command that steers can. '/why' gives 'said', a line for each "
+    "source the last answer read with its score, the slot that offered "
+    "it, and the rerank model that chose it, and 'reasons' as data. "
+    "'/fork N' starts a chat with turns 1 to N of this one, and the "
+    "reply gives its 'chat'. '/edit' takes its question from 'question' "
+    "too. Any other command with a 'question', and any command with "
+    "'more', is refused. Every command but those that steer needs the "
+    "'chat'. The tool takes no '/export': read a chat in full with the "
+    "'chats' tool."
 )
 
 # The most characters of a source that the card of a citation shows.
@@ -1589,10 +1599,12 @@ def chat_result(
     ``_meta`` gives an editor client what it shows beside a turn:
     ``standing``, ``footer``, ``steps``, ``sources``, the cited ones
     first with the start of their text, and ``note`` for a partial
-    answer. Every reply gives ``chat``, ``filters``, and ``model``
-    there, and ``/model`` gives ``models``. ``model`` is the model the
-    chat chose, else the model of the answer, else empty for the model
-    of the settings.
+    answer. Every reply gives ``chat``, ``filters``, ``pinned``, and
+    ``model`` there, and ``/model`` gives ``models``. ``model`` is the
+    model the chat chose, else the model of the answer, else empty for
+    the model of the settings. ``pinned`` is each source that the next
+    answers read whatever the search finds. ``/why`` gives ``reasons``
+    in the reply, one for each source the last answer read.
     """
     chat = outcome.held
     filters = chat.filters
@@ -1606,6 +1618,10 @@ def chat_result(
             "under": filters.under,
             "words": filters.words(),
         },
+        "pinned": [
+            described(chunk, link, kind_of, base, files, copy=copy)
+            for chunk in chat.pins
+        ],
         "model": model,
     }
     if outcome.models is not None:
@@ -1618,6 +1634,8 @@ def chat_result(
         else:
             said = {"said": outcome.said}
         said = named | said | {"filters": filters.words(), "model": state["model"]}
+        if outcome.reasons:
+            said["reasons"] = _reasons(outcome, link, kind_of, base, files, copy)
         reply = said | dict(extra or {})
         # The filters of _meta are data, and the filters of the text are words.
         return Reply(json.dumps(reply, ensure_ascii=False), said | state)
@@ -1664,7 +1682,7 @@ def chat_result(
                 "model": answer.model,
                 "read": len(answer.sources),
                 "cost_usd": round(answer.cost_usd, 6),
-                "line": turn_usage(answer),
+                "line": turn_usage(answer, unread=turn.unread),
             },
             "steps": [
                 {
@@ -1687,6 +1705,30 @@ def chat_result(
     return Reply(
         json.dumps(noted(data, turn.note), ensure_ascii=False), noted(meta, turn.note)
     )
+
+
+def _reasons(
+    outcome: Outcome,
+    link: Callable[[Chunk], str],
+    kind_of: Callable[[Chunk], str],
+    base: Path | None,
+    files: Files | None,
+    copy: Copy | None,
+) -> list[dict[str, Any]]:
+    """Return why the last answer read each source, as data, best first.
+
+    A source the reply cites carries its number, ``n``. Each gives its
+    ``score``, null when no search found it, its ``slot``, and the rerank
+    model that ``chosen`` it, empty when none did.
+    """
+    numbers = {chunk: n for n, chunk in enumerate(outcome.numbers, 1)}
+    return [
+        described(
+            reason.chunk, link, kind_of, base, files, numbers.get(reason.chunk), copy
+        )
+        | {"score": reason.score, "slot": reason.slot, "chosen": reason.chosen}
+        for reason in outcome.reasons
+    ]
 
 
 def _card(text: str | None) -> str:

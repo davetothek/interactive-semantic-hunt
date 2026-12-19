@@ -65,6 +65,34 @@ DEFAULT_BUDGET_CHARS = 60_000
 # of the answer, and a reader sees it apart with the reason.
 UNCONFIRMED = "unconfirmed"
 
+# What offered an answer a source, as ``Reason.slot`` names it. A search
+# for one type gives the name of that type: doc, test, code, or a hidden
+# type. The other slots are these.
+OVERALL = "overall"
+PINNED = "pinned"
+CITED_BEFORE = "cited before"
+READ_BEFORE = "read before"
+FOLLOW_UP = "follow-up search"
+LOOKED_UP = "looked up"
+
+
+@dataclass(frozen=True, slots=True)
+class Reason:
+    """Why an answer read one source.
+
+    *score* is the score that a search gave the chunk, or None when no
+    search found it. *slot* names what offered the chunk: the type whose
+    own search kept it, ``OVERALL`` for the best of every type, or one of
+    the other slots above. *chosen* is the rerank model that chose the
+    chunk, or empty when no rerank model chose it. A rerank model gives
+    no reason of its own for a choice.
+    """
+
+    chunk: Chunk
+    score: float | None
+    slot: str
+    chosen: str = ""
+
 
 @dataclass(frozen=True, slots=True)
 class AnswerPart:
@@ -252,6 +280,11 @@ class Answer:
             when no search and no reach sent one. A front end of a tree
             here reads the reach before it asks, so outside a chat the
             note of its partial answer is None too.
+        reasons: Why the answer read each of *sources*, in the same
+            order. Empty when the caller kept no reason.
+        reranked: The chunks the rerank model chose, best first, or empty
+            when none ran. A chunk of the first search that is not here
+            was not chosen, though a later search can find it again.
     """
 
     parts: tuple[AnswerPart, ...]
@@ -280,6 +313,8 @@ class Answer:
     cache_write_tokens: int = 0
     cache_read_tokens: int = 0
     note: str | None = None
+    reasons: tuple[Reason, ...] = ()
+    reranked: tuple[Chunk, ...] = ()
 
 
 class SourceNumbers:
@@ -328,6 +363,7 @@ class AnswerQuestion:
         conversation: str = "",
         numbers: SourceNumbers | None = None,
         prefetch: Callable[[Sequence[Chunk]], None] | None = None,
+        pinned: Sequence[Chunk] = (),
     ) -> None:
         """Answer from what *search* returns, written by *model*.
 
@@ -391,8 +427,12 @@ class AnswerQuestion:
         that belong together, so a backend that keeps a session can
         resume it. Number the sources through *numbers* when the
         conversation spans more than one answer.
+
+        Read each chunk of *pinned* first, whatever the search finds and
+        the rerank model chooses, while the budget holds it.
         """
         self._search = search
+        self._pinned = tuple(pinned)
         self._model = model
         self._budget = budget_chars
         self._read = read
@@ -462,6 +502,10 @@ class AnswerQuestion:
             found, rerank_in, rerank_out = rerank
         else:
             rerank_in = rerank_out = 0
+        # What the rerank model chose, before a pin goes in front of it.
+        reranked = tuple(found) if rerank is not None else ()
+        if self._pinned:
+            found = [*self._pinned, *(c for c in found if c not in self._pinned)]
         rerank_model = (
             self._reranker.model_name if self._reranker and rerank is not None else ""
         )
@@ -479,6 +523,7 @@ class AnswerQuestion:
                 rerank_output_tokens=rerank_out,
                 rerank_model=rerank_model,
                 cost_usd=self._rerank_cost,
+                reranked=reranked,
             )
 
         if self._turns > 0:
@@ -533,6 +578,7 @@ class AnswerQuestion:
             rerank_input_tokens=rerank_in,
             rerank_output_tokens=rerank_out,
             rerank_model=rerank_model,
+            reranked=reranked,
             searches=tuple(searched),
             turns=turns,
             cost_usd=reply.cost_usd

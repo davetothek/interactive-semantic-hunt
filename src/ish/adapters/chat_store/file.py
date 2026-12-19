@@ -3,12 +3,17 @@
 A chat that no one updated for ``MAX_DAYS`` days goes, and so does each
 chat past the ``MAX_CHATS`` updated last. A file that cannot be read is
 left out of the list, and stays on the disk for the person to read.
+
+A file holds the ``title`` of its chat. A file with no ``title`` reads
+as a chat with no title, and a release that does not know the key
+ignores it, so each release reads the files of the other.
 """
 
 import json
 import logging
 import os
 import re
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import asdict
@@ -50,10 +55,19 @@ class ChatFolder:
         """Write *chat* in place of its file, then drop the chats past the limits."""
         path = self._path(chat.id)
         self._folder.mkdir(parents=True, exist_ok=True, mode=DIRECTORY_MODE)
-        written = path.with_suffix(".tmp")
-        written.write_text(json.dumps(asdict(chat), ensure_ascii=False), "utf-8")
-        os.chmod(written, FILE_MODE)
-        os.replace(written, path)
+        # A name of its own for each writer: the thread of a title and a
+        # turn of the same chat, or two processes, never share one.
+        written = path.with_name(
+            f".{chat.id}.{os.getpid()}.{threading.get_ident()}.tmp"
+        )
+        try:
+            written.write_text(json.dumps(asdict(chat), ensure_ascii=False), "utf-8")
+            os.chmod(written, FILE_MODE)
+            os.replace(written, path)
+        except BaseException:
+            # A file half written holds a chat: it goes, and the error stays.
+            written.unlink(missing_ok=True)
+            raise
         self._prune()
 
     def chats(self) -> list[StoredChat]:
@@ -81,10 +95,22 @@ class ChatFolder:
         return self._folder / f"{chat_id}.json"
 
     def _prune(self) -> None:
-        oldest = self._clock() - self._max_age
+        """Drop the chats past the limits, and each temporary file a day old.
+
+        A process that stopped while it wrote leaves its temporary file,
+        which no later save of its name replaces.
+        """
+        now = self._clock()
+        oldest = now - self._max_age
         for index, chat in enumerate(self.chats()):
             if index >= self._max_chats or chat.updated < oldest:
                 self.delete(chat.id)
+        for left in self._folder.glob(".*.tmp"):
+            try:
+                if left.stat().st_mtime < now - DAY:
+                    left.unlink()
+            except FileNotFoundError:
+                continue
 
     @staticmethod
     def _read(path: Path) -> StoredChat | None:
@@ -99,8 +125,14 @@ class ChatFolder:
                 )
                 for t in raw["turns"]
             )
+            # A chat kept before titles has no title, and reads as before.
             return StoredChat(
-                raw["id"], raw["place"], raw["started"], raw["updated"], turns
+                raw["id"],
+                raw["place"],
+                raw["started"],
+                raw["updated"],
+                turns,
+                str(raw.get("title") or ""),
             )
         except FileNotFoundError:
             return None

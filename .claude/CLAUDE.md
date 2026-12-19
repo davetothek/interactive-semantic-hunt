@@ -106,7 +106,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Port | `src/ish/application/ports/parser.py` | `Parser` Protocol, `ParseError`, and `ParserUnavailable` |
 | Port | `src/ish/application/ports/embedder.py` | `Embedder` Protocol |
 | Port | `src/ish/application/ports/vector_store.py` | `VectorReader`, `VectorStore`, and `Stores` Protocols, `ResultFilter`, and `Ranker`, the policy a store runs |
-| Port | `src/ish/application/ports/language_model.py` | `LanguageModel` Protocol, `Source`, `Reply` |
+| Port | `src/ish/application/ports/language_model.py` | `LanguageModel` Protocol, `Source`, `Reply`, and `Title`, the short name a model writes for a chat |
 | Port | `src/ish/application/ports/link.py` | `LinkResolver` Protocol |
 | Port | `src/ish/application/ports/file_source.py` | `FileSource` Protocol and `FileSourceError`: the files of a tree on a server |
 | Port | `src/ish/application/ports/chunk_source.py` | `ChunkSource` Protocol, `ChunkSourceError`, and `Sources` with its `ChunkText` |
@@ -215,8 +215,8 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/tui/theme.py` | The Textual themes `ish-paper` and `ish-ink`, the Pygments theme of the preview, and the theme a TUI keeps as it ends |
 | Interface | `src/ish/interfaces/palettes.py` | Paper and Ink, the palettes and code styles of the scheme `ish` that the GUI and the TUI share |
 | Interface | `src/ish/interfaces/tui/chat.py` | The chat of `ish chat` on a terminal: the replies, the sources below them or beside them from 120 columns, and the question |
-| Interface | `src/ish/interfaces/conversation.py` | One chat as a window shows it: each reply, and its sources apart |
-| Interface | `src/ish/interfaces/chat_log.py` | Keep each chat of every front end, list the kept chats, and go on with one |
+| Interface | `src/ish/interfaces/conversation.py` | One chat as a window shows it: each reply, and its sources apart, and the commands that keep and reuse a chat: /pin, /unpin, /why, /fork, and /export |
+| Interface | `src/ish/interfaces/chat_log.py` | Keep each chat of every front end, list the kept chats, go on with one, fork a chat, and export it as Markdown or JSON |
 | Interface | `src/ish/interfaces/service.py` | ish serve as a service of the user: systemd, launchd, and the Task Scheduler, and the trees of `serve_trees` |
 | Interface | `src/ish/interfaces/cli/service.py` | `ish service` entry point |
 | Interface | `src/ish/interfaces/config_file.py` | Write one option to a config file and keep its comments |

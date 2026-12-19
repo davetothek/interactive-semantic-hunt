@@ -1,16 +1,24 @@
 """Test the chats of an MCP host: one turn in a call, continued by an id."""
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from ish.application.answer import READING, SEARCHING, Answer, AnswerPart, AnswerStep
+from ish.application.answer import (
+    READING,
+    SEARCHING,
+    Answer,
+    AnswerPart,
+    AnswerStep,
+    Reason,
+)
 from ish.application.files import Files
 from ish.application.filters import Filters
 from ish.application.ports.language_model import LanguageModelError
 from ish.domain.chunk import Chunk
-from ish.interfaces.conversation import AGAIN, NEW, REPLACE, SAME
+from ish.interfaces.conversation import AGAIN, NEW, NO_PIN, REPLACE, SAME
 from ish.interfaces.mcp.chats import (
     MAX_CHATS,
     MORE_OF_A_KEPT_CHAT,
@@ -45,6 +53,9 @@ class Session:
 
     def reach(self) -> Reach:
         return getattr(self, "reached", Reach())
+
+    def title(self, turn: object) -> str:
+        return getattr(self, "titled", "")
 
     def query_for(self, question: str, history: str) -> str:
         return f"the watchdog: {question}"
@@ -370,3 +381,83 @@ class TestTheCommandsOfAChat:
         with pytest.raises(ValueError) as raised:
             call(chats, session, command="/more", chat=first)
         assert str(raised.value) == MORE_OF_A_KEPT_CHAT
+
+
+class Reasoned(Session):
+    """A session that numbers its sources, and says why an answer read each."""
+
+    def link(self, chunk: Chunk) -> str:
+        return ""
+
+    def kind_of(self, chunk: Chunk) -> str:
+        return "doc"
+
+    def ask(self, asked: str, **kw: Any) -> Answer:
+        answer = super().ask(asked, **kw)
+        return replace(answer, reasons=(Reason(WATCHDOG, 0.75, "doc", "haiku"),))
+
+
+class TestTheCommandsThatKeepAChat:
+    """/pin, /unpin, /why, and /fork through 'command'. /export is refused."""
+
+    def test_pin_alone_and_with_a_question(self) -> None:
+        chats, session = Chats(), Reasoned()
+        named, _turn = ask(chats, session, question="why?")
+        outcome = call(chats, session, chat=named, command="/pin 1")
+        assert outcome.said == "Pinned: docs/boot.md:1-3"
+        assert outcome.turn is None
+        assert outcome.held.pins == (WATCHDOG,)
+        outcome = call(chats, session, chat=named, command="/unpin", question="then?")
+        assert outcome.said == NO_PIN
+        assert outcome.turn is not None
+        assert session.readings[-1].pinned == ()
+        call(chats, session, chat=named, command="/pin 1", question="and now?")
+        assert session.readings[-1].pinned == (WATCHDOG,)
+
+    def test_why_gives_the_lines_and_the_reasons(self) -> None:
+        chats, session = Chats(), Reasoned()
+        named, _turn = ask(chats, session, question="why?")
+        outcome = call(chats, session, chat=named, command="/why")
+        assert outcome.said.startswith("Why the last answer read each source")
+        assert outcome.reasons == (Reason(WATCHDOG, 0.75, "doc", "haiku"),)
+        assert outcome.numbers == (WATCHDOG,)
+
+    def test_why_before_an_answer_says_to_ask(self, tmp_path: Path) -> None:
+        from ish.adapters.chat_store import ChatFolder
+        from ish.application.ports.chat_store import StoredChat, StoredTurn
+
+        store = ChatFolder(tmp_path, clock=lambda: 2.0)
+        store.save(
+            StoredChat("abc", "/tree", 1.0, 2.0, (StoredTurn("why?", "A", "A"),))
+        )
+        session = Reasoned()
+        session.chat_store = lambda: store
+        with pytest.raises(LookupError, match="/why needs an answer of this chat"):
+            call(Chats(), session, chat="abc", command="/why")
+
+    def test_fork_opens_a_chat_with_the_turns_up_to_n(self) -> None:
+        chats, session = Chats(), Reasoned()
+        named, _turn = ask(chats, session, question="why?")
+        call(chats, session, chat=named, command="/type doc")
+        outcome = call(chats, session, chat=named, command="/fork 1")
+        assert outcome.chat != named
+        assert outcome.said == "A new chat goes on from turn 1: why? (fork)"
+        assert outcome.held.filters == Filters(type=("doc",))
+        assert len(chats) == 2
+        _again, turn = ask(chats, session, chat=outcome.chat, question="and then?")
+        assert "Q: why?" in session.asked[-1][0]
+        assert turn.question == "and then?"
+
+    def test_export_is_refused_with_the_way_to_read_a_chat(self) -> None:
+        with pytest.raises(ValueError, match="'chats' tool"):
+            call(Chats(), Reasoned(), chat="abc", command="/export md")
+
+    @pytest.mark.parametrize("command", ["/why", "/fork 1"])
+    def test_a_command_about_the_chat_takes_no_question(self, command) -> None:
+        with pytest.raises(ValueError, match="takes no 'question'"):
+            call(Chats(), Reasoned(), chat="abc", command=command, question="x")
+
+    @pytest.mark.parametrize("command", ["/pin 1", "/unpin", "/why", "/fork"])
+    def test_a_command_that_keeps_needs_the_chat(self, command) -> None:
+        with pytest.raises(ValueError, match="needs the 'chat'"):
+            call(Chats(), Reasoned(), command=command)

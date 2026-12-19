@@ -36,9 +36,11 @@ class StoredTurn:
 
 @dataclass(frozen=True, slots=True)
 class StoredChat:
-    """One chat: its id, the place it read, when it ran, and its turns.
+    """One chat: its id, the place it read, when it ran, its turns, and its title.
 
-    *place* is the path of a tree, or the URL of a server.
+    *place* is the path of a tree, or the URL of a server. *title* is the
+    short title that the rerank model wrote, or empty. A chat kept before
+    titles has none.
     """
 
     id: str
@@ -46,10 +48,13 @@ class StoredChat:
     started: float
     updated: float
     turns: tuple[StoredTurn, ...] = ()
+    title: str = ""
 
     @property
-    def title(self) -> str:
-        """Return the first question, which names the chat."""
+    def name(self) -> str:
+        """Return what names the chat: its title, or else its first question."""
+        if self.title:
+            return self.title
         return self.turns[0].question if self.turns else ""
 
 

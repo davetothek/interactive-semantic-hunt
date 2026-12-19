@@ -244,8 +244,20 @@ reply is the full answer of the last question of a brief chat.
 | `/more` | the same as `more` |
 | `/model NAME` | answer the next questions with `NAME`. `/model` alone names the model in use and the choices |
 | `/type`, `/label`, `/under` | set a filter of the next searches. Each alone clears its filter |
+| `/pin N` | each next answer reads source `N` of the last reply, whatever the search finds. A chat pins at most 3. `/pin` alone names the pins. The `line` of `footer` names a pin that an answer did not read |
+| `/unpin` | clear the pins |
+| `/why` | answer nothing, and give `said`, a line for each source the last answer read, and `reasons`: each source with `n` when the reply cites it, `score`, `slot`, and `chosen`, the rerank model that chose it, empty when it did not |
+| `/fork N` | start a chat with turns 1 to `N` of this one, with its filters, pins, and model. The reply gives the `chat` of the new chat. `/fork` alone keeps every turn |
 
-`/retry`, `/edit`, and `/more` need the `chat`. A command that steers
+The tool takes no `/export`. Read a kept chat in full with the `chats`
+tool, and write it where you want: the server writes no file that a
+call names. `/new`, `/chats`, and `/resume` are no commands of the tool
+either. A call with no `chat` starts a chat, the `chats` tool lists
+them, and a call with the id of a kept chat goes on with it.
+
+`/retry`, `/edit`, `/more`, `/pin`, `/unpin`, `/why`, and `/fork` need
+the `chat`. `/pin` and `/unpin` can come with a `question`, as a
+command that steers can, and run first. A command that steers
 answers nothing. Its reply is `chat`, `said`, the line `ish chat`
 shows, `filters`, as query words, and `model`, empty for the model of
 the settings. With no `chat`, it checks the value and keeps no chat, so
@@ -256,7 +268,8 @@ and any command with `more`.
 
 Each reply of `chat` also has `_meta`, for an editor client. A client
 that does not read it gets the same JSON as before. `_meta` holds
-`chat`, `filters` as `type`, `label`, `under`, and `words`, and
+`chat`, `filters` as `type`, `label`, `under`, and `words`, `pinned`,
+each source that the next answers read whatever the search finds, and
 `model`. `/model` adds `models`, the choices. A turn adds `note` for a
 partial answer, `said` after a command, and:
 

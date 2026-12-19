@@ -60,7 +60,7 @@ from ish.settings import Settings, load_settings
 
 if TYPE_CHECKING:
     # For the type checker alone. A search loads no chat code.
-    from ish.application.chat import Reading
+    from ish.application.chat import Reading, Turn
     from ish.interfaces.copies import Opening
 
 log = logging.getLogger(__name__)
@@ -129,6 +129,40 @@ def model_names(
     if reranker is not None and reranker.model_name not in names:
         names.append(reranker.model_name)
     return tuple(names)
+
+
+class Titles:
+    """Write the title of a chat with a rerank model of its own.
+
+    Both sessions hold one. The title runs on a thread beside the next
+    answer, and a backend such as ``claude-cli`` keeps the state of its
+    last call on its instance, so the title never shares the instance
+    that reranks. Build that instance at the first title, from the
+    settings that built the rerank model, so it sends a text to no other
+    place. Build no answer model, so a brief chat builds no full one.
+    """
+
+    def __init__(self) -> None:
+        self._model: LanguageModel | None = None
+        self._lock = threading.Lock()
+
+    def write(
+        self, settings: Settings, reranker: LanguageModel | None, turn: "Turn"
+    ) -> str:
+        """Return the title of a chat whose first turn is *turn*, or empty.
+
+        *reranker* is the rerank model of the session, built from
+        *settings*. With none, ask no model, and the first question names
+        the chat.
+        """
+        from ish.application.chat import title_of
+
+        if reranker is None:
+            return ""
+        with self._lock:
+            if self._model is None:
+                self._model = bootstrap.build_reranker(settings)
+        return title_of(self._model, turn)
 
 
 def chosen_model(
@@ -262,6 +296,7 @@ class Ish:
         self._suffixes: dict[str, str] | None = None
         self._built = False
         self._reranker: LanguageModel | None = None
+        self._titles = Titles()
         self._reader: Reader | None = None
         # What the acronyms of the tree stand for, from every text read.
         self._glossary = Glossary()
@@ -871,6 +906,14 @@ class Ish:
             query.input_tokens,
         )
         return query.text
+
+    def title(self, turn: "Turn") -> str:
+        """Return a short title of a chat whose first turn is *turn*, or empty.
+
+        A rerank model of its own writes it, as ``Titles`` says. With no
+        rerank model, return empty, and ask no model.
+        """
+        return self._titles.write(self.settings, self._reranker, turn)
 
     def prepare(self, brief: bool = False) -> None:
         """Build the language model of an answer, and the rerank model, now.

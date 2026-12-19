@@ -25,6 +25,7 @@ from ish.application.ports.language_model import (
     Reply,
     Selection,
     Source,
+    Title,
     Verdicts,
 )
 
@@ -162,6 +163,15 @@ class OllamaLanguageModel:
             _grounded.query_prompt(question, history),
         )
         return _grounded.parse_query(
+            text, f"Ollama model {self.model_name}", read, wrote
+        )
+
+    def title(self, turn: str) -> Title:
+        """Write the title of a chat, in the JSON the schema fixes."""
+        text, read, wrote = self._chat(
+            self._prompts.title, _grounded.TITLE_SCHEMA, _grounded.title_prompt(turn)
+        )
+        return _grounded.parse_title(
             text, f"Ollama model {self.model_name}", read, wrote
         )
 

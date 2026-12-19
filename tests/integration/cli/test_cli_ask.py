@@ -46,6 +46,11 @@ class FakeModel:
         self.queries.append((question, history))
         return Query(f"watchdog {question}")
 
+    def title(self, turn):
+        from ish.application.ports.language_model import Title
+
+        return Title("Watchdog")
+
     def answer(self, question, sources, on_block=None, conversation=""):
         self.questions.append(question)
         watchdog = next(s.id for s in sources if "watchdog" in s.text)

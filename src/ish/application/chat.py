@@ -17,10 +17,14 @@ ones.
 
 A person steers the next questions of a chat. ``retry`` and ``edit``
 answer in place of the last turn, ``narrow`` sets a filter of the
-searches, and ``use_model`` names another model of the same backend.
-Each front end calls these, so each command works the same in all of
-them. The filters and the model last while the chat runs: a kept chat
-holds neither.
+searches, ``use_model`` names another model of the same backend, and
+``pin`` makes each next answer read a source of an earlier one. Each
+front end calls these, so each command works the same in all of them.
+The filters, the pins, and the model last while the chat runs: a kept
+chat holds none of them.
+
+``why`` gives the reason the last answer read each source, and
+``title_of`` asks the rerank model for a short title of a chat.
 """
 
 import logging
@@ -29,7 +33,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from ish.application.answer import Answer, SourceNumbers
+from ish.application.answer import READ_BEFORE, Answer, Reason, SourceNumbers
 from ish.application.filters import Filters, build_result_filter, parse_query
 from ish.application.ports.language_model import LanguageModel, LanguageModelError
 from ish.domain.chunk import Chunk
@@ -66,12 +70,20 @@ NO_ANSWER = "There is no answer yet. Ask a question first."
 
 # What a command about the last answer says in a chat that goes on with a
 # kept chat, before its own first answer. The kept turns hold no chunk to
-# write a full answer from, and no question this chat can answer again.
-NEEDS_A_TURN = "{} needs an answer of this chat. Ask a question to go on."
+# write a full answer from, pin, or explain, and no question this chat can
+# answer again.
+NEEDS_A_TURN = (
+    "{} needs an answer of this chat. A kept turn keeps where its sources "
+    "are, not the sources. Ask a question to go on."
+)
 
 # What /more says in a chat that goes on with a kept chat, before its own
 # first answer.
 GO_ON = NEEDS_A_TURN.format("/more")
+
+# The most sources a chat pins. Each pin reads first, inside the budget of
+# an answer, so a few pins leave room for what the search finds.
+MAX_PINS = 3
 
 # The filters that a command of a chat sets, by the word of the query.
 FILTER_WORDS = ("type", "label", "under")
@@ -95,8 +107,9 @@ class Reading:
     """How one answer of a chat finds its sources.
 
     Run each of *queries*, and offer the chunks of *carry* beside the
-    results. With *only*, read those chunks and nothing else: no search
-    and no rerank. *conversation* names the chat, so a model that keeps
+    results. Read the chunks of *pinned* whatever the search finds. With
+    *only*, read those chunks and nothing else: no search and no rerank.
+    *conversation* names the chat, so a model that keeps
     a session resumes it, and *numbers* gives each chunk one id over
     every answer of it.
     """
@@ -114,6 +127,10 @@ class Reading:
     filters: Filters = Filters()
     # The model that writes the answer. Empty names the one of the settings.
     model: str = field(default="", compare=False)
+    pinned: tuple[Chunk, ...] = ()
+    # The id of the chat, which stays the same while the chat runs, so a
+    # session of a server keeps the texts of each chat apart.
+    chat: str = field(default="", compare=False)
 
     def narrowed(self, given: Mapping[str, Any]) -> dict[str, Any]:
         """Return the filters *given* with each filter of the chat in its place.
@@ -152,7 +169,8 @@ class Turn:
     *searched* holds the queries the first search ran, and is empty when
     the answer ran no search. *note* is the text of a partial answer:
     the tree has no index, and the answer comes from the sources beside
-    it.
+    it. *unread* holds each pinned chunk that the answer did not read,
+    because its text did not fit the budget or could not be read.
     """
 
     question: str
@@ -161,6 +179,7 @@ class Turn:
     brief: bool
     searched: tuple[str, ...] = ()
     note: str | None = None
+    unread: tuple[Chunk, ...] = ()
 
 
 # Answer the text the model reads, find the sources as the reading says,
@@ -223,6 +242,7 @@ class Chat:
         models: ModelNames = _no_models,
         model: str = "",
         prior_question: str = "",
+        pins: Sequence[Chunk] = (),
     ) -> None:
         """Answer through *ask*, briefly unless *brief* is False.
 
@@ -235,8 +255,9 @@ class Chat:
         take before this chat has an answer of its own. Ask
         *reach* before each answer, so a tree with no index sends no
         question to a model, and a partial answer carries its note.
-        Search under *filters*. Answer with *model*, one of the names
-        that *models* gives, or with the model of the settings.
+        Search under *filters*, and read each chunk of *pins*. Answer
+        with *model*, one of the names that *models* gives, or with the
+        model of the settings.
         """
         self._ask = ask
         self._reach = reach
@@ -253,6 +274,7 @@ class Chat:
         self._filters = filters if filters is not None else Filters()
         self._models = models
         self._model = model
+        self._pins = tuple(dict.fromkeys(pins))
         # The conversation that a model that keeps a session resumes. An
         # answer in place of the last turn starts a new one, so the model
         # never reads the answer it replaces.
@@ -285,6 +307,37 @@ class Chat:
     def model(self) -> str:
         """Return the model chosen for the next answers, or empty for the default."""
         return self._model
+
+    @property
+    def pins(self) -> tuple[Chunk, ...]:
+        """Return the chunks that each next answer reads, the first pinned first."""
+        return self._pins
+
+    def pin(self, chunk: Chunk) -> tuple[Chunk, ...]:
+        """Make each next answer read *chunk*, whatever the search finds.
+
+        A pin is a chunk, not its text: each answer reads the text again.
+        Return the pins. Raise ``ValueError`` past ``MAX_PINS``.
+        """
+        if chunk in self._pins:
+            return self._pins
+        if len(self._pins) >= MAX_PINS:
+            raise ValueError(
+                f"A chat pins at most {MAX_PINS} sources. /unpin clears them."
+            )
+        self._pins = (*self._pins, chunk)
+        return self._pins
+
+    def unpin(self) -> None:
+        """Let the search alone choose what the next answers read."""
+        self._pins = ()
+
+    def why(self) -> tuple[Reason, ...]:
+        """Return why the last answer read each of its sources, best first.
+
+        Raise ``LookupError`` before the first answer, as ``more`` does.
+        """
+        return self.latest("/why").answer.reasons
 
     def ask(self, question: str) -> Turn:
         """Answer *question* in the light of the chat so far.
@@ -331,7 +384,7 @@ class Chat:
         again = self._failed or self._kept_question()
         if again is not None:
             return self._answer(again)
-        return self._again(self._latest("/retry").question)
+        return self._again(self.latest("/retry").question)
 
     def edit(self, question: str) -> Turn:
         """Answer *question*, changed from the last question.
@@ -345,7 +398,7 @@ class Chat:
         question = _asked(question)
         if self.asks_again:
             return self._answer(question)
-        self._latest("/edit")
+        self.latest("/edit")
         return self._again(question)
 
     def last_question(self) -> str:
@@ -358,10 +411,13 @@ class Chat:
         again = self._failed or self._kept_question()
         if again is not None:
             return again
-        return self._latest("/edit").question
+        return self.latest("/edit").question
 
-    def _latest(self, command: str) -> Turn:
-        """Return the last turn, or raise ``LookupError`` that names *command*."""
+    def latest(self, command: str) -> Turn:
+        """Return the last turn, or raise ``LookupError`` that names *command*.
+
+        A command about the last answer, such as ``/pin``, asks it first.
+        """
         last = self.last
         if last is None:
             raise LookupError(
@@ -422,10 +478,22 @@ class Chat:
             note=note,
             filters=self._filters,
             model=self._model,
+            pinned=self._pins,
             **self._same(),
         )
         answer = self._ask(asked, reading, self.brief)
-        return Turn(question, answer, asked, self.brief, queries, answer.note or note)
+        unread = tuple(c for c in self._pins if c not in answer.sources)
+        for chunk in unread:
+            log.warning("The answer did not read the pinned %s.", chunk.path)
+        return Turn(
+            question,
+            answer,
+            asked,
+            self.brief,
+            queries,
+            answer.note or note,
+            unread,
+        )
 
     def narrow(self, word: str, value: str = "") -> Filters:
         """Narrow the searches of the next questions by the filter *word*.
@@ -495,6 +563,17 @@ class Chat:
             only=last.answer.sources, note=note, model=self._model, **self._same()
         )
         answer = self._ask(last.asked, reading, False)
+        # A chunk the last answer read keeps the reason of the answer that
+        # chose it. A chunk the model looked up now keeps its own reason.
+        before = {reason.chunk: reason for reason in last.answer.reasons}
+        own = {reason.chunk: reason for reason in answer.reasons}
+        answer = replace(
+            answer,
+            reasons=tuple(
+                before.get(chunk) or own.get(chunk) or Reason(chunk, None, READ_BEFORE)
+                for chunk in answer.sources
+            ),
+        )
         turn = Turn(last.question, answer, last.asked, False, note=answer.note or note)
         self._turns[-1] = turn
         self._heard()
@@ -525,8 +604,9 @@ class Chat:
         """Forget the history, as if the chat started now.
 
         Start a new conversation, so a model that keeps a session starts
-        a new one, and number the sources from 1 again. Keep the filters
-        and the model, which steer the questions and are no history.
+        a new one, and number the sources from 1 again. Keep the filters,
+        the pins, and the model, which steer the questions and are no
+        history.
         """
         self._turns.clear()
         self._conversation = uuid.uuid4().hex
@@ -537,8 +617,15 @@ class Chat:
         self._failed = None
 
     def _same(self) -> dict:
-        """Return the conversation and the numbering every answer of the chat shares."""
-        return {"conversation": self._session, "numbers": self._numbers}
+        """Return the conversation and the numbering every answer of the chat shares.
+
+        Name the chat too, whose id outlasts the session of a retry.
+        """
+        return {
+            "conversation": self._session,
+            "numbers": self._numbers,
+            "chat": self._conversation,
+        }
 
     def _with_history(self, question: str) -> str:
         """Return *question* with the history the budget holds above it.
@@ -554,6 +641,30 @@ class Chat:
         if not history:
             return question
         return f"{HISTORY_HEADING}\n\n{history}\n\nQuestion: {question}"
+
+
+def title_of(model: LanguageModel | None, turn: Turn) -> str:
+    """Return a short title of a chat whose first turn is *turn*, or empty.
+
+    *model* is the rerank model, which writes the title in one cheap
+    call, as ``title.md`` asks. Return empty with no rerank model, or
+    when the model fails, so the first question stays the name of the
+    chat.
+    """
+    if model is None:
+        return ""
+    try:
+        written = model.title(f"Q: {turn.question}\nA: {said(turn.answer)}")
+    except LanguageModelError as exc:
+        log.info("No title of the chat: %s", exc)
+        return ""
+    log.info(
+        "%s wrote the title %r for %d tokens",
+        model.model_name,
+        written.text,
+        written.input_tokens,
+    )
+    return written.text
 
 
 def cited(answer: Answer) -> tuple[Chunk, ...]:

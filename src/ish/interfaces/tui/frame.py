@@ -343,7 +343,9 @@ class Framed[R](App[R]):
         """
         name = self._wanted_theme
         if name and name not in self.available_themes:
-            self.notify(f"There is no theme named {name}", severity="warning")
+            self.notify(
+                f"There is no theme named {name}", severity="warning", markup=False
+            )
         elif name:
             self.theme = name
         self._themes.start()
@@ -474,7 +476,7 @@ class Framed[R](App[R]):
     def copy(self, text: str, what: str) -> None:
         """Copy *text* to the clipboard of the terminal, and say what it was."""
         self.copy_to_clipboard(text)
-        self.notify(f"Copied {what}")
+        self.notify(f"Copied {what}", markup=False)
 
     def key_bar(self, keys: Sequence[tuple[str, str]]) -> None:
         """Write *keys* in the key bar, while the window has one."""

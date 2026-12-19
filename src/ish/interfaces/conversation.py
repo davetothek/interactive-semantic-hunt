@@ -16,12 +16,22 @@ The commands that steer a chat are the same in every chat front end:
 ``/retry``, ``/edit``, ``/model``, ``/type``, ``/label``, and ``/under``.
 ``steer()`` runs the last four, and each front end shows the line it
 returns.
+
+The commands that keep and reuse a chat are the same in every chat
+front end too. ``pin()`` and ``unpin()`` run ``/pin`` and ``/unpin``,
+``why()`` runs ``/why``, ``fork()`` runs ``/fork``, and ``export()``
+runs ``/export``. Source N is the source that a reply marks ``[N]``,
+so each front end gives the sources of the last reply it showed.
 """
 
+import os
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import InitVar, dataclass, field
+from pathlib import Path
 from typing import Any
 
+from ish import paths
 from ish.application.answer import Answer
 from ish.application.chat import (
     FILTER_WORDS,
@@ -31,6 +41,7 @@ from ish.application.chat import (
     Reading,
     Turn,
 )
+from ish.application.files import Files
 from ish.application.filters import Filters
 from ish.application.ports.chat_store import StoredChat
 from ish.domain.chunk import Chunk
@@ -38,8 +49,10 @@ from ish.interfaces import chat_log
 from ish.interfaces.format import (
     answer_footer,
     answer_usage,
+    display_path,
     format_chat,
     format_usage,
+    symbol_of,
 )
 from ish.interfaces.python.session import Session
 from ish.interfaces.stream import StreamedAnswer
@@ -56,6 +69,18 @@ EDIT_CANCELLED = "The edit is cancelled. The last question stays."
 # What a front end says when /edit puts the last question in the field.
 EDITING = "Change the question, then press Enter. Esc cancels."
 
+# The commands that keep and reuse a chat.
+KEEPING = ("/pin", "/unpin", "/fork", "/export", "/why")
+
+# What /pin alone and /unpin say when no source is pinned.
+NO_PIN = "No source is pinned. /pin N pins source N of the last answer."
+
+# What /why says below the sources that a rerank model chose.
+NO_REASON = (
+    "The rerank model gives no reason for a choice, so each line shows "
+    "the score and the slot."
+)
+
 
 def start_chat(
     session: Session,
@@ -68,6 +93,8 @@ def start_chat(
     saved: set[str] | None = None,
     filters: Filters | None = None,
     model: str = "",
+    pins: Sequence[Chunk] = (),
+    on_title: Callable[[str, str], None] | None = None,
 ) -> Chat:
     """Start a chat on *session* that answers through *ask*.
 
@@ -79,8 +106,12 @@ def start_chat(
     session after the first reach and before the first search, so a
     tree with no index says so before a missing model does. *prepared*
     says the caller built them already. Add the id of the chat to
-    *saved* each time the store keeps it. Search under *filters*, and
-    answer with *model*, one of ``models()`` of the session.
+    *saved* each time the store keeps it. Search under *filters*, read
+    each chunk of *pins*, and answer with *model*, one of ``models()``
+    of the session. The store keeps the title that ``title()`` of the
+    session writes after the first answer, unless ``chat_titles`` is off,
+    and gives *on_title* the id of the chat and the title when it lands,
+    on the thread of the title.
 
     With *kept*, go on with that kept chat, under its id: its turns are
     the history, and ``/retry`` and ``/edit`` take its last question
@@ -106,7 +137,12 @@ def start_chat(
         write_query=session.query_for,
         budget_tokens=settings.chat_history_tokens,
         query_tokens=settings.chat_query_tokens,
-        on_turn=chat_log.recorder(session, saved=saved),
+        on_turn=chat_log.recorder(
+            session,
+            saved=saved,
+            title=session.title if settings.chat_titles else None,
+            on_title=on_title,
+        ),
         prior=prior,
         conversation=kept.id if kept is not None else conversation,
         reach=reach,
@@ -116,6 +152,7 @@ def start_chat(
         models=lambda: session.models(),
         model=model,
         prior_question=asked,
+        pins=pins,
     )
 
 
@@ -137,9 +174,211 @@ def steer(chat: Chat, word: str, value: str = "") -> str:
     return filters_line(chat.narrow(word.removeprefix("/"), value))
 
 
-def filters_line(filters: Filters) -> str:
-    """Return one line that names the filters of the next searches."""
-    return f"Filters: {filters.words() or 'none'}"
+def filters_line(filters: Filters, pins: Sequence[Chunk] = ()) -> str:
+    """Return one line that names the filters of the next searches, and the pins."""
+    line = f"Filters: {filters.words() or 'none'}"
+    return f"{line} · {pinned(pins)}" if pins else line
+
+
+def pinned(pins: Sequence[Chunk]) -> str:
+    """Return how many sources each next answer reads whatever it finds."""
+    return f"{len(pins)} pinned"
+
+
+def steering_words(filters: Filters, pins: Sequence[Chunk] = ()) -> str:
+    """Return the *filters* and the *pins* of a chat in a few words, or empty.
+
+    A prompt or the border of a field shows them, where a line is short.
+    """
+    words = filters.words()
+    if pins:
+        words = f"{words} {pinned(pins)}".strip()
+    return words
+
+
+def place_of(chunk: Chunk, files: Files | None = None) -> str:
+    """Return the path and the lines of *chunk*, as a person reads them."""
+    shown = display_path(chunk.path, files=files, openable=False)
+    return f"{shown}{chunk.location.render()}"
+
+
+def pins_line(pins: Sequence[Chunk], files: Files | None = None) -> str:
+    """Return one line that names each pinned source, or says there is none."""
+    if not pins:
+        return NO_PIN
+    return "Pinned: " + ", ".join(place_of(chunk, files) for chunk in pins)
+
+
+def pin(
+    chat: Chat, cited: Sequence[Chunk], value: str, files: Files | None = None
+) -> str:
+    """Run ``/pin`` with *value* on *chat*, and return the line to show.
+
+    ``/pin N`` makes each next answer read source N of the last reply,
+    whatever the search finds. *cited* is the sources of that reply, by
+    number. ``/pin`` alone names the pins. Raise ``LookupError`` before
+    the first answer, and ``ValueError`` for a number that names no
+    source.
+    """
+    value = value.strip()
+    if not value:
+        return pins_line(chat.pins, files)
+    chat.latest("/pin")
+    if not cited:
+        raise ValueError("The last answer cites no source to pin.")
+    count = len(cited)
+    if not value.isdigit() or not 1 <= int(value) <= count:
+        raise ValueError(f"Give the number of a source: /pin 1 to /pin {count}.")
+    return pins_line(chat.pin(cited[int(value) - 1]), files)
+
+
+def unpin(chat: Chat) -> str:
+    """Run ``/unpin`` on *chat*: the search alone chooses what each answer reads."""
+    chat.unpin()
+    return NO_PIN
+
+
+def why(
+    chat: Chat,
+    cited: Sequence[Chunk],
+    files: Files | None = None,
+    kind_of: Callable[[Chunk], str] | None = None,
+) -> str:
+    """Run ``/why`` on *chat*, and return the lines to show.
+
+    Give one line for each source the last answer read, best first: its
+    number in the reply, as *cited* holds them, or ``-`` for a source it
+    read and did not cite, then where it is, the score of its search,
+    the slot that offered it, and the rerank model that chose it. Raise
+    ``LookupError`` before the first answer.
+    """
+    reasons = chat.why()
+    if not reasons:
+        return "The last answer read no source."
+    numbers = {chunk: number for number, chunk in enumerate(cited, 1)}
+    lines = ["Why the last answer read each source, best first:"]
+    for reason in reasons:
+        chunk = reason.chunk
+        mark = f"[{numbers[chunk]}]" if chunk in numbers else "-"
+        kind = f"  {kind_of(chunk)}" if kind_of is not None else ""
+        score = "no score" if reason.score is None else f"score {reason.score:.3f}"
+        chosen = f"  chosen by {reason.chosen}" if reason.chosen else ""
+        lines.append(
+            f"{mark} {place_of(chunk, files)}{kind}  {symbol_of(chunk)}"
+            f"  {score}  slot {reason.slot}{chosen}"
+        )
+    if any(reason.chosen for reason in reasons):
+        lines.append(NO_REASON)
+    return "\n".join(lines)
+
+
+def fork(session: Session, chat: Chat, value: str = "") -> StoredChat:
+    """Run ``/fork`` with *value*: keep the turns 1 to N of *chat* as a new chat.
+
+    ``/fork`` alone takes every turn. The front end goes on with the
+    chat it returns, as with a kept chat. Raise ``LookupError`` for a
+    chat with no turn, and ``ValueError`` for a number that names no
+    turn.
+    """
+    value = value.strip()
+    if value and not value.isdigit():
+        raise ValueError("Give the number of a turn: /fork N")
+    return chat_log.fork(session, chat, int(value) if value else None)
+
+
+def forked_line(kept: StoredChat) -> str:
+    """Return what a front end says when it goes on with the fork *kept*."""
+    count = len(kept.turns)
+    turns = "turn 1" if count == 1 else f"turns 1 to {count}"
+    return f"A new chat goes on from {turns}: {kept.name}"
+
+
+def export_form(value: str) -> tuple[str, str]:
+    """Return the form and the path that the *value* of ``/export`` names.
+
+    The first word is the form only when it is ``md`` or ``json``, and
+    the rest of the value is the path, spaces and all. With no form
+    word, the suffix of the path names the form: none or ``.md`` is
+    Markdown, and ``.json`` is JSON. Raise ``ValueError`` for another
+    suffix, so a path never names a form that the file does not hold.
+    """
+    value = value.strip()
+    word, _space, rest = value.partition(" ")
+    if word in chat_log.FORMS:
+        return word, rest.strip()
+    suffix = Path(value).suffix.lower()
+    if suffix in ("", ".md"):
+        return "md", value
+    if suffix == ".json":
+        return "json", value
+    raise ValueError(
+        f"/export writes md or json, not {suffix.lstrip('.')}. "
+        "Name the form: /export md PATH, or /export json PATH."
+    )
+
+
+def exports() -> Path:
+    """Return the folder of an export with no path: ``exports/`` in the data folder.
+
+    A file there is out of the tree that the index reads, and the folder
+    is there when the working directory is not one to write in, as for
+    a window that starts in ``/``.
+    """
+    return paths.data_dir() / "exports"
+
+
+def export(
+    session: Session,
+    chat: Chat,
+    value: str = "",
+    *,
+    here: Path | None = None,
+    folder: Path | None = None,
+    clock: Callable[[], float] = time.time,
+) -> str:
+    """Run ``/export [md|json] [PATH]``: write *chat* to a file, and return the line.
+
+    ``export_form()`` reads the form and the path. Write what a kept chat
+    holds: the questions, the answers, and the path and lines of each
+    source, and no text of a source. A relative path starts at *here*,
+    the working directory unless given. With no path, write a file named
+    by the time in *folder*, ``exports()`` unless given, so nothing goes
+    into the tree. A path that is a folder gets a file of that name too.
+    Write a new file only the user can read, and never over a file that
+    is there. Return the line that says where the file is. Raise
+    ``LookupError`` for a chat with no turn, and ``ValueError`` for a
+    form no export writes, a file that is there, or a file that cannot
+    be written.
+    """
+    form, given = export_form(value)
+    kept = chat_log.current(session, chat)
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(clock()))
+    name = f"ish-chat-{stamp}.{form}"
+    if given:
+        path = Path(given).expanduser()
+        if not path.is_absolute():
+            path = (here or Path.cwd()) / path
+    else:
+        path = folder or exports()
+        try:
+            path.mkdir(parents=True, exist_ok=True, mode=0o700)
+        except OSError as exc:
+            raise ValueError(f"Cannot write {path}: {exc.strerror or exc}") from None
+    if path.is_dir():
+        path = path / name
+    text = chat_log.exported(kept, form)
+    try:
+        handle = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        raise ValueError(
+            f"{path} is there already, and stays as it is. "
+            f"Name another file: /export {form} PATH"
+        ) from None
+    except OSError as exc:
+        raise ValueError(f"Cannot write {path}: {exc.strerror or exc}") from None
+    with os.fdopen(handle, "w", encoding="utf-8") as out:
+        out.write(text)
+    return f"Wrote the chat to {path}"
 
 
 def command_of(line: str) -> tuple[str, str]:
@@ -175,16 +414,25 @@ def _words_of(value: object) -> tuple[str, ...]:
     return ()
 
 
-def turn_usage(answer: Answer, *, timing: bool = False) -> str:
+def turn_usage(
+    answer: Answer, *, timing: bool = False, unread: Sequence[Chunk] = ()
+) -> str:
     """Return what *answer* took, to show beside its turn.
 
     Give the one line of ``answer_footer()``: the time, the model, the
     chunks read, and the cost. With *timing*, as the ``timing`` setting
     asks, give the table of each stage instead. Every chat front end
     shows it, so a person who chose another model with ``/model`` sees
-    what each turn cost.
+    what each turn cost. Name the count of *unread*, the pins that the
+    answer did not read, because their text did not fit or could not be
+    read: a pin promises to read a source, and the person must see when
+    it did not.
     """
-    return format_usage(answer_usage(answer)) if timing else answer_footer(answer)
+    usage = format_usage(answer_usage(answer)) if timing else answer_footer(answer)
+    if not unread:
+        return usage
+    missed = f"{len(unread)} pinned not read"
+    return f"{usage}\n{missed}" if timing else f"{usage} · {missed}"
 
 
 # How a reply stands to the last turn of a chat, for a window that shows
@@ -268,12 +516,17 @@ class Conversation:
     # from then on, and its commands change them.
     filters: InitVar[Filters | None] = None
     model: InitVar[str] = ""
+    # Hear of a title that the rerank model wrote, by the id of its chat,
+    # on the thread of the title. A window hands it to its own loop.
+    on_title: Callable[[str, str], None] | None = None
     _chat: Chat = field(init=False)
     _stream: StreamedAnswer | None = field(default=None, init=False)
     _step: Callable[[Any], None] | None = field(default=None, init=False)
     # The text of each source a reply cited. A server keeps the texts of
     # its last answer alone, and a window shows a source of any reply.
     _texts: dict[Chunk, str] = field(default_factory=dict, init=False)
+    # The sources of the last reply, by number, which /pin and /why name.
+    _cited: list[Chunk] = field(default_factory=list, init=False)
 
     def __post_init__(self, filters: Filters | None, model: str) -> None:
         self._chat = self._begin(filters=filters or Filters(), model=model)
@@ -290,6 +543,35 @@ class Conversation:
     def last_question(self) -> str:
         """Return the last question, for a person to change before ``edit``."""
         return self._chat.last_question()
+
+    def pin(self, value: str = "") -> str:
+        """Run ``/pin`` with *value* on the sources of the last reply, as ``pin()``."""
+        return pin(self._chat, self._cited, value, self.session.files)
+
+    def unpin(self) -> str:
+        """Run ``/unpin``, as ``unpin()`` does."""
+        return unpin(self._chat)
+
+    def why(self) -> str:
+        """Run ``/why`` on the sources of the last reply, as ``why()`` does."""
+        session = self.session
+        return why(self._chat, self._cited, session.files, session.kind_of)
+
+    def export(self, value: str = "") -> str:
+        """Run ``/export`` with *value*, as ``export()`` does."""
+        return export(self.session, self._chat, value)
+
+    def fork(self, value: str = "") -> StoredChat:
+        """Run ``/fork`` with *value*, and return the new chat.
+
+        A window shows the turns of the new chat, then goes on with it
+        through ``resume``, as with any kept chat.
+        """
+        return fork(self.session, self._chat, value)
+
+    def title(self) -> str:
+        """Return the name of the chat, as ``chat_log.title_of()`` gives it."""
+        return chat_log.title_of(self.session, self._chat)
 
     def retry(
         self,
@@ -346,6 +628,7 @@ class Conversation:
         *,
         filters: Filters,
         model: str = "",
+        pins: Sequence[Chunk] = (),
     ) -> Chat:
         """Start the chat, kept as it goes, and going on with *kept* when given."""
         return start_chat(
@@ -356,25 +639,30 @@ class Conversation:
             saved=self.saved,
             filters=filters,
             model=model,
+            pins=pins,
+            on_title=self.on_title,
         )
 
     def resume(self, kept: StoredChat) -> None:
         """Go on with the chat *kept*: the next question reads its history.
 
-        Keep the filters and the model of the chat so far, which the
-        store does not keep.
+        Keep the filters, the pins, and the model of the chat so far,
+        which the store does not keep.
         """
         self._texts.clear()
+        self._cited = []
         self._chat = self._begin(
             kept,
             filters=self._chat.filters,
             model=self._chat.model,
+            pins=self._chat.pins,
         )
 
     def new(self) -> None:
         """Forget the chat so far, and the texts of its sources."""
         self._chat.new()
         self._texts.clear()
+        self._cited = []
 
     def text_of(self, chunk: Chunk) -> str | None:
         """Return the text a reply of this chat read for *chunk*, or None."""
@@ -426,7 +714,10 @@ class Conversation:
             kept = session.text_of(chunk)
             if kept:
                 self._texts[chunk] = kept
-        usage = turn_usage(turn.answer, timing=session.settings.timing)
+        self._cited = list(cited)
+        usage = turn_usage(
+            turn.answer, timing=session.settings.timing, unread=turn.unread
+        )
         read = turn.answer.sources
         return Reply(text, cited, turn.searched, turn.note, usage, read)
 

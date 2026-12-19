@@ -167,9 +167,9 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 
 ## Kept chats
 
-- Every chat keeps its turns through `chat_log.recorder()`, the one
-  place that writes a chat: the chat of the TUI, the line chat, the GUI,
-  and the `chat` tool. The store comes from the session, through
+- Every chat keeps its turns through `chat_log.recorder()`, and a fork
+  through `chat_log.fork()`. `chat_log` alone writes a chat: the chat of
+  the TUI, the line chat, the GUI, and the `chat` tool. The store comes from the session, through
   `bootstrap.build_chat_store()`.
 - A kept chat holds each question, its answer, and the path and lines of
   each source. It holds no text of a source.

@@ -188,6 +188,9 @@ class FakeSession:
     def chat_store(self):
         return None
 
+    def title(self, turn: object) -> str:
+        return getattr(self, "titled", "")
+
     def query_for(self, question: str, history: str) -> str:
         return question
 
@@ -1383,6 +1386,9 @@ class FakeRemote:
 
     def reach(self) -> Reach:
         return getattr(self, "reached", Reach())
+
+    def title(self, turn: object) -> str:
+        return getattr(self, "titled", "")
 
     def query_for(self, question: str, history: str) -> str:
         return question

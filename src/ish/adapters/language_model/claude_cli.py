@@ -43,6 +43,7 @@ from ish.application.ports.language_model import (
     Reply,
     Selection,
     Source,
+    Title,
     Verdicts,
 )
 
@@ -589,6 +590,19 @@ class ClaudeCliLanguageModel:
             json.dumps(structured), f"claude {self.model_name}", read, wrote
         )
         return replace(query, cost_usd=cost)
+
+    def title(self, turn: str) -> Title:
+        """Write the title of a chat, in the JSON the schema fixes."""
+        structured, read, wrote, cost = self._run(
+            "title",
+            self._prompts.title,
+            _grounded.TITLE_SCHEMA,
+            _grounded.title_prompt(turn),
+        )
+        title = _grounded.parse_title(
+            json.dumps(structured), f"claude {self.model_name}", read, wrote
+        )
+        return replace(title, cost_usd=cost)
 
     def _run(
         self,

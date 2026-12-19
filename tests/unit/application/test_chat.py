@@ -1,10 +1,11 @@
 """Test the chat use case: the history, the two searches, and `/more`."""
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from ish.application.answer import Answer, AnswerPart
+from ish.application.answer import Answer, AnswerPart, Reason
 from ish.application.chat import (
     CHARS_PER_TOKEN,
     HISTORY_HEADING,
@@ -19,9 +20,10 @@ from ish.application.chat import (
     merged,
     plan,
     said,
+    title_of,
 )
 from ish.application.filters import Filters
-from ish.application.ports.language_model import LanguageModelError
+from ish.application.ports.language_model import LanguageModelError, Title
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 
@@ -893,3 +895,125 @@ class TestModel:
         assert str(chat.models()) == "No model to choose from."
         with pytest.raises(ValueError, match="Choose one of: none"):
             chat.use_model("haiku")
+
+
+class TestPins:
+    """/pin makes each next answer read a source, whatever the search finds."""
+
+    def test_a_pin_reaches_each_next_reading_and_unpin_clears_it(self) -> None:
+        asked = Asked(*(_answer("It resets.", WATCHDOG) for _ in range(3)))
+        chat = Chat(asked)
+        chat.ask("what does the watchdog do")
+        assert chat.pin(WATCHDOG) == (WATCHDOG,)
+        assert chat.pin(WATCHDOG) == (WATCHDOG,)
+        chat.ask("and its reset value?")
+        assert asked.calls[1][1].pinned == (WATCHDOG,)
+        chat.unpin()
+        chat.ask("and the timeout?")
+        assert asked.calls[2][1].pinned == ()
+
+    def test_a_new_chat_keeps_its_pins_as_it_keeps_its_filters(self) -> None:
+        chat = Chat(Asked(), pins=(RESET, RESET))
+        chat.new()
+        assert chat.pins == (RESET,)
+
+    def test_more_reads_what_the_last_answer_read_and_no_pin(self) -> None:
+        asked = Asked(_answer("It resets.", WATCHDOG), _answer("It resets.", WATCHDOG))
+        chat = Chat(asked, pins=(RESET,))
+        chat.ask("what does the watchdog do")
+        chat.more()
+        assert asked.calls[1][1].pinned == ()
+
+
+class TestWhy:
+    """/why gives the reasons of the last answer, and /more keeps them."""
+
+    def test_why_needs_an_answer(self) -> None:
+        with pytest.raises(LookupError, match="no answer yet"):
+            Chat(Asked()).why()
+
+    def test_why_gives_the_reasons_of_the_last_answer(self) -> None:
+        reason = Reason(WATCHDOG, 0.8, "doc", "haiku")
+        answer = replace(_answer("It resets.", WATCHDOG), reasons=(reason,))
+        chat = Chat(Asked(answer))
+        chat.ask("what does the watchdog do")
+        assert chat.why() == (reason,)
+
+    def test_more_keeps_the_reasons_of_the_answer_that_chose(self) -> None:
+        reason = Reason(WATCHDOG, 0.8, "doc", "haiku")
+        first = replace(_answer("It resets.", WATCHDOG), reasons=(reason,))
+        full = Answer(
+            parts=(AnswerPart("It resets.", (WATCHDOG,)),),
+            covered=True,
+            sources=(WATCHDOG, RESET),
+        )
+        chat = Chat(Asked(first, full))
+        chat.ask("what does the watchdog do")
+        chat.more()
+        assert chat.why() == (reason, Reason(RESET, None, "read before"))
+
+    def test_more_names_a_chunk_the_model_looked_up_as_looked_up(self) -> None:
+        """/more called a chunk the model read by its path a chunk read before."""
+        reason = Reason(WATCHDOG, 0.8, "doc", "haiku")
+        first = replace(_answer("It resets.", WATCHDOG), reasons=(reason,))
+        looked = Reason(RESET, None, "looked up")
+        full = Answer(
+            parts=(AnswerPart("It resets.", (WATCHDOG,)),),
+            covered=True,
+            sources=(WATCHDOG, RESET),
+            reasons=(Reason(WATCHDOG, None, "read before"), looked),
+        )
+        chat = Chat(Asked(first, full))
+        chat.ask("what does the watchdog do")
+        chat.more()
+        assert chat.why() == (reason, looked)
+
+
+class TestThePinsOfAChat:
+    def test_a_chat_pins_at_most_three_sources(self) -> None:
+        chat = Chat(Asked(), pins=(WATCHDOG, RESET, OTHER))
+        with pytest.raises(ValueError, match="at most 3 sources"):
+            chat.pin(_chunk("fourth.md"))
+        assert chat.pin(RESET) == (WATCHDOG, RESET, OTHER)
+
+    def test_a_pin_the_answer_did_not_read_is_named_on_the_turn(self) -> None:
+        chat = Chat(Asked(_answer("It resets.", WATCHDOG)), pins=(RESET, WATCHDOG))
+        turn = chat.ask("what does the watchdog do")
+        assert turn.unread == (RESET,)
+
+
+class Titler:
+    """A rerank model that writes the title it is given, or fails."""
+
+    model_name = "haiku"
+
+    def __init__(self, text: str = "", fails: bool = False) -> None:
+        self.text = text
+        self.fails = fails
+        self.calls: list[str] = []
+
+    def title(self, turn: str) -> Title:
+        self.calls.append(turn)
+        if self.fails:
+            raise LanguageModelError("The model is gone.")
+        return Title(self.text, input_tokens=40)
+
+
+class TestTitleOf:
+    """The rerank model names a chat in one cheap call, else the chat has none."""
+
+    def _turn(self) -> Turn:
+        return Turn(
+            "what does the watchdog do", _answer("It resets.", WATCHDOG), "", True
+        )
+
+    def test_no_rerank_model_writes_no_title(self) -> None:
+        assert title_of(None, self._turn()) == ""
+
+    def test_the_model_reads_the_first_turn_through_its_title_call(self) -> None:
+        model = Titler("Watchdog reset")
+        assert title_of(model, self._turn()) == "Watchdog reset"
+        assert model.calls == ["Q: what does the watchdog do\nA: It resets."]
+
+    def test_a_model_that_fails_writes_no_title(self) -> None:
+        assert title_of(Titler(fails=True), self._turn()) == ""

@@ -7,6 +7,7 @@ import pytest
 from ish.adapters.language_model import _grounded
 from ish.adapters.language_model._prompts import load as load_prompts
 from ish.application.ports.language_model import (
+    TITLE_CHARS,
     Claim,
     LanguageModelError,
     Quote,
@@ -439,6 +440,57 @@ class TestQuery:
     def test_the_shipped_instruction_asks_for_a_short_query(self) -> None:
         text = " ".join(PROMPTS.query.split())
         assert "at most 15 words" in text and "Do not answer the question" in text
+
+
+class TestTitle:
+    def test_the_prompt_holds_the_first_turn(self) -> None:
+        assert _grounded.title_prompt("Q: a\nA: b") == (
+            "The first turn of the chat:\n\nQ: a\nA: b"
+        )
+
+    @pytest.mark.parametrize(
+        ("written", "title"),
+        [
+            ('"Watchdog reset"', "Watchdog reset"),
+            ("What resets the watchdog?", "What resets the watchdog"),
+            ("Watchdog\nreset.", "Watchdog reset"),
+            ("'`Boot order`'", "Boot order"),
+        ],
+    )
+    def test_a_title_is_one_plain_line(self, written: str, title: str) -> None:
+        text = json.dumps({"title": written})
+        parsed = _grounded.parse_title(text, "m", 9, 2)
+        assert (parsed.text, parsed.input_tokens, parsed.output_tokens) == (
+            title,
+            9,
+            2,
+        )
+
+    def test_a_long_title_is_cut_to_the_title_length(self) -> None:
+        parsed = _grounded.parse_title(json.dumps({"title": "word " * 40}), "m")
+        assert len(parsed.text) == TITLE_CHARS
+        assert parsed.text.endswith("…")
+
+    @pytest.mark.parametrize("text", ["nope", "{}", "[]"])
+    def test_the_wrong_shape_names_the_backend(self, text: str) -> None:
+        with pytest.raises(LanguageModelError, match="m did not reply with a title"):
+            _grounded.parse_title(text, "m")
+
+    @pytest.mark.parametrize("value", [None, 3, ["Boot"], {"t": "Boot"}, True])
+    def test_a_title_that_is_no_text_is_refused(self, value: object) -> None:
+        """A null title became the title "None"."""
+        text = json.dumps({"title": value})
+        with pytest.raises(LanguageModelError, match="is no text"):
+            _grounded.parse_title(text, "m")
+
+    @pytest.mark.parametrize("written", ["  ", '""', "?"])
+    def test_an_empty_title_is_an_error(self, written: str) -> None:
+        with pytest.raises(LanguageModelError, match="m wrote an empty title"):
+            _grounded.parse_title(json.dumps({"title": written}), "m")
+
+    def test_the_shipped_instruction_asks_for_a_name_not_a_question(self) -> None:
+        text = " ".join(PROMPTS.title.split())
+        assert "at most eight words" in text and "not a question" in text
 
 
 class TestBlockStream:
