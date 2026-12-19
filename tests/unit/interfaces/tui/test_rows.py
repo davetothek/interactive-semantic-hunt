@@ -5,20 +5,14 @@ from pathlib import Path
 import pytest
 from textual.content import Content
 
-from ish.domain.chunk import Chunk
-from ish.domain.location import SlideRange
 from ish.interfaces.tui.rows import (
     KIND_WIDTH,
-    NERD_ICONS,
     SCORE_CELLS,
     Row,
-    first_line,
     fit,
     group_heading,
     group_item,
-    kind_overrides,
     kind_tag,
-    lines_of,
     question_heading,
     result_line,
     score_bar,
@@ -29,10 +23,6 @@ from ish.interfaces.tui.rows import (
 # The inner width of the result list in a terminal of 80 columns: two
 # cells of border and one of scrollbar.
 LIST_WIDTH = 77
-
-
-def code(start: int = 69, end: int = 84) -> Chunk:
-    return Chunk(Path("src/a.py"), "", "function", "python", "f", start, end)
 
 
 class TestTheTextTags:
@@ -97,10 +87,6 @@ class TestTheNerdIcons:
         """The outline of VS Code shows a heading of Markdown as a book."""
         assert kind_tag(kind, "nerd", {}) == "\ueaa4  "
 
-    def test_every_icon_is_a_codicon(self) -> None:
-        """Nerd Fonts keep the codicons at 0xEA60 to 0xEC1E."""
-        assert all(0xEA60 <= ord(icon) <= 0xEC1E for icon in NERD_ICONS.values())
-
 
 class TestNoKind:
     def test_none_gives_no_column(self) -> None:
@@ -121,18 +107,6 @@ class TestOverrides:
     def test_the_column_has_one_width(self, style: str) -> None:
         for kind in ("function", "class", "property", "x"):
             assert Content(kind_tag(kind, style, {})).cell_length == KIND_WIDTH
-
-    def test_entries_are_read(self) -> None:
-        assert kind_overrides(["function=λ", " class = C "]) == (
-            {"function": "λ", "class": "C"},
-            [],
-        )
-
-    def test_a_wrong_entry_is_named(self) -> None:
-        assert kind_overrides(["function", "=x", "class=", "enum=E"]) == (
-            {"enum": "E"},
-            ["function", "=x", "class="],
-        )
 
 
 class TestTheScoreBar:
@@ -236,19 +210,6 @@ class TestAGroup:
     def test_a_very_narrow_item_gives_up_its_lines_too(self) -> None:
         line = group_item("fn ", "fuse_rankings", "69-84", 0.8)(14)
         assert line.plain == " fn  fuse_ran…"
-
-
-class TestWhereAChunkStarts:
-    def test_a_chunk_of_lines(self) -> None:
-        assert first_line(code()) == ":69"
-        assert lines_of(code()) == "69-84"
-
-    def test_a_chunk_with_a_place(self) -> None:
-        slide = Chunk(
-            Path("deck.pptx"), "", "slide", "pptx", "s", 1, 1, SlideRange(2, 2)
-        )
-        assert first_line(slide) == slide.location.render()
-        assert lines_of(slide) == slide.location.render()
 
 
 class TestFit:

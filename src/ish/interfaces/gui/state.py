@@ -2,8 +2,9 @@
 
 The config file holds what a person chooses. The window keeps what it
 last showed in the state directory instead: the view, the rail, the
-side it read, and the filters. It writes that at each click, and a
-config file the person edits by hand never changes for it.
+side it read, the filters, and the queries searched last. It writes
+that at each click, and a config file the person edits by hand never
+changes for it.
 """
 
 import json
@@ -32,6 +33,9 @@ class State:
     remote_types: list[str] = field(default_factory=list)
     remote_labels: list[str] = field(default_factory=list)
     trees: list[str] = field(default_factory=list)
+    # The queries searched last on each side, newest first.
+    queries: list[str] = field(default_factory=list)
+    remote_queries: list[str] = field(default_factory=list)
     # Whether the window asked once to put a launcher in the menu.
     launcher_offered: bool = False
 
@@ -59,7 +63,15 @@ def load(path: Path) -> State:
     for name in ("sidebar", "remote", "launcher_offered"):
         if isinstance(raw.get(name), bool):
             setattr(state, name, raw[name])
-    for name in ("types", "labels", "remote_types", "remote_labels", "trees"):
+    for name in (
+        "types",
+        "labels",
+        "remote_types",
+        "remote_labels",
+        "trees",
+        "queries",
+        "remote_queries",
+    ):
         values = raw.get(name)
         if isinstance(values, list) and all(isinstance(v, str) for v in values):
             setattr(state, name, values)

@@ -1,0 +1,213 @@
+"""The results of a search, as every front end that lists them lays them out.
+
+The picker of the terminal and the window of ``ish gui`` show the same
+results. Each draws its own rows, and both take from here how results
+group by file, which tag or label a kind gets, where a chunk starts, and
+which lines of a chunk hold a word of the query.
+"""
+
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+from ish.application.filters import parse_query
+from ish.domain.chunk import Chunk
+from ish.domain.match import Match
+
+# The short tag of each kind in the `text` style. Another kind shows
+# its first three letters.
+TEXT_TAGS = {
+    "function": "fn",
+    "async_function": "fn",
+    "method": "mth",
+    "async_method": "mth",
+    "class": "cls",
+    "struct": "cls",
+    "union": "cls",
+    "interface": "cls",
+    "enum": "enm",
+    "module": "mod",
+    "namespace": "mod",
+    "package": "mod",
+    "section": "sec",
+    "page": "sec",
+    "paragraph": "sec",
+    "table": "tbl",
+    "sheet": "tbl",
+    "slide": "sld",
+    "document": "doc",
+    "file": "doc",
+    "program": "prg",
+    "property": "prp",
+    "declaration": "dcl",
+}
+
+# The letters of a tag of the `text` style, for a kind that has no tag.
+TAG_LETTERS = 3
+
+# The codicons of Nerd Fonts for the `nerd` style: the symbol icons that
+# VS Code and lspkind show. Each sits at its codicon code point. A
+# section and a document take the book, as the outline of VS Code shows
+# a Markdown heading.
+_METHOD = ""  # symbol-method
+_CLASS = ""  # symbol-class
+_STRUCT = ""  # symbol-structure
+_INTERFACE = ""  # symbol-interface
+_ENUM = ""  # symbol-enum
+_NAMESPACE = ""  # symbol-namespace
+_BOOK = ""  # book
+_ARRAY = ""  # symbol-array
+_FILE = ""  # symbol-file
+_PROPERTY = ""  # symbol-property
+MISC_ICON = ""  # symbol-misc
+
+NERD_ICONS = {
+    "function": _METHOD,
+    "async_function": _METHOD,
+    "method": _METHOD,
+    "async_method": _METHOD,
+    "class": _CLASS,
+    "struct": _STRUCT,
+    "union": _STRUCT,
+    "interface": _INTERFACE,
+    "enum": _ENUM,
+    "module": _NAMESPACE,
+    "namespace": _NAMESPACE,
+    "package": _NAMESPACE,
+    "program": _NAMESPACE,
+    "property": _PROPERTY,
+    "section": _BOOK,
+    "page": _BOOK,
+    "paragraph": _BOOK,
+    "table": _ARRAY,
+    "sheet": _ARRAY,
+    "slide": _FILE,
+    "document": _BOOK,
+    "file": _FILE,
+}
+
+# The word a label names a kind with, where the name of the kind is not
+# the word: an async function is a function to a reader.
+KIND_WORDS = {"async_function": "function", "async_method": "method"}
+
+# The words of a query that hold no meaning of their own. A line that
+# holds one of them is no hit, because nearly every line holds one. A
+# short word that names a thing, such as ``id`` or ``db``, stays.
+_FILLER = frozenset(
+    "a an as at be by do if in is it me my no of on or so to up we "
+    "the and for with that this from into are was how what which where "
+    "does not its has have can".split()
+)
+
+# A word of a query: letters, digits, and underscores.
+_WORD = re.compile(r"\w+")
+
+# The fewest letters of a word that marks a hit.
+HIT_LETTERS = 2
+
+# Where a word starts: after a character that is no letter and no digit.
+# An underscore starts a word too, so ``rank`` marks ``fuse_rankings``.
+_WORD_START = r"(?<![^\W_])"
+
+
+def kind_overrides(entries: Sequence[str]) -> tuple[dict[str, str], list[str]]:
+    """Return the tag of each kind that *entries* set, and each entry that is wrong.
+
+    An entry is ``kind=tag``. An entry with no ``=``, no kind, or no tag
+    is wrong.
+    """
+    tags: dict[str, str] = {}
+    wrong: list[str] = []
+    for entry in entries:
+        kind, equals, tag = entry.partition("=")
+        if not equals or not kind.strip() or not tag.strip():
+            wrong.append(entry)
+            continue
+        tags[kind.strip()] = tag.strip()
+    return tags, wrong
+
+
+def tag_of(kind: str, style: str, overrides: Mapping[str, str]) -> str:
+    """Return the tag of *kind* in *style*: a short word, an icon, or nothing.
+
+    An override wins in every style but `none`, which gives no tag.
+    """
+    if style == "none":
+        return ""
+    if kind in overrides:
+        return overrides[kind]
+    if style == "nerd":
+        return NERD_ICONS.get(kind, MISC_ICON)
+    return TEXT_TAGS.get(kind, kind[:TAG_LETTERS])
+
+
+def kind_label(kind: str) -> str:
+    """Return the word a label names *kind* with, such as ``function``."""
+    return KIND_WORDS.get(kind, kind.replace("_", " "))
+
+
+def first_line(chunk: Chunk) -> str:
+    """Return where *chunk* starts, as it follows the path: ``:69``."""
+    if chunk.place is not None:
+        return chunk.location.render()
+    return f":{chunk.start_line}"
+
+
+def lines_of(chunk: Chunk) -> str:
+    """Return the lines of *chunk* without the path: ``69-84``."""
+    if chunk.place is not None:
+        return chunk.location.render()
+    return f"{chunk.start_line}-{chunk.end_line}"
+
+
+@dataclass(frozen=True, slots=True)
+class Group:
+    """The results of one file: its path, and the index of each result in rank order."""
+
+    path: Path
+    members: tuple[int, ...]
+
+
+def group_by_file(results: Sequence[Match]) -> list[Group]:
+    """Return the results grouped by file, each file where its best result ranks.
+
+    A file shows once, at the rank of its first result, with each of its
+    results below it in rank order.
+    """
+    files: dict[Path, list[int]] = {}
+    for index, (chunk, _score) in enumerate(results):
+        files.setdefault(chunk.path, []).append(index)
+    return [Group(path, tuple(members)) for path, members in files.items()]
+
+
+def query_words(query: str) -> list[str]:
+    """Return the words of *query* that mark a hit, case folded.
+
+    Leave out the filter words, a word of fewer than ``HIT_LETTERS``
+    letters, and a filler word such as ``the``.
+    """
+    text, _filters = parse_query(query)
+    words = (word.casefold() for word in _WORD.findall(text))
+    return list(
+        dict.fromkeys(w for w in words if len(w) >= HIT_LETTERS and w not in _FILLER)
+    )
+
+
+def hit_lines(text: str, query: str) -> list[int]:
+    """Return the number of each line of *text* that holds a word of *query*.
+
+    The first line is 1. A word matches at the start of a word, so
+    ``rank`` marks ``rankings`` and ``fuse_rankings``, and not ``frank``.
+    Case does not count. Lines end at ``\n`` alone, as the preview
+    counts them.
+    """
+    words = query_words(query)
+    if not words:
+        return []
+    hit = re.compile(_WORD_START + "(?:" + "|".join(map(re.escape, words)) + ")")
+    return [
+        number
+        for number, line in enumerate(text.split("\n"), 1)
+        if hit.search(line.casefold())
+    ]

@@ -439,6 +439,41 @@ class TestComponents:
             ".ish-remote .ish-selected {\n  background: var(--ish-secondary-tint);"
         ) in sheet
 
+    def test_search_marks_the_side_in_its_accent_on_the_pane(self) -> None:
+        """The pairs primary-on-panel and secondary-on-panel hold the contrast."""
+        sheet = theme.css()
+        on = ".ish-side .q-btn.ish-on"
+        assert f"{on} {{\n  background: var(--ish-panel);" in sheet
+        assert f"{on}.ish-side-local {{ color: var(--ish-primary); }}" in sheet
+        assert f"{on}.ish-side-server {{ color: var(--ish-secondary); }}" in sheet
+        assert "body.ish-remote .ish-query.q-field--outlined" in sheet
+        # The score bar of the marked row fills in the accent of its side.
+        fill = "background: linear-gradient(90deg, var(--ish-"
+        assert f".ish-selected .ish-score {{\n  {fill}primary)" in sheet
+        assert f".ish-remote .ish-selected .ish-score {{\n  {fill}secondary)" in sheet
+
+    def test_a_hidden_preview_gives_the_list_the_width(self) -> None:
+        sheet = theme.css()
+        hidden = ".ish-search-split.ish-no-preview .q-splitter__before"
+        assert f"{hidden} {{ width: 100% !important; }}" in sheet
+        assert ".ish-preview-code .ish-code .hll { display: block; }" in sheet
+
+    def test_a_long_file_name_never_covers_its_count(self) -> None:
+        sheet = theme.css()
+        assert "text-overflow: ellipsis; min-width: 0; flex: 0 1 auto;" in sheet
+        assert "color: var(--ish-muted); white-space: nowrap; flex: none;" in sheet
+
+    def test_a_long_line_of_the_preview_scrolls_and_never_wraps(self) -> None:
+        sheet = theme.css()
+        assert "line-height: 22px; font-size: 13px; white-space: pre;" in sheet
+
+    def test_a_row_the_keyboard_reaches_shows_a_ring(self) -> None:
+        sheet = theme.css()
+        assert (
+            ".ish-result:focus-visible {{\n  outline: 2px solid".replace("{{", "{")
+            in sheet
+        )
+
     def test_a_status_pill_sits_on_the_tint_of_its_status(self) -> None:
         sheet = theme.css()
         for level, status in (

@@ -51,6 +51,7 @@ from ish.interfaces.gui.setup import SetupView
 from ish.interfaces.gui.trees import TICK_SECONDS, UNREAD, Fresh, TreesView
 from ish.interfaces.icons import ICON
 from ish.interfaces.python.session import Session
+from ish.interfaces.results import hit_lines
 from ish.interfaces.worker import DaemonWorker
 from ish.settings import ConfigError
 
@@ -92,19 +93,25 @@ FILTER_LABELS = {"types": "Type", "labels": "Label"}
 RECENT_TREES = 8
 
 
-def code_html(code: str, language: str, start_line: int) -> str:
+def code_html(
+    code: str, language: str, start_line: int, marked: Sequence[int] = ()
+) -> str:
     """Return *code* as highlighted HTML, its lines numbered from *start_line*.
 
     Highlight in the language of the chunk, or as plain text when
     Pygments knows no lexer of that name. The colors come from the CSS
-    of the theme, so the HTML is the same in both modes.
+    of the theme, so the HTML is the same in both modes. Mark each line
+    of *marked*, which counts the first line of *code* as 1.
     """
     try:
         lexer = get_lexer_by_name(LEXERS.get(language, language) or "text")
     except ClassNotFound:
         lexer = TextLexer()
     formatter = HtmlFormatter(
-        linenos="inline", linenostart=start_line, cssclass=theme.CODE_CLASS
+        linenos="inline",
+        linenostart=start_line,
+        cssclass=theme.CODE_CLASS,
+        hl_lines=list(marked),
     )
     return highlight(code, lexer, formatter)
 
@@ -186,13 +193,16 @@ class Window:
         self.remote: RemoteIsh | None = None
         self.remote_on = False
         self._remote_at_start = self.state.remote
-        # The types and labels chosen in the filters, shared by the views.
-        # Each side keeps its own, and these are those of the side shown.
+        # The types and labels chosen in the filters, shared by the views,
+        # and the queries searched last. Each side keeps its own, and
+        # these are those of the side shown.
         self.types: list[str] = list(self.state.types)
         self.labels: list[str] = list(self.state.labels)
+        self.queries: list[str] = list(self.state.queries)
         self._other_side = (
             list(self.state.remote_types),
             list(self.state.remote_labels),
+            list(self.state.remote_queries),
         )
         self._listing = False
         self._make_launcher = make_launcher or launcher.install_for
@@ -293,7 +303,7 @@ class Window:
                 .classes("grow h-full min-w-0")
                 .props("animated=false")
             ):
-                with ui.tab_panel("search").classes("h-full ish-view"):
+                with ui.tab_panel("search").classes("h-full ish-view p-0"):
                     self.search_view.build()
                 with ui.tab_panel("chat").classes("h-full ish-view"):
                     self.chat_view.build()
@@ -311,12 +321,15 @@ class Window:
                 .tooltip("Show or hide the places")
                 .mark("sidebar")
             )
-            self.remote_button = (
-                ui.button(on_click=self.toggle_remote)
+            # The side the views read. Chat and Trees change it here, and
+            # Search beside its query too.
+            self.side_button = (
+                ui.button(on_click=lambda: self.set_remote(not self.remote_on))
                 .props("flat dense round")
-                .tooltip("Search this machine, or the server that remote names")
                 .mark("remote")
             )
+            with self.side_button:
+                self.side_tip = ui.tooltip("")
             # How fresh the index of the open tree is. A click opens Trees.
             self.fresh = (
                 ui.button(on_click=lambda: self.tabs.set_value("trees"))
@@ -351,6 +364,8 @@ class Window:
                 .mark("update")
             )
             self.update_button.set_visibility(False)
+            # The keys of Search, while Search shows.
+            self.key_bar = self.search_view.key_bar()
         self._show_rail()
         self._show_remote()
         if self._remote_at_start:
@@ -372,7 +387,7 @@ class Window:
         ui.timer(TICK_SECONDS, self.trees_view.tick)
 
     def filters_row(self, view: str) -> None:
-        """Add the type and label filters, which every view shares."""
+        """Add the type and label filters, which the chips of Search show too."""
         with ui.row().classes("w-full no-wrap gap-2"):
             for name, label in FILTER_LABELS.items():
                 field = (
@@ -395,6 +410,7 @@ class Window:
     async def _filters_changed(self) -> None:
         """Search again with the filters the person chose, and remember them."""
         self.remember()
+        self.search_view.show_chips()
         await self.search_again()
 
     async def search_again(self) -> None:
@@ -483,14 +499,14 @@ class Window:
     # The editor
     # ------------------------------------------------------------------
 
-    def source_html(self, chunk: Chunk) -> str:
-        """Return the source of *chunk* as highlighted HTML.
+    def source_html(self, chunk: Chunk, query: str = "") -> str:
+        """Return the source of *chunk* as HTML, each hit of *query* marked.
 
         A chunk with a place, such as a slide, has no lines of its file
         to show, so the session parses the file again for its text.
         """
         code = self.source.preview(chunk, self.source_texts.get(chunk))
-        return code_html(code, chunk.language, chunk.start_line)
+        return code_html(code, chunk.language, chunk.start_line, hit_lines(code, query))
 
     def ask_sign_in(self) -> None:
         """Ask the person to sign in to the server."""
@@ -704,10 +720,6 @@ class Window:
 
         return RemoteIsh(self.session.settings)
 
-    def toggle_remote(self) -> None:
-        """Change between the server and this machine, and keep the choice."""
-        self.set_remote(not self.remote_on)
-
     def set_remote(self, on: bool, *, keep: bool = True) -> None:
         """Search the server when *on*, or this machine, and search again.
 
@@ -742,15 +754,17 @@ class Window:
                 # window.
                 on, keep = False, False
         if on != self.remote_on:
-            # Show the filters of the other side, and keep those of this one.
-            shown = (list(self.types), list(self.labels))
-            self.types, self.labels = self._other_side
+            # Show the filters and the queries of the other side, and keep
+            # those of this one.
+            shown = (list(self.types), list(self.labels), list(self.queries))
+            self.types, self.labels, self.queries = self._other_side
             self._other_side = shown
             for name, field in self._filter_fields:
                 field.set_options(list(getattr(self, name)))
         self.remote_on = on
         self._forget_views(tree=False)
         self._show_remote()
+        self.search_view.show_chips()
         if keep:
             self.remember()
         search = self.search_view
@@ -778,14 +792,20 @@ class Window:
         """
         remote = self.remote if self.remote_on else None
         if remote is not None:
-            self.remote_button.props("icon=cloud")
-            self.remote_button.classes(remove="ish-local", add="ish-server")
+            self.search_view.show_side(remote.host)
+            self.side_button.props('icon=dns aria-label="Search this machine"')
+            self.side_button.classes(remove="ish-local", add="ish-server")
+            self.side_tip.set_text(
+                f"Reading {remote.host}. Click to read this machine."
+            )
             ui.query("body").classes(add="ish-remote")
             self.place.set_text(remote.host)
             self.place_tip.set_text(remote.host)
         else:
-            self.remote_button.props("icon=computer")
-            self.remote_button.classes(remove="ish-server", add="ish-local")
+            self.search_view.show_side(None)
+            self.side_button.props('icon=computer aria-label="Search the server"')
+            self.side_button.classes(remove="ish-server", add="ish-local")
+            self.side_tip.set_text("Reading this machine. Click to read the server.")
             ui.query("body").classes(remove="ish-remote")
             shown = short_path(self.session.path)
             self.place.set_text(cut_left(shown, PLACE_CELLS))
@@ -875,6 +895,7 @@ class Window:
         # The tabs report their first value before the footer exists.
         if self.footer is not None:
             self.footer.set_value(not (shown == SETUP and self.first_run))
+            self.key_bar.set_visibility(shown == "search")
         if shown == SETTINGS:
             self.gear.classes(add="ish-active")
         else:
@@ -912,7 +933,7 @@ class Window:
 
     def remember(self) -> None:
         """Write what the window shows to its state, or say why it cannot."""
-        local, remote = (self._other_side, (self.types, self.labels))
+        local, remote = (self._other_side, (self.types, self.labels, self.queries))
         if not self.remote_on:
             local, remote = remote, local
         self.state = gui_state.State(
@@ -924,6 +945,8 @@ class Window:
             remote_types=list(remote[0]),
             remote_labels=list(remote[1]),
             trees=list(self.trees),
+            queries=list(local[2]),
+            remote_queries=list(remote[2]),
             launcher_offered=self._launcher_offered,
         )
         try:
