@@ -15,6 +15,14 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - With `-vv`, the log names each config file once, and again only when its options change. A refresh reads the file beside each tree again, and the log named it on every read.
+- Copy below an answer in the Chat view, Copy path (`y`) in Search,
+  and the copy of the update command no longer close the desktop window
+  of `ish gui`. The window copies through the clipboard command of the
+  system: `wl-copy` on Wayland, from the `wl-clipboard` package, `xclip`
+  or `xsel` on X11, `pbcopy` on macOS, and `clip` on Windows. Install
+  the command of your desktop. A tab of a browser copies through its
+  page, as before. When a copy fails, the window shows "Could not copy"
+  and the command to install, and stays open.
 
 ## 0.21.0 - 2026-12-19
 
