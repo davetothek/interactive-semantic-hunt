@@ -1,4 +1,4 @@
-"""The source in the preview of the picker, with the lines of a result marked.
+"""The source in the preview of the picker and the chat, its lines marked.
 
 Each line shows its number and its text in the colors of a Pygments
 theme. The lines of the result carry a tint across the whole width, and
@@ -37,6 +37,9 @@ class Source(Visual):
     With *tint*, a marked line carries a tint across the whole width. An
     ANSI theme has no tint that every terminal draws legibly under the
     colors of Pygments, so without *tint* the numbers mark the lines alone.
+    The view starts *top* lines below line *first*. The whole text is
+    highlighted, so a line below the top keeps the colors it has in the
+    file.
     """
 
     def __init__(
@@ -48,6 +51,7 @@ class Source(Visual):
         marked: range,
         *,
         tint: bool = True,
+        top: int = 0,
     ) -> None:
         self.code = code
         self.tint = tint
@@ -63,6 +67,17 @@ class Source(Visual):
         lines = text.split("\n", allow_blank=True)[: len(code.splitlines()) or 1]
         self._lines = [Content.from_rich_text(line) for line in lines]
         self._gutter = len(str(first + len(self._lines) - 1))
+        # The last line stays in view, however far the view goes down.
+        self.top = max(0, min(top, len(self._lines) - 1))
+
+    @property
+    def count(self) -> int:
+        """Return how many lines the text holds."""
+        return len(self._lines)
+
+    def _shown(self) -> list[tuple[int, Content]]:
+        """Return each line from the top of the view, with its number."""
+        return list(enumerate(self._lines[self.top :], self.first + self.top))
 
     def _line(self, number: int, code: Content, width: int) -> Content:
         """Return line *number* in exactly *width* cells."""
@@ -81,7 +96,7 @@ class Source(Visual):
         self, width: int, height: int | None, style: Style, options: RenderOptions
     ) -> list[Strip]:
         strips: list[Strip] = []
-        for number, code in enumerate(self._lines, self.first):
+        for number, code in self._shown():
             line = self._line(number, code, width)
             strips.extend(line.render_strips(width, 1, style, options))
         return strips[:height] if height is not None else strips
@@ -90,18 +105,14 @@ class Source(Visual):
         return container_width
 
     def get_height(self, rules: RulesMap, width: int) -> int:
-        return len(self._lines)
+        return len(self._lines) - self.top
 
     def plain(self, width: int) -> list[str]:
-        """Return each line at *width* cells, without its styles."""
-        return [
-            self._line(number, code, width).plain
-            for number, code in enumerate(self._lines, self.first)
-        ]
+        """Return each line in view at *width* cells, without its styles."""
+        return [self._line(number, code, width).plain for number, code in self._shown()]
 
     def tinted(self) -> list[int]:
-        """Return the number of each line that carries the tint."""
+        """Return the number of each line in view that carries the tint."""
         if not self.tint:
             return []
-        last = self.first + len(self._lines)
-        return [n for n in range(self.first, last) if n in self.marked]
+        return [number for number, _code in self._shown() if number in self.marked]

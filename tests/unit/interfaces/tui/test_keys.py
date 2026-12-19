@@ -1,0 +1,987 @@
+"""Test each key of the two keymaps in the picker and the chat, through the pilot.
+
+Under ``tui_keymap = "vim"`` Esc leaves the query or the question for a
+normal mode, where a letter is a command and no key edits the field.
+Under ``standard`` ctrl+j and ctrl+k move, so ctrl+k does not delete
+to the end of the field.
+"""
+
+import asyncio
+from collections.abc import Sequence
+from contextlib import nullcontext
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+from textual.containers import VerticalScroll
+from textual.widgets import Input, OptionList, Static
+
+from ish.domain.chunk import Chunk
+from ish.interfaces.tui.app import IshApp, ResultList
+from ish.interfaces.tui.chat import ChatApp
+from ish.interfaces.tui.source import Source
+from ish.settings import Settings
+from tests.unit.interfaces.tui.fakes import (
+    Editor,
+    FakeSession,
+    Session,
+    _ready,
+    _until,
+    ask,
+    chunk,
+    lines,
+    status_text,
+    two_files,
+)
+
+VIM = Settings(tui_keymap="vim")
+
+
+def run(coro):
+    """Run one async body. The suite has no asyncio plugin."""
+    return asyncio.run(coro)
+
+
+def vim_picker(chunks: Sequence[Chunk] | None = None) -> IshApp:
+    return IshApp(FakeSession(chunks, settings=VIM), Path("."))
+
+
+def numbered(count: int) -> list[Chunk]:
+    return [chunk(f"sym{i}", line=i + 1) for i in range(count)]
+
+
+def keys_text(app: IshApp | ChatApp) -> str:
+    return str(app.query_one("#keys", Static).content)
+
+
+def prompt_of(app: IshApp | ChatApp) -> str:
+    return str(app.query_one("#prompt", Static).content)
+
+
+def highlighted(app: IshApp) -> int | None:
+    return app.query_one(ResultList).highlighted
+
+
+async def normal(app: IshApp, pilot) -> None:
+    """Wait for the index, and leave the query for the normal mode."""
+    await _ready(app, pilot)
+    await pilot.press("escape")
+    await pilot.pause()
+
+
+class TestTheVimKeysOfThePicker:
+    def test_esc_goes_to_the_normal_mode_and_names_it(self) -> None:
+        app = vim_picker()
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                assert prompt_of(app) == "❯"
+                assert "-- INSERT --" in status_text(app)
+                assert keys_text(app).endswith("esc normal")
+                await pilot.press("escape")
+                await pilot.pause()
+                assert app.modes.normal
+                assert not app._exit
+                assert prompt_of(app) == "❮"
+                assert "-- NORMAL --" in status_text(app)
+                assert keys_text(app).startswith("j/k move  o open  yy copy")
+                assert app.query_one(Input).has_focus
+
+        run(body())
+
+    def test_a_letter_of_the_normal_mode_types_nothing(self) -> None:
+        app = vim_picker()
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await normal(app, pilot)
+                await pilot.press("j", "x", "g", "z")
+                await pilot.pause()
+                return app.query_one(Input).value, highlighted(app), app._exit
+
+        assert run(body()) == ("", 1, False)
+
+    def test_j_k_gg_and_shift_g_move(self) -> None:
+        app = vim_picker(numbered(6))
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await normal(app, pilot)
+                seen = []
+                for keys in (("j", "j"), ("k",), ("G",), ("g", "g")):
+                    await pilot.press(*keys)
+                    await pilot.pause()
+                    seen.append(highlighted(app))
+                return seen
+
+        assert run(body()) == [2, 1, 5, 0]
+
+    def test_ctrl_d_and_ctrl_u_move_half_a_page(self) -> None:
+        app = vim_picker(numbered(40))
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await normal(app, pilot)
+                half = app.query_one(ResultList).size.height // 2
+                await pilot.press("ctrl+d")
+                await pilot.pause()
+                down = highlighted(app)
+                await pilot.press("ctrl+u")
+                await pilot.pause()
+                return half, down, highlighted(app)
+
+        half, down, up = run(body())
+        assert half > 1
+        assert (down, up) == (half, 0)
+
+    def test_shift_j_and_k_scroll_the_preview(self, tmp_path: Path) -> None:
+        source = tmp_path / "long.py"
+        source.write_text("".join(f"line_{n} = {n}\n" for n in range(1, 201)))
+        long = replace(chunk("long"), path=source, text="", start_line=1, end_line=150)
+        app = vim_picker([long, replace(long, symbol="other")])
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await normal(app, pilot)
+                pane = app.query_one("#preview-pane", Static)
+                half = pane.size.height // 2
+                await pilot.press("J")
+                await pilot.pause()
+                down = pane.content
+                assert isinstance(down, Source)
+                # The view of a pane of 8 rows starts 4 rows down.
+                assert down.plain(40)[0].startswith(f"{1 + half:>3}  line_{1 + half} ")
+                await pilot.press("K", "K")
+                await pilot.pause()
+                up = pane.content
+                # Another chunk starts its view at the top.
+                await pilot.press("J", "i")
+                app.query_one(Input).value = "other"
+                await _until(lambda: str(pane.border_subtitle).endswith("other"))
+                again = pane.content
+                return half, down.top, up.top, again.top
+
+        half, down, up, again = run(body())
+        assert half > 1
+        assert (down, up, again) == (half, 0, 0)
+
+    def test_shift_j_stops_at_the_last_line(self, tmp_path: Path) -> None:
+        source = tmp_path / "short.py"
+        source.write_text("a = 1\nb = 2\n")
+        app = vim_picker([replace(chunk("short"), path=source, text="", end_line=2)])
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await normal(app, pilot)
+                await pilot.press("J", "J", "J")
+                await pilot.pause()
+                shown = app.query_one("#preview-pane", Static).content
+                assert isinstance(shown, Source)
+                return shown.top, shown.count
+
+        top, count = run(body())
+        assert top == count - 1
+
+    def test_next_and_previous_file_of_a_flat_list(self) -> None:
+        # mod.py, other.py, mod.py: a flat list shows mod.py twice.
+        app = vim_picker(two_files())
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await normal(app, pilot)
+                seen = []
+                for keys in (("]", "f"), ("]", "f"), ("]", "f"), ("[", "f")):
+                    await pilot.press(*keys)
+                    await pilot.pause()
+                    seen.append(app._highlighted_result())
+                return seen
+
+        assert run(body()) == [1, 2, 2, 1]
+
+    def test_previous_file_goes_to_the_first_result_of_its_run(self) -> None:
+        chunks = [chunk("a", line=1), chunk("b", line=5)]
+        chunks.append(replace(chunk("c"), path=Path("src/other.py")))
+        app = vim_picker(chunks)
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await normal(app, pilot)
+                await pilot.press("G", "[", "f")
+                await pilot.pause()
+                first = app._highlighted_result()
+                await pilot.press("[", "f")
+                await pilot.pause()
+                return first, app._highlighted_result()
+
+        assert run(body()) == (0, 0)
+
+    def test_next_and_previous_file_of_a_grouped_list(self) -> None:
+        app = vim_picker(two_files())
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await normal(app, pilot)
+                await pilot.press("ctrl+g")
+                await pilot.pause()
+                # mod.py holds results 0 and 2, other.py result 1.
+                seen = []
+                for keys in (("]", "f"), ("]", "f"), ("[", "f")):
+                    await pilot.press(*keys)
+                    await pilot.pause()
+                    seen.append(app._highlighted_result())
+                return seen
+
+        assert run(body()) == [1, 1, 0]
+
+    def test_o_opens_the_highlighted_result(self) -> None:
+        app = vim_picker()
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await normal(app, pilot)
+                await pilot.press("j", "o")
+                await pilot.pause()
+
+        run(body())
+        assert app.return_value is not None
+        assert app.return_value.chunk.symbol == "beta"
+
+    def test_yy_copies_the_path_and_the_line(self) -> None:
+        app = vim_picker()
+        copied: list[str] = []
+        app.copy_to_clipboard = copied.append  # type: ignore[method-assign]
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await normal(app, pilot)
+                await pilot.press("j", "y", "y")
+                await pilot.pause()
+                return [n.message for n in app._notifications]
+
+        said = run(body())
+        assert copied == ["src/mod.py:5"]
+        assert "Copied path:line" in said
+
+    def test_yy_and_next_file_with_no_result_do_nothing(self) -> None:
+        app = vim_picker([])
+        copied: list[str] = []
+        app.copy_to_clipboard = copied.append  # type: ignore[method-assign]
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                await pilot.press("escape", "y", "y", "]", "f", "J")
+                await pilot.pause()
+
+        run(body())
+        assert copied == []
+
+    @pytest.mark.parametrize("key", ["i", "a", "/"])
+    def test_a_key_goes_back_to_the_query(self, key: str) -> None:
+        app = vim_picker()
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await normal(app, pilot)
+                await pilot.press(key, "b")
+                await pilot.pause()
+                return app.modes.normal, app.query_one(Input).value
+
+        assert run(body()) == (False, "b")
+
+    @pytest.mark.parametrize("key", ["q", "escape"])
+    def test_q_and_esc_of_the_normal_mode_quit(self, key: str) -> None:
+        app = vim_picker()
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await normal(app, pilot)
+                await pilot.press(key)
+                await pilot.pause()
+
+        run(body())
+        assert app._exit
+        assert app.return_value is None
+
+    def test_enter_of_the_normal_mode_opens(self) -> None:
+        app = vim_picker()
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await normal(app, pilot)
+                await pilot.press("enter")
+                await pilot.pause()
+
+        run(body())
+        assert app.return_value is not None
+
+    def test_question_mark_lists_the_keys_of_vim(self) -> None:
+        app = vim_picker()
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await normal(app, pilot)
+                await pilot.press("?")
+                await pilot.pause()
+                shown = app.screen
+                listed = str(shown.query_one("#key-list", Static).content)
+                await pilot.press("x")
+                await pilot.pause()
+                return type(shown).__name__, listed, app.screen is shown
+
+        name, listed, still = run(body())
+        assert name == "KeysScreen"
+        for key in ("yy", "]f, [f", "J, K", "f2", "ctrl+j, ctrl+k"):
+            assert key in listed
+        assert not still
+
+
+class TestTheStandardKeysOfThePicker:
+    def test_ctrl_j_and_ctrl_k_move_and_keep_the_query(self) -> None:
+        app = IshApp(FakeSession(numbered(4)), Path("."))
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                field = app.query_one(Input)
+                field.value = "sym"
+                # A search writes its count and time on the box of the query.
+                box = app.query_one("#search-box")
+                await _until(lambda: "ms" in str(box.border_subtitle))
+                # The field deletes to its end with ctrl+k. It keeps it here.
+                field.cursor_position = 0
+                await pilot.press("ctrl+j", "ctrl+j")
+                await pilot.pause()
+                down = highlighted(app)
+                await pilot.press("ctrl+k")
+                await pilot.pause()
+                return down, highlighted(app), field.value
+
+        assert run(body()) == (2, 1, "sym")
+
+    def test_esc_quits_and_letters_type(self) -> None:
+        app = IshApp(FakeSession(), Path("."))
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                await pilot.press("j", "q")
+                typed = app.query_one(Input).value
+                assert keys_text(app).endswith("f1 ^/ keys  esc quit")
+                assert "-- " not in status_text(app)
+                await pilot.press("escape")
+                await pilot.pause()
+                return typed
+
+        assert run(body()) == "jq"
+        assert app._exit
+
+    def test_f1_lists_the_keys_without_those_of_vim(self) -> None:
+        app = IshApp(FakeSession(), Path("."))
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                await pilot.press("f1")
+                await pilot.pause()
+                return str(app.screen.query_one("#key-list", Static).content)
+
+        listed = run(body())
+        assert "ctrl+j, ctrl+k" in listed
+        assert "f2" in listed
+        assert "yy" not in listed
+
+
+class TestTheStartOptions:
+    def test_the_preview_can_start_hidden(self) -> None:
+        settings = Settings(tui_preview=False)
+        app = IshApp(FakeSession(settings=settings), Path("."))
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                shown = app.query_one("#preview-pane").display
+                bar = keys_text(app)
+                await pilot.press("alt+p")
+                await pilot.pause()
+                return shown, bar, app.query_one("#preview-pane").display
+
+        shown, bar, after = run(body())
+        assert (shown, after) == (False, True)
+        assert "alt+p preview" in bar
+
+    @pytest.mark.parametrize(
+        ("group", "width", "grouped"),
+        [
+            ("auto", 80, False),
+            ("auto", 120, True),
+            ("grouped", 80, True),
+            ("flat", 120, False),
+        ],
+    )
+    def test_the_list_starts_grouped_or_flat(self, group, width, grouped) -> None:
+        settings = Settings(tui_group=group)
+        app = IshApp(FakeSession(two_files(), settings=settings), Path("."))
+
+        async def body():
+            async with app.run_test(size=(width, 24)) as pilot:
+                await _ready(app, pilot)
+                return app.grouped
+
+        assert run(body()) is grouped
+
+
+def vim_session() -> Session:
+    session = Session()
+    session.settings = VIM
+    return session
+
+
+def sources_mark(app: ChatApp) -> int | None:
+    return app.query_one("#sources", OptionList).highlighted
+
+
+async def chat_normal(app: ChatApp, pilot) -> None:
+    """Leave the question for the normal mode."""
+    await pilot.press("escape")
+    await pilot.pause()
+
+
+class TestTheVimKeysOfTheChat:
+    def test_esc_goes_to_the_normal_mode_and_names_it(self) -> None:
+        async def body():
+            app = ChatApp(vim_session())
+            async with app.run_test(size=(80, 30)) as pilot:
+                status = app.query_one("#status").render().plain
+                assert "-- INSERT --" in status
+                await chat_normal(app, pilot)
+                assert app.modes.normal
+                assert not app._exit
+                assert prompt_of(app) == "❮"
+                assert "-- NORMAL --" in app.query_one("#status").render().plain
+                assert keys_text(app).startswith("j/k scroll  J/K sources")
+                await pilot.press("x", "w")
+                assert app.query_one("#question", Input).value == ""
+
+        run(body())
+
+    def test_j_k_gg_shift_g_and_half_pages_scroll_the_chat(self) -> None:
+        async def body():
+            app = ChatApp(vim_session())
+            async with app.run_test(size=(80, 20)) as pilot:
+                for n in range(4):
+                    await ask(app, pilot, f"question {n}?", n + 1)
+                await pilot.pause()
+                messages = app.query_one("#messages", VerticalScroll)
+                assert messages.max_scroll_y > 4
+                await chat_normal(app, pilot)
+                seen = []
+                for keys in (("g", "g"), ("j", "j"), ("k",), ("ctrl+d",)):
+                    await pilot.press(*keys)
+                    await pilot.pause()
+                    seen.append(messages.scroll_y)
+                half = max(1, messages.size.height // 2)
+                await pilot.press("ctrl+u")
+                await pilot.pause()
+                seen.append(messages.scroll_y)
+                await pilot.press("G")
+                await pilot.pause()
+                seen.append(messages.scroll_y == messages.max_scroll_y)
+                return seen, half
+
+        seen, half = run(body())
+        assert seen == [0, 2, 1, 1 + half, 1, True]
+
+    def test_shift_j_k_and_the_reply_keys_mark_the_sources(self) -> None:
+        async def body():
+            app = ChatApp(vim_session())
+            async with app.run_test(size=(80, 30)) as pilot:
+                await chat_normal(app, pilot)
+                # No source yet: the keys do nothing.
+                await pilot.press("J", "]", "f")
+                assert sources_mark(app) is None
+                await pilot.press("i")
+                await ask(app, pilot, "why?", 1)
+                await ask(app, pilot, "and then?", 2)
+                await chat_normal(app, pilot)
+                # The rows: a question, its source, a question, its source.
+                seen = [sources_mark(app)]
+                for keys in (("K",), ("J",), ("[", "f"), ("]", "f"), ("]", "f")):
+                    await pilot.press(*keys)
+                    await pilot.pause()
+                    seen.append(sources_mark(app))
+                return seen
+
+        assert run(body()) == [3, 1, 3, 1, 3, 3]
+
+    def test_o_opens_the_marked_source(self) -> None:
+        editor = Editor()
+
+        async def body():
+            app = ChatApp(
+                vim_session(), environ={"EDITOR": "vi"}, run=editor, leave=nullcontext
+            )
+            async with app.run_test(size=(80, 30)) as pilot:
+                await ask(app, pilot, "why?", 1)
+                await chat_normal(app, pilot)
+                await pilot.press("o")
+                await pilot.pause()
+
+        run(body())
+        assert editor.calls == [["vi", "+1", "docs/boot.md"]]
+
+    def test_yy_copies_the_last_answer(self) -> None:
+        copied: list[str] = []
+
+        async def body():
+            app = ChatApp(vim_session())
+            app.copy_to_clipboard = copied.append  # type: ignore[method-assign]
+            async with app.run_test(size=(80, 30)) as pilot:
+                await chat_normal(app, pilot)
+                await pilot.press("y", "y")
+                await pilot.pause()
+                before = [n.message for n in app._notifications]
+                await pilot.press("i")
+                await ask(app, pilot, "why?", 1)
+                await chat_normal(app, pilot)
+                await pilot.press("y", "y")
+                await pilot.pause()
+                return before, [n.message for n in app._notifications]
+
+        before, after = run(body())
+        assert "There is no answer yet. Ask a question first." in before
+        # A full reply: the question as its heading, then the answer.
+        assert copied == ["# why?\n\nThe watchdog resets the board. [1]\n"]
+        assert "Copied the answer" in after
+
+    @pytest.mark.parametrize("key", ["i", "a", "/"])
+    def test_a_key_goes_back_to_the_question(self, key: str) -> None:
+        async def body():
+            app = ChatApp(vim_session())
+            async with app.run_test(size=(80, 30)) as pilot:
+                await chat_normal(app, pilot)
+                await pilot.press(key, "w")
+                await pilot.pause()
+                return app.modes.normal, app.query_one("#question", Input).value
+
+        assert run(body()) == (False, "w")
+
+    @pytest.mark.parametrize("key", ["q", "escape"])
+    def test_q_and_esc_of_the_normal_mode_quit(self, key: str) -> None:
+        async def body():
+            app = ChatApp(vim_session())
+            async with app.run_test(size=(80, 30)) as pilot:
+                await chat_normal(app, pilot)
+                await pilot.press(key)
+                await pilot.pause()
+                return app._exit
+
+        assert run(body()) is True
+
+    @pytest.mark.parametrize("away", ["#sources", "#types"])
+    def test_esc_away_from_the_field_gives_a_working_normal_mode(
+        self, away: str
+    ) -> None:
+        """Esc on a list gives the focus to the field, where the keys of Vim act."""
+
+        async def body():
+            app = ChatApp(vim_session())
+            async with app.run_test(size=(80, 30)) as pilot:
+                await ask(app, pilot, "why?", 1)
+                await ask(app, pilot, "and then?", 2)
+                await chat_normal(app, pilot)
+                await pilot.press("ctrl+f")
+                app.query_one(away).focus()
+                await pilot.press("escape")
+                await pilot.pause()
+                field = app.query_one("#question", Input)
+                assert (field.has_focus, app.modes.normal, app._exit) == (
+                    True,
+                    True,
+                    False,
+                )
+                await pilot.press("K", "backspace", "x")
+                await pilot.pause()
+                marked = sources_mark(app)
+                await pilot.press("escape")
+                await pilot.pause()
+                return marked, field.value, app._exit
+
+        assert run(body()) == (1, "", True)
+
+    def test_esc_of_an_edit_cancels_it_and_goes_to_the_normal_mode(self) -> None:
+        async def body():
+            app = ChatApp(vim_session())
+            async with app.run_test(size=(80, 30)) as pilot:
+                await ask(app, pilot, "why?", 1)
+                field = app.query_one("#question", Input)
+                field.value = "/edit"
+                await pilot.press("enter")
+                assert app.editing
+                await pilot.press("escape")
+                await pilot.pause()
+                return app.editing, field.value, app.modes.normal, app._exit
+
+        assert run(body()) == (False, "", True, False)
+
+    def test_question_mark_lists_the_keys_of_the_chat(self) -> None:
+        async def body():
+            app = ChatApp(vim_session())
+            async with app.run_test(size=(80, 30)) as pilot:
+                await chat_normal(app, pilot)
+                await pilot.press("?")
+                await pilot.pause()
+                return str(app.screen.query_one("#key-list", Static).content)
+
+        listed = run(body())
+        for key in ("yy", "J, K", "ctrl+s", "ctrl+l", "f2"):
+            assert key in listed
+        assert "cancel /edit" not in listed
+
+
+class TestTheStandardKeysOfTheChat:
+    def test_esc_cancels_an_edit_and_never_quits(self) -> None:
+        async def body():
+            app = ChatApp(Session())
+            async with app.run_test(size=(80, 30)) as pilot:
+                await pilot.press("escape")
+                await pilot.pause()
+                assert not app._exit
+                assert not app.modes.normal
+                # With no edit, the action of the edit does nothing.
+                said = len(app._notifications)
+                app.action_cancel_edit()
+                assert len(app._notifications) == said
+                await pilot.press("j")
+                return app.query_one("#question", Input).value
+
+        assert run(body()) == "j"
+
+    def test_ctrl_j_and_ctrl_k_mark_the_sources(self) -> None:
+        async def body():
+            app = ChatApp(Session())
+            async with app.run_test(size=(80, 30)) as pilot:
+                await ask(app, pilot, "why?", 1)
+                await ask(app, pilot, "and then?", 2)
+                field = app.query_one("#question", Input)
+                field.value = "keep"
+                field.cursor_position = 0
+                await pilot.press("ctrl+k")
+                up = sources_mark(app)
+                await pilot.press("ctrl+j")
+                return up, sources_mark(app), field.value
+
+        assert run(body()) == (1, 3, "keep")
+
+    def test_ctrl_l_lists_the_kept_chats(self) -> None:
+        async def body():
+            app = ChatApp(Session())
+            async with app.run_test(size=(80, 30)) as pilot:
+                await pilot.press("ctrl+l")
+                await pilot.pause()
+                return lines(app, ".question")
+
+        assert run(body()) == ["No chat of this tree is kept."]
+
+    def test_f1_lists_the_keys_without_those_of_vim(self) -> None:
+        async def body():
+            app = ChatApp(Session())
+            async with app.run_test(size=(80, 30)) as pilot:
+                await pilot.press("f1")
+                await pilot.pause()
+                return str(app.screen.query_one("#key-list", Static).content)
+
+        listed = run(body())
+        assert "cancel /edit" in listed
+        assert "yy" not in listed
+
+    def test_an_edit_of_the_first_question_names_the_chat(self) -> None:
+        async def body():
+            app = ChatApp(Session())
+            async with app.run_test(size=(80, 30)) as pilot:
+                await ask(app, pilot, "why?", 1)
+                field = app.query_one("#question", Input)
+                field.value = "/edit"
+                await pilot.press("enter")
+                await ask(app, pilot, "what resets the board?", 1)
+                first = status_text(app)
+                await ask(app, pilot, "and then?", 2)
+                field.value = "/edit"
+                await pilot.press("enter")
+                await ask(app, pilot, "and after that?", 2)
+                return first, status_text(app)
+
+        first, second = run(body())
+        assert first.startswith("ish chat  what resets the board?")
+        assert second.startswith("ish chat  what resets the board?")
+
+
+class TestTheNormalModeEditsNothing:
+    """The normal mode keeps the field as it is, and gives a key of the window on."""
+
+    def test_an_editing_key_does_nothing(self) -> None:
+        app = vim_picker()
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                field = app.query_one(Input)
+                await pilot.press("a", "b", "escape")
+                keys = ("backspace", "delete", "left", "home", "ctrl+w", "ctrl+x")
+                await pilot.press(*keys, "ctrl+v", "ctrl+a", "ctrl+e")
+                await pilot.pause()
+                return field.value, field.cursor_position, app._exit
+
+        assert run(body()) == ("ab", 2, False)
+
+    def test_a_paste_types_only_in_the_insert_mode(self) -> None:
+        from textual import events
+
+        app = vim_picker()
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                field = app.query_one(Input)
+                field.post_message(events.Paste("ab"))
+                await pilot.pause()
+                await pilot.press("escape")
+                field.post_message(events.Paste("cd"))
+                await pilot.pause()
+                return field.value
+
+        assert run(body()) == "ab"
+
+    def test_a_key_of_the_window_goes_on(self) -> None:
+        app = vim_picker(two_files())
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await normal(app, pilot)
+                await pilot.press("down", "ctrl+g")
+                await pilot.pause()
+                return highlighted(app), app.grouped
+
+        # Grouped, the second result sits below the heading of its own file.
+        assert run(body()) == (5, True)
+
+    def test_esc_cancels_a_chord_and_quits_nothing(self) -> None:
+        app = vim_picker()
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await normal(app, pilot)
+                await pilot.press("g", "escape")
+                await pilot.pause()
+                quit_first = app._exit
+                await pilot.press("escape")
+                await pilot.pause()
+                return quit_first, app._exit
+
+        assert run(body()) == (False, True)
+
+    def test_a_key_after_an_unfinished_chord_acts_alone(self) -> None:
+        app = vim_picker()
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await normal(app, pilot)
+                await pilot.press("g", "f2")
+                await pilot.pause()
+                return type(app.screen).__name__, app.modes.pending
+
+        assert run(body()) == ("SettingsScreen", "")
+
+
+class TestEscAwayFromTheQuery:
+    """Esc on the list of the picker gives the focus back to the query."""
+
+    @pytest.mark.parametrize(("settings", "normal"), [(Settings(), False), (VIM, True)])
+    def test_esc_on_the_list_quits_nothing(self, settings, normal) -> None:
+        app = IshApp(FakeSession(settings=settings), Path("."))
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                app.query_one(ResultList).focus()
+                await pilot.press("escape")
+                await pilot.pause()
+                field = app.query_one(Input)
+                return field.has_focus, app.modes.normal, app._exit
+
+        assert run(body()) == (True, normal, False)
+
+    def test_esc_on_the_filters_of_the_chat_gives_back_the_question(self) -> None:
+        async def body():
+            app = ChatApp(Session())
+            async with app.run_test(size=(80, 30)) as pilot:
+                await pilot.press("ctrl+f")
+                assert not app.query_one("#question", Input).has_focus
+                await pilot.press("escape")
+                await pilot.pause()
+                return app.query_one("#question", Input).has_focus, app._exit
+
+        assert run(body()) == (True, False)
+
+
+class TestTheViewOfThePreview:
+    """alt+j and alt+k move the view of the preview in both windows."""
+
+    def test_the_picker_moves_its_preview(self, tmp_path: Path) -> None:
+        source = tmp_path / "long.py"
+        source.write_text("".join(f"line_{n} = {n}\n" for n in range(1, 201)))
+        long = replace(chunk("long"), path=source, text="", start_line=1, end_line=150)
+        app = IshApp(FakeSession([long]), Path("."))
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                pane = app.query_one("#preview-pane", Static)
+                await pilot.press("alt+j")
+                await pilot.pause()
+                down = pane.content
+                await pilot.press("alt+k")
+                await pilot.pause()
+                assert isinstance(down, Source)
+                assert isinstance(pane.content, Source)
+                return down.top, pane.content.top, app.query_one(Input).value
+
+        down, up, typed = run(body())
+        assert down > 0
+        assert (up, typed) == (0, "")
+
+    def test_the_chat_moves_the_marked_source(self, tmp_path: Path) -> None:
+        page = tmp_path / "boot.md"
+        page.write_text("".join(f"line {n}\n" for n in range(1, 101)))
+        session = Session(Chunk(page, "", "section", "markdown", "Boot", 1, 100))
+
+        async def body():
+            app = ChatApp(session)
+            async with app.run_test(size=(120, 32)) as pilot:
+                await ask(app, pilot, "why?", 1)
+                await pilot.pause()
+                preview = app.query_one("#preview", Static)
+                await pilot.press("alt+j")
+                await pilot.pause()
+                shown = preview.content
+                assert isinstance(shown, Source)
+                return shown.top, shown.plain(30)[0]
+
+        top, first = run(body())
+        assert top > 0
+        assert first.startswith(f"{1 + top:>3}  line {1 + top}")
+
+    def test_a_preview_with_no_source_stays(self) -> None:
+        app = IshApp(FakeSession([]), Path("."))
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                await pilot.press("alt+j")
+                await pilot.pause()
+                return str(app.query_one("#preview-pane", Static).content)
+
+        assert run(body()) == "No results found."
+
+
+class TestTheSecondKeyOfTheKeys:
+    """GNOME Terminal and the terminal of VS Code keep F1, so ctrl+/ lists the keys."""
+
+    @pytest.mark.parametrize("key", ["ctrl+underscore", "ctrl+slash"])
+    def test_ctrl_slash_lists_the_keys(self, key: str) -> None:
+        app = IshApp(FakeSession(), Path("."))
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                await pilot.press(key)
+                await pilot.pause()
+                return type(app.screen).__name__, app.query_one(Input).value
+
+        assert run(body()) == ("KeysScreen", "")
+
+
+class TestTheWindowWaitsUnderAScreen:
+    """A key of the window waits while F1 or F2 is over it."""
+
+    def test_ctrl_j_and_j_move_the_options_of_f2(self) -> None:
+        app = IshApp(FakeSession(numbered(4)), Path("."))
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                await pilot.press("f2")
+                await pilot.pause()
+                options = app.screen.query_one(OptionList)
+                seen = []
+                for key in ("ctrl+j", "ctrl+j", "j", "ctrl+k", "k", "k", "k"):
+                    await pilot.press(key)
+                    await pilot.pause()
+                    seen.append(options.highlighted)
+                return seen, highlighted(app)
+
+        seen, behind = run(body())
+        assert seen == [1, 2, 3, 2, 1, 0, 0]
+        assert behind == 0
+
+    @pytest.mark.parametrize("key", ["ctrl+k", "alt+j", "ctrl+t", "tab"])
+    def test_a_key_of_the_window_closes_f1(self, key: str) -> None:
+        app = IshApp(FakeSession(numbered(4)), Path("."), theme="ish-ink")
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                await pilot.press("down", "f1")
+                await pilot.pause()
+                await pilot.press(key)
+                await pilot.pause()
+                return type(app.screen).__name__, highlighted(app), app.theme
+
+        assert run(body()) == ("Screen", 1, "ish-ink")
+
+
+class TestCtrlCAndCtrlQEndAWindowUnderAScreen:
+    """ctrl+c and ctrl+q end the window while F1 or F2 is over it."""
+
+    @pytest.mark.parametrize("screen", ["f1", "f2"])
+    @pytest.mark.parametrize("key", ["ctrl+c", "ctrl+q"])
+    def test_the_picker_ends(self, screen: str, key: str) -> None:
+        app = IshApp(FakeSession(), Path("."))
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                await pilot.press(screen)
+                await pilot.pause()
+                over = type(app.screen).__name__
+                await pilot.press(key)
+                await pilot.pause()
+                return over
+
+        over = run(body())
+        assert over in ("KeysScreen", "SettingsScreen")
+        assert app._exit
+        assert app.return_value is None
+        assert not app.return_code
+
+    @pytest.mark.parametrize("screen", ["f1", "f2"])
+    @pytest.mark.parametrize(("key", "code"), [("ctrl+c", 130), ("ctrl+q", 0)])
+    def test_the_chat_ends_with_its_exit_code(
+        self, screen: str, key: str, code: int
+    ) -> None:
+        app = ChatApp(Session())
+
+        async def body():
+            async with app.run_test(size=(80, 30)) as pilot:
+                await pilot.press(screen)
+                await pilot.pause()
+                over = type(app.screen).__name__
+                await pilot.press(key)
+                await pilot.pause()
+                return over
+
+        over = run(body())
+        assert over in ("KeysScreen", "SettingsScreen")
+        assert app._exit
+        assert (app.return_code or 0) == code

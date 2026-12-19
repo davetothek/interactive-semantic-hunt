@@ -65,6 +65,21 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   section. It comes from a file on the disk alone, so a tree on a
   server gets an empty summary and no extra fetch. The results of the
   VS Code extension show it.
+- `tui_keymap = "vim"` gives the picker and the chat a normal mode on
+  Esc: `j`, `k`, `gg`, `G`, `ctrl+d`, `ctrl+u`, `J`, `K`, `]f`, `[f`,
+  `o`, `yy`, `i`, `a`, `/`, `q`, and `?`. The prompt and the status line
+  show the mode. The normal mode edits nothing in the field. Under
+  `standard`, the default, `ctrl+j` and `ctrl+k` move too. `ctrl+k`
+  moves up, so it no longer deletes to the end of the field.
+- F2 shows the settings of the picker and the chat: the theme, the
+  keymap, the kind column, and whether the preview shows and the results
+  group at the start. A change goes to your config file at once. When a
+  variable, the `--config` file, or the config file of the tree sets an
+  option, the settings name it and write nothing. F1, or `ctrl+/` where
+  the terminal keeps F1, lists the keys. `alt+j` and `alt+k` move the
+  view of the preview.
+- `tui_preview = false` starts the picker with the preview hidden, and
+  `tui_group` starts its list `grouped` or `flat`.
 
 ### Changed
 
@@ -73,6 +88,14 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   line chat. The `editor` setting comes next, in the chat window and
   in the line chat too. Then `$VISUAL` or `$EDITOR` open it on a
   terminal, and the default application of the system in the window.
+- The chat of `ish chat` on a terminal fits 80 columns, as the picker
+  does: a status line with the chat, the place, and the model, the
+  replies with each `[n]` in the accent color, a list of three sources,
+  the question box, and a key bar. `ctrl+s` makes the list of sources
+  taller and shows the marked source below it. From 120 columns the
+  sources stand beside the replies, at half the width. `ctrl+l` lists the
+  kept chats. The mouse no longer drags the edges of the panes. alt and
+  an arrow resize them.
 - The window of `ish gui` has a rail of three places: Search, Chat, and
   Trees. Settings opens from the gear at the foot of the rail, and the
   theme button sits above it. Trees holds the Service, Embedder, and
