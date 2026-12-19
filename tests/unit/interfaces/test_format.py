@@ -16,6 +16,8 @@ from ish.interfaces.format import (
     format_result_line,
     listing_lines,
     render,
+    result_summaries,
+    summary_of,
     symbol_of,
 )
 
@@ -1138,3 +1140,281 @@ class TestAnswerFooter:
         chunk = Chunk(Path("/r/a.md"), "", "section", "markdown", "A", 1, 2)
         answer = Answer(parts=(), covered=True, sources=(chunk,), seconds=0.5)
         assert answer_footer(answer) == "0.5 s · read 1 chunk"
+
+
+class TestSummary:
+    """A list of results shows one line that says what each chunk holds."""
+
+    @staticmethod
+    def of(language: str, text: str | None) -> str:
+        chunk = Chunk(Path("/t/a"), "", "function", language, "f", 1, 9)
+        return summary_of(chunk, text)
+
+    def test_a_docstring_says_what_a_function_does(self) -> None:
+        text = 'def fuse(a, b):\n    """Merge two ranked lists."""\n    return a\n'
+        assert self.of("python", text) == "Merge two ranked lists."
+
+    def test_a_docstring_after_a_signature_of_several_lines(self) -> None:
+        text = (
+            "def fuse(\n    rankings: list[tuple[int, float]], limit: int\n"
+            ') -> list[int]:\n    """Merge two ranked lists."""\n'
+        )
+        assert self.of("python", text) == "Merge two ranked lists."
+
+    def test_a_docstring_that_opens_alone_gives_its_next_line(self) -> None:
+        text = 'class A:\n    """\n    Hold the parts.\n\n    More.\n    """\n'
+        assert self.of("python", text) == "Hold the parts."
+
+    def test_a_docstring_with_a_prefix(self) -> None:
+        assert self.of("python", 'def f():\n    r"""Raw doc."""\n') == "Raw doc."
+        assert self.of("python", "class A:\n    '''Doc.'''\n") == "Doc."
+
+    def test_a_decorator_belongs_to_its_definition(self) -> None:
+        text = '@app.route(\'/x\')\ndef f():\n    """Serve x."""\n'
+        assert self.of("python", text) == "Serve x."
+
+    def test_a_module_docstring_is_its_first_line(self) -> None:
+        text = '"""Rank chunks for a query."""\n\nimport re\n'
+        assert self.of("python", text) == "Rank chunks for a query."
+
+    def test_a_shebang_and_a_coding_cookie_say_nothing(self) -> None:
+        text = '#!/usr/bin/env python3\n# -*- coding: utf-8 -*-\n"""Tool to rank."""\n'
+        assert self.of("python", text) == "Tool to rank."
+
+    def test_a_license_and_a_copyright_say_nothing(self) -> None:
+        text = (
+            "/* SPDX-License-Identifier: GPL-2.0 */\n"
+            "/* Copyright (c) 2020 Foo */\nint main(void) {}\n"
+        )
+        assert self.of("cpp", text) == "int main(void) {}"
+        assert self.of("systemverilog", "// Copyright\nmodule top;\n") == (
+            "module top;"
+        )
+
+    def test_a_comment_in_the_body_is_no_summary(self) -> None:
+        text = "def f():\n    x = 1  # noqa\n    # TODO: fix this\n    return x\n"
+        assert self.of("python", text) == "def f():"
+
+    def test_a_string_in_the_body_is_no_docstring(self) -> None:
+        text = "def f():\n    q = '''\n    SELECT * FROM t\n    '''\n"
+        assert self.of("python", text) == "def f():"
+
+    def test_a_block_comment_of_c_gives_its_text(self) -> None:
+        text = "/**\n * Start the timer.\n */\nvoid start(void) {}\n"
+        assert self.of("cpp", text) == "Start the timer."
+
+    def test_a_banner_of_marks_says_nothing(self) -> None:
+        text = "/***********\n *\n * Start the timer.\n ****/\nvoid f(){}\n"
+        assert self.of("cpp", text) == "Start the timer."
+        assert self.of("cpp", "/*\n *\n * Stop it.\n */\nvoid f(){}\n") == "Stop it."
+
+    def test_a_brief_tag_is_dropped(self) -> None:
+        assert self.of("cpp", "/** @brief Start the timer. */\nvoid f(){}\n") == (
+            "Start the timer."
+        )
+
+    def test_a_line_comment_after_the_head_gives_its_text(self) -> None:
+        text = "int f(void) {\n    // Count the ticks.\n    return 0;\n}\n"
+        assert self.of("cpp", text) == "Count the ticks."
+
+    def test_a_directive_of_c_is_no_comment(self) -> None:
+        text = "#include <x.h>\n#define FOO 1 // the foo\n"
+        assert self.of("cpp", text) == "#include <x.h>"
+
+    def test_an_empty_comment_block_gives_the_head_line(self) -> None:
+        text = "module top;\n/*\n*/\nendmodule\n"
+        assert self.of("systemverilog", text) == "module top;"
+
+    def test_comments_that_say_nothing_give_nothing(self) -> None:
+        assert self.of("python", "# Copyright 2024\n#!\n") == ""
+
+    def test_a_section_gives_its_first_prose_line(self) -> None:
+        text = "## Ranking\n\n- The gate, measured over 20 queries:\n"
+        assert self.of("markdown", text) == "The gate, measured over 20 queries:"
+
+    def test_a_fenced_block_is_no_prose(self) -> None:
+        text = "## Use\n\n```bash\nrm -rf /\n```\nThe text.\n"
+        assert self.of("markdown", text) == "The text."
+
+    def test_a_table_an_html_comment_and_an_image_are_no_prose(self) -> None:
+        assert self.of("markdown", "## Use\n| a | b |\n|---|---|\n") == ""
+        text = "## Use\n<!-- hidden -->\n![img](x.png)\nText\n"
+        assert self.of("markdown", text) == "Text"
+
+    def test_a_quote_mark_is_dropped(self) -> None:
+        assert self.of("markdown", "## Use\n> Note: quote\n") == "Note: quote"
+
+    def test_a_rule_is_no_prose(self) -> None:
+        assert self.of("markdown", "# Notes\n***\n_ _ _\nThe text.\n") == "The text."
+
+    def test_a_markdown_rule_opens_no_block(self) -> None:
+        assert self.of("markdown", "# Notes\n----\nThe text.\n") == "The text."
+
+    def test_an_asciidoc_block_is_no_prose(self) -> None:
+        text = "== Timers\n[source,c]\n----\nint x;\n----\n1. Set the period.\n"
+        assert self.of("asciidoc", text) == "Set the period."
+
+    def test_an_asciidoc_table_is_no_prose(self) -> None:
+        text = "== Regs\n.Registers\n[cols=2]\n|===\n|Name |Reset\n|CTRL |0x0\n|===\n"
+        assert self.of("asciidoc", text) == ""
+
+    def test_an_include_is_no_prose(self) -> None:
+        assert self.of("asciidoc", "== Regs\ninclude::regs.adoc[]\n") == ""
+
+    def test_an_admonition_label_is_dropped(self) -> None:
+        assert self.of("asciidoc", "== Regs\nNOTE: The register.\n") == (
+            "The register."
+        )
+
+    def test_a_section_of_headings_alone_gives_nothing(self) -> None:
+        assert self.of("markdown", "# One\n## Two\n") == ""
+
+    def test_another_language_gives_its_first_line_with_a_word(self) -> None:
+        assert self.of("yaml", "\n  name: watchdog\n  period: 4\n") == (
+            "name: watchdog"
+        )
+        assert self.of("json", '{\n  "name": "watchdog"\n}\n') == '"name": "watchdog"'
+        assert self.of("json", "{\n") == ""
+
+    def test_control_characters_are_dropped(self) -> None:
+        assert self.of("yaml", "\x00\x01bin\tary\x02\ufeff") == "bin ary"
+
+    def test_no_text_gives_nothing(self) -> None:
+        assert self.of("python", None) == ""
+        assert self.of("python", "") == ""
+        assert self.of("python", "\n   \n") == ""
+
+    def test_the_marks_of_asciidoc_are_prose_in_markdown(self) -> None:
+        assert self.of("markdown", "## Use\n[link](x) starts it.\n") == (
+            "[link](x) starts it."
+        )
+        assert self.of("markdown", "## Use\n:smile: emoji\n") == ":smile: emoji"
+        assert self.of("markdown", "## Use\n.hidden files\n") == ".hidden files"
+        assert self.of("asciidoc", "== Use\n:toc:\n[[anchor]]\n.Title\nText.\n") == (
+            "Text."
+        )
+
+    def test_a_description_of_asciidoc_gives_its_text(self) -> None:
+        assert self.of("asciidoc", "== Regs\nterm:: definition text\n") == (
+            "definition text"
+        )
+        assert self.of("asciidoc", "== Regs\nCTRL::\n  The control register.\n") == (
+            "The control register."
+        )
+
+    def test_a_setext_heading_is_no_summary(self) -> None:
+        assert self.of("markdown", "Setup\n=====\nThe body.\n") == "The body."
+        assert self.of("markdown", "Setup\n-----\nThe body.\n") == "The body."
+        # A rule after a blank line ends a paragraph, and heads nothing.
+        assert self.of("markdown", "The body.\n\n-----\n") == "The body."
+
+    def test_a_bracket_in_a_string_opens_nothing(self) -> None:
+        text = 'def f(a=\'(\'):\n    """Open paren in default."""\n'
+        assert self.of("python", text) == "Open paren in default."
+
+    def test_an_f_string_and_bytes_are_no_docstring(self) -> None:
+        assert self.of("python", "def f():\n    f'''Not {x}.'''\n") == "def f():"
+        assert self.of("python", 'def f():\n    b"""Not doc."""\n') == "def f():"
+        assert self.of("python", 'def f():\n    u"""Doc."""\n') == "Doc."
+
+    def test_a_comment_in_a_conditional_block_is_no_summary(self) -> None:
+        text = "#if 0\n// dead\n#endif\nvoid f(){}\n"
+        assert self.of("cpp", text) == "void f(){}"
+        assert self.of("cpp", "#if 0 // dead\nvoid f(){}\n") == "void f(){}"
+        text = "`ifdef SIM\n// only in simulation\n`endif\nmodule top;\n"
+        assert self.of("systemverilog", text) == "module top;"
+
+    def test_a_comment_after_a_closed_block_is_a_summary(self) -> None:
+        text = "#ifndef X_H\n#define X_H\n#endif\n/** Start it. */\nvoid f(){}\n"
+        assert self.of("cpp", text) == "Start it."
+
+    def test_format_characters_are_dropped(self) -> None:
+        assert self.of("yaml", "x = '‮ evil​'\n") == "x = ' evil'"
+        assert self.of("yaml", "﻿name: x\n") == "name: x"
+
+    def test_a_long_line_is_cut(self) -> None:
+        line = "word " * 40
+        summary = self.of("yaml", line)
+        assert len(summary) == 120
+        assert summary.endswith("…")
+        assert line.startswith(summary[:-1])
+
+
+class TestResultSummaries:
+    """The summary of a result reads a file of the disk, once, and no server."""
+
+    def test_the_head_of_each_chunk_is_read_from_its_file(self, tmp_path: Path) -> None:
+        path = tmp_path / "a.py"
+        path.write_text(
+            'def one():\n    """First."""\n\n\ndef two():\n    """Second."""\n'
+        )
+        chunks = [
+            Chunk(path, "", "function", "python", "two", 5, 6),
+            Chunk(path, "", "function", "python", "one", 1, 2),
+        ]
+        assert result_summaries(chunks) == ["Second.", "First."]
+
+    def test_a_text_given_or_carried_needs_no_read(self, tmp_path: Path) -> None:
+        gone = tmp_path / "gone.py"
+        given = Chunk(gone, "", "function", "python", "f", 1, 2)
+        carried = Chunk(gone, '"""Carried."""', "module", "python", "m", 1, 1)
+        summaries = result_summaries([given, carried], texts=['"""Given."""', None])
+        assert summaries == ["Given.", "Carried."]
+
+    def test_a_file_that_cannot_be_read_gives_nothing(self, tmp_path: Path) -> None:
+        chunk = Chunk(tmp_path / "gone.py", "", "function", "python", "f", 1, 2)
+        assert result_summaries([chunk]) == [""]
+
+    def test_a_chunk_of_a_slide_gives_nothing(self, tmp_path: Path) -> None:
+        from ish.domain.location import SlideRange
+
+        deck = tmp_path / "a.pptx"
+        deck.write_bytes(b"PK")
+        chunk = Chunk(deck, "", "slide", "pptx", "Intro", 1, 1, SlideRange(1, 1))
+        assert result_summaries([chunk]) == [""]
+
+    def test_each_head_is_read_and_summed_up_once(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A minified file gives every chunk the range (1, 1)."""
+        from ish.interfaces import format as module
+
+        path = tmp_path / "min.json"
+        path.write_text('[{"name": "REG_0"}, ' * 5000 + "{}]")
+        asked: list[list[tuple[int, int]]] = []
+        read = module.read_heads
+
+        def counted(target, heads, encodings=()):
+            asked.append(list(heads))
+            return read(target, heads, encodings)
+
+        monkeypatch.setattr(module, "read_heads", counted)
+        chunks = [Chunk(path, "", "entry", "json", f"R{n}", 1, 1) for n in range(50)]
+        summaries = result_summaries(chunks)
+        assert asked == [[(1, 1)]]
+        assert summaries == [""] * 50
+
+    def test_no_chunk_of_a_minified_file_gets_the_text_of_another(
+        self, tmp_path: Path
+    ) -> None:
+        """The start of the one long line is the text of the first entry alone."""
+        path = tmp_path / "min.json"
+        path.write_text(
+            '{"registers": ['
+            + ", ".join(f'{{"name": "REG_{n}"}}' for n in range(2000))
+            + "]}"
+        )
+        first = Chunk(path, "", "entry", "json", "REG_0", 1, 1)
+        last = Chunk(path, "", "entry", "json", "REG_1999", 1, 1)
+        # Neither shows the text of REG_0, so each row shows its kind.
+        assert result_summaries([first, last]) == ["", ""]
+
+    def test_a_file_of_a_tree_on_a_server_is_not_read(self, tmp_path: Path) -> None:
+        from ish.application.files import Files
+        from tests.unit.application.fake_source import FakeSource
+
+        root = tmp_path / "specs"
+        source = FakeSource({"a.py": b'"""Say what a does."""\n'})
+        chunk = Chunk(root / "a.py", "", "module", "python", "a", 1, 1)
+        assert result_summaries([chunk], Files({root: source})) == [""]
+        assert source.reads == []

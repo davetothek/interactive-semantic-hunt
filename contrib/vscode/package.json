@@ -43,6 +43,21 @@
         "category": "ish"
       },
       {
+        "command": "ish.searchSelection",
+        "title": "Search ish for the selection",
+        "category": "ish"
+      },
+      {
+        "command": "ish.openToSide",
+        "title": "Open the result to the side",
+        "category": "ish"
+      },
+      {
+        "command": "ish.indexMenu",
+        "title": "Refresh the index or choose the side",
+        "category": "ish"
+      },
+      {
         "command": "ish.ask",
         "title": "Ask a question",
         "category": "ish"
@@ -136,6 +151,12 @@
         "command": "ish.complete",
         "key": "tab",
         "when": "inQuickOpen && ish.pickerOpen"
+      },
+      {
+        "command": "ish.openToSide",
+        "key": "ctrl+enter",
+        "mac": "cmd+enter",
+        "when": "inQuickOpen && ish.pickerOpen"
       }
     ],
     "configuration": {
@@ -208,6 +229,21 @@
         {
           "command": "ish.complete",
           "when": "false"
+        },
+        {
+          "command": "ish.openToSide",
+          "when": "false"
+        },
+        {
+          "command": "ish.searchSelection",
+          "when": "editorHasSelection"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "ish.searchSelection",
+          "when": "editorHasSelection",
+          "group": "navigation@9"
         }
       ],
       "view/title": [

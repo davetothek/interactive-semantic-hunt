@@ -28,20 +28,26 @@ import {
 } from "./ask";
 import { BuildAnswers, type Choice, choose, type Mode } from "./source";
 import { isFilterWord, takeCandidate } from "./completion";
-import { DONE, render as renderProgress } from "./progress";
-import { iconFor, noteOnce, parseResults, type Result } from "./results";
+import { noteOnce, type Result, resultsOf } from "./results";
+import {
+  chatDraft,
+  folderLabel,
+  groupByFolder,
+  locator,
+  pickerTitle,
+  rowOf,
+  selectionSeed,
+  sideName,
+} from "./pick";
+import { STATUS_COMMAND, type StatusView } from "./status";
+import { StatusPoller } from "./statusPoller";
 import { type Filters, type Side as ChatSide } from "./chat";
 import { ChatView } from "./chatView";
 import { IshServer } from "./server";
 import { find, installer, installLine, INSTALL_GUIDE, type Machine, setupLine } from "./setup";
 
-/** How often to ask what the index is doing, while it is doing it. */
-const WATCH_MS = 700;
-/** Give up watching after this long. A refresh of hours reports on
- * its own the next time a picker opens. */
-const WATCH_LIMIT_MS = 10 * 60 * 1000;
-/** How long to leave the finished mark up before clearing it. */
-const DONE_MS = 1500;
+/** How long the lines of a chunk stay marked after it opens. */
+const MARK_MS = 1500;
 /** How long after a save to wait for the next one before refreshing.
  * A format-on-save writes a file twice within a moment. */
 const SAVE_DEBOUNCE_MS = 1000;
@@ -54,10 +60,11 @@ interface Item extends vscode.QuickPickItem {
   candidate?: string;
 }
 
-/** The picker in view, for the Tab command to reach. */
+/** The picker in view, for the Tab and Ctrl+Enter commands to reach. */
 interface Picker {
   pick: vscode.QuickPick<Item>;
   complete: () => Promise<void>;
+  openToSide: () => void;
 }
 let active: Picker | undefined;
 
@@ -269,6 +276,12 @@ class Servers implements vscode.Disposable {
     return this.byRoot.has(root);
   }
 
+  /** The server of *root* while its process runs. Asking starts none. */
+  running(root: string): IshServer | undefined {
+    const server = this.byRoot.get(root);
+    return server?.running ? server : undefined;
+  }
+
   for(root: string): IshServer {
     let server = this.byRoot.get(root);
     if (server === undefined) {
@@ -326,98 +339,80 @@ class Servers implements vscode.Disposable {
 }
 
 /**
- * Follow a refresh until it finishes, drawing what it is doing.
- *
- * The index is brought up to date when the picker opens, not on every
- * keystroke, and the results improve while it runs. Say so in the
- * status bar: a picker that quietly answers from yesterday's index is
- * worse than a slow one. One item serves every tree, and a new watch
- * replaces the one before it.
+ * The status bar item of ish: how fresh the index of a tree is, and
+ * which side a search of it reads. `StatusPoller` decides when to ask
+ * and what to draw. This class gives it the editor, and draws.
  */
-class IndexWatch implements vscode.Disposable {
+class IndexStatus implements vscode.Disposable {
   private readonly item: vscode.StatusBarItem;
-  private generation = 0;
-  private timer: NodeJS.Timeout | undefined;
+  private readonly poller: StatusPoller;
+  private readonly focus: vscode.Disposable;
 
-  constructor() {
+  constructor(servers: Servers) {
     this.item = vscode.window.createStatusBarItem(
       "ish.index",
-      vscode.StatusBarAlignment.Left,
-      10,
+      vscode.StatusBarAlignment.Right,
+      100,
     );
     this.item.name = "ish index";
+    this.item.command = STATUS_COMMAND;
+    this.poller = new StatusPoller({
+      focused: () => vscode.window.state.focused,
+      busy: () => active !== undefined,
+      side: (root) => servers.chosen.get(root),
+      server: (root) => servers.running(root),
+      draw: (view) => this.draw(view),
+      later: (run, ms) => setTimeout(run, ms),
+      cancel: (handle) => clearTimeout(handle as NodeJS.Timeout | undefined),
+    });
+    this.focus = vscode.window.onDidChangeWindowState((state) => {
+      if (state.focused) {
+        void this.poller.poll();
+      }
+    });
   }
 
-  /** Ask *server* to refresh *root*, and watch it until it is done. */
+  /** Report *root* from now on, and ask for its state once. */
+  follow(root: string): void {
+    this.poller.follow(root);
+  }
+
+  /** Ask for the state of the tree in view again. */
+  update(): void {
+    void this.poller.poll();
+  }
+
+  /** Stop following a refresh. */
+  stop(): void {
+    this.poller.stop();
+  }
+
+  /** Ask *server* to refresh *root*, and follow the refresh until it is done. */
   start(server: IshServer, root: string): void {
-    const mine = ++this.generation;
-    clearTimeout(this.timer);
-    let waited = 0;
-    let told = false;
+    this.poller.start(server, root);
+  }
 
-    const show = (text: string): void => {
-      this.item.text = renderProgress(text);
-      this.item.tooltip = text === DONE ? "ish: the index is up to date" : `ish: ${text}`;
-      this.item.show();
-    };
-    const finish = (sayDone: boolean): void => {
-      if (!sayDone) {
-        this.item.hide();
-        return;
-      }
-      // Leave a mark for a moment, so a refresh that finished can be
-      // told from one that never ran.
-      show(DONE);
-      this.timer = setTimeout(() => {
-        if (mine === this.generation) {
-          this.item.hide();
-        }
-      }, DONE_MS);
-    };
-    const tick = async (): Promise<void> => {
-      if (mine !== this.generation) {
-        return;
-      }
-      waited += WATCH_MS;
-      if (waited > WATCH_LIMIT_MS) {
-        finish(false);
-        return;
-      }
-      // The server answers one call at a time, and a status call on a
-      // large index takes longer than the poll interval. While the
-      // picker is open, leave the connection to the searches.
-      if (active !== undefined) {
-        this.timer = setTimeout(() => void tick(), WATCH_MS);
-        return;
-      }
-      let state;
-      try {
-        state = await server.status(root);
-      } catch {
-        finish(false); // the server stopped answering
-        return;
-      }
-      if (mine !== this.generation) {
-        return;
-      }
-      if (state.refreshing !== undefined) {
-        told = true;
-        show(state.refreshing);
-        this.timer = setTimeout(() => void tick(), WATCH_MS);
-      } else {
-        finish(told);
-      }
-    };
-
-    void server.refresh(root).then(
-      () => void tick(),
-      () => finish(false), // the picker reports a server that is down
-    );
+  private draw(view: StatusView | undefined): void {
+    if (view === undefined) {
+      this.item.hide();
+      return;
+    }
+    this.item.text = view.text;
+    this.item.tooltip = view.tooltip;
+    this.item.backgroundColor =
+      view.level === "ok"
+        ? undefined
+        : new vscode.ThemeColor(
+            view.level === "error"
+              ? "statusBarItem.errorBackground"
+              : "statusBarItem.warningBackground",
+          );
+    this.item.show();
   }
 
   dispose(): void {
-    this.generation++;
-    clearTimeout(this.timer);
+    this.poller.dispose();
+    this.focus.dispose();
     this.item.dispose();
   }
 }
@@ -447,18 +442,47 @@ function locate(root: string, result: Result): { uri: vscode.Uri; range: vscode.
   return { uri, range };
 }
 
-function toItem(result: Result, onServer = false): Item {
-  return {
-    label: `$(${iconFor(result.kind)}) ${result.score.toFixed(2)}  ${result.symbol}`,
-    // A result of the server opens the file of the same path in this
-    // tree, which holds it when the server serves the same repository.
-    description: onServer ? `${result.kind} · server` : result.kind,
-    detail: `${result.path}:${result.startLine}-${result.endLine}`,
-    // The list is ranked by the server, and the words typed are a
-    // question rather than a label to match, so every entry stays.
-    alwaysShow: true,
-    result,
-  };
+/** The buttons of a result row, in the order they show. */
+const OPEN_TO_SIDE: vscode.QuickInputButton = {
+  iconPath: new vscode.ThemeIcon("split-horizontal"),
+  tooltip: "Open to the side (Ctrl+Enter)",
+};
+const COPY_PLACE: vscode.QuickInputButton = {
+  iconPath: new vscode.ThemeIcon("copy"),
+  tooltip: "Copy path:line",
+};
+const CHAT_ABOUT: vscode.QuickInputButton = {
+  iconPath: new vscode.ThemeIcon("comment-discussion"),
+  tooltip: "Chat about this",
+};
+const ROW_BUTTONS = [OPEN_TO_SIDE, COPY_PLACE, CHAT_ABOUT];
+
+/**
+ * The rows of the results of one side, under a separator for each
+ * folder. A result of the server opens the file of the same path in
+ * this tree, which holds it when the server serves the same repository.
+ * *onServer* marks the separators of the server, for a list that also
+ * holds this tree.
+ */
+function toItems(results: readonly Result[], tree: string, onServer: boolean): Item[] {
+  const items: Item[] = [];
+  for (const group of groupByFolder(results)) {
+    items.push({
+      label: folderLabel(group.folder, tree, onServer),
+      kind: vscode.QuickPickItemKind.Separator,
+    });
+    for (const result of group.results) {
+      items.push({
+        ...rowOf(result),
+        buttons: ROW_BUTTONS,
+        // The list is ranked by the server, and the words typed are a
+        // question rather than a label to match, so every entry stays.
+        alwaysShow: true,
+        result,
+      });
+    }
+  }
+  return items;
 }
 
 function toNotice(text: string): Item {
@@ -539,17 +563,65 @@ async function restore(place: Place | undefined, shown: boolean): Promise<void> 
   });
 }
 
-/** Open the chosen chunk for editing, with its lines selected. */
-async function open(root: string, result: Result): Promise<void> {
+/**
+ * The mark on the lines of a chunk that just opened, in the color of the
+ * lines that Go to Line marks, so every theme gives it a color it knows.
+ */
+function markType(): vscode.TextEditorDecorationType {
+  return vscode.window.createTextEditorDecorationType({
+    backgroundColor: new vscode.ThemeColor("editor.rangeHighlightBackground"),
+    overviewRulerColor: new vscode.ThemeColor("editorOverviewRuler.rangeHighlightForeground"),
+    overviewRulerLane: vscode.OverviewRulerLane.Center,
+    isWholeLine: true,
+  });
+}
+/** The mark, made when the extension starts. */
+let mark: vscode.TextEditorDecorationType | undefined;
+/** The newest mark of each editor, so an old timer leaves a newer mark alone. */
+const marks = new Map<vscode.TextEditor, number>();
+/** The number of the last mark made. */
+let marked = 0;
+
+/**
+ * Open the chosen chunk for editing in *column*, with the cursor at its
+ * head and its lines in the center. Mark its lines for a moment, so the
+ * eye finds the chunk, and leave no selection that a key would replace.
+ */
+async function open(
+  root: string,
+  result: Result,
+  column: vscode.ViewColumn = vscode.ViewColumn.Active,
+): Promise<void> {
   const { uri, range } = locate(root, result);
   const editor = await vscode.window.showTextDocument(uri, {
-    selection: range,
+    selection: new vscode.Range(range.start, range.start),
     preview: false,
+    viewColumn: column,
   });
   editor.revealRange(range, vscode.TextEditorRevealType.InCenter);
+  if (mark === undefined) {
+    return;
+  }
+  // The range ends at the head of the line after the chunk, and a whole
+  // line mark there would take that line too. A file that is shorter
+  // than the index says stops the mark at its last line.
+  const last = Math.min(
+    Math.max(range.start.line, range.end.line - 1),
+    editor.document.lineCount - 1,
+  );
+  const lines = new vscode.Range(range.start, editor.document.lineAt(last).range.end);
+  const decoration = mark;
+  const mine = ++marked;
+  marks.set(editor, mine);
+  editor.setDecorations(decoration, [lines]);
+  setTimeout(() => {
+    if (marks.get(editor) === mine) {
+      marks.delete(editor);
+      editor.setDecorations(decoration, []);
+    }
+  }, MARK_MS);
 }
 
-/** Run the picker over *root*, starting from *seed* in the query field. */
 /**
  * Choose where *root* is searched: this tree, the server, or both.
  *
@@ -575,7 +647,17 @@ async function pickSource(servers: Servers, root: string): Promise<Choice | unde
   return choice;
 }
 
-async function search(servers: Servers, watch: IndexWatch, root: string, seed = ""): Promise<void> {
+/**
+ * Run the picker over *root*, starting from *seed* in the query field.
+ * *chatAbout* opens the Chat view with the start of a question.
+ */
+async function search(
+  servers: Servers,
+  status: IndexStatus,
+  root: string,
+  chatAbout: (draft: string) => void,
+  seed = "",
+): Promise<void> {
   const wanted = settings();
   const choice = await pickSource(servers, root);
   if (choice === undefined) {
@@ -590,11 +672,15 @@ async function search(servers: Servers, watch: IndexWatch, root: string, seed = 
   // search runs against whatever is already stored and improves as the
   // refresh lands. Only this tree is refreshed: a server keeps its own.
   if (local !== undefined) {
-    watch.start(local, root);
+    status.start(local, root);
+  } else {
+    status.follow(root);
   }
+  const tree = path.basename(root);
+  const sideShown = sideName(choice);
   const before = placeOf(vscode.window.activeTextEditor);
   const pick = vscode.window.createQuickPick<Item>();
-  pick.title = `ish: ${path.basename(root)}`;
+  pick.title = pickerTitle(tree, sideShown);
   pick.placeholder = "Search by meaning, or narrow with lang:cpp type:doc under:/src/";
   pick.matchOnDescription = false;
   pick.matchOnDetail = false;
@@ -611,18 +697,21 @@ async function search(servers: Servers, watch: IndexWatch, root: string, seed = 
     from: IshServer | undefined,
     query: string,
     onServer: boolean,
-  ): Promise<{ items: Item[]; note?: string }> => {
+  ): Promise<{ items: Item[]; count: number; note?: string }> => {
     if (from === undefined) {
-      return { items: [] };
+      return { items: [], count: 0 };
     }
     try {
       const found = await from.search(query, root, wanted.limit);
-      return {
-        items: parseResults(found.lines).map((result) => toItem(result, onServer)),
-        note: found.note,
-      };
+      const read = resultsOf(found);
+      // The title names a list of the server alone, so its separators need not.
+      const marked = onServer && local !== undefined;
+      return { items: toItems(read, tree, marked), count: read.length, note: found.note };
     } catch (error) {
-      return { items: [toNotice(error instanceof Error ? error.message : String(error))] };
+      return {
+        items: [toNotice(error instanceof Error ? error.message : String(error))],
+        count: 0,
+      };
     }
   };
 
@@ -631,7 +720,7 @@ async function search(servers: Servers, watch: IndexWatch, root: string, seed = 
 
   // This tree first, then the server. Two indexes score on two scales,
   // so the lists stay apart rather than merged into one order.
-  const results = async (query: string): Promise<Item[]> => {
+  const results = async (query: string): Promise<{ items: Item[]; count: number }> => {
     const [here, there] = await Promise.all([
       side(local, query, false),
       side(remote, query, true),
@@ -641,7 +730,10 @@ async function search(servers: Servers, watch: IndexWatch, root: string, seed = 
       void vscode.window.showInformationMessage(`ish: ${note}`);
     }
     const items = [...here.items, ...there.items];
-    return items.length > 0 ? items : [toNotice(`No results for ${query}`)];
+    return {
+      items: items.length > 0 ? items : [toNotice(`No results for ${query}`)],
+      count: here.count + there.count,
+    };
   };
 
   // Offer the choices while a filter word is under way. An ordinary
@@ -663,15 +755,18 @@ async function search(servers: Servers, watch: IndexWatch, root: string, seed = 
     const query = value.trim();
     if (query === "") {
       pick.items = [];
+      pick.title = pickerTitle(tree, sideShown);
       return;
     }
     pick.busy = true;
+    const began = Date.now();
     const [offered, found] = await Promise.all([candidates(value), results(query)]);
     if (mine !== generation) {
       return;
     }
     pick.busy = false;
-    pick.items = [...offered, ...found];
+    pick.title = pickerTitle(tree, sideShown, { count: found.count, ms: Date.now() - began });
+    pick.items = [...offered, ...found.items];
   };
 
   // Tab. Grow the word as far as the choices agree, and search again
@@ -722,6 +817,38 @@ async function search(servers: Servers, watch: IndexWatch, root: string, seed = 
   });
 
   let accepted = false;
+  // What runs once the picker has put the editor back, for a button
+  // that leaves the picker but opens no chunk in place.
+  let then: (() => unknown) | undefined;
+
+  // Leave the picker, put the editor back as it was, and run *next*.
+  const leave = (next: () => unknown): void => {
+    then = next;
+    pick.hide();
+  };
+
+  const openToSide = (result: Result | undefined): void => {
+    if (result !== undefined) {
+      leave(() => open(root, result, vscode.ViewColumn.Beside));
+    }
+  };
+
+  pick.onDidTriggerItemButton(({ button, item }) => {
+    const result = item.result;
+    if (result === undefined) {
+      return;
+    }
+    if (button === OPEN_TO_SIDE) {
+      openToSide(result);
+    } else if (button === COPY_PLACE) {
+      void vscode.env.clipboard.writeText(locator(result)).then(() => {
+        vscode.window.setStatusBarMessage(`ish: copied ${locator(result)}`, 2000);
+      });
+    } else if (button === CHAT_ABOUT) {
+      leave(() => chatAbout(chatDraft(result)));
+    }
+  });
+
   pick.onDidAccept(() => {
     const chosen = pick.selectedItems[0];
     if (chosen?.candidate !== undefined) {
@@ -749,11 +876,15 @@ async function search(servers: Servers, watch: IndexWatch, root: string, seed = 
     }
     pick.dispose();
     if (!accepted) {
-      void restore(before, shown);
+      void restore(before, shown).then(() => then?.());
     }
   });
 
-  active = { pick, complete };
+  active = {
+    pick,
+    complete,
+    openToSide: () => openToSide(pick.activeItems[0]?.result),
+  };
   setPickerOpen(true);
   pick.show();
   if (seed !== "") {
@@ -877,15 +1008,72 @@ async function answer(
   return outcome.code;
 }
 
+/**
+ * The menu of the status bar item: refresh the index of *root*, restart
+ * a server that stopped, or choose where a search goes. The side is the `ish.source` setting of
+ * the workspace, so the menu and the settings never disagree.
+ */
+async function indexMenu(servers: Servers, status: IndexStatus, root: string): Promise<void> {
+  const now = settings().source;
+  const sides: Array<vscode.QuickPickItem & { mode?: Mode; command?: string }> = [
+    {
+      label: "$(sync) Refresh the index",
+      detail: "Bring the index of this tree up to date. It builds one when there is none.",
+      command: "ish.refresh",
+    },
+    {
+      label: "$(debug-restart) Restart the server",
+      detail: "Stop every ish server of this window. The next search starts one.",
+      command: "ish.restart",
+    },
+    { label: "Where a search goes", kind: vscode.QuickPickItemKind.Separator },
+    {
+      label: "$(arrow-swap) Automatic",
+      detail: "This machine when the tree has an index, the server when one is set, or both",
+      mode: "auto",
+    },
+    { label: "$(vm) This machine", detail: "The index of this tree", mode: "local" },
+    { label: "$(cloud) The server", detail: "The server that remote names", mode: "remote" },
+  ];
+  const picked = await vscode.window.showQuickPick(
+    sides.map((item) =>
+      item.mode === now ? { ...item, description: "current" } : item,
+    ),
+    { title: `ish: ${path.basename(root)}`, placeHolder: "Refresh, or choose the side" },
+  );
+  if (picked === undefined) {
+    return;
+  }
+  if (picked.command !== undefined) {
+    await vscode.commands.executeCommand(picked.command);
+    return;
+  }
+  if (picked.mode === undefined || picked.mode === now) {
+    return;
+  }
+  const target =
+    vscode.workspace.workspaceFolders === undefined
+      ? vscode.ConfigurationTarget.Global
+      : vscode.ConfigurationTarget.Workspace;
+  await vscode.workspace.getConfiguration("ish").update("source", picked.mode, target);
+  // Choose again with the new setting, so the item names the new side,
+  // or hides when the side has nothing to read.
+  servers.chosen.delete(root);
+  await pickSource(servers, root);
+  status.follow(root);
+}
+
 export function activate(context: vscode.ExtensionContext): void {
   const output = vscode.window.createOutputChannel("ish");
   const servers = new Servers(output);
-  const watch = new IndexWatch();
+  const status = new IndexStatus(servers);
   const answers = new Answers();
+  mark = markType();
   context.subscriptions.push(
     output,
     servers,
-    watch,
+    status,
+    mark,
     vscode.workspace.registerTextDocumentContentProvider(ANSWER_SCHEME, answers),
   );
   let saveTimer: NodeJS.Timeout | undefined;
@@ -983,10 +1171,26 @@ export function activate(context: vscode.ExtensionContext): void {
     };
   };
 
+  // Open the Chat view with the start of a question about a result.
+  const chatAbout = (draft: string): void => {
+    void showChat(true).then(() => chatView.draft(draft));
+  };
+
+  // Search from the selected text of *editor*, or from an empty query.
+  const searchSelection = (root: string, editor: vscode.TextEditor | undefined): void => {
+    const selected = editor === undefined ? "" : editor.document.getText(editor.selection);
+    void search(servers, status, root, chatAbout, selectionSeed(selected));
+  };
+
   context.subscriptions.push(
+    vscode.commands.registerCommand("ish.search", withRoot(searchSelection)),
+    vscode.commands.registerCommand("ish.searchSelection", withRoot(searchSelection)),
+    vscode.commands.registerCommand("ish.openToSide", () => {
+      active?.openToSide();
+    }),
     vscode.commands.registerCommand(
-      "ish.search",
-      withRoot((root) => void search(servers, watch, root)),
+      "ish.indexMenu",
+      withRoot((root) => void indexMenu(servers, status, root)),
     ),
     vscode.commands.registerCommand(
       "ish.searchHere",
@@ -997,7 +1201,7 @@ export function activate(context: vscode.ExtensionContext): void {
         const file = editor?.document.uri.fsPath;
         const here = file === undefined ? "" : path.relative(root, path.dirname(file));
         const seed = here === "" ? "" : `under:/${here.split(path.sep).join("/")}/ `;
-        void search(servers, watch, root, seed);
+        void search(servers, status, root, chatAbout, seed);
       }),
     ),
     vscode.commands.registerCommand(
@@ -1006,7 +1210,7 @@ export function activate(context: vscode.ExtensionContext): void {
         // A refresh asked for by name builds the index, so the tree counts
         // as chosen here, and a save refreshes it after.
         servers.chosen.set(root, { local: true, remote: servers.chosen.get(root)?.remote ?? false });
-        watch.start(servers.for(root), root);
+        status.start(servers.for(root), root);
       }),
     ),
     vscode.commands.registerCommand(
@@ -1029,11 +1233,15 @@ export function activate(context: vscode.ExtensionContext): void {
         return;
       }
       clearTimeout(saveTimer);
-      saveTimer = setTimeout(() => watch.start(servers.for(root), root), SAVE_DEBOUNCE_MS);
+      saveTimer = setTimeout(() => status.start(servers.for(root), root), SAVE_DEBOUNCE_MS);
     }),
     vscode.commands.registerCommand("ish.restart", () => {
+      // End a watch first: a call to a stopped server starts its process again.
+      status.stop();
       servers.dispose();
       output.appendLine("Stopped every server. The next search starts one.");
+      // No side is chosen now, so the item hides until the next search.
+      status.update();
     }),
   );
 }

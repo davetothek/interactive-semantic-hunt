@@ -596,6 +596,12 @@ export function page(nonce: string): string {
     });
   });
   window.addEventListener("message", (event) => {
+    if (event.data.type === "draft") {
+      question.value = event.data.text;
+      question.focus();
+      question.setSelectionRange(question.value.length, question.value.length);
+      return;
+    }
     if (event.data.type !== "turns") { return; }
     turns.innerHTML = event.data.html;
     document.getElementById("scope").textContent = event.data.scope ?? "";

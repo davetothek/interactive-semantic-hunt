@@ -39,6 +39,7 @@ from ish.interfaces.format import (
     number_citations,
     quotes_by_chunk,
     render,
+    result_summaries,
     symbol_of,
     terms_data,
 )
@@ -463,7 +464,7 @@ class IshTools:
         results = session.search(query, limit, **narrowing_of(arguments))
         if not results:
             return found_reply(
-                [], note, nothing=f"{NO_RESULTS} {query!r} under {root}."
+                [], note, nothing=f"{NO_RESULTS} {query!r} under {root}.", entries=[]
             )
 
         # Write each path from the directory asked about. A caller in
@@ -489,7 +490,11 @@ class IshTools:
                     matched=matched,
                 )
             )
-        return found_reply(lines, note)
+        # A matched part of a chunk is not its head, so only a whole text
+        # stands for the read of the summary.
+        texts = [None if matched else text for text, matched in excerpts]
+        entries = result_entries(session, results, root, texts)
+        return found_reply(lines, note, entries=entries)
 
     def ask(self, arguments: Mapping[str, Any]) -> str:
         """Answer a question from the chunks a search finds, as JSON.
@@ -1337,7 +1342,13 @@ def chat_reply(
     }
 
 
-def found_reply(results: list[str], note: str | None, *, nothing: str = "") -> Reply:
+def found_reply(
+    results: list[str],
+    note: str | None,
+    *,
+    nothing: str = "",
+    entries: list[dict[str, Any]] | None = None,
+) -> Reply:
     """Return the reply of ``search_code``: the text, and the results as data.
 
     The text holds one entry for each result, or *nothing* when there is
@@ -1345,13 +1356,41 @@ def found_reply(results: list[str], note: str | None, *, nothing: str = "") -> R
     agent. ``_meta`` holds the entries as ``results`` and the text as
     ``note``, for an editor client, which reads both there and never
     guesses which line is a result. An entry of the text shape spans
-    lines, so ``results`` holds entries, not lines.
+    lines, so ``results`` holds entries, not lines. With *entries*,
+    ``_meta`` also holds each result as data, in ``entries``, in the
+    order of ``results``.
     """
     meta: dict[str, Any] = {"results": results}
+    if entries is not None:
+        meta["entries"] = entries
     if note:
         meta["note"] = note
     shown = [*(results or [nothing]), *([note] if note else [])]
     return Reply("\n".join(shown), meta)
+
+
+def result_entries(
+    session: Ish,
+    results: Sequence[tuple[Chunk, float]],
+    base: Path,
+    texts: Sequence[str | None] | None = None,
+) -> list[dict[str, Any]]:
+    """Return each result of a search as data, for a list of an editor client.
+
+    Give where each chunk is and what it is, as ``described`` gives a
+    source, with its score and the line of ``result_summaries``. Pass
+    the text of a chunk in *texts* when the call already read it.
+    """
+    chunks = [chunk for chunk, _ in results]
+    summaries = result_summaries(
+        chunks, session.files, session.settings.encodings, texts
+    )
+    entries = []
+    for (chunk, score), summary in zip(results, summaries, strict=True):
+        entry = described(chunk, session.link, session.kind_of, base, session.files)
+        entry |= {"score": round(score, 4), "summary": summary}
+        entries.append(entry)
+    return entries
 
 
 def noted(reply: dict[str, Any], note: str | None) -> dict[str, Any]:

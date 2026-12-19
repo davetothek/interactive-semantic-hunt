@@ -13,6 +13,8 @@ export interface Result {
   endLine: number;
   kind: string;
   symbol: string;
+  /** One line that says what the chunk holds. Only an entry of `_meta` has it. */
+  summary?: string;
 }
 
 // The path is greedy and may hold colons, so the range that follows
@@ -45,6 +47,58 @@ export function parseResults(lines: readonly string[]): Result[] {
     }
   }
   return results;
+}
+
+/**
+ * Read one entry of `_meta.entries`, or return undefined for an entry
+ * that is not a result of lines. A chunk of a slide or a page has no
+ * line to open, and the lines of the text leave it out too.
+ */
+export function parseEntry(entry: unknown): Result | undefined {
+  if (typeof entry !== "object" || entry === null) {
+    return undefined;
+  }
+  const read = entry as Record<string, unknown>;
+  const location = read.location as Record<string, unknown> | undefined;
+  if (
+    typeof read.path !== "string" ||
+    typeof read.kind !== "string" ||
+    typeof read.symbol !== "string" ||
+    location?.kind !== "lines" ||
+    typeof location.start !== "number" ||
+    typeof location.end !== "number"
+  ) {
+    return undefined;
+  }
+  const result: Result = {
+    score: typeof read.score === "number" ? read.score : 0,
+    path: read.path,
+    startLine: location.start,
+    endLine: location.end,
+    kind: read.kind,
+    symbol: read.symbol,
+  };
+  if (typeof read.summary === "string" && read.summary !== "") {
+    result.summary = read.summary;
+  }
+  return result;
+}
+
+/**
+ * The results of one reply of `search_code`. Read the entries when the
+ * server sends them, and the result lines otherwise: an older server,
+ * or `ish remote mcp`, sends no entries.
+ */
+export function resultsOf(found: {
+  lines: readonly string[];
+  entries?: readonly unknown[];
+}): Result[] {
+  if (found.entries === undefined) {
+    return parseResults(found.lines);
+  }
+  return found.entries
+    .map(parseEntry)
+    .filter((result): result is Result => result !== undefined);
 }
 
 /** The codicon that stands for a chunk kind in the list. */

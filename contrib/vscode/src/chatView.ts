@@ -61,11 +61,16 @@ export class ChatView implements vscode.WebviewViewProvider {
   private view: vscode.WebviewView | undefined;
   private readonly book = new ChatBook();
   private busy = false;
+  /** A question to put in the field once the page is ready. */
+  private pending: string | undefined;
+  /** Whether the page of the view listens. A message before that is lost. */
+  private ready = false;
 
   constructor(private readonly host: ChatHost) {}
 
   resolveWebviewView(view: vscode.WebviewView): void {
     this.view = view;
+    this.ready = false;
     view.webview.options = { enableScripts: true };
     view.webview.html = page(crypto.randomBytes(16).toString("base64"));
     view.webview.onDidReceiveMessage((message: { type?: string; text?: string; turn?: number; n?: number }) => {
@@ -74,11 +79,14 @@ export class ChatView implements vscode.WebviewViewProvider {
       } else if (message.type === "open") {
         void this.open(message.turn ?? 0, message.n ?? 0);
       } else if (message.type === "ready") {
+        this.ready = true;
         this.show();
+        this.sendDraft();
       }
     });
     view.onDidDispose(() => {
       this.view = undefined;
+      this.ready = false;
     });
   }
 
@@ -210,6 +218,23 @@ export class ChatView implements vscode.WebviewViewProvider {
       picked.filter((item) => item.filter === kind).map((item) => item.name ?? "");
     await this.host.keepFilters({ types: names("types"), labels: names("labels") });
     this.show();
+  }
+
+  /**
+   * Put *text* in the question field, for the person to finish and send.
+   * A view that is not drawn yet takes it when its page is ready.
+   */
+  draft(text: string): void {
+    this.pending = text;
+    this.sendDraft();
+  }
+
+  private sendDraft(): void {
+    if (this.view === undefined || !this.ready || this.pending === undefined) {
+      return;
+    }
+    void this.view.webview.postMessage({ type: "draft", text: this.pending });
+    this.pending = undefined;
   }
 
   /** Show the chat in view again, as after a change of the side. */

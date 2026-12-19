@@ -1,7 +1,14 @@
 import * as assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { iconFor, noteOnce, parseResult, parseResults } from "../src/results";
+import {
+  iconFor,
+  noteOnce,
+  parseEntry,
+  parseResult,
+  parseResults,
+  resultsOf,
+} from "../src/results";
 
 test("a plain result line is read apart", () => {
   assert.deepEqual(parseResult("[0.71] src/app.py:14-31  function  parse_config"), {
@@ -60,4 +67,59 @@ test("a picker session keeps each note once", () => {
 test("a new picker session shows the note again", () => {
   noteOnce()(["no index here"]);
   assert.deepEqual(noteOnce()(["no index here"]), ["no index here"]);
+});
+
+const ENTRY = {
+  path: "src/app.py",
+  name: null,
+  type: "code",
+  location: { kind: "lines", start: 14, end: 31 },
+  kind: "function",
+  symbol: "parse_config",
+  url: "file:///tree/src/app.py#L14-31",
+  score: 0.71,
+  summary: "Read the config file.",
+};
+
+test("an entry of _meta is read as a result with its summary", () => {
+  assert.deepEqual(parseEntry(ENTRY), {
+    score: 0.71,
+    path: "src/app.py",
+    startLine: 14,
+    endLine: 31,
+    kind: "function",
+    symbol: "parse_config",
+    summary: "Read the config file.",
+  });
+});
+
+test("an entry with an empty summary or no score still reads", () => {
+  const result = parseEntry({ ...ENTRY, summary: "", score: undefined });
+  assert.equal(result?.summary, undefined);
+  assert.equal(result?.score, 0);
+});
+
+test("an entry with no lines, or that is no entry, is not a result", () => {
+  assert.equal(parseEntry({ ...ENTRY, location: { kind: "page", start: 1, end: 2 } }), undefined);
+  assert.equal(parseEntry({ ...ENTRY, location: undefined }), undefined);
+  assert.equal(parseEntry({ ...ENTRY, symbol: 3 }), undefined);
+  assert.equal(parseEntry("[0.71] src/app.py:14-31  function  parse_config"), undefined);
+  assert.equal(parseEntry(null), undefined);
+});
+
+test("the entries stand for the results when the server sends them", () => {
+  const found = { lines: ["[0.10] other.py:1-2  function  other"], entries: [ENTRY, 7] };
+  assert.deepEqual(
+    resultsOf(found).map((r) => r.symbol),
+    ["parse_config"],
+  );
+});
+
+test("the lines stand for the results when the server sends no entries", () => {
+  const found = { lines: ["[0.10] other.py:1-2  function  other", "a note"] };
+  assert.deepEqual(
+    resultsOf(found).map((r) => r.symbol),
+    ["other"],
+  );
+  assert.deepEqual(resultsOf({ lines: [], entries: [] }), []);
 });
