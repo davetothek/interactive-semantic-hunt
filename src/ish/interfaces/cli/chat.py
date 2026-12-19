@@ -15,16 +15,12 @@ each a link to its file at its lines.
 """
 
 import logging
-import os
-import shlex
 import shutil
-import subprocess
 import sys
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote, urlsplit
 
 from ish.application.answer import Answer
 from ish.application.chat import Chat, Reading, Turn
@@ -91,7 +87,7 @@ Ask a question about the files, and ask again from the answer.
   /label NAME  search only files with label NAME. /label alone clears it
   /under PATH  search only paths that PATH matches. /under alone clears it
   /sources     the chunks the last answer read
-  /open N      open source N of the last reply in $EDITOR, or show its link
+  /open N      open source N in your editor, or show its link
   /new         forget the chat so far, and keep the model and the filters
   /chats       the chats kept of this tree, the last first
   /resume N    go on with chat N of /chats
@@ -280,14 +276,10 @@ class _Loop:
             sys.stdout.write(f"{n}. {where}  {chunk.kind}  {chunk.symbol}\n")
 
     def open(self, words: list[str]) -> None:
-        """Open source N of the last reply in the editor, or show its link.
+        """Open source N of the last reply, or show its link.
 
-        A source on this machine opens at its first line in ``$VISUAL`` or
-        ``$EDITOR``, and the session says where any other source opens: a
-        source of a server opens from a copy of its text. With no editor,
-        with no text, or for a file that opens in its own program, show
-        where the source is instead. A source with no link, such as a file of a
-        tree on a host ish does not know, shows its path.
+        ``actions.open_source`` decides how, as for ``o N`` after an
+        answer of ``ish ask``.
         """
         if not self.cited:
             sys.stderr.write("The last reply names no source.\n")
@@ -298,34 +290,10 @@ class _Loop:
                 f"Give the number of a source: /open 1 to /open {count}.\n"
             )
             return
-        chunk = self.cited[int(words[1]) - 1]
-        url = self.session.link(chunk)
-        editor = os.environ.get("VISUAL") or os.environ.get("EDITOR")
-        parts = urlsplit(url) if url else None
-        if editor and parts is not None and parts.scheme == "file":
-            self._edit(editor, unquote(parts.path), chunk.start_line)
-            return
-        if editor:
-            found = self.session.opening(chunk)
-            # A file that opens in its own program shows its link instead.
-            if found.file is not None and not found.own_program:
-                self._edit(editor, str(found.file), found.line)
-                return
-            if found.missing:
-                sys.stderr.write(f"{found.missing}\n")
-        if url:
-            sys.stdout.write(f"{url}\n")
-            return
-        path = display_path(chunk.path, files=self.session.files)
-        sys.stdout.write(f"{path}{chunk.location.render()}\n")
+        from ish.interfaces.cli.actions import open_source
 
-    @staticmethod
-    def _edit(editor: str, path: str, line: int) -> None:
-        """Open *path* at *line* in *editor*, and wait for it."""
-        try:
-            subprocess.run([*shlex.split(editor), f"+{line}", path], check=False)
-        except OSError as exc:
-            log.error("Cannot start %s: %s", editor, exc)
+        chunk = self.cited[int(words[1]) - 1]
+        open_source(self.session, self.session.settings, chunk)
 
     def sent(self, line: str, prompt: str = PROMPT) -> None:
         """Write the question just sent again, in grey, where it was typed."""

@@ -16,12 +16,13 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ish.interfaces.busy import Ticker
+from ish.interfaces.cli import actions
 from ish.interfaces.cli.args import LISTED, add_help_all, add_settings_options
 from ish.interfaces.cli.main import (
     PARTIAL,
+    after_answer,
     answered,
     continue_line,
-    keep_answer,
     show_answer,
     versions,
 )
@@ -76,6 +77,8 @@ OPTIONS = (
     "render_theme",
     "source_list",
     "timing",
+    "ask_actions",
+    "editor",
     "verbosity",
     "language_model",
     "answer_model",
@@ -188,6 +191,7 @@ _USE = (
 # The options of this program, and the commands each one is for.
 _OWN = {
     "brief": (ASK,),
+    "copy": (ASK,),
     "full": (CHAT,),
     "continue_chat": (CHAT,),
     "method": (LOGIN,),
@@ -225,6 +229,13 @@ def build_parser(
         "--brief",
         action="store_true",
         help=shown("brief") or "Answer in a sentence or two, with no sources.",
+    )
+    parser.add_argument(
+        "--copy",
+        action="store_true",
+        help=shown("copy")
+        or "Copy the Markdown of the answer to the clipboard through OSC 52, "
+        "which works over SSH too.",
     )
     parser.add_argument(
         "--full",
@@ -283,6 +294,8 @@ def _problem(args: argparse.Namespace, settings: Settings) -> str:
         return f"{args.command!r} is not a command of ish remote. {_USE}"
     if not settings.remote:
         return no_server
+    if args.copy and args.command != ASK:
+        return "--copy is an option of ish remote ask."
     if args.command in _BARE:
         return _bare_problem(args)
     if args.command == LIST:
@@ -426,6 +439,7 @@ def ask(
     type: Sequence[str] = (),
     label: Sequence[str] = (),
     follow_up: str = "ish remote chat --continue",
+    copy: bool = False,
 ) -> int:
     """Answer *question* from the chunks of the server. Return an exit code.
 
@@ -435,7 +449,10 @@ def ask(
     on stderr. Show each step on stderr while the
     models work. End with the table of seconds and tokens, which names
     the server. Return 130 on Ctrl-C, with no traceback. Keep the
-    answer, and name *follow_up*, the line that goes on with it.
+    answer, and name *follow_up*, the line that goes on with it. With
+    *copy*, copy the answer, and with ``ask_actions``, wait for a key as
+    ``ish ask`` does. ``c`` goes on in the chat of the server, with the
+    filters of the question.
     """
     ticker = Ticker()
     try:
@@ -473,7 +490,20 @@ def ask(
     )
     if answer.note:
         log.warning("%s", answer.note)
-    keep_answer(settings, remote, question, answer, brief=brief, follow_up=follow_up)
+    then = after_answer(
+        settings,
+        remote,
+        question,
+        answer,
+        brief=brief,
+        copy=copy,
+        follow_up=follow_up,
+    )
+    if then == actions.GO_ON:
+        narrowing = {"lang": lang, "under": under, "type": type, "label": label}
+        return chat(settings, narrowing=narrowing, go_on=True, follow_up=follow_up)
+    if then == actions.STOPPED:
+        return 130
     if not answer.covered:
         return 2
     return PARTIAL if answer.note else 0
@@ -713,7 +743,12 @@ def main(argv: list[str] | None = None) -> int:
         )
     if args.command == ASK:
         return ask(
-            settings, args.words[0], brief=args.brief, follow_up=follow_up, **narrowing
+            settings,
+            args.words[0],
+            brief=args.brief,
+            follow_up=follow_up,
+            copy=args.copy,
+            **narrowing,
         )
     if args.command == LIST:
         kind = args.words[0] if args.words else LISTED[0]

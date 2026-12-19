@@ -386,6 +386,58 @@ ish ask --brief "how long is the watchdog period while streaming" docs/
 Ask again without `--brief` for the sources. A brief answer costs about a
 third of the output tokens and half the time.
 
+### Act on an answer
+
+`--copy` puts the Markdown of the answer on the clipboard, the same text
+that a pipe gets. The copy goes to the terminal as an OSC 52 escape
+sequence. The terminal sets its own clipboard, so a copy works over SSH
+too. When stdout is a pipe, the sequence goes to the terminal of the
+process, and the pipe gets the Markdown alone. With no terminal, ish says
+so in one line on stderr and exits as usual. ish copies at most 100 KB
+of the sequence, about 75 KB of Markdown, because a terminal drops a
+longer one with no word. A longer answer gets one line that says so, and
+no copy.
+
+Most terminals accept OSC 52. In tmux, set `set-clipboard on`. GNU
+screen does not pass the sequence on to the terminal, so a copy in
+screen does not reach the clipboard. On Windows, Windows Terminal
+accepts it, and the older console window does not.
+
+```sh
+ish ask --copy "how is the watchdog configured" docs/
+```
+
+With `ask_actions = true`, or `--ask-actions`, a terminal waits for one
+key after the answer:
+
+```text
+↵ done · c chat · o N open source N · y copy
+```
+
+- `c` goes on with the answer in `ish chat --continue`. With
+  `keep_chats` off, no chat can go on, and `c` says so in one line.
+- `o` and the number of a source opens that source. With fewer than 10
+  sources, one digit is enough. With more, Enter ends the number.
+- `y` copies the answer, as `--copy` does.
+- Enter, or any other key, ends the wait. Ctrl-Z ends it too, as any
+  other key does. Ctrl-C ends it with exit 130.
+
+A source opens as in each interface of ish. A Word, PowerPoint, or Excel
+file opens in its own program. Otherwise the `editor` setting opens it,
+when it is set. On a terminal, the command of the `editor` setting runs
+in the terminal. With no `editor` setting, `$VISUAL` or `$EDITOR` opens
+it at its line. With none of them, ish shows the link of the source. A
+source of a server opens from a private copy of its text.
+
+After `o` and `y`, the line waits again. The line of the keys stands for
+the `Follow up:` line, because `c` goes on at once. When the wait ends
+with no chat, the `Follow up:` line shows then. The option is off by
+default, because a command that waits for a key surprises a script or a
+habit. ish never waits when stdin, stdout, or stderr is not a terminal,
+with `--brief`, or when the answer fails. `ish remote ask` takes the same
+`--copy` and `ask_actions`, and `c` goes on in `ish remote chat
+--continue`.
+
 ### Chat about the files
 
 `ish chat` is a conversation about a tree. Each question gets a reply
@@ -402,7 +454,7 @@ just below the list, so a reply lists no sources of its own:
 | Enter | ask the question of the field, or run `/more`, a command of [Steer a question](#steer-a-question), `/new`, `/chats`, `/resume N`, or `/quit` (also `:q`) |
 | Esc | cancel `/edit`, and keep the last question |
 | Tab | move between the question field and the list of sources |
-| ctrl+o | open the marked source in `$VISUAL` or `$EDITOR`, at its first line |
+| ctrl+o | open the marked source as `/open N` does: the `editor` setting, or `$VISUAL` or `$EDITOR` at its first line. A Word, PowerPoint, or Excel file opens in its own program |
 | ctrl+s | fold the list of sources away, or open it again |
 | ctrl+f | open the Type and Label filters, or fold them away |
 | alt+left, alt+right | narrow or widen the sidebar |
@@ -447,7 +499,7 @@ its lines, in a terminal that follows links. In the line mode:
 |---|---|
 | `/more` | the full answer of the last question, from the chunks it read, with no new search |
 | `/sources` | the chunks the last answer read |
-| `/open N` | open source N of the last reply in `$VISUAL` or `$EDITOR`, at its first line, or show its link. A source of a server opens as a copy of the text the answer read, in a file only you can read under the run-time directory |
+| `/open N` | open source N of the last reply as `o N` after an answer of `ish ask` does: the `editor` setting, or `$VISUAL` or `$EDITOR` at its first line, or else show its link. A source of a server opens as a copy of the text the answer read, in a file only you can read under the run-time directory |
 | `/new` | forget the chat so far, and keep the model and the filters |
 | `/chats` | the chats kept of this tree, the one updated last first |
 | `/resume N` | show chat N of `/chats` again, and go on with it |
@@ -723,6 +775,8 @@ builds a language model and sends no text anywhere.
 | `--tui-kind-style text\|nerd\|none` | How the picker shows the kind of a result (default `text`) |
 | `--tui-kinds KIND=TAG ...` | The tag of a kind in the picker, such as `function=λ` |
 | `--brief` | With `ish ask`, answer in a sentence or two, with no sources |
+| `--copy` | With `ish ask` and `ish remote ask`, put the Markdown of the answer on the clipboard through OSC 52 |
+| `--ask-actions`, `--no-ask-actions` | After an answer of `ish ask` on a terminal, wait for one key: chat, open a source, or copy (default: off) |
 | `--ask`, `--brief` with no command | The spelling of `ish ask` and `ish ask --brief` before the commands. They work for one release and print a warning |
 | `--language-model NAME` | Language model backend that writes answers: `anthropic`, `ollama`, `claude-cli` |
 | `--answer-model MODEL` | Model that backend runs. Required, there is no default |
@@ -936,8 +990,9 @@ views read. Click the name for the folder picker, the trees opened last,
 or a path to type.
 
 The window opens a result in the default application of the system, at
-no line. Set `editor` to open it with a command of your own. The window
-fills in `{file}` and `{line}`:
+no line. Set `editor` to open it with a command of your own. ish fills
+in `{file}` and `{line}`. The chat, `/open N`, and `o N` after an answer
+use the same setting, and run its command in the terminal:
 
 ```toml
 editor = "code -g {file}:{line}"        # VS Code

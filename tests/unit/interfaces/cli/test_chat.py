@@ -703,8 +703,11 @@ class TestColor:
 
 
 class TestOpen:
-    def _open(self, monkeypatch, *typed, link: str | None = None) -> list:
+    def _open(
+        self, monkeypatch, *typed, link: str | None = None, here: bool = False
+    ) -> list:
         session = Session()
+        session.remote = not here
         if link is not None:
             monkeypatch.setattr(session, "link", lambda chunk: link)
         ran: list = []
@@ -715,16 +718,25 @@ class TestOpen:
     def test_a_source_of_this_machine_opens_in_the_editor(self, monkeypatch) -> None:
         monkeypatch.setenv("EDITOR", "nvim -R")
         monkeypatch.delenv("VISUAL", raising=False)
-        ran = self._open(
-            monkeypatch, "why", "/open 1", link="file:///srv/docs/boot%20page.md#L1-3"
-        )
-        assert ran == [["nvim", "-R", "+1", "/srv/docs/boot page.md"]]
+        ran = self._open(monkeypatch, "why", "/open 1", here=True)
+        assert ran == [["nvim", "-R", "+1", "docs/boot.md"]]
 
     def test_visual_wins_over_editor(self, monkeypatch) -> None:
         monkeypatch.setenv("EDITOR", "vi")
         monkeypatch.setenv("VISUAL", "code -g")
-        ran = self._open(monkeypatch, "why", "/open 1", link="file:///srv/a.md")
-        assert ran == [["code", "-g", "+1", "/srv/a.md"]]
+        ran = self._open(monkeypatch, "why", "/open 1", here=True)
+        assert ran == [["code", "-g", "+1", "docs/boot.md"]]
+
+    def test_the_editor_setting_wins_over_the_shell(self, monkeypatch) -> None:
+        """`/open` asks `editor.launch`, as `o N` after an answer does."""
+        monkeypatch.setenv("VISUAL", "vi")
+        session = Session()
+        session.remote = False
+        session.settings = Settings(editor="hx {file}:{line}")
+        ran: list = []
+        monkeypatch.setattr("subprocess.run", lambda argv, check: ran.append(argv))
+        _chat(session, "why", "/open 1")
+        assert ran == [["hx", "docs/boot.md:1"]]
 
     def test_a_source_of_a_server_shows_its_link(self, monkeypatch, capsys) -> None:
         monkeypatch.setenv("EDITOR", "vi")
@@ -780,9 +792,9 @@ class TestOpen:
         assert ran == [["vi", "+1", "docs/boot.md"]]
         assert not (tmp_path / "ish" / "open").exists()
 
-    def test_a_file_of_its_own_program_shows_its_link(
-        self, monkeypatch, capsys
-    ) -> None:
+    def test_a_file_of_its_own_program_opens_in_it(self, monkeypatch) -> None:
+        from ish.interfaces import editor
+
         monkeypatch.setenv("EDITOR", "vi")
         monkeypatch.delenv("VISUAL", raising=False)
         session = Session()
@@ -793,10 +805,14 @@ class TestOpen:
             lambda chunk: Opening(Path("deck.pptx"), own_program=True),
         )
         ran: list = []
+        started: list = []
         monkeypatch.setattr("subprocess.run", lambda argv, check: ran.append(argv))
+        monkeypatch.setattr(
+            editor, "start", lambda words, file, cwd=None: started.append(words)
+        )
         _chat(session, "why", "/open 1")
         assert ran == []
-        assert capsys.readouterr().out.endswith(URL + "\n\n")
+        assert started == [editor.system_default(Path("deck.pptx"))]
 
     def test_a_source_of_a_server_with_no_editor_shows_its_link(
         self, monkeypatch, capsys
@@ -835,7 +851,7 @@ class TestOpen:
         assert self._open(monkeypatch, "/open 1", "why", "/new", "/open 1") == []
         assert capsys.readouterr().err.count("The last reply names no source.") == 2
 
-    def test_an_editor_that_cannot_start(self, monkeypatch, caplog) -> None:
+    def test_an_editor_that_cannot_start(self, monkeypatch, capsys) -> None:
         monkeypatch.setenv("EDITOR", "no-such-editor-EXAMPLE")
         monkeypatch.delenv("VISUAL", raising=False)
 
@@ -843,10 +859,13 @@ class TestOpen:
             raise FileNotFoundError("no-such-editor-EXAMPLE")
 
         session = Session()
-        monkeypatch.setattr(session, "link", lambda chunk: "file:///srv/a.md")
+        session.remote = False
         monkeypatch.setattr("subprocess.run", fail)
         assert _chat(session, "why", "/open 1") == 0
-        assert "Cannot start no-such-editor-EXAMPLE" in caplog.text
+        assert (
+            "Cannot open docs/boot.md: no-such-editor-EXAMPLE\n"
+            in capsys.readouterr().err
+        )
 
 
 class TestTheSearchOfAFollowUp:

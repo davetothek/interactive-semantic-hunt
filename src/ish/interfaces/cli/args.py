@@ -220,6 +220,12 @@ def build_parser(
             action="store_true",
             help="Answer in a sentence or two, with no sources.",
         )
+        parser.add_argument(
+            "--copy",
+            action="store_true",
+            help="Copy the Markdown of the answer to the clipboard through OSC 52, "
+            "which works over SSH too.",
+        )
     elif command == LIST:
         parser.add_argument(
             "listed",
@@ -394,6 +400,8 @@ class CliArgs:
     settings: Settings
     ask: bool = False
     brief: bool = False
+    # `ish ask --copy`: copy the Markdown of the answer to the clipboard.
+    copy: bool = False
     # The command the line starts with, or nothing for a line with none.
     command: str = ""
     # `ish chat --full`: reply with the full answer.
@@ -480,6 +488,7 @@ class CliArgs:
             interactive=command == PICK or getattr(args, "interactive", False),
             ask=command == ASK or brief or getattr(args, "ask", False),
             brief=brief,
+            copy=getattr(args, "copy", False),
             command=command,
             settings=settings,
             overrides=overrides,
