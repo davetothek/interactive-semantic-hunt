@@ -277,6 +277,16 @@ class TestReadHeads:
         target.write_bytes(full.encode() + b"\r\nnext\r\n")
         assert read_heads(target, [(1, 1), (2, 1)]) == [full + "\n", "next\n"]
 
+    def test_a_utf8_byte_order_mark_is_no_part_of_a_head(self, tmp_path: Path) -> None:
+        import codecs
+
+        marked = tmp_path / "a.md"
+        marked.write_bytes(codecs.BOM_UTF8 + b"# Title\ntext\n")
+        wide = tmp_path / "b.md"
+        wide.write_bytes("# Title\ntext\n".encode("utf-16"))
+        assert read_heads(marked, [(1, 1), (2, 1)]) == ["# Title\n", "text\n"]
+        assert read_heads(marked, [(1, 2)]) == read_heads(wide, [(1, 2)])
+
     def test_a_file_that_is_gone_gives_nothing(self, tmp_path: Path) -> None:
         assert read_heads(tmp_path / "gone.py", [(1, 2)]) == [None]
         assert read_heads(tmp_path / "gone.py", []) == []

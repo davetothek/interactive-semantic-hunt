@@ -34,8 +34,10 @@ def decode(raw: bytes, encodings: Sequence[str] = ()) -> str:
 
     Use the encoding that a UTF-16 or UTF-32 byte order mark names.
     Without one, try strict UTF-8, then each name of *encodings* in
-    order. Keep a UTF-8 byte order mark in the text, as a UTF-8 read
-    keeps it. Raise the ``UnicodeDecodeError`` of UTF-8 when no
+    order. Drop a UTF-8 byte order mark too. The marks of UTF-16 and
+    UTF-32 never reach the text, the mark is no text, and a parser such
+    as ``ast`` rejects it. The mark is not a line, so a line number does
+    not change. Raise the ``UnicodeDecodeError`` of UTF-8 when no
     encoding reads *raw*.
 
     Translate CRLF and CR to LF, as a read in text mode does, so the
@@ -50,7 +52,7 @@ def _decode(raw: bytes, encodings: Sequence[str]) -> str:
         if raw.startswith(mark):
             return raw.decode(name)
     try:
-        return raw.decode("utf-8")
+        return raw.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
         error = exc
     for name in encodings:
