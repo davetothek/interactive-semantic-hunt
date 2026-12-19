@@ -8,6 +8,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.21.0 - 2026-12-19
+
 ### Added
 
 - `ish ask --copy` and `ish remote ask --copy` put the Markdown of the
