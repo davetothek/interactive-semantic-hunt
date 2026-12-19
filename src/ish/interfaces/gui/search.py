@@ -30,7 +30,8 @@ from nicegui.events import GenericEventArguments, KeyEventArguments
 from ish.application.filters import FILTER_KEYS, parse_query
 from ish.domain.match import Match
 from ish.interfaces.format import display_path, symbol_of
-from ish.interfaces.gui.home import Home, needs_login, short_path
+from ish.interfaces.gui.home import Home, dialog_open, needs_login, short_path
+from ish.interfaces.gui.palette import OPEN_KEY
 from ish.interfaces.gui.trees import listed
 from ish.interfaces.results import group_by_file, kind_label, lines_of
 from ish.interfaces.worker import DaemonWorker
@@ -106,6 +107,7 @@ KEYS: tuple[tuple[tuple[str, ...], str], ...] = (
     (("j", "k"), "move"),
     (("Enter",), "open"),
     (("alt+p",), "preview"),
+    ((OPEN_KEY,), "commands"),
     (("?",), "keys"),
     (("ctrl+n", "ctrl+p"), "move, also in the query"),
     (("↓", "↑"), "move, also in the query"),
@@ -114,7 +116,7 @@ KEYS: tuple[tuple[tuple[str, ...], str], ...] = (
     (("Tab",), "next control, or finish a filter word in the query"),
     (("Esc",), "leave the query"),
 )
-BAR_KEYS = 5
+BAR_KEYS = 6
 
 # A key outside a field that the page takes from the browser: ``/``
 # opens no find bar while the Search view shows. Tab keeps moving the
@@ -958,7 +960,7 @@ class SearchView:
         """
         if not event.action.keydown or self.home.tabs.value != "search":
             return
-        if self._dialog_open():
+        if dialog_open(self.keys.client):
             return
         name = event.key.name
         ctrl = event.modifiers.ctrl
@@ -982,11 +984,6 @@ class SearchView:
             self.copy_path()
         elif name == "?":
             self.show_keys()
-
-    def _dialog_open(self) -> bool:
-        """Return True while a dialog of the window is open."""
-        elements = self.keys.client.elements.values()
-        return any(isinstance(e, ui.dialog) and e.value for e in elements)
 
     def show_keys(self) -> None:
         """Show every key of the view in a dialog, which Esc closes."""

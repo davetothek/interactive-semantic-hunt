@@ -234,13 +234,14 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/copies.py` | Where a source opens: its file, its own program, or a private copy of the text a server sent |
 | Interface | `src/ish/interfaces/worker.py` | `DaemonWorker`, the one search thread of the TUI and the GUI |
 | Interface | `src/ish/interfaces/gui/app.py` | NiceGUI window (`ish gui`): the rail of three places, Settings behind the gear, the Setup flow, the status line with its freshness pill and the keys of Search, the theme, and the state the views share |
-| Interface | `src/ish/interfaces/gui/home.py` | `Home`, what a view of the window may read and call, and `View`, what the window asks of each view |
+| Interface | `src/ish/interfaces/gui/home.py` | `Home`, what a view of the window may read and call, `View`, what the window asks of each view, and `dialog_open()` and `reveal()`, which every view shares |
 | Interface | `src/ish/interfaces/gui/search.py` | The Search view: a query with its filters as chips, the switch of the side, the results by file with facets of their types, a preview that marks the hits, the keys of the picker, and the queries searched last |
 | Interface | `src/ish/interfaces/gui/chat.py` | The Chat view, the one place of the window that asks: the kept chats, the chat with a chip for each citation, and the sources of one answer |
 | Interface | `src/ish/interfaces/gui/trees.py` | The Trees view: the cards, each tree of this machine with how fresh it is and whether it is kept, and the sign-in to the server |
 | Interface | `src/ish/interfaces/gui/service.py` | The Service card of Trees: ish serve as a service of the user, and the trees it keeps |
 | Interface | `src/ish/interfaces/gui/setup.py` | The Setup flow: the steps of `ish setup`, and the targets of `ish install` |
 | Interface | `src/ish/interfaces/gui/health.py` | The Embedder and Health cards of Trees: the checks of `ish doctor`, and the fix of a finding |
+| Interface | `src/ish/interfaces/gui/palette.py` | The command palette on `ctrl+k`, `cmd+k` on macOS: the actions of the window by group, found by the start of a word with no case or accent, each run through the function the window already uses |
 | Interface | `src/ish/interfaces/gui/settings.py` | The Settings view behind the gear: a form built from `Settings`, which writes each change, and a way back to the setup |
 | Interface | `src/ish/interfaces/gui/config.py` | Write one option to the config file of the user |
 | Interface | `src/ish/interfaces/gui/theme.py` | The color schemes (ish: Paper and Ink from `palettes.py`, the default; gruvbox, solarized, nord, catppuccin) in dark and light, their roles, and the base CSS of the Quasar components |

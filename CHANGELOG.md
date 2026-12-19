@@ -93,6 +93,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - `/retry` and `/edit` in a chat that goes on with a kept chat, before
   it answers, ask its last question again as a new turn, in every chat
   front end. They said to ask a question first.
+- `ctrl+k` in `ish gui`, or `cmd+k` on macOS, opens a command palette:
+  open a tree or the server, change the side, refresh this tree, add a
+  tree, show the status of each tree, start a new chat, change the
+  theme, or search a recent query again. A word finds an action when it
+  starts a word of it, and case and accents do not count. `>` shows the
+  commands alone, and `@` the trees alone.
 
 ### Changed
 
@@ -217,6 +223,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   parsers do. A form feed, NEL, or a Unicode line separator in a file
   moved the marked lines off the chunk by one line or more. They now
   break a line at LF alone.
+- On the server, the open tree in the menu of the place of `ish gui`
+  reads this machine again. A click on it did nothing.
+- A click on the side that `ish gui` reads already, in the switch of
+  Search, keeps the chat. It started the chat again.
 
 ## 0.20.0 - 2026-12-17
 

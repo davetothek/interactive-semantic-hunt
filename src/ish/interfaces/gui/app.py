@@ -3,9 +3,10 @@
 The rail on the left holds three places: Search, Chat, and Trees. The
 gear at its foot opens Settings, and the button above the gear changes
 the theme. The Setup flow shows on its own at the first start, and
-Settings opens it again. Each view keeps its state while another one
-shows. The window runs in the same process as the session and serves no
-port to another machine.
+Settings opens it again. ``ctrl+k`` opens the command palette, whose
+actions call the functions of the window that the controls call. Each
+view keeps its state while another one shows. The window runs in the
+same process as the session and serves no port to another machine.
 
 A search runs on one daemon thread, as in the TUI, with a generation
 stamp on each query, so a keystroke never waits behind a query nobody
@@ -45,10 +46,11 @@ from ish.interfaces.gui.home import (
     needs_login,
     short_path,
 )
-from ish.interfaces.gui.search import SearchView
+from ish.interfaces.gui.palette import COMMANDS, RECENT, TREES, Action, Palette
+from ish.interfaces.gui.search import RECENT_QUERIES, SearchView, server_name
 from ish.interfaces.gui.settings import SettingsView
 from ish.interfaces.gui.setup import SetupView
-from ish.interfaces.gui.trees import TICK_SECONDS, UNREAD, Fresh, TreesView
+from ish.interfaces.gui.trees import TICK_SECONDS, UNREAD, Fresh, TreesView, listed
 from ish.interfaces.icons import ICON
 from ish.interfaces.python.session import Session
 from ish.interfaces.results import hit_lines
@@ -91,6 +93,13 @@ FILTER_LABELS = {"types": "Type", "labels": "Label"}
 
 # How many trees the Trees view offers to open again.
 RECENT_TREES = 8
+
+# The title of the command that shows each mode of the theme.
+MODE_TITLES = {
+    "system": "Use the theme of the system",
+    "dark": "Use the dark theme",
+    "light": "Use the light theme",
+}
 
 
 def code_html(
@@ -244,6 +253,7 @@ class Window:
             load=load or (lambda: _load_settings(session.path)),
         )
         self.settings_view = SettingsView(self)
+        self.palette = Palette(self, self.palette_actions)
         # Each view, in the order a change of tree or of side resets them.
         self._views: tuple[View, ...] = (
             self.trees_view,
@@ -366,6 +376,7 @@ class Window:
             self.update_button.set_visibility(False)
             # The keys of Search, while Search shows.
             self.key_bar = self.search_view.key_bar()
+        self.palette.build()
         self._show_rail()
         self._show_remote()
         if self._remote_at_start:
@@ -676,6 +687,9 @@ class Window:
             ui.notify(f"{tree} is no folder.", type="warning")
             return
         if tree == self.session.path:
+            # The tree is open already. On the server, read it again.
+            if self.remote_on:
+                self.set_remote(False)
             return
         loop = asyncio.get_running_loop()
         try:
@@ -698,6 +712,146 @@ class Window:
             self.set_remote(False)
         await self.load_filters()
         await self.open_index()
+
+    # ------------------------------------------------------------------
+    # The command palette
+    # ------------------------------------------------------------------
+
+    def palette_actions(self) -> list[Action]:
+        """Return each action of the palette, with the function the window uses.
+
+        The trees come first, the tree open now first, then the server.
+        The commands follow, then the searches of the side shown, the
+        last one first.
+        """
+        actions = self._tree_actions()
+        remote = self.session.settings.remote
+        if remote or self.remote_on:
+            on = self.remote_on
+            actions.append(
+                Action(
+                    COMMANDS,
+                    "Search this machine" if on else "Search the server",
+                    lambda: self.set_remote(not self.remote_on),
+                    "computer" if on else "dns",
+                    words="switch side remote server machine",
+                )
+            )
+        # The index of a server is the server's to refresh. Refresh on
+        # the server reads its status again, and says so.
+        refresh = (
+            "Read the status of the server again"
+            if self.remote_on
+            else "Refresh this tree"
+        )
+        actions += [
+            Action(
+                COMMANDS,
+                refresh,
+                self.trees_view.refresh,
+                "refresh",
+                words="index update",
+            ),
+            Action(
+                COMMANDS,
+                "Add a tree...",
+                self.trees_view.add_tree,
+                "add",
+                words="open folder path",
+                focus=True,
+            ),
+            Action(
+                COMMANDS,
+                "Show the status of each tree",
+                lambda: self.tabs.set_value("trees"),
+                "monitor_heart",
+                words="trees fresh health service",
+            ),
+            # ctrl+n moves the mark in the palette, so its key shows as
+            # the key of Chat.
+            Action(
+                COMMANDS,
+                "New chat",
+                self._new_chat,
+                "add_comment",
+                detail="Also ctrl+n in Chat",
+                words="ask question",
+                focus=True,
+            ),
+        ]
+        actions += [
+            Action(
+                COMMANDS,
+                MODE_TITLES[mode],
+                lambda m=mode: self.save_mode(m),
+                theme.ICONS[mode],
+                detail="In use" if mode == self.mode else "",
+                words="theme mode",
+            )
+            for mode in theme.MODES
+        ]
+        actions += [
+            Action(
+                RECENT,
+                query,
+                lambda q=query: self._search_for(q),
+                "history",
+                focus=True,
+                code=True,
+            )
+            for query in self.queries[:RECENT_QUERIES]
+        ]
+        return actions
+
+    def _tree_actions(self) -> list[Action]:
+        """Return an action for each tree of this machine, and for the server.
+
+        The trees are those that Trees and the empty query of Search list:
+        the trees opened last, then the trees that ``serve_trees`` names.
+        """
+        settings = self.session.settings
+        kept = [Path(t).expanduser() for t in settings.serve_trees]
+        actions = []
+        for path in listed(self.trees, kept, []):
+            place = ["This machine", cut_left(short_path(path.parent), PLACE_CELLS)]
+            if not self.remote_on and path == self.session.path:
+                place.append("open")
+            actions.append(
+                Action(
+                    TREES,
+                    path.name or str(path),
+                    lambda p=path: self.open_tree(p),
+                    "folder_open",
+                    detail=" · ".join(place),
+                )
+            )
+        remote = settings.remote
+        if remote:
+            host = self.remote.host if self.remote is not None else server_name(remote)
+            actions.append(
+                Action(
+                    TREES,
+                    host,
+                    lambda: self.set_remote(True),
+                    "dns",
+                    detail="Team server · open" if self.remote_on else "Team server",
+                    words="remote",
+                    server=True,
+                )
+            )
+        return actions
+
+    def _new_chat(self) -> None:
+        """Show Chat, and start a chat again, as ``ctrl+n`` in Chat does."""
+        self.tabs.set_value("chat")
+        self.chat_view.new_chat()
+        self.chat_view.question.run_method("focus")
+
+    async def _search_for(self, query: str) -> None:
+        """Show Search, and search *query* again, as a click on a recent one does."""
+        self.tabs.set_value("search")
+        self.search_view.query.run_method("focus")
+        await self.search_view.use_query(query)
 
     # ------------------------------------------------------------------
     # Remote
@@ -725,7 +879,12 @@ class Window:
 
         A chat starts again, because its history is of the other tree.
         With *keep*, remember the side, so the next window opens on it.
+        The side the window reads already changes nothing, so its chat
+        goes on, unless the client of the server is gone and the window
+        builds it again.
         """
+        if on == self.remote_on and (self.remote is not None or not on):
+            return
         if on and self.remote is None:
             if not self.session.settings.remote:
                 ui.notify(

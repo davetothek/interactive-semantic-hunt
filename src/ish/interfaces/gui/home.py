@@ -10,6 +10,8 @@ method of the home.
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
+from nicegui import ui
+
 from ish.domain.chunk import Chunk
 from ish.interfaces.python.session import Session
 from ish.interfaces.worker import DaemonWorker
@@ -18,6 +20,15 @@ from ish.interfaces.worker import DaemonWorker
 # start. Neither is a place of the rail.
 SETTINGS = "settings"
 SETUP = "setup"
+
+# Bring an element into view in the box that scrolls it, and scroll no more
+# than it needs.
+REVEAL_SCRIPT = """
+(() => {
+  const element = getHtmlElement(ID);
+  if (element) element.scrollIntoView({block: "nearest"});
+})();
+"""
 
 # A view name that no place of the window has, and the view it opens:
 # Trees holds the service and the health, and Settings opens the setup.
@@ -166,6 +177,21 @@ class Home(Protocol):
     def open_in_editor(self, chunk: Chunk) -> None:
         """Open *chunk* in the editor, or say why it cannot."""
         ...
+
+
+def dialog_open(client: Any) -> bool:
+    """Return True while a dialog of the window of *client* is open.
+
+    A key of a view does nothing while a dialog is open, so a key meant
+    for the dialog never acts on the view behind it.
+    """
+    elements = client.elements.values()
+    return any(isinstance(e, ui.dialog) and e.value for e in elements)
+
+
+def reveal(element: Any) -> None:
+    """Scroll *element* into view, as far as it needs and no more."""
+    element.client.run_javascript(REVEAL_SCRIPT.replace("ID", str(element.id)))
 
 
 def needs_login(exc: BaseException) -> bool:
