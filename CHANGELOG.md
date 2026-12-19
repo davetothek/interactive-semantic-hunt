@@ -99,9 +99,34 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   theme, or search a recent query again. A word finds an action when it
   starts a word of it, and case and accents do not count. `>` shows the
   commands alone, and `@` the trees alone.
+- `ish mcp` closes its indexes after `mcp_idle_seconds` with no tool
+  call, 600 by default, and opens them again on the next call. The
+  process and its tools stay, and so do the chats of the host. An idle
+  server over seven indexes holds 60 to 94 MB in place of 240 MB, and
+  its first call after the release takes 43 ms. The call refreshes nothing
+  on its way, and the watch brings the tree up to date behind it. A poll
+  of `index_status` keeps a server idle. Set `mcp_idle_seconds = 0` to
+  keep the indexes open.
+- `ish doctor` and the Health card of the GUI list the `ish-mcp`
+  processes of the user: the host that started each one, its age, its
+  memory, and its CPU time. A server whose host is gone gives a
+  warning. A host of another user, which `/proc` does not show, is
+  unknown. When two or more servers read one tree and no `ish-serve`
+  keeps it, the report suggests the service. Linux and macOS show the
+  list, and macOS does not name the tree.
 
 ### Changed
 
+- The watch of `ish mcp` refreshes a tree on the interval only while
+  calls come. An idle server walks no tree, and the next call wakes the
+  watch. Over seven indexes, an idle server spent 9.9 s of CPU in 10
+  minutes, and spends 0.55 to 0.77 s now, for the one round after the
+  last call.
+- `ish mcp` starts the OpenBLAS of numpy on 4 threads when the
+  environment sets no `OPENBLAS_NUM_THREADS`, `OMP_NUM_THREADS`, or
+  `MKL_NUM_THREADS`. No child process, such as the reader of a PDF,
+  gets that count. A search of 70,000 chunks takes
+  16 ms in place of 38 ms, and 0.06 s of CPU in place of 0.86 s.
 - Every interface opens a source in the same way. A Word, PowerPoint,
   or Excel file opens in its own program, also from `/open N` of the
   line chat. The `editor` setting comes next, in the chat window and

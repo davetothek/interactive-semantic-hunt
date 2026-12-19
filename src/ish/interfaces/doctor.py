@@ -8,6 +8,7 @@ one runs. A finding that one command of ish fixes with no prompt names
 that command, and ``repair()`` runs it.
 """
 
+import shlex
 import subprocess
 import sys
 import time
@@ -18,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from ish import bootstrap
-from ish.interfaces import heartbeat, updates
+from ish.interfaces import heartbeat, processes, updates
 from ish.interfaces import install as installs
 from ish.interfaces import service as services
 from ish.interfaces.service import ago
@@ -279,6 +280,90 @@ def check_servers(
     return checks
 
 
+# The area of the check of the ish-mcp processes.
+MCP = "ish-mcp"
+
+
+def check_mcp(
+    found: Callable[[], Sequence[processes.McpProcess] | None] = (
+        processes.mcp_processes
+    ),
+    kept: Callable[[Path], bool] | None = None,
+) -> list[Check]:
+    """Name each ish-mcp of the user: its host, its age, and its memory.
+
+    Warn for one whose host is gone: nothing will stop it. When two or
+    more read one tree that exists and that no ish-serve keeps, each
+    walks the tree on its own, so suggest the service. Show each path
+    so that any output takes it, and quote it in a command.
+    """
+    listed = found()
+    if listed is None:
+        return [
+            Check(
+                MCP,
+                INFO,
+                f"ish doctor lists no ish-mcp on {sys.platform}, "
+                "only on Linux and macOS.",
+            )
+        ]
+    if not listed:
+        return [Check(MCP, INFO, "No ish-mcp runs.")]
+    report = []
+    readers: dict[Path, int] = {}
+    for server in listed:
+        detail = _described(server)
+        if server.orphan:
+            report.append(
+                Check(
+                    MCP, WARN, f"{detail}. Its host is gone.", f"Run: kill {server.pid}"
+                )
+            )
+        else:
+            report.append(Check(MCP, OK, detail))
+        if server.tree is not None and not server.http:
+            readers[server.tree] = readers.get(server.tree, 0) + 1
+    is_kept = kept or _kept
+    for tree, count in sorted(readers.items()):
+        if count < 2 or not tree.is_dir() or is_kept(tree):
+            continue
+        named = processes.shown(tree)
+        fix = (
+            f"Run: ish service add {shlex.quote(named)}, then ish install service"
+            if named == str(tree)
+            else "Add the tree with ish service add, then run: ish install service"
+        )
+        report.append(
+            Check(
+                MCP,
+                INFO,
+                f"{count} ish-mcp read {named}, and no ish-serve keeps it, "
+                "so each of them refreshes it.",
+                fix,
+            )
+        )
+    return report
+
+
+def _described(server: processes.McpProcess) -> str:
+    """Return one ish-mcp as a line: the pid, the host, the age, and the memory."""
+    host = "over HTTP" if server.http else f"of {server.host or 'no host'}"
+    days = server.age / 86400
+    age = f"{days:.0f} d" if days >= 2 else ago(server.age)
+    text = f"ish-mcp {server.pid} {host}, {age} old, {server.rss / 2**20:.0f} MB"
+    if server.cpu is not None:
+        text += f", {server.cpu:.1f} s of CPU"
+    if server.tree is not None:
+        text += f", in {processes.shown(server.tree)}"
+    return text
+
+
+def _kept(tree: Path) -> bool:
+    """Return True when a live ish-serve keeps *tree* current."""
+    repository, _checkout = bootstrap.repository_identity(tree)
+    return heartbeat.find(tree, repository) is not None
+
+
 def _held(tree: Path) -> int:
     """Return how many chunks the stored indexes of *tree* hold, read only."""
     from ish.interfaces.python.api import Ish
@@ -430,6 +515,7 @@ def run(
         "language model": lambda: check_language_model(settings),
         "index": lambda: check_index(path, session),
         "servers": check_servers,
+        "mcp": check_mcp,
         "service": check_service,
         "clients": check_clients,
         "remote": lambda: check_remote(settings),

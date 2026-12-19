@@ -285,13 +285,24 @@ class Ish:
 
     def close(self) -> None:
         """Release the index. Using the object again reopens it."""
-        if self._search is not None:
-            self._search.close()
-            self._search = None
-        for search in self._retired:
-            search.close()
-        self._retired.clear()
+        self.release()
         self._indexed = False
+
+    def release(self) -> None:
+        """Close the searches and their stores, and keep what the session knows.
+
+        Using the object again reopens the stores. The index stays
+        brought up to date for the session, so the next question does
+        not refresh it on its way. A resident server that calls this
+        refreshes on a thread of its own.
+        """
+        with self._building:
+            if self._search is not None:
+                self._search.close()
+                self._search = None
+            for search in self._retired:
+                search.close()
+            self._retired.clear()
 
     @property
     def _words(self) -> bootstrap.Vocabulary:

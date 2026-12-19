@@ -839,6 +839,7 @@ builds a language model and sends no text anywhere.
 | `--no-challenge` | With `--ask-turns`, do not search against the first draft |
 | `--prompt-dir DIR` | Instruction files that replace the shipped ones, file by file |
 | `--link-base URL` | Base URL where the tree is published, for the links of an answer |
+| `--mcp-idle-seconds S` | Close the indexes of `ish mcp` after S seconds with no tool call, and open them again on the next call. `0` keeps them open (default 600) |
 | `--remote URL` | Server that `--ask` and `--brief` read on a line with no command, for one release. Use `ish remote` with `--url URL` |
 
 Logs go to stderr, so you can pipe stdout safely. A file that cannot be read
@@ -1370,6 +1371,9 @@ ish doctor ~/src/firmware
   ok  Index: ~/src/firmware: 7508 chunks in 335 files.
   --  Servers: No ish-serve runs. A client refreshes the index itself.
       Run: ish serve PATH, to keep a tree current.
+  ok  ish-mcp: ish-mcp 41213 of claude, 3 d old, 88 MB, 5.0 s of CPU, in ~/src/firmware
+warn  ish-mcp: ish-mcp 39870 of systemd, 16 d old, 240 MB, 19.0 s of CPU, in ~/src/firmware. Its host is gone.
+      Run: kill 39870
   --  Service: ish serve does not run as a service.
       Run: ish service add PATH, then ish install service
   ok  Remote: docs.example.com answers, ish 0.17.0.
@@ -1377,7 +1381,11 @@ ish doctor ~/src/firmware
 
 It reads each config file and names a key that no option has. It
 names each ish-serve that runs, and says whether a service keeps trees
-current. It asks
+current. It lists each `ish-mcp` of the user: the host that started
+it, its age, its memory, its CPU time, and the tree it reads. It warns
+of a server whose host is gone, and suggests the service when two or
+more servers read one tree that no ish-serve keeps. Linux shows all of
+it, macOS shows no tree, and Windows lists no server. It asks
 the embedding backend one query, and pulls no model. It builds the
 language model and asks it nothing. It exits with 1 when a check fails,
 so a script can run it. The Health card in Trees of `ish gui` shows

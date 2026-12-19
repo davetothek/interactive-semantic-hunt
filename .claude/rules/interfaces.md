@@ -138,6 +138,9 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 - `ish doctor` and the Health card of the GUI render one report, the
   checks of `src/ish/interfaces/doctor.py`. A check reads a state and
   changes nothing: no index run, no model pull, no question to a model.
+- `src/ish/interfaces/processes.py` alone lists the `ish-mcp` processes
+  of the user. A listing never fails. A platform it cannot read gives
+  None, and the report says so.
 
 ## Service
 
@@ -220,7 +223,19 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   MCP package.
 - Hold one `Search` per root. Refresh on a thread, never on the way to an
   answer. `refresh_index` wakes the thread and returns at once.
+- Count each tool call through `IshTools.calling()`. After
+  `mcp_idle_seconds` with no call, release each session through
+  `Ish.release()`, stop each watch, and keep the process, its tools, and
+  each session object. A call never runs while a release does.
+- A watch refreshes on the interval only while calls come. A call wakes
+  a watch that waits, and the first call after a release refreshes at
+  once, on the thread, never on the way to its answer. A new watch of a
+  tree waits for the watch a release could not stop.
 - `index_status` reports what the index holds. It never builds one.
+  A client polls it, so a call of it keeps the idle time and starts no
+  watch and no refresh.
+- `cap_blas_threads()` gives the count of OpenBLAS threads to numpy
+  alone. No child process gets a count that the user did not set.
 - A tool that reads starts no watch thread for a tree with no index.
   Only `refresh_index` starts one there. A watch builds an index only
   for a tree that `refresh_index` named, and refreshes the stored
