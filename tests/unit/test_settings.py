@@ -175,6 +175,25 @@ class TestProjectDiscovery:
         assert find_project_config(tmp_path) is None
 
 
+class TestEachReadIsLoggedOnce:
+    """A refresh reads each config file again. The log names it once."""
+
+    def test_a_file_read_twice_is_logged_once(self, tmp_path, caplog) -> None:
+        _write(tmp_path / CONFIG_FILENAME, "limit = 7\n")
+        with caplog.at_level("DEBUG", logger="ish"):
+            load_settings(start=tmp_path, environ={})
+            load_settings(start=tmp_path, environ={})
+        assert caplog.text.count(str(tmp_path / CONFIG_FILENAME)) == 1
+
+    def test_a_changed_file_is_logged_again(self, tmp_path, caplog) -> None:
+        _write(tmp_path / CONFIG_FILENAME, "limit = 7\n")
+        with caplog.at_level("DEBUG", logger="ish"):
+            load_settings(start=tmp_path, environ={})
+            _write(tmp_path / CONFIG_FILENAME, "limit = 8\n")
+            load_settings(start=tmp_path, environ={})
+        assert caplog.text.count(str(tmp_path / CONFIG_FILENAME)) == 2
+
+
 class TestCoercion:
     """Verify that values are converted to the type of each field."""
 

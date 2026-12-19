@@ -75,6 +75,13 @@ def _parser() -> argparse.ArgumentParser:
         help="Show the window in a tab of the web browser of this machine.",
     )
     parser.add_argument(
+        "-v",
+        "--verbose",
+        action="count",
+        default=0,
+        help="Log more: once for the steps, twice for every detail.",
+    )
+    parser.add_argument(
         "--install-launcher",
         action="store_true",
         help="Put a launcher of the tree in the application menu, "
@@ -159,7 +166,7 @@ def main(
     """
     words = list(sys.argv[1:] if argv is None else argv)
     args = _parser().parse_args(words)
-    setup_logging(color=resolve_color("auto"))
+    setup_logging(verbosity=args.verbose, color=resolve_color("auto"))
     tree = Path(args.path).expanduser().resolve()
     if not tree.is_dir():
         log.error("%s is no directory.", tree)
