@@ -202,11 +202,25 @@ class _Numbers:
     """
 
     def __init__(self, source: str) -> None:
+        self._source = source
         self._breaks = [found.start() for found in re.finditer("\n", source)]
 
     def line(self, mark: Any) -> int:
         """Return the 0-based line of *mark*: the count of LF before it."""
         return bisect.bisect_left(self._breaks, mark.index)
+
+    def last(self, mark: Any) -> int:
+        """Return the 1-based line of the last character a node holds.
+
+        Step back over the indent before the end *mark*. A block node then
+        ends on the LF that closes it. A flow node, or the last node of a
+        file with no final LF, ends on a character inside its line, and
+        that line is the last one of the node.
+        """
+        end = mark.index
+        while end > 0 and self._source[end - 1] in " \t":
+            end -= 1
+        return bisect.bisect_left(self._breaks, end - 1) + 1
 
 
 def _span(node: Any, numbers: _Numbers) -> tuple[int, int]:
@@ -214,7 +228,7 @@ def _span(node: Any, numbers: _Numbers) -> tuple[int, int]:
     if isinstance(node, _Ranged):
         return node.start, node.end
     start = numbers.line(node.start_mark) + 1
-    return start, max(start, numbers.line(node.end_mark))
+    return start, max(start, numbers.last(node.end_mark))
 
 
 def _has_entries(node: Any) -> bool:

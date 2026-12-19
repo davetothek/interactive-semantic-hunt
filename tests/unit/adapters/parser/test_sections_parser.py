@@ -268,3 +268,20 @@ class TestHeadinglessDocuments:
     def test_a_heading_still_wins(self, asciidoc: SectionParser) -> None:
         chunks = asciidoc.parse(ADOC, "= Title\n\nProse.\n")
         assert [c.symbol for c in chunks] == ["Title"]
+
+
+class TestAFileWithAByteOrderMark:
+    """A UTF-8 byte order mark keeps the first heading a heading."""
+
+    def test_the_first_heading_and_every_line_number_stay(self, markdown) -> None:
+        import codecs
+
+        from ish.domain.text import decode
+
+        raw = b"# Title\n\nText.\n\n## Part\n\nMore.\n"
+        plain = markdown.parse(MD, decode(raw))
+        marked = markdown.parse(MD, decode(codecs.BOM_UTF8 + raw))
+        assert [(c.symbol, c.start_line, c.end_line, c.text) for c in marked] == [
+            (c.symbol, c.start_line, c.end_line, c.text) for c in plain
+        ]
+        assert [c.symbol for c in marked] == ["Title", "Title > Part"]

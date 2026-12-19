@@ -225,6 +225,68 @@ class TestReadHeads:
         assert read_heads(narrow, [(1, 2)]) == ["one\ntwo"]
         assert read_heads(wide, [(1, 2)]) == read_heads(narrow, [(1, 2)])
 
+    def test_a_last_line_with_no_newline_is_a_head(self, tmp_path: Path) -> None:
+        """A line that ends at the end of the file is not a line the cut ended."""
+        narrow = tmp_path / "a.md"
+        narrow.write_bytes(b"# Only heading")
+        wide = tmp_path / "b.md"
+        wide.write_bytes("# Only heading".encode("utf-16"))
+        assert read_heads(narrow, [(1, 1)]) == ["# Only heading"]
+        assert read_heads(wide, [(1, 1)]) == read_heads(narrow, [(1, 1)])
+        short = tmp_path / "c.md"
+        short.write_bytes(b"ab")
+        assert read_heads(short, [(1, 2)]) == ["ab"]
+
+    def test_a_last_line_after_other_lines_is_a_head(self, tmp_path: Path) -> None:
+        target = tmp_path / "a.md"
+        target.write_bytes(b"one\ntwo\n# Last")
+        assert read_heads(target, [(3, 1), (2, 2)]) == ["# Last", "two\n# Last"]
+
+    def test_a_last_line_as_long_as_the_cut_is_a_head(self, tmp_path: Path) -> None:
+        from ish.application.preview import HEAD_LINE_BYTES
+
+        target = tmp_path / "a.md"
+        target.write_bytes(b"a" * HEAD_LINE_BYTES)
+        assert read_heads(target, [(1, 1)]) == ["a" * HEAD_LINE_BYTES]
+        # One more byte makes a line that the cut ends.
+        target.write_bytes(b"a" * (HEAD_LINE_BYTES + 1))
+        assert read_heads(target, [(1, 1)]) == [None]
+
+    def test_a_line_as_long_as_the_cut_that_ends_in_lf_is_whole(
+        self, tmp_path: Path
+    ) -> None:
+        from ish.application.preview import HEAD_LINE_BYTES
+
+        full = "a" * HEAD_LINE_BYTES
+        target = tmp_path / "a.md"
+        target.write_bytes(full.encode() + b"\nnext\n")
+        assert read_heads(target, [(1, 1), (1, 2), (2, 1)]) == [
+            full + "\n",
+            full + "\nnext\n",
+            "next\n",
+        ]
+
+    def test_a_line_as_long_as_the_cut_that_ends_in_crlf_is_whole(
+        self, tmp_path: Path
+    ) -> None:
+        from ish.application.preview import HEAD_LINE_BYTES
+
+        full = "a" * (HEAD_LINE_BYTES - 1)
+        target = tmp_path / "a.md"
+        # The CR is the last byte that the cut reads, and the LF follows it.
+        target.write_bytes(full.encode() + b"\r\nnext\r\n")
+        assert read_heads(target, [(1, 1), (2, 1)]) == [full + "\n", "next\n"]
+
+    def test_a_utf8_byte_order_mark_is_no_part_of_a_head(self, tmp_path: Path) -> None:
+        import codecs
+
+        marked = tmp_path / "a.md"
+        marked.write_bytes(codecs.BOM_UTF8 + b"# Title\ntext\n")
+        wide = tmp_path / "b.md"
+        wide.write_bytes("# Title\ntext\n".encode("utf-16"))
+        assert read_heads(marked, [(1, 1), (2, 1)]) == ["# Title\n", "text\n"]
+        assert read_heads(marked, [(1, 2)]) == read_heads(wide, [(1, 2)])
+
     def test_a_file_that_is_gone_gives_nothing(self, tmp_path: Path) -> None:
         assert read_heads(tmp_path / "gone.py", [(1, 2)]) == [None]
         assert read_heads(tmp_path / "gone.py", []) == []

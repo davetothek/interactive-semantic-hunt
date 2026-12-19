@@ -13,9 +13,18 @@ class TestUtf8:
     def test_reads_utf8(self) -> None:
         assert decode("# blåbær\n".encode()) == "# blåbær\n"
 
-    def test_keeps_the_utf8_byte_order_mark(self) -> None:
-        """A text-mode read keeps it, so a chunk of such a file stays the same."""
-        assert decode(codecs.BOM_UTF8 + b"x = 1\n") == "﻿x = 1\n"
+    def test_drops_the_utf8_byte_order_mark(self) -> None:
+        """The mark is no text, as the UTF-16 and UTF-32 marks are not."""
+        assert decode(codecs.BOM_UTF8 + b"x = 1\n") == "x = 1\n"
+
+    def test_keeps_a_mark_that_is_not_at_the_start(self) -> None:
+        assert decode(b"a" + codecs.BOM_UTF8 + b"b") == "a\ufeffb"
+
+    def test_drops_one_mark_only(self) -> None:
+        assert decode(codecs.BOM_UTF8 * 2 + b"x") == "\ufeffx"
+
+    def test_a_file_of_the_mark_alone_is_empty(self) -> None:
+        assert decode(codecs.BOM_UTF8) == ""
 
     def test_translates_crlf_and_cr(self) -> None:
         assert decode(b"a\r\nb\rc\n") == "a\nb\nc\n"

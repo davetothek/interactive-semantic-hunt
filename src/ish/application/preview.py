@@ -224,9 +224,8 @@ def _raw_heads(handle: BinaryIO, heads: Sequence[tuple[int, int]]) -> list[list[
                 if inside:
                     _skip_line(handle)
                 deque(islice(handle, number - position - 1), maxlen=0)
-                line = handle.readline(HEAD_LINE_BYTES)
+                line, inside = _read_line(handle)
                 position = number
-                inside = bool(line) and not line.endswith(b"\n")
                 if not line:
                     break
                 seen[number] = (_whole_characters(line) if inside else line, inside)
@@ -240,6 +239,28 @@ def _raw_heads(handle: BinaryIO, heads: Sequence[tuple[int, int]]) -> list[list[
             if cut:
                 break
     return found
+
+
+def _read_line(handle: BinaryIO) -> tuple[bytes, bool]:
+    """Return the next line, up to the cut, and whether the cut ended it.
+
+    A line with no LF that is shorter than the cut ends at the end of the
+    file, so it is whole. A line as long as the cut is whole when the end
+    of the file or an LF follows it. Take that LF into the line, so the
+    next read starts on the next line. This covers a line that ends in CR
+    when LF follows. Any other byte after the cut means the cut ended the
+    line.
+    """
+    line = handle.readline(HEAD_LINE_BYTES)
+    if not line or line.endswith(b"\n") or len(line) < HEAD_LINE_BYTES:
+        return line, False
+    ahead = handle.read(1)
+    if not ahead:
+        return line, False
+    if ahead == b"\n":
+        return line + ahead, False
+    handle.seek(-1, 1)
+    return line, True
 
 
 def _skip_line(handle: BinaryIO) -> None:
