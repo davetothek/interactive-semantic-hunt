@@ -188,6 +188,117 @@ test("search passes on the entries of _meta beside the lines", async () => {
   }
 });
 
+test("a tool reply gives its _meta, and a server that sends none gives the text alone", async () => {
+  const server = fake();
+  try {
+    const steered = await server.callToolReply("chat", { command: "/type doc" });
+    assert.deepEqual(JSON.parse(steered.text), { chat: "c1", said: "Filters: type:doc" });
+    assert.deepEqual(steered.meta?.filters, { type: ["doc"], label: [], under: "" });
+    const older = await server.callToolReply("chat", { question: "why?" });
+    assert.deepEqual(older, { text: JSON.stringify({ chat: "c1", text: "An answer." }) });
+  } finally {
+    server.stop();
+  }
+});
+
+test("a stopped server fails the call in flight, and the next call starts it again", async () => {
+  // The Stop of the Chat view stops the server of the chat, because ish
+  // reads no message while a call runs, so it cannot hear a cancel.
+  const server = fake();
+  try {
+    const slow = server.callTool("slow", { ms: 2_000 });
+    await new Promise((resolve) => setImmediate(resolve));
+    server.stop();
+    await assert.rejects(slow, /the server was stopped/);
+    assert.equal(server.running, false);
+    assert.equal(JSON.parse(await server.callTool("echo", { again: true })).again, true);
+  } finally {
+    server.stop();
+  }
+});
+
+test("the count of starts moves as a process goes, before the next call starts one", async () => {
+  // The count moved only when the next process started, after the view
+  // had asked whether its model was still chosen, so the first question
+  // after a Stop went out with no /model.
+  const server = fake();
+  try {
+    assert.equal(server.starts, -1);
+    await server.callTool("echo", {});
+    const first = server.starts;
+    assert.ok(first > 0);
+    server.stop();
+    assert.notEqual(server.starts, first);
+    await server.callTool("echo", {});
+    const second = server.starts;
+    assert.ok(second > first);
+    // A crash moves it too.
+    await assert.rejects(server.callTool("crash", {}), /stopped with code 3/);
+    assert.notEqual(server.starts, second);
+  } finally {
+    server.stop();
+  }
+});
+
+test("a server made again counts on from the last process of any server", async () => {
+  // A restart of the servers makes new objects. Each counted from 1, so
+  // a chat whose model the first process held took the first process of
+  // the new server for it, and sent no /model.
+  const before = fake();
+  const after = fake();
+  try {
+    await before.callTool("echo", {});
+    const held = before.starts;
+    before.stop();
+    await after.callTool("echo", {});
+    assert.notEqual(after.starts, held);
+    assert.ok(after.starts > held);
+  } finally {
+    before.stop();
+    after.stop();
+  }
+});
+
+/** Whether a process with id *pid* is there. */
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+test(
+  "a stop ends each process the server started, as claude for an answer",
+  { skip: process.platform === "win32" ? "taskkill ends the tree on Windows" : false },
+  async () => {
+    // A server with no handler of SIGTERM left claude running, and it
+    // spent the quota of the person after each Stop.
+    const server = fake();
+    let pid = 0;
+    try {
+      pid = Number(await server.callTool("grandchild", {}));
+      assert.equal(alive(pid), true);
+      const starts = server.starts;
+      server.stop();
+      // The group ends at once, and init takes a moment to reap it.
+      const deadline = Date.now() + 5_000;
+      while (alive(pid) && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      assert.equal(alive(pid), false);
+      await server.callTool("echo", {});
+      assert.ok(server.starts > starts);
+    } finally {
+      server.stop();
+      if (pid > 0 && alive(pid)) {
+        process.kill(pid);
+      }
+    }
+  },
+);
+
 test("search of a tree that reaches nothing rejects with the text", async () => {
   const server = fake();
   try {

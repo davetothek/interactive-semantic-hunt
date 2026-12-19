@@ -555,9 +555,11 @@ class TestOnlyQueryScopeIsOverridable:
             "brief",
             "path",
             "kind",
-            # The chat tool: the id of a chat, and the full answer of its last turn.
+            # The chat tool: the id of a chat, the full answer of its last
+            # turn, and a command of a chat.
             "chat",
             "more",
+            "command",
         }
         assert self._properties(tools) <= allowed
 
@@ -1679,6 +1681,124 @@ class TestChat:
         assert "required" not in chat.schema
         assert {"question", "chat", "more", "brief"} <= set(chat.schema["properties"])
 
+    def test_a_reply_gives_an_editor_what_it_shows_beside_a_turn(
+        self, tools: IshTools, project: Path, stub_backend, model
+    ) -> None:
+        import json
+
+        from ish.interfaces.mcp.protocol import Reply
+
+        reply = tools.chat({"question": "where is the config loaded?"})
+        assert isinstance(reply, Reply)
+        meta = reply.meta
+        assert meta["chat"] == json.loads(reply)["chat"]
+        assert meta["standing"] == "new"
+        assert [step["done"] for step in meta["steps"]] == [
+            "searched",
+            "read 3 chunks",
+            "wrote the answer",
+        ]
+        assert meta["steps"][-1]["text"].startswith("fake-model writing the answer")
+        assert meta["steps"][-1]["stage"] == "writing"
+        footer = meta["footer"]
+        assert (footer["model"], footer["read"]) == ("fake-model", 3)
+        assert footer["line"].startswith(f"{footer['seconds']:.1f} s · fake-model")
+        assert "read 3 chunks" in footer["line"]
+        # The cited sources first, each with the start of its text, then
+        # the ones the answer read and did not cite.
+        cited, *read = meta["sources"]
+        assert (cited["n"], cited["cited"], cited["path"]) == (1, True, "app.py")
+        assert cited["text"].startswith("def load_config():")
+        assert len(read) == 2
+        for entry in read:
+            assert (entry["cited"], "n" in entry, "text" in entry) == (
+                False,
+                False,
+                False,
+            )
+        assert meta["filters"] == {"type": [], "label": [], "under": "", "words": ""}
+        assert meta["model"] == "fake-model"
+        assert "models" not in meta
+
+    def test_an_older_client_reads_the_reply_it_read_before(
+        self, tools: IshTools, project: Path, stub_backend, model
+    ) -> None:
+        """A client that knows no _meta reads the JSON, which holds none of it."""
+        import json
+
+        reply = json.loads(tools.chat({"question": "where is the config loaded?"}))
+        assert not {"standing", "footer", "steps", "filters", "said"} & set(reply)
+        assert {"chat", "searched", "text", "cited", "answer"} <= set(reply)
+
+    def test_retry_replaces_the_last_turn(
+        self, tools: IshTools, project: Path, stub_backend, model
+    ) -> None:
+        import json
+
+        first = json.loads(tools.chat({"question": "config"}))
+        again = tools.chat({"command": "/retry", "chat": first["chat"]})
+        assert json.loads(again)["chat"] == first["chat"]
+        assert again.meta["standing"] == "replace"
+        assert len(model.questions) == 2
+
+    def test_a_command_that_steers_says_what_it_set(
+        self, tools: IshTools, project: Path, stub_backend, model
+    ) -> None:
+        import json
+
+        # With no chat, the command is checked, and no chat is kept.
+        typed = tools.chat({"command": "/type doc"})
+        assert json.loads(typed) == {
+            "said": "Filters: type:doc",
+            "filters": "type:doc",
+            "model": "",
+        }
+        assert "chat" not in typed.meta
+        assert typed.meta["filters"]["type"] == ["doc"]
+        # With a question, the command runs first, and the answer uses it.
+        first = tools.chat({"command": "/type code", "question": "config"})
+        assert json.loads(first)["said"] == "Filters: type:code"
+        assert first.meta["filters"]["words"] == "type:code"
+        chosen = tools.chat({"command": "/model", "chat": first.meta["chat"]})
+        assert json.loads(chosen)["said"] == ("Model: fake-model. Choices: fake-model.")
+        assert (chosen.meta["model"], chosen.meta["models"]) == (
+            "fake-model",
+            ["fake-model"],
+        )
+        # The model answers no question for a command that steers alone.
+        assert len(model.questions) == 1
+
+    def test_edit_alone_gives_the_question_to_change(
+        self, tools: IshTools, project: Path, stub_backend, model
+    ) -> None:
+        import json
+
+        first = json.loads(tools.chat({"question": "config"}))
+        reply = json.loads(tools.chat({"command": "/edit", "chat": first["chat"]}))
+        assert reply == {
+            "chat": first["chat"],
+            "question": "config",
+            "filters": "",
+            "model": "",
+        }
+
+    def test_the_card_of_a_long_source_ends_at_a_line(self) -> None:
+        from ish.interfaces.mcp.server import CARD_CHARS, _card
+
+        line = "x" * 99 + "\n"
+        card = _card(line * 50)
+        assert len(card) <= CARD_CHARS
+        assert card.endswith("x")
+        assert _card("y" * (CARD_CHARS + 5)) == "y" * CARD_CHARS
+        assert _card(None) == ""
+        assert _card("short") == "short"
+
+    def test_the_tool_describes_its_commands(self, tools: IshTools) -> None:
+        chat = next(tool for tool in tools.tools() if tool.name == "chat")
+        described = chat.schema["properties"]["command"]["description"]
+        for word in ("/retry", "/edit", "/more", "/model", "/type", "/label"):
+            assert word in described
+
     def test_closing_the_server_forgets_its_chats(
         self, project: Path, stub_backend, model
     ) -> None:
@@ -2410,8 +2530,11 @@ class TestATreeBesideAnIndexedPlace:
 
         monkeypatch.setattr(session, "ask", ask)
         monkeypatch.setattr(session, "prepare", lambda brief=False: None)
-        reply = json.loads(tools.chat({"question": "walrus?"}))
+        replied = tools.chat({"question": "walrus?"})
+        reply = json.loads(replied)
         assert reply["note"] == no_index(tree.resolve())
+        # An editor client reads the note of _meta.
+        assert replied.meta["note"] == reply["note"]
         assert asked
 
     def test_every_tool_names_the_note_in_its_description(self, world) -> None:

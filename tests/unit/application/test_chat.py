@@ -545,6 +545,57 @@ class TestRetry:
         with pytest.raises(LookupError, match="/retry needs an answer of this chat"):
             chat.retry()
 
+
+class TestAChatOpenedAgain:
+    """/retry and /edit of a chat that goes on with a kept chat, before it answers.
+
+    The Stop of the Chat view of VS Code starts the server again, which
+    opens the chat from the store, and /retry said to ask a question first.
+    """
+
+    def _opened(self, *answers: Answer) -> tuple[Chat, Asked]:
+        asked = Asked(*answers)
+        chat = Chat(asked, prior="Q: why\nA: It resets.", prior_question="why")
+        return chat, asked
+
+    def test_retry_asks_the_last_kept_question_as_a_new_turn(self) -> None:
+        chat, asked = self._opened(_answer("B.", RESET))
+        assert chat.asks_again is True
+        turn = chat.retry()
+        assert turn.question == "why"
+        assert chat.turns == (turn,)
+        # The kept turns are history, and the model reads them.
+        assert "Q: why\nA: It resets." in asked.calls[0][0]
+
+    def test_edit_asks_the_changed_question_as_a_new_turn(self) -> None:
+        chat, _asked = self._opened(_answer("B.", RESET))
+        assert chat.last_question() == "why"
+        assert chat.edit("why again").question == "why again"
+        assert len(chat.turns) == 1
+
+    def test_once_the_chat_answers_retry_replaces_its_own_turn(self) -> None:
+        chat, _asked = self._opened(_answer("B.", RESET), _answer("C.", OTHER))
+        chat.retry()
+        assert chat.asks_again is False
+        assert chat.retry().question == "why"
+        assert len(chat.turns) == 1
+
+    def test_more_still_says_to_ask(self) -> None:
+        chat, _asked = self._opened()
+        with pytest.raises(LookupError, match="/more needs an answer of this chat"):
+            chat.more()
+
+    def test_a_new_chat_forgets_the_kept_question(self) -> None:
+        chat, _asked = self._opened()
+        chat.new()
+        assert chat.asks_again is False
+        with pytest.raises(LookupError, match="There is no answer yet"):
+            chat.retry()
+
+    def test_a_question_with_no_history_is_no_kept_question(self) -> None:
+        chat = Chat(Asked(), prior_question="why")
+        assert chat.asks_again is False
+
     def test_a_retry_that_fails_keeps_the_last_turn(self) -> None:
         answers = iter([_answer("A.", WATCHDOG)])
 

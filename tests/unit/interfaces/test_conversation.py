@@ -11,9 +11,13 @@ from ish.application.filters import Filters
 from ish.application.ports.chat_store import StoredChat, StoredTurn
 from ish.domain.chunk import Chunk
 from ish.interfaces.conversation import (
+    AGAIN,
+    REPLACE,
     Conversation,
     command_of,
     filters_line,
+    retried_question,
+    standing,
     steer,
     taken,
 )
@@ -184,6 +188,25 @@ class TestAConversationSteered:
         assert conversation.chat.filters == Filters(type=("doc",))
         conversation.reply("and?")
         assert session.asked[0][1] == {"type": ("doc",), "model": "haiku"}
+
+    def test_a_kept_chat_retries_its_last_question_as_a_new_turn(self) -> None:
+        """Every front end opens a kept chat through start_chat() alike."""
+        session = Session()
+        session.answers = ["Again."]
+        conversation = Conversation(session)
+        kept = StoredChat(
+            "abc", "/tree", 1.0, 2.0, (StoredTurn("why", "It resets.", "It resets."),)
+        )
+        conversation.resume(kept)
+        assert standing(conversation.chat) == AGAIN
+        assert retried_question(conversation.chat) == "why"
+        again = conversation.retry()
+        assert "Again." in again.text
+        assert [t.question for t in conversation.chat.turns] == ["why"]
+        assert standing(conversation.chat) == REPLACE
+
+    def test_retried_question_names_the_command_with_no_question(self) -> None:
+        assert retried_question(Conversation(Session()).chat) == "/retry"
 
     def test_the_store_keeps_the_new_turn_in_place_of_the_last(self, tmp_path) -> None:
         from ish.adapters.chat_store import ChatFolder

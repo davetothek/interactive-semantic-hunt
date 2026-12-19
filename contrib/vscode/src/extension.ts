@@ -41,7 +41,7 @@ import {
 } from "./pick";
 import { STATUS_COMMAND, type StatusView } from "./status";
 import { StatusPoller } from "./statusPoller";
-import { type Filters, type Side as ChatSide } from "./chat";
+import { type Filters, quoteSelection, type Side as ChatSide } from "./chat";
 import { ChatView } from "./chatView";
 import { IshServer } from "./server";
 import { find, installer, installLine, INSTALL_GUIDE, type Machine, setupLine } from "./setup";
@@ -1104,7 +1104,9 @@ export function activate(context: vscode.ExtensionContext): void {
       return (await pickSource(servers, root))?.local;
     },
     call: (root, local, tool, args) =>
-      servers.chat(root, local).callTool(tool, local ? { ...args, path: root } : args),
+      servers.chat(root, local).callToolReply(tool, local ? { ...args, path: root } : args),
+    stop: (root, local) => servers.chat(root, local).stop(),
+    starts: (root, local) => servers.chat(root, local).starts,
     wanted: () => state.get<ChatSide>(CHAT_SIDE, "auto"),
     filters: () => state.get<Filters>(CHAT_FILTERS, { types: [], labels: [] }),
     keepFilters: (filters) => state.update(CHAT_FILTERS, filters),
@@ -1115,10 +1117,33 @@ export function activate(context: vscode.ExtensionContext): void {
     },
   });
   context.subscriptions.push(
+    chatView,
     vscode.window.registerWebviewViewProvider(ChatView.id, chatView, {
       webviewOptions: { retainContextWhenHidden: true },
     }),
     vscode.commands.registerCommand("ish.chat", () => showChat(true)),
+    vscode.commands.registerCommand("ish.askAboutSelection", async () => {
+      const editor = vscode.window.activeTextEditor;
+      if (editor === undefined || editor.selection.isEmpty) {
+        void vscode.window.showInformationMessage("ish: select the text to ask about first.");
+        return;
+      }
+      const { document, selection } = editor;
+      const root = rootFor(editor);
+      const where = root === undefined
+        ? document.uri.fsPath
+        : path.relative(root, document.uri.fsPath).split(path.sep).join("/");
+      chatView.fill(
+        quoteSelection(
+          where,
+          selection.start.line + 1,
+          selection.end.line + (selection.end.character === 0 && !selection.isSingleLine ? 0 : 1),
+          document.getText(selection),
+          document.languageId,
+        ),
+      );
+      await showChat(true);
+    }),
     vscode.commands.registerCommand("ish.setup", () => runSetup()),
     vscode.commands.registerCommand("ish.install", () => {
       if (installed()) {
@@ -1173,7 +1198,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
   // Open the Chat view with the start of a question about a result.
   const chatAbout = (draft: string): void => {
-    void showChat(true).then(() => chatView.draft(draft));
+    void showChat(true).then(() => chatView.fill(draft));
   };
 
   // Search from the selected text of *editor*, or from an empty query.

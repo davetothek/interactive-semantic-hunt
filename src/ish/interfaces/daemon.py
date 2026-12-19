@@ -21,7 +21,6 @@ import argparse
 import logging
 import math
 import os
-import signal
 import sys
 import threading
 import time
@@ -35,6 +34,7 @@ from ish.application.search import WARM_QUERY
 from ish.interfaces import heartbeat
 from ish.interfaces.busy import Pacer
 from ish.interfaces.log import setup_logging
+from ish.interfaces.signals import terminated_as_interrupt
 from ish.settings import Settings, load_settings
 
 log = logging.getLogger("ish.serve")
@@ -270,11 +270,6 @@ class Ward:
             self._stopping.wait(NUDGE_SECONDS)
 
 
-def _exit_on_signal(signum: int, _frame: object) -> None:
-    """Leave on SIGTERM the way an interrupt leaves, so the status file goes too."""
-    raise KeyboardInterrupt(f"signal {signum}")
-
-
 def _parse(argv: list[str] | None, prog: str) -> argparse.Namespace:
     """Read the lifecycle options. Everything else comes from the config."""
     parser = argparse.ArgumentParser(
@@ -367,24 +362,19 @@ def main(argv: list[str] | None = None, prog: str = "ish-serve") -> int:
     if not keepers:
         return 0
 
-    # A signal handler is a main-thread thing. A test runs this on
-    # another thread and leaves without the handler.
-    previous = None
-    if threading.current_thread() is threading.main_thread():
-        previous = signal.signal(signal.SIGTERM, _exit_on_signal)
-    try:
-        if args.once:
+    # SIGTERM leaves as an interrupt does, so the status file goes too.
+    with terminated_as_interrupt():
+        try:
+            if args.once:
+                for keeper in keepers:
+                    keeper.refresh()
+            else:
+                Ward(keepers).serve_forever()
+        except KeyboardInterrupt:
+            log.info("Stopping")
+        finally:
             for keeper in keepers:
-                keeper.refresh()
-        else:
-            Ward(keepers).serve_forever()
-    except KeyboardInterrupt:
-        log.info("Stopping")
-    finally:
-        for keeper in keepers:
-            keeper.close()
-        if previous is not None:
-            signal.signal(signal.SIGTERM, previous)
+                keeper.close()
     return 0
 
 

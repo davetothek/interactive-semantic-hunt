@@ -12,7 +12,7 @@ import pytest
 from ish import bootstrap
 from ish.application.progress import EMBED, READ, Progress
 from ish.application.search import WARM_QUERY
-from ish.interfaces import daemon, heartbeat
+from ish.interfaces import daemon, heartbeat, signals
 from ish.interfaces.daemon import Keeper
 from ish.settings import Settings
 
@@ -352,23 +352,26 @@ class TestEntryPoint:
         assert daemon.main([]) == 0
         assert not heartbeat.status_for(tree).exists()
 
-    def test_a_termination_signal_leaves_like_an_interrupt(self) -> None:
+    def test_a_termination_signal_leaves_like_an_interrupt(self, monkeypatch) -> None:
+        # The handler ignores each later SIGTERM. Keep the test process
+        # as it was.
+        monkeypatch.setattr(signals.signal, "signal", lambda *_args: None)
         with pytest.raises(KeyboardInterrupt):
-            daemon._exit_on_signal(15, None)
+            signals.exit_on_signal(15, None)
 
     def test_the_handler_is_installed_on_the_main_thread_only(
         self, tree: Path, monkeypatch
     ) -> None:
         installed: list[object] = []
         monkeypatch.setattr(
-            daemon.signal,
+            signals.signal,
             "signal",
             lambda signum, handler: installed.append(handler),
         )
         monkeypatch.setattr(bootstrap, "refresh_indexes", lambda *a, **k: [tree])
 
         assert daemon.main(["--once"]) == 0
-        assert installed == [daemon._exit_on_signal]
+        assert installed == [signals.exit_on_signal]
 
         installed.clear()
         thread = threading.Thread(target=lambda: daemon.main(["--once"]))

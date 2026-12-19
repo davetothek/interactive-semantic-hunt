@@ -121,12 +121,13 @@ test("a source reads as its path and its lines", () => {
   assert.equal(sourceLabel(slide), "docs/plan.pptx");
 });
 
-test("each marker of a reply becomes a link to its source", () => {
+test("each marker of a reply becomes a chip that links to its source", () => {
   const html = "<p>It arms it [1], and <em>checks</em> it [2]. See [3].</p>";
   assert.equal(
     linkCitations(html, 2),
-    '<p>It arms it <a class="cite" href="#" data-cite="1">[1]</a>, and <em>checks</em> it ' +
-      '<a class="cite" href="#" data-cite="2">[2]</a>. See [3].</p>',
+    '<p>It arms it <a class="chip" href="#" data-cite="1" aria-label="Source 1">1</a>, and ' +
+      '<em>checks</em> it <a class="chip" href="#" data-cite="2" aria-label="Source 2">2</a>. ' +
+      "See [3].</p>",
   );
 });
 
@@ -161,13 +162,16 @@ test("the turns show the question, the answer, and its sources", () => {
   const html = turnsHtml([turn]);
   assert.ok(html.includes('<div class="question">How is the &lt;watchdog&gt; set up?</div>'));
   assert.ok(html.includes('<div class="searched">Searched for: the watchdog setup</div>'));
-  assert.ok(html.includes('<a class="cite" href="#" data-cite="1">[1]</a>'));
+  assert.ok(html.includes('<a class="chip" href="#" data-cite="1" aria-label="Source 1">1</a>'));
   assert.ok(
     html.includes(
-      '<li value="1"><a class="source" href="#" data-turn="0" data-cite="1">src/boot.c:12-27</a>' +
-        ' <span class="symbol">arm_watchdog</span></li>',
+      '<a class="row" href="#" data-turn="0" data-source="0"><span class="chip">1</span>' +
+        '<span class="row-name">arm_watchdog</span><span class="dim row-where">src/boot.c:12-27</span>',
     ),
   );
+  // A server that reports no steps and no footer gets none.
+  assert.ok(!html.includes('class="steps"'));
+  assert.ok(!html.includes('class="footer"'));
 });
 
 test("the note of a turn is escaped before it goes into the HTML", () => {
@@ -201,7 +205,7 @@ test("the page runs its own script alone, and loads nothing", () => {
   assert.ok(!/src=|https?:\/\//.test(html));
 });
 
-test("the page puts a draft in the question field, and sends nothing", () => {
+test("the page puts a filled text in the question field, and sends nothing", () => {
   // "Chat about this" of the picker sends the start of a question. Run
   // the script of the page against stand-ins for the page and the API.
   const script = /<script nonce="abc123">([\s\S]*?)<\/script>/.exec(page("abc123"))?.[1];
@@ -242,7 +246,7 @@ test("the page puts a draft in the question field, and sends nothing", () => {
         listeners.set(name, listener),
     },
   });
-  listeners.get("message")?.({ data: { type: "draft", text: "About fuse in a.py:1-9: " } });
+  listeners.get("message")?.({ data: { type: "fill", text: "About fuse in a.py:1-9: " } });
   const question = elements.get("question");
   assert.equal(question?.value, "About fuse in a.py:1-9: ");
   assert.equal(question?.focused, true);

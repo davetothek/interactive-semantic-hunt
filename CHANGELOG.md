@@ -80,6 +80,19 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   view of the preview.
 - `tui_preview = false` starts the picker with the preview hidden, and
   `tui_group` starts its list `grouped` or `flat`.
+- The `chat` tool of `ish mcp` and `ish remote mcp` takes `command`, a
+  command of a chat in place of a question: `/retry`, `/edit`, `/more`,
+  `/model`, `/type`, `/label`, and `/under`. Each runs as in `ish
+  chat`. A command that steers can come with the first question, and
+  with no chat it keeps none. Each reply also gives `_meta` for an
+  editor client: how the turn stands to the last one, the steps of the
+  answer, the line of its time, model, chunks read, and cost, every
+  source read with the cited ones first and the start of their text,
+  the filters, the model, and the note of a partial answer. The JSON of
+  the reply stays as it was.
+- `/retry` and `/edit` in a chat that goes on with a kept chat, before
+  it answers, ask its last question again as a new turn, in every chat
+  front end. They said to ask a question first.
 
 ### Changed
 
@@ -173,6 +186,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `ish mcp` and `ish remote mcp` stopped with SIGTERM stop the model of
+  the answer under way, such as `claude`, before they end. They left it
+  running, and it spent the quota of the person. On Linux and macOS
+  they also end so when the process that started them goes away.
 - A chat that goes on with a kept chat keeps its earlier turns:
   `/resume N`, a kept chat of the window, and the `chat` tool with the
   id of a kept chat. Such a chat kept only its new turns, so the next

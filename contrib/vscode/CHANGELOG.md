@@ -23,6 +23,11 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
   process stopped shows as `ish · server stopped`, and a server that
   gave no answer as `ish · server not answering`. A click offers a
   refresh, a restart, and the choice of the side.
+- History and New chat are the buttons of the title bar of the Chat
+  view. The filters and the side are in its `...` menu.
+- The commands, the steps, the footer, and the card of a citation of
+  the Chat view need an ish newer than 0.20.0. With an older ish, the
+  view shows each answer as before, and a command says to update.
 
 ### Added
 
@@ -31,6 +36,27 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
   `Ctrl+Enter` (`Cmd+Enter` on a Mac) also opens the result to the side.
 - With text selected, `Ctrl+Alt+I` searches for that text. The context
   menu of the editor has `Search ish for the selection`.
+- The Chat view shows each question as a bubble, and a line under it
+  while the answer runs. When the answer is there, the line names the
+  steps that ran. A Stop button ends the answer, and the model that
+  writes it.
+- Each citation is a chip. A card shows the source on hover, with
+  Open, and a click opens the file with the lines of the source marked.
+- Under each answer: `Open the N cited`, `Copy`, `/retry`, and a grey
+  line of the time, the model, the chunks read, and the cost. The
+  sources follow, the cited ones first.
+- The text box completes the commands of a chat: `/retry`, `/edit`,
+  `/model`, `/type`, `/label`, `/under`, `/more`, and `/new`. The
+  filters and the side show as chips above it.
+- `Ask ish about this` in the context menu of the editor quotes the
+  selection in the text box.
+
+### Fixed
+
+- A server that started again right after a stop lost its calls when
+  the stopped process ended, and was left running with no client.
+- A stop of a server ends each process it started, its process group
+  on Linux and macOS and its process tree on Windows.
 
 ## 0.5.0 - 2026-12-17
 

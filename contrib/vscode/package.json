@@ -73,6 +73,12 @@
         "category": "ish"
       },
       {
+        "command": "ish.askAboutSelection",
+        "title": "Ask ish about this",
+        "category": "ish",
+        "icon": "$(comment-discussion)"
+      },
+      {
         "command": "ish.newChat",
         "title": "New chat",
         "category": "ish",
@@ -244,28 +250,33 @@
           "command": "ish.searchSelection",
           "when": "editorHasSelection",
           "group": "navigation@9"
+        },
+        {
+          "command": "ish.askAboutSelection",
+          "when": "editorHasSelection",
+          "group": "navigation@10"
         }
       ],
       "view/title": [
         {
-          "command": "ish.newChat",
+          "command": "ish.chatHistory",
           "when": "view == ish.chat",
           "group": "navigation@1"
         },
         {
-          "command": "ish.chatHistory",
+          "command": "ish.newChat",
           "when": "view == ish.chat",
           "group": "navigation@2"
         },
         {
           "command": "ish.chatFilters",
           "when": "view == ish.chat",
-          "group": "navigation@3"
+          "group": "chat@1"
         },
         {
           "command": "ish.chatSide",
           "when": "view == ish.chat",
-          "group": "navigation@4"
+          "group": "chat@2"
         }
       ]
     },

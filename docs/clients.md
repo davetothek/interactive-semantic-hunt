@@ -166,7 +166,13 @@ chats, and `ish chat --continue` can go on with it. `keep_chats = false`
 turns this off. The Chat view in the
 secondary side bar holds a chat about the tree, with follow-up
 questions and the sources of each reply, through the `chat` tool of the
-server. It needs `ish-mcp` on PATH,
+server. Each citation is a chip with a card of its source, and a click
+opens the file with the lines of the source marked. Under each reply,
+the view names the steps of the answer, its time, model, and cost, and
+the sources, the cited ones first. The text box completes the commands
+of [Steer a question](usage.md#steer-a-question), and a Stop button
+ends an answer. `Ask ish about this` in the context menu of the editor
+quotes the selection in the text box. It needs `ish-mcp` on PATH,
 and `ish` for a question, like the Neovim client, and
 [its README](https://github.com/davetothek/interactive-semantic-hunt/blob/main/contrib/vscode/README.md) says how to build, install, and
 release it. It ships on its own
@@ -225,8 +231,52 @@ does. Its reply is the JSON of `ask` with `chat`, an id, `searched`,
 the queries of the turn, `text`, the reply as Markdown with `[n]`
 markers, and `cited`, the source of each marker. Pass the id with the next question, and the
 server reads it in the light of the turns before it. With `more`, the
-reply is the full answer of the last question of a brief chat. The
-server holds the last 16 chats in memory. It also keeps each turn on
+reply is the full answer of the last question of a brief chat.
+
+`command` takes a command of a chat in place of a question, as
+[Steer a question](usage.md#steer-a-question) gives them:
+
+| `command` | what the call does |
+|---|---|
+| `/retry` | ask the last question again with a new search, in place of its turn. After an answer that failed, ask that question as a new turn. In a chat that this server opened again from the kept chats, before it answers, ask the last kept question as a new turn |
+| `/edit QUESTION` | answer `QUESTION` in place of the last turn, or as a new turn where `/retry` makes one. The `question` argument can hold it too |
+| `/edit` | answer nothing, and give the last question as `question`, to change |
+| `/more` | the same as `more` |
+| `/model NAME` | answer the next questions with `NAME`. `/model` alone names the model in use and the choices |
+| `/type`, `/label`, `/under` | set a filter of the next searches. Each alone clears its filter |
+
+`/retry`, `/edit`, and `/more` need the `chat`. A command that steers
+answers nothing. Its reply is `chat`, `said`, the line `ish chat`
+shows, `filters`, as query words, and `model`, empty for the model of
+the settings. With no `chat`, it checks the value and keeps no chat, so
+its reply has no `chat`. Send it with the first question: a command
+that steers and a `question` run in turn, and the answer uses what the
+command set. The server refuses any other command with a `question`,
+and any command with `more`.
+
+Each reply of `chat` also has `_meta`, for an editor client. A client
+that does not read it gets the same JSON as before. `_meta` holds
+`chat`, `filters` as `type`, `label`, `under`, and `words`, and
+`model`. `/model` adds `models`, the choices. A turn adds `note` for a
+partial answer, `said` after a command, and:
+
+| key | what it holds |
+|---|---|
+| `standing` | how the turn stands to the last one: `new`, `replace` for `/retry` and `/edit`, `same` for `more`, or `again` when `/retry` or `/edit` answers as a new turn |
+| `footer` | `seconds`, `model`, `read`, the count of chunks read, `cost_usd`, and `line`, the one line each chat shows under a reply |
+| `steps` | each step of the answer: `stage`, `text` as a step reads while it runs, `done` as it reads after, and `count`, `model`, and `query` |
+| `sources` | each chunk the answer read, the cited ones first. A cited one has `n` and `text`, the start of its text. Each has `cited`, and the keys of a source of `ask` |
+
+The server on stdio reads one message at a time, so it sends no
+progress while an answer runs, and it cannot hear a cancel of MCP. To
+stop an answer, stop the server with SIGTERM. `ish-mcp` and `ish remote
+mcp` then stop the model the answer runs, such as `claude`, before they
+end. The Chat view of VS Code does so, and stops the process group of
+the server too, or its process tree on Windows. On Linux and macOS, a
+server on stdio also ends this way when the process that started it
+goes away, such as an editor that crashed, within a second.
+
+The server holds the last 16 chats in memory. It also keeps each turn on
 disk, in the kept chats of this machine, as `ish chat` does, unless
 `keep_chats` is off. A server over HTTP has no `chat`, as it has no
 `ask`.

@@ -5,11 +5,18 @@ from typing import Any
 
 import pytest
 
-from ish.application.answer import Answer, AnswerPart
+from ish.application.answer import READING, SEARCHING, Answer, AnswerPart, AnswerStep
 from ish.application.files import Files
+from ish.application.filters import Filters
 from ish.application.ports.language_model import LanguageModelError
 from ish.domain.chunk import Chunk
-from ish.interfaces.mcp.chats import MAX_CHATS, MORE_OF_A_KEPT_CHAT, Chats
+from ish.interfaces.conversation import AGAIN, NEW, REPLACE, SAME
+from ish.interfaces.mcp.chats import (
+    MAX_CHATS,
+    MORE_OF_A_KEPT_CHAT,
+    Chats,
+    Outcome,
+)
 from ish.interfaces.python.api import Reach
 from ish.settings import Settings
 
@@ -23,6 +30,7 @@ class Session:
         self.settings = Settings()
         self.prepared: list[bool] = []
         self.asked: list[tuple[str, bool, dict[str, Any]]] = []
+        self.readings: list[Any] = []
         self.failure: BaseException | None = None
 
     def prepare(self, brief: bool = False) -> None:
@@ -41,17 +49,31 @@ class Session:
     def query_for(self, question: str, history: str) -> str:
         return f"the watchdog: {question}"
 
-    def ask(self, asked: str, *, brief: bool = False, reading=None, **given) -> Answer:
+    def models(self) -> tuple[str, ...]:
+        return ("sonnet", "haiku")
+
+    def ask(
+        self, asked: str, *, brief: bool = False, reading=None, on_step=None, **given
+    ) -> Answer:
+        if on_step is not None:
+            on_step(AnswerStep(SEARCHING))
+            on_step(AnswerStep(READING, count=1))
         if self.failure is not None:
             raise self.failure
         self.asked.append((asked, brief, given))
+        self.readings.append(reading)
         part = AnswerPart("The watchdog resets the board.", (WATCHDOG,))
         return Answer(parts=(part,), covered=True, sources=(WATCHDOG,))
 
 
-def ask(chats: Chats, session: Session, **call: Any) -> tuple[str, Any]:
-    narrowing = call.pop("narrowing", {})
-    return chats.turn(session, call, narrowing)
+def call(chats: Chats, session: Session, **arguments: Any) -> Outcome:
+    narrowing = arguments.pop("narrowing", {})
+    return chats.turn(session, arguments, narrowing)
+
+
+def ask(chats: Chats, session: Session, **arguments: Any) -> tuple[str, Any]:
+    outcome = call(chats, session, **arguments)
+    return outcome.chat, outcome.turn
 
 
 class TestATurn:
@@ -184,3 +206,167 @@ class TestAKeptChat:
         assert str(raised.value) == MORE_OF_A_KEPT_CHAT
         assert "/more" not in str(raised.value)
         assert len(session.asked) == 1
+
+
+class TestTheCommandsOfAChat:
+    """A call runs a command of a chat, through the functions every chat calls."""
+
+    def test_a_turn_gives_the_steps_of_its_answer(self) -> None:
+        chats, session = Chats(), Session()
+        outcome = call(chats, session, question="why?")
+        assert [step.done for step in outcome.steps] == ["searched", "read 1 chunk"]
+        assert outcome.standing == NEW
+        follow = call(chats, session, question="and then?", chat=outcome.chat)
+        # Each call gives the steps of its own answer alone.
+        assert len(follow.steps) == 2
+
+    def test_retry_answers_the_last_question_in_place_of_its_turn(self) -> None:
+        chats, session = Chats(), Session()
+        named, _turn = ask(chats, session, question="why?")
+        outcome = call(chats, session, command="/retry", chat=named)
+        assert outcome.turn is not None
+        assert outcome.turn.question == "why?"
+        assert outcome.standing == REPLACE
+        assert len(outcome.held.turns) == 1
+
+    def test_retry_after_a_failed_answer_asks_it_as_a_new_turn(self) -> None:
+        chats, session = Chats(), Session()
+        named, _turn = ask(chats, session, question="why?")
+        session.failure = LanguageModelError("The model is down.")
+        with pytest.raises(LanguageModelError):
+            ask(chats, session, question="and then?", chat=named)
+        session.failure = None
+        outcome = call(chats, session, command="/retry", chat=named)
+        assert outcome.standing == AGAIN
+        assert [turn.question for turn in outcome.held.turns] == ["why?", "and then?"]
+
+    def test_edit_answers_the_changed_question_in_place_of_the_last(self) -> None:
+        chats, session = Chats(), Session()
+        named, _turn = ask(chats, session, question="why?")
+        outcome = call(chats, session, command="/edit why does it reset?", chat=named)
+        assert outcome.turn is not None
+        assert outcome.turn.question == "why does it reset?"
+        assert outcome.standing == REPLACE
+        # The question argument serves as the changed question too.
+        again = call(chats, session, command="/edit", question="how?", chat=named)
+        assert again.turn is not None and again.turn.question == "how?"
+
+    def test_edit_alone_gives_the_question_to_change(self) -> None:
+        chats, session = Chats(), Session()
+        named, _turn = ask(chats, session, question="why?")
+        outcome = call(chats, session, command="/edit", chat=named)
+        assert (outcome.turn, outcome.question) == (None, "why?")
+        assert len(session.asked) == 1
+
+    def test_more_as_a_command_is_more(self) -> None:
+        chats, session = Chats(), Session()
+        named, _turn = ask(chats, session, question="why?", brief=True)
+        outcome = call(chats, session, command="/more", chat=named)
+        assert outcome.turn is not None and outcome.turn.brief is False
+        assert outcome.standing == SAME
+
+    def test_a_filter_steers_the_next_searches(self) -> None:
+        chats, session = Chats(), Session()
+        named, _turn = ask(chats, session, question="why?")
+        outcome = call(chats, session, command="/type code test", chat=named)
+        assert outcome.turn is None
+        assert outcome.said == "Filters: type:code,test"
+        assert outcome.held.filters == Filters(type=("code", "test"))
+        ask(chats, session, question="and then?", chat=named)
+        assert session.asked[-1][2] == {"type": ("code", "test")}
+        call(chats, session, command="/type", chat=named)
+        ask(chats, session, question="and now?", chat=named)
+        assert session.asked[-1][2] == {}
+
+    def test_a_command_that_steers_with_no_chat_keeps_no_chat(self) -> None:
+        """A chat with no answer took a place among the chats kept."""
+        chats, session = Chats(), Session()
+        outcome = call(chats, session, command="/model haiku")
+        assert outcome.said == "Model: haiku. Choices: sonnet, haiku."
+        assert (outcome.chat, len(chats)) == ("", 0)
+        assert outcome.models is not None
+
+    def test_a_command_that_steers_with_a_question_runs_first(self) -> None:
+        chats, session = Chats(), Session()
+        outcome = call(chats, session, command="/model haiku", question="why?")
+        assert outcome.said == "Model: haiku. Choices: sonnet, haiku."
+        assert outcome.turn is not None and outcome.standing == NEW
+        assert session.readings[-1].model == "haiku"
+        assert len(chats) == 1
+        follow = call(
+            chats, session, command="/type doc", question="and?", chat=outcome.chat
+        )
+        assert follow.said == "Filters: type:doc"
+        assert session.asked[-1][2] == {"type": ("doc",)}
+
+    def test_a_first_question_that_fails_after_a_command_opens_no_chat(self) -> None:
+        chats, session = Chats(), Session()
+        session.failure = LanguageModelError("No language model is set.")
+        with pytest.raises(LanguageModelError):
+            call(chats, session, command="/type doc", question="why?")
+        assert len(chats) == 0
+
+    @pytest.mark.parametrize("command", ["/retry", "/more"])
+    def test_a_command_with_a_question_is_refused(self, command) -> None:
+        chats, session = Chats(), Session()
+        named, _turn = ask(chats, session, question="why?")
+        with pytest.raises(ValueError, match=f"'{command}' takes no 'question'"):
+            call(chats, session, command=command, question="how?", chat=named)
+
+    def test_a_command_with_more_is_refused(self) -> None:
+        with pytest.raises(ValueError, match="Give 'more' or a 'command', not both"):
+            call(Chats(), Session(), command="/type doc", more=True, chat="c1")
+
+    def test_a_value_the_chat_refuses_opens_no_chat(self) -> None:
+        chats, session = Chats(), Session()
+        with pytest.raises(ValueError, match="is no model of this chat"):
+            call(chats, session, command="/model opus")
+        assert len(chats) == 0
+
+    def test_an_unknown_command_is_refused(self) -> None:
+        with pytest.raises(ValueError, match="/new is no command of a chat"):
+            call(Chats(), Session(), command="/new")
+
+    @pytest.mark.parametrize("command", ["/retry", "/edit why?", "/more"])
+    def test_a_command_about_the_last_answer_needs_the_chat(self, command) -> None:
+        word = command.split()[0]
+        asked = "more" if word == "/more" else word
+        with pytest.raises(ValueError, match=f"'{asked}' needs the 'chat'"):
+            call(Chats(), Session(), command=command)
+
+    @pytest.mark.parametrize(
+        ("command", "asked"), [("/retry", "why?"), ("/edit how?", "how?")]
+    )
+    def test_a_chat_opened_again_retries_and_edits_its_last_kept_question(
+        self, tmp_path, command, asked
+    ) -> None:
+        """After a Stop, the server started again, and /retry said to ask first."""
+        from ish.adapters.chat_store import ChatFolder
+
+        store = ChatFolder(tmp_path)
+        session = Session()
+        session.chat_store = lambda: store
+        chats = Chats()
+        first, _turn = ask(chats, session, question="why?")
+        chats.close()
+        assert call(chats, session, command="/edit", chat=first).question == "why?"
+        outcome = call(chats, session, command=command, chat=first)
+        assert outcome.turn is not None and outcome.turn.question == asked
+        # The kept turns are history, so the answer comes as a new turn.
+        assert outcome.standing == AGAIN
+        assert [t.question for t in store.load(first).turns] == ["why?", asked]
+
+    def test_more_of_a_kept_chat_as_a_command_is_refused_the_same(
+        self, tmp_path
+    ) -> None:
+        from ish.adapters.chat_store import ChatFolder
+
+        store = ChatFolder(tmp_path)
+        session = Session()
+        session.chat_store = lambda: store
+        chats = Chats()
+        first, _turn = ask(chats, session, question="why?")
+        chats.close()
+        with pytest.raises(ValueError) as raised:
+            call(chats, session, command="/more", chat=first)
+        assert str(raised.value) == MORE_OF_A_KEPT_CHAT

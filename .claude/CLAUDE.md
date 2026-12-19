@@ -195,6 +195,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/busy.py` | The busy line: spinner, step, rate, and time left |
 | Interface | `src/ish/interfaces/heartbeat.py` | The status file of `ish-serve`, with the step of a refresh as text and as numbers, and the nudge beside it |
 | Interface | `src/ish/interfaces/daemon.py` | `ish-serve`, the one process that fills an index |
+| Interface | `src/ish/interfaces/signals.py` | SIGTERM as an interrupt, so `ish-serve`, `ish-mcp`, and `ish remote mcp` run each `finally` and stop the children they started, and the watch that ends a server on stdio when its editor goes |
 | Interface | `src/ish/interfaces/completion.py` | Finish a filter word |
 | Interface | `src/ish/interfaces/cli/args.py` | Argument parsing, derived from `Settings` |
 | Interface | `src/ish/interfaces/cli/__init__.py` | `ish` entry point: hand the line to the program its first word names |

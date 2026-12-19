@@ -172,6 +172,19 @@ class TestChat:
         asked = json.loads(_tools().ask({"question": QUESTION}))
         assert asked["citations"][0]["copy"] == cited["copy"]
 
+    def test_a_reply_gives_an_editor_the_same_meta_as_a_tree_here(
+        self, server: Server, model: Model
+    ) -> None:
+        tools = _tools()
+        reply = tools.chat({"question": QUESTION})
+        (cited,) = [entry for entry in reply.meta["sources"] if entry["cited"]]
+        # The card shows the text the server sent.
+        assert cited["text"] == "Text of exposure.md."
+        assert reply.meta["standing"] == "new"
+        steered = tools.chat({"command": "/label spec", "chat": reply.meta["chat"]})
+        assert json.loads(steered)["server"]["host"] == "docs.example.invalid"
+        assert steered.meta["filters"]["label"] == ["spec"]
+
     def test_a_source_the_server_sent_no_text_for_names_no_copy(
         self, server: Server, model: Model, monkeypatch
     ) -> None:

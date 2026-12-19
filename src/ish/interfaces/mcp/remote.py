@@ -27,7 +27,7 @@ from ish.interfaces.mcp.server import (
     answer_data,
     ask_tool,
     chat_narrowing,
-    chat_reply,
+    chat_result,
     chat_tool,
     chats_tool,
     complete_tool,
@@ -120,14 +120,15 @@ class RemoteTools:
         The reply is the one a local ``chat`` gives, with ``server`` added.
         """
         _no_path(arguments)
-        named, turn = self._chats.turn(
-            self._remote, arguments, chat_narrowing(arguments)
+        outcome = self._chats.turn(self._remote, arguments, chat_narrowing(arguments))
+        return chat_result(
+            outcome,
+            self._remote.link,
+            self._remote.kind_of,
+            self._remote.text_of,
+            copy=self._copy,
+            extra={"server": {"host": self.host, "version": self._remote.version}},
         )
-        reply = chat_reply(
-            named, turn, self._remote.link, self._remote.kind_of, copy=self._copy
-        )
-        reply["server"] = {"host": self.host, "version": self._remote.version}
-        return json.dumps(noted(reply, turn.note), ensure_ascii=False)
 
     def about(self) -> dict[str, Any]:
         """Return what the server holds: its name, its version, and its about.

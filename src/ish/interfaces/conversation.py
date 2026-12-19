@@ -62,7 +62,7 @@ def start_chat(
     ask: Ask,
     *,
     brief: bool,
-    prior: str = "",
+    kept: StoredChat | None = None,
     conversation: str = "",
     prepared: bool = False,
     saved: set[str] | None = None,
@@ -81,9 +81,15 @@ def start_chat(
     says the caller built them already. Add the id of the chat to
     *saved* each time the store keeps it. Search under *filters*, and
     answer with *model*, one of ``models()`` of the session.
+
+    With *kept*, go on with that kept chat, under its id: its turns are
+    the history, and ``/retry`` and ``/edit`` take its last question
+    until the chat answers.
     """
     settings = session.settings
     built = [prepared]
+    prior = chat_log.resumed(kept) if kept is not None else ""
+    asked = kept.turns[-1].question if kept is not None and kept.turns else ""
 
     def reach() -> str | None:
         found = session.reach()
@@ -102,13 +108,14 @@ def start_chat(
         query_tokens=settings.chat_query_tokens,
         on_turn=chat_log.recorder(session, saved=saved),
         prior=prior,
-        conversation=conversation,
+        conversation=kept.id if kept is not None else conversation,
         reach=reach,
         filters=filters or Filters(),
         # Ask for the models only when a person names one. A session
         # builds them to name them.
         models=lambda: session.models(),
         model=model,
+        prior_question=asked,
     )
 
 
@@ -189,23 +196,24 @@ NEW, REPLACE, SAME, AGAIN = "new", "replace", "same", "again"
 def standing(chat: Chat) -> str:
     """Return how ``/retry`` and ``/edit`` of *chat* stand to its last turn.
 
-    The question whose answer failed comes as a new turn, ``AGAIN``.
-    Else the reply takes the place of the last turn, ``REPLACE``.
+    The question whose answer failed, and the last question of a kept
+    chat before the chat answers, come as a new turn, ``AGAIN``. Else
+    the reply takes the place of the last turn, ``REPLACE``.
     """
-    return AGAIN if chat.failed is not None else REPLACE
+    return AGAIN if chat.asks_again else REPLACE
 
 
 def retried_question(chat: Chat) -> str:
     """Return the question that a front end shows for ``/retry`` of *chat*.
 
-    Show the question whose answer failed, or else the last question.
-    Show the command when the chat has neither, so the reply that says
-    so stands under it.
+    Show the question that ``/retry`` asks, as ``Chat.last_question()``
+    gives it. Show the command when the chat has none, so the reply that
+    says so stands under it.
     """
-    if chat.failed is not None:
-        return chat.failed
-    last = chat.last
-    return last.question if last is not None else "/retry"
+    try:
+        return chat.last_question()
+    except LookupError:
+        return "/retry"
 
 
 def _no_link(_chunk: Chunk) -> str:
@@ -331,19 +339,17 @@ class Conversation:
 
     def _begin(
         self,
-        prior: str = "",
-        conversation: str = "",
+        kept: StoredChat | None = None,
         *,
         filters: Filters,
         model: str = "",
     ) -> Chat:
-        """Start the chat, kept as it goes, and going on with *prior* when given."""
+        """Start the chat, kept as it goes, and going on with *kept* when given."""
         return start_chat(
             self.session,
             self._answer,
             brief=self.brief,
-            prior=prior,
-            conversation=conversation,
+            kept=kept,
             saved=self.saved,
             filters=filters,
             model=model,
@@ -357,8 +363,7 @@ class Conversation:
         """
         self._texts.clear()
         self._chat = self._begin(
-            chat_log.resumed(kept),
-            kept.id,
+            kept,
             filters=self._chat.filters,
             model=self._chat.model,
         )

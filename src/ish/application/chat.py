@@ -222,6 +222,7 @@ class Chat:
         filters: Filters | None = None,
         models: ModelNames = _no_models,
         model: str = "",
+        prior_question: str = "",
     ) -> None:
         """Answer through *ask*, briefly unless *brief* is False.
 
@@ -229,7 +230,9 @@ class Chat:
         for a follow-up with the query *write_query* writes, when it is
         given, from at most *query_tokens* of the history. Give
         *on_turn* each turn as it ends. *prior* is the history of a chat
-        that this one goes on with, under the id *conversation*. Ask
+        that this one goes on with, under the id *conversation*, and
+        *prior_question* its last question, which ``retry`` and ``edit``
+        take before this chat has an answer of its own. Ask
         *reach* before each answer, so a tree with no index sends no
         question to a model, and a partial answer carries its note.
         Search under *filters*. Answer with *model*, one of the names
@@ -246,6 +249,7 @@ class Chat:
         self._numbers = SourceNumbers()
         self._on_turn = on_turn
         self._prior = prior
+        self._prior_question = prior_question.strip() if prior else ""
         self._filters = filters if filters is not None else Filters()
         self._models = models
         self._model = model
@@ -300,27 +304,46 @@ class Chat:
         """
         return self._failed
 
+    @property
+    def asks_again(self) -> bool:
+        """Return True when ``retry`` and ``edit`` answer as a new turn.
+
+        They do after an answer that failed. They do too in a chat that
+        goes on with a kept chat, before an answer of its own: the kept
+        turns are history that this chat cannot replace.
+        """
+        return self._failed is not None or self._kept_question() is not None
+
+    def _kept_question(self) -> str | None:
+        """Return the last question of the kept chat, before an answer of this one."""
+        if self.last is None and self._prior_question:
+            return self._prior_question
+        return None
+
     def retry(self) -> Turn:
         """Ask the last question again, with a new search.
 
-        Ask the question whose answer failed as a new turn. Else answer
-        the last question in place of its turn. Raise ``LookupError``
-        before the first answer, as ``more`` does.
+        Ask the question whose answer failed as a new turn, and the last
+        question of a kept chat before this chat answers. Else answer the
+        last question in place of its turn. Raise ``LookupError`` before
+        the first answer, as ``more`` does.
         """
-        if self._failed is not None:
-            return self._answer(self._failed)
+        again = self._failed or self._kept_question()
+        if again is not None:
+            return self._answer(again)
         return self._again(self._latest("/retry").question)
 
     def edit(self, question: str) -> Turn:
         """Answer *question*, changed from the last question.
 
-        In place of a question whose answer failed, ask it as a new turn.
-        Else answer it in place of the last turn, and drop its answer.
-        Raise ``ValueError`` for an empty question, and ``LookupError``
-        before the first answer, as ``more`` does.
+        In place of a question whose answer failed, or of the last
+        question of a kept chat before this chat answers, ask it as a new
+        turn. Else answer it in place of the last turn, and drop its
+        answer. Raise ``ValueError`` for an empty question, and
+        ``LookupError`` before the first answer, as ``more`` does.
         """
         question = _asked(question)
-        if self._failed is not None:
+        if self.asks_again:
             return self._answer(question)
         self._latest("/edit")
         return self._again(question)
@@ -328,11 +351,13 @@ class Chat:
     def last_question(self) -> str:
         """Return the question for a person to change before ``edit``.
 
-        Return the question whose answer failed, or else the last one.
+        Return the question whose answer failed, the last question of a
+        kept chat before this chat answers, or else the last question.
         Raise ``LookupError`` before the first answer, as ``more`` does.
         """
-        if self._failed is not None:
-            return self._failed
+        again = self._failed or self._kept_question()
+        if again is not None:
+            return again
         return self._latest("/edit").question
 
     def _latest(self, command: str) -> Turn:
@@ -508,6 +533,7 @@ class Chat:
         self._session = self._conversation
         self._numbers = SourceNumbers()
         self._prior = ""
+        self._prior_question = ""
         self._failed = None
 
     def _same(self) -> dict:

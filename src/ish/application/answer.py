@@ -133,6 +133,25 @@ class AnswerStep:
         turn = f", turn {self.turn} of {self.turns}" if self.turns > 1 else ""
         return f"{self.model} writing the answer{turn}"
 
+    @property
+    def done(self) -> str:
+        """Render the step as it reads after it ran, in a few words.
+
+        A view that shows the steps of an answer under its question
+        shows these when the answer is there.
+        """
+        if self.stage == SEARCHING:
+            return "searched"
+        if self.stage == CHOOSING:
+            return f"chose from {self.count} chunks"
+        if self.stage == READING:
+            return "read 1 chunk" if self.count == 1 else f"read {self.count} chunks"
+        if self.stage == FOLLOWING:
+            return f"searched again: {self.query}"
+        if self.stage == CHECKING:
+            return "checked the claims"
+        return "wrote the answer"
+
 
 AnswerCallback = Callable[[AnswerStep], None]
 
