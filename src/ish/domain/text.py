@@ -59,3 +59,21 @@ def _decode(raw: bytes, encodings: Sequence[str]) -> str:
         except UnicodeDecodeError:
             continue
     raise error
+
+
+def split_lines(text: str) -> list[str]:
+    """Return the lines of *text*, each with its newline, split on LF alone.
+
+    The parsers count a line by LF. ``str.splitlines()`` also splits on a
+    form feed, a vertical tab, the separators of the files, NEL, and the
+    two Unicode separators, so its numbers differ from the parsers in a
+    file that holds one of them. Use this function for each line number
+    that a chunk gives. Pass text from ``decode()``, which ends each line
+    in LF.
+    """
+    lines = text.split("\n")
+    last = lines.pop()
+    found = [f"{line}\n" for line in lines]
+    if last:
+        found.append(last)
+    return found

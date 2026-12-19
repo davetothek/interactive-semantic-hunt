@@ -20,6 +20,7 @@ from pathlib import Path
 
 from ish.domain.chunk import Chunk
 from ish.domain.location import Location
+from ish.domain.text import split_lines
 
 log = logging.getLogger(__name__)
 
@@ -98,7 +99,7 @@ class SizeLimited:
 
     def _divide(self, chunk: Chunk):
         """Yield the chunk as pieces that each fit the window."""
-        lines = chunk.text.splitlines(keepends=True)
+        lines = split_lines(chunk.text)
         start = chunk.start_line
         held: list[str] = []
         size = 0

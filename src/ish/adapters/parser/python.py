@@ -10,6 +10,7 @@ from pathlib import Path
 
 from ish.application.ports.parser import ParseError
 from ish.domain.chunk import Chunk
+from ish.domain.text import split_lines
 
 
 class PythonParser:
@@ -32,7 +33,7 @@ class PythonParser:
                 tree = ast.parse(source, filename=str(path))
         except SyntaxError as exc:
             raise ParseError(str(exc)) from exc
-        lines = source.splitlines(keepends=True)
+        lines = split_lines(source)
         chunks: list[Chunk] = []
         self._visit_body(tree.body, path, lines, parent_name=None, chunks=chunks)
         return chunks

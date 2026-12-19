@@ -38,7 +38,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ish.application.ports.parser import FileReader
-from ish.domain.text import decode
+from ish.domain.text import decode, split_lines
 
 log = logging.getLogger(__name__)
 
@@ -147,7 +147,7 @@ class Expander:
         for path in paths:
             try:
                 raw = self.reader.read_bytes(path)
-                tops.append((path, decode(raw, self.encodings).splitlines(True)))
+                tops.append((path, split_lines(decode(raw, self.encodings))))
             except (OSError, UnicodeDecodeError):
                 continue
         fetched: set[Path] = set()
@@ -334,7 +334,7 @@ class Expander:
             return None
         try:
             raw = self.reader.read_bytes(file)
-            lines = decode(raw, self.encodings).splitlines(keepends=True)
+            lines = split_lines(decode(raw, self.encodings))
         except (OSError, UnicodeDecodeError):
             context.missing.add(file)
             return None

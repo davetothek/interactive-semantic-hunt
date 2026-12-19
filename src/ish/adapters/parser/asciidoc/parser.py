@@ -22,6 +22,7 @@ from ish.adapters.parser.asciidoc._tables import (
 )
 from ish.application.ports.parser import FileReader
 from ish.domain.chunk import Chunk
+from ish.domain.text import split_lines
 
 log = logging.getLogger(__name__)
 
@@ -181,7 +182,7 @@ class AsciiDocParser(SectionParser):
 def _as_text(text: str) -> str:
     """Write each figure as a line of text, and a block title without its dot."""
     out = []
-    for line in text.splitlines(keepends=True):
+    for line in split_lines(text):
         image = _IMAGE.match(line)
         if image:
             target, attributes = image.groups()

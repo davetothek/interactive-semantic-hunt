@@ -4,7 +4,7 @@ import codecs
 
 import pytest
 
-from ish.domain.text import check_encodings, decode
+from ish.domain.text import check_encodings, decode, split_lines
 
 
 class TestUtf8:
@@ -84,3 +84,23 @@ class TestCheckEncodings:
     def test_names_an_unknown_encoding(self) -> None:
         with pytest.raises(ValueError, match="'shift-jiss'"):
             check_encodings(["cp1252", "shift-jiss"])
+
+
+class TestSplitLines:
+    """Verify that a line breaks at LF alone, as the parsers count it."""
+
+    def test_keeps_the_newline_of_each_line(self) -> None:
+        assert split_lines("a\nb\n") == ["a\n", "b\n"]
+
+    def test_keeps_a_last_line_with_no_newline(self) -> None:
+        assert split_lines("a\nb") == ["a\n", "b"]
+
+    def test_gives_no_line_for_no_text(self) -> None:
+        assert split_lines("") == []
+
+    def test_keeps_an_empty_line(self) -> None:
+        assert split_lines("a\n\nb\n") == ["a\n", "\n", "b\n"]
+
+    def test_does_not_break_at_the_other_line_separators(self) -> None:
+        text = "a\x0cb\x0bc\x1cd\x1de\x1ef\x85g\u2028h\u2029i\n"
+        assert split_lines(text) == [text]
