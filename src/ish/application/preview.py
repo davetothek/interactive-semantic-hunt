@@ -20,7 +20,7 @@ from typing import BinaryIO
 
 from ish.application.files import Files
 from ish.domain.chunk import Chunk
-from ish.domain.text import decode
+from ish.domain.text import decode, split_lines
 
 log = logging.getLogger(__name__)
 
@@ -135,8 +135,8 @@ def read_lines(
     if chunk.place is not None:
         return None
     try:
-        lines = decode((files or Files()).read_bytes(chunk.path), encodings).splitlines(
-            keepends=True
+        lines = split_lines(
+            decode((files or Files()).read_bytes(chunk.path), encodings)
         )
     except (OSError, UnicodeDecodeError):
         return None
@@ -262,13 +262,9 @@ def _whole_characters(line: bytes) -> bytes:
 
 def _heads_of_text(text: str, heads: Sequence[tuple[int, int]]) -> list[str | None]:
     """Return the text of each head of *text*, whose lines end in LF alone."""
-    lines = text.split("\n")
-    if lines and lines[-1] == "":
-        lines.pop()
+    lines = split_lines(text)
     return [
-        "".join(f"{line}\n" for line in lines[start - 1 : start - 1 + count])
-        if start <= len(lines)
-        else None
+        "".join(lines[start - 1 : start - 1 + count]) if start <= len(lines) else None
         for start, count in heads
     ]
 
@@ -342,8 +338,8 @@ def _file_lines(
         )
 
     try:
-        lines = decode((files or Files()).read_bytes(chunk.path), encodings).splitlines(
-            keepends=True
+        lines = split_lines(
+            decode((files or Files()).read_bytes(chunk.path), encodings)
         )
     except FileNotFoundError:
         return f"{chunk.path} no longer exists.\nRe-index to drop it from results."

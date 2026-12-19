@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from ish.adapters.parser import PARSERS
 from ish.interfaces.python.api import MAX_CITED_LINES, Ish
 from ish.settings import Settings
 
@@ -27,6 +28,18 @@ def test_cited_lines_read_the_configured_encodings(tmp_path: Path) -> None:
     with Ish(tmp_path, settings=settings) as session:
         found = session.cited_lines("legacy.py:1")
     assert found is not None and found[1] == "# café\n"
+
+
+def test_cited_lines_count_by_lf_as_the_parsers_do(tmp_path: Path) -> None:
+    raw = "= Doc\n\nx \x0c y \u2028 z \x85\n\n== B\n\nBody of b.\n"
+    target = tmp_path / "f.adoc"
+    target.write_bytes(raw.encode())
+    chunks = PARSERS["asciidoc"].build().parse(target, raw)
+    parsed = next(c for c in chunks if c.symbol == "Doc > B")
+    assert parsed.text == "== B\n\nBody of b.\n"
+    with Ish(tmp_path, settings=Settings(no_cache=True, git=False)) as session:
+        found = session.cited_lines(f"f.adoc:{parsed.start_line}-{parsed.end_line}")
+    assert found is not None and found[1] == parsed.text
 
 
 class TestCitedLines:

@@ -26,6 +26,11 @@ class TestTheLines:
         lines = Source("a\nb\n", "text", "gruvbox-dark", 9, range(0)).plain(20)
         assert lines == [" 9  a", "10  b"]
 
+    def test_a_form_feed_is_no_line_end(self) -> None:
+        lines = Source("a\x0cb\nc\n", "text", "gruvbox-dark", 1, range(0)).plain(20)
+        assert [line[:2] for line in lines] == ["1 ", "2 "]
+        assert len(lines) == 2
+
     def test_a_long_line_ends_in_an_ellipsis(self) -> None:
         lines = source(marked=range(0)).plain(12)
         assert lines[1] == "11      ret…"
