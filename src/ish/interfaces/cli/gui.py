@@ -17,6 +17,7 @@ from pathlib import Path
 
 from ish.interfaces.log import resolve_color, setup_logging
 from ish.interfaces.python.api import Ish
+from ish.interfaces.threads import cap_blas_threads
 from ish.settings import user_config_path
 
 log = logging.getLogger("ish.cli")
@@ -187,6 +188,7 @@ def main(
         # Qt writes each console message of the page to the terminal.
         os.environ.setdefault("QT_LOGGING_RULES", QUIET_QT)
     native = bool(drawn_with)
+    cap_blas_threads()
     with Ish(tree) as session:
         app.run(session, config_path=user_config_path(), native=native)
     return 0

@@ -155,6 +155,14 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   `MKL_NUM_THREADS`. No child process, such as the reader of a PDF,
   gets that count. A search of 70,000 chunks takes
   16 ms in place of 38 ms, and 0.06 s of CPU in place of 0.86 s.
+- `ish-serve`, `ish gui`, and `ish` start the OpenBLAS of numpy on 4
+  threads in the same way, when the environment sets no count. This
+  holds for an index, a search, an answer, a chat, a listing, and the
+  picker. `GOTO_NUM_THREADS` is a count of the user too. A command
+  that needs no numpy, such as `ish --version`, still loads none. A
+  keystroke of the picker over 70,000 chunks takes 0.05 s of CPU in
+  place of 0.32 s, and an index run of `ish-serve` takes 4.0 s of CPU
+  in place of 6.2 s.
 - Every interface opens a source in the same way. A Word, PowerPoint,
   or Excel file opens in its own program, also from `/open N` of the
   line chat. The `editor` setting comes next, in the chat window and
