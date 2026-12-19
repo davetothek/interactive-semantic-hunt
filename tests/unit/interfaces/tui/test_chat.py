@@ -722,6 +722,24 @@ class TestOpen:
 
         run(body)
 
+    def test_the_editor_setting_comes_before_the_shell(self) -> None:
+        """The window asks `editor.launch`, as `o N` and `/open N` do."""
+        editor = Editor()
+        session = Session()
+        session.settings = Settings(editor="hx {file}:{line}")
+
+        async def body() -> None:
+            app = ChatApp(
+                session, environ={"EDITOR": "vi"}, run=editor, leave=nullcontext
+            )
+            async with app.run_test() as pilot:
+                await ask(app, pilot, "why?", 1)
+                app.query_one("#sources", OptionList).highlighted = 1
+                app.action_open_source()
+                assert editor.calls == [["hx", "docs/boot.md:1"]]
+
+        run(body)
+
     def test_a_source_of_a_server_opens_from_a_copy(
         self, tmp_path, monkeypatch
     ) -> None:

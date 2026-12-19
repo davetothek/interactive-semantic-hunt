@@ -499,26 +499,24 @@ class Window:
     def open_in_editor(self, chunk: Chunk) -> None:
         """Open *chunk* where ``opening`` says it opens, or say why it cannot."""
         found = self.source.opening(chunk, self.source_texts.get(chunk))
-        if found.file is None:
-            ui.notify(found.missing, type="warning", multi_line=True)
+        plan = editor.launch(found, editor=self.editor, terminal=False)
+        if plan.file is None:
+            ui.notify(plan.reason, type="warning", multi_line=True)
             return
-        file, line = found.file, found.line
-        if found.own_program:
-            try:
-                self._start(editor.system_default(file), file, file.parent)
-            except editor.EditorError as exc:
-                ui.notify(str(exc), type="negative", multi_line=True)
-            return
+        file = plan.file
+        # Start in the folder of the tree, so an editor started here opens
+        # in it. The launcher of a menu runs the window in the home
+        # directory. A file of its own program opens in its folder.
+        if (
+            found.own_program
+            or self.remote_on
+            or not file.is_relative_to(self.session.path)
+        ):
+            folder = file.parent
+        else:
+            folder = self.session.path
         try:
-            words = editor.command(self.editor, file, line)
-            # Start in the folder of the tree, so an editor started here
-            # opens in it. The launcher of a menu runs the window in the
-            # home directory.
-            if self.remote_on or not file.is_relative_to(self.session.path):
-                folder = file.parent
-            else:
-                folder = self.session.path
-            self._start(words, file, folder)
+            self._start(plan.words, file, folder)
         except editor.EditorError as exc:
             ui.notify(str(exc), type="negative", multi_line=True)
 

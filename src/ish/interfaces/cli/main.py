@@ -19,12 +19,13 @@ from ish import bootstrap
 from ish.application.answer import FOLLOWING, Answer, AnswerStep
 from ish.domain.chunk import Chunk
 from ish.interfaces.busy import ProgressLine, Ticker
+from ish.interfaces.cli import actions
 from ish.interfaces.cli.args import CHAT, INDEX, LIST, LISTED, CliArgs
 from ish.interfaces.format import (
     SourceList,
     answer_footer,
+    answer_text,
     answer_usage,
-    format_answer,
     format_brief,
     format_selection,
     format_usage,
@@ -135,6 +136,7 @@ def _run_ask(args: CliArgs) -> int:
                 url=args.overrides["remote"],
                 config=args.overrides.get(CONFIG_OPTION),
             ),
+            copy=args.copy,
         )
     line = ProgressLine()
     ticker = Ticker()
@@ -165,16 +167,21 @@ def _run_ask(args: CliArgs) -> int:
             footer=footer,
             sources=sources,
         )
-        keep_answer(
+        then = after_answer(
             args.settings,
             ish,
             args.query,
             answer,
             brief=args.brief,
+            copy=args.copy,
             follow_up=continue_line(
                 path=args.path, config=args.overrides.get(CONFIG_OPTION)
             ),
         )
+    if then == actions.GO_ON:
+        return _run_chat(replace(args, command=CHAT, query="", continue_chat=True))
+    if then == actions.STOPPED:
+        return 130
     return state if answer.covered else 2
 
 
@@ -224,12 +231,23 @@ def answered(
             session.files,
         )
         return answer, text, sources
+    text, _cited = answer_markdown(session, question, answer, brief=brief)
+    return answer, text, None
+
+
+def answer_markdown(
+    session: Session, question: str, answer: Answer, *, brief: bool
+) -> tuple[str, list[Chunk]]:
+    """Return the Markdown that a pipe gets of *answer*, and its sources by number.
+
+    A terminal numbers the sources the same way. A brief answer names
+    no source.
+    """
     if brief:
-        return answer, format_brief(answer), None
-    text = format_answer(
+        return format_brief(answer), []
+    return answer_text(
         answer, question, session.link, kind_of=session.kind_of, files=session.files
     )
-    return answer, text, None
 
 
 def _lists_by_file(settings: Settings) -> bool:
@@ -286,25 +304,42 @@ def hint(settings: Settings, line: str) -> None:
     sys.stderr.write(f"{line}\n")
 
 
-def keep_answer(
+def after_answer(
     settings: Settings,
     session: Session,
     question: str,
     answer: Answer,
     *,
     brief: bool,
+    copy: bool,
     follow_up: str,
-) -> None:
-    """Keep *answer* as a chat of one turn, and name the command that goes on.
+) -> str:
+    """Keep *answer*, copy it with *copy*, and wait for a key with ``ask_actions``.
 
-    ``ish ask`` and ``ish remote ask`` both keep their answer here, so
-    *follow_up* goes on with it as a chat. Show the hint only when the
-    store holds the answer.
+    ``ish ask`` and ``ish remote ask`` both end here, after the answer
+    shows. Keep the answer as a chat of one turn, so *follow_up* goes on
+    with it. Return ``actions.GO_ON`` when the person goes on in a chat,
+    which the caller starts, ``actions.STOPPED`` for Ctrl-C, and
+    ``actions.DONE`` otherwise. The line of the keys stands for the
+    ``Follow up:`` line, because ``c`` goes on at once. The ``Follow up:``
+    line comes last, after the line of a copy and after a wait that ends
+    with no chat, so the command stays on the screen for later. It shows
+    only when the store holds the answer.
     """
     from ish.interfaces import chat_log
 
-    if chat_log.keep_answer(session, question, answer, brief=brief):
+    kept = chat_log.keep_answer(session, question, answer, brief=brief)
+    waits = actions.offered(settings, brief=brief)
+    ended = actions.DONE
+    if copy or waits:
+        markdown, cited = answer_markdown(session, question, answer, brief=brief)
+        if copy:
+            actions.copy_answer(settings, markdown)
+        if waits:
+            ended = actions.wait(settings, session, markdown, cited, kept=kept)
+    if ended == actions.DONE and kept:
         hint(settings, f"Follow up: {follow_up}")
+    return ended
 
 
 def _names_a_server(args: CliArgs) -> bool:
