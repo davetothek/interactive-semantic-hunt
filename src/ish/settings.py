@@ -666,6 +666,38 @@ class Settings:
             metavar="NAME",
         ),
     )
+    tui_keymap: str = field(
+        default="standard",
+        metadata=_opt(
+            PICKER,
+            "Keys of the picker and the chat. standard moves with the arrows, "
+            "ctrl+n and ctrl+p, and ctrl+j and ctrl+k. vim adds a normal mode "
+            "on Esc, with j, k, gg, G, o, yy, and q.",
+            choices=["standard", "vim"],
+            commands=("pick", "chat", REMOTE_CHAT),
+        ),
+    )
+    tui_preview: bool = field(
+        default=True,
+        metadata=_opt(
+            PICKER,
+            "Show the preview of the picker at the start. alt+p shows or "
+            "hides it while the picker runs.",
+            action="boolean_optional",
+            commands=("pick",),
+        ),
+    )
+    tui_group: str = field(
+        default="auto",
+        metadata=_opt(
+            PICKER,
+            "List the results of the picker grouped by file or flat at the "
+            "start. auto groups them at 120 columns and more. ctrl+g changes it "
+            "while the picker runs.",
+            choices=["auto", "grouped", "flat"],
+            commands=("pick",),
+        ),
+    )
     gui_theme: str = field(
         default="system",
         metadata=_opt(

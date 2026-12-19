@@ -4,8 +4,6 @@ A fake session answers each question from one chunk, so no model runs.
 """
 
 import asyncio
-import json
-import subprocess
 import threading
 from contextlib import nullcontext
 from dataclasses import replace
@@ -14,6 +12,7 @@ from typing import Any
 
 import pytest
 from textual.containers import VerticalScroll
+from textual.content import Content
 from textual.widgets import (
     Collapsible,
     Input,
@@ -26,159 +25,34 @@ from textual.widgets import (
 from ish.application.answer import (
     SEARCHING,
     Answer,
-    AnswerBlock,
     AnswerPart,
     AnswerStep,
 )
-from ish.application.files import Files
 from ish.application.filters import Filters
-from ish.application.ports.language_model import LanguageModelError
 from ish.domain.chunk import Chunk
 from ish.domain.location import SlideRange
 from ish.interfaces.copies import NO_TEXT
 from ish.interfaces.editor import EditorError
-from ish.interfaces.python.api import Ish, Reach
-from ish.interfaces.python.remote import RemoteIsh
-from ish.interfaces.tui.chat import ChatApp
+from ish.interfaces.python.api import Reach
+from ish.interfaces.tui.chat import ChatApp, CitedParagraph
+from ish.interfaces.tui.frame import StatusLine
+from ish.interfaces.tui.source import Source
 from ish.settings import Settings, user_config_path
-
-WATCHDOG = Chunk(Path("docs/boot.md"), "", "section", "markdown", "Watchdog", 1, 3)
-
-
-class Session:
-    """Answer each question from one chunk, and record what was asked."""
-
-    def __init__(self, chunk: Chunk = WATCHDOG, *, remote: bool = False) -> None:
-        self.chunk = chunk
-        # A session of a server shows and opens the text it sent.
-        self.remote = remote
-        self.settings = Settings()
-        self.files = Files()
-        self.asked: list[tuple[str, bool]] = []
-        self.failure: BaseException | None = None
-        self.no_model = False
-        self.texts: dict[Chunk, str] = {}
-        self.stream = False
-        self.narrowed: list[dict] = []
-        # The model each question asked for, empty for the default.
-        self.models_used: list[str] = []
-        self.listing_fails = False
-
-    def prepare(self, brief: bool = False) -> None:
-        if self.no_model:
-            raise LanguageModelError("No language model is set.")
-
-    def models(self) -> tuple[str, ...]:
-        if self.no_model:
-            raise LanguageModelError("No language model is set.")
-        return ("sonnet", "haiku")
-
-    def ask(self, question: str, *, brief: bool = False, reading=None, **kw) -> Answer:
-        self.asked.append((question, brief))
-        self.models_used.append(reading.model if reading else "")
-        self.narrowed.append(
-            {k: v for k, v in kw.items() if k in ("type", "label", "lang", "under")}
-        )
-        if kw.get("on_step"):
-            kw["on_step"](AnswerStep(SEARCHING))
-        if self.failure is not None:
-            failure, self.failure = self.failure, None
-            raise failure
-        part = AnswerPart("The watchdog resets the board.", (self.chunk,))
-        blocks: tuple[AnswerBlock, ...] = ()
-        if self.stream and not brief:
-            blocks = (AnswerBlock("prose", parts=(part,)),)
-            kw["on_block"](blocks[0])
-        return Answer(parts=(part,), covered=True, sources=(self.chunk,), blocks=blocks)
-
-    # No test keeps a chat unless it gives a store.
-    place = "/tree"
-
-    def chat_store(self):
-        return None
-
-    def reach(self) -> Reach:
-        return getattr(self, "reached", Reach())
-
-    def query_for(self, question: str, history: str) -> str:
-        return f"the watchdog: {question}"
-
-    def kind_of(self, chunk: Chunk) -> str:
-        return "doc"
-
-    def text_of(self, chunk: Chunk) -> str | None:
-        return self.texts.get(chunk)
-
-    def entries(self, kind: str) -> list[dict]:
-        return self.listing(kind, stored=True)
-
-    # Show and open a source as the real session of each place does.
-    _sent = RemoteIsh._sent
-
-    def preview(self, chunk: Chunk, sent: str | None = None) -> str:
-        return (RemoteIsh if self.remote else Ish).preview(self, chunk, sent)  # type: ignore[arg-type]
-
-    def opening(self, chunk: Chunk, sent: str | None = None):
-        return (RemoteIsh if self.remote else Ish).opening(self, chunk, sent)  # type: ignore[arg-type]
-
-    def listing(self, kind: str, stored: bool = False) -> list[dict]:
-        if self.listing_fails:
-            raise RuntimeError("no index")
-        names = {"types": ["code", "doc"], "labels": ["hwe", "sys"]}[kind]
-        return [{"name": name, "chunks": 1} for name in names]
-
-
-class Server(Session):
-    """A server lists its types and labels as the JSON of its list tool."""
-
-    def __init__(self, chunk: Chunk = WATCHDOG) -> None:
-        super().__init__(chunk, remote=True)
-
-    def entries(self, kind: str) -> list[dict]:
-        return json.loads(self.listing(kind))["entries"]
-
-    def listing(self, kind: str, stored: bool = False) -> str:  # type: ignore[override]
-        names = {"types": ["spec"], "labels": ["specs"]}[kind]
-        entries = [{"name": name, "chunks": 3} for name in names]
-        return json.dumps({"kind": kind, "entries": entries})
+from tests.unit.interfaces.tui.fakes import (
+    WATCHDOG,
+    Editor,
+    Server,
+    Session,
+    ask,
+    lines,
+    listed,
+    replies,
+)
 
 
 def run(body) -> None:
     """Run one async body. The suite has no asyncio plugin."""
     asyncio.run(body())
-
-
-async def ask(app: ChatApp, pilot, line: str, replies: int) -> None:
-    """Type *line*, and wait until the chat shows *replies* replies."""
-    field = app.query_one("#question", Input)
-    for _ in range(200):
-        if not app.answering:
-            break
-        await asyncio.sleep(0.02)
-    field.value = line
-    await pilot.press("enter")
-    for _ in range(200):
-        shown = [m.source for m in app.query(Markdown)]
-        if len(shown) >= replies and not shown[-1].startswith("*"):
-            if not app.answering:
-                return
-        await asyncio.sleep(0.02)
-    raise AssertionError(f"no reply to {line!r}: {shown}")
-
-
-def replies(app: ChatApp) -> list[str]:
-    return [m.source for m in app.query(Markdown)]
-
-
-def lines(app: ChatApp, selector: str) -> list[str]:
-    return [str(s.content) for s in app.query(selector).results(Static)]
-
-
-def listed(app: ChatApp) -> list[str]:
-    sources = app.query_one("#sources", OptionList)
-    return [
-        str(sources.get_option_at_index(i).prompt) for i in range(sources.option_count)
-    ]
 
 
 class TestReplies:
@@ -190,7 +64,10 @@ class TestReplies:
                 (reply,) = replies(app)
                 assert "The watchdog resets the board. [1]" in reply
                 assert "boot.md" not in reply
-                assert listed(app) == ["what resets the board?", "[1] docs/boot.md:1-3"]
+                assert listed(app) == [
+                    "what resets the board?",
+                    "[1] Watchdog docs/boot.md:1-3 doc",
+                ]
                 assert "what resets the board?" in lines(app, ".question")
 
         run(body)
@@ -331,9 +208,9 @@ class TestSteering:
                 assert len(replies(app)) == 2
                 assert listed(app) == [
                     "first",
-                    "[1] docs/boot.md:1-3",
+                    "[1] Watchdog docs/boot.md:1-3 doc",
                     "why?",
-                    "[1] docs/boot.md:1-3",
+                    "[1] Watchdog docs/boot.md:1-3 doc",
                 ]
                 assert len(app.conversation.chat.turns) == 2
 
@@ -356,7 +233,7 @@ class TestSteering:
                 assert len(replies(app)) == 1
                 assert lines(app, ".question")[0] == "why?"
                 assert "/more" not in lines(app, ".question")
-                assert listed(app) == ["why?", "[1] docs/boot.md:1-3"]
+                assert listed(app) == ["why?", "[1] Watchdog docs/boot.md:1-3 doc"]
                 assert len(app.conversation.chat.turns) == 1
 
         run(body)
@@ -582,9 +459,15 @@ class TestSources:
             app = ChatApp(Session(chunk))
             async with app.run_test() as pilot:
                 await self.marked(app, pilot)
-                title = app.query_one("#source-title", Static).content
-                assert str(title).endswith("boot.md:1-3 · markdown")
+                preview = app.query_one("#preview", Static)
+                assert str(preview.border_title).endswith("boot.md:1-3 · markdown")
+                assert preview.border_subtitle == "Watchdog"
                 assert "resets the board" in app.text_of(chunk)
+                # The preview reads its text as the picker does, from line 1.
+                shown = preview.content
+                assert isinstance(shown, Source)
+                assert shown.first == 1
+                assert shown.plain(40)[2].endswith("It resets the board.")
                 app.action_cycle_theme()
                 app.query_one("#sources", OptionList).highlighted = 0
                 await pilot.pause()
@@ -619,15 +502,47 @@ class TestSources:
 
         run(body)
 
-    def test_the_list_folds_away(self) -> None:
+    def test_ctrl_s_grows_the_list_and_shows_the_marked_source(self) -> None:
         async def body() -> None:
             app = ChatApp(Session())
-            async with app.run_test():
-                box = app.query_one("#sources-box", Collapsible)
-                app.action_toggle_sources()
-                assert box.collapsed
-                app.action_toggle_sources()
-                assert not box.collapsed
+            async with app.run_test(size=(80, 30)) as pilot:
+                await ask(app, pilot, "why?", 1)
+                listed_rows = app.query_one("#sources", OptionList)
+                preview = app.query_one("#preview", Static)
+                await pilot.pause()
+                assert listed_rows.styles.max_height.value == 3
+                assert preview.display is False
+                assert "^s sources" in str(app.query_one("#keys", Static).content)
+                await pilot.press("ctrl+s")
+                await pilot.pause()
+                assert app.grown
+                assert listed_rows.styles.max_height.value == 12
+                assert preview.display is True
+                assert preview.region.height > 3
+                assert "^s fewer" in str(app.query_one("#keys", Static).content)
+                await pilot.press("ctrl+s")
+                await pilot.pause()
+                assert listed_rows.styles.max_height.value == 3
+                assert preview.display is False
+
+        run(body)
+
+    def test_a_reply_marks_its_first_source_and_shows_it_in_the_short_list(
+        self,
+    ) -> None:
+        async def body() -> None:
+            app = ChatApp(Session())
+            async with app.run_test(size=(80, 30)) as pilot:
+                await ask(app, pilot, "why?", 1)
+                await ask(app, pilot, "and then?", 2)
+                await pilot.pause()
+                listed_rows = app.query_one("#sources", OptionList)
+                # The question of the newest reply, then its source.
+                assert listed_rows.highlighted == 3
+                # As far down as the list scrolls: the newest source shows.
+                assert listed_rows.scroll_offset.y == listed_rows.max_scroll_y == 1
+                box = app.query_one("#sources-box")
+                assert box.border_subtitle == "1 cited"
 
         run(body)
 
@@ -691,18 +606,6 @@ class TestSources:
         monkeypatch.chdir(tmp_path)
         app = ChatApp(Session())
         assert app._themes.tree == tmp_path
-
-
-class Editor:
-    def __init__(self, error: Exception | None = None) -> None:
-        self.error = error
-        self.calls: list[list[str]] = []
-
-    def __call__(self, words, **_kw) -> subprocess.CompletedProcess:
-        if self.error is not None:
-            raise self.error
-        self.calls.append(words)
-        return subprocess.CompletedProcess(words, 0)
 
 
 class TestOpen:
@@ -957,7 +860,7 @@ class TestPanes:
             app = ChatApp(Session())
             async with app.run_test(size=(120, 40)) as pilot:
                 await pilot.press("alt+right")
-                assert app.side_percent == 39
+                assert app.side_percent == 55
                 for _ in range(20):
                     app.action_side(5)
                 assert app.side_percent == 70
@@ -986,39 +889,119 @@ class TestPreviewLanguage:
                 await ask(app, pilot, "why?", 1)
                 app.query_one("#sources", OptionList).highlighted = 1
                 await pilot.pause()
-                title = str(app.query_one("#source-title", Static).content)
-                assert title == "spec/wdt.adoc:1-3 · asciidoc"
-                preview = app.query_one("#preview", Static).content
-                assert preview.lexer.name == "Markdown"
+                preview = app.query_one("#preview", Static)
+                assert preview.border_title == "spec/wdt.adoc:1-3 · asciidoc"
+                assert preview.content.syntax.lexer.name == "Markdown"
 
         run(body)
 
 
-class TestDrag:
-    def test_dragging_the_dividers_resizes_the_panes(self) -> None:
+def status_of(app: ChatApp) -> str:
+    return app.query_one(StatusLine).render().plain
+
+
+def with_model(session: Session) -> Session:
+    session.settings = replace(session.settings, answer_model="sonnet")
+    return session
+
+
+class TestTheLayout:
+    """The chat fits 80 columns, and stands its panes side by side from 120."""
+
+    def test_at_80_columns_the_boxes_stand_one_above_the_other(self) -> None:
+        async def body() -> None:
+            app = ChatApp(with_model(Session()))
+            async with app.run_test(size=(80, 30)) as pilot:
+                assert status_of(app).startswith("ish chat  a new chat")
+                await ask(app, pilot, "what resets the board?", 1)
+                await pilot.pause()
+                status = status_of(app)
+                assert status.startswith("ish chat  what resets the board?")
+                assert status.endswith("this machine · sonnet")
+                chat = app.query_one("#messages").region
+                sources = app.query_one("#sources-box").region
+                field = app.query_one("#ask-box").region
+                keys = app.query_one("#keys").region
+                assert not app.query_one("#main").has_class("wide")
+                assert chat.width == sources.width == field.width == 80
+                assert chat.bottom <= sources.y < sources.bottom <= field.y
+                assert (field.height, keys.y) == (3, 29)
+                assert app.query_one("#preview").display is False
+                assert app.query_one("#messages").border_title == "Chat"
+                assert app.query_one("#ask-box").border_title == "Ask"
+                assert app.query_one("#ask-box").border_subtitle == "↵ send"
+                bar = str(app.query_one("#keys", Static).content)
+                assert bar.startswith("↵ send  ^s sources  ^o open")
+                assert lines(app, ".who") == ["you", "ish"]
+
+        run(body)
+
+    def test_a_citation_shows_in_the_accent(self) -> None:
         async def body() -> None:
             app = ChatApp(Session())
-            async with app.run_test(size=(100, 40)) as pilot:
-                side = app.query_one("#side-divider")
-                # Each divider draws a line as long as itself.
-                assert str(side.render()) == "\n".join("│" * side.size.height)
-                assert side.size.height > 1
-                along = app.query_one("#list-divider")
-                assert str(along.render()) == "─" * along.size.width
-                await pilot.mouse_down(side)
-                await pilot.hover(side, offset=(-20, 0))
-                await pilot.mouse_up(side)
-                assert app.side_percent > 34
-                listed = app.query_one("#list-divider")
-                before = app.list_lines
-                await pilot.mouse_down(listed)
-                await pilot.hover(listed, offset=(0, 6))
-                await pilot.mouse_up(listed)
-                assert app.list_lines != before
-                # A move with no button down changes nothing.
-                held = app.side_percent
-                await pilot.hover(side, offset=(-5, 0))
-                assert app.side_percent == held
+            async with app.run_test(size=(80, 30)) as pilot:
+                await ask(app, pilot, "why?", 1)
+                await pilot.pause()
+                (paragraph,) = app.query(CitedParagraph)
+                content = paragraph.content
+                assert isinstance(content, Content)
+                cited = [
+                    content.plain[span.start : span.end]
+                    for span in content.spans
+                    if span.style == "bold $accent"
+                ]
+                assert cited == ["[1]"]
+
+        run(body)
+
+    def test_at_120_columns_the_sources_stand_beside_the_chat(self) -> None:
+        async def body() -> None:
+            app = ChatApp(Session())
+            async with app.run_test(size=(120, 32)) as pilot:
+                await ask(app, pilot, "why?", 1)
+                await pilot.pause()
+                chat = app.query_one("#messages").region
+                side = app.query_one("#side").region
+                preview = app.query_one("#preview")
+                assert app.query_one("#main").has_class("wide")
+                assert chat.right <= side.x
+                assert side.width == 60
+                assert preview.display is True
+                assert preview.region.y > app.query_one("#sources-box").region.y
+                # The sources go below the chat again on a narrow terminal.
+                await pilot.resize_terminal(80, 30)
+                await pilot.pause()
+                assert not app.query_one("#main").has_class("wide")
+                assert app.query_one("#side").region.width == 80
+
+        run(body)
+
+    def test_a_chat_of_a_server_names_its_host(self) -> None:
+        session = Server()
+        session.place = "https://ish.example.com/mcp"
+
+        async def body() -> None:
+            app = ChatApp(session)
+            async with app.run_test(size=(80, 30)):
+                assert status_of(app).endswith("ish.example.com · no model")
+
+        run(body)
+
+    def test_the_status_line_names_the_model_of_model(self) -> None:
+        async def body() -> None:
+            app = ChatApp(with_model(Session()))
+            async with app.run_test(size=(80, 30)) as pilot:
+                await typed(app, pilot, "/model haiku")
+                assert status_of(app).endswith("this machine · haiku")
+
+        run(body)
+
+    def test_a_filter_of_the_chat_shows_on_the_ask_box(self) -> None:
+        async def body() -> None:
+            app = ChatApp(Session(), narrowing={"type": ["doc"]})
+            async with app.run_test(size=(80, 30)):
+                box = app.query_one("#ask-box")
+                assert box.border_subtitle == "type:doc · ↵ send"
 
         run(body)
 
@@ -1166,7 +1149,7 @@ class TestTheWindowWhileAnAnswerGathers:
                 # The app handles a resize and a key while the answer gathers.
                 await pilot.resize_terminal(80, 24)
                 await pilot.press("alt+right")
-                assert app.side_percent == 39
+                assert app.side_percent == 55
                 field.value = "and then?"
                 await pilot.press("enter")
                 assert field.value == "and then?"

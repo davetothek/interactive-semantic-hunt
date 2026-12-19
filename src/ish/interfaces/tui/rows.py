@@ -259,6 +259,51 @@ def group_heading(shown: Path, count: int) -> Callable[[int], Content]:
     return lay
 
 
+def source_line(
+    number: int, name: str, where: str, kind: str, name_width: int
+) -> Callable[[int], Content]:
+    """Return the layout of one source of a reply in the list of the chat.
+
+    The line starts with one blank cell for the bar of the highlighted
+    row, then the number the reply cites, the name, and the place. What
+    the source holds, such as code or doc, sits at the right end. The
+    name column takes *name_width* cells, and at most two fifths of the
+    line.
+    """
+
+    def lay(width: int) -> Content:
+        head = [
+            Content(" "),
+            Content.styled(f"[{number}]", "bold $accent"),
+            Content(" "),
+        ]
+        tail = [Content(" "), Content.styled(kind, QUIET)] if kind else []
+        rest = width - sum(p.cell_length for p in head + tail)
+        if rest < NAME_CELLS:
+            rest += sum(p.cell_length for p in tail)
+            tail = []
+        named = min(name_width, max(NAME_CELLS, rest * 2 // 5), rest)
+        place = rest - named - 2
+        if place < PLACE_CELLS:
+            named, place = rest, 0
+        body = [fit(Content(name), named)]
+        if place:
+            shown = Content.styled(cut_left(where, place), QUIET)
+            body += [Content("  "), fit(shown, place)]
+        return fit(Content.assemble(*head, *body, *tail), width)
+
+    return lay
+
+
+def question_heading(question: str) -> Callable[[int], Content]:
+    """Return the layout of a question above its sources in the list of the chat."""
+
+    def lay(width: int) -> Content:
+        return fit(Content.styled(question, "bold $text-muted"), width)
+
+    return lay
+
+
 def spread(left: Content, right: Content, width: int) -> Content:
     """Return *left* and *right* at the two ends of *width* cells.
 

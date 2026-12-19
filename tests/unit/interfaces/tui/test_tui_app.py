@@ -10,7 +10,6 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
 
@@ -20,13 +19,11 @@ from textual.binding import Binding
 from textual.filter import Monochrome, NoColor
 from textual.widgets import Input, OptionList, Static
 
-from ish.application.categories import by_language
 from ish.application.files import Files
-from ish.application.filters import Filters, build_result_filter, parse_query
+from ish.application.filters import Filters
 from ish.application.progress import EMBED, Progress
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
-from ish.interfaces import completion
 from ish.interfaces.palettes import InkStyle, PaperStyle
 from ish.interfaces.python.api import Reach
 from ish.interfaces.tui import app as tui_app
@@ -35,127 +32,21 @@ from ish.interfaces.tui.app import _home as app_home
 from ish.interfaces.tui.source import Source
 from ish.interfaces.tui.theme import DARK_SYNTAX, LIGHT_SYNTAX
 from ish.settings import Settings, user_config_path
-
-# What the registered languages hold, the way the real session reads it
-# off the registry and hands it to the filter.
-HOLDS = by_language({"markdown": "doc", "python": "code"})
-
-# Long enough to clear the 200 ms debounce in do_search.
-SETTLE = 0.45
-
-
-def chunk(symbol: str, language: str = "python", line: int = 1) -> Chunk:
-    return Chunk(
-        path=Path("src/mod.py"),
-        text=f"def {symbol}():\n    pass\n",
-        kind="function",
-        language=language,
-        symbol=symbol,
-        start_line=line,
-        end_line=line + 1,
-    )
-
-
-class FakeSession:
-    """Stand in for the Ish session.
-
-    Resolve filters the way the session does, with the real parser and
-    filter builder, so the interface is tested against the contract it
-    relies on rather than a copy of it.
-    """
-
-    def __init__(
-        self,
-        chunks: Sequence[Chunk] | None = None,
-        fail: str = "",
-        filters: Filters | None = None,
-        settings: Settings | None = None,
-    ) -> None:
-        self.settings = settings or Settings()
-        if chunks is None:
-            chunks = [chunk("alpha"), chunk("beta", line=5)]
-        self._chunks = list(chunks)
-        self._fail = fail
-        self._configured = filters or Filters()
-        self.queries: list[str] = []
-        self.parsed: dict[str, str] = {}
-        self.files = Files()
-        self.missing: str | None = None
-        self.beside = False
-
-    def refresh(self, on_progress=None) -> int:
-        if on_progress is not None:
-            on_progress(Progress(EMBED, done=1, total=2))
-        if self._fail:
-            raise RuntimeError(self._fail)
-        return len(self._chunks)
-
-    def reach(self) -> Reach:
-        return Reach(self.missing, self.missing is not None and self.beside)
-
-    def filters_of(self, query: str = "") -> Filters:
-        _text, typed = parse_query(query)
-        return typed.or_else(self._configured)
-
-    def search(self, query: str, limit: int = 5) -> list[Match]:
-        text, _typed = parse_query(query)
-        keep = build_result_filter(self.filters_of(query), HOLDS)
-        self.queries.append(text)
-        chosen = [
-            c
-            for c in self._chunks
-            if text.lower() in (c.symbol or "").lower() and (keep is None or keep(c))
-        ]
-        return [Match(c, 0.91) for c in chosen[:limit]]
-
-    def chunks(self, query: str = "", stored: bool = False) -> list[Chunk]:
-        # Nothing was stored before this run. The tests that need a
-        # stored index bring a session of their own.
-        if stored:
-            return []
-        keep = build_result_filter(self.filters_of(query), HOLDS)
-        return [c for c in self._chunks if keep is None or keep(c)]
-
-    def complete(self, text: str) -> str:
-        return completion.complete(text, Settings(), Path("."))
-
-    def candidates(self, text: str) -> list[str]:
-        return completion.candidates(text, Settings(), Path("."))
-
-    def warm(self) -> None:
-        return None
-
-    def text_of(self, chunk: Chunk) -> str | None:
-        return self.parsed.get(chunk.symbol or "")
-
-    def close(self) -> None:
-        return None
+from tests.unit.interfaces.tui.fakes import (
+    SETTLE,
+    FakeSession,
+    _ready,
+    _until,
+    chunk,
+    row_text,
+    status_text,
+    two_files,
+)
 
 
 def run(coro):
     """Run one async body. The suite has no asyncio plugin."""
     return asyncio.run(coro)
-
-
-async def _ready(app: IshApp, pilot, timeout: float = 5.0) -> None:
-    """Wait for the background index worker to finish."""
-    waited = 0.0
-    while waited < timeout:
-        await asyncio.sleep(0.02)
-        waited += 0.02
-        if app._index_ready:
-            return
-    raise AssertionError("index never became ready")
-
-
-async def _until(condition: Callable[[], object], timeout: float = 5.0) -> None:
-    """Wait until *condition* holds. Fail after *timeout* seconds."""
-    waited = 0.0
-    while not condition():
-        if waited >= timeout:
-            raise AssertionError("the condition never held")
-        await asyncio.sleep(0.02)
-        waited += 0.02
 
 
 class HeldDebounce:
@@ -225,11 +116,6 @@ def preview_text(app: IshApp) -> str:
     return str(content)
 
 
-def row_text(app: IshApp, row: int, width: int = 76) -> str:
-    """Read row *row* of the result list as plain text, at *width* cells."""
-    return app.query_one(OptionList).get_option_at_index(row).prompt.plain(width)
-
-
 def count_of(app: IshApp) -> str:
     """Read the count and time of a search, on the border of the query box."""
     return app.query_one("#search-box").border_subtitle or ""
@@ -239,11 +125,6 @@ def filters_shown(app: IshApp) -> str:
     """Read the filters beside the query, or nothing when none shows."""
     chip = app.query_one("#filters", Static)
     return str(chip.content) if chip.display else ""
-
-
-def status_text(app: IshApp) -> str:
-    """Read the status line at the top as plain text."""
-    return app.query_one(StatusLine).render().plain
 
 
 class TestStartup:
@@ -1360,7 +1241,7 @@ class TestAMessageAfterTheWindowClosed:
                 await app.query_one(StatusLine).remove()
                 await app.query_one("#keys", Static).remove()
                 app._show_status("Embedded 1 of 2 chunks")
-                app._show_keys()
+                app.show_keys()
                 assert not app.query(StatusLine)
 
         run(body())
@@ -2008,15 +1889,6 @@ class TestATreeBesideAnIndexedPlace:
                 assert app._index_ready is True
 
         run(body())
-
-
-def two_files() -> list[Chunk]:
-    """Return three chunks in two files, ranked so the files interleave."""
-    return [
-        chunk("alpha_one", line=1),
-        replace(chunk("alpha_two", line=3), path=Path("src/other.py")),
-        chunk("alpha_three", line=9),
-    ]
 
 
 def screen_line(widget, y: int) -> str:

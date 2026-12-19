@@ -19,8 +19,10 @@ from ish.interfaces.tui.rows import (
     kind_overrides,
     kind_tag,
     lines_of,
+    question_heading,
     result_line,
     score_bar,
+    source_line,
     spread,
 )
 
@@ -282,6 +284,35 @@ class TestSpread:
 
     def test_a_right_part_wider_than_the_line_is_cut(self) -> None:
         assert spread(Content("ab"), Content("wxyz"), 3).plain == "wx…"
+
+
+class TestTheSourceLine:
+    """A source of a reply in the chat: its number, name, place, and type."""
+
+    def lay(self, width: int, kind: str = "code") -> str:
+        where = "src/ish/application/ranking.py:41"
+        return source_line(1, "is_code_like", where, kind, 12)(width).plain
+
+    def test_each_part_shows_and_the_type_sits_at_the_end(self) -> None:
+        line = self.lay(60)
+        assert line.startswith(" [1] is_code_like  src/ish/application/ranking.py:41")
+        assert line.endswith(" code")
+        assert len(line) == 60
+
+    def test_the_place_is_cut_from_the_left(self) -> None:
+        assert self.lay(40) == " [1] is_code_like  …/ranking.py:41  code"
+
+    def test_a_narrow_line_gives_up_the_place_then_the_type(self) -> None:
+        assert self.lay(20) == " [1] is_code_l… code"
+        assert self.lay(14) == " [1] is_code_…"
+
+    def test_a_source_of_no_type_has_no_column(self) -> None:
+        line = self.lay(20, kind="")
+        assert line.startswith(" [1] is_code…  ")
+        assert not line.endswith("code")
+
+    def test_a_question_heads_its_sources(self) -> None:
+        assert question_heading("why does it reset?")(10).plain == "why does …"
 
 
 class TestTheRow:

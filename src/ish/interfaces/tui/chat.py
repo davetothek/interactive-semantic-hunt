@@ -1,15 +1,20 @@
-"""The chat of ``ish chat`` on a terminal: the replies, their sources, and a preview.
+"""The chat of ``ish chat`` on a terminal, laid out for 80 columns.
 
-The replies fill the left side. The right side holds the filters, the
-sources of each reply under its question, in a list that folds away, and
-the text of the marked source just below it, so a reply needs no list of
-its own. The chat is the ``Conversation`` the GUI holds too.
+From the top: a status line names the chat, the side it reads, and the
+model. The Chat box holds each question and its reply, with each citation
+``[n]`` in the accent. The Sources box lists the sources of each reply
+under its question, three rows at the start, and ``ctrl+s`` grows the
+list and shows the marked source below it. The Ask box holds the
+question field, and a key bar ends the window. From 120 columns the
+replies and the sources stand side by side, and the marked source shows
+below the list. The chat is the ``Conversation`` the GUI holds too.
 
-The Type and Label filters offer what the tree holds. A type or label of
-the command line starts ticked, and the person can untick it: each
-question asks with what is ticked when it is asked. The lists show the
-filters of the chat itself, so a tick and ``/type`` or ``/label`` change
-one state. The heading of the filters names them, ``/under`` too.
+The Type and Label filters offer what the tree holds, on ``ctrl+f``. A
+type or label of the command line starts ticked, and the person can
+untick it: each question asks with what is ticked when it is asked. The
+lists show the filters of the chat itself, so a tick and ``/type`` or
+``/label`` change one state. The heading of the filters names them,
+``/under`` too, and so does the border of the Ask box.
 
 ``/retry`` and ``/edit`` answer in place of the last turn, and the window
 shows the new turn in its place. ``/edit`` puts the last question in the
@@ -22,23 +27,23 @@ pipe gets the line mode of ``cli/chat.py``.
 
 import asyncio
 import os
+import re
 import subprocess
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 from rich.segment import Segment
-from rich.syntax import Syntax
-from textual.app import App, ComposeResult, SuspendNotSupported
+from textual import events
+from textual.app import ComposeResult, SuspendNotSupported
 from textual.binding import Binding
-from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.containers import Container, Horizontal, Vertical, VerticalScroll
+from textual.content import Content
 from textual.strip import Strip
 from textual.widget import Widget
 from textual.widgets import (
     Collapsible,
-    Footer,
-    Header,
     Input,
     Markdown,
     OptionList,
@@ -68,9 +73,20 @@ from ish.interfaces.conversation import (
     taken,
 )
 from ish.interfaces.editor import EditorError, launch, start
-from ish.interfaces.format import display_path, lexer_of, preview_title
+from ish.interfaces.format import display_path, lexer_of, preview_title, symbol_of
 from ish.interfaces.python.session import Session
-from ish.interfaces.tui.theme import ThemeKeeper, register_themes, syntax_theme
+from ish.interfaces.tui import frame
+from ish.interfaces.tui.frame import (
+    FRAME_CSS,
+    WIDE,
+    Framed,
+    ModalInput,
+    ResultList,
+    StatusLine,
+    mode_part,
+    side_of,
+)
+from ish.interfaces.tui.rows import Row, question_heading, source_line
 from ish.interfaces.worker import DaemonWorker
 
 PLACEHOLDER = "Ask about the files. /more for the full answer, /new to start again."
@@ -98,51 +114,46 @@ QUIT = ("/quit", ":q")
 # What the chat says to a new turn while a reply still runs.
 WAIT = "Wait for the reply to finish."
 
-# The width of the sidebar in percent of the screen, and its bounds.
-SIDE_PERCENT = 34
+# The width of the sources beside the replies, in percent of the screen,
+# and its bounds.
+SIDE_PERCENT = 50
 SIDE_BOUNDS = (20, 70)
 
-# The most lines the list of sources takes, and its bounds.
+# The rows of the list of sources at the start, the rows ctrl+s grows it
+# to, and the bounds of that.
+SHORT_LINES = 3
 LIST_LINES = 12
 LIST_BOUNDS = (3, 40)
 
+# A citation of a reply, as the chat writes it.
+CITATION = re.compile(r"\[\d+\]")
+
+# The keys the chat answers under each keymap, for F1.
+CHAT_KEYS = (
+    ("enter", "ask the question, or run a command"),
+    ("tab", "move between the question and the sources"),
+    ("ctrl+j, ctrl+k", "mark the next or the previous source"),
+    ("ctrl+o", "open the marked source"),
+    ("ctrl+s", "grow the list of sources and show the marked one, or shrink it"),
+    ("ctrl+f", "the Type and Label filters"),
+    ("ctrl+l", "the chats kept of this tree"),
+    ("ctrl+n", "start the chat again"),
+    ("alt+left, alt+right", "narrow or widen the sources, from 120 columns"),
+    ("alt+up, alt+down", "a shorter or a taller list of sources"),
+    ("ctrl+q", "end the chat"),
+)
+CHAT_STANDARD_KEYS = (("esc", "cancel /edit"),)
+CHAT_VIM_KEYS = (
+    ("j, k", "scroll the chat a line"),
+    ("gg, G", "the start or the end of the chat"),
+    ("ctrl+d, ctrl+u", "scroll the chat half a page"),
+    ("J, K", "mark the next or the previous source"),
+    ("]f, [f", "the sources of the next or the previous reply"),
+    ("o", "open the marked source"),
+    ("yy", "copy the last answer"),
+)
+
 Run = Callable[..., subprocess.CompletedProcess]
-
-
-class Divider(Static):
-    """A line the mouse drags to resize the panes on its two sides.
-
-    A divider across reports the column the mouse is at, and one along a
-    pane reports the row, each as a share of the screen.
-    """
-
-    def __init__(self, on_drag: Callable[[float], None], across: bool, **kw: Any):
-        super().__init__(**kw)
-        self._on_drag = on_drag
-        self._across = across
-        self._dragging = False
-
-    def render(self) -> str:
-        """Draw the line over the whole height or width of the divider."""
-        width, height = self.size
-        return "\n".join("│" * height) if self._across else "─" * width
-
-    def on_mouse_down(self, event: Any) -> None:
-        self._dragging = True
-        self.capture_mouse()
-        event.stop()
-
-    def on_mouse_move(self, event: Any) -> None:
-        if not self._dragging:
-            return
-        width, height = self.screen.size
-        where = event.screen_x / width if self._across else event.screen_y / height
-        self._on_drag(where)
-
-    def on_mouse_up(self, event: Any) -> None:
-        self._dragging = False
-        self.release_mouse()
-        event.stop()
 
 
 def failed_text(exc: Exception) -> str:
@@ -179,31 +190,55 @@ class TickList(SelectionList[str]):
         return Strip([Segment(mark, segments[1].style), *segments[3:]])
 
 
-class ChatApp(App[None]):
-    """A chat about the files of one session, with its sources beside it."""
+# The paragraph of Textual, which its package does not export by name.
+_PARAGRAPH: Any = Markdown.BLOCKS["paragraph_open"]
 
-    CSS = """
-    * {
-        scrollbar-size-vertical: 1;
-        scrollbar-size-horizontal: 1;
-        scrollbar-background: $background;
-        scrollbar-background-hover: $background;
-        scrollbar-background-active: $background;
-        scrollbar-color: $panel-lighten-2;
-        scrollbar-color-hover: $accent;
-        scrollbar-color-active: $accent;
-        scrollbar-corner-color: $background;
-    }
-    #main { height: 1fr; }
-    #talk { width: 1fr; }
+
+class CitedParagraph(_PARAGRAPH):
+    """A paragraph of a reply, with each citation ``[n]`` in the accent."""
+
+    def set_content(self, content: Content) -> None:
+        super().set_content(content.highlight_regex(CITATION, style="bold $accent"))
+
+
+class CitedMarkdown(Markdown):
+    """The Markdown of a reply, whose citations stand out from the text."""
+
+    BLOCKS = {**Markdown.BLOCKS, "paragraph_open": CitedParagraph}
+
+
+def said(who: str, widget: Widget) -> Horizontal:
+    """Return *widget* behind the name of who said it, ``you`` or ``ish``."""
+    return Horizontal(Static(who, classes=f"who {who}"), widget, classes="said")
+
+
+class ChatApp(Framed[None]):
+    """A chat about the files of one session, with its sources below it."""
+
+    CSS = (
+        FRAME_CSS
+        + """
+    #main { height: 1fr; layout: vertical; }
     #messages { height: 1fr; padding: 0 1; }
-    #messages Markdown { margin: 0 0 1 0; }
-    .question { color: $text-muted; text-style: bold; }
-    #side { width: 34%; padding: 0 1; }
-    #side-divider { width: 1; height: 1fr; color: $panel-lighten-2; }
-    #side-divider:hover, #list-divider:hover { color: $accent; }
-    #list-divider { height: 1; color: $panel-lighten-2; }
-    #sources { height: auto; max-height: 12; border: none; }
+    #turns { height: auto; min-height: 100%; }
+    .said { height: auto; }
+    .who { width: 5; color: $text-muted; text-style: bold; }
+    .who.ish { color: $accent; }
+    .said > .question, .said > Markdown { width: 1fr; }
+    #messages Markdown { margin: 0; padding: 0; }
+    .question { margin: 0 0 1 0; }
+    .aside { color: $text-muted; margin: 0 0 1 5; }
+    #side { height: auto; }
+    #sources-box { height: auto; }
+    #sources, #sources:focus {
+        height: auto;
+        max-height: 3;
+        border: none;
+        padding: 0;
+        background: $background;
+        background-tint: $background 0%;
+    }
+    #filters-box { height: auto; }
     #types, #labels { height: auto; max-height: 8; border: none; }
     /* A ticked box in the success color and bold, an unticked one dim, so
        the two differ in any theme, also one of the terminal colors. */
@@ -222,30 +257,47 @@ class ChatApp(App[None]):
         text-style: bold;
     }
     .filter-title { color: $text-muted; }
-    .usage { color: $text-muted; margin: 0 0 1 0; }
-    #source-title { color: $text-muted; height: 1; }
-    #preview-box { height: 1fr; }
-    Input { dock: bottom; }
+    #preview {
+        display: none;
+        height: 1fr;
+        padding: 0 1;
+        overflow-y: auto;
+    }
+    #side.grown { height: 2fr; }
+    #side.grown #preview { display: block; }
+    #main.wide { layout: horizontal; }
+    #main.wide #messages { width: 1fr; }
+    #main.wide #side { height: 1fr; }
+    #main.wide #preview { display: block; }
     """
+    )
 
-    # The command palette would shadow ctrl+p, as in the picker.
-    ENABLE_COMMAND_PALETTE = False
+    FIELD = "#question"
+    PREVIEW = "#preview"
+    KEY_HELP = CHAT_KEYS
+    STANDARD_HELP = CHAT_STANDARD_KEYS
+    VIM_HELP = CHAT_VIM_KEYS
 
-    BINDINGS = [
+    BINDINGS: ClassVar = [
         ("ctrl+q", "quit", "Quit"),
         ("ctrl+c", "interrupt", "Quit"),
         ("ctrl+n", "new_chat", "New chat"),
         ("ctrl+o", "open_source", "Open source"),
         ("ctrl+s", "toggle_sources", "Sources"),
         ("ctrl+f", "filters", "Filters"),
+        ("ctrl+l", "chats", "Chats"),
+        # Priority, because the question field deletes to its end with
+        # ctrl+k. A terminal sends ctrl+j as a line feed, which Textual
+        # reads as ctrl+j, and Enter as a carriage return.
+        Binding("ctrl+j", "aside(1)", "Next source", priority=True),
+        Binding("ctrl+k", "aside(-1)", "Previous source", priority=True),
         # alt and an arrow, because the question field moves by word with
         # ctrl and an arrow. Priority, so they work in every pane.
         Binding("alt+left", "side(-5)", "Narrower", priority=True),
         Binding("alt+right", "side(5)", "Wider", priority=True),
         Binding("alt+up", "list(-3)", "Shorter list", priority=True),
         Binding("alt+down", "list(3)", "Taller list", priority=True),
-        ("ctrl+t", "cycle_theme", "Theme"),
-        Binding("escape", "cancel_edit", "Cancel edit", show=False),
+        Binding("escape", "escape", "Cancel edit", show=False),
     ]
 
     def __init__(
@@ -269,11 +321,18 @@ class ChatApp(App[None]):
 
         *tree* is the path the settings of the chat were loaded from, and
         *config* the config file the command line named. The chat keeps
-        its theme against them. A chat of a server has no tree here, and
-        reads the configuration of the working directory.
+        its theme and writes an option against them. A chat of a server
+        has no tree here, and reads the configuration of the working
+        directory.
         """
-        super().__init__()
-        register_themes(self)
+        environ = os.environ if environ is None else environ
+        super().__init__(
+            session.settings,
+            tree or Path.cwd(),
+            theme=theme,
+            config=config,
+            environ=environ,
+        )
         # The kept chats that /chats listed last, which /resume numbers.
         self._listed: list[StoredChat] = []
         # The kept chat that the window goes on with when it opens, and
@@ -302,14 +361,6 @@ class ChatApp(App[None]):
         # The question and the reply of an answer that failed, which a new
         # turn for that question takes the place of.
         self._failed_shown: list[Widget] = []
-        self._wanted_theme = theme
-        self._environ = os.environ if environ is None else environ
-        self._themes = ThemeKeeper(
-            self, tree or Path.cwd(), named=config, environ=self._environ
-        )
-        # Why the theme could not be kept, for the caller to show after
-        # the chat has left the screen.
-        self.theme_failure = ""
         self._run = run
         # How the chat gives the terminal to an editor, and takes it back.
         self._leave = leave or self.suspend
@@ -326,16 +377,24 @@ class ChatApp(App[None]):
         # The size of the panes, which the person changes with keys.
         self.side_percent = SIDE_PERCENT
         self.list_lines = LIST_LINES
+        # Whether ctrl+s grew the list of sources, and shows the marked one.
+        self.grown = False
+        # Whether the terminal is wide enough for the panes side by side.
+        self._wide = False
+        # The first question of the chat, which names it, and the text of
+        # the last answer, which yy copies.
+        self._title = ""
+        self._answer = ""
 
     def compose(self) -> ComposeResult:
-        yield Header()
-        with Horizontal(id="main"):
-            with Vertical(id="talk"):
-                yield VerticalScroll(id="messages")
-                yield Input(placeholder=PLACEHOLDER, id="question")
-            yield Divider(self.drag_side, across=True, id="side-divider")
+        yield StatusLine(id="status")
+        with Container(id="main"):
+            with VerticalScroll(id="messages", classes="box"):
+                # At least as tall as the box, so a short chat starts at
+                # the top. The anchor of the box puts its end at the bottom.
+                yield Vertical(id="turns")
             with Vertical(id="side"):
-                # Folded: its heading names what is ticked.
+                # Hidden until ctrl+f. Its heading names what is ticked.
                 with Collapsible(title="Filters", collapsed=True, id="filters-box"):
                     filters = self.conversation.chat.filters
                     for name, title, widget in (
@@ -347,24 +406,33 @@ class ChatApp(App[None]):
                             *((value, value, True) for value in getattr(filters, name)),
                             id=widget,
                         )
-                with Collapsible(title="Sources", collapsed=False, id="sources-box"):
-                    yield OptionList(id="sources")
-                yield Divider(self.drag_list, across=False, id="list-divider")
-                yield Static("", id="source-title")
-                with VerticalScroll(id="preview-box"):
-                    yield Static("", id="preview")
-        yield Footer()
+                with Vertical(id="sources-box", classes="box"):
+                    yield ResultList(id="sources")
+                yield Static("", id="preview", classes="box")
+        with Horizontal(id="ask-box", classes="field"):
+            yield Static(self.modes.glyph, id="prompt")
+            yield ModalInput(placeholder=PLACEHOLDER, id="question")
+        yield Static("", id="keys")
 
     async def on_mount(self) -> None:
         """Take the theme of the settings, the question field, and a kept chat."""
-        if self._wanted_theme in self.available_themes:
-            self.theme = self._wanted_theme
-        self._themes.start()
+        self.take_theme()
+        messages = self.query_one("#messages", VerticalScroll)
+        messages.border_title = "Chat"
+        messages.border_subtitle = "^l chats"
+        sources = self.query_one("#sources-box")
+        sources.border_title = "Sources"
+        self.query_one("#preview", Static).border_title = "Source"
+        self.query_one("#ask-box").border_title = "Ask"
+        self.query_one("#filters-box").display = False
         self.query_one("#question", Input).focus()
         # Keep the end of the chat in view as a reply grows. A scroll of the
         # person lets go of it, and a scroll back to the end takes it again.
-        self.query_one("#messages", VerticalScroll).anchor()
+        messages.anchor()
+        self._fit(self.size.width)
+        self._lay_list()
         self._show_ticked()
+        self.show_keys()
         self.run_worker(self.load_filters(), exclusive=True, group="filters")
         if self._resumed is not None:
             await self.go_on(self._resumed)
@@ -375,6 +443,75 @@ class ChatApp(App[None]):
         """Let the threads go. They are daemons, so quitting never waits."""
         self._asker.stop()
         self._lister.stop()
+
+    def on_resize(self, event: events.Resize) -> None:
+        """Lay the panes out again for the new width of the terminal."""
+        self._fit(event.size.width)
+
+    def _fit(self, width: int) -> None:
+        """Stand the replies and the sources side by side at ``WIDE`` columns."""
+        self._wide = width >= WIDE
+        self.query_one("#main").set_class(self._wide, "wide")
+        side = self.query_one("#side", Vertical)
+        side.styles.width = f"{self.side_percent}%" if self._wide else None
+        self.show_status()
+
+    def _lay_list(self) -> None:
+        """Give the list of sources its rows, and show the marked source when grown."""
+        lines = self.list_lines if self.grown else SHORT_LINES
+        self.query_one("#sources", OptionList).styles.max_height = lines
+        self.query_one("#side", Vertical).set_class(self.grown, "grown")
+
+    def show_status(self) -> None:
+        """Write the status line: the chat, the side it reads, and the model."""
+        chat = self.conversation.chat
+        settings = self.session.settings
+        model = (
+            chat.model or settings.answer_model or settings.language_model or "no model"
+        )
+        left = Content.assemble(
+            ("ish chat", "bold $accent"),
+            "  ",
+            (
+                self._title or "a new chat",
+                "$foreground" if self._title else "$text-muted",
+            ),
+        )
+        right = Content.assemble(
+            "  ",
+            *mode_part(self.modes),
+            (side_of(self.session.place), "$accent"),
+            (f" · {model}", "$text-muted"),
+        )
+        self.query_one(StatusLine).show(left, right)
+
+    def show_keys(self) -> None:
+        """Write the key bar: each key the chat answers in its mode."""
+        if self.modes.normal:
+            keys = [
+                ("j/k", "scroll"),
+                ("J/K", "sources"),
+                ("o", "open"),
+                ("yy", "copy"),
+                ("i", "insert"),
+                ("?", "keys"),
+                ("q", "quit"),
+            ]
+        else:
+            keys = [
+                ("↵", "send"),
+                ("^s", "fewer" if self.grown else "sources"),
+                ("^o", "open"),
+                ("^n", "new"),
+                ("^l", "chats"),
+                ("^t", "theme"),
+                ("f1 ^/", "keys"),
+            ]
+        self.key_bar(keys)
+
+    def _turns(self) -> Vertical:
+        """Return the container of the questions and the replies."""
+        return self.query_one("#turns", Vertical)
 
     def _narrowing(self) -> dict[str, object]:
         """Return the filters of the next question that the chat does not hold."""
@@ -400,7 +537,7 @@ class ChatApp(App[None]):
         except Exception as exc:
             self.notify(f"Cannot fetch the types and labels: {exc}", severity="warning")
             return
-        for name, widget in (("type", "#types"), ("label", "#labels")):
+        for name, widget in TICK_LISTS:
             listed = self.query_one(widget, SelectionList)
             have = {
                 listed.get_option_at_index(i).value for i in range(listed.option_count)
@@ -420,9 +557,13 @@ class ChatApp(App[None]):
         self._show_ticked()
 
     def _show_ticked(self) -> None:
-        """Write the filters of the chat on the heading of the filters."""
-        box = self.query_one("#filters-box", Collapsible)
-        box.title = filters_line(self.conversation.chat.filters)
+        """Name the filters of the chat on their heading and on the Ask box."""
+        filters = self.conversation.chat.filters
+        self.query_one("#filters-box", Collapsible).title = filters_line(filters)
+        words = filters.words()
+        self.query_one("#ask-box").border_subtitle = (
+            f"{words} · ↵ send" if words else "↵ send"
+        )
 
     def _tick_filters(self) -> None:
         """Tick in each list what the filters of the chat hold, and nothing else.
@@ -446,51 +587,48 @@ class ChatApp(App[None]):
         self._show_ticked()
 
     def action_side(self, change: int) -> None:
-        """Widen the sidebar by *change* percent of the screen, or narrow it."""
+        """Widen the sources beside the replies by *change* percent, or narrow them.
+
+        A terminal narrower than ``WIDE`` shows the sources below the
+        replies, across the whole width, and keeps the share for later.
+        """
         low, high = SIDE_BOUNDS
         self.side_percent = max(low, min(high, self.side_percent + change))
-        self.query_one("#side", Vertical).styles.width = f"{self.side_percent}%"
+        self._fit(self.size.width)
 
     def action_list(self, change: int) -> None:
-        """Give the list of sources *change* more lines, or fewer."""
+        """Give the grown list of sources *change* more lines, or fewer."""
         low, high = LIST_BOUNDS
         self.list_lines = max(low, min(high, self.list_lines + change))
-        self.query_one("#sources", OptionList).styles.max_height = self.list_lines
-
-    def drag_side(self, where: float) -> None:
-        """Put the edge of the sidebar where the mouse is, as a share of the screen."""
-        self.action_side(round((1 - where) * 100) - self.side_percent)
-
-    def drag_list(self, where: float) -> None:
-        """Give the list of sources the rows above the mouse."""
-        listed = self.query_one("#sources", OptionList)
-        top = listed.region.y
-        rows = round(where * self.screen.size.height) - top
-        self.action_list(rows - self.list_lines)
+        self._lay_list()
 
     def action_filters(self) -> None:
-        """Open the filters, and move to the list of types, or fold them away."""
+        """Show the filters, and move to the list of types, or fold them away."""
         box = self.query_one("#filters-box", Collapsible)
         box.collapsed = not box.collapsed
+        box.display = not box.collapsed
         if not box.collapsed:
             self.query_one("#types", SelectionList).focus()
-
-    def exit(
-        self,
-        result: None = None,
-        return_code: int = 0,
-        message: Any | None = None,
-    ) -> None:
-        """Keep the theme the person chose, then end the chat.
-
-        ``theme_failure`` then holds why the theme could not be kept.
-        """
-        self.theme_failure = self._themes.keep()
-        super().exit(result, return_code, message)
 
     def action_interrupt(self) -> None:
         """End the chat as Ctrl-C ends a program, with the exit code 130."""
         self.exit(return_code=130)
+
+    def action_escape(self) -> None:
+        """Cancel an edit, and under the keymap vim, go to the normal mode or quit.
+
+        Esc of the insert mode goes to the normal mode, and Esc of the
+        normal mode quits. Under ``standard`` Esc cancels an edit. Esc on
+        the list of sources or the filters gives the focus back to the
+        question, in the normal mode under vim, and quits nothing.
+        """
+        if self.editing:
+            self.action_cancel_edit()
+        # In the normal mode the field takes Esc itself, and quits.
+        if self.modes.vim:
+            self.action_normal()
+        elif self.away_from_the_field():
+            self.query_one("#question", Input).focus()
 
     async def on_input_submitted(self, event: Input.Submitted) -> None:
         """Ask the question, or run the command, of the field.
@@ -515,6 +653,11 @@ class ChatApp(App[None]):
         conversation = self.conversation
         word, value = command_of(line)
         if editing and not line.startswith("/"):
+            if len(conversation.chat.turns) <= 1:
+                # The edit takes the place of the first question, which
+                # names the chat.
+                self._title = line
+                self.show_status()
             self._start_reply(
                 line,
                 lambda write, step: conversation.edit(line, write, step),
@@ -567,13 +710,14 @@ class ChatApp(App[None]):
     def steer(self, word: str, value: str) -> None:
         """Run the command *word* that steers the chat, and say what it set."""
         try:
-            said = self.conversation.steer(word, value)
+            said_now = self.conversation.steer(word, value)
         except (ValueError, LanguageModelError) as exc:
             self.notify(str(exc), severity="warning")
             return
         if word != "/model":
             self._tick_filters()
-        self.notify(said)
+        self.show_status()
+        self.notify(said_now)
 
     def _start_reply(
         self, asked: str, run: Callable[..., Any], *, turn: str = NEW
@@ -583,6 +727,9 @@ class ChatApp(App[None]):
         *turn* says how the reply stands to the last turn of the chat.
         """
         self.answering = True
+        if not self._title and not asked.startswith("/"):
+            self._title = asked
+            self.show_status()
         self.run_worker(self._reply(asked, run, turn), group="reply")
 
     async def _reply(self, asked: str, run: Callable[..., Any], turn: str) -> None:
@@ -601,11 +748,12 @@ class ChatApp(App[None]):
         a failed reply too, goes when a reply takes the place of that turn.
         """
         messages = self.query_one("#messages", VerticalScroll)
-        question = Static(asked, classes="question")
-        await messages.mount(question)
+        question = said("you", Static(asked, classes="question"))
+        await self._turns().mount(question)
         log = StepLog()
-        reply = Markdown(log.markdown())
-        await messages.mount(reply)
+        reply = CitedMarkdown(log.markdown())
+        shown_reply = said("ish", reply)
+        await self._turns().mount(shown_reply)
         # A question goes to the end, which also takes the anchor again.
         messages.scroll_end(animate=False)
         # The steps show, and their clock moves, until the first block.
@@ -624,7 +772,7 @@ class ChatApp(App[None]):
             self.call_from_thread(log.step, done)
 
         loop = asyncio.get_running_loop()
-        parts: list[Widget] = [question, reply]
+        parts: list[Widget] = [question, shown_reply]
         try:
             try:
                 answered = await self._asker.submit(loop, run, show, step)
@@ -641,13 +789,15 @@ class ChatApp(App[None]):
             return
         if answered.searched and answered.searched != (asked,):
             searched = Static(
-                f"Searched for: {' | '.join(answered.searched)}", classes="question"
+                f"Searched for: {' | '.join(answered.searched)}",
+                classes="question aside",
             )
-            await messages.mount(searched)
+            await self._turns().mount(searched)
             parts.append(searched)
         await reply.update(answered.shown)
-        usage = Static(answered.usage, classes="usage", markup=False)
-        await messages.mount(usage)
+        self._answer = answered.text
+        usage = Static(answered.usage, classes="usage aside", markup=False)
+        await self._turns().mount(usage)
         parts.append(usage)
         if turn == SAME:
             self._last_shown.extend(parts)
@@ -675,14 +825,31 @@ class ChatApp(App[None]):
         del self._sources[self._last_sources :]
 
     def _list_sources(self, asked: str, cited: list[Chunk]) -> None:
-        """Add the sources of one reply to the list, under its question."""
+        """Add the sources of one reply to the list, under its question.
+
+        Mark the first of them, so the newest sources are in view.
+        """
         listed = self.query_one("#sources", OptionList)
-        listed.add_option(Option(asked, disabled=True))
+        listed.add_option(Option(Row(question_heading(asked)), disabled=True))
         self._sources.append(None)
+        first = len(self._sources)
+        width = max((len(symbol_of(chunk)) for chunk in cited), default=0)
         for number, chunk in enumerate(cited, 1):
             shown = display_path(chunk.path, files=self.session.files, openable=False)
-            listed.add_option(Option(f"[{number}] {shown}{chunk.location.render()}"))
+            lay = source_line(
+                number,
+                symbol_of(chunk),
+                f"{shown}{chunk.location.render()}",
+                self.session.kind_of(chunk),
+                width,
+            )
+            listed.add_option(Option(Row(lay)))
             self._sources.append(chunk)
+        self.query_one("#sources-box").border_subtitle = f"{len(cited)} cited"
+        if cited:
+            listed.highlighted = first
+            # The short list then shows sources alone, its question above it.
+            self.call_after_refresh(listed.scroll_to, y=first, animate=False)
 
     def on_option_list_option_highlighted(
         self, event: OptionList.OptionHighlighted
@@ -709,16 +876,25 @@ class ChatApp(App[None]):
     def show_source(self, chunk: Chunk) -> None:
         """Show *chunk* in the preview, in the colors of the theme."""
         shown = display_path(chunk.path, files=self.session.files, openable=False)
-        self.query_one("#source-title", Static).update(preview_title(chunk, shown))
-        syntax = Syntax(
-            self.text_of(chunk),
-            lexer_of(chunk),
-            theme=syntax_theme(self),
-            line_numbers=True,
-            start_line=chunk.start_line,
-            word_wrap=True,
+        frame.show_source(
+            self,
+            self.query_one("#preview", Static),
+            title=preview_title(chunk, shown),
+            subtitle=symbol_of(chunk),
+            text=self.text_of(chunk),
+            lexer=lexer_of(chunk),
+            first=chunk.start_line,
+            top=self.view_top(chunk),
         )
-        self.query_one("#preview", Static).update(syntax)
+
+    def redraw_preview(self) -> None:
+        """Draw the marked source again, in the colors of the theme."""
+        chunk = self._marked(self.query_one("#sources", OptionList).highlighted)
+        if chunk is not None:
+            self.show_source(chunk)
+
+    def redraw_list(self) -> None:
+        """Draw nothing again. The list of sources shows no kind column."""
 
     async def show_kept(self) -> None:
         """List the chats kept of this tree, numbered for ``/resume N``."""
@@ -729,8 +905,12 @@ class ChatApp(App[None]):
         ]
         text = "\n".join(lines) if lines else "No chat of this tree is kept."
         messages = self.query_one("#messages", VerticalScroll)
-        await messages.mount(Static(text, classes="question"))
+        await self._turns().mount(Static(text, classes="question"))
         messages.scroll_end(animate=False)
+
+    async def action_chats(self) -> None:
+        """List the chats kept of this tree, as ``/chats`` does."""
+        await self.show_kept()
 
     async def resume(self, words: list[str]) -> None:
         """Go on with the chat that ``/resume N`` names, and show its turns."""
@@ -744,10 +924,14 @@ class ChatApp(App[None]):
     async def go_on(self, kept: StoredChat) -> None:
         """Go on with the chat *kept*, and show its turns as they were kept."""
         self.conversation.resume(kept)
+        self._title = kept.title
+        self.show_status()
         messages = self.query_one("#messages", VerticalScroll)
         for turn in kept.turns:
-            await messages.mount(Static(turn.question, classes="question"))
-            await messages.mount(Markdown(turn.answer))
+            await self._turns().mount(
+                said("you", Static(turn.question, classes="question"))
+            )
+            await self._turns().mount(said("ish", CitedMarkdown(turn.answer)))
         messages.scroll_end(animate=False)
 
     def action_new_chat(self) -> None:
@@ -756,31 +940,83 @@ class ChatApp(App[None]):
             self.notify(WAIT)
             return
         self.conversation.new()
-        self.query_one("#messages", VerticalScroll).remove_children()
+        self._turns().remove_children()
         self.query_one("#sources", OptionList).clear_options()
         self._sources.clear()
         self._last_shown = []
         self._last_sources = 0
         self._failed_shown = []
-        self.query_one("#source-title", Static).update("")
-        self.query_one("#preview", Static).update("")
+        self._title = ""
+        self._answer = ""
+        preview = self.query_one("#preview", Static)
+        preview.update("")
+        preview.border_title = "Source"
+        preview.border_subtitle = None
+        self.query_one("#sources-box").border_subtitle = None
+        self.show_status()
         self.notify("The chat starts again.")
 
     def action_toggle_sources(self) -> None:
-        """Fold the list of sources away, or open it again."""
-        box = self.query_one("#sources-box", Collapsible)
-        box.collapsed = not box.collapsed
+        """Grow the list of sources and show the marked one, or shrink it again."""
+        self.grown = not self.grown
+        self._lay_list()
+        self.show_keys()
 
-    def action_cycle_theme(self) -> None:
-        """Draw in the next registered theme, and draw the preview again.
+    def action_move(self, lines: int) -> None:
+        """Scroll the chat by *lines*."""
+        messages = self.query_one("#messages", VerticalScroll)
+        messages.scroll_relative(y=lines, animate=False, immediate=True)
 
-        The chat keeps the theme as it ends, so the next chat and picker
-        start in it.
-        """
-        self._themes.step()
-        chunk = self._marked(self.query_one("#sources", OptionList).highlighted)
-        if chunk is not None:
-            self.show_source(chunk)
+    def action_top(self) -> None:
+        """Scroll to the start of the chat."""
+        self.query_one("#messages", VerticalScroll).scroll_home(animate=False)
+
+    def action_bottom(self) -> None:
+        """Scroll to the end of the chat, which follows a reply again."""
+        self.query_one("#messages", VerticalScroll).scroll_end(animate=False)
+
+    def action_page(self, direction: int) -> None:
+        """Scroll the chat half its height."""
+        messages = self.query_one("#messages", VerticalScroll)
+        self.action_move(direction * max(1, messages.size.height // 2))
+
+    def action_aside(self, step: int) -> None:
+        """Mark the source *step* sources on, past the questions of the list."""
+        rows = [row for row, chunk in enumerate(self._sources) if chunk is not None]
+        if not rows:
+            return
+        listed = self.query_one("#sources", OptionList)
+        current = listed.highlighted
+        at = rows.index(current) if current in rows else 0
+        listed.highlighted = rows[max(0, min(len(rows) - 1, at + step))]
+
+    def action_file(self, step: int) -> None:
+        """Mark the first source of the next reply, or of the previous one."""
+        starts = [
+            row + 1
+            for row, chunk in enumerate(self._sources)
+            if chunk is None
+            and row + 1 < len(self._sources)
+            and self._sources[row + 1] is not None
+        ]
+        if not starts:
+            return
+        listed = self.query_one("#sources", OptionList)
+        current = listed.highlighted or 0
+        # The reply the marked source belongs to: the last start at or above it.
+        at = max((n for n, row in enumerate(starts) if row <= current), default=0)
+        listed.highlighted = starts[max(0, min(len(starts) - 1, at + step))]
+
+    def action_open(self) -> None:
+        """Open the marked source, as ctrl+o does."""
+        self.action_open_source()
+
+    def action_copy(self) -> None:
+        """Copy the last answer, as Markdown."""
+        if not self._answer:
+            self.notify("There is no answer yet. Ask a question first.")
+            return
+        self.copy(self._answer, "the answer")
 
     def action_open_source(self) -> None:
         """Open the marked source as ``editor.launch`` says, at its line.
