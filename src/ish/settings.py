@@ -705,10 +705,13 @@ class Settings:
         default="",
         metadata=_opt(
             WINDOW,
-            "Command the GUI opens a result with. Empty opens the file in "
-            "the default application of the system. {file} and {line} are "
-            "filled in, as in: code -g {file}:{line}, subl {file}:{line}, "
-            "or a script of your own such as ~/bin/edit {file} {line}.",
+            "Command that opens a source at its line, in the GUI, the chat, "
+            "and after an answer of ish ask. {file} and {line} are filled "
+            "in, as in: code -g {file}:{line}, subl {file}:{line}, or a "
+            "script of your own such as ~/bin/edit {file} {line}. Empty uses "
+            "$VISUAL or $EDITOR on a terminal, and the default application "
+            "of the system in the GUI.",
+            commands=("ask", "chat", REMOTE_ASK, REMOTE_CHAT),
             metavar="EDITOR",
         ),
     )
@@ -971,6 +974,17 @@ class Settings:
             ANSWERS,
             "Keep each chat on this machine, so you can read it again and go "
             "on with it: the last 200, for 90 days.",
+            action="boolean_optional",
+        ),
+    )
+    ask_actions: bool = field(
+        default=False,
+        metadata=_opt(
+            ANSWERS,
+            "After an answer on a terminal, wait for one key: c goes on in a "
+            "chat, o N opens source N, y copies the answer, and Enter ends. "
+            "A pipe never waits.",
+            commands=("ask", REMOTE_ASK),
             action="boolean_optional",
         ),
     )
