@@ -45,7 +45,7 @@ from ish.application.index import no_index
 from ish.application.named_sources import parse_abouts, parse_sources
 from ish.application.ports.chunk_source import Sources
 from ish.application.ports.index_catalog import IndexEntry
-from ish.application.ports.language_model import LanguageModel
+from ish.application.ports.language_model import LanguageModel, LanguageModelError
 from ish.application.ports.link import LinkResolver
 from ish.application.preview import Reader, load_text
 from ish.application.progress import ProgressCallback
@@ -114,6 +114,53 @@ def answer_parts(
         **checks(settings, model, reranker, brief),
         **given,
     }
+
+
+def model_names(
+    model: LanguageModel, reranker: LanguageModel | None
+) -> tuple[str, ...]:
+    """Return the models that an answer may use: *model* first, then the rerank model.
+
+    The settings name both models, on one backend that the allowlist
+    names, so a choice between them sends a text nowhere that the
+    settings do not send it already.
+    """
+    names = [model.model_name]
+    if reranker is not None and reranker.model_name not in names:
+        names.append(reranker.model_name)
+    return tuple(names)
+
+
+def chosen_model(
+    built: dict[bool, LanguageModel],
+    others: dict[tuple[bool, str], LanguageModel],
+    reranker: LanguageModel | None,
+    settings: Settings,
+    brief: bool,
+    name: str,
+    tree: Path | None = None,
+) -> LanguageModel:
+    """Return the model that writes an answer: the one *built* holds, or *name*.
+
+    Build the model *name* once into *others*, on the backend of the
+    settings, and only when ``model_names()`` gives it. Raise
+    ``LanguageModelError`` for another name. Both sessions call it, so a
+    chat chooses a model the same way on this machine and for a server.
+    """
+    model = built[brief]
+    if not name or name == model.model_name:
+        return model
+    names = model_names(model, reranker)
+    if name not in names:
+        # Only a chat names a model, so a search does not load the chat.
+        from ish.application.chat import no_such_model
+
+        raise LanguageModelError(no_such_model(name, names))
+    if (brief, name) not in others:
+        others[brief, name] = bootstrap.build_language_model(
+            replace(settings, answer_model=name), brief=brief, tree=tree
+        )
+    return others[brief, name]
 
 
 def checks(
@@ -210,6 +257,8 @@ class Ish:
         self._vocabulary: bootstrap.Vocabulary | None = None
         self._identity: bootstrap.RepositoryCheckout | None = None
         self._models: dict[bool, LanguageModel] = {}
+        # The models a chat chose in place of the one of the settings.
+        self._others: dict[tuple[bool, str], LanguageModel] = {}
         self._suffixes: dict[str, str] | None = None
         self._built = False
         self._reranker: LanguageModel | None = None
@@ -694,12 +743,22 @@ class Ish:
         place of the question, which holds the history of the chat, and
         the chunks to offer beside the results. With its ``only``, the
         answer reads those chunks, with no search, no rerank, and no
-        follow-up search.
+        follow-up search. Its ``model`` names the model that writes the
+        answer, one of ``models()``.
 
         Give *on_block* each block of the answer as the model writes it,
         when the backend streams, so a terminal can show it at once.
         """
         self.prepare(brief)
+        model = chosen_model(
+            self._models,
+            self._others,
+            self._reranker,
+            self.settings,
+            brief,
+            reading.model if reading is not None else "",
+            tree=self.path,
+        )
         read = self._reader_for_answers()
 
         def fetch(text: str, kinds: Sequence[str], count: int) -> asking.Fetched:
@@ -718,7 +777,7 @@ class Ish:
             lookup=self.cited_lines,
             **answer_parts(
                 self.settings,
-                self._models[brief],
+                model,
                 self._reranker,
                 brief,
                 glossary=self._glossary,
@@ -816,6 +875,15 @@ class Ish:
         if self._reranker is None and not self._built:
             self._reranker = bootstrap.build_reranker(self.settings)
             self._built = True
+
+    def models(self) -> tuple[str, ...]:
+        """Return the models a chat may answer with, the one of the settings first.
+
+        Build the models first. Raise ``LanguageModelError`` when no
+        model is set or allowed.
+        """
+        self.prepare()
+        return model_names(self._models[False], self._reranker)
 
     def sources(
         self,

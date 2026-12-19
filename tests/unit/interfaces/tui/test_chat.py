@@ -31,6 +31,7 @@ from ish.application.answer import (
     AnswerStep,
 )
 from ish.application.files import Files
+from ish.application.filters import Filters
 from ish.application.ports.language_model import LanguageModelError
 from ish.domain.chunk import Chunk
 from ish.domain.location import SlideRange
@@ -59,16 +60,24 @@ class Session:
         self.texts: dict[Chunk, str] = {}
         self.stream = False
         self.narrowed: list[dict] = []
+        # The model each question asked for, empty for the default.
+        self.models_used: list[str] = []
         self.listing_fails = False
 
     def prepare(self, brief: bool = False) -> None:
         if self.no_model:
             raise LanguageModelError("No language model is set.")
 
+    def models(self) -> tuple[str, ...]:
+        if self.no_model:
+            raise LanguageModelError("No language model is set.")
+        return ("sonnet", "haiku")
+
     def ask(self, question: str, *, brief: bool = False, reading=None, **kw) -> Answer:
         self.asked.append((question, brief))
+        self.models_used.append(reading.model if reading else "")
         self.narrowed.append(
-            {k: v for k, v in kw.items() if k in ("type", "label", "lang")}
+            {k: v for k, v in kw.items() if k in ("type", "label", "lang", "under")}
         )
         if kw.get("on_step"):
             kw["on_step"](AnswerStep(SEARCHING))
@@ -286,6 +295,274 @@ class TestCommands:
                 await pilot.press("enter")
                 await pilot.pause()
             assert app.return_code == 0
+
+        run(body)
+
+
+async def typed(app: ChatApp, pilot, line: str) -> None:
+    """Send *line*, a command that writes no reply, and let the window settle."""
+    app.query_one("#question", Input).value = line
+    await pilot.press("enter")
+    await pilot.pause()
+
+
+class TestSteering:
+    """/retry, /edit, /model, and the filter commands, in the window."""
+
+    def test_retry_takes_the_place_of_the_last_turn(self) -> None:
+        session = Session()
+
+        async def body() -> None:
+            app = ChatApp(session)
+            async with app.run_test() as pilot:
+                await ask(app, pilot, "first", 1)
+                await ask(app, pilot, "why?", 2)
+                await ask(app, pilot, "/retry", 2)
+                await pilot.pause()
+                # The retry reads the history before the turn it replaces.
+                first, asked, again = (text for text, _brief in session.asked)
+                assert (first, again) == ("first", asked)
+                assert asked.endswith("Question: why?")
+                assert lines(app, ".question") == [
+                    "first",
+                    "why?",
+                    "Searched for: the watchdog: why?",
+                ]
+                assert len(replies(app)) == 2
+                assert listed(app) == [
+                    "first",
+                    "[1] docs/boot.md:1-3",
+                    "why?",
+                    "[1] docs/boot.md:1-3",
+                ]
+                assert len(app.conversation.chat.turns) == 2
+
+        run(body)
+
+    def test_retry_drops_every_reply_of_the_turn_it_replaces(self) -> None:
+        """A /more and a failed retry stayed beside the turn that replaced them."""
+        session = Session()
+
+        async def body() -> None:
+            app = ChatApp(session)
+            async with app.run_test() as pilot:
+                await ask(app, pilot, "why?", 1)
+                await ask(app, pilot, "/more", 2)
+                session.failure = RuntimeError("The server is down.")
+                await ask(app, pilot, "/retry", 3)
+                assert replies(app)[-1] == "The question failed: The server is down."
+                await ask(app, pilot, "/retry", 1)
+                await pilot.pause()
+                assert len(replies(app)) == 1
+                assert lines(app, ".question")[0] == "why?"
+                assert "/more" not in lines(app, ".question")
+                assert listed(app) == ["why?", "[1] docs/boot.md:1-3"]
+                assert len(app.conversation.chat.turns) == 1
+
+        run(body)
+
+    def test_retry_after_a_failed_answer_shows_a_new_turn(self) -> None:
+        """The window replaced the turn before a failed answer, and lost it."""
+        session = Session()
+
+        async def body() -> None:
+            app = ChatApp(session)
+            async with app.run_test() as pilot:
+                await ask(app, pilot, "first", 1)
+                session.failure = RuntimeError("The server is down.")
+                await ask(app, pilot, "second", 2)
+                assert replies(app)[-1] == "The question failed: The server is down."
+                await ask(app, pilot, "/retry", 2)
+                await pilot.pause()
+                assert [t.question for t in app.conversation.chat.turns] == [
+                    "first",
+                    "second",
+                ]
+                assert "The question failed: The server is down." not in replies(app)
+                assert len(replies(app)) == 2
+                questions = [
+                    q for q in lines(app, ".question") if q in ("first", "second")
+                ]
+                assert questions == ["first", "second"]
+                assert listed(app)[0::2] == ["first", "second"]
+
+        run(body)
+
+    def test_edit_after_a_failed_answer_shows_a_new_turn(self) -> None:
+        session = Session()
+
+        async def body() -> None:
+            app = ChatApp(session)
+            async with app.run_test() as pilot:
+                await ask(app, pilot, "first", 1)
+                session.failure = RuntimeError("The server is down.")
+                await ask(app, pilot, "secnd", 2)
+                await typed(app, pilot, "/edit")
+                assert app.query_one("#question", Input).value == "secnd"
+                await ask(app, pilot, "second", 2)
+                await pilot.pause()
+                assert [t.question for t in app.conversation.chat.turns] == [
+                    "first",
+                    "second",
+                ]
+                assert len(replies(app)) == 2
+
+        run(body)
+
+    def test_retry_before_an_answer_says_so(self) -> None:
+        async def body() -> None:
+            app = ChatApp(Session())
+            async with app.run_test() as pilot:
+                await ask(app, pilot, "/retry", 1)
+                assert replies(app) == ["There is no answer yet. Ask a question first."]
+
+        run(body)
+
+    def test_edit_puts_the_question_in_the_field_and_replaces_the_turn(self) -> None:
+        session = Session()
+
+        async def body() -> None:
+            app = ChatApp(session)
+            async with app.run_test() as pilot:
+                await ask(app, pilot, "what does the watchdog doo", 1)
+                await typed(app, pilot, "/edit")
+                field = app.query_one("#question", Input)
+                assert field.value == "what does the watchdog doo"
+                assert app.editing
+                await ask(app, pilot, "what does the watchdog do", 1)
+                await pilot.pause()
+                assert not app.editing
+                assert lines(app, ".question") == ["what does the watchdog do"]
+                assert [t.question for t in app.conversation.chat.turns] == [
+                    "what does the watchdog do"
+                ]
+
+        run(body)
+
+    @pytest.mark.parametrize("cancel", ["escape", "enter"])
+    def test_esc_or_an_empty_line_cancels_an_edit(self, cancel: str) -> None:
+        session = Session()
+
+        async def body() -> None:
+            app = ChatApp(session)
+            async with app.run_test() as pilot:
+                await ask(app, pilot, "why?", 1)
+                await typed(app, pilot, "/edit")
+                field = app.query_one("#question", Input)
+                if cancel == "enter":
+                    field.value = ""
+                await pilot.press(cancel)
+                await pilot.pause()
+                assert not app.editing
+                assert field.value == ""
+                # Esc with no edit under way changes nothing.
+                await pilot.press("escape")
+                assert len(session.asked) == 1
+
+        run(body)
+
+    def test_a_command_during_an_edit_runs_and_ends_the_edit(self) -> None:
+        async def body() -> None:
+            app = ChatApp(Session())
+            async with app.run_test() as pilot:
+                await ask(app, pilot, "why?", 1)
+                await typed(app, pilot, "/edit")
+                await typed(app, pilot, "/type doc")
+                assert not app.editing
+                assert app.conversation.chat.filters == Filters(type=("doc",))
+
+        run(body)
+
+    def test_edit_before_an_answer_says_so(self) -> None:
+        async def body() -> None:
+            app = ChatApp(Session())
+            async with app.run_test() as pilot:
+                await typed(app, pilot, "/edit")
+                assert not app.editing
+                assert app.query_one("#question", Input).value == ""
+
+        run(body)
+
+    def test_model_chooses_the_model_of_the_next_questions(self) -> None:
+        session = Session()
+
+        async def body() -> None:
+            app = ChatApp(session)
+            async with app.run_test() as pilot:
+                await typed(app, pilot, "/model")
+                await typed(app, pilot, "/model haiku")
+                await typed(app, pilot, "/model opus")
+                await ask(app, pilot, "why?", 1)
+                assert session.models_used == ["haiku"]
+                assert app.conversation.chat.model == "haiku"
+
+        run(body)
+
+    def test_model_with_no_model_set_warns(self) -> None:
+        session = Session()
+        session.no_model = True
+
+        async def body() -> None:
+            app = ChatApp(session)
+            async with app.run_test() as pilot:
+                await typed(app, pilot, "/model")
+                assert app.conversation.chat.model == ""
+
+        run(body)
+
+    def test_a_filter_command_ticks_its_list_and_names_it(self) -> None:
+        session = Session()
+
+        async def body() -> None:
+            app = ChatApp(session)
+            async with app.run_test() as pilot:
+                assert await offered(app, "#types", 2) == ["code", "doc"]
+                await typed(app, pilot, "/type doc")
+                await typed(app, pilot, "/label specs")
+                await typed(app, pilot, "/under src/")
+                await pilot.pause()
+                types = app.query_one("#types", SelectionList)
+                labels = app.query_one("#labels", SelectionList)
+                assert list(types.selected) == ["doc"]
+                assert "specs" in await offered(app, "#labels", 3)
+                assert list(labels.selected) == ["specs"]
+                box = app.query_one("#filters-box", Collapsible)
+                assert box.title == "Filters: type:doc label:specs under:src/"
+                await ask(app, pilot, "why?", 1)
+                assert session.narrowed[-1] == {
+                    "type": ("doc",),
+                    "label": ("specs",),
+                    "under": "src/",
+                }
+                await typed(app, pilot, "/type")
+                await typed(app, pilot, "/under (")
+                await pilot.pause()
+                assert list(types.selected) == []
+                assert box.title == "Filters: label:specs under:src/"
+
+        run(body)
+
+    def test_a_path_of_the_line_is_a_filter_the_chat_clears(self) -> None:
+        session = Session()
+
+        async def body() -> None:
+            app = ChatApp(session, narrowing={"under": "src/", "lang": ["cpp"]})
+            async with app.run_test() as pilot:
+                box = app.query_one("#filters-box", Collapsible)
+                assert box.title == "Filters: under:src/"
+                await typed(app, pilot, "/under")
+                await ask(app, pilot, "why?", 1)
+                assert session.narrowed[-1] == {"lang": ["cpp"]}
+
+        run(body)
+
+    def test_each_reply_shows_what_it_took(self) -> None:
+        async def body() -> None:
+            app = ChatApp(Session())
+            async with app.run_test() as pilot:
+                await ask(app, pilot, "why?", 1)
+                await pilot.pause()
+                assert lines(app, ".usage") == ["0.0 s · read 1 chunk"]
 
         run(body)
 
@@ -558,8 +835,7 @@ class TestFilters:
         async def body() -> None:
             app = ChatApp(
                 session,
-                narrowing={"label": ("specs",), "lang": ["markdown"]},
-                chosen={"type": ["doc"]},
+                narrowing={"label": ("specs",), "lang": ["markdown"], "type": ["doc"]},
             )
             async with app.run_test() as pilot:
                 # Folded, with what is ticked on its heading.
@@ -568,8 +844,8 @@ class TestFilters:
                 assert labels == ["specs", "hwe", "sys"]
                 await ask(app, pilot, "why?", 1)
                 assert session.narrowed[-1] == {
-                    "type": ["doc"],
-                    "label": ["specs"],
+                    "type": ("doc",),
+                    "label": ("specs",),
                     "lang": ["markdown"],
                 }
                 box = app.query_one("#filters-box", Collapsible)
@@ -587,7 +863,7 @@ class TestFilters:
         async def body() -> None:
             app = ChatApp(Session(), narrowing={"label": "specs", "type": 3})
             async with app.run_test():
-                assert app._chosen == {"type": [], "label": ["specs"]}
+                assert app.conversation.chat.filters == Filters(label=("specs",))
 
         run(body)
 
@@ -832,7 +1108,7 @@ class TestTickMarks:
 
     def test_a_ticked_filter_reads_x_and_an_unticked_one_reads_blank(self) -> None:
         async def body() -> None:
-            app = ChatApp(Session(), chosen={"label": ["specs"]})
+            app = ChatApp(Session(), narrowing={"label": ["specs"]})
             async with app.run_test(size=(120, 40)) as pilot:
                 app.action_filters()
                 await offered(app, "#labels", 3)

@@ -10,6 +10,7 @@ from ish.application.chat import (
     HISTORY_HEADING,
     NOT_COVERED,
     Chat,
+    Models,
     NothingToRead,
     Reading,
     Turn,
@@ -19,6 +20,8 @@ from ish.application.chat import (
     plan,
     said,
 )
+from ish.application.filters import Filters
+from ish.application.ports.language_model import LanguageModelError
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 
@@ -496,3 +499,346 @@ class TestReach:
         chat = Chat(ask, reach=lambda: None)
         assert chat.ask("why?").note == "from the server"
         assert chat.more().note == "from the server"
+
+
+class TestRetry:
+    """/retry asks the last question again and takes the place of its turn."""
+
+    def test_retry_searches_again_and_replaces_the_last_turn(self) -> None:
+        heard: list[int] = []
+        asked = Asked(
+            _answer("A.", WATCHDOG), _answer("B.", RESET), _answer("C.", OTHER)
+        )
+        chat = Chat(asked, on_turn=lambda _chat_id, turns: heard.append(len(turns)))
+        chat.ask("what does the watchdog do")
+        chat.ask("and its reset?")
+        turn = chat.retry()
+        assert [t.question for t in chat.turns] == [
+            "what does the watchdog do",
+            "and its reset?",
+        ]
+        assert chat.last is turn
+        assert said(turn.answer) == "C."
+        text, reading, _brief = asked.calls[2]
+        # The history holds the turn before, and not the answer it replaces.
+        assert "A." in text
+        assert "B." not in text
+        assert reading.queries == asked.calls[1][1].queries
+        assert heard == [1, 2, 2]
+
+    def test_retry_starts_a_new_session_of_the_model(self) -> None:
+        """A model that resumes a session must not read the answer it replaces."""
+        asked = Asked(_answer("A.", WATCHDOG), _answer("B.", WATCHDOG))
+        chat = Chat(asked)
+        chat.ask("why")
+        chat.retry()
+        first, second = (call[1].conversation for call in asked.calls)
+        assert first == chat.id
+        assert second != first
+
+    def test_retry_before_an_answer_says_so(self) -> None:
+        with pytest.raises(LookupError, match="There is no answer yet"):
+            Chat(Asked()).retry()
+
+    def test_retry_in_a_kept_chat_before_its_own_answer_says_to_ask(self) -> None:
+        chat = Chat(Asked(), prior="Q: why\nA: It resets.")
+        with pytest.raises(LookupError, match="/retry needs an answer of this chat"):
+            chat.retry()
+
+    def test_a_retry_that_fails_keeps_the_last_turn(self) -> None:
+        answers = iter([_answer("A.", WATCHDOG)])
+
+        def ask(_text, _reading, _short):
+            answer = next(answers, None)
+            if answer is None:
+                raise LanguageModelError("The model did not reply.")
+            return answer
+
+        chat = Chat(ask)
+        first = chat.ask("why")
+        with pytest.raises(LanguageModelError):
+            chat.retry()
+        assert chat.turns == (first,)
+
+    def test_a_failed_retry_keeps_the_session_of_the_model(self) -> None:
+        """A failed retry left the chat on a new session that held no turn."""
+        sessions: list[str] = []
+        fail = [False]
+
+        def ask(_text, reading, _short):
+            sessions.append(reading.conversation)
+            if fail[0]:
+                raise LanguageModelError("The model did not reply.")
+            return _answer("A.", WATCHDOG)
+
+        chat = Chat(ask)
+        chat.ask("why")
+        fail[0] = True
+        with pytest.raises(LanguageModelError):
+            chat.retry()
+        with pytest.raises(LanguageModelError):
+            chat.edit("why not")
+        fail[0] = False
+        chat.ask("and?")
+        first, retried, edited, after = sessions
+        assert after == first
+        assert first not in (retried, edited)
+
+    def test_an_interrupt_while_the_store_writes_keeps_one_turn(self) -> None:
+        """Ctrl-C while the store kept a retry put the old turn back beside the new."""
+        heard: list[int] = []
+
+        def on_turn(_chat_id, turns) -> None:
+            heard.append(len(turns))
+            if len(heard) == 2:
+                raise KeyboardInterrupt
+
+        asked = Asked(_answer("A.", WATCHDOG), _answer("B.", WATCHDOG))
+        chat = Chat(asked, on_turn=on_turn)
+        chat.ask("why")
+        with pytest.raises(KeyboardInterrupt):
+            chat.retry()
+        assert [said(turn.answer) for turn in chat.turns] == ["B."]
+
+
+class TestRetryAfterAFailedAnswer:
+    """/retry after a failed answer asked the question before it again."""
+
+    @staticmethod
+    def _chat() -> tuple[Chat, list[str], list[bool]]:
+        asked: list[str] = []
+        fail = [False]
+
+        def ask(text, _reading, _short):
+            asked.append(text)
+            if fail[0]:
+                raise LanguageModelError("The model did not reply.")
+            return _answer(f"Answer {len(asked)}.", WATCHDOG)
+
+        return Chat(ask), asked, fail
+
+    def test_retry_asks_the_failed_question_as_a_new_turn(self) -> None:
+        chat, asked, fail = self._chat()
+        chat.ask("first question")
+        fail[0] = True
+        with pytest.raises(LanguageModelError):
+            chat.ask("second question")
+        assert chat.failed == "second question"
+        fail[0] = False
+        turn = chat.retry()
+        assert [t.question for t in chat.turns] == ["first question", "second question"]
+        assert turn.question == "second question"
+        # The new turn reads the first one as history.
+        assert "Q: first question" in asked[-1]
+        assert chat.failed is None
+
+    def test_edit_changes_the_failed_question_and_asks_it_as_a_new_turn(
+        self,
+    ) -> None:
+        chat, _asked, fail = self._chat()
+        chat.ask("first question")
+        fail[0] = True
+        with pytest.raises(LanguageModelError):
+            chat.ask("secnd question")
+        assert chat.last_question() == "secnd question"
+        fail[0] = False
+        chat.edit("second question")
+        assert [t.question for t in chat.turns] == ["first question", "second question"]
+
+    def test_a_failed_first_question_is_asked_again(self) -> None:
+        chat, _asked, fail = self._chat()
+        fail[0] = True
+        with pytest.raises(LanguageModelError):
+            chat.ask("why")
+        fail[0] = False
+        assert chat.retry().question == "why"
+
+    def test_after_an_answer_retry_replaces_the_last_turn_again(self) -> None:
+        chat, _asked, fail = self._chat()
+        fail[0] = True
+        with pytest.raises(LanguageModelError):
+            chat.ask("why")
+        fail[0] = False
+        chat.ask("how")
+        chat.retry()
+        assert [t.question for t in chat.turns] == ["how"]
+
+    def test_new_forgets_the_failed_question(self) -> None:
+        chat, _asked, fail = self._chat()
+        fail[0] = True
+        with pytest.raises(LanguageModelError):
+            chat.ask("why")
+        chat.new()
+        assert chat.failed is None
+        with pytest.raises(LookupError, match="There is no answer yet"):
+            chat.retry()
+
+
+class TestEdit:
+    """/edit answers a changed question in place of the last turn."""
+
+    def test_edit_answers_the_new_question_in_place_of_the_last(self) -> None:
+        asked = Asked(_answer("A.", WATCHDOG), _answer("B.", RESET))
+        chat = Chat(asked)
+        chat.ask("what does the watchdog doo")
+        assert chat.last_question() == "what does the watchdog doo"
+        turn = chat.edit("  what does the watchdog do ")
+        assert chat.turns == (turn,)
+        assert turn.question == "what does the watchdog do"
+        # The first turn is gone, so the question reads no history.
+        assert asked.calls[1][0] == "what does the watchdog do"
+        assert asked.calls[1][1] == Reading(("what does the watchdog do",))
+
+    def test_an_empty_edit_is_refused_and_the_turn_stays(self) -> None:
+        asked = Asked(_answer("A.", WATCHDOG))
+        chat = Chat(asked)
+        first = chat.ask("why")
+        with pytest.raises(ValueError, match="The question is empty."):
+            chat.edit("  ")
+        assert chat.turns == (first,)
+        assert len(asked.calls) == 1
+
+    def test_edit_before_an_answer_says_so(self) -> None:
+        with pytest.raises(LookupError, match="There is no answer yet"):
+            Chat(Asked()).last_question()
+        with pytest.raises(LookupError, match="There is no answer yet"):
+            Chat(Asked()).edit("why")
+
+    def test_edit_in_a_kept_chat_before_its_own_answer_says_to_ask(self) -> None:
+        chat = Chat(Asked(), prior="Q: why\nA: It resets.")
+        with pytest.raises(LookupError, match="/edit needs an answer of this chat"):
+            chat.last_question()
+
+
+class TestNarrow:
+    """/type, /label, and /under narrow the next searches, and alone clear."""
+
+    def test_a_type_narrows_each_search_of_the_next_questions(self) -> None:
+        asked = Asked(_answer("A.", WATCHDOG), _answer("B.", WATCHDOG))
+        chat = Chat(asked)
+        assert chat.narrow("type", "code test") == Filters(type=("code", "test"))
+        chat.ask("why")
+        assert asked.calls[0][1].filters == Filters(type=("code", "test"))
+        assert chat.narrow("type") == Filters()
+        chat.ask("and?")
+        assert asked.calls[1][1].filters == Filters()
+
+    def test_each_filter_word_reads_as_a_query_writes_it(self) -> None:
+        chat = Chat(Asked())
+        chat.narrow("type", "doc,test")
+        chat.narrow("label", "hwe,sys specs")
+        filters = chat.narrow("under", "src/")
+        assert filters == Filters(
+            under="src/", type=("doc", "test"), label=("hwe,sys", "specs")
+        )
+        assert filters.words() == "type:doc,test label:hwe,sys label:specs under:src/"
+        assert chat.narrow("label", "") == Filters(under="src/", type=("doc", "test"))
+
+    def test_a_value_the_filter_cannot_take_is_refused(self) -> None:
+        chat = Chat(Asked())
+        chat.narrow("type", "doc")
+        with pytest.raises(ValueError, match="lang is no filter of a chat"):
+            chat.narrow("lang", "cpp")
+        with pytest.raises(ValueError, match="Give one path"):
+            chat.narrow("under", "src docs")
+        with pytest.raises(ValueError, match="invalid regular expression"):
+            chat.narrow("under", "src/(")
+        assert chat.filters == Filters(type=("doc",))
+
+    @pytest.mark.parametrize(
+        ("word", "value", "refused"),
+        [
+            (
+                "type",
+                "lang:cpp",
+                "lang:cpp names a filter. Give the type alone, as in /type cpp.",
+            ),
+            (
+                "type",
+                "doc,type:code",
+                "type:code names a filter. Give the type alone, as in /type code.",
+            ),
+            (
+                "label",
+                "hwe label:",
+                "label: names a filter. Give the label alone, as in /label NAME.",
+            ),
+            (
+                "under",
+                "under:src/",
+                "under:src/ names a filter. Give the under alone, as in /under src/.",
+            ),
+        ],
+    )
+    def test_a_value_that_names_a_filter_is_refused(
+        self, word: str, value: str, refused: str
+    ) -> None:
+        chat = Chat(Asked())
+        with pytest.raises(ValueError) as caught:
+            chat.narrow(word, value)
+        assert str(caught.value) == refused
+        assert chat.filters == Filters()
+
+    def test_a_colon_that_names_no_filter_is_a_value(self) -> None:
+        assert Chat(Asked()).narrow("under", "C:/src") == Filters(under="C:/src")
+
+    def test_new_keeps_the_filters_and_the_model(self) -> None:
+        chat = Chat(Asked(), models=lambda: ("sonnet", "haiku"))
+        chat.narrow("type", "doc")
+        chat.use_model("haiku")
+        chat.new()
+        assert chat.filters == Filters(type=("doc",))
+        assert chat.model == "haiku"
+
+    def test_the_filters_of_the_chat_win_over_the_given_ones(self) -> None:
+        reading = Reading(filters=Filters(under="src/", type=("doc",)))
+        given = {"lang": ("cpp",), "type": ("code",), "label": ("hwe",)}
+        assert reading.narrowed(given) == {
+            "lang": ("cpp",),
+            "type": ("doc",),
+            "label": ("hwe",),
+            "under": "src/",
+        }
+
+
+class TestModel:
+    """/model answers the next questions with another model of the backend."""
+
+    @staticmethod
+    def _chat(asked: Asked) -> Chat:
+        return Chat(asked, models=lambda: ("sonnet", "haiku"))
+
+    def test_the_model_in_use_is_the_one_of_the_settings_at_first(self) -> None:
+        models = self._chat(Asked()).models()
+        assert models == Models("sonnet", ("sonnet", "haiku"))
+        assert str(models) == "Model: sonnet. Choices: sonnet, haiku."
+
+    def test_a_chosen_model_answers_the_next_questions_and_more(self) -> None:
+        asked = Asked(_answer("A.", WATCHDOG), _answer("B.", WATCHDOG))
+        chat = self._chat(asked)
+        assert chat.use_model("haiku") == Models("haiku", ("sonnet", "haiku"))
+        chat.ask("why")
+        chat.more()
+        assert [call[1].model for call in asked.calls] == ["haiku", "haiku"]
+        assert chat.models().in_use == "haiku"
+
+    def test_the_model_of_the_settings_is_named_by_no_model(self) -> None:
+        chat = self._chat(Asked())
+        chat.use_model("haiku")
+        chat.use_model("sonnet")
+        assert chat.model == ""
+
+    def test_a_name_that_is_no_choice_is_refused_in_one_line(self) -> None:
+        chat = self._chat(Asked())
+        with pytest.raises(ValueError) as caught:
+            chat.use_model("opus")
+        assert str(caught.value) == (
+            "opus is no model of this chat. Choose one of: sonnet, haiku."
+        )
+        assert chat.model == ""
+
+    def test_a_chat_with_no_models_offers_none(self) -> None:
+        chat = Chat(Asked())
+        assert str(chat.models()) == "No model to choose from."
+        with pytest.raises(ValueError, match="Choose one of: none"):
+            chat.use_model("haiku")

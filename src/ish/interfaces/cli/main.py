@@ -514,13 +514,16 @@ def _run_chat(args: CliArgs) -> int:
     line = ProgressLine()
     settings = chat.for_chat(args.settings)
     terminal = chat.on_a_terminal()
-    chosen: dict[str, list[str]] = {}
-    if terminal:
-        # A type or label of the settings filters every search of the
-        # session. The window ticks it in a list instead, which the
-        # person can untick.
-        chosen = {"type": list(settings.type), "label": list(settings.label)}
-        settings = replace(settings, type=(), label=())
+    # A type, a label, or a path of the settings would filter every search
+    # of the session, and no command of the chat could clear it. They
+    # start as filters of the chat instead, which its commands change and
+    # its prompt or window names.
+    narrowing = {
+        "type": list(settings.type),
+        "label": list(settings.label),
+        "under": settings.under,
+    }
+    settings = replace(settings, type=(), label=(), under="")
     with Ish(args.path, settings=settings) as ish:
         state = _refreshed(ish, line)
         if state == 1:
@@ -530,7 +533,7 @@ def _run_chat(args: CliArgs) -> int:
             args.settings,
             full=args.full,
             terminal=terminal,
-            chosen=chosen,
+            narrowing=narrowing,
             go_on=args.continue_chat,
             follow_up=continue_line(
                 path=args.path, config=args.overrides.get(CONFIG_OPTION)

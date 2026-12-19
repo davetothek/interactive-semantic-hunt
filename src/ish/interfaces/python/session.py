@@ -87,6 +87,10 @@ class Session(Protocol):
         """Build the language model of an answer, and the rerank model, now."""
         ...
 
+    def models(self) -> tuple[str, ...]:
+        """Return the models a chat may answer with, the one of the settings first."""
+        ...
+
     def query_for(self, question: str, history: str) -> str:
         """Return one search query for *question* of a chat, given its *history*."""
         ...
