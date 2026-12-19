@@ -77,6 +77,17 @@ class TestMain:
         assert shown[0]["native"] is True
         assert shown[0]["config_path"] == gui.user_config_path()
 
+    @pytest.mark.parametrize(
+        ("flags", "level"),
+        [([], logging.WARNING), (["-v"], logging.INFO), (["-vv"], logging.DEBUG)],
+    )
+    def test_verbose_logs_more(
+        self, tmp_path: Path, shown, monkeypatch, flags: list[str], level: int
+    ) -> None:
+        monkeypatch.setattr(gui, "toolkit", lambda: "native")
+        assert gui.main([str(tmp_path), *flags]) == 0
+        assert logging.getLogger("ish").level == level
+
     def test_browser_asks_for_a_tab(self, tmp_path: Path, shown, monkeypatch) -> None:
         monkeypatch.setattr(gui, "toolkit", lambda: "native")
         assert gui.main([str(tmp_path), "--browser"]) == 0

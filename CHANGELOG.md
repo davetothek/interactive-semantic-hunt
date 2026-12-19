@@ -8,6 +8,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+
+- `ish gui -v` logs the steps of the window, and `-vv` every detail.
+
 ## 0.21.0 - 2026-12-19
 
 ### Added
