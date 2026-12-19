@@ -120,16 +120,64 @@ until you bind one: in `Preferences: Open Keyboard Shortcuts`, search
 for `ish.chat`.
 
 Ask a question, and ask a follow-up in the same view: the server reads
-it in the light of the questions before it. The sources of each reply
-are listed below it. A click on a source, or on a `[n]` marker of the
-reply, opens the file at its lines. The buttons of the view title:
+it in the light of the questions before it. The question shows as a
+bubble, and a line under it turns while the answer runs. ish reports
+no step while an answer runs, so the line says what an answer does.
+When the answer is there, the line names each step that ran, such as
+`searched · read 10 chunks · wrote the answer`.
+
+While the answer runs, the button of the text box is a Stop button.
+Stop ends the answer: the view stops the server of the chat, and the
+next question starts it again. The server stops the model of the
+answer, such as `claude`, before it ends, so a stopped answer costs
+nothing more. The view stops each process the server started too. The
+turn says that you stopped it, and `/retry` asks it again. The answers
+before it stay in the chat. A model that `/model` chose is chosen again
+on the server that starts next.
+
+Each citation of a reply is a numbered chip. Point at a chip, or move
+the focus to it, and a card shows the name of the source, its file and
+line, the start of its text, and Open. A click on a chip, or on Open,
+opens the file and marks the lines of the source. Under each reply:
+
+- `Open the 3 cited` opens each cited source.
+- `Copy` puts the reply on the clipboard, as Markdown.
+- `/retry` asks the last question again, with a new search.
+- A grey line gives the time, the model, the chunks read, and the cost.
+
+The sources follow: the cited ones first, then the ones the answer read
+and did not cite, folded. A click on a source opens it.
+
+The text box completes a command. Type `/`, then choose with the arrow
+keys, and press Tab or Enter:
+
+| command | what it does |
+|---|---|
+| `/retry` | ask the last question again with a new search, in place of its answer |
+| `/edit` | put the last question in the box to change. Enter answers it in place of the last one, and Esc cancels |
+| `/model NAME` | answer the next questions with another model of the settings. `/model` alone names the model and the choices |
+| `/type`, `/label`, `/under` | narrow the next searches. Each alone clears its filter |
+| `/more` | write the full answer of a brief one |
+| `/new` | start a new chat |
+
+The filters and the side show as chips above the text box. A click on
+the cross of a filter clears it, and a click on the side chooses where
+a new chat asks. The ish server runs each command, as `ish chat` does,
+so a command works the same in each chat of ish. The commands need an
+ish newer than 0.20.0. An older ish says so when you give one.
+
+To ask about code, select it, and choose `Ask ish about this` in the
+context menu of the editor. The text box gets the selection as a quote,
+with its file and lines. Write the question under it, and press Enter.
+
+The buttons of the view title:
 
 | button | what it does |
 |---|---|
+| history | show a chat that ish kept of this tree, and go on with it |
 | `+` | start a new chat. The chat you leave stays in the history |
-| history | show a chat of this window again, and go on with it |
-| filter | narrow each question to the types and the labels you tick. The tree gives the values |
-| remote | choose where a new chat asks: this tree, the server, or as the search does |
+| `...` → Narrow the chat by type and label | narrow each question to the types and the labels you tick. The tree gives the values |
+| `...` → Ask this tree or the server | choose where a new chat asks: this tree, the server, or as the search does |
 
 The filters and the side stay with the workspace. A chat stays with the
 tree and the side of its first question. The chats of a window are in
@@ -153,6 +201,7 @@ new one, and the view says so.
 | `ish: Chats of this window` | show an earlier chat again |
 | `ish: Narrow the chat by type and label` | choose the filters of each question |
 | `ish: Ask this tree or the server` | choose where a new chat asks |
+| `ish: Ask ish about this` | put the selection in the text box of the Chat view, as a quote |
 | `ish: Search by meaning` | open the picker over the workspace folder of the file in view |
 | `ish: Search below this file's directory` | the same, with `under:` set to the file's directory |
 | `ish: Search ish for the selection` | open the picker with the selected text as the query |

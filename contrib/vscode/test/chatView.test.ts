@@ -1,0 +1,327 @@
+// Test what the Chat view sends to the server and shows, with a fake
+// server and a fake VS Code: Stop, a turn it restores, a question asked
+// again, the model sent again after a restart, and a command that steers.
+
+import "./vscode_stub";
+
+import { strict as assert } from "node:assert";
+import { test } from "node:test";
+
+import type { Conversation, Filters, Side, Turn } from "../src/chat";
+import { type ChatHost, ChatView, STOPPED } from "../src/chatView";
+import type { ToolReply } from "../src/server";
+
+type Answer = (args: Record<string, unknown>) => ToolReply | Promise<ToolReply>;
+
+/**
+ * The server of the chat, as the view reaches it through its host. It
+ * counts its starts as `IshServer` does: a call starts a process when
+ * none runs, and the count is -1 while none runs.
+ */
+class Host implements ChatHost {
+  readonly calls: Array<Record<string, unknown>> = [];
+  readonly answers: Answer[] = [];
+  started = 0;
+  running = false;
+  stops = 0;
+  kept: Filters = { types: [], labels: [] };
+  /** Reject the call in flight, as a stopped process fails it. */
+  private failHeld: ((error: Error) => void) | undefined;
+
+  root(): string {
+    return "/tree";
+  }
+
+  async side(): Promise<boolean> {
+    return true;
+  }
+
+  async call(_root: string, _local: boolean, tool: string, args: Record<string, unknown>): Promise<ToolReply> {
+    this.calls.push({ tool, ...args });
+    if (!this.running) {
+      this.running = true;
+      this.started++;
+    }
+    const answer = this.answers.shift();
+    if (answer === undefined) {
+      throw new Error("no answer is set");
+    }
+    return answer(args);
+  }
+
+  /** An answer that waits until a stop fails it. */
+  held(): Answer {
+    return () =>
+      new Promise<ToolReply>((_resolve, reject) => {
+        this.failHeld = reject;
+      });
+  }
+
+  stop(): void {
+    this.stops++;
+    // No process runs until the next call starts one.
+    this.running = false;
+    this.failHeld?.(new Error("the server was stopped"));
+  }
+
+  starts(): number {
+    return this.running ? this.started : -1;
+  }
+
+  wanted(): Side {
+    return "auto";
+  }
+
+  filters(): Filters {
+    return this.kept;
+  }
+
+  async keepFilters(filters: Filters): Promise<void> {
+    this.kept = filters;
+  }
+
+  signIn(): void {}
+}
+
+/** A turn of the chat tool, with the `_meta` of an ish with commands. */
+function turnReply(text: string, standing = "new"): Answer {
+  return () => ({
+    text: JSON.stringify({ chat: "c1", text, cited: [], searched: [] }),
+    meta: { chat: "c1", standing, steps: [{ done: "searched" }], sources: [] },
+  });
+}
+
+/** The reply of a command that steers, with no chat when *chat* is empty. */
+function saidReply(said: string, meta: Record<string, unknown>, chat = "c1"): Answer {
+  return () => ({
+    text: JSON.stringify(chat === "" ? { said } : { chat, said }),
+    meta: chat === "" ? meta : { chat, ...meta },
+  });
+}
+
+/** Let each promise the view started run to its end. */
+async function settle(): Promise<void> {
+  for (let round = 0; round < 10; round++) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}
+
+function open(host: Host) {
+  const view = new ChatView(host);
+  const posted: Array<Record<string, unknown>> = [];
+  let send: (message: Record<string, unknown>) => void = () => undefined;
+  const webviewView = {
+    description: undefined as string | undefined,
+    webview: {
+      options: {},
+      html: "",
+      postMessage: async (message: Record<string, unknown>) => {
+        posted.push(message);
+        return true;
+      },
+      onDidReceiveMessage: (handler: (message: Record<string, unknown>) => void) => {
+        send = handler;
+      },
+    },
+    onDidDispose: () => undefined,
+  };
+  view.resolveWebviewView(webviewView as never);
+  const chat = () => (view as unknown as { book: { current: Conversation | undefined } }).book.current;
+  const ask = async (text: string) => {
+    send({ type: "ask", text });
+    await settle();
+  };
+  return { view, posted, send, chat, ask };
+}
+
+test("Stop stops the server of the chat, and the turn says so", async () => {
+  const host = new Host();
+  const { send, chat, ask, posted } = open(host);
+  host.answers.push(host.held());
+  await ask("why?");
+  assert.equal(posted.at(-1)?.busy, true);
+  send({ type: "stop" });
+  await settle();
+  assert.equal(host.stops, 1);
+  const turn = chat()?.turns[0] as Turn;
+  assert.equal(turn.stopped, true);
+  assert.equal(turn.error, STOPPED);
+  assert.equal(posted.at(-1)?.busy, false);
+});
+
+test("a stopped new turn is asked again as a question, never as /retry", async () => {
+  const host = new Host();
+  const { send, chat, ask } = open(host);
+  host.answers.push(turnReply("It resets."), host.held());
+  await ask("why?");
+  await ask("and then?");
+  send({ type: "stop" });
+  await settle();
+  host.answers.push(turnReply("Then it waits."));
+  await ask("/retry");
+  // The server never saw the stopped question, so it gets the question.
+  assert.deepEqual(host.calls.at(-1), { tool: "chat", question: "and then?", chat: "c1" });
+  assert.deepEqual(chat()?.turns.map((turn) => turn.question), ["why?", "and then?"]);
+  assert.equal(chat()?.turns[1].error, undefined);
+});
+
+test("a stopped /retry brings the last answer back, marked, and the next one follows it", async () => {
+  const host = new Host();
+  const { send, chat, ask, posted } = open(host);
+  host.answers.push(turnReply("It resets."), host.held());
+  await ask("why?");
+  const first = chat()?.turns[0];
+  await ask("/retry");
+  send({ type: "stop" });
+  await settle();
+  assert.equal(chat()?.turns[0], first);
+  assert.equal(first?.stopped, true);
+  assert.equal(posted.at(-1)?.notice, "Stopped. The last answer stays.");
+  // The turn has its answer on the server, so /retry goes there. The
+  // server started again, and answers as a new turn after the kept one.
+  host.answers.push(turnReply("It resets, again.", "again"));
+  await ask("/retry");
+  assert.equal(host.calls.at(-1)?.command, "/retry");
+  assert.deepEqual(chat()?.turns.map((turn) => turn.markdown), ["It resets.", "It resets, again."]);
+});
+
+test("the view asks a turn again as a question only when the server cannot answer a command", () => {
+  assert.equal(ChatView.asksAgain({ chat: "c1" }, { stopped: true }), true);
+  assert.equal(ChatView.asksAgain({ chat: "c1" }, { stopped: true, html: "<p>a</p>" }), false);
+  assert.equal(ChatView.asksAgain({ chat: undefined }, {}), true);
+  assert.equal(ChatView.asksAgain({ chat: "c1" }, {}), false);
+});
+
+test("a model is chosen again after a restart of the server, and its chip waits", async () => {
+  const host = new Host();
+  const { view, chat, ask, posted } = open(host);
+  host.answers.push(turnReply("It resets."));
+  await ask("why?");
+  host.answers.push(
+    saidReply("Model: haiku. Choices: sonnet, haiku.", { model: "haiku", models: ["sonnet", "haiku"] }),
+  );
+  await ask("/model haiku");
+  assert.equal(chat()?.model, "haiku");
+  assert.match(String(posted.at(-1)?.chips), /model:haiku/);
+  // Another chat of the tree stopped the shared server.
+  host.running = false;
+  view.refresh();
+  assert.doesNotMatch(String(posted.at(-1)?.chips), /model:haiku/);
+  host.answers.push(
+    saidReply("Model: haiku. Choices: sonnet, haiku.", { model: "haiku", models: ["sonnet", "haiku"] }),
+    turnReply("It waits."),
+  );
+  await ask("and then?");
+  assert.deepEqual(host.calls.slice(-2).map((call) => call.command ?? call.question), [
+    "/model haiku",
+    "and then?",
+  ]);
+  assert.match(String(posted.at(-1)?.chips), /model:haiku/);
+});
+
+test("the first question after a Stop chooses the model again first", async () => {
+  // The count of starts moved only when the next process started, so the
+  // first question after a Stop went out with no /model, and the chip
+  // named a model the server did not use.
+  const host = new Host();
+  const { send, chat, ask, posted } = open(host);
+  host.answers.push(
+    turnReply("It resets."),
+    saidReply("Model: haiku. Choices: sonnet, haiku.", { model: "haiku", models: ["sonnet", "haiku"] }),
+    host.held(),
+  );
+  await ask("why?");
+  await ask("/model haiku");
+  await ask("and then?");
+  send({ type: "stop" });
+  await settle();
+  assert.doesNotMatch(String(posted.at(-1)?.chips), /model:haiku/);
+  host.answers.push(
+    saidReply("Model: haiku. Choices: sonnet, haiku.", { model: "haiku", models: ["sonnet", "haiku"] }),
+    turnReply("Then it waits."),
+  );
+  await ask("/retry");
+  assert.deepEqual(host.calls.slice(-2).map((call) => call.command ?? call.question), [
+    "/model haiku",
+    "and then?",
+  ]);
+  assert.equal(chat()?.modelStarts, host.starts());
+  assert.match(String(posted.at(-1)?.chips), /model:haiku/);
+});
+
+test("a filled text waits until the page listens, and comes once", () => {
+  const host = new Host();
+  const view = new ChatView(host);
+  // Asked before the view is drawn, as "Chat about this" of the picker does.
+  view.fill("About fuse in a.py:1-9: ");
+  const posted: Array<Record<string, unknown>> = [];
+  let send: (message: Record<string, unknown>) => void = () => undefined;
+  let dispose: () => void = () => undefined;
+  const webviewView = {
+    description: undefined as string | undefined,
+    webview: {
+      options: {},
+      html: "",
+      postMessage: async (message: Record<string, unknown>) => {
+        posted.push(message);
+        return true;
+      },
+      onDidReceiveMessage: (handler: (message: Record<string, unknown>) => void) => {
+        send = handler;
+      },
+    },
+    onDidDispose: (handler: () => void) => {
+      dispose = handler;
+    },
+  };
+  const fills = () => posted.filter((message) => message.type === "fill").map((message) => message.text);
+  view.resolveWebviewView(webviewView as never);
+  assert.deepEqual(fills(), []);
+  send({ type: "ready" });
+  assert.deepEqual(fills(), ["About fuse in a.py:1-9: "]);
+  send({ type: "ready" });
+  assert.deepEqual(fills(), ["About fuse in a.py:1-9: "]);
+  // A page that listens takes a text at once.
+  view.fill("About this: ", false, false);
+  assert.deepEqual(posted.at(-1), { type: "fill", text: "About this: ", editing: false, focus: false });
+  // A view that went keeps the text for the next page.
+  dispose();
+  view.fill("Later: ");
+  view.resolveWebviewView(webviewView as never);
+  assert.deepEqual(fills(), ["About fuse in a.py:1-9: ", "About this: "]);
+  send({ type: "ready" });
+  assert.deepEqual(fills(), ["About fuse in a.py:1-9: ", "About this: ", "Later: "]);
+});
+
+test("a command with no chat keeps none, and the first question carries the model", async () => {
+  const host = new Host();
+  const { chat, ask } = open(host);
+  host.answers.push(saidReply("Filters: type:doc", { filters: { type: ["doc"], label: [], under: "" } }, ""));
+  await ask("/type doc");
+  assert.equal(chat()?.chat, undefined);
+  assert.deepEqual(host.kept.types, ["doc"]);
+  host.answers.push(
+    saidReply("Model: haiku. Choices: sonnet, haiku.", { model: "haiku", models: ["sonnet", "haiku"] }, ""),
+    turnReply("It resets."),
+  );
+  await ask("/model haiku");
+  await ask("why?");
+  assert.deepEqual(host.calls.at(-1), {
+    tool: "chat",
+    type: ["doc"],
+    question: "why?",
+    command: "/model haiku",
+  });
+  assert.equal(chat()?.chat, "c1");
+  assert.equal(chat()?.modelStarts, host.started);
+});
+
+test("a command an older ish refuses says to update", async () => {
+  const host = new Host();
+  const { ask, posted } = open(host);
+  host.answers.push(() => {
+    throw new Error("The 'question' argument is required.");
+  });
+  await ask("/type doc");
+  assert.match(String(posted.at(-1)?.notice), /newer than 0\.20\.0/);
+});

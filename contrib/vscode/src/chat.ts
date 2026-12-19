@@ -29,6 +29,38 @@ export interface Cited {
   end?: number;
 }
 
+/**
+ * One source of a turn. A cited source has the number of its marker,
+ * and the start of its text for its card. A source the answer read and
+ * did not cite has the number 0.
+ */
+export interface Source extends Cited {
+  cited: boolean;
+  /** The start of the text of the source, which the card of a citation shows. */
+  text?: string;
+}
+
+/**
+ * What a server sends in `_meta` beside a turn. A server older than
+ * these parts sends none of them, and the view shows the turn without.
+ */
+export interface TurnMeta {
+  /** How the turn stands to the last one: `new`, `replace`, `same`, or `again`. */
+  standing?: string;
+  /** One line of what the answer took: its time, model, reads, and cost. */
+  footer?: string;
+  /** Each step of the answer, in a few words, as it reads after it ran. */
+  steps: string[];
+  /** Every source the answer read, the cited ones first. */
+  sources: Source[];
+  /** The filters the chat runs its next searches under. */
+  filters?: Filters;
+  /** The model that answers the next questions, or empty for the default. */
+  model?: string;
+  /** The models a chat may choose, the default first. Only `/model` gives them. */
+  models?: string[];
+}
+
 /** One turn, as the `chat` tool replies. */
 export interface ChatReply {
   /** The id of the chat, which a follow-up passes. */
@@ -42,6 +74,23 @@ export interface ChatReply {
   host?: string;
   /** The text of a partial answer: the tree has no index, and the sources beside it answered. */
   note?: string;
+  /** What the server sent in `_meta`, when it sent anything. */
+  meta?: TurnMeta;
+}
+
+/** What a command that steers a chat replies. */
+export interface Said {
+  /** The id of the chat, or undefined when the call named none and none is kept. */
+  chat?: string;
+  /** The line to show, such as `Filters: type:code`. */
+  said?: string;
+  /** The question to change, which `/edit` alone gives. */
+  question?: string;
+  filters?: Filters;
+  model?: string;
+  models?: string[];
+  /** The name of the server that searched, when a server did. */
+  host?: string;
 }
 
 /** The note of a turn: how it was asked, then the note of the reply. */
@@ -55,18 +104,30 @@ export interface Turn {
   question: string;
   /** The reply as HTML, or undefined while the answer is on its way. */
   html?: string;
+  /** The reply as Markdown, which Copy puts on the clipboard. */
+  markdown?: string;
   cited: Cited[];
   searched: string[];
   /** Why the turn has no answer, when it has none. */
   error?: string;
   /** A word on how the turn was asked, such as that the chat started again. */
   note?: string;
+  /** Each step of the answer, in a few words, when the server reports them. */
+  steps?: string[];
+  /** One line of what the answer took, when the server reports it. */
+  footer?: string;
+  /** Every source the answer read, the cited ones first, when the server reports them. */
+  sources?: Source[];
+  /** Whether a person stopped the answer. */
+  stopped?: boolean;
 }
 
-/** The types and labels that narrow each question of the view. */
+/** The types, labels, and path that narrow each question of the view. */
 export interface Filters {
   types: string[];
   labels: string[];
+  /** A path, as `under:` takes it, or empty. */
+  under?: string;
 }
 
 /** One chat of the view: its tree, its side, and its turns. */
@@ -81,6 +142,26 @@ export interface Conversation {
   host?: string;
   /** When it started, in milliseconds. */
   started: number;
+  /** The model `/model` chose, when it is not the default. */
+  model?: string;
+  /** The models `/model` named, the default first. */
+  models?: string[];
+  /**
+   * The start of the server that holds `model`, as `IshServer.starts`
+   * counts it, or undefined while no chat of the server holds it. A
+   * server holds the model of a chat in memory alone, so a start since
+   * then lost it.
+   */
+  modelStarts?: number;
+}
+
+/**
+ * Whether the server, at its start *starts*, uses the model the chat
+ * chose. The chip of the model shows only then, so it never names a
+ * model the server does not use.
+ */
+export function modelHeld(chat: Pick<Conversation, "model" | "modelStarts">, starts: number): boolean {
+  return chat.model !== undefined && chat.modelStarts === starts;
 }
 
 /** Where a new chat asks: as the search does, this tree, or the server. */
@@ -236,13 +317,16 @@ export function titleOf(chat: Conversation, width = 60): string {
 }
 
 /** The filters as the arguments of a call: each one only when it names a value. */
-export function filterArgs(filters: Filters): Record<string, string[]> {
-  const args: Record<string, string[]> = {};
+export function filterArgs(filters: Filters): Record<string, string[] | string> {
+  const args: Record<string, string[] | string> = {};
   if (filters.types.length > 0) {
     args.type = [...filters.types];
   }
   if (filters.labels.length > 0) {
     args.label = [...filters.labels];
+  }
+  if (filters.under !== undefined && filters.under !== "") {
+    args.under = filters.under;
   }
   return args;
 }
@@ -252,7 +336,53 @@ export function filtersLine(filters: Filters): string {
   return [
     ...filters.types.map((name) => `type:${name}`),
     ...filters.labels.map((name) => `label:${name}`),
+    ...(filters.under ? [`under:${filters.under}`] : []),
   ].join(" ");
+}
+
+/** The filter a command of a chat sets: `type`, `label`, or `under`. */
+export type FilterWord = "type" | "label" | "under";
+
+/**
+ * The filters of the view after a command of a chat set the filter
+ * *word*: that filter as the server holds it, and the others as they
+ * are. Each command sets one filter, so the others stay with the view.
+ */
+export function adopted(filters: Filters, word: FilterWord, held: Filters): Filters {
+  if (word === "type") {
+    return { ...filters, types: [...held.types] };
+  }
+  if (word === "label") {
+    return { ...filters, labels: [...held.labels] };
+  }
+  return { ...filters, under: held.under ?? "" };
+}
+
+/**
+ * The command that clears one value of a filter: the command of the
+ * filter with the values that stay, or with none to clear it.
+ */
+export function withoutValue(filters: Filters, word: FilterWord, value: string): string {
+  const left = word === "type"
+    ? filters.types.filter((name) => name !== value)
+    : word === "label"
+      ? filters.labels.filter((name) => name !== value)
+      : [];
+  return [`/${word}`, ...left].join(" ");
+}
+
+/**
+ * The word the chip of the side shows: where the chat in view asks, or
+ * where a new chat asks. `placeLine` gives the whole sentence.
+ */
+export function sideWord(chat: Pick<Conversation, "local" | "host"> | undefined, wanted: Side): string {
+  if (chat !== undefined) {
+    return chat.local ? "this machine" : chat.host ?? "the server";
+  }
+  if (wanted === "local") {
+    return "this machine";
+  }
+  return wanted === "remote" ? "the server" : "this machine or the server";
 }
 
 /** One value a filter can take, and how many chunks have it. */
@@ -354,11 +484,81 @@ function citedOf(value: unknown): Cited | undefined {
   return cited;
 }
 
+/** One source of `_meta`: a cited one with its number, or a read one with none. */
+function sourceOf(value: unknown): Source | undefined {
+  if (typeof value !== "object" || value === null) {
+    return undefined;
+  }
+  const entry = value as Record<string, unknown>;
+  const cited = citedOf({ ...entry, n: typeof entry.n === "number" ? entry.n : 0 });
+  if (cited === undefined) {
+    return undefined;
+  }
+  const source: Source = { ...cited, cited: entry.cited === true && cited.n > 0 };
+  if (typeof entry.text === "string" && entry.text !== "") {
+    source.text = entry.text;
+  }
+  return source;
+}
+
+function strings(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === "string")
+    : [];
+}
+
+/** The filters of `_meta`, or undefined when there are none. */
+function filtersOf(value: unknown): Filters | undefined {
+  if (typeof value !== "object" || value === null) {
+    return undefined;
+  }
+  const entry = value as Record<string, unknown>;
+  return { types: strings(entry.type), labels: strings(entry.label), under: text(entry.under) };
+}
+
 /**
- * Read the reply of the `chat` tool. Throw for text that is not a reply,
- * so a server that writes badly reads as an error and not as an answer.
+ * Read the `_meta` of a reply of the `chat` tool. A server older than
+ * these parts sends no `_meta`, and the view shows a turn without them.
  */
-export function parseReply(reply: string): ChatReply {
+export function parseMeta(meta: unknown): TurnMeta | undefined {
+  if (typeof meta !== "object" || meta === null) {
+    return undefined;
+  }
+  const data = meta as Record<string, unknown>;
+  const steps = Array.isArray(data.steps) ? data.steps : [];
+  const sources = Array.isArray(data.sources) ? data.sources : [];
+  const read: TurnMeta = {
+    steps: steps
+      .map((step) => (step as { done?: unknown } | null)?.done)
+      .filter((done): done is string => typeof done === "string" && done !== ""),
+    sources: sources.map(sourceOf).filter((entry): entry is Source => entry !== undefined),
+  };
+  if (typeof data.standing === "string") {
+    read.standing = data.standing;
+  }
+  const footer = (data.footer as { line?: unknown } | null | undefined)?.line;
+  if (typeof footer === "string" && footer !== "") {
+    read.footer = footer;
+  }
+  const filters = filtersOf(data.filters);
+  if (filters !== undefined) {
+    read.filters = filters;
+  }
+  if (typeof data.model === "string") {
+    read.model = data.model;
+  }
+  if (Array.isArray(data.models)) {
+    read.models = strings(data.models);
+  }
+  return read;
+}
+
+/**
+ * Read the reply of the `chat` tool, and its `_meta` when the server
+ * sent one. Throw for text that is not a reply, so a server that writes
+ * badly reads as an error and not as an answer.
+ */
+export function parseReply(reply: string, meta?: unknown): ChatReply {
   let parsed: unknown;
   try {
     parsed = JSON.parse(reply);
@@ -384,7 +584,54 @@ export function parseReply(reply: string): ChatReply {
   if (typeof data.note === "string" && data.note !== "") {
     read.note = data.note;
   }
+  const extra = parseMeta(meta);
+  if (extra !== undefined) {
+    read.meta = extra;
+  }
   return read;
+}
+
+/**
+ * Read the reply of a command that steers a chat, or of `/edit` alone.
+ * A command with no chat keeps none, so its reply names none. Throw for
+ * text that is not such a reply.
+ */
+export function parseSaid(reply: string, meta?: unknown): Said {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(reply);
+  } catch {
+    throw new Error("the server sent a reply that is not JSON");
+  }
+  if (typeof parsed !== "object" || parsed === null) {
+    throw new Error("the server sent a reply that is no object");
+  }
+  const data = parsed as Record<string, unknown>;
+  const said: Said = {};
+  if (typeof data.chat === "string" && data.chat !== "") {
+    said.chat = data.chat;
+  }
+  if (typeof data.said === "string") {
+    said.said = data.said;
+  }
+  if (typeof data.question === "string") {
+    said.question = data.question;
+  }
+  const host = (data.server as { host?: unknown } | null | undefined)?.host;
+  if (typeof host === "string" && host !== "") {
+    said.host = host;
+  }
+  const extra = parseMeta(meta);
+  if (extra?.filters !== undefined) {
+    said.filters = extra.filters;
+  }
+  if (extra?.model !== undefined) {
+    said.model = extra.model;
+  }
+  if (extra?.models !== undefined) {
+    said.models = extra.models;
+  }
+  return said;
 }
 
 /**
@@ -401,6 +648,86 @@ export function updateAdvice(): string {
     `The chat needs ish ${NEEDS_ISH} or later. Update it, for example with: ` +
     "uv tool upgrade interactive-semantic-hunt"
   );
+}
+
+/** The newest version of ish whose `chat` tool takes no command. */
+export const COMMANDS_AFTER = "0.20.0";
+
+/**
+ * Whether *message* is the refusal of a server whose `chat` tool takes
+ * no command. Such a server ignores the `command` argument, and asks
+ * for the question that the call does not hold.
+ */
+export function lacksCommands(message: string): boolean {
+  return message.includes("The 'question' argument is required");
+}
+
+/** What to tell a person whose ish takes no command of a chat. */
+export function commandAdvice(): string {
+  return (
+    `The commands of the chat need an ish newer than ${COMMANDS_AFTER}. Update it, ` +
+    "for example with: uv tool upgrade interactive-semantic-hunt"
+  );
+}
+
+/** The first word of a command line, and the rest of the line. */
+export function commandOf(line: string): [string, string] {
+  const trimmed = line.trim();
+  const space = trimmed.search(/\s/);
+  return space < 0 ? [trimmed, ""] : [trimmed.slice(0, space), trimmed.slice(space).trim()];
+}
+
+/** One command the text box of the view completes. */
+export interface SlashCommand {
+  cmd: string;
+  what: string;
+}
+
+/** The commands of the view, in the order the completion lists them. */
+export const SLASH_COMMANDS: readonly SlashCommand[] = [
+  { cmd: "/retry", what: "Ask the last question again with a new search" },
+  { cmd: "/edit", what: "Change the last question, and answer it in its place" },
+  { cmd: "/model", what: "Answer with another model" },
+  { cmd: "/type", what: "Narrow the next searches to a type, such as code or doc" },
+  { cmd: "/label", what: "Narrow the next searches to a label" },
+  { cmd: "/under", what: "Narrow the next searches to a path" },
+  { cmd: "/more", what: "Show the full answer of a brief one" },
+  { cmd: "/new", what: "Start a new chat" },
+];
+
+/** The commands of the view, with the models `/model` named, when it named them. */
+export function slashCommands(models: readonly string[] = []): SlashCommand[] {
+  return SLASH_COMMANDS.map((entry) =>
+    entry.cmd === "/model" && models.length > 0
+      ? { ...entry, what: `${entry.what}: ${models.join(", ")}` }
+      : { ...entry },
+  );
+}
+
+// The page runs the three functions below as they are, through their
+// text, so each one uses nothing but its arguments and `escapeHtml`.
+
+/** The commands that complete *typed*: a word that starts with a slash, and no space. */
+export function slashMatches(typed: string, commands: readonly SlashCommand[]): SlashCommand[] {
+  if (!typed.startsWith("/") || /\s/.test(typed)) {
+    return [];
+  }
+  const word = typed.toLowerCase();
+  return commands.filter((entry) => entry.cmd.startsWith(word));
+}
+
+/** The list of the completion, with the entry *selected* marked. */
+export function slashHtml(matches: readonly SlashCommand[], selected: number): string {
+  return matches
+    .map((entry, index) => {
+      const chosen = index === selected ? " selected" : "";
+      return (
+        `<div class="slash-row${chosen}" role="option" data-cmd="${escapeHtml(entry.cmd)}">` +
+        `<span class="slash-cmd">${escapeHtml(entry.cmd)}</span>` +
+        `<span class="slash-what">${escapeHtml(entry.what)}</span></div>`
+      );
+    })
+    .join("");
 }
 
 /**
@@ -440,13 +767,29 @@ export function escapeHtml(value: string): string {
 }
 
 /**
- * Make each `[n]` marker of *html* a link to source *n*, for the markers
- * up to *count*. Leave the tags, and the text of code, as they are.
+ * The tag *tag* with no `data-` attribute. Read the attributes one by
+ * one, each value whole, so a `data-` in a value of another attribute
+ * stays text of that value.
+ */
+function withoutData(tag: string): string {
+  return tag.replace(
+    /(\s+)([^\s=>"'/]+)(\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>"']+))?/g,
+    (attribute: string, _space: string, name: string) =>
+      name.toLowerCase().startsWith("data-") ? "" : attribute,
+  );
+}
+
+/**
+ * Make each `[n]` marker of *html* a chip that links to source *n*, for
+ * the markers up to *count*. Leave the text of code as it is. Take each
+ * `data-` attribute out of the tags: a model writes the answer, and the
+ * page acts on a `data-` attribute, so only the chips here carry one.
  */
 export function linkCitations(html: string, count: number): string {
   let code = 0;
   return html
-    .split(/(<[^>]*>)/)
+    // A tag ends at a `>` outside its quotes: a `>` in a value is text.
+    .split(/(<(?:[^>"']|"[^"]*"|'[^']*')*>)/)
     .map((piece) => {
       if (piece.startsWith("<")) {
         if (/^<(pre|code)\b/i.test(piece)) {
@@ -454,7 +797,7 @@ export function linkCitations(html: string, count: number): string {
         } else if (/^<\/(pre|code)\b/i.test(piece)) {
           code = Math.max(0, code - 1);
         }
-        return piece;
+        return withoutData(piece);
       }
       if (code > 0) {
         return piece;
@@ -462,66 +805,216 @@ export function linkCitations(html: string, count: number): string {
       return piece.replace(/\[(\d+)\]/g, (marker, digits: string) => {
         const n = Number(digits);
         return n >= 1 && n <= count
-          ? `<a class="cite" href="#" data-cite="${n}">${marker}</a>`
+          ? `<a class="chip" href="#" data-cite="${n}" aria-label="Source ${n}">${n}</a>`
           : marker;
       });
     })
     .join("");
 }
 
-/** The sources of one turn, as a list a click opens. */
-function sourcesHtml(turn: Turn, index: number): string {
-  if (turn.cited.length === 0) {
-    return "";
-  }
-  const items = turn.cited
-    .map((cited) => {
-      const label = escapeHtml(sourceLabel(cited));
-      const symbol = cited.symbol === "" || cited.symbol === sourceLabel(cited)
+// The icons of the page. Each one draws a codicon of VS Code in the
+// color of the text around it, so the page loads no font.
+const ICON_CHECK =
+  '<svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5"/></svg>';
+const ICON_CLOSE =
+  '<svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>';
+const ICON_LOADING =
+  '<svg class="icon spin" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5a5.5 5.5 0 1 1-5.5 5.5"/></svg>';
+export const ICON_SEND =
+  '<svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/></svg>';
+export const ICON_STOP =
+  '<svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1" class="solid"/></svg>';
+
+/** Every source of *turn*, the cited ones first: from the server, or else the cited ones. */
+export function sourcesOf(turn: Pick<Turn, "sources" | "cited">): Source[] {
+  return turn.sources ?? turn.cited.map((cited) => ({ ...cited, cited: true }));
+}
+
+/** The steps of an answer as one line: each step once, in the order they ran. */
+export function stepsLine(steps: readonly string[]): string {
+  return steps.filter((step, index) => step !== steps[index - 1]).join(" · ");
+}
+
+/** What the button that opens the cited sources of a turn says. */
+export function openCitedLabel(count: number): string {
+  return count === 1 ? "Open the cited" : `Open the ${count} cited`;
+}
+
+/** The file name of a source and its first line, as the card names it. */
+function shortLabel(source: Cited): string {
+  const name = source.path.split("/").pop() ?? source.path;
+  return source.line === undefined ? name : `${name}:${source.line}`;
+}
+
+/** The name of a source in a list: its symbol, or the file name when it has none. */
+function nameOf(source: Cited): string {
+  return source.symbol !== "" ? source.symbol : source.path.split("/").pop() ?? source.path;
+}
+
+/**
+ * The card of each cited source of a turn, hidden. The page shows a
+ * copy of one beside its chip while the pointer or the focus is on it.
+ */
+function cardsHtml(turn: Turn, index: number): string {
+  return sourcesOf(turn)
+    .filter((source) => source.cited)
+    .map((source) => {
+      const text = source.text === undefined
         ? ""
-        : ` <span class="symbol">${escapeHtml(cited.symbol)}</span>`;
+        : `<pre class="card-text">${escapeHtml(source.text)}</pre>`;
       return (
-        `<li value="${cited.n}"><a class="source" href="#" data-turn="${index}" ` +
-        `data-cite="${cited.n}">${label}</a>${symbol}</li>`
+        `<div class="card-source" id="card-${index}-${source.n}" hidden>` +
+        `<div class="card-head"><span class="chip on">${source.n}</span>` +
+        `<span class="card-name">${escapeHtml(nameOf(source))}</span>` +
+        `<span class="dim">${escapeHtml(shortLabel(source))}</span><span class="spacer"></span>` +
+        `<a class="open" href="#" data-turn="${index}" data-cite="${source.n}">Open</a></div>` +
+        `${text}</div>`
       );
     })
     .join("");
-  return `<ol class="sources">${items}</ol>`;
 }
 
-/** The turns of a chat as HTML, oldest first. */
-export function turnsHtml(turns: readonly Turn[]): string {
+/** The sources of one turn: the cited ones, then the ones the answer read. */
+function sourcesHtml(turn: Turn, index: number): string {
+  const all = sourcesOf(turn);
+  if (all.length === 0) {
+    return "";
+  }
+  const row = (source: Source, at: number) => {
+    const chip = source.cited
+      ? `<span class="chip">${source.n}</span>`
+      : '<span class="chip blank"></span>';
+    return (
+      `<a class="row${source.cited ? "" : " read"}" href="#" data-turn="${index}" ` +
+      `data-source="${at}">${chip}<span class="row-name">${escapeHtml(nameOf(source))}</span>` +
+      `<span class="dim row-where">${escapeHtml(sourceLabel(source))}</span>` +
+      `<span class="spacer"></span><span class="dim row-type">${escapeHtml(source.type)}</span></a>`
+    );
+  };
+  const cited = all.flatMap((source, at) => (source.cited ? [row(source, at)] : []));
+  const read = all.flatMap((source, at) => (source.cited ? [] : [row(source, at)]));
+  const counts = [`${cited.length} cited`, ...(read.length > 0 ? [`${read.length} read`] : [])];
+  const others = read.length === 0
+    ? ""
+    : `<details class="read-list"><summary>${read.length} read, not cited</summary>${read.join("")}</details>`;
+  return (
+    `<div class="sources"><div class="sources-head">Sources · ${counts.join(" · ")}</div>` +
+    `${cited.join("")}${others}</div>`
+  );
+}
+
+/** The buttons under a turn, and the line of what its answer took. */
+function actionsHtml(turn: Turn, index: number, last: boolean, busy: boolean): string {
+  const cited = sourcesOf(turn).filter((source) => source.cited).length;
+  const buttons = [
+    ...(cited > 0
+      ? [`<button class="action" data-action="openCited" data-turn="${index}">${openCitedLabel(cited)}</button>`]
+      : []),
+    ...(turn.html !== undefined
+      ? [`<button class="action" data-action="copy" data-turn="${index}">Copy</button>`]
+      : []),
+    ...(last && !busy ? ['<button class="action" data-action="retry">/retry</button>'] : []),
+  ];
+  const footer = turn.footer === undefined ? "" : `<span class="footer">${escapeHtml(turn.footer)}</span>`;
+  if (buttons.length === 0 && footer === "") {
+    return "";
+  }
+  return `<div class="actions">${buttons.join("")}<span class="spacer"></span>${footer}</div>`;
+}
+
+/** The turns of a chat as HTML, oldest first. *busy* says an answer is on its way. */
+export function turnsHtml(turns: readonly Turn[], busy = false): string {
   if (turns.length === 0) {
-    return '<p class="empty">Ask a question about this tree. A follow-up is read in the light of the chat.</p>';
+    return (
+      '<p class="empty">Ask a question about this tree. A follow-up is read in the light ' +
+      "of the chat. Type / for the commands.</p>"
+    );
   }
   return turns
     .map((turn, index) => {
+      const last = index === turns.length - 1;
       const question = `<div class="question">${escapeHtml(turn.question)}</div>`;
       if (turn.error !== undefined) {
-        return `${question}<div class="error">${escapeHtml(turn.error)}</div>`;
+        const kind = turn.stopped ? "error stopped" : "error";
+        return `${question}<div class="${kind}">${escapeHtml(turn.error)}</div>${actionsHtml(turn, index, last, busy)}`;
       }
       if (turn.html === undefined) {
-        return `${question}<div class="waiting">Searching and writing the answer</div>`;
+        // ish reports no step while an answer runs, so the line says
+        // what an answer does, and turns until it is there.
+        return `${question}<div class="waiting">${ICON_LOADING}<span>Searching, reading, and writing the answer</span></div>`;
       }
+      const steps = turn.steps === undefined || turn.steps.length === 0
+        ? ""
+        : `<div class="steps">${ICON_CHECK}<span>${escapeHtml(stepsLine(turn.steps))}</span></div>`;
       const searched = searchedElse(turn)
         ? `<div class="searched">Searched for: ${escapeHtml(turn.searched.join(" | "))}</div>`
         : "";
       const note = turn.note === undefined
         ? ""
         : `<div class="searched">${escapeHtml(turn.note)}</div>`;
+      const count = sourcesOf(turn).filter((source) => source.cited).length;
       return (
-        `${question}${note}${searched}<div class="answer" data-turn="${index}">` +
-        `${linkCitations(turn.html, turn.cited.length)}</div>${sourcesHtml(turn, index)}`
+        `${question}${steps}${note}${searched}<div class="answer" data-turn="${index}">` +
+        `${linkCitations(turn.html, count)}</div>${cardsHtml(turn, index)}` +
+        `${actionsHtml(turn, index, last, busy)}${sourcesHtml(turn, index)}`
       );
     })
     .join("");
 }
 
 /**
+ * The chips above the text box: one for each filter, which a click on
+ * its cross clears, a chip of the model `/model` chose, and the chip of
+ * the side, which a click changes.
+ */
+export function chipsHtml(
+  filters: Filters,
+  side: string,
+  sideTitle: string,
+  model?: string,
+): string {
+  const chip = (word: string, value: string) =>
+    `<span class="fchip">${escapeHtml(`${word}:${value}`)}<a class="x" href="#" ` +
+    `data-remove="${word}" data-value="${escapeHtml(value)}" ` +
+    `aria-label="Clear ${escapeHtml(`${word}:${value}`)}">${ICON_CLOSE}</a></span>`;
+  const chips = [
+    ...filters.types.map((name) => chip("type", name)),
+    ...filters.labels.map((name) => chip("label", name)),
+    ...(filters.under ? [chip("under", filters.under)] : []),
+    ...(model ? [chip("model", model)] : []),
+  ];
+  chips.push(
+    `<a class="side" href="#" data-action="side" title="${escapeHtml(sideTitle)}">${escapeHtml(side)}</a>`,
+  );
+  return chips.join("");
+}
+
+/** The most characters of a selection that "Ask ish about this" quotes. */
+export const MAX_QUOTE = 2000;
+
+/**
+ * The start of a question about a selection: where it is, and the text
+ * as a block of code. The person writes the question under it.
+ */
+export function quoteSelection(
+  where: string,
+  start: number,
+  end: number,
+  selected: string,
+  language: string,
+): string {
+  const cut = selected.length > MAX_QUOTE ? `${selected.slice(0, MAX_QUOTE)}\n…` : selected;
+  const fence = cut.includes("```") ? "~~~" : "```";
+  const lines = start === end ? `${start}` : `${start}-${end}`;
+  return `About ${where}:${lines}:\n${fence}${language}\n${cut.replace(/\n+$/, "")}\n${fence}\n\n`;
+}
+
+/**
  * The page of the view. Its script holds no chat: it shows the HTML the
- * extension sends, and reports a question, a click on a source, and a
- * new chat. The policy allows the one script of *nonce* and nothing from
- * the network, so no text of an answer can run or load anything.
+ * extension sends, completes a command, and reports a question, a
+ * click, and Stop. The policy allows the one script of *nonce* and
+ * nothing from the network, so no text of an answer can run or load
+ * anything. Every color is a color of the theme of VS Code.
  */
 export function page(nonce: string): string {
   return `<!DOCTYPE html>
@@ -531,82 +1024,292 @@ export function page(nonce: string): string {
 <meta http-equiv="Content-Security-Policy"
       content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}';">
 <style nonce="${nonce}">
-  body { padding: 0 8px; display: flex; flex-direction: column; height: 100vh; box-sizing: border-box; }
-  #turns { flex: 1; overflow-y: auto; padding: 8px 0; }
-  .question { font-weight: 600; margin: 12px 0 4px; padding: 6px 8px;
-    background: var(--vscode-editor-inactiveSelectionBackground); border-radius: 4px; }
+  body { padding: 0; margin: 0; display: flex; flex-direction: column; height: 100vh;
+    box-sizing: border-box; color: var(--vscode-foreground); font-family: var(--vscode-font-family);
+    font-size: var(--vscode-font-size); }
+  .icon { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5;
+    stroke-linecap: round; stroke-linejoin: round; }
+  .icon .solid { fill: currentColor; stroke: none; }
+  .spin { animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+  .dim { color: var(--vscode-descriptionForeground); }
+  .spacer { flex: 1; }
+  #turns { flex: 1; overflow-y: auto; padding: 12px 14px; position: relative; }
+  .question { align-self: flex-end; margin: 14px 0 8px auto; max-width: 88%; width: fit-content;
+    padding: 6px 10px; border-radius: 10px 10px 2px 10px; line-height: 1.5; white-space: pre-wrap;
+    background: var(--vscode-chat-requestBackground, var(--vscode-editor-inactiveSelectionBackground)); }
+  .waiting, .steps { display: flex; gap: 6px; align-items: center; font-size: 0.92em;
+    color: var(--vscode-descriptionForeground); margin: 4px 0 8px; }
+  .steps .icon { color: var(--vscode-testing-iconPassed, var(--vscode-charts-green)); }
+  .answer { line-height: 1.6; }
   .answer table { border-collapse: collapse; }
   .answer th, .answer td { border: 1px solid var(--vscode-panel-border); padding: 2px 6px; }
   .answer pre { overflow-x: auto; }
-  .searched, .empty, .symbol { color: var(--vscode-descriptionForeground); }
+  .answer code { font-family: var(--vscode-editor-font-family); }
+  .searched, .empty { color: var(--vscode-descriptionForeground); }
   .searched { font-size: 0.9em; margin-bottom: 4px; }
-  .error { color: var(--vscode-errorForeground); }
-  .waiting { color: var(--vscode-descriptionForeground); font-style: italic; }
-  .waiting::after { content: "..."; }
-  .sources { margin: 4px 0 0; padding-left: 2em; font-size: 0.9em; }
-  .cite { text-decoration: none; }
-  #scope { color: var(--vscode-descriptionForeground); font-size: 0.9em; padding-top: 4px; }
-  #scope:empty { display: none; }
-  #ask { display: flex; gap: 4px; padding: 8px 0; }
-  #question { flex: 1; resize: none; font: inherit; color: var(--vscode-input-foreground);
-    background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, transparent);
-    padding: 4px 6px; }
-  button { color: var(--vscode-button-foreground); background: var(--vscode-button-background);
-    border: none; padding: 4px 10px; cursor: pointer; }
-  button:disabled { opacity: 0.5; cursor: default; }
+  .error { color: var(--vscode-errorForeground); margin-bottom: 6px; }
+  .stopped { color: var(--vscode-descriptionForeground); }
+  .chip { display: inline-flex; align-items: center; justify-content: center; min-width: 17px;
+    height: 17px; padding: 0 4px; border-radius: 4px; box-sizing: border-box; font-size: 11px;
+    font-weight: 600; vertical-align: 1px; text-decoration: none;
+    background: var(--vscode-chat-slashCommandBackground, var(--vscode-badge-background));
+    color: var(--vscode-chat-slashCommandForeground, var(--vscode-badge-foreground)); }
+  .chip:hover, .chip:focus, .chip.on { background: var(--vscode-button-background);
+    color: var(--vscode-button-foreground); outline: none; }
+  .chip.blank { background: transparent; }
+  #hover { position: absolute; left: 14px; right: 14px; z-index: 2; padding: 8px 10px;
+    border-radius: 6px; background: var(--vscode-editorHoverWidget-background);
+    color: var(--vscode-editorHoverWidget-foreground, var(--vscode-foreground));
+    border: 1px solid var(--vscode-editorHoverWidget-border);
+    box-shadow: 0 6px 18px var(--vscode-widget-shadow); }
+  .card-head { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+  .card-name, .row-name { font-family: var(--vscode-editor-font-family); white-space: nowrap; }
+  .card-name { font-weight: 600; }
+  .card-text { margin: 6px 0 0; max-height: 14em; overflow: auto; white-space: pre-wrap;
+    font-family: var(--vscode-editor-font-family); font-size: 0.92em; line-height: 1.55; }
+  a.open { color: var(--vscode-textLink-foreground); text-decoration: none; }
+  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 10px 0; font-size: 12px; }
+  .action { padding: 2px 8px; border-radius: 4px; cursor: pointer; font: inherit;
+    color: var(--vscode-foreground); background: var(--vscode-editor-background);
+    border: 1px solid var(--vscode-panel-border); }
+  .action:hover { background: var(--vscode-toolbar-hoverBackground); }
+  .footer { color: var(--vscode-descriptionForeground); }
+  .sources { border-top: 1px solid var(--vscode-panel-border); padding-top: 10px; margin-bottom: 8px; }
+  .sources-head, .read-list summary { font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase;
+    color: var(--vscode-descriptionForeground); margin-bottom: 6px; }
+  .read-list summary { cursor: pointer; margin: 6px 0 4px; }
+  .row { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 4px;
+    color: inherit; text-decoration: none; font-size: 12px; }
+  .row:hover, .row:focus { background: var(--vscode-list-hoverBackground); outline: none; }
+  .row.read { opacity: 0.85; }
+  .row-where { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .row-type { font-size: 11px; }
+  #bottom { flex: none; position: relative; padding: 10px 12px 12px; border-top: 1px solid var(--vscode-panel-border); }
+  #slash { position: absolute; left: 12px; right: 12px; bottom: 100%; margin-bottom: -6px; padding: 4px;
+    border-radius: 6px; z-index: 3; background: var(--vscode-editorSuggestWidget-background);
+    border: 1px solid var(--vscode-editorSuggestWidget-border);
+    box-shadow: 0 6px 18px var(--vscode-widget-shadow); }
+  .slash-row { display: flex; gap: 10px; padding: 4px 8px; border-radius: 4px; cursor: pointer;
+    color: var(--vscode-editorSuggestWidget-foreground); }
+  .slash-row.selected { background: var(--vscode-editorSuggestWidget-selectedBackground);
+    color: var(--vscode-editorSuggestWidget-selectedForeground, inherit); }
+  .slash-cmd { font-family: var(--vscode-editor-font-family); width: 64px; flex: none; }
+  .slash-what { color: var(--vscode-descriptionForeground); }
+  .slash-row.selected .slash-what { color: inherit; }
+  #notice { font-size: 12px; color: var(--vscode-descriptionForeground); margin-bottom: 6px; }
+  #notice:empty { display: none; }
+  #chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; font-size: 11px; }
+  .fchip { display: inline-flex; align-items: center; gap: 2px; padding: 1px 2px 1px 6px; border-radius: 3px;
+    font-family: var(--vscode-editor-font-family); background: var(--vscode-badge-background);
+    color: var(--vscode-badge-foreground); }
+  .fchip .x { display: inline-flex; color: inherit; border-radius: 3px; }
+  .fchip .x:hover { background: var(--vscode-toolbar-hoverBackground); }
+  .side { padding: 1px 6px; border-radius: 3px; text-decoration: none; color: var(--vscode-descriptionForeground);
+    border: 1px solid var(--vscode-panel-border); }
+  .side:hover { color: var(--vscode-foreground); }
+  #ask { display: flex; align-items: flex-end; gap: 6px; padding: 6px 6px 6px 10px; border-radius: 6px;
+    background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, var(--vscode-panel-border)); }
+  #ask:focus-within { border-color: var(--vscode-focusBorder); }
+  #question { flex: 1; min-height: 36px; resize: none; font: inherit; line-height: 1.5; border: none; outline: none;
+    padding: 0; color: var(--vscode-input-foreground); background: transparent; }
+  #send { width: 28px; height: 28px; flex: none; display: flex; align-items: center; justify-content: center;
+    border: none; border-radius: 4px; cursor: pointer; color: var(--vscode-button-foreground);
+    background: var(--vscode-button-background); }
+  #send:hover { background: var(--vscode-button-hoverBackground); }
 </style>
 </head>
 <body>
-<div id="turns"></div>
-<div id="scope"></div>
-<form id="ask">
-  <textarea id="question" rows="2" placeholder="Ask about this tree"></textarea>
-  <button id="send" type="submit">Ask</button>
-</form>
+<div id="turns"><div id="list"></div><div id="hover" hidden></div></div>
+<div id="bottom">
+  <div id="slash" role="listbox" aria-label="Commands" hidden></div>
+  <div id="notice" role="status"></div>
+  <div id="chips"></div>
+  <form id="ask">
+    <textarea id="question" rows="2" placeholder="Ask about this tree, or type / for a command" aria-label="Question"></textarea>
+    <button id="send" type="submit" title="Ask" aria-label="Ask">${ICON_SEND}</button>
+  </form>
+</div>
 <script nonce="${nonce}">
+  ${escapeHtml.toString()}
+  ${slashMatches.toString()}
+  ${slashHtml.toString()}
+  const SEND = ${JSON.stringify(ICON_SEND)};
+  const STOP = ${JSON.stringify(ICON_STOP)};
   const vscode = acquireVsCodeApi();
   const turns = document.getElementById("turns");
+  const list = document.getElementById("list");
+  const hover = document.getElementById("hover");
   const question = document.getElementById("question");
   const send = document.getElementById("send");
+  const slash = document.getElementById("slash");
+  let busy = false;
+  let editing = false;
+  let commands = [];
+  let matches = [];
+  let selected = 0;
+  let hideTimer;
+
+  function showSlash() {
+    matches = slashMatches(question.value, commands);
+    selected = Math.min(selected, Math.max(matches.length - 1, 0));
+    slash.innerHTML = slashHtml(matches, selected);
+    slash.hidden = matches.length === 0;
+  }
+  function accept(index) {
+    question.value = matches[index].cmd + " ";
+    selected = 0;
+    showSlash();
+    question.focus();
+  }
   function submit() {
+    if (busy) {
+      vscode.postMessage({ type: "stop" });
+      return;
+    }
     const text = question.value.trim();
-    if (text === "" || send.disabled) { return; }
-    vscode.postMessage({ type: "ask", text });
+    if (text === "") { return; }
+    vscode.postMessage({ type: "ask", text, editing });
+    editing = false;
     question.value = "";
+    showSlash();
   }
   document.getElementById("ask").addEventListener("submit", (event) => {
     event.preventDefault();
     submit();
   });
+  question.addEventListener("input", () => { selected = 0; showSlash(); });
   question.addEventListener("keydown", (event) => {
+    if (!slash.hidden) {
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        const step = event.key === "ArrowDown" ? 1 : matches.length - 1;
+        selected = (selected + step) % matches.length;
+        slash.innerHTML = slashHtml(matches, selected);
+        return;
+      }
+      const whole = question.value.trim() === matches[selected].cmd;
+      if (event.key === "Tab" || (event.key === "Enter" && !event.shiftKey && !whole)) {
+        event.preventDefault();
+        accept(selected);
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        slash.hidden = true;
+        return;
+      }
+    }
+    if (event.key === "Escape" && editing) {
+      editing = false;
+      question.value = "";
+      vscode.postMessage({ type: "cancelEdit" });
+      return;
+    }
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       submit();
     }
   });
-  turns.addEventListener("click", (event) => {
-    const link = event.target.closest("a[data-cite]");
-    if (link === null) { return; }
+  slash.addEventListener("mousedown", (event) => {
+    const row = event.target.closest(".slash-row");
+    if (row === null) { return; }
     event.preventDefault();
-    const answer = link.closest("[data-turn]");
-    vscode.postMessage({
-      type: "open",
-      turn: Number((link.dataset.turn ?? answer?.dataset.turn) || 0),
-      n: Number(link.dataset.cite),
-    });
+    accept(matches.findIndex((entry) => entry.cmd === row.dataset.cmd));
   });
-  window.addEventListener("message", (event) => {
-    if (event.data.type === "draft") {
-      question.value = event.data.text;
-      question.focus();
-      question.setSelectionRange(question.value.length, question.value.length);
+
+  function showCard(chip) {
+    const at = chip.closest("[data-turn]");
+    const card = at === null ? null : document.getElementById("card-" + at.dataset.turn + "-" + chip.dataset.cite);
+    if (card === null) { return; }
+    clearTimeout(hideTimer);
+    hover.innerHTML = card.innerHTML;
+    hover.hidden = false;
+    // The card shows under the paragraph of its chip, so it hides no line of it.
+    const block = chip.closest("p, li, tr, blockquote, .answer > *") ?? chip;
+    const box = block.getBoundingClientRect();
+    const area = turns.getBoundingClientRect();
+    hover.style.top = (box.bottom - area.top + turns.scrollTop + 4) + "px";
+  }
+  function hideCard() {
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(() => { hover.hidden = true; }, 250);
+  }
+  list.addEventListener("mouseover", (event) => {
+    const chip = event.target.closest(".answer .chip[data-cite]");
+    if (chip !== null) { showCard(chip); }
+  });
+  list.addEventListener("mouseout", (event) => {
+    if (event.target.closest(".answer .chip[data-cite]") !== null) { hideCard(); }
+  });
+  list.addEventListener("focusin", (event) => {
+    const chip = event.target.closest(".answer .chip[data-cite]");
+    if (chip !== null) { showCard(chip); }
+  });
+  list.addEventListener("focusout", (event) => {
+    if (event.target.closest(".answer .chip[data-cite]") !== null) { hideCard(); }
+  });
+  hover.addEventListener("mouseover", () => clearTimeout(hideTimer));
+  hover.addEventListener("mouseout", hideCard);
+
+  turns.addEventListener("click", (event) => {
+    const target = event.target.closest("[data-cite], [data-source], [data-action]");
+    if (target === null) { return; }
+    event.preventDefault();
+    // A model writes the answer. In it, a chip of linkCitations opens its
+    // source, and nothing else acts, whatever attributes it holds.
+    const answer = target.closest(".answer");
+    if (answer !== null) {
+      if (target.matches("a.chip[data-cite]")) {
+        vscode.postMessage({ type: "open", turn: Number(answer.dataset.turn || 0), n: Number(target.dataset.cite) });
+      }
       return;
     }
-    if (event.data.type !== "turns") { return; }
-    turns.innerHTML = event.data.html;
-    document.getElementById("scope").textContent = event.data.scope ?? "";
-    send.disabled = event.data.busy;
-    turns.scrollTop = turns.scrollHeight;
+    const at = target.dataset.turn ?? target.closest("[data-turn]")?.dataset.turn;
+    const turn = Number(at || 0);
+    if (target.dataset.action !== undefined) {
+      vscode.postMessage({ type: target.dataset.action, turn });
+    } else if (target.dataset.source !== undefined) {
+      vscode.postMessage({ type: "open", turn, source: Number(target.dataset.source) });
+    } else {
+      vscode.postMessage({ type: "open", turn, n: Number(target.dataset.cite) });
+    }
+  });
+  document.getElementById("chips").addEventListener("click", (event) => {
+    const target = event.target.closest("[data-remove], [data-action]");
+    if (target === null) { return; }
+    event.preventDefault();
+    if (target.dataset.remove !== undefined) {
+      vscode.postMessage({ type: "remove", filter: target.dataset.remove, value: target.dataset.value });
+    } else {
+      vscode.postMessage({ type: target.dataset.action });
+    }
+  });
+  window.addEventListener("message", (event) => {
+    const data = event.data;
+    if (data.type === "fill") {
+      question.value = data.text;
+      editing = data.editing === true;
+      if (data.focus !== false) {
+        question.focus();
+        question.setSelectionRange(question.value.length, question.value.length);
+      }
+      showSlash();
+      return;
+    }
+    if (data.type !== "turns") { return; }
+    const follow = turns.scrollHeight - turns.scrollTop - turns.clientHeight < 40;
+    list.innerHTML = data.html;
+    hover.hidden = true;
+    document.getElementById("chips").innerHTML = data.chips ?? "";
+    document.getElementById("notice").textContent = data.notice ?? "";
+    commands = data.commands ?? [];
+    busy = data.busy === true;
+    send.innerHTML = busy ? STOP : SEND;
+    send.title = busy ? "Stop" : "Ask";
+    send.setAttribute("aria-label", send.title);
+    if (follow || data.scroll === true) { turns.scrollTop = turns.scrollHeight; }
   });
   vscode.postMessage({ type: "ready" });
 </script>

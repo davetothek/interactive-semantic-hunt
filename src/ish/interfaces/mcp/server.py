@@ -22,12 +22,13 @@ from typing import Any
 from ish import bootstrap
 from ish.application.answer import Answer
 from ish.application.categories import TYPES
-from ish.application.chat import NothingToRead, Turn
+from ish.application.chat import NothingToRead
 from ish.application.files import Files
 from ish.application.grepable import listing, parse_grepable
 from ish.application.progress import Progress
 from ish.domain.chunk import Chunk
 from ish.interfaces import chat_log, heartbeat
+from ish.interfaces.conversation import turn_usage
 from ish.interfaces.format import (
     NOT_COVERED_TEXT,
     answer_usage,
@@ -44,10 +45,11 @@ from ish.interfaces.format import (
     terms_data,
 )
 from ish.interfaces.log import setup_logging
-from ish.interfaces.mcp.chats import MAX_CHATS, Chats
+from ish.interfaces.mcp.chats import MAX_CHATS, Chats, Outcome
 from ish.interfaces.mcp.protocol import Reply, Server, Tool
 from ish.interfaces.mcp.transport import TOKEN_VARIABLE, HttpTransport
 from ish.interfaces.python.api import LISTINGS, Ish
+from ish.interfaces.signals import parent_watched, terminated_as_interrupt
 from ish.settings import Settings, choices_of, load_settings
 
 log = logging.getLogger("ish.mcp")
@@ -633,20 +635,23 @@ class IshTools:
         and ``searched``, the queries this turn searched for. The chat
         asks ``reach()`` itself, as every chat does: a tree that reaches
         no index fails the call, and a partial answer gives ``note``.
+        ``chat_result()`` writes the reply, and its ``_meta``.
         """
         root = self._resolve(arguments.get("path"))
         session = self._session_for(root)
         self._keep_current(root, session)
         try:
-            named, turn = self._chats.turn(
-                session, arguments, chat_narrowing(arguments)
-            )
+            outcome = self._chats.turn(session, arguments, chat_narrowing(arguments))
         except NothingToRead as exc:
             raise ValueError(str(exc)) from None
-        reply = chat_reply(
-            named, turn, session.link, session.kind_of, base=root, files=session.files
+        return chat_result(
+            outcome,
+            session.link,
+            session.kind_of,
+            session.text_of,
+            base=root,
+            files=session.files,
         )
-        return json.dumps(noted(reply, turn.note), ensure_ascii=False)
 
     def chats(self, arguments: Mapping[str, Any]) -> str:
         """List the chats kept of a tree, or give one in full, as JSON."""
@@ -1233,7 +1238,8 @@ def chat_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
             "source of each marker by its number. Leave "
             "'chat' out to start a chat. With 'more', the reply is the "
             "full answer of the last question, from what that answer "
-            "read. The server keeps the last "
+            "read. 'command' runs a command of a chat in place of a "
+            "question. The server keeps the last "
             f"{MAX_CHATS} chats in memory, and none on disk." + NOTE_IN_JSON
         ),
         schema={
@@ -1256,6 +1262,10 @@ def chat_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
                         "Write the full answer of the last question of the "
                         "chat. It takes no question."
                     ),
+                },
+                "command": {
+                    "type": "string",
+                    "description": COMMAND_DESCRIPTION,
                 },
                 "path": _PATH_PROPERTY,
                 "brief": {
@@ -1294,26 +1304,92 @@ def chat_narrowing(arguments: Mapping[str, Any]) -> dict[str, Any]:
     return given
 
 
-def chat_reply(
-    named: str,
-    turn: Turn,
+# What the 'command' argument of the chat tool takes.
+COMMAND_DESCRIPTION = (
+    "A command of a chat, in place of a question, as a person types it "
+    "in ish chat. '/retry' asks the last question again with a new "
+    "search, and '/edit QUESTION' answers QUESTION. Each answer takes "
+    "the place of the last turn, or comes as a new turn after an answer "
+    "that failed. '/edit' alone gives the question to change, as "
+    "'question'. '/more' does what 'more' does. '/model NAME' answers "
+    "the next questions with NAME, and '/model' alone names the model "
+    "and the choices. '/type', '/label', and '/under' set a filter of "
+    "the next searches, and each alone clears its filter. A command "
+    "that steers gives 'said', the line to show, with 'filters' and "
+    "'model'. With no 'chat', it checks the value and keeps no chat: "
+    "send it again with the first question. A command that steers "
+    "with a 'question' runs first, and the answer uses what it set. "
+    "'/edit' takes its question from 'question' too. Any other command "
+    "with a 'question', and any command with 'more', is refused. "
+    "'/retry', '/edit', and '/more' need the 'chat'."
+)
+
+# The most characters of a source that the card of a citation shows.
+CARD_CHARS = 1_200
+
+
+def chat_result(
+    outcome: Outcome,
     link: Callable[[Chunk], str],
     kind_of: Callable[[Chunk], str],
+    text_of: Callable[[Chunk], str | None],
     *,
     base: Path | None = None,
     files: Files | None = None,
     copy: Copy | None = None,
-) -> dict[str, Any]:
-    """Return the reply of ``ask`` for *turn*, with what a chat adds.
+    extra: Mapping[str, Any] | None = None,
+) -> Reply:
+    """Return the reply of the ``chat`` tool for *outcome*, and its ``_meta``.
 
-    ``chat`` is the id of the chat, and ``searched`` the queries of the
-    turn. ``text`` is the reply as ``ish chat`` shows it, Markdown with
-    ``[n]`` markers and no list of sources, and ``cited`` gives the
-    source of each marker. A brief reply has both too, so a client shows
-    a short reply and a full one the same way.
+    The tool of this tree and the tool of ``ish remote mcp`` both reply
+    here. A turn gives the JSON of ``ask`` with what a chat adds:
+    ``chat``, the id of the chat, ``searched``, the queries of the turn,
+    ``text``, the reply as ``ish chat`` shows it, Markdown with ``[n]``
+    markers and no list of sources, and ``cited``, the source of each
+    marker. A brief reply has both too, so a client shows a short reply
+    and a full one the same way. A command that steers gives ``said``,
+    ``filters``, and ``model``, and a turn after one gives ``said``
+    too. A reply with no chat, as of a command that steers with none,
+    gives no ``chat``. Add *extra* to the reply.
+
+    ``_meta`` gives an editor client what it shows beside a turn:
+    ``standing``, ``footer``, ``steps``, ``sources``, the cited ones
+    first with the start of their text, and ``note`` for a partial
+    answer. Every reply gives ``chat``, ``filters``, and ``model``
+    there, and ``/model`` gives ``models``. ``model`` is the model the
+    chat chose, else the model of the answer, else empty for the model
+    of the settings.
     """
-    reply = answer_data(
-        turn.answer,
+    chat = outcome.held
+    filters = chat.filters
+    turn = outcome.turn
+    model = chat.model or (turn.answer.model if turn is not None else "")
+    named = {"chat": outcome.chat} if outcome.chat else {}
+    state: dict[str, Any] = named | {
+        "filters": {
+            "type": list(filters.type),
+            "label": list(filters.label),
+            "under": filters.under,
+            "words": filters.words(),
+        },
+        "model": model,
+    }
+    if outcome.models is not None:
+        state["model"] = outcome.models.in_use
+        state["models"] = list(outcome.models.choices)
+    said: dict[str, Any] = {"said": outcome.said} if outcome.said else {}
+    if turn is None:
+        if outcome.question:
+            said = {"question": outcome.question}
+        else:
+            said = {"said": outcome.said}
+        said = named | said | {"filters": filters.words(), "model": state["model"]}
+        reply = said | dict(extra or {})
+        # The filters of _meta are data, and the filters of the text are words.
+        return Reply(json.dumps(reply, ensure_ascii=False), said | state)
+    answer = turn.answer
+    data = answer_data(
+        answer,
         turn.question,
         turn.brief,
         link,
@@ -1323,7 +1399,7 @@ def chat_reply(
         copy=copy,
     )
     text, cited = format_chat(
-        turn.answer,
+        answer,
         turn.question,
         link,
         brief=turn.brief,
@@ -1331,15 +1407,64 @@ def chat_reply(
         files=files,
         sources=False,
     )
-    return reply | {
-        "chat": named,
+
+    def one(chunk: Chunk, number: int | None = None) -> dict[str, Any]:
+        return described(chunk, link, kind_of, base, files, number, copy)
+
+    data |= {
+        "chat": outcome.chat,
         "searched": list(turn.searched),
         "text": text,
-        "cited": [
-            described(chunk, link, kind_of, base, files, number, copy)
-            for number, chunk in enumerate(cited, 1)
-        ],
+        "cited": [one(chunk, number) for number, chunk in enumerate(cited, 1)],
+        **said,
+        **(extra or {}),
     }
+    read = [chunk for chunk in answer.sources if chunk not in cited]
+    meta = (
+        state
+        | said
+        | {
+            "standing": outcome.standing,
+            "footer": {
+                "seconds": round(answer.seconds, 3),
+                "model": answer.model,
+                "read": len(answer.sources),
+                "cost_usd": round(answer.cost_usd, 6),
+                "line": turn_usage(answer),
+            },
+            "steps": [
+                {
+                    "stage": step.stage,
+                    "text": str(step),
+                    "done": step.done,
+                    "count": step.count,
+                    "model": step.model,
+                    "query": step.query,
+                }
+                for step in outcome.steps
+            ],
+            "sources": [
+                one(chunk, number) | {"cited": True, "text": _card(text_of(chunk))}
+                for number, chunk in enumerate(cited, 1)
+            ]
+            + [one(chunk) | {"cited": False} for chunk in read],
+        }
+    )
+    return Reply(
+        json.dumps(noted(data, turn.note), ensure_ascii=False), noted(meta, turn.note)
+    )
+
+
+def _card(text: str | None) -> str:
+    """Return the start of *text* that the card of a citation shows.
+
+    End at a line, so the card shows no half of a line.
+    """
+    if not text or len(text) <= CARD_CHARS:
+        return text or ""
+    cut = text[:CARD_CHARS]
+    end = cut.rfind("\n")
+    return cut[:end] if end > 0 else cut
 
 
 def found_reply(
@@ -1705,16 +1830,23 @@ def main(argv: list[str] | None = None, prog: str = "ish-mcp") -> int:
         tools.tools(over_http=bool(args.http)),
         agent_instructions(settings, over_http=bool(args.http)),
     )
-    try:
-        tools.warm_reader()
-        if args.http:
-            server.serve_on(transport)
-        else:
-            server.serve(sys.stdin, sys.stdout)
-    except KeyboardInterrupt:
-        log.info("Interrupted")
-    finally:
-        tools.close()
+    # A client stops the server with SIGTERM, as the Stop of the Chat view
+    # of VS Code does. The answer under way then stops the model it runs,
+    # such as claude, on its way out, and the server closes its trees.
+    with terminated_as_interrupt():
+        try:
+            tools.warm_reader()
+            if args.http:
+                server.serve_on(transport)
+            else:
+                # A server busy with an answer reads no end of its input,
+                # so it also ends when its editor goes away.
+                with parent_watched():
+                    server.serve(sys.stdin, sys.stdout)
+        except KeyboardInterrupt:
+            log.info("Interrupted")
+        finally:
+            tools.close()
     return 0
 
 

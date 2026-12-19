@@ -523,6 +523,27 @@ class TestProgress:
             "haiku writing the answer, turn 2 of 4"
         )
 
+    def test_each_step_renders_as_it_reads_after_it_ran(self) -> None:
+        from ish.application.answer import (
+            CHECKING,
+            CHOOSING,
+            FOLLOWING,
+            READING,
+            SEARCHING,
+            WRITING,
+            AnswerStep,
+        )
+
+        assert AnswerStep(SEARCHING).done == "searched"
+        assert AnswerStep(CHOOSING, count=50).done == "chose from 50 chunks"
+        assert AnswerStep(READING, count=10).done == "read 10 chunks"
+        assert AnswerStep(READING, count=1).done == "read 1 chunk"
+        assert AnswerStep(FOLLOWING, query="the handler").done == (
+            "searched again: the handler"
+        )
+        assert AnswerStep(CHECKING, model="haiku").done == "checked the claims"
+        assert AnswerStep(WRITING, model="haiku").done == "wrote the answer"
+
     def test_a_plain_answer_searches_reads_and_writes(self) -> None:
         steps: list = []
         AnswerQuestion(

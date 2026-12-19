@@ -514,15 +514,14 @@ def converse(
 
     settings = session.settings
 
-    def start(prior: str = "", conversation: str = "", now: Chat | None = None) -> Chat:
+    def start(kept: StoredChat | None = None, now: Chat | None = None) -> Chat:
         # The models are built above, so a missing one ends the chat at once.
         # A chat that takes the place of *now* keeps its model and filters.
         return start_chat(
             session,
             ask,
             brief=brief,
-            prior=prior,
-            conversation=conversation,
+            kept=kept,
             prepared=True,
             saved=saved,
             filters=now.filters if now else filters,
@@ -541,7 +540,7 @@ def converse(
 
     def go_on(chosen: StoredChat) -> None:
         # Show the last answer as it was kept. No model reads it again.
-        loop.chat = start(chat_log.resumed(chosen), chosen.id, loop.chat)
+        loop.chat = start(chosen, loop.chat)
         loop.cited = []
         sys.stdout.write(f"{chosen.turns[-1].answer}\n")
         sys.stderr.write(f"Going on with: {chosen.title}\n")

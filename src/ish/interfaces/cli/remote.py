@@ -522,6 +522,7 @@ def mcp(settings: Settings) -> int:
         SERVER_NAME,
         installed_version,
     )
+    from ish.interfaces.signals import parent_watched, terminated_as_interrupt
 
     try:
         tools = RemoteTools(settings)
@@ -529,10 +530,14 @@ def mcp(settings: Settings) -> int:
         return _failed(exc)
     log.info("Serving the tree of %s", tools.host)
     server = Server(SERVER_NAME, installed_version(), tools.tools(), AGENT_INSTRUCTIONS)
-    try:
-        server.serve(sys.stdin, sys.stdout)
-    except KeyboardInterrupt:
-        log.info("Interrupted")
+    # On SIGTERM, the answer under way stops the model it runs. The
+    # server also ends when its editor goes away.
+    with terminated_as_interrupt():
+        try:
+            with parent_watched():
+                server.serve(sys.stdin, sys.stdout)
+        except KeyboardInterrupt:
+            log.info("Interrupted")
     return 0
 
 

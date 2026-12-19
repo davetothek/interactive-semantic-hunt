@@ -2,7 +2,9 @@
 //
 // The view asks the `chat` tool of a server of its own, so an answer
 // that takes a minute does not hold a search. It keeps the chats of the
-// window in memory, so a person can go back to an earlier one.
+// window in memory, so a person can go back to an earlier one. Each
+// command of the chat runs on the server, through the `command` argument
+// of the tool, so the view runs it as every other chat of ish runs it.
 
 import * as crypto from "node:crypto";
 import * as path from "node:path";
@@ -10,30 +12,44 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 
 import {
+  adopted,
   bodyOf,
   ChatBook,
   chatIsGone,
+  chipsHtml,
+  commandAdvice,
+  commandOf,
   type Conversation,
   filterArgs,
+  type FilterWord,
   type Filters,
-  filtersLine,
   type Kept,
   type KeptTurn,
   lacksChat,
+  lacksCommands,
+  modelHeld,
   needsLogin,
   page,
   parseKept,
   parseKeptTurns,
   parseListing,
   parseReply,
+  parseSaid,
   placeLine,
   type Side,
+  sideWord,
+  slashCommands,
+  SLASH_COMMANDS,
+  sourcesOf,
   targetOf,
+  titleOf,
   type Turn,
   turnNote,
   turnsHtml,
   updateAdvice,
+  withoutValue,
 } from "./chat";
+import type { ToolReply } from "./server";
 
 /** What the view asks of the extension. */
 export interface ChatHost {
@@ -44,8 +60,15 @@ export interface ChatHost {
    * for the server, and undefined when there is nothing to ask.
    */
   side(root: string): Promise<boolean | undefined>;
-  /** Call one tool of the chat server of *root*, and resolve its text. */
-  call(root: string, local: boolean, tool: string, args: Record<string, unknown>): Promise<string>;
+  /** Call one tool of the chat server of *root*, and resolve its text and its `_meta`. */
+  call(root: string, local: boolean, tool: string, args: Record<string, unknown>): Promise<ToolReply>;
+  /**
+   * Stop the chat server of *root*, which stops the answer it writes.
+   * The next call starts the server again.
+   */
+  stop(root: string, local: boolean): void;
+  /** How many times the chat server of *root* started, as `IshServer.starts` counts. */
+  starts(root: string, local: boolean): number;
   /** Where the person chose that a new chat asks. */
   wanted(): Side;
   /** The filters the workspace keeps. */
@@ -55,39 +78,117 @@ export interface ChatHost {
   signIn(): void;
 }
 
+/** What a turn says when a person stopped its answer. */
+export const STOPPED = "Stopped. /retry asks it again.";
+
+/** What the view says when /edit puts the last question in the box. */
+const EDITING = "Change the question, then press Enter. Esc cancels.";
+
+/** What the view says when an edit stops. */
+const EDIT_CANCELLED = "The edit is cancelled. The last question stays.";
+
+/** What a command about the last answer says before the first answer. */
+const NO_ANSWER = "There is no answer yet. Ask a question first.";
+
+/** The commands that set a filter, by the word of the filter. */
+const FILTER_COMMANDS: Record<string, FilterWord> = {
+  "/type": "type",
+  "/label": "label",
+  "/under": "under",
+};
+
+/** A message of the page of the view. */
+interface PageMessage {
+  type?: string;
+  text?: string;
+  editing?: boolean;
+  turn?: number;
+  n?: number;
+  source?: number;
+  filter?: string;
+  value?: string;
+}
+
 export class ChatView implements vscode.WebviewViewProvider {
   static readonly id = "ish.chat";
 
   private view: vscode.WebviewView | undefined;
   private readonly book = new ChatBook();
   private busy = false;
-  /** A question to put in the field once the page is ready. */
-  private pending: string | undefined;
   /** Whether the page of the view listens. A message before that is lost. */
   private ready = false;
+  /** Whether a person stopped the answer under way. */
+  private stopping = false;
+  /** The line under the turns: what a command set, or why it failed. */
+  private notice: string | undefined;
+  /** The text the box takes once the page is ready. */
+  private pendingFill: { text: string; editing: boolean; focus: boolean } | undefined;
+  /** How the lines of an opened source are marked. */
+  private readonly marked = vscode.window.createTextEditorDecorationType({
+    isWholeLine: true,
+    backgroundColor: new vscode.ThemeColor("editor.rangeHighlightBackground"),
+    borderColor: new vscode.ThemeColor("focusBorder"),
+    borderStyle: "solid",
+    borderWidth: "0 0 0 2px",
+    overviewRulerColor: new vscode.ThemeColor("editorOverviewRuler.rangeHighlightForeground"),
+    overviewRulerLane: vscode.OverviewRulerLane.Left,
+  });
 
   constructor(private readonly host: ChatHost) {}
+
+  dispose(): void {
+    this.marked.dispose();
+  }
 
   resolveWebviewView(view: vscode.WebviewView): void {
     this.view = view;
     this.ready = false;
     view.webview.options = { enableScripts: true };
     view.webview.html = page(crypto.randomBytes(16).toString("base64"));
-    view.webview.onDidReceiveMessage((message: { type?: string; text?: string; turn?: number; n?: number }) => {
-      if (message.type === "ask" && typeof message.text === "string") {
-        void this.ask(message.text);
-      } else if (message.type === "open") {
-        void this.open(message.turn ?? 0, message.n ?? 0);
-      } else if (message.type === "ready") {
-        this.ready = true;
-        this.show();
-        this.sendDraft();
-      }
-    });
+    view.webview.onDidReceiveMessage((message: PageMessage) => this.received(message));
     view.onDidDispose(() => {
       this.view = undefined;
       this.ready = false;
     });
+  }
+
+  private received(message: PageMessage): void {
+    switch (message.type) {
+      case "ask":
+        if (typeof message.text === "string") {
+          void this.submit(message.text, message.editing === true);
+        }
+        return;
+      case "stop":
+        this.stop();
+        return;
+      case "open":
+        void this.open(message.turn ?? 0, message.n, message.source);
+        return;
+      case "openCited":
+        void this.openCited(message.turn ?? 0);
+        return;
+      case "copy":
+        void this.copy(message.turn ?? 0);
+        return;
+      case "retry":
+        void this.submit("/retry", false);
+        return;
+      case "remove":
+        void this.remove(message.filter ?? "", message.value ?? "");
+        return;
+      case "side":
+        void vscode.commands.executeCommand("ish.chatSide");
+        return;
+      case "cancelEdit":
+        this.say(EDIT_CANCELLED);
+        return;
+      case "ready":
+        this.ready = true;
+        this.show(true);
+        this.sendFill();
+        return;
+    }
   }
 
   /** Leave the chat in view, so the next question starts a new one. */
@@ -96,7 +197,29 @@ export class ChatView implements vscode.WebviewViewProvider {
       return;
     }
     this.book.leave();
+    this.notice = undefined;
     this.show();
+  }
+
+  /**
+   * Put *text* in the box of the view, for the person to finish and
+   * send: a quoted selection of "Ask ish about this", a question about
+   * a result of the picker, or the last question for `/edit`. With
+   * *editing*, the text is the last question, which `/edit` changes.
+   * With *focus*, the box takes the focus. A view whose page does not
+   * listen yet takes the text when the page is ready.
+   */
+  fill(text: string, editing = false, focus = true): void {
+    this.pendingFill = { text, editing, focus };
+    this.sendFill();
+  }
+
+  private sendFill(): void {
+    if (this.view === undefined || !this.ready || this.pendingFill === undefined) {
+      return;
+    }
+    void this.view.webview.postMessage({ type: "fill", ...this.pendingFill });
+    this.pendingFill = undefined;
   }
 
   /** Pick one of the chats ish kept of this tree, and show it again to go on with it. */
@@ -115,7 +238,7 @@ export class ChatView implements vscode.WebviewViewProvider {
     }
     let kept: Kept[];
     try {
-      kept = parseKept(await this.host.call(root, local, "chats", {}));
+      kept = parseKept((await this.host.call(root, local, "chats", {})).text);
     } catch (error) {
       void vscode.window.showWarningMessage(`ish: ${reason(error)}`);
       return;
@@ -139,13 +262,13 @@ export class ChatView implements vscode.WebviewViewProvider {
     const open = this.book.find(picked.entry.chat);
     if (open !== undefined) {
       this.book.open(open);
-      this.show();
+      this.show(true);
       return;
     }
     let turns: KeptTurn[];
     try {
       turns = parseKeptTurns(
-        await this.host.call(root, local, "chats", { chat: picked.entry.chat }),
+        (await this.host.call(root, local, "chats", { chat: picked.entry.chat })).text,
       );
     } catch (error) {
       void vscode.window.showWarningMessage(`ish: ${reason(error)}`);
@@ -162,12 +285,13 @@ export class ChatView implements vscode.WebviewViewProvider {
       chat.turns.push({
         question: turn.question,
         html: await rendered(turn.answer),
+        markdown: turn.answer,
         cited: [],
         searched: [],
       });
     }
     this.book.adopt(chat);
-    this.show();
+    this.show(true);
   }
 
   /** Choose the types and labels that narrow each question from now on. */
@@ -185,7 +309,7 @@ export class ChatView implements vscode.WebviewViewProvider {
     const items: Array<vscode.QuickPickItem & { filter?: "types" | "labels"; name?: string }> = [];
     try {
       for (const kind of ["types", "labels"] as const) {
-        const listed = parseListing(await this.host.call(root, local, "list", { kind }));
+        const listed = parseListing((await this.host.call(root, local, "list", { kind })).text);
         if (listed.length === 0) {
           continue;
         }
@@ -216,25 +340,15 @@ export class ChatView implements vscode.WebviewViewProvider {
     }
     const names = (kind: "types" | "labels") =>
       picked.filter((item) => item.filter === kind).map((item) => item.name ?? "");
-    await this.host.keepFilters({ types: names("types"), labels: names("labels") });
-    this.show();
-  }
-
-  /**
-   * Put *text* in the question field, for the person to finish and send.
-   * A view that is not drawn yet takes it when its page is ready.
-   */
-  draft(text: string): void {
-    this.pending = text;
-    this.sendDraft();
-  }
-
-  private sendDraft(): void {
-    if (this.view === undefined || !this.ready || this.pending === undefined) {
-      return;
+    const next = { ...chosen, types: names("types"), labels: names("labels") };
+    await this.host.keepFilters(next);
+    // A chat on the server holds the filters its commands set, and they
+    // win over those of a call. Set both there too, so the two agree.
+    if (this.book.current?.chat !== undefined && !this.busy) {
+      await this.steer(`/type ${next.types.join(" ")}`.trim(), true);
+      await this.steer(`/label ${next.labels.join(" ")}`.trim(), true);
     }
-    void this.view.webview.postMessage({ type: "draft", text: this.pending });
-    this.pending = undefined;
+    this.show();
   }
 
   /** Show the chat in view again, as after a change of the side. */
@@ -244,96 +358,425 @@ export class ChatView implements vscode.WebviewViewProvider {
 
   private waiting(): boolean {
     if (this.busy) {
-      void vscode.window.showInformationMessage("ish: wait for the answer first.");
+      void vscode.window.showInformationMessage("ish: wait for the answer first, or stop it.");
     }
     return this.busy;
   }
 
-  private show(): void {
+  /** Show *line* under the turns. */
+  private say(line: string): void {
+    this.notice = line;
+    this.show();
+  }
+
+  private show(scroll = false): void {
     const chat = this.book.current;
     const folder = path.basename(chat?.root ?? this.host.root() ?? "");
-    const scope = [
-      filtersLine(this.host.filters()),
-      placeLine(chat, folder, this.host.wanted()),
-    ].filter((part) => part !== "");
+    const wanted = this.host.wanted();
+    if (this.view !== undefined) {
+      this.view.description = chat === undefined ? undefined : titleOf(chat, 40);
+    }
+    // The chip names a model only while the server uses it, or will use
+    // it for the first question of a chat it holds no id of.
+    const held = chat !== undefined &&
+      (chat.chat === undefined || modelHeld(chat, this.host.starts(chat.root, chat.local)));
+    const chosen = held ? chat?.model : undefined;
     void this.view?.webview.postMessage({
       type: "turns",
-      html: turnsHtml(chat?.turns ?? []),
-      scope: scope.join(" · "),
+      html: turnsHtml(chat?.turns ?? [], this.busy),
+      chips: chipsHtml(this.host.filters(), sideWord(chat, wanted), placeLine(chat, folder, wanted), chosen),
+      notice: this.notice ?? "",
+      commands: slashCommands(chat?.models),
       busy: this.busy,
+      scroll,
     });
   }
 
-  private async ask(question: string): Promise<void> {
-    if (this.busy) {
+  /** Run the line a person sent: a command, the changed question of an edit, or a question. */
+  private async submit(text: string, editing: boolean): Promise<void> {
+    const line = text.trim();
+    if (line === "" || this.waiting()) {
       return;
     }
-    let chat = this.book.current;
-    if (chat === undefined) {
-      const root = this.host.root();
-      if (root === undefined) {
-        void vscode.window.showWarningMessage("ish: open a folder or a file first.");
-        return;
-      }
-      this.busy = true;
-      this.show();
-      const local = await this.host.side(root).catch(() => undefined);
-      this.busy = false;
-      if (local === undefined) {
-        this.show();
-        return;
-      }
-      chat = this.book.start(root, local, Date.now());
+    this.notice = undefined;
+    const [word, value] = commandOf(line);
+    if (editing && !line.startsWith("/")) {
+      await this.edit(line);
+      return;
     }
-    const turn: Turn = { question, cited: [], searched: [] };
-    chat.turns.push(turn);
+    if (word === "/new") {
+      this.newChat();
+    } else if (word === "/retry") {
+      await this.retry();
+    } else if (word === "/edit") {
+      await (value === "" ? this.beginEdit() : this.edit(value));
+    } else if (word === "/more") {
+      await this.more();
+    } else if (word === "/model" || Object.hasOwn(FILTER_COMMANDS, word)) {
+      await this.steer(line);
+    } else if (line.startsWith("/")) {
+      const known = SLASH_COMMANDS.map((entry) => entry.cmd).join(", ");
+      this.say(`${word} is no command. Use ${known}.`);
+    } else {
+      await this.question(line);
+    }
+  }
+
+  /** The chat in view, or a new one about the tree in view, or undefined. */
+  private async conversation(): Promise<Conversation | undefined> {
+    const chat = this.book.current;
+    if (chat !== undefined) {
+      return chat;
+    }
+    const root = this.host.root();
+    if (root === undefined) {
+      void vscode.window.showWarningMessage("ish: open a folder or a file first.");
+      return undefined;
+    }
     this.busy = true;
     this.show();
+    const local = await this.host.side(root).catch(() => undefined);
+    this.busy = false;
+    if (local === undefined) {
+      this.show();
+      return undefined;
+    }
+    return this.book.start(root, local, Date.now());
+  }
+
+  private async question(text: string): Promise<void> {
+    const chat = await this.conversation();
+    if (chat === undefined) {
+      return;
+    }
+    const turn: Turn = { question: text, cited: [], searched: [] };
+    chat.turns.push(turn);
+    await this.run(chat, turn, { question: text });
+  }
+
+  /**
+   * The last turn of the chat in view, for a command about it, or
+   * undefined when there is none, which the view then says.
+   */
+  private last(): { chat: Conversation; turn: Turn } | undefined {
+    const chat = this.book.current;
+    const turn = chat?.turns.at(-1);
+    if (chat === undefined || turn === undefined) {
+      this.say(NO_ANSWER);
+      return undefined;
+    }
+    return { chat, turn };
+  }
+
+  /**
+   * Whether the view asks the last turn again as a question, and sends
+   * no command about it. A new turn a person stopped never reached the
+   * server, and a chat with no answer has no id there.
+   */
+  static asksAgain(chat: Pick<Conversation, "chat">, turn: Pick<Turn, "stopped" | "html">): boolean {
+    return (turn.stopped === true && turn.html === undefined) || chat.chat === undefined;
+  }
+
+  private async retry(): Promise<void> {
+    const found = this.last();
+    if (found === undefined) {
+      return;
+    }
+    const { chat, turn } = found;
+    const fresh: Turn = { question: turn.question, cited: [], searched: [] };
+    const args = ChatView.asksAgain(chat, turn) ? { question: turn.question } : { command: "/retry" };
+    await this.replace(chat, turn, fresh, args);
+  }
+
+  private beginEdit(): void {
+    const found = this.last();
+    if (found === undefined) {
+      return;
+    }
+    this.fill(found.turn.question, true);
+    this.say(EDITING);
+  }
+
+  private async edit(text: string): Promise<void> {
+    const found = this.last();
+    if (found === undefined) {
+      return;
+    }
+    const { chat, turn } = found;
+    const fresh: Turn = { question: text, cited: [], searched: [] };
+    const args = ChatView.asksAgain(chat, turn) ? { question: text } : { command: `/edit ${text}` };
+    await this.replace(chat, turn, fresh, args);
+  }
+
+  private async more(): Promise<void> {
+    const found = this.last();
+    if (found === undefined) {
+      return;
+    }
+    const { chat, turn } = found;
+    if (turn.error !== undefined || chat.chat === undefined) {
+      this.say(NO_ANSWER);
+      return;
+    }
+    const fresh: Turn = { question: turn.question, cited: [], searched: [] };
+    await this.replace(chat, turn, fresh, { command: "/more" });
+  }
+
+  /**
+   * Answer in place of the last turn *previous*. When the answer fails
+   * or stops, a turn that had an answer comes back, as it stays on the
+   * server. A turn that failed gives way to the new one either way.
+   */
+  private async replace(
+    chat: Conversation,
+    previous: Turn,
+    fresh: Turn,
+    args: Record<string, unknown>,
+  ): Promise<void> {
+    chat.turns[chat.turns.length - 1] = fresh;
+    const restore = previous.error === undefined ? previous : undefined;
+    await this.run(chat, fresh, args, restore);
+  }
+
+  /** Answer *turn* with the call *args*, and show it as it goes. */
+  private async run(
+    chat: Conversation,
+    turn: Turn,
+    args: Record<string, unknown>,
+    restore?: Turn,
+  ): Promise<void> {
+    this.busy = true;
+    this.stopping = false;
+    this.show(true);
     try {
-      await this.answer(chat, turn);
+      const standing = await this.answer(chat, turn, args);
+      if (restore !== undefined && standing === "again") {
+        // The server answered as a new turn and kept the last one, so the
+        // view shows both, as the kept chat holds them.
+        chat.turns.splice(chat.turns.indexOf(turn), 0, restore);
+      }
     } catch (error) {
       const message = reason(error);
-      turn.error = lacksChat(message) ? updateAdvice() : message;
+      const shown = lacksChat(message)
+        ? updateAdvice()
+        : lacksCommands(message) && args.command !== undefined
+          ? commandAdvice()
+          : message;
+      const stopped = this.stopping;
+      if (restore !== undefined) {
+        chat.turns[chat.turns.indexOf(turn)] = restore;
+        if (stopped) {
+          // The answer stays, and the mark says that a later one stopped.
+          restore.stopped = true;
+        }
+        this.notice = stopped ? "Stopped. The last answer stays." : shown;
+      } else if (stopped) {
+        turn.stopped = true;
+        turn.error = STOPPED;
+      } else {
+        turn.error = shown;
+      }
       if (needsLogin(message)) {
         void this.offerSignIn();
       }
     } finally {
       this.busy = false;
-      this.show();
+      this.stopping = false;
+      this.show(true);
     }
   }
 
-  /** Ask the server for the answer of *turn*, and fill the turn with it. */
-  private async answer(chat: Conversation, turn: Turn): Promise<void> {
-    const args: Record<string, unknown> = {
-      question: turn.question,
-      ...filterArgs(this.host.filters()),
-    };
-    let reply: string;
+  /**
+   * Stop the answer under way. ish reads no message while a call runs,
+   * so it cannot hear a cancel of MCP. The view stops the server of the
+   * chat instead, which ends the answer, and the next call starts the
+   * server again. The server kept each answered turn, so the chat goes
+   * on from there.
+   */
+  private stop(): void {
+    const chat = this.book.current;
+    if (!this.busy || chat === undefined) {
+      return;
+    }
+    this.stopping = true;
+    this.host.stop(chat.root, chat.local);
+  }
+
+  /**
+   * The arguments of a call about *chat*: its id, and the filters of the
+   * view. A question of a chat with no id on the server carries the
+   * model the chat chose, as `/model`, so its answer uses it.
+   */
+  private withChat(chat: Conversation, args: Record<string, unknown>): Record<string, unknown> {
+    const named = { ...filterArgs(this.host.filters()), ...args };
+    if (chat.chat !== undefined) {
+      return { ...named, chat: chat.chat };
+    }
+    const asks = args.question !== undefined && args.command === undefined;
+    return asks && chat.model !== undefined ? { ...named, command: `/model ${chat.model}` } : named;
+  }
+
+  /**
+   * Choose the model of *chat* again on its server, when the server
+   * started since it took the model. A server holds the model of a chat
+   * in memory alone, and the server of a chat serves each chat of its
+   * tree, so a restart for one loses the model of each.
+   */
+  private async chooseAgain(chat: Conversation): Promise<void> {
+    if (chat.model === undefined || chat.chat === undefined) {
+      return;
+    }
+    if (modelHeld(chat, this.host.starts(chat.root, chat.local))) {
+      return;
+    }
     try {
-      reply = await this.call(chat, args);
+      await this.host.call(chat.root, chat.local, "chat", {
+        chat: chat.chat,
+        command: `/model ${chat.model}`,
+      });
+      chat.modelStarts = this.host.starts(chat.root, chat.local);
     } catch (error) {
-      if (chat.chat === undefined || !chatIsGone(reason(error))) {
+      if (chatIsGone(reason(error))) {
+        // The next question starts the chat again, with the model.
+        chat.chat = undefined;
+        return;
+      }
+      // The server took no model, so the chat names none.
+      chat.model = undefined;
+      chat.modelStarts = undefined;
+    }
+  }
+
+  /**
+   * Ask the server for the answer of *turn*, and fill the turn with it.
+   * Return how the turn stands to the last one, as the server says.
+   */
+  private async answer(
+    chat: Conversation,
+    turn: Turn,
+    args: Record<string, unknown>,
+  ): Promise<string | undefined> {
+    await this.chooseAgain(chat);
+    let reply: ToolReply;
+    try {
+      reply = await this.host.call(chat.root, chat.local, "chat", this.withChat(chat, args));
+    } catch (error) {
+      if (chat.chat === undefined || args.question === undefined || !chatIsGone(reason(error))) {
         throw error;
       }
       // The server keeps a bounded count of chats, and none past a
       // restart. The turns stay in view, and the question starts again.
       chat.chat = undefined;
       turn.note = "The server no longer holds this chat, so this question starts a new one.";
-      reply = await this.call(chat, args);
+      reply = await this.host.call(chat.root, chat.local, "chat", this.withChat(chat, args));
     }
-    const read = parseReply(reply);
+    const read = parseReply(reply.text, reply.meta);
+    if (chat.model !== undefined && chat.chat === undefined) {
+      // The question carried the model, and a new chat holds it now.
+      chat.modelStarts = this.host.starts(chat.root, chat.local);
+    }
     chat.chat = read.chat;
     chat.host = read.host;
     turn.cited = read.cited;
     turn.searched = read.searched;
     turn.note = turnNote(turn.note, read.note);
-    turn.html = await rendered(bodyOf(read.text, turn.question));
+    turn.markdown = bodyOf(read.text, turn.question);
+    turn.html = await rendered(turn.markdown);
+    turn.steps = read.meta?.steps;
+    turn.footer = read.meta?.footer;
+    turn.sources = read.meta === undefined ? undefined : read.meta.sources;
+    return read.meta?.standing;
   }
 
-  private call(chat: Conversation, args: Record<string, unknown>): Promise<string> {
-    const named = chat.chat === undefined ? args : { ...args, chat: chat.chat };
-    return this.host.call(chat.root, chat.local, "chat", named);
+  /**
+   * Run the command *line* that steers the chat, on the server. A
+   * filter the server set becomes the filter of the view, so the chips
+   * show it. With *quiet*, show no line of what it set.
+   */
+  private async steer(line: string, quiet = false): Promise<void> {
+    const chat = await this.conversation();
+    if (chat === undefined) {
+      return;
+    }
+    const [word, value] = commandOf(line);
+    const call = () =>
+      this.host.call(chat.root, chat.local, "chat", this.withChat(chat, { command: line }));
+    this.busy = true;
+    this.show();
+    try {
+      await this.chooseAgain(chat);
+      let reply: ToolReply;
+      try {
+        reply = await call();
+      } catch (error) {
+        if (chat.chat === undefined || !chatIsGone(reason(error))) {
+          throw error;
+        }
+        chat.chat = undefined;
+        reply = await call();
+      }
+      const said = parseSaid(reply.text, reply.meta);
+      // A command with no chat keeps none on the server, so the chat has
+      // no id until its first question.
+      chat.chat = said.chat ?? chat.chat;
+      chat.host = said.host ?? chat.host;
+      const filter = Object.hasOwn(FILTER_COMMANDS, word) ? FILTER_COMMANDS[word] : undefined;
+      if (filter !== undefined && said.filters !== undefined) {
+        await this.host.keepFilters(adopted(this.host.filters(), filter, said.filters));
+      }
+      if (word === "/model" && said.models !== undefined) {
+        chat.models = said.models;
+      }
+      if (word === "/model" && value !== "" && said.models !== undefined) {
+        chat.model = said.model === said.models[0] ? undefined : said.model;
+        chat.modelStarts = chat.chat === undefined || chat.model === undefined
+          ? undefined
+          : this.host.starts(chat.root, chat.local);
+      }
+      if (!quiet) {
+        this.notice = said.said;
+      }
+    } catch (error) {
+      const message = reason(error);
+      this.notice = lacksCommands(message) ? commandAdvice() : message;
+    } finally {
+      this.busy = false;
+      this.show();
+    }
+  }
+
+  /** Clear one value of a filter, or the model, from its chip. */
+  private async remove(filter: string, value: string): Promise<void> {
+    if (this.waiting()) {
+      return;
+    }
+    const chat = this.book.current;
+    if (filter === "model") {
+      const first = chat?.models?.[0];
+      if (first !== undefined) {
+        await this.steer(`/model ${first}`, true);
+      }
+      return;
+    }
+    if (filter !== "type" && filter !== "label" && filter !== "under") {
+      return;
+    }
+    const filters = this.host.filters();
+    const command = withoutValue(filters, filter, value);
+    if (chat?.chat !== undefined) {
+      // The chat on the server may hold the filter, so clear it there.
+      await this.steer(command, true);
+      return;
+    }
+    const left = commandOf(command)[1].split(/\s+/).filter((part) => part !== "");
+    await this.host.keepFilters(
+      filter === "type"
+        ? { ...filters, types: left }
+        : filter === "label"
+          ? { ...filters, labels: left }
+          : { ...filters, under: "" },
+    );
+    this.show();
   }
 
   private async offerSignIn(): Promise<void> {
@@ -347,11 +790,40 @@ export class ChatView implements vscode.WebviewViewProvider {
     }
   }
 
-  /** Open source *n* of turn *index*, where `targetOf` says it opens. */
-  private async open(index: number, n: number): Promise<void> {
+  /** Put the reply of turn *index* on the clipboard, as Markdown. */
+  private async copy(index: number): Promise<void> {
+    const turn = this.book.current?.turns[index];
+    if (turn?.markdown === undefined) {
+      return;
+    }
+    await vscode.env.clipboard.writeText(turn.markdown);
+    this.say("The answer is on the clipboard.");
+  }
+
+  /** Open every cited source of turn *index*. */
+  private async openCited(index: number): Promise<void> {
+    const turn = this.book.current?.turns[index];
+    if (turn === undefined) {
+      return;
+    }
+    for (const source of sourcesOf(turn).filter((entry) => entry.cited)) {
+      await this.open(index, source.n);
+    }
+  }
+
+  /**
+   * Open a source of turn *index*: cited source *n*, or entry *at* of
+   * every source. Open it where `targetOf` says, and mark its lines.
+   */
+  private async open(index: number, n?: number, at?: number): Promise<void> {
     const chat = this.book.current;
-    const cited = chat?.turns[index]?.cited.find((entry) => entry.n === n);
-    if (chat === undefined || cited === undefined) {
+    const turn = chat?.turns[index];
+    if (chat === undefined || turn === undefined) {
+      return;
+    }
+    const all = sourcesOf(turn);
+    const cited = at !== undefined ? all[at] : all.find((entry) => entry.cited && entry.n === n);
+    if (cited === undefined) {
       return;
     }
     const target = targetOf(cited, chat.local, (relative) => path.resolve(chat.root, relative));
@@ -370,12 +842,13 @@ export class ChatView implements vscode.WebviewViewProvider {
         });
         return;
       }
-      const range = new vscode.Range(target.line - 1, 0, target.end ?? target.line, 0);
+      const range = new vscode.Range(target.line - 1, 0, (target.end ?? target.line) - 1, 0);
       const editor = await vscode.window.showTextDocument(uri, {
-        selection: range,
+        selection: new vscode.Range(range.start, range.start),
         preview: false,
         viewColumn: vscode.ViewColumn.One,
       });
+      editor.setDecorations(this.marked, [range]);
       editor.revealRange(range, vscode.TextEditorRevealType.InCenter);
     } catch (error) {
       void vscode.window.showWarningMessage(`ish: cannot open ${cited.path}: ${reason(error)}`);

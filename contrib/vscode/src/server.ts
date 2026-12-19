@@ -70,13 +70,28 @@ export interface Found {
 interface ToolResult {
   content?: Array<{ type: string; text?: string }>;
   isError?: boolean;
-  _meta?: { note?: unknown; results?: unknown; entries?: unknown };
+  _meta?: { note?: unknown; results?: unknown; entries?: unknown; [key: string]: unknown };
 }
+
+/** The text of a tool result, and the `_meta` beside it when the server sent one. */
+export interface ToolReply {
+  text: string;
+  meta?: Record<string, unknown>;
+}
+
+/**
+ * How many server processes this extension host started, over every
+ * `IshServer`. A restart of the servers makes new objects, so a count of
+ * one object would start again at 1, and a chat could take a new
+ * process for the one that held its model.
+ */
+let processes = 0;
 
 export class IshServer {
   private child: ChildProcess | undefined;
+  /** The number of the process that runs, or ran last, over every server. */
+  private started = 0;
   private readonly pending = new Pending();
-  private readonly lines = new LineBuffer();
   /** The last line the process wrote on stderr, to say why it stopped. */
   lastError = "";
 
@@ -101,12 +116,24 @@ export class IshServer {
     const child = spawn(this.options.command, this.options.args ?? [], {
       cwd: this.options.cwd,
       stdio: ["pipe", "pipe", "pipe"],
+      // On POSIX the server leads a process group of its own, so `stop()`
+      // reaches each process it started, such as claude for an answer.
+      // On Windows a detached process opens a console window, and
+      // `stop()` ends the tree with taskkill instead.
+      detached: process.platform !== "win32",
     });
     this.child = child;
+    this.started = ++processes;
 
+    // Each process has a buffer of its own, so a line that a stopped
+    // process left half written never joins the first line of the next.
+    const lines = new LineBuffer();
     child.stdout?.setEncoding("utf8");
     child.stdout?.on("data", (chunk: string) => {
-      for (const line of this.lines.push(chunk)) {
+      if (this.child !== child) {
+        return;
+      }
+      for (const line of lines.push(chunk)) {
         this.pending.settle(line);
       }
     });
@@ -122,10 +149,11 @@ export class IshServer {
       }
     });
     child.on("error", (error: Error) => {
-      this.gone(`cannot start ${this.options.command}: ${error.message}`);
+      this.gone(child, `cannot start ${this.options.command}: ${error.message}`);
     });
     child.on("exit", (code) => {
       this.gone(
+        child,
         code === null || code === 0
           ? "the server stopped"
           : `the server stopped with code ${code}`,
@@ -143,15 +171,34 @@ export class IshServer {
       .catch(() => undefined);
   }
 
-  /** Stop the server. Starting again is a call to `ensure()`. */
+  /**
+   * Stop the server and each process it started. Starting again is a
+   * call to `ensure()`.
+   *
+   * ish stops the model of the answer under way on SIGTERM. The signal
+   * goes to the whole group too, so a model it started stops even when
+   * the server cannot stop it.
+   */
   stop(): void {
     const child = this.child;
     if (child === undefined) {
       return;
     }
     this.child = undefined;
-    child.kill();
+    stopTree(child);
     this.pending.failAll("the server was stopped");
+  }
+
+  /**
+   * Which process of this server runs: its number over every server of
+   * the extension host, or -1 while none runs. A server holds the chats
+   * it answers in memory alone, so a client that set something in a
+   * chat sets it again when the value moves. It moves as a process goes,
+   * by a stop or a crash, so a call after it knows before it starts the
+   * next process, and no two processes share a number.
+   */
+  get starts(): number {
+    return this.child === undefined ? -1 : this.started;
   }
 
   /** Send one request and return its result. */
@@ -173,6 +220,18 @@ export class IshServer {
     args: Record<string, unknown>,
   ): Promise<string> {
     return (await this.toolResult(name, args)).text;
+  }
+
+  /**
+   * Call one tool and return its text, and its `_meta` when the server
+   * sent one. A tool failure rejects.
+   */
+  async callToolReply(name: string, args: Record<string, unknown>): Promise<ToolReply> {
+    const { text, result } = await this.toolResult(name, args);
+    const meta = result._meta;
+    return typeof meta === "object" && meta !== null && !Array.isArray(meta)
+      ? { text, meta }
+      : { text };
   }
 
   /** Call one tool and return its text and its result. A tool failure rejects. */
@@ -287,13 +346,42 @@ export class IshServer {
     }
   }
 
-  private gone(reason: string): void {
-    if (this.child === undefined) {
+  /**
+   * Fail the calls of *child*, which went away. A process that `stop()`
+   * ended is no longer the child, and the end of it touches nothing of
+   * the process that started after it.
+   */
+  private gone(child: ChildProcess, reason: string): void {
+    if (this.child !== child) {
       return;
     }
     this.child = undefined;
     this.pending.failAll(reason);
     this.options.onStopped?.(reason);
+  }
+}
+
+/**
+ * End *child* and each process it started: its process group on POSIX,
+ * and its tree with taskkill on Windows. Fall back to the child alone.
+ */
+export function stopTree(child: ChildProcess): void {
+  const pid = child.pid;
+  if (pid === undefined) {
+    child.kill();
+    return;
+  }
+  if (process.platform === "win32") {
+    spawn("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore" }).on(
+      "error",
+      () => child.kill(),
+    );
+    return;
+  }
+  try {
+    process.kill(-pid, "SIGTERM");
+  } catch {
+    child.kill();
   }
 }
 

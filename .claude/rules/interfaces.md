@@ -74,6 +74,10 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   `entries` first, else from `results`. It reads the lines of the text
   only when a server sends neither: an older server, or `ish remote
   mcp` with results, because the server sends that tool its text alone.
+- `chat` writes its reply in one place, `chat_result()`, for the tool
+  of this tree and the tool of `ish remote mcp`. The text keeps the
+  JSON of `ask` with what a chat adds, for an agent. `_meta` holds what
+  an editor client shows beside a turn, and `note` when there is one.
 - An editor runs `ish ask` or `ish remote ask` for a question. Exit 3
   is certain: only a partial answer gives it. The note line on stderr
   is not certain, because other warnings share the stream. So on exit

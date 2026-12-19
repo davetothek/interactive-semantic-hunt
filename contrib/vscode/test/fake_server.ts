@@ -4,6 +4,7 @@
 // `initialize`, answer `tools/call` by tool name, and misbehave on
 // request. Run it as `node fake_server.js`.
 
+import { spawn } from "node:child_process";
 import * as readline from "node:readline";
 
 interface Message {
@@ -130,6 +131,26 @@ lines.on("line", (line) => {
           "  chunks   : 104",
         ].join("\n"),
       );
+      return;
+    case "grandchild": {
+      // Start a process of its own, as ish starts claude for an answer.
+      const started = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], {
+        stdio: "ignore",
+      });
+      text(id, String(started.pid));
+      return;
+    }
+    case "chat":
+      // A server that knows commands sends _meta. One of before them sends text alone.
+      if (args.command !== undefined) {
+        reply(id, {
+          content: [{ type: "text", text: JSON.stringify({ chat: "c1", said: "Filters: type:doc" }) }],
+          isError: false,
+          _meta: { chat: "c1", filters: { type: ["doc"], label: [], under: "" } },
+        });
+        return;
+      }
+      text(id, JSON.stringify({ chat: "c1", text: "An answer." }));
       return;
     case "complete_filter":
       text(id, JSON.stringify({ text: "type:co", candidates: ["code", "config"] }));
