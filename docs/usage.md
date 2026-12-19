@@ -633,7 +633,7 @@ chat goes on with the history it had: the next question reads it as the
 chat read it when it ran, and it keeps the turns from before with the
 new ones. Turn it off with `keep_chats = false`.
 
-In the window, the history button of the Chat view lists the kept chats.
+In the window, the Chat view lists the kept chats at its left.
 In VS Code, the history command of the Chat view lists the chats ish
 kept of the tree, also those of an earlier window. An agent reads them
 through the `chats` tool of `ish mcp`, and goes on with one by its id.
@@ -1047,8 +1047,8 @@ The rail on the left holds three places:
   [Search in the window](#search-in-the-window). A search reads the
   stored index. The window indexes a tree only when Refresh or Build the
   index in Trees asks for it.
-- **Chat** answers a question from the tree. The Sources sidebar lists
-  the sources of each answer, and a click shows the text of one.
+- **Chat** answers a question from the tree. It is the one place of
+  the window that asks. See [Chat in the window](#chat-in-the-window).
 - **Trees** shows what ish keeps searchable on this machine, and how
   fresh it is. Three cards sit at the top:
   - **Service** says whether the service that keeps trees current runs,
@@ -1209,6 +1209,33 @@ first keys, and `?` shows them all:
 | Tab, Shift+Tab | Go to the next or the last control. In the query, Tab finishes a filter word whose key you wrote, such as `type:co`, when there is something to finish. |
 | Esc | Leave the query. |
 | `?` | Show every key. A key moves nothing while a dialog is open. |
+
+### Chat in the window
+
+Chat has three columns. The kept chats of the tree or the server list
+at the left, under Today and Earlier. A click goes on with one. New
+chat, or `ctrl+n`, starts a chat again.
+
+The middle holds the chat. Its head names the chat, the side it reads,
+and the model. Enter sends the question, and Shift+Enter writes a new
+line. The commands of the chat of the terminal work here too: `/retry`,
+`/edit`, `/model`, `/type`, `/label`, and `/under`. `/type` and `/label`
+set the Type and Label fields below the question, which Search shows as
+chips.
+
+Each citation of an answer is a small chip with its number. Hover, or
+the keyboard focus, shows its source. A click selects the source in the
+panel at the right. Below each answer, Open the cited in the editor
+opens each cited file once, Copy copies the answer as Markdown, and a
+line says how long the answer took, the model, the chunks it read, and
+what it cost. Select a part of an answer, and Ask about this puts it in
+the question field, in quotes.
+
+The panel at the right lists the sources of one answer: the cited ones
+first, with their numbers, then the ones the model read and did not
+cite. A source that no earlier answer of the chat read is marked new.
+A click on a source shows its text, and Open opens it in the editor. A
+link in an answer shows as text, so no click leads the window away.
 
 ## Set up ish
 

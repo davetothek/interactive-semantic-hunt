@@ -954,6 +954,36 @@ class TestTheLayout:
 
         run(body)
 
+    def test_a_bracket_on_a_word_or_in_code_is_no_citation(self) -> None:
+        """A register index such as x[2] took the accent of a citation."""
+        session = Session()
+        real = session.ask
+
+        def indexed(question: str, **kw: Any) -> Answer:
+            answer = real(question, **kw)
+            part = AnswerPart("Reg x[2] and `a [3]` hold it.", (session.chunk,))
+            return replace(answer, parts=(part,))
+
+        session.ask = indexed  # type: ignore[method-assign]
+
+        async def body() -> None:
+            app = ChatApp(session)
+            async with app.run_test(size=(80, 30)) as pilot:
+                await ask(app, pilot, "why?", 1)
+                await pilot.pause()
+                (paragraph,) = app.query(CitedParagraph)
+                content = paragraph.content
+                assert isinstance(content, Content)
+                assert "x[2]" in content.plain
+                cited = [
+                    content.plain[span.start : span.end]
+                    for span in content.spans
+                    if span.style == "bold $accent"
+                ]
+                assert cited == ["[1]"]
+
+        run(body)
+
     def test_at_120_columns_the_sources_stand_beside_the_chat(self) -> None:
         async def body() -> None:
             app = ChatApp(Session())

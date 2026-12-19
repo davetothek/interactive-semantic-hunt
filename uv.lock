@@ -1371,14 +1371,17 @@ dependencies = [
 
 [package.optional-dependencies]
 gui = [
+    { name = "markdown2" },
     { name = "nicegui" },
     { name = "pywebview" },
 ]
 gui-gtk = [
+    { name = "markdown2" },
     { name = "nicegui" },
     { name = "pywebview", extra = ["gtk"] },
 ]
 gui-qt = [
+    { name = "markdown2" },
     { name = "nicegui" },
     { name = "pywebview", extra = ["qt"] },
 ]
@@ -1402,6 +1405,7 @@ st = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "markdown2" },
     { name = "nicegui" },
     { name = "poethepoet" },
     { name = "pytest" },
@@ -1420,6 +1424,7 @@ requires-dist = [
     { name = "interactive-semantic-hunt", extras = ["gui"], marker = "extra == 'gui-gtk'" },
     { name = "interactive-semantic-hunt", extras = ["gui"], marker = "extra == 'gui-qt'" },
     { name = "llama-cpp-python", marker = "extra == 'llama'", specifier = ">=0.2.75" },
+    { name = "markdown2", marker = "extra == 'gui'", specifier = ">=2.5" },
     { name = "nicegui", marker = "extra == 'gui'", specifier = ">=2.0" },
     { name = "numpy", specifier = ">=2.5.2" },
     { name = "pypdfium2", specifier = ">=5.0" },
@@ -1443,6 +1448,7 @@ provides-extras = ["llama", "st", "ldap", "gui", "gui-qt", "gui-gtk", "pdf"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "markdown2", specifier = ">=2.5" },
     { name = "nicegui", specifier = ">=2.0" },
     { name = "poethepoet" },
     { name = "pytest" },

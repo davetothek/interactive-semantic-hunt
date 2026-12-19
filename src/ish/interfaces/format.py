@@ -581,6 +581,13 @@ def format_selection(
 
 NOT_COVERED_TEXT = "The documents do not answer this. The closest sources:"
 
+# The headings of the list of sources of an answer, and of the closest
+# sources of a question that the documents do not cover. A window that
+# lists the sources beside an answer leaves them out of the text.
+SOURCES_HEADING = "## Sources"
+CLOSEST_HEADING = "## Closest sources"
+SOURCES_HEADINGS = (SOURCES_HEADING, CLOSEST_HEADING)
+
 
 def bracket(number: int) -> str:
     """Mark a citation as ``[n]``, for plain text and for JSON."""
@@ -607,6 +614,44 @@ def spaced(number: int) -> str:
     links to.
     """
     return f" [{number}]"
+
+
+# A code span of Markdown, or a citation as ``footnote`` and ``spaced``
+# write it: `` [^n]`` or `` [n]``, after a space or at the start of a
+# line, and not the text of a link. A bracket right after a word, as in
+# ``x[2]``, is an index and no citation.
+_CITATION = re.compile(r"(`[^`\n]*`)|(?<!\S)\[\^?(\d+)\](?!\()")
+
+
+@dataclass(frozen=True, slots=True)
+class Citation:
+    """Where a citation is in a text: its first character, its end, and its number."""
+
+    start: int
+    end: int
+    number: int
+
+
+def citations(text: str) -> list[Citation]:
+    """Return each citation of *text* that is outside a code span, in order.
+
+    An answer rendered on a terminal, the chat window of the TUI, and
+    the Chat view of the GUI find a citation here, so each marks the
+    same brackets.
+    """
+    return [
+        Citation(m.start(), m.end(), int(m[2]))
+        for m in _CITATION.finditer(text)
+        if m[2] is not None
+    ]
+
+
+def mark_citations(text: str, mark: Callable[[int], str]) -> str:
+    """Return *text* with each citation outside a code span as *mark* of its number.
+
+    A code span stays as it is.
+    """
+    return _CITATION.sub(lambda m: m[1] or mark(int(m[2])), text)
 
 
 def number_citations(
@@ -777,12 +822,12 @@ def answer_tail(
         lines += _render_terms(answer.terms, numbers, mark)
         cited = list(numbers)
         if sources:
-            lines += ["## Sources", ""]
+            lines += [SOURCES_HEADING, ""]
     else:
         cited = list(answer.sources)
         lines += [_fill(NOT_COVERED_TEXT, "> "), ""]
         if sources:
-            lines += ["## Closest sources", ""]
+            lines += [CLOSEST_HEADING, ""]
     # A footnote definition for a cited source, so each marker links to
     # it. A closest source is cited by nothing, so it is a plain list, as
     # each source is when the markers are no footnotes.
@@ -987,20 +1032,23 @@ def source_list(
     link: Callable[[Chunk], str],
     kind_of: Callable[[Chunk], str] | None = None,
     files: Files | None = None,
+    base: Path | None = None,
 ) -> SourceList:
     """Return *sources*, numbered from 1, as the lines of a terminal name them.
 
     Take each value from the chunk, so no text of a file name or of a
-    heading can change what a line shows.
+    heading can change what a line shows. Write each path from *base*,
+    or from the working directory when *base* is None.
     """
     lines = []
     for number, chunk in enumerate(sources, 1):
         place = chunk.location
         where = f":{place.start}" if isinstance(place, LineRange) else place.render()
+        shown = display_path(chunk.path, base, files, openable=False)
         lines.append(
             SourceLine(
                 number=number,
-                path=display_path(chunk.path, files=files, openable=False).as_posix(),
+                path=shown.as_posix(),
                 where=where,
                 symbol=(chunk.symbol or "").rsplit(" > ", 1)[-1],
                 kind=kind_of(chunk) if kind_of else "",

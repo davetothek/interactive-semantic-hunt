@@ -230,7 +230,9 @@ class Reply:
     """The Markdown of one reply, its sources by number, and what it searched.
 
     *note* is the text of a partial answer, which a window shows beside it.
-    *usage* says what the turn took, from ``turn_usage()``.
+    *usage* says what the turn took, from ``turn_usage()``. *read* is each
+    chunk the model read, best first, so a window can list the sources it
+    read and did not cite.
     """
 
     text: str
@@ -238,6 +240,7 @@ class Reply:
     searched: tuple[str, ...] = ()
     note: str | None = None
     usage: str = ""
+    read: tuple[Chunk, ...] = ()
 
     @property
     def shown(self) -> str:
@@ -424,7 +427,8 @@ class Conversation:
             if kept:
                 self._texts[chunk] = kept
         usage = turn_usage(turn.answer, timing=session.settings.timing)
-        return Reply(text, cited, turn.searched, turn.note, usage)
+        read = turn.answer.sources
+        return Reply(text, cited, turn.searched, turn.note, usage, read)
 
     def _answer(self, asked: str, reading: Reading, short: bool) -> Answer:
         """Ask the session, with each block of a full answer to the stream."""

@@ -83,6 +83,8 @@ ldap = ["python-ldap>=3.4"]
 gui = [
     "nicegui>=2.0",
     "pywebview>=5.0",
+    # The Chat view writes the HTML of a reply itself.
+    "markdown2>=2.5",
 ]
 # A desktop window on Linux, through Qt. pip installs every part.
 gui-qt = [
@@ -110,6 +112,7 @@ dev = [
     "pytest-cov",
     "poethepoet",
     "nicegui>=2.0",
+    "markdown2>=2.5",
 ]
 docs = [
     "mkdocs-material>=9.8.0",

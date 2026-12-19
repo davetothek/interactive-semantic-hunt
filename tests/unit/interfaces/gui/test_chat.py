@@ -1,0 +1,602 @@
+"""Test the Chat view of ``ish gui`` through NiceGUI's simulated user.
+
+Each citation of a reply is a chip that the view made, and a click acts
+on a chip of the view alone. The panel lists the cited sources first,
+then the ones read, and marks each new one. The kept chats list at the
+left. Below each answer, a button opens the cited files and a button
+copies the answer. A part of an answer is quoted into the question.
+"""
+
+import asyncio
+import random
+import time
+from dataclasses import replace
+from html.parser import HTMLParser
+from pathlib import Path
+from typing import Any
+
+from nicegui import ui
+from nicegui.testing.user import User
+
+from ish.adapters.chat_store import ChatFolder
+from ish.application.answer import Answer, AnswerPart
+from ish.application.ports.chat_store import StoredChat, StoredSource, StoredTurn
+from ish.domain.chunk import Chunk
+from ish.interfaces.gui import app, chat
+from ish.settings import Settings
+from tests.unit.interfaces.gui.test_app import (
+    FakeRemote,
+    FakeSession,
+    Opened,
+    answered,
+    chunk,
+    replies,
+    sent,
+    simulate,
+    with_server,
+)
+
+
+def press(user: User, key: str, **modifiers: bool) -> None:
+    """Press *key* outside a text field, as the keyboard element of Chat reports it."""
+    for action in ("keydown", "keyup"):
+        user.find(marker="chat-keys").trigger(
+            "key",
+            {
+                "action": action,
+                "repeat": False,
+                "altKey": False,
+                "ctrlKey": modifiers.get("ctrl", False),
+                "metaKey": False,
+                "shiftKey": False,
+                "key": key,
+                "code": "",
+                "location": 0,
+            },
+        )
+
+
+def citing(*cited: Chunk, read: tuple[Chunk, ...] = ()):
+    """Return an ask whose answer cites each of *cited*, and reads *read* too."""
+
+    def ask(question: str, **_kwargs: Any) -> Answer:
+        parts = tuple(AnswerPart(f"Claim {c.symbol}.", (c,)) for c in cited)
+        return Answer(parts=parts, covered=True, sources=(*cited, *read))
+
+    return ask
+
+
+def token_of(view: chat.ChatView, number: int) -> str:
+    """Return the token of the chip of citation *number* of the last turn."""
+    shown = view.turns[-1]
+    return next(t for t in shown.tokens if t.endswith(f"-{number}"))
+
+
+# The pieces of a reply that the fuzz below joins: Markdown, raw HTML,
+# links, images, chips a reply writes itself, code, and citations.
+FUZZ_ATOMS = (
+    *("<", ">", '"', "'", "[1]", "[^2]", "[", "]", "(", ")", "![", "]("),
+    *("javascript:alert(1)", "http://e.x", '<a href="x">', "</a>"),
+    *("<img src=x onerror=1>", '<button class="ish-cite" data-ish-cite="z">'),
+    *("`", "```\n", "\n", "> ", ' title="', " onmouseover=", "&lt;", "&#60;"),
+    *("*", "_", "|", "---\n", "<!--", "-->", "<http://e.x>", "\\", "<pre>"),
+    *("</pre>", "<code>", "</code>", '[r]: http://e.x "t"\n', "<svg/onload=1>"),
+    *(" ", "x", "[x][r]", "    ", "<me@e.x>"),
+)
+
+# The tags a reply may hold, as the browser reads them.
+REPLY_TAGS = frozenset(
+    "p em strong del code pre ul ol li blockquote h1 h2 h3 h4 h5 h6 hr br "
+    "table thead tbody tr th td div span sup sub button".split()
+)
+
+
+class Tags(HTMLParser):
+    """Collect each start tag of an HTML text, with its attributes."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.tags: list[tuple[str, dict[str, str | None]]] = []
+
+    def handle_starttag(self, tag: str, attrs: list) -> None:
+        self.tags.append((tag, dict(attrs)))
+
+
+class TestReplyHtml:
+    def test_a_citation_becomes_the_chip_the_view_made(self) -> None:
+        html = chat.reply_html("It resets [1].", {1: chat.Chip("tok-1", "a.py:1-2")})
+        assert (
+            '<button type="button" class="ish-cite" data-ish-cite="tok-1" '
+            'data-ish-n="1" data-ish-tip="a.py:1-2" '
+            'aria-label="Source 1: a.py:1-2">1</button>'
+        ) in html
+
+    def test_html_the_model_writes_shows_as_text(self) -> None:
+        """A reply could hold a chip of its own that fired a view action."""
+        text = 'See <button class="ish-cite" data-ish-cite="x">1</button> <script>'
+        html = chat.reply_html(text, {})
+        assert "<button" not in html
+        assert "<script" not in html
+        assert "&lt;button" in html
+
+    def test_a_link_in_a_link_shows_as_text(self) -> None:
+        """A link nested in a link of the model stayed a link of the window."""
+        html = chat.reply_html("[see <http://evil.example/x> here](http://ok)")
+        assert "<a" not in html
+        assert html.count('<span class="ish-link">') == 2
+
+    def test_a_bare_less_than_shows_as_text(self) -> None:
+        """markdown2 leaves a raw < of some input, before a real tag."""
+        html = chat.reply_html('a <\\x <a href="evil">b</a> <\\http://e\n><http://e>')
+        assert "<a" not in html
+        assert "&lt;\\x" in html
+
+    def test_a_tag_no_rule_keeps_shows_as_text(self, monkeypatch) -> None:
+        monkeypatch.setattr(
+            chat.markdown2, "markdown", lambda *_a, **_k: '<svg onload="x">[1]'
+        )
+        html = chat.reply_html("anything", {})
+        assert html == '&lt;svg onload="x"&gt;[1]'
+
+    def test_a_kept_tag_keeps_its_class_alone(self) -> None:
+        html = chat.reply_html("| a |\n|:--|\n| 1 |\n")
+        assert "<td>1</td>" in html
+        assert "style" not in html
+
+    def test_no_input_makes_a_link_an_image_or_a_chip_of_its_own(self) -> None:
+        """A fuzz of Markdown and HTML found links that stayed live."""
+        chips = {1: chat.Chip("NONCE-1-1", "tip"), 2: chat.Chip("NONCE-1-2", "t2")}
+        tokens = {chip.token for chip in chips.values()}
+        draw = random.Random(7)
+        for _ in range(3000):
+            text = "".join(draw.choice(FUZZ_ATOMS) for _ in range(draw.randint(1, 25)))
+            html = chat.reply_html(text, chips)
+            assert "<a" not in html and "<img" not in html, text
+            parsed = Tags()
+            parsed.feed(html)
+            for tag, attrs in parsed.tags:
+                assert tag in REPLY_TAGS, text
+                assert not any(k.startswith("on") or k == "href" for k in attrs)
+                if tag == "button" or "data-ish-cite" in attrs:
+                    assert tag == "button" and attrs["data-ish-cite"] in tokens
+
+    def test_a_link_shows_as_text_and_an_image_loads_nothing(self) -> None:
+        html = chat.reply_html(
+            "[the spec](http://x.invalid) ![a](http://x.invalid/a.png)"
+        )
+        assert "<a " not in html
+        assert '<span class="ish-link">the spec</span>' in html
+        assert "<img" not in html
+
+    def test_a_citation_in_code_stays_code(self) -> None:
+        chips = {1: chat.Chip("tok", "tip")}
+        html = chat.reply_html("`x[1]` and\n\n```\ny = z[1]\n```\n", chips)
+        assert "ish-cite" not in html
+
+    def test_a_number_no_chip_holds_stays_text(self) -> None:
+        assert "[7]" in chat.reply_html("A claim [7].", {})
+
+    def test_a_streaming_reply_shows_chips_that_do_nothing(self) -> None:
+        html = chat.reply_html("A claim [2] and a kept one [^3].")
+        assert '<span class="ish-cite">2</span>' in html
+        assert '<span class="ish-cite">3</span>' in html
+        assert "data-ish-cite" not in html
+
+    def test_code_takes_the_code_colors_of_the_scheme(self) -> None:
+        html = chat.reply_html("```python\ndef f():\n    pass\n```\n")
+        assert '<div class="ish-code">' in html
+        assert '<span class="k">def</span>' in html
+
+
+class TestKeptChatLines:
+    def test_a_chat_of_today_names_its_time_and_an_earlier_one_its_day(self) -> None:
+        now = time.mktime((2026, 12, 19, 15, 0, 0, 0, 0, -1))
+        turn = StoredTurn("q", "a", "a", ())
+        today = StoredChat("1", "/tree", now - 60, now - 60, (turn,))
+        before = StoredChat("2", "/tree", 0.0, now - 3 * 86400, (turn, turn))
+        assert chat.day_of(today.updated, now) == "Today"
+        assert chat.chat_meta(today, now) == "1 question · 14:59"
+        assert chat.day_of(before.updated, now) == "Earlier"
+        assert chat.chat_meta(before, now) == "2 questions · 2026-12-16"
+
+    def test_a_quote_is_one_line_in_quotes_and_cut(self) -> None:
+        assert chat.quoted("The  watchdog\nresets.") == 'About "The watchdog resets.": '
+        long = chat.quoted("word " * 200)
+        assert len(long) < chat.QUOTE_CHARS + 20
+        assert long.endswith('…": ')
+
+
+class TestChips:
+    def test_a_click_on_a_chip_selects_its_source_and_shows_its_text(
+        self, tmp_path: Path
+    ) -> None:
+        session = FakeSession()
+        alpha, beta = chunk("alpha"), chunk("beta", 5)
+        session.answer = citing(alpha, beta)
+        scripts: list[str] = []
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            await sent(window, "what resets?")
+            view.messages.client.run_javascript = (  # type: ignore[method-assign]
+                lambda code, **_kw: scripts.append(code)
+            )
+            user.find(marker="messages").trigger("click", token_of(view, 2))
+            assert (view.panel_turn, view.selected) == (view.turns[-1].number, 1)
+            assert ">beta</span>" in view.source_preview.content
+            assert any('data-ish-n="2"' in code for code in scripts)
+            # A second click on the same chip changes nothing.
+            preview = view.source_preview
+            user.find(marker="messages").trigger("click", token_of(view, 2))
+            assert view.source_preview is preview
+
+        simulate(session, test, tmp_path)
+
+    def test_a_token_the_view_did_not_make_does_nothing(self, tmp_path: Path) -> None:
+        """A chip that a reply wrote itself must not fire an action of the view."""
+        session = FakeSession()
+        session.answer = citing(chunk("alpha"))
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            await sent(window, "what resets?")
+            nonce = token_of(view, 1).rsplit("-", 2)[0]
+            for forged in (f"{nonce}-1-9", "x-1-1", {"token": 1}, ""):
+                user.find(marker="messages").trigger("click", forged)
+            assert view.selected is None
+            with user:
+                view.select_source(99, 0)
+                view.select_source(view.turns[-1].number, 5)
+            assert view.selected is None
+
+        simulate(session, test, tmp_path)
+
+    def test_a_chip_of_an_earlier_answer_shows_the_sources_of_that_answer(
+        self, tmp_path: Path
+    ) -> None:
+        session = FakeSession()
+        alpha, beta = chunk("alpha"), chunk("beta", 5)
+        answers = [citing(alpha), citing(beta)]
+        session.answer = lambda question, **kw: answers.pop(0)(question, **kw)
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            await sent(window, "first?")
+            first = token_of(view, 1)
+            await sent(window, "second?")
+            await user.should_see("second?", marker="sources-of")
+            user.find(marker="messages").trigger("click", first)
+            await user.should_see("first?", marker="sources-of")
+            await user.should_see("src/alpha.py:1-2", marker="source")
+
+        simulate(session, test, tmp_path)
+
+    def test_a_replaced_turn_loses_its_chips(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        session.answer = citing(chunk("alpha"))
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            await sent(window, "what resets?")
+            old = token_of(view, 1)
+            await sent(window, "/retry")
+            assert old not in view._chips
+            assert token_of(view, 1) in view._chips
+
+        simulate(session, test, tmp_path)
+
+
+class TestPanel:
+    def test_the_cited_come_first_then_the_read_each_new_marked(
+        self, tmp_path: Path
+    ) -> None:
+        session = FakeSession()
+        alpha, beta, gamma = chunk("alpha"), chunk("beta", 5), chunk("gamma", 9)
+        answers = [citing(alpha, read=(beta,)), citing(beta, read=(alpha, gamma))]
+        session.answer = lambda question, **kw: answers.pop(0)(question, **kw)
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            await sent(window, "first?")
+            await user.should_see("Read, not cited", marker="read-heading")
+            assert [s.name for s in view.turns[0].sources] == ["alpha", "beta"]
+            # The first answer marks no source new: every one is.
+            assert [s.new for s in view.turns[0].sources] == [False, False]
+            await sent(window, "second?")
+            sources = view.turns[1].sources
+            assert [(s.name, s.cited, s.new) for s in sources] == [
+                ("beta", True, False),
+                ("alpha", False, False),
+                ("gamma", False, True),
+            ]
+            await user.should_see("Cited 1", marker="cited-count")
+            await user.should_see("Read 3", marker="read-count")
+            assert len(user.find(marker="new").elements) == 1
+
+        simulate(session, test, tmp_path)
+
+    def test_an_answer_that_cites_nothing_says_so(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        session.answer = citing()
+
+        async def test(user: User, window: app.Window) -> None:
+            await sent(window, "what resets?")
+            await user.should_see("This answer cites no source.")
+
+        simulate(session, test, tmp_path)
+
+    def test_a_source_of_a_kept_chat_says_its_text_is_not_kept(
+        self, tmp_path: Path
+    ) -> None:
+        session = FakeSession()
+        turn = StoredTurn(
+            "what resets?",
+            "# what resets?\n\nIt resets [^1].\n\n## Sources\n\n"
+            "[^1]: alpha.py:1-2\n    code · alpha\n\n"
+            "## Follow-up searches\n\n- reset cause",
+            "It resets.",
+            (StoredSource("/tree/src/alpha.py", 1, 2, "alpha"),),
+        )
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            with user:
+                view.resume(StoredChat("c1", "/tree", 0.0, 0.0, (turn,)))
+            await user.should_see("what resets?", marker="chat-title")
+            assert not view.read_count.visible
+            # The panel lists the sources, so the reply leaves its list out.
+            (reply,) = replies(user)
+            assert "<h2>Sources</h2>" not in reply and "code · alpha" not in reply
+            assert "Follow-up searches" in reply
+            user.find(marker="messages").trigger("click", token_of(view, 1))
+            await user.should_see("A kept chat keeps where a source is, not its text.")
+            assert view.source_preview is None
+
+        simulate(session, test, tmp_path)
+
+
+class TestAccess:
+    def test_each_reply_is_sanitized_and_the_chat_is_a_log(
+        self, tmp_path: Path
+    ) -> None:
+        session = FakeSession()
+        session.answer = citing(chunk("alpha"))
+
+        async def test(user: User, window: app.Window) -> None:
+            await sent(window, "what resets?")
+            for reply in user.find(marker="reply").elements:
+                assert reply.props["sanitize"] is True
+            messages = window.chat_view.messages
+            assert (messages.props["role"], messages.props["aria-label"]) == (
+                "log",
+                "Chat",
+            )
+            card = user.find(marker="source").elements.pop()
+            assert card.props["aria-label"] == "alpha · src/alpha.py:1-2"
+
+        simulate(session, test, tmp_path)
+
+
+class TestActions:
+    def test_open_the_cited_opens_each_file_once(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        alpha = chunk("alpha")
+        again = replace(chunk("alpha", 7), symbol="alpha_two")
+        session.answer = citing(alpha, again, chunk("beta"))
+        opened = Opened()
+
+        async def test(user: User, window: app.Window) -> None:
+            await sent(window, "what resets?")
+            user.find(marker="open-cited").click()
+            assert [file for _words, file in opened.commands] == [
+                Path("/tree/src/alpha.py"),
+                Path("/tree/src/beta.py"),
+            ]
+            await user.should_see("Open the 3 cited in the editor")
+
+        simulate(session, test, tmp_path, start=opened)
+
+    def test_copy_copies_the_answer(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        session.answer = citing(chunk("alpha"))
+        copied: list[str] = []
+
+        async def test(user: User, window: app.Window) -> None:
+            await sent(window, "what resets?")
+            ui.clipboard.write = copied.append  # type: ignore[method-assign]
+            user.find(marker="copy").click()
+            await user.should_see("Copied the answer.")
+            assert "Claim alpha. [1]" in copied[0]
+
+        simulate(session, test, tmp_path)
+
+    def test_the_timing_table_shows_in_code_font(self, tmp_path: Path) -> None:
+        session = FakeSession(settings=Settings(timing=True))
+        session.answer = citing(chunk("alpha"))
+
+        async def test(user: User, window: app.Window) -> None:
+            await sent(window, "what resets?")
+            usage = user.find(marker="usage").elements.pop()
+            assert "font-mono" in usage.classes
+            assert "stage" in usage.text
+
+        simulate(session, test, tmp_path)
+
+
+class TestQuote:
+    def test_ask_about_this_quotes_the_selection_into_the_question(
+        self, tmp_path: Path
+    ) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            user.find(marker="quote").trigger("click", "the  watchdog")
+            assert view.question.value == 'About "the watchdog": '
+            view.question.set_value("Where is it set?")
+            user.find(marker="quote").trigger("click", "the reset")
+            assert view.question.value == 'Where is it set?\nAbout "the reset": '
+            user.find(marker="quote").trigger("click", "  ")
+            user.find(marker="quote").trigger("click", {"text": 1})
+            assert view.question.value == 'Where is it set?\nAbout "the reset": '
+
+        simulate(FakeSession(), test, tmp_path)
+
+
+class TestKeys:
+    def test_enter_in_the_field_asks(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        session.answer = citing(chunk("alpha"))
+
+        async def test(user: User, window: app.Window) -> None:
+            window.chat_view.question.set_value("what resets?")
+            user.find(marker="question").trigger("keydown")
+            for _ in range(100):
+                if window.chat_view.turns:
+                    break
+                await asyncio.sleep(0.02)
+            assert session.asked == ["what resets?"]
+
+        simulate(session, test, tmp_path)
+
+    def test_ctrl_n_starts_a_new_chat_in_chat_alone(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        session.answer = citing(chunk("alpha"))
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            await sent(window, "what resets?")
+            press(user, "n", ctrl=True)
+            assert view.turns
+            window.tabs.set_value("chat")
+            press(user, "x", ctrl=True)
+            press(user, "n")
+            assert view.turns
+            with user:
+                dialog = ui.dialog()
+                dialog.open()
+            press(user, "n", ctrl=True)
+            assert view.turns
+            dialog.close()
+            press(user, "n", ctrl=True)
+            assert view.turns == []
+            await sent(window, "again?")
+            user.find(marker="question").trigger("keydown.ctrl.n.prevent")
+            assert view.turns == []
+
+        simulate(session, test, tmp_path)
+
+
+class TestSide:
+    def test_the_head_names_the_side_and_the_model(self, tmp_path: Path) -> None:
+        server = FakeRemote()
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            await user.should_see("New chat", marker="chat-title")
+            await user.should_see("This machine", marker="chat-side")
+            with user:
+                await sent(window, "/model haiku")
+            await user.should_see("haiku", marker="chat-model")
+            with user:
+                window.set_remote(True)
+            await user.should_see("docs.example.invalid", marker="chat-side")
+            assert "ish-side-server" in view.side_pill.classes
+            await sent(window, "remote?")
+            assert view.turns[-1].sources[0].name == "remote"
+            assert window.source_texts
+
+        simulate(with_server(), test, tmp_path, connect=lambda: server)
+
+    def test_a_listing_that_fails_lists_no_chat(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        store = ChatFolder(tmp_path / "chats")
+        session.chat_store = lambda: store
+
+        def broken():
+            raise OSError("no disk")
+
+        store.chats = broken  # type: ignore[method-assign]
+
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                await window.chat_view.show_chats()
+            await user.should_see("No chat of this tree is kept.")
+
+        simulate(session, test, tmp_path)
+
+    def test_a_question_and_its_answer_show_as_text(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        session.answer = answered([chunk("alpha")])
+
+        async def test(user: User, window: app.Window) -> None:
+            await sent(window, "what resets?")
+            await user.should_see("what resets?", marker="asked")
+            assert "The watchdog resets the chip." in replies(user)[0]
+
+        simulate(session, test, tmp_path)
+
+
+class TestReopenedChat:
+    """/retry and /edit right after a kept chat opens again, before it answers."""
+
+    @staticmethod
+    def _reopened(
+        tmp_path: Path,
+    ) -> tuple[FakeSession, ChatFolder]:
+        session = FakeSession()
+        session.answer = citing(chunk("alpha"))
+        store = ChatFolder(tmp_path / "chats")
+        session.chat_store = lambda: store
+        return session, store
+
+    @staticmethod
+    async def _reopen(user: User, window: app.Window) -> None:
+        """Ask once, start a new chat, and open the kept chat again from the list."""
+        await sent(window, "first?")
+        with user:
+            window.chat_view.new_chat()
+        user.find(marker="kept-chat").click()
+        await user.should_see("first?", marker="asked")
+
+    def test_retry_asks_the_kept_question_as_a_new_turn(self, tmp_path: Path) -> None:
+        """A retry of a chat opened again must replace no kept turn."""
+        session, store = self._reopened(tmp_path)
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            await self._reopen(user, window)
+            await sent(window, "/retry")
+            # The new turn reads the kept turn as its history.
+            assert session.asked[0] == "first?"
+            assert session.asked[1].endswith("Question: first?")
+            assert "Q: first?" in session.asked[1]
+            assert [(t.question, t.kept) for t in view.turns] == [
+                ("first?", True),
+                ("first?", False),
+            ]
+            assert len(user.find(marker="asked").elements) == 2
+            assert len(replies(user)) == 2
+            (kept,) = store.chats()
+            assert [t.question for t in kept.turns] == ["first?", "first?"]
+            assert len(user.find(marker="kept-chat").elements) == 1
+
+        simulate(session, test, tmp_path)
+
+    def test_edit_asks_the_changed_question_as_a_new_turn(self, tmp_path: Path) -> None:
+        session, store = self._reopened(tmp_path)
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            await self._reopen(user, window)
+            with user:
+                await sent(window, "/edit")
+            assert view.question.value == "first?"
+            await sent(window, "changed?")
+            assert [(t.question, t.kept) for t in view.turns] == [
+                ("first?", True),
+                ("changed?", False),
+            ]
+            assert len(replies(user)) == 2
+            (kept,) = store.chats()
+            assert [t.question for t in kept.turns] == ["first?", "changed?"]
+
+        simulate(session, test, tmp_path)

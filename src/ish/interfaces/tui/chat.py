@@ -27,7 +27,6 @@ pipe gets the line mode of ``cli/chat.py``.
 
 import asyncio
 import os
-import re
 import subprocess
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
@@ -73,7 +72,13 @@ from ish.interfaces.conversation import (
     taken,
 )
 from ish.interfaces.editor import EditorError, launch, start
-from ish.interfaces.format import display_path, lexer_of, preview_title, symbol_of
+from ish.interfaces.format import (
+    citations,
+    display_path,
+    lexer_of,
+    preview_title,
+    symbol_of,
+)
 from ish.interfaces.python.session import Session
 from ish.interfaces.tui import frame
 from ish.interfaces.tui.frame import (
@@ -125,8 +130,6 @@ SHORT_LINES = 3
 LIST_LINES = 12
 LIST_BOUNDS = (3, 40)
 
-# A citation of a reply, as the chat writes it.
-CITATION = re.compile(r"\[\d+\]")
 
 # The keys the chat answers under each keymap, for F1.
 CHAT_KEYS = (
@@ -198,7 +201,17 @@ class CitedParagraph(_PARAGRAPH):
     """A paragraph of a reply, with each citation ``[n]`` in the accent."""
 
     def set_content(self, content: Content) -> None:
-        super().set_content(content.highlight_regex(CITATION, style="bold $accent"))
+        # The backticks of inline code are gone from the plain text, so a
+        # span of inline code tells a citation from code.
+        code = [
+            (span.start, span.end)
+            for span in content.spans
+            if span.style == ".code_inline"
+        ]
+        for cited in citations(content.plain):
+            if not any(start < cited.end and cited.start < end for start, end in code):
+                content = content.stylize("bold $accent", cited.start, cited.end)
+        super().set_content(content)
 
 
 class CitedMarkdown(Markdown):

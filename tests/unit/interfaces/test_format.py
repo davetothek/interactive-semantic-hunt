@@ -8,13 +8,16 @@ from ish.domain.chunk import Chunk
 from ish.interfaces.format import (
     EXCERPT_CHARS,
     EXCERPT_LINES,
+    Citation,
     cell_width,
+    citations,
     cut_left,
     display_path,
     format_chunk_line,
     format_grep_line,
     format_result_line,
     listing_lines,
+    mark_citations,
     render,
     result_summaries,
     summary_of,
@@ -1418,3 +1421,26 @@ class TestResultSummaries:
         chunk = Chunk(root / "a.py", "", "module", "python", "a", 1, 1)
         assert result_summaries([chunk], Files({root: source})) == [""]
         assert source.reads == []
+
+
+class TestCitations:
+    """One rule tells a citation from a bracket, for every front end."""
+
+    def test_a_bracket_after_a_word_is_no_citation(self) -> None:
+        """A register index such as x[2] read as a citation of the answer."""
+        assert citations("Reg x[2] and IR_A[1] set, and y[^3].") == []
+
+    def test_a_citation_follows_a_space_or_starts_a_line(self) -> None:
+        text = "It does [1] and [^2].\n[3] starts a line."
+        assert [c.number for c in citations(text)] == [1, 2, 3]
+        assert citations("A [12].") == [Citation(2, 6, 12)]
+
+    def test_a_citation_in_a_code_span_is_code(self) -> None:
+        assert [c.number for c in citations("`a [1]` and b [2]")] == [2]
+
+    def test_the_text_of_a_link_is_no_citation(self) -> None:
+        assert citations("See [1](https://e.invalid/x).") == []
+
+    def test_marking_keeps_code_and_writes_each_citation(self) -> None:
+        marked = mark_citations("x [1] `[2]` y[3] [^4]", lambda n: f"<{n}>")
+        assert marked == "x <1> `[2]` y[3] <4>"

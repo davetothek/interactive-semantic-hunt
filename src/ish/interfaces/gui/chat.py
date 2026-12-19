@@ -1,7 +1,22 @@
-"""The Chat view of the window: questions, answers, and their sources.
+"""The Chat view of the window: the kept chats, a chat, and the sources of an answer.
 
-Each reply streams a block at a time from a thread of its own. The
-sources of each answer list in a sidebar, where a click shows the text.
+Chat is the one place of the window that asks a question. The kept chats
+of the side the window reads list at the left, newest first, with "New
+chat" and ``ctrl+n`` above them. Each reply streams a block at a time
+from a thread of its own. Each citation of a reply is a chip: hover
+shows its source, and a click selects the source in the panel at the
+right. The panel lists the sources of one answer: the cited ones first,
+then the ones the model read and did not cite, each marked when no
+earlier answer of the chat read it. Below each answer, a button opens
+the cited sources in the editor, a button copies the answer, and a line
+says what the answer read, took, and cost. Select a sentence of an
+answer, and "Ask about this" quotes it into the question field.
+
+The view writes the HTML of a reply itself. The Markdown of the model
+renders with its raw HTML escaped, so a reply holds no element that the
+model wrote. A chip carries a token that the view made for it, and a
+click acts only on a token the view knows. A link of a reply shows as
+text, so no click leads the window away.
 
 The commands that steer the chat work as in the chat of the terminal.
 ``/type`` and ``/label`` set the filters of the window, which every view
@@ -9,14 +24,22 @@ shares, and a question takes them as the filters of the chat.
 """
 
 import asyncio
+import html
 import logging
-from collections.abc import Callable, Sequence
+import re
+import secrets
+import time
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
-from nicegui import ui
+import markdown2
+from nicegui import background_tasks, ui
+from nicegui.events import GenericEventArguments, KeyEventArguments
 
 from ish.application.filters import Filters
-from ish.application.ports.chat_store import StoredChat
+from ish.application.ports.chat_store import StoredChat, StoredTurn
 from ish.application.ports.language_model import LanguageModelError
 from ish.domain.chunk import Chunk
 from ish.interfaces import chat_log
@@ -36,15 +59,50 @@ from ish.interfaces.conversation import (
     retried_question,
     standing,
 )
-from ish.interfaces.format import display_path, preview_title
+from ish.interfaces.format import (
+    SOURCES_HEADINGS,
+    SourceLine,
+    display_path,
+    mark_citations,
+    source_list,
+)
 from ish.interfaces.gui.home import Home, needs_login
+from ish.interfaces.gui.theme import CODE_CLASS
+from ish.interfaces.results import lines_of
 from ish.interfaces.worker import DaemonWorker
 
 log = logging.getLogger("ish.gui")
 
 # The Markdown of an answer. ``code-friendly`` reads no underscore as
-# emphasis, because a name such as ``IR_ISATR_AHT`` holds several.
-MARKDOWN = ["fenced-code-blocks", "tables", "code-friendly", "cuddled-lists"]
+# emphasis, because a name such as ``IR_ISATR_AHT`` holds several. Fenced
+# code takes the class of the code colors of the scheme.
+MARKDOWN: dict[str, Any] = {
+    "fenced-code-blocks": {"cssclass": CODE_CLASS},
+    "tables": None,
+    "code-friendly": None,
+    "cuddled-lists": None,
+}
+
+# A piece of the HTML that markdown2 writes that may be a tag. markdown2
+# escapes most raw HTML of a reply, and not all of it: some input leaves
+# a bare ``<`` in the text. So each piece is read again below, and only
+# a tag of ``TAGS`` stays a tag.
+TAG = re.compile(r"(<[^<>]*>)")
+TAG_PARTS = re.compile(r"<(/?)([A-Za-z][A-Za-z0-9]*)\b([^<>]*)>")
+CLASS = re.compile(r'\bclass="([\w -]*)"')
+
+# The tags of Markdown that a reply keeps, each with its class alone. A
+# link becomes a ``span`` of its text, so no click leads the window away,
+# and an image loads nothing.
+TAGS = frozenset(
+    "p em strong del code pre ul ol li blockquote h1 h2 h3 h4 h5 h6 hr br "
+    "table thead tbody tr th td div span sup sub".split()
+)
+LINK_TAG = "a"
+IMAGE_TAG = "img"
+
+# The tags whose text is code, where a ``[1]`` is no citation.
+CODE_TAGS = frozenset({"code", "pre"})
 
 # Keep the end of the chat in view. The box that scrolls is the column of
 # the messages or a box above it, as the layout of the browser makes it.
@@ -66,8 +124,315 @@ requestAnimationFrame(() => {
 });
 """
 
+# A click in the messages sends the token of the chip it hit, and no
+# other click. A chip is a button, so Enter and Space click it too.
+CHIP_SCRIPT = """(event) => {
+  const chip = event.target.closest && event.target.closest(".ish-cite[data-ish-cite]");
+  if (chip) emit(chip.dataset.ishCite);
+}"""
+
+# Enter sends the question, and Shift+Enter writes a new line. A key that
+# an input method composes is left alone.
+ENTER_SCRIPT = """(event) => {
+  if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+  if (event.keyCode === 229) return;
+  event.preventDefault();
+  emit();
+}"""
+
+# Show "Ask about this" below a text selected in an answer, and keep the
+# text, because a click on the button can clear the selection. A chip
+# goes into the text as its number in brackets, as the reply writes it.
+# Any other selection hides the button.
+QUOTE_SCRIPT = """
+<script>
+(() => {
+  const look = () => setTimeout(() => {
+    const button = document.querySelector(".ish-quote-ask");
+    if (!button) return;
+    const chosen = window.getSelection();
+    const text = chosen ? chosen.toString().trim() : "";
+    const node = chosen && chosen.rangeCount
+      ? chosen.getRangeAt(0).commonAncestorContainer : null;
+    const element = node && (node.nodeType === 1 ? node : node.parentElement);
+    if (!text || !element || !element.closest(".ish-answer")) {
+      if (!button.contains(document.activeElement)) {
+        button.classList.remove("ish-shown");
+      }
+      return;
+    }
+    const part = document.createElement("div");
+    part.appendChild(chosen.getRangeAt(0).cloneContents());
+    part.querySelectorAll(".ish-cite")
+      .forEach((chip) => chip.replaceWith(`[${chip.textContent.trim()}]`));
+    window.ishQuote = part.textContent.trim();
+    const box = chosen.getRangeAt(0).getBoundingClientRect();
+    button.style.left = `${Math.max(8, box.left)}px`;
+    button.style.top = `${box.bottom + 6}px`;
+    button.classList.add("ish-shown");
+  });
+  document.addEventListener("mouseup", look, true);
+  document.addEventListener("keyup", look, true);
+})();
+</script>
+"""
+
+# The click of "Ask about this": hide it, and send the text it kept.
+QUOTE_CLICK = """() => {
+  const button = document.querySelector(".ish-quote-ask");
+  if (button) button.classList.remove("ish-shown");
+  emit(window.ishQuote || "");
+}"""
+
+# Keep the selected source in view in the panel.
+REVEAL_SCRIPT = """
+(() => {
+  const card = getHtmlElement(ID);
+  if (card) card.scrollIntoView({block: "nearest"});
+})();
+"""
+
+# Mark the chips of one answer that cite the selected source.
+MARK_SCRIPT = """
+(() => {
+  document.querySelectorAll(".ish-cite.ish-on")
+    .forEach((chip) => chip.classList.remove("ish-on"));
+  const answer = getHtmlElement(ID);
+  if (!answer) return;
+  answer.querySelectorAll('.ish-cite[data-ish-n="N"]')
+    .forEach((chip) => chip.classList.add("ish-on"));
+})();
+"""
+
 # The commands of the Chat view.
 COMMANDS = (*REPLACING, *STEERING)
+
+# The most characters of a quote that the question field takes.
+QUOTE_CHARS = 400
+
+PLACEHOLDER = "Ask a question about the tree..."
+
+
+@dataclass(frozen=True, slots=True)
+class Chip:
+    """A citation the view made: the token a click sends back, and the source."""
+
+    token: str
+    tip: str
+
+
+def reply_html(text: str, chips: Mapping[int, Chip] | None = None) -> str:
+    """Return the Markdown *text* of a reply as HTML, each citation a chip.
+
+    Escape the raw HTML of *text*, so the model writes no element. Keep
+    each tag of ``TAGS`` with its class alone, show a link as its text,
+    leave an image out, and write any other ``<`` as text. Make citation
+    *n* the chip
+    of ``chips[n]``, which a click selects. With *chips* None, as while a
+    reply streams, make each citation a chip that does nothing. Keep a
+    citation that *chips* does not hold as text, and every ``[n]`` of
+    code as code. Leave out the heading a full answer opens with, because
+    the question shows above the reply.
+    """
+    if text.startswith("# "):
+        text = text.partition("\n")[2]
+    written = markdown2.markdown(text, extras=MARKDOWN, safe_mode="escape")
+    out: list[str] = []
+    code = 0
+    for piece in TAG.split(written):
+        tag = TAG_PARTS.fullmatch(piece)
+        if tag is None:
+            piece = piece.replace("<", "&lt;").replace(">", "&gt;")
+            out.append(piece if code else mark_citations(piece, _chips(chips)))
+            continue
+        closing, name, rest = tag[1], tag[2].lower(), tag[3]
+        if name == LINK_TAG:
+            out.append("</span>" if closing else '<span class="ish-link">')
+        elif name in TAGS:
+            if name in CODE_TAGS:
+                code += -1 if closing else 1
+            kept = CLASS.search(rest)
+            named = f' class="{kept[1]}"' if kept and not closing else ""
+            out.append(f"<{closing}{name}{named}>")
+        elif name != IMAGE_TAG:
+            out.append(html.escape(piece, quote=False))
+    return "".join(out)
+
+
+def _chips(chips: Mapping[int, Chip] | None) -> Callable[[int], str]:
+    """Return what writes citation *n* as its chip."""
+    return lambda number: _chip(number, chips)
+
+
+def _chip(number: int, chips: Mapping[int, Chip] | None) -> str:
+    """Return the chip of citation *number*, or its text when it has none."""
+    if chips is None:
+        return f'<span class="ish-cite">{number}</span>'
+    chip = chips.get(number)
+    if chip is None:
+        return f"[{number}]"
+    tip = html.escape(chip.tip, quote=True)
+    return (
+        f'<button type="button" class="ish-cite" data-ish-cite="{chip.token}" '
+        f'data-ish-n="{number}" data-ish-tip="{tip}" '
+        f'aria-label="Source {number}: {tip}">{number}</button>'
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class Listed:
+    """One source in the panel: its line, its lines, and its chunk.
+
+    *chunk* is None for a source of a kept chat, which keeps where a
+    source is and not its text. *cited* says the answer cites it, and
+    *new* that no earlier answer of the chat read it. *key* tells the
+    source from another across the turns of a chat.
+    """
+
+    line: SourceLine
+    lines: str
+    chunk: Chunk | None
+    cited: bool
+    new: bool
+    key: tuple[str, int, int]
+
+    @property
+    def name(self) -> str:
+        """Return the name of the source: its symbol, or its file."""
+        return self.line.symbol or Path(self.line.path).name
+
+    @property
+    def place(self) -> str:
+        """Return where the source is: its path and its lines."""
+        return f"{self.line.path}:{self.lines}"
+
+    @property
+    def tip(self) -> str:
+        """Return what the chip of the source shows on hover."""
+        return f"{self.line.symbol} · {self.place}" if self.line.symbol else self.place
+
+
+def chunk_key(chunk: Chunk) -> tuple[str, int, int]:
+    """Return what tells the source *chunk* from another: its path and lines."""
+    return (str(chunk.path), chunk.start_line, chunk.end_line)
+
+
+def listed_sources(
+    cited: Sequence[Chunk],
+    read: Sequence[Chunk],
+    seen: set[tuple[str, int, int]] | None,
+    *,
+    kind_of: Callable[[Chunk], str],
+    files: Any,
+    base: Path,
+) -> list[Listed]:
+    """Return the sources of one answer: the cited ones first, then the rest it read.
+
+    Number them as ``source_list`` does, so source *n* is citation *n*.
+    Mark each source that *seen*, the sources of the earlier answers,
+    does not hold. The first answer, with *seen* None, marks none.
+    """
+    citing = set(cited)
+    rest = [c for c in dict.fromkeys(read) if c not in citing]
+    chunks = [*cited, *rest]
+    lines = source_list(True, chunks, _no_link, kind_of, files, base).lines
+    return [
+        Listed(
+            line,
+            lines_of(chunk),
+            chunk,
+            index < len(cited),
+            seen is not None and chunk_key(chunk) not in seen,
+            chunk_key(chunk),
+        )
+        for index, (line, chunk) in enumerate(zip(lines, chunks, strict=True))
+    ]
+
+
+def kept_sources(
+    turn: StoredTurn,
+    seen: set[tuple[str, int, int]] | None,
+    *,
+    files: Any,
+    base: Path,
+) -> list[Listed]:
+    """Return the cited sources of a kept turn, as the panel lists them."""
+    found = []
+    for number, source in enumerate(turn.sources, 1):
+        shown = display_path(Path(source.path), base, files, openable=False)
+        line = SourceLine(
+            number=number,
+            path=shown.as_posix(),
+            where=f":{source.start_line}",
+            symbol=source.title.rsplit(" > ", 1)[-1],
+            kind="",
+            url="",
+        )
+        key = (source.path, source.start_line, source.end_line)
+        lines = f"{source.start_line}-{source.end_line}"
+        new = seen is not None and key not in seen
+        found.append(Listed(line, lines, None, True, new, key))
+    return found
+
+
+def without_sources(text: str) -> str:
+    """Return the Markdown of a kept answer without its list of sources.
+
+    The panel lists the sources of the answer. A section after the list,
+    such as the follow-up searches, stays.
+    """
+    kept: list[str] = []
+    listing = False
+    for line in text.split("\n"):
+        if line.startswith("## "):
+            listing = line in SOURCES_HEADINGS
+        if not listing:
+            kept.append(line)
+    return "\n".join(kept).rstrip()
+
+
+def _no_link(_chunk: Chunk) -> str:
+    """Link no source. The panel lists the sources, and the view opens them."""
+    return ""
+
+
+def day_of(updated: float, now: float | None = None) -> str:
+    """Return the heading a kept chat lists under: Today, or Earlier."""
+    today = time.localtime(time.time() if now is None else now)[:3]
+    return "Today" if time.localtime(updated)[:3] == today else "Earlier"
+
+
+def chat_meta(chat: StoredChat, now: float | None = None) -> str:
+    """Return the line below the title of a kept chat: its questions and when."""
+    count = len(chat.turns)
+    asked = f"{count} question" + ("" if count == 1 else "s")
+    form = "%H:%M" if day_of(chat.updated, now) == "Today" else "%Y-%m-%d"
+    return f"{asked} · {time.strftime(form, time.localtime(chat.updated))}"
+
+
+def quoted(text: str) -> str:
+    """Return the start of a question about *text*, a part of an answer.
+
+    Write the text on one line and in quotes, cut to ``QUOTE_CHARS``.
+    """
+    text = " ".join(text.split())
+    if len(text) > QUOTE_CHARS:
+        text = text[: QUOTE_CHARS - 1].rstrip() + "…"
+    return f'About "{text}": '
+
+
+@dataclass
+class Shown:
+    """One turn as the view shows it: its elements, and its sources."""
+
+    number: int
+    question: str
+    sources: list[Listed]
+    reply: Any
+    elements: list[Any]
+    # True for a turn of a kept chat, which knows only the cited sources.
+    kept: bool = False
+    tokens: list[str] = field(default_factory=list)
 
 
 class ChatView:
@@ -78,90 +443,211 @@ class ChatView:
         self._asker = DaemonWorker("ish-gui-ask")
         # The chat of the view, made at its first question.
         self.conversation: Conversation | None = None
-        self._source: Chunk | None = None
         # True while the field holds the last question for /edit.
         self.editing = False
-        # The elements of the last turn, in the messages and the sidebar,
-        # which /retry and /edit replace.
+        # The elements of the last turn, which /retry and /edit replace,
+        # with each failed reply of that turn.
         self._last_shown: list[Any] = []
         # The question and the reply of an answer that failed, which a new
         # turn for that question takes the place of.
         self._failed_shown: list[Any] = []
+        # Each turn shown, oldest first.
+        self.turns: list[Shown] = []
+        # The turn and the source of each chip the view made, by its token.
+        # A click acts on these tokens alone.
+        self._chips: dict[str, tuple[int, int]] = {}
+        self._nonce = secrets.token_hex(8)
+        self._numbered = 0
+        # The turn the panel shows, and the source selected in it.
+        self.panel_turn: int | None = None
+        self.selected: int | None = None
+        # The kept chats of the side the window reads, newest first.
+        self.kept: list[StoredChat] = []
+        self._title = ""
+        # The text of the selected source, while the panel shows one.
+        self.source_preview: Any = None
+
+    # ------------------------------------------------------------------
+    # Layout
+    # ------------------------------------------------------------------
 
     def build(self) -> None:
         """Add the widgets of the view to the page."""
-        with ui.splitter(value=68).classes("w-full h-full") as split:
-            with split.before, ui.column().classes("w-full h-full no-wrap pr-2"):
+        ui.add_body_html(QUOTE_SCRIPT)
+        self.keys = ui.keyboard(on_key=self.on_key).mark("chat-keys")
+        with ui.row().classes("w-full h-full no-wrap gap-0 ish-chat-view"):
+            self._build_chats()
+            with ui.column().classes("grow h-full no-wrap gap-0 ish-chat-main"):
+                self._build_head()
                 self.messages = (
                     ui.column()
-                    .classes("w-full grow overflow-auto ish-chat pr-3")
+                    .classes("w-full grow overflow-auto no-wrap ish-chat")
+                    .props('role=log aria-label="Chat"')
                     .mark("messages")
                 )
-                with ui.row().classes("w-full items-center no-wrap"):
-                    self.question = (
-                        ui.input(placeholder="Ask a question about the tree...")
-                        .props("outlined dense")
-                        .classes("grow")
-                        .mark("question")
-                    )
-                    self.question.on("keydown.enter", self.ask)
-                    self.question.on("keydown.escape", self.cancel_edit)
-                    ui.button("Ask", on_click=self.ask).props("no-caps")
-                    ui.button(icon="add", on_click=self.new_chat).props(
-                        "flat round"
-                    ).tooltip("New chat").mark("new-chat")
-                    ui.button(icon="history", on_click=self.show_kept).props(
-                        "flat round"
-                    ).tooltip("Kept chats").mark("kept-chats")
-                self.home.filters_row("chat")
-                self.filter_status = (
-                    ui.label(
-                        filters_line(
-                            Filters(
-                                type=tuple(self.home.types),
-                                label=tuple(self.home.labels),
+                self.messages.on("click", self._chip_clicked, js_handler=CHIP_SCRIPT)
+                self._build_composer()
+            self._build_sources()
+        self.quote_button = (
+            ui.button("Ask about this", icon="format_quote")
+            .props("unelevated no-caps")
+            .classes("ish-quote-ask")
+            .mark("quote")
+        )
+        self.quote_button.on("click", self._quote_clicked, js_handler=QUOTE_CLICK)
+        self.home.source_texts.clear()
+        self._show_head()
+        self._show_sources()
+        self._draw_chats()
+        ui.timer(0, self.show_chats, once=True)
+
+    def _build_chats(self) -> None:
+        with (
+            ui.column()
+            .classes("h-full no-wrap shrink-0 ish-chats")
+            .props('role=navigation aria-label="Chats"')
+        ):
+            with (
+                ui.button(on_click=self.new_chat)
+                .props("outline no-caps")
+                .classes("ish-new-chat")
+                .mark("new-chat")
+            ):
+                ui.icon("add")
+                ui.label("New chat")
+                ui.space()
+                ui.label("Ctrl N").classes("ish-kbd")
+            self.chat_list = ui.column().classes("w-full gap-0").mark("chats")
+
+    def _build_head(self) -> None:
+        with ui.row().classes("w-full items-center no-wrap ish-chat-head"):
+            with (
+                ui.label("")
+                .classes("ish-chat-title ish-line")
+                .mark("chat-title") as self.head_title
+            ):
+                self.head_tip = ui.tooltip("")
+            ui.space()
+            self.side_pill = ui.label("").classes("ish-pill shrink-0").mark("chat-side")
+            self.model_label = (
+                ui.label("").classes("ish-muted text-xs shrink-0").mark("chat-model")
+            )
+
+    def _build_composer(self) -> None:
+        with ui.column().classes("w-full ish-composer-box"):
+            with ui.column().classes("w-full gap-1 ish-composer"):
+                self.question = (
+                    ui.textarea(placeholder=PLACEHOLDER)
+                    .props('borderless autogrow rows=1 aria-label="Question"')
+                    .classes("w-full")
+                    .mark("question")
+                )
+                self.question.on("keydown", self.ask, js_handler=ENTER_SCRIPT)
+                self.question.on("keydown.escape", self.cancel_edit)
+                self.question.on("keydown.ctrl.n.prevent", self.new_chat)
+                with ui.row().classes("w-full items-center no-wrap gap-2"):
+                    with ui.element("div").classes("ish-composer-filters"):
+                        self.home.filters_row("chat")
+                    self.filter_status = (
+                        ui.label(
+                            filters_line(
+                                Filters(
+                                    type=tuple(self.home.types),
+                                    label=tuple(self.home.labels),
+                                )
                             )
                         )
+                        .classes("ish-muted text-xs shrink-0")
+                        .mark("chat-filters")
                     )
-                    .classes("ish-muted text-sm")
-                    .mark("chat-filters")
+                    ui.space()
+                    ui.label("Enter to send · Shift+Enter for a new line").classes(
+                        "ish-muted text-xs ish-line ish-send-hint"
+                    )
+                    ui.button(icon="arrow_upward", on_click=self.ask).props(
+                        'unelevated round dense aria-label="Send"'
+                    ).classes("ish-send shrink-0").mark("send")
+
+    def _build_sources(self) -> None:
+        with (
+            ui.column()
+            .classes("h-full no-wrap gap-0 shrink-0 ish-sources")
+            .props('role=complementary aria-label="Sources"')
+        ):
+            with ui.row().classes("w-full items-center no-wrap ish-sources-head"):
+                ui.label("Sources").classes("ish-sources-title")
+                self.cited_count = (
+                    ui.label("").classes("ish-pill text-xs").mark("cited-count")
                 )
-            with (
-                split.after,
-                ui.column().classes("w-full h-full no-wrap pl-2 gap-1 ish-sidebar"),
-            ):
-                # The list folds away, and the preview follows it at once.
+                self.read_count = (
+                    ui.label("").classes("ish-pill text-xs").mark("read-count")
+                )
+            self.source_list = (
+                ui.column().classes("w-full no-wrap ish-source-cards").mark("sources")
+            )
+
+    # ------------------------------------------------------------------
+    # The head and the kept chats
+    # ------------------------------------------------------------------
+
+    def _show_head(self) -> None:
+        """Name the chat, the side it reads, and the model that answers."""
+        home = self.home
+        self.head_title.set_text(self._title or "New chat")
+        self.head_tip.set_text(self._title or "New chat")
+        remote = home.remote if home.remote_on else None
+        side = "ish-side-server" if remote is not None else "ish-side-local"
+        self.side_pill.classes(replace=f"ish-pill shrink-0 {side}")
+        self.side_pill.set_text(remote.host if remote is not None else "This machine")
+        chosen = self.conversation.chat.model if self.conversation else ""
+        settings = home.source.settings
+        self.model_label.set_text(
+            chosen or settings.answer_model or settings.language_model
+        )
+
+    async def show_chats(self) -> None:
+        """List the chats kept of the side the window reads, newest first."""
+        loop = asyncio.get_running_loop()
+        try:
+            self.kept = await self.home.lister.submit(
+                loop, chat_log.kept, self.home.source
+            )
+        except Exception as exc:
+            log.warning("Cannot list the kept chats: %s", exc)
+            self.kept = []
+        self._draw_chats()
+
+    def _draw_chats(self) -> None:
+        current = self.conversation.chat.id if self.conversation else ""
+        self.chat_list.clear()
+        with self.chat_list:
+            if not self.kept:
+                ui.label("No chat of this tree is kept.").classes(
+                    "ish-muted text-sm ish-day"
+                ).mark("no-chats")
+            heading = ""
+            for kept in self.kept:
+                day = day_of(kept.updated)
+                if day != heading:
+                    ui.label(day).classes("ish-caps ish-day")
+                    heading = day
+                on = kept.id == current
                 with (
-                    ui.expansion("Sources", value=True)
-                    .classes("w-full ish-source-box")
-                    .props("dense header-class=text-lg")
-                    .mark("sources-box") as self.source_box
+                    ui.button(on_click=lambda k=kept: self.resume(k))
+                    .props(
+                        "flat no-caps align=left "
+                        f"aria-current={'true' if on else 'false'}"
+                    )
+                    .classes("ish-chat-row" + (" ish-on" if on else ""))
+                    .mark("kept-chat")
                 ):
-                    self.source_list = (
-                        ui.column()
-                        .classes("w-full gap-0 ish-source-list")
-                        .mark("sources")
-                    )
-                with ui.row().classes("w-full items-center no-wrap"):
-                    self.source_title = (
-                        ui.label("")
-                        .classes("grow min-w-0 ish-muted ish-line")
-                        .mark("source-title")
-                    )
-                    # Always there, so showing a source moves nothing.
-                    self.source_open = (
-                        ui.button("Open", on_click=self._open_source)
-                        .props("flat dense no-caps disable")
-                        .classes("shrink-0")
-                        .mark("open-source")
-                    )
-                self.source_preview = (
-                    ui.html("")
-                    .classes("w-full ish-source-preview")
-                    .mark("source-preview")
-                )
-        self._source = None
-        self.home.source_texts.clear()
+                    with ui.column().classes("gap-0 items-start min-w-0 w-full"):
+                        ui.label(kept.title).classes("ish-chat-name ish-line")
+                        ui.label(chat_meta(kept)).classes("ish-muted text-xs")
+
+    # ------------------------------------------------------------------
+    # Asking
+    # ------------------------------------------------------------------
 
     async def ask(self) -> None:
         """Answer the question in the field, a block at a time, or run its command."""
@@ -255,6 +741,7 @@ class ChatView:
             self.home.labels = list(filters.label)
             await self.home.load_filters()
         self.filter_status.set_text(filters_line(filters))
+        self._show_head()
         ui.notify(said)
 
     async def _run(
@@ -274,21 +761,25 @@ class ChatView:
         self._take_filters()
         steps = StepLog()
         with self.messages:
-            asked = ui.chat_message(question, name="You", sent=True).classes("w-full")
-            with ui.chat_message(name="ish").classes("w-full") as answer:
-                reply = ui.markdown(steps.markdown(), extras=MARKDOWN).classes(
-                    "ish-answer"
+            asked = ui.label(question).classes("ish-asked").mark("asked")
+            with ui.column().classes("w-full gap-1 ish-reply") as answer:
+                # The browser sanitizes the HTML too, after reply_html().
+                reply = (
+                    ui.html(reply_html(steps.markdown()), sanitize=True)
+                    .classes("ish-answer")
+                    .mark("reply")
                 )
                 # The steps show, and their clock moves, until the first block.
                 stepping = ui.timer(
-                    STEP_LOG_SECONDS, lambda: reply.set_content(steps.markdown())
+                    STEP_LOG_SECONDS,
+                    lambda: reply.set_content(reply_html(steps.markdown())),
                 )
         self.follow(always=True)
         loop = asyncio.get_running_loop()
 
         def shown(text: str) -> None:
             stepping.cancel()
-            reply.set_content(text)
+            reply.set_content(reply_html(text))
             self.follow()
 
         def show(text: str) -> None:
@@ -304,42 +795,55 @@ class ChatView:
                 stepping.cancel()
         except LanguageModelError as exc:
             reply.set_content(
-                f"{exc}\n\nName a language model in Settings: "
-                "`language_model` and `allowed_language_models`."
+                reply_html(
+                    f"{exc}\n\nName a language model in Settings: "
+                    "`language_model` and `allowed_language_models`."
+                )
             )
             self._failed_reply([asked, answer], turn)
             return
         except LookupError as exc:
             # A tree that reaches no index asked no model, and a chat with
             # no answer yet has no turn to replace.
-            reply.set_content(str(exc))
+            reply.set_content(reply_html(str(exc)))
             self._failed_reply([asked, answer], turn)
             return
         except Exception as exc:
             log.debug("Traceback:", exc_info=True)
-            reply.set_content(f"The question failed: {exc}")
+            reply.set_content(reply_html(f"The question failed: {exc}"))
             self._failed_reply([asked, answer], turn)
             if self.home.remote_on and needs_login(exc):
                 self.home.ask_sign_in()
             return
-        reply.set_content(answered.shown)
-        with answer:
-            ui.label(answered.usage).classes(
-                "ish-muted font-mono text-xs whitespace-pre"
-            ).mark("usage")
-        self.follow()
         if turn == REPLACE:
             for element in self._last_shown:
                 element.delete()
+            if self.turns:
+                self._drop(self.turns.pop())
         if turn == AGAIN:
             for element in self._failed_shown:
                 element.delete()
         self._failed_shown = []
-        self._last_shown = [
-            asked,
-            answer,
-            self._list_sources(question, answered.cited),
-        ]
+        self._last_shown = [asked, answer]
+        self._keep_texts([*answered.cited, *answered.read])
+        sources = listed_sources(
+            answered.cited,
+            answered.read,
+            self._seen(),
+            kind_of=self.home.source.kind_of,
+            files=self.home.source.files,
+            base=self.home.session.path,
+        )
+        shown_turn = self._add_turn(question, sources, reply, [asked, answer])
+        reply.set_content(reply_html(answered.shown, self._chips_of(shown_turn)))
+        with answer:
+            self._actions(answered.text, answered.cited, answered.usage)
+        self.follow()
+        chat = self._conversation().chat
+        if chat.turns:
+            self._title = chat.turns[0].question
+        self._show_head()
+        await self.show_chats()
 
     def _failed_reply(self, parts: list[Any], turn: str) -> None:
         """Keep the elements of a failed reply with what it stands to."""
@@ -349,6 +853,95 @@ class ChatView:
             self._failed_shown += parts
         else:
             self._failed_shown = parts
+
+    def _keep_texts(self, chunks: Iterable[Chunk]) -> None:
+        """Keep the text a server sent of each of *chunks*, for the panel.
+
+        A server keeps the texts of its last answer alone, so a source of
+        an earlier answer would have none when the person selects it.
+        """
+        home = self.home
+        remote = home.remote if home.remote_on else None
+        if remote is None:
+            return
+        for chunk in dict.fromkeys(chunks):
+            text = remote.text_of(chunk)
+            if text:
+                home.source_texts[chunk] = text
+
+    def _seen(self) -> set[tuple[str, int, int]] | None:
+        """Return the key of each source that a turn shown so far lists.
+
+        Return None before the first turn, which marks no source new.
+        """
+        if not self.turns:
+            return None
+        return {listed.key for shown in self.turns for listed in shown.sources}
+
+    def _add_turn(
+        self, question: str, sources: list[Listed], reply: Any, elements: list[Any]
+    ) -> Shown:
+        """Number a turn, make the tokens of its chips, and show its sources."""
+        self._numbered += 1
+        shown = Shown(self._numbered, question, sources, reply, elements)
+        for index, listed in enumerate(sources):
+            if not listed.cited:
+                continue
+            token = f"{self._nonce}-{shown.number}-{listed.line.number}"
+            self._chips[token] = (shown.number, index)
+            shown.tokens.append(token)
+        self.turns.append(shown)
+        self.panel_turn, self.selected = shown.number, None
+        self._show_sources()
+        return shown
+
+    def _drop(self, shown: Shown) -> None:
+        """Forget the chips of a turn that is no longer shown."""
+        for token in shown.tokens:
+            self._chips.pop(token, None)
+        if self.panel_turn == shown.number:
+            self.panel_turn, self.selected = None, None
+
+    def _chips_of(self, shown: Shown) -> dict[int, Chip]:
+        """Return the chip of each cited source of *shown*, by its number."""
+        chips = {}
+        for token in shown.tokens:
+            listed = shown.sources[self._chips[token][1]]
+            chips[listed.line.number] = Chip(token, listed.tip)
+        return chips
+
+    def _actions(self, text: str, cited: Sequence[Chunk], usage: str) -> None:
+        """Add the buttons and the line of what it took below an answer."""
+        with ui.row().classes("items-center no-wrap ish-actions"):
+            if cited:
+                count = len(cited)
+                ui.button(
+                    f"Open the {count} cited in the editor",
+                    icon="open_in_new",
+                    on_click=lambda: self.open_cited(cited),
+                ).props("outline no-caps").mark("open-cited")
+            ui.button("Copy", on_click=lambda: self.copy(text)).props(
+                "outline no-caps"
+            ).mark("copy")
+            if usage:
+                font = " font-mono" if "\n" in usage else ""
+                ui.label(usage).classes(f"ish-muted text-xs ish-usage{font}").mark(
+                    "usage"
+                )
+
+    def open_cited(self, cited: Sequence[Chunk]) -> None:
+        """Open each file an answer cites in the editor, once, at its first source."""
+        opened: set[Path] = set()
+        for chunk in cited:
+            if chunk.path in opened:
+                continue
+            opened.add(chunk.path)
+            self.home.open_in_editor(chunk)
+
+    def copy(self, text: str) -> None:
+        """Copy an answer as Markdown, as the chat of the terminal copies it."""
+        ui.clipboard.write(text)
+        ui.notify("Copied the answer.")
 
     def follow(self, always: bool = False) -> None:
         """Keep the end of the chat in view as a reply grows.
@@ -365,55 +958,155 @@ class ChatView:
             )
         )
 
-    def _list_sources(self, question: str, cited: Sequence[Chunk]) -> Any:
-        """Add the sources of one answer to the sidebar, under its question.
+    # ------------------------------------------------------------------
+    # The sources
+    # ------------------------------------------------------------------
 
-        Return the group that holds them, with their tooltips, so a reply
-        in place of the answer removes it.
+    def _chip_clicked(self, event: GenericEventArguments) -> None:
+        """Select the source of the chip that the person clicked.
+
+        Act only on a token the view made. A reply holds no element that
+        the model wrote, and a token of a turn no longer shown is gone.
         """
-        home = self.home
-        remote = home.remote if home.remote_on else None
-        if remote is not None:
-            for chunk in cited:
-                text = remote.text_of(chunk)
-                if text:
-                    home.source_texts[chunk] = text
-        with self.source_list, ui.column().classes("w-full gap-0") as group:
-            ui.label(question).classes("ish-hit text-sm pt-2 ish-line").tooltip(
-                question
-            )
-            for number, chunk in enumerate(cited, 1):
-                shown = display_path(
-                    chunk.path, home.session.path, home.source.files, openable=False
-                )
-                place = f"{shown}{chunk.location.render()}"
-                (
-                    ui.item(
-                        f"[{number}] {place}",
-                        on_click=lambda c=chunk: self.show_source(c),
-                    )
-                    .props("dense clickable")
-                    .classes("font-mono text-sm ish-line ish-source")
-                    .tooltip(place)
-                    .mark("source")
-                )
-        return group
+        token = event.args if isinstance(event.args, str) else ""
+        found = self._chips.get(token)
+        if found is not None:
+            self.select_source(*found)
 
-    async def show_kept(self) -> None:
-        """List the chats kept of the place the window reads, to go on with one."""
-        loop = asyncio.get_running_loop()
-        source = self.home.source
-        listed = await self.home.lister.submit(loop, chat_log.kept, source)
-        with ui.dialog() as dialog, ui.card().classes("w-[40rem]"):
-            ui.label("Kept chats").classes("text-lg")
-            if not listed:
-                ui.label("No chat of this tree is kept.").classes("ish-muted")
-            for kept in listed:
-                ui.item(
-                    chat_log.summary(kept),
-                    on_click=lambda k=kept: (dialog.close(), self.resume(k)),
-                ).props("dense clickable").classes("ish-line").mark("kept-chat")
-        dialog.open()
+    def _turn(self, number: int | None) -> Shown | None:
+        return next((t for t in self.turns if t.number == number), None)
+
+    def select_source(self, number: int, index: int) -> None:
+        """Select source *index* of turn *number* in the panel, and show its text."""
+        shown = self._turn(number)
+        if shown is None or not 0 <= index < len(shown.sources):
+            return
+        if (self.panel_turn, self.selected) == (number, index):
+            return
+        self.panel_turn, self.selected = number, index
+        self._show_sources()
+        listed = shown.sources[index]
+        self.messages.client.run_javascript(
+            MARK_SCRIPT.replace("ID", str(shown.reply.id)).replace(
+                "N", str(listed.line.number if listed.cited else 0)
+            )
+        )
+
+    def _show_sources(self) -> None:
+        """List the sources of the turn the panel shows: cited, then read."""
+        shown = self._turn(self.panel_turn) or (self.turns[-1] if self.turns else None)
+        self.source_list.clear()
+        self.source_preview = None
+        if shown is None:
+            self.cited_count.set_visibility(False)
+            self.read_count.set_visibility(False)
+            with self.source_list:
+                ui.label("The sources of an answer show here.").classes(
+                    "ish-muted text-sm"
+                )
+            return
+        cited = sum(listed.cited for listed in shown.sources)
+        self.cited_count.set_text(f"Cited {cited}")
+        self.cited_count.set_visibility(True)
+        self.read_count.set_text(f"Read {len(shown.sources)}")
+        self.read_count.set_visibility(not shown.kept)
+        with self.source_list:
+            ui.label(shown.question).classes("ish-muted text-xs ish-line").tooltip(
+                shown.question
+            ).mark("sources-of")
+            for index, listed in enumerate(shown.sources):
+                if index == cited:
+                    ui.label("Read, not cited").classes("ish-caps pt-2").mark(
+                        "read-heading"
+                    )
+                self._card(shown, index, listed)
+            if not shown.sources:
+                ui.label("This answer cites no source.").classes("ish-muted text-sm")
+
+    def _card(self, shown: Shown, index: int, listed: Listed) -> None:
+        """Add the card of one source. The selected card shows its text."""
+        on = shown.number == self.panel_turn and index == self.selected
+        with (
+            ui.item(on_click=lambda: self.select_source(shown.number, index))
+            .props("clickable")
+            .classes("ish-source-card" + (" ish-selected" if on else ""))
+            .mark("source") as card,
+            ui.column().classes("w-full gap-1 min-w-0"),
+        ):
+            with ui.row().classes("w-full items-center no-wrap gap-2"):
+                if listed.cited:
+                    ui.label(str(listed.line.number)).classes("ish-cite-badge")
+                # A doc names its section in the font of text, as Search does.
+                doc = " ish-source-doc" if listed.line.kind == "doc" else ""
+                ui.label(listed.name).classes(f"ish-source-name ish-line{doc}")
+                if listed.new:
+                    ui.label("new").classes("ish-new shrink-0").mark("new")
+                ui.space()
+                ui.label(listed.line.kind).classes("ish-muted text-xs shrink-0")
+            ui.label(listed.place).classes("ish-source-path ish-line")
+            if on:
+                self._open_card(listed)
+        card._props["aria-label"] = listed.tip
+        if on:
+            card.client.run_javascript(REVEAL_SCRIPT.replace("ID", str(card.id)))
+
+    def _open_card(self, listed: Listed) -> None:
+        """Show the text of the selected source, and a button that opens it."""
+        chunk = listed.chunk
+        if chunk is None:
+            ui.label("A kept chat keeps where a source is, not its text.").classes(
+                "ish-muted text-xs"
+            )
+            return
+        self.source_preview = (
+            ui.html(self.home.source_html(chunk))
+            .classes("w-full ish-source-code")
+            .mark("source-preview")
+        )
+        # A click on the button reaches the card too, which selects the
+        # source it holds already, and so changes nothing.
+        ui.button(
+            "Open", icon="open_in_new", on_click=lambda: self.home.open_in_editor(chunk)
+        ).props("outline no-caps dense").classes("self-start").mark("open-source")
+
+    # ------------------------------------------------------------------
+    # A quote of an answer
+    # ------------------------------------------------------------------
+
+    def _quote_clicked(self, event: GenericEventArguments) -> None:
+        self.quote(event.args if isinstance(event.args, str) else "")
+
+    def quote(self, text: str) -> None:
+        """Start a question about *text*, a part of an answer, in the field."""
+        if not text.strip():
+            return
+        asked = quoted(text)
+        before = (self.question.value or "").rstrip()
+        self.question.set_value(f"{before}\n{asked}" if before else asked)
+        self.question.run_method("focus")
+
+    # ------------------------------------------------------------------
+    # Keys
+    # ------------------------------------------------------------------
+
+    def on_key(self, event: KeyEventArguments) -> None:
+        """Start a new chat on ``ctrl+n``, while Chat shows and no dialog is open.
+
+        The question field takes ``ctrl+n`` itself, because the keyboard
+        element ignores a key while a field has the focus.
+        """
+        if not event.action.keydown or self.home.tabs.value != "chat":
+            return
+        if not (event.modifiers.ctrl and event.key.name == "n"):
+            return
+        elements = self.keys.client.elements.values()
+        if any(isinstance(e, ui.dialog) and e.value for e in elements):
+            return
+        self.new_chat()
+
+    # ------------------------------------------------------------------
+    # Kept chats and a new chat
+    # ------------------------------------------------------------------
 
     def resume(self, kept: StoredChat) -> None:
         """Show the turns of the chat *kept*, and go on with it.
@@ -423,18 +1116,30 @@ class ChatView:
         """
         self.new_chat()
         self._conversation().resume(kept)
-        with self.messages:
-            for turn in kept.turns:
-                ui.chat_message(turn.question, name="You", sent=True).classes("w-full")
-                with ui.chat_message(name="ish").classes("w-full"):
-                    ui.markdown(turn.answer, extras=MARKDOWN).classes("ish-answer")
-        with self.source_list:
-            for turn in kept.turns:
-                ui.label(turn.question).classes("ish-hit text-sm pt-2 ish-line")
-                for number, cited in enumerate(turn.sources, 1):
-                    ui.label(
-                        f"[{number}] {cited.path}:{cited.start_line}-{cited.end_line}"
-                    ).classes("font-mono text-sm ish-line ish-muted")
+        home = self.home
+        for turn in kept.turns:
+            sources = kept_sources(
+                turn,
+                self._seen(),
+                files=home.source.files,
+                base=home.session.path,
+            )
+            with self.messages:
+                asked = ui.label(turn.question).classes("ish-asked").mark("asked")
+                with ui.column().classes("w-full gap-1 ish-reply") as answer:
+                    reply = (
+                        ui.html("", sanitize=True).classes("ish-answer").mark("reply")
+                    )
+            shown = self._add_turn(turn.question, sources, reply, [asked, answer])
+            shown.kept = True
+            answered = without_sources(turn.answer)
+            reply.set_content(reply_html(answered, self._chips_of(shown)))
+            with answer:
+                self._actions(answered, (), "")
+        self._title = kept.title
+        self._show_sources()
+        self._show_head()
+        self._draw_chats()
         self.follow(always=True)
 
     def new_chat(self) -> None:
@@ -442,32 +1147,27 @@ class ChatView:
         if self.conversation is not None:
             self.conversation.new()
         self.messages.clear()
-        self.source_list.clear()
-        self.source_title.set_text("")
-        self.source_preview.set_content("")
-        self.source_open.props("disable")
-        self._source = None
         self.home.source_texts.clear()
         self._last_shown = []
         self._failed_shown = []
+        self.turns = []
+        self._chips = {}
+        self.panel_turn, self.selected = None, None
+        self._title = ""
+        self._show_sources()
+        self._show_head()
+        self._draw_chats()
 
     def forget(self, *, tree: bool) -> None:
-        """Start a chat again, because its history is of the tree or side before."""
+        """Start a chat again, because its history is of the tree or side before.
+
+        List the kept chats of the tree or side the window reads now.
+        """
         if tree:
             self.conversation = None
             self.new_chat()
         else:
             self.new_chat()
             self.conversation = None
-
-    def show_source(self, chunk: Chunk) -> None:
-        """Show the text of a source in the sidebar, with a button that opens it."""
-        self._source = chunk
-        self.source_title.set_text(preview_title(chunk, chunk.path))
-        self.source_preview.set_content(self.home.source_html(chunk))
-        self.source_open.props(remove="disable")
-
-    def _open_source(self) -> None:
-        """Open the source the sidebar shows."""
-        if self._source is not None:
-            self.home.open_in_editor(self._source)
+        self._show_head()
+        background_tasks.create(self.show_chats())

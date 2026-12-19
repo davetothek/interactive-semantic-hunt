@@ -133,6 +133,12 @@ class TestPlainMarkers:
         marker = rendered(self.REPLY, width=80, color=True).split("\n")[0]
         assert f";{URL}{ESCAPE}\\" in marker and f";{URL}b{ESCAPE}\\" in marker
 
+    def test_a_footnote_on_a_word_is_no_marker(self) -> None:
+        """A register such as x[^2] read as a citation of the answer."""
+        text = f"Reg x[^2] set. [1]\n\n1. [a.adoc:1-2]({URL})"
+        out = rendered(text, width=80, color=False)
+        assert "x[^2]" in out.split("\n")[0]
+
     def test_brackets_on_a_word_or_before_a_link_are_no_marker(self) -> None:
         text = f"Read reg[1] or [1](https://e.invalid/x).\n\n1. [a.adoc:1-2]({URL})"
         first = rendered(text, width=80, color=True).split("\n")[0]

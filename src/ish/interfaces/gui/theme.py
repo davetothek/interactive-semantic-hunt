@@ -507,16 +507,9 @@ body {{ background: var(--ish-background); color: var(--ish-text); }}
 .ish-view .q-splitter {{ flex: 1 1 auto; min-height: 0; }}
 .q-splitter__panel {{ overflow: auto; min-height: 0; min-width: 0; }}
 .ish-chat {{ min-height: 0; overflow-x: hidden; }}
-/* The list of sources sits on top, as tall as it is up to 40 %, and
-   the text of a source fills the rest just below it. Each scrolls
-   alone, so showing a source moves nothing. */
-.ish-sidebar {{ overflow: hidden; }}
-.ish-source-box {{ flex: 0 0 auto; max-height: 40%; overflow-y: auto; }}
-.ish-source-list {{ overflow-x: hidden; }}
-.ish-source-preview {{ flex: 1 1 0; min-height: 0; overflow-y: auto; }}
-/* Quasar scrolls a splitter half both ways in rules of its own. The
-   tail of a chat bubble reaches past its edge, which gave a scroll bar
-   across the bottom, so the halves scroll down only. */
+/* Quasar scrolls a splitter half both ways in rules of its own. A half
+   and a tab panel scroll down only, so a child that reaches past the
+   edge gives no scroll bar across the bottom. */
 .ish-view .q-splitter__before, .ish-view .q-splitter__after,
 .ish-view .q-splitter__panel, .ish-main .q-tab-panel {{
   overflow-x: hidden !important;
@@ -565,7 +558,6 @@ body {{ background: var(--ish-background); color: var(--ish-text); }}
   display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   max-width: 100%;
 }}
-.ish-source {{ min-height: 0; padding: 1px 4px; }}
 .{CODE_CLASS} .linenos {{ color: var(--ish-muted); padding-right: 1em; }}
 .ish-answer table {{ border-collapse: collapse; margin: 0.5em 0; }}
 .ish-answer th, .ish-answer td {{
@@ -964,11 +956,160 @@ body.ish-remote .ish-query.q-field--outlined.q-field--highlighted
 .q-btn.ish-search-all {{ font-size: 12px; color: var(--ish-primary); }}
 .ish-remote .q-btn.ish-search-all {{ color: var(--ish-secondary); }}
 
-/* Chat bubbles: a question on a chip, an answer on the pane. */
-.q-message-text {{ color: var(--ish-panel); border-radius: 12px; }}
-.q-message-text--sent {{ color: var(--ish-chip); }}
-.q-message-text-content {{ color: var(--ish-text); }}
-.q-message-name {{ color: var(--ish-muted); }}
+/* Chat: the kept chats on the page, the chat on the pane, and the
+   sources of an answer on the page. */
+.ish-chats {{
+  width: 240px; flex: 0 1 240px; min-width: 180px; padding: 14px 10px;
+  gap: 4px; background: var(--ish-background);
+  border-right: 1px solid var(--ish-border); overflow-y: auto;
+}}
+.q-btn.ish-new-chat {{
+  width: 100%; min-height: 40px; margin-bottom: 12px; font-weight: 600;
+}}
+.q-btn.ish-new-chat .q-btn__content {{ flex-wrap: nowrap; width: 100%; gap: 8px; }}
+.ish-day {{ padding: 8px 10px 4px; }}
+.q-btn.ish-chat-row {{ width: 100%; padding: 8px 10px; border-radius: 9px; }}
+.q-btn.ish-chat-row .q-btn__content {{
+  flex-wrap: nowrap; min-width: 0; width: 100%; text-align: left;
+}}
+.q-btn.ish-chat-row.ish-on {{
+  background: var(--ish-panel); box-shadow: 0 1px 2px var(--ish-lift);
+}}
+.ish-chat-name {{ font-size: 13px; font-weight: 500; }}
+.ish-chat-row.ish-on .ish-chat-name {{ font-weight: 600; }}
+.ish-chat-main {{ flex: 1 1 0; min-width: 0; background: var(--ish-panel); }}
+.ish-chat-head {{
+  padding: 12px 28px; gap: 10px; border-bottom: 1px solid var(--ish-divider);
+  min-height: 56px;
+}}
+.ish-chat-title {{ font-size: 16px; font-weight: 600; }}
+.ish-pill.ish-side-local {{
+  background: var(--ish-primary-tint); color: var(--ish-primary); font-size: 12px;
+}}
+.ish-pill.ish-side-server {{
+  background: var(--ish-secondary-tint); color: var(--ish-secondary);
+  font-size: 12px;
+}}
+.ish-chat {{ padding: 24px 28px 12px; gap: 22px; }}
+.ish-asked {{
+  align-self: flex-end; max-width: 78%; padding: 10px 15px;
+  border-radius: 16px 16px 4px 16px; background: var(--ish-chip);
+  white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55;
+}}
+.ish-reply {{ max-width: 760px; }}
+.ish-reply .ish-answer {{ font-size: 15px; line-height: 1.7; }}
+.ish-reply .ish-answer :is(h1, h2, h3, h4) {{ line-height: 1.3; }}
+.ish-answer pre code {{ background: transparent; padding: 0; }}
+.ish-answer .{CODE_CLASS} pre {{ background: var(--ish-background); }}
+.ish-link {{ color: var(--ish-secondary); }}
+/* A citation: a small chip in the accent. Hover and the keyboard show
+   its source above it. */
+.ish-cite {{
+  position: relative; display: inline-flex; align-items: center;
+  justify-content: center; min-width: 20px; height: 20px; padding: 0 5px;
+  margin: 0 1px; border: 0; border-radius: 6px; vertical-align: 1px;
+  background: var(--ish-primary-tint); color: var(--ish-primary);
+  font: 600 11.5px/1 {TEXT_FONT}; cursor: pointer;
+}}
+span.ish-cite {{ cursor: default; }}
+button.ish-cite:hover, .ish-cite.ish-on {{
+  background: var(--ish-primary); color: var(--ish-panel);
+}}
+.ish-remote .ish-cite {{
+  background: var(--ish-secondary-tint); color: var(--ish-secondary);
+}}
+.ish-remote button.ish-cite:hover, .ish-remote .ish-cite.ish-on {{
+  background: var(--ish-secondary); color: var(--ish-panel);
+}}
+.ish-cite:focus-visible {{
+  outline: 2px solid var(--ish-primary); outline-offset: 1px;
+}}
+.ish-cite[data-ish-tip]:hover::after, .ish-cite[data-ish-tip]:focus-visible::after {{
+  content: attr(data-ish-tip); position: absolute; left: 0;
+  bottom: calc(100% + 6px); z-index: 10; padding: 4px 8px; border-radius: 6px;
+  white-space: nowrap; background: var(--ish-text); color: var(--ish-panel);
+  font: 400 12px/1.4 {CODE_FONT}; pointer-events: none;
+}}
+.ish-actions {{ gap: 8px; margin-top: 6px; flex-wrap: wrap; }}
+.ish-actions .q-btn {{ min-height: 32px; font-size: 12.5px; }}
+.ish-usage {{ white-space: pre; padding-left: 4px; }}
+/* The question: a box in the accent of the side, as the query of Search. */
+.ish-composer-box {{ padding: 10px 28px 18px; }}
+.ish-composer {{
+  max-width: 820px; border: 1px solid var(--ish-primary); border-radius: 14px;
+  box-shadow: 0 0 0 4px var(--ish-primary-tint); background: var(--ish-field);
+  padding: 6px 10px 8px 14px;
+}}
+.ish-remote .ish-composer {{
+  border-color: var(--ish-secondary);
+  box-shadow: 0 0 0 4px var(--ish-secondary-tint);
+}}
+.ish-composer .q-field--borderless .q-field__native {{
+  font-size: 15px; line-height: 1.5;
+}}
+.ish-composer-filters {{ width: 300px; flex: 0 1 300px; }}
+.ish-send-hint {{ flex: 0 1 auto; min-width: 0; }}
+@media (max-width: 1400px) {{ .ish-send-hint {{ display: none; }} }}
+.q-btn.ish-send {{ width: 36px; height: 36px; border-radius: 10px; }}
+/* "Ask about this" shows below a text selected in an answer. */
+.q-btn.ish-quote-ask {{
+  display: none; position: fixed; z-index: 3000;
+  box-shadow: 0 8px 24px var(--ish-lift);
+}}
+.q-btn.ish-quote-ask.ish-shown {{ display: inline-flex; }}
+/* The sources of one answer: a card for each, cited first. */
+.ish-sources {{
+  width: 340px; flex: 0 1 340px; min-width: 240px;
+  background: var(--ish-background); border-left: 1px solid var(--ish-border);
+}}
+.ish-sources-head {{
+  padding: 12px 16px; gap: 6px; border-bottom: 1px solid var(--ish-divider);
+  min-height: 56px;
+}}
+.ish-sources-title {{ font-weight: 600; margin-right: 6px; }}
+.ish-source-cards {{
+  flex: 1 1 0; min-height: 0; overflow-y: auto; padding: 12px; gap: 10px;
+}}
+.ish-source-cards > * {{ align-self: stretch; max-width: 100%; }}
+.q-item.ish-source-card {{
+  background: var(--ish-panel); border-radius: 12px; padding: 10px 12px;
+  box-shadow: 0 0 0 1px var(--ish-border); min-height: 0; flex: 0 0 auto;
+}}
+.q-item.ish-source-card.ish-selected {{
+  background: var(--ish-panel);
+  box-shadow: 0 0 0 1.5px var(--ish-primary), 0 6px 18px var(--ish-lift);
+}}
+.ish-remote .q-item.ish-source-card.ish-selected {{
+  box-shadow: 0 0 0 1.5px var(--ish-secondary), 0 6px 18px var(--ish-lift);
+}}
+.ish-cite-badge {{
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 20px; height: 20px; padding: 0 5px; border-radius: 6px;
+  background: var(--ish-primary-tint); color: var(--ish-primary);
+  font-size: 11.5px; font-weight: 600; flex: none;
+}}
+.ish-selected .ish-cite-badge {{
+  background: var(--ish-primary); color: var(--ish-panel);
+}}
+.ish-source-name {{
+  font-family: {CODE_FONT}; font-size: 13px; font-weight: 600; flex: 0 1 auto;
+}}
+.ish-source-name.ish-source-doc {{ font-family: {TEXT_FONT}; }}
+.ish-source-path {{
+  font-family: {CODE_FONT}; font-size: 11.5px; color: var(--ish-muted);
+}}
+.ish-new {{
+  font-size: 10.5px; font-weight: 600; padding: 1px 7px; border-radius: 999px;
+  background: var(--ish-positive-tint); color: var(--ish-positive);
+}}
+.ish-source-code {{
+  max-height: 320px; overflow: auto; border-radius: 8px; margin-top: 6px;
+  background: var(--ish-background); font-size: 12px;
+}}
+.ish-source-code .{CODE_CLASS} pre {{
+  white-space: pre; width: max-content; min-width: 100%; padding: 8px 0;
+  line-height: 1.6;
+}}
 """
 
 _BASE = _LAYOUT + _COMPONENTS

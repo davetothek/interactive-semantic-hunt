@@ -305,7 +305,7 @@ class Window:
             ):
                 with ui.tab_panel("search").classes("h-full ish-view p-0"):
                     self.search_view.build()
-                with ui.tab_panel("chat").classes("h-full ish-view"):
+                with ui.tab_panel("chat").classes("h-full ish-view p-0"):
                     self.chat_view.build()
                 with ui.tab_panel("trees").classes("h-full overflow-auto"):
                     self.trees_view.build()
