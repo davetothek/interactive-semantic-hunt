@@ -1,25 +1,38 @@
 """Test the commands that steer a chat, as every chat front end runs them."""
 
+import json
+import stat
 from pathlib import Path
 
 import pytest
 
-from ish.application.answer import Answer, AnswerPart
-from ish.application.chat import Chat
+from ish.application.answer import Answer, AnswerPart, Reason
+from ish.application.chat import Chat, Reading
 from ish.application.files import Files
 from ish.application.filters import Filters
 from ish.application.ports.chat_store import StoredChat, StoredTurn
 from ish.domain.chunk import Chunk
 from ish.interfaces.conversation import (
     AGAIN,
+    NO_PIN,
+    NO_REASON,
     REPLACE,
     Conversation,
     command_of,
+    export,
+    export_form,
+    exports,
     filters_line,
+    fork,
+    forked_line,
+    pin,
     retried_question,
     standing,
     steer,
+    steering_words,
     taken,
+    unpin,
+    why,
 )
 from ish.interfaces.python.session import Reach
 from ish.settings import Settings
@@ -62,6 +75,9 @@ class Session:
 
     def reach(self) -> Reach:
         return Reach()
+
+    def title(self, turn: object) -> str:
+        return getattr(self, "titled", "")
 
     def query_for(self, question: str, history: str) -> str:
         return question
@@ -224,3 +240,245 @@ class TestAConversationSteered:
             ("why", "First."),
             ("and?", "Again."),
         ]
+
+
+RESET = Chunk(Path("src/reset.c"), "", "function", "cpp", "reset", 10, 20)
+
+
+def reasoned_chat(*reasons: Reason) -> Chat:
+    """Return a chat whose one answer cites the watchdog and read *reasons*."""
+
+    def ask(asked: str, reading: Reading, brief: bool) -> Answer:
+        return Answer(
+            parts=(AnswerPart("It resets.", (WATCHDOG,)),),
+            covered=True,
+            sources=tuple(reason.chunk for reason in reasons),
+            reasons=reasons,
+        )
+
+    chat = Chat(ask)
+    chat.ask("what does the watchdog do")
+    return chat
+
+
+class TestPin:
+    """/pin N and /unpin, as every chat front end runs them."""
+
+    def test_pin_needs_an_answer(self) -> None:
+        with pytest.raises(LookupError, match="no answer yet"):
+            pin(_chat(), [], "1")
+
+    def test_pin_alone_names_the_pins(self) -> None:
+        chat = _chat()
+        assert pin(chat, [], "") == NO_PIN
+        chat.pin(WATCHDOG)
+        assert pin(chat, [], " ") == "Pinned: docs/boot.md:1-3"
+
+    def test_pin_n_pins_source_n_of_the_last_reply(self) -> None:
+        chat = reasoned_chat(Reason(WATCHDOG, 0.9, "doc"))
+        assert pin(chat, [WATCHDOG, RESET], "2") == "Pinned: src/reset.c:10-20"
+        assert chat.pins == (RESET,)
+
+    @pytest.mark.parametrize("value", ["0", "3", "two"])
+    def test_a_number_that_names_no_source_is_refused(self, value: str) -> None:
+        chat = reasoned_chat(Reason(WATCHDOG, 0.9, "doc"))
+        with pytest.raises(ValueError, match="/pin 1 to /pin 2"):
+            pin(chat, [WATCHDOG, RESET], value)
+
+    def test_a_reply_that_cites_nothing_has_nothing_to_pin(self) -> None:
+        chat = reasoned_chat(Reason(WATCHDOG, 0.9, "doc"))
+        with pytest.raises(ValueError, match="cites no source"):
+            pin(chat, [], "1")
+
+    def test_unpin_clears_the_pins(self) -> None:
+        chat = _chat()
+        chat.pin(WATCHDOG)
+        assert unpin(chat) == NO_PIN
+        assert chat.pins == ()
+
+    def test_the_filters_and_the_pins_in_a_line_and_in_words(self) -> None:
+        assert filters_line(Filters(), (WATCHDOG,)) == "Filters: none · 1 pinned"
+        assert steering_words(Filters(type=("doc",)), (WATCHDOG,)) == (
+            "type:doc 1 pinned"
+        )
+        assert steering_words(Filters(), (WATCHDOG, RESET)) == "2 pinned"
+        assert steering_words(Filters(type=("doc",))) == "type:doc"
+
+
+class TestWhy:
+    """/why names the score, the slot, and the rerank of each source."""
+
+    def test_why_needs_an_answer(self) -> None:
+        with pytest.raises(LookupError, match="no answer yet"):
+            why(_chat(), [])
+
+    def test_each_source_with_its_number_its_score_and_its_slot(self) -> None:
+        chat = reasoned_chat(
+            Reason(WATCHDOG, 0.8123, "doc", "haiku"),
+            Reason(RESET, None, "pinned"),
+        )
+        lines = why(chat, [WATCHDOG], kind_of=lambda chunk: chunk.language).split("\n")
+        assert lines == [
+            "Why the last answer read each source, best first:",
+            "[1] docs/boot.md:1-3  markdown  Watchdog  score 0.812  slot doc"
+            "  chosen by haiku",
+            "- src/reset.c:10-20  cpp  reset  no score  slot pinned",
+            NO_REASON,
+        ]
+
+    def test_no_rerank_says_nothing_of_one(self) -> None:
+        text = why(reasoned_chat(Reason(WATCHDOG, 0.5, "overall")), [WATCHDOG])
+        assert text.endswith("slot overall")
+
+    def test_an_answer_with_no_reason_says_so(self) -> None:
+        assert why(reasoned_chat(), []) == "The last answer read no source."
+
+
+class TestForkAndExport:
+    def test_fork_needs_a_number(self) -> None:
+        with pytest.raises(ValueError, match="/fork N"):
+            fork(Session(), reasoned_chat(), "two")
+
+    def test_fork_keeps_the_turns_up_to_n(self) -> None:
+        chat = reasoned_chat()
+        chat.ask("and the timeout?")
+        kept = fork(Session(), chat, "1")
+        assert [t.question for t in kept.turns] == ["what does the watchdog do"]
+        assert forked_line(kept) == (
+            "A new chat goes on from turn 1: what does the watchdog do (fork)"
+        )
+        assert forked_line(fork(Session(), chat)).startswith(
+            "A new chat goes on from turns 1 to 2:"
+        )
+
+    def test_export_writes_markdown_named_by_the_time(self, tmp_path: Path) -> None:
+        said = export(
+            Session(), reasoned_chat(), "", folder=tmp_path, clock=lambda: 0.0
+        )
+        [written] = tmp_path.iterdir()
+        assert said == f"Wrote the chat to {written}"
+        assert written.name.startswith("ish-chat-") and written.suffix == ".md"
+        assert written.read_text().startswith("# what does the watchdog do\n")
+        assert stat.S_IMODE(written.stat().st_mode) == 0o600
+
+    def test_export_takes_a_form_and_a_path(self, tmp_path: Path) -> None:
+        export(Session(), reasoned_chat(), "json chat.txt", here=tmp_path)
+        assert json.loads((tmp_path / "chat.txt").read_text())["turns"]
+
+    def test_a_json_suffix_writes_json(self, tmp_path: Path) -> None:
+        export(Session(), reasoned_chat(), str(tmp_path / "c.json"))
+        assert json.loads((tmp_path / "c.json").read_text())["chat"]
+
+    def test_a_folder_gets_a_file_named_by_the_time(self, tmp_path: Path) -> None:
+        export(Session(), reasoned_chat(), f"md {tmp_path}", folder=Path("/nowhere"))
+        assert [p.suffix for p in tmp_path.iterdir()] == [".md"]
+
+    def test_a_file_that_is_there_stays(self, tmp_path: Path) -> None:
+        there = tmp_path / "chat.md"
+        there.write_text("mine")
+        with pytest.raises(ValueError, match="is there already, and stays"):
+            export(Session(), reasoned_chat(), "chat.md", here=tmp_path)
+        assert there.read_text() == "mine"
+
+    def test_a_file_that_cannot_be_written_says_why(self, tmp_path: Path) -> None:
+        with pytest.raises(ValueError, match="Cannot write"):
+            export(Session(), reasoned_chat(), "no/such/x.md", here=tmp_path)
+
+    def test_a_folder_that_cannot_be_made_says_why(self, tmp_path: Path) -> None:
+        (tmp_path / "file").write_text("")
+        with pytest.raises(ValueError, match="Cannot write"):
+            export(Session(), reasoned_chat(), "", folder=tmp_path / "file" / "x")
+
+    def test_a_chat_with_no_turn_has_nothing_to_export(self, tmp_path: Path) -> None:
+        with pytest.raises(LookupError, match="no turn yet"):
+            export(Session(), _chat(), "", folder=tmp_path)
+
+
+class TestAnExportWithNoPath:
+    """/export with no path wrote into the working directory, the tree itself."""
+
+    def test_it_goes_to_the_exports_of_the_data_folder(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        monkeypatch.chdir(tree)
+        monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+        said = export(Session(), reasoned_chat(), "json")
+        [written] = exports().iterdir()
+        assert exports().is_relative_to(tmp_path / "data")
+        assert said == f"Wrote the chat to {written}"
+        assert written.suffix == ".json"
+        assert list(tree.iterdir()) == []
+
+    def test_a_window_started_in_the_root_still_exports(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        monkeypatch.chdir("/")
+        said = export(Session(), reasoned_chat(), "", folder=tmp_path / "exports")
+        assert said.startswith(f"Wrote the chat to {tmp_path / 'exports'}")
+
+
+class TestTheFormOfAnExport:
+    """/export dropped a word of the path, and wrote xml as Markdown."""
+
+    @pytest.mark.parametrize(
+        ("value", "found"),
+        [
+            ("", ("md", "")),
+            ("md", ("md", "")),
+            ("json", ("json", "")),
+            ("my file.md", ("md", "my file.md")),
+            ("md my notes", ("md", "my notes")),
+            ("json chat.txt", ("json", "chat.txt")),
+            ("out.JSON", ("json", "out.JSON")),
+            ("notes", ("md", "notes")),
+        ],
+    )
+    def test_the_form_word_goes_and_the_rest_is_the_path(
+        self, value: str, found: tuple[str, str]
+    ) -> None:
+        assert export_form(value) == found
+
+    @pytest.mark.parametrize("value", ["xml out.xml", "notes.txt"])
+    def test_another_form_is_refused(self, value: str) -> None:
+        with pytest.raises(ValueError, match="/export writes md or json, not"):
+            export_form(value)
+
+    def test_a_path_with_a_space_is_written_whole(self, tmp_path: Path) -> None:
+        export(Session(), reasoned_chat(), "my file.md", here=tmp_path)
+        assert (tmp_path / "my file.md").read_text().startswith("# ")
+
+
+class TestTheConversationKeepsTheSourcesOfItsLastReply:
+    """A window runs /pin and /why on the sources of the reply it showed last."""
+
+    def test_pin_why_and_unpin_name_the_last_reply(self) -> None:
+        conversation = Conversation(Session())
+        conversation.reply("what does the watchdog do")
+        assert conversation.pin("1") == "Pinned: docs/boot.md:1-3"
+        assert conversation.why() == "The last answer read no source."
+        assert conversation.unpin() == NO_PIN
+
+    def test_a_new_chat_and_a_kept_chat_forget_the_sources(self) -> None:
+        conversation = Conversation(Session())
+        conversation.reply("what does the watchdog do")
+        conversation.chat.pin(WATCHDOG)
+        conversation.new()
+        with pytest.raises(LookupError):
+            conversation.pin("1")
+        conversation.reply("what does the watchdog do")
+        kept = conversation.fork()
+        conversation.resume(kept)
+        assert conversation.chat.id == kept.id
+        assert conversation.chat.pins == (WATCHDOG,)
+        with pytest.raises(LookupError, match="/pin needs an answer"):
+            conversation.pin("1")
+
+    def test_the_title_and_the_export(self, tmp_path: Path, monkeypatch) -> None:
+        conversation = Conversation(Session())
+        assert conversation.title() == ""
+        conversation.reply("what does the watchdog do")
+        assert conversation.title() == "what does the watchdog do"
+        monkeypatch.chdir(tmp_path)
+        assert conversation.export("c.md") == f"Wrote the chat to {tmp_path / 'c.md'}"

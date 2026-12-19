@@ -20,7 +20,7 @@ from ish.domain.chunk import Chunk
 from ish.settings import Settings
 
 if TYPE_CHECKING:
-    from ish.application.chat import Reading
+    from ish.application.chat import Reading, Turn
     from ish.interfaces.copies import Opening
 
 
@@ -93,6 +93,10 @@ class Session(Protocol):
 
     def query_for(self, question: str, history: str) -> str:
         """Return one search query for *question* of a chat, given its *history*."""
+        ...
+
+    def title(self, turn: "Turn") -> str:
+        """Return a short title of a chat whose first turn is *turn*, or empty."""
         ...
 
     def chat_store(self) -> Any:

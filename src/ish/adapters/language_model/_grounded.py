@@ -29,7 +29,9 @@ from ish.application.ports.language_model import (
     Selection,
     Source,
     Term,
+    Title,
     Verdicts,
+    fitted_title,
 )
 
 # Points of what the sources leave open that an answer keeps. The answer
@@ -339,6 +341,45 @@ def parse_query(
     if not query:
         raise LanguageModelError(f"{backend} wrote an empty search query.")
     return Query(query, input_tokens, output_tokens)
+
+
+TITLE_SCHEMA: dict[str, object] = {
+    "type": "object",
+    "properties": {"title": {"type": "string"}},
+    "required": ["title"],
+    "additionalProperties": False,
+}
+
+
+def title_prompt(turn: str) -> str:
+    """Return the user message that asks for the title of a chat."""
+    return f"The first turn of the chat:\n\n{turn}"
+
+
+def parse_title(
+    text: str, backend: str, input_tokens: int = 0, output_tokens: int = 0
+) -> Title:
+    """Turn the JSON a model wrote into the title of a chat.
+
+    Keep one line with no quotes, no question mark, and no period at the
+    end, fitted by ``fitted_title()``. Raise ``LanguageModelError`` naming
+    *backend* when the text is not the JSON the schema asks for, or when
+    the title is empty.
+    """
+    try:
+        written = json.loads(text)["title"]
+    except (json.JSONDecodeError, KeyError, TypeError) as exc:
+        raise LanguageModelError(
+            f"{backend} did not reply with a title: {exc}"
+        ) from exc
+    if not isinstance(written, str):
+        raise LanguageModelError(
+            f"{backend} did not reply with a title: {written!r} is no text."
+        )
+    title = fitted_title(fitted_title(written).rstrip("?.!"))
+    if not title:
+        raise LanguageModelError(f"{backend} wrote an empty title.")
+    return Title(title, input_tokens, output_tokens)
 
 
 def select_prompt(question: str, candidates: Sequence[Source], limit: int) -> str:

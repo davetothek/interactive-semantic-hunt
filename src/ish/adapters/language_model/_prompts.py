@@ -4,7 +4,8 @@ Each instruction is one file in the ``prompts`` directory beside this
 module: ``answer.md`` for an answer in JSON, ``answer_cited.md`` for an
 answer with native citations, ``step.md`` for a turn that may ask for
 searches, ``select.md`` for a rerank, ``query.md`` for the search query
-of a question in a chat, ``check.md`` for the check of the claims of an
+of a question in a chat, ``title.md`` for the title of a chat,
+``check.md`` for the check of the claims of an
 answer, ``tools.md``, which an answer that may read the files of the
 tree adds to its instruction, ``grepable.md``, which follows ``tools.md``
 when a tree names files that the index leaves out, and ``brief.md``, which
@@ -50,6 +51,7 @@ NAMES = (
     "step",
     "select",
     "query",
+    "title",
     "check",
     "tools",
     "grepable",
@@ -77,6 +79,7 @@ class Prompts:
     step: str
     select: str
     query: str = ""
+    title: str = ""
     check: str = ""
     tools: str = ""
     grepable: str = ""

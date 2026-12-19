@@ -34,7 +34,7 @@ from ish.domain.location import SlideRange
 from ish.interfaces.copies import NO_TEXT
 from ish.interfaces.editor import EditorError
 from ish.interfaces.python.api import Reach
-from ish.interfaces.tui.chat import ChatApp, CitedParagraph
+from ish.interfaces.tui.chat import ChatApp, CitedParagraph, as_text
 from ish.interfaces.tui.frame import StatusLine
 from ish.interfaces.tui.source import Source
 from ish.settings import Settings, user_config_path
@@ -1424,3 +1424,245 @@ def test_ctrl_c_in_the_window_gives_130_to_the_shell(monkeypatch) -> None:
     from ish.interfaces.cli import chat
 
     assert chat.in_a_window(Session(), brief=True) == 130
+
+
+class TestTheCommandsThatKeepAChat:
+    """/pin, /unpin, /why, /fork, /export, and the title, in the window."""
+
+    def test_a_pin_names_itself_and_reaches_the_next_question(self) -> None:
+        session = Session()
+
+        async def body() -> None:
+            app = ChatApp(session)
+            async with app.run_test() as pilot:
+                await typed(app, pilot, "/pin 1")
+                assert app.conversation.chat.pins == ()
+                await ask(app, pilot, "why?", 1)
+                await typed(app, pilot, "/pin 1")
+                assert app.conversation.chat.pins == (WATCHDOG,)
+                box = app.query_one("#filters-box", Collapsible)
+                assert box.title == "Filters: none · 1 pinned"
+                assert app.query_one("#ask-box").border_subtitle == (
+                    "1 pinned · ↵ send"
+                )
+                said = [n.message for n in app._notifications]
+                assert "Pinned: docs/boot.md:1-3" in said
+                await typed(app, pilot, "/unpin")
+                assert app.conversation.chat.pins == ()
+                assert box.title == "Filters: none"
+
+        run(body)
+
+    def test_why_shows_its_lines_in_the_chat(self) -> None:
+        async def body() -> None:
+            app = ChatApp(Session())
+            async with app.run_test() as pilot:
+                await ask(app, pilot, "why?", 1)
+                await typed(app, pilot, "/why")
+                assert "The last answer read no source." in lines(app, ".question")
+
+        run(body)
+
+    def test_fork_goes_on_with_the_new_chat(self, tmp_path) -> None:
+        from ish.adapters.chat_store import ChatFolder
+
+        store = ChatFolder(tmp_path)
+        session = Session()
+        session.chat_store = lambda: store
+
+        async def body() -> None:
+            app = ChatApp(session)
+            async with app.run_test() as pilot:
+                await ask(app, pilot, "why?", 1)
+                await ask(app, pilot, "and then?", 2)
+                first = app.conversation.chat.id
+                await typed(app, pilot, "/fork 1")
+                assert app.conversation.chat.id != first
+                assert len(replies(app)) == 1
+                assert len(store.chats()) == 2
+                said = [n.message for n in app._notifications]
+                assert "A new chat goes on from turn 1: why? (fork)" in said
+
+        run(body)
+
+    def test_export_writes_the_chat_and_a_failure_warns(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+
+        async def body() -> None:
+            app = ChatApp(Session())
+            async with app.run_test() as pilot:
+                await typed(app, pilot, "/export")
+                await ask(app, pilot, "why?", 1)
+                await typed(app, pilot, "/export chat.md")
+                said = [n.message for n in app._notifications]
+                assert "The chat has no turn yet. Ask a question first." in said
+                assert f"Wrote the chat to {tmp_path / 'chat.md'}" in said
+
+        run(body)
+
+    def test_the_status_line_takes_the_title_when_it_lands(self, tmp_path) -> None:
+        """The title showed one answer late, at the next reply."""
+        from ish.adapters.chat_store import ChatFolder
+
+        store = ChatFolder(tmp_path)
+        session = Session()
+        session.chat_store = lambda: store
+        go = threading.Event()
+
+        def title(_turn: object) -> str:
+            go.wait(10)
+            return "Watchdog reset"
+
+        session.title = title  # type: ignore[method-assign]
+
+        async def body() -> None:
+            app = ChatApp(session)
+            async with app.run_test() as pilot:
+                await ask(app, pilot, "why?", 1)
+                assert app._title == "why?"
+                go.set()
+                # The title comes on its own thread, and the window hears it.
+                for _ in range(200):
+                    if app._title != "why?":
+                        break
+                    await pilot.pause(0.05)
+                assert app._title == "Watchdog reset"
+                await typed(app, pilot, "/chats")
+                assert any("Watchdog reset" in line for line in lines(app, ".question"))
+
+        run(body)
+
+    def test_a_title_of_another_chat_changes_nothing(self) -> None:
+        async def body() -> None:
+            app = ChatApp(Session())
+            async with app.run_test() as pilot:
+                await ask(app, pilot, "why?", 1)
+                app.show_title("another chat", "Elsewhere")
+                assert app._title == "why?"
+
+        run(body)
+
+    def test_a_title_after_the_window_closed_shows_nowhere(self) -> None:
+        app = ChatApp(Session())
+        app._title_landed("abc", "Late")
+        assert app._title == ""
+
+    def test_a_title_as_the_window_stops_raises_nothing(self) -> None:
+        """A window that stopped between the test and the call raised on the thread."""
+
+        async def body() -> None:
+            app = ChatApp(Session())
+            async with app.run_test() as pilot:
+                await ask(app, pilot, "why?", 1)
+
+                def stopped(*args: Any) -> None:
+                    raise RuntimeError("App is not running")
+
+                app.call_from_thread = stopped  # type: ignore[method-assign]
+                app._title_landed(app.conversation.chat.id, "Late")
+                assert app._title == "why?"
+
+        run(body)
+
+
+class TestBracketsAreText:
+    """/why mounted its lines as markup: a symbol with [/] ended the window."""
+
+    def test_why_and_chats_show_brackets_as_written(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        from ish.adapters.chat_store import ChatFolder
+        from ish.application.answer import Reason
+        from ish.interfaces import chat_log
+
+        monkeypatch.setattr(chat_log, "_spawn", lambda work: work())
+        draft = Chunk(
+            Path("docs/[draft].md"), "", "section", "markdown", "Reset [/] notes", 1, 3
+        )
+
+        class Bracketed(Session):
+            def ask(self, question: str, **kw: Any) -> Answer:
+                answer = super().ask(question, **kw)
+                return replace(answer, reasons=(Reason(draft, 0.8, "doc", "haiku"),))
+
+        store = ChatFolder(tmp_path)
+        session = Bracketed(draft)
+        session.chat_store = lambda: store
+        session.titled = "Reset [bold]notes[/]"
+
+        async def body() -> None:
+            app = ChatApp(session)
+            async with app.run_test() as pilot:
+                await ask(app, pilot, "why?", 1)
+                await typed(app, pilot, "/why")
+                await typed(app, pilot, "/chats")
+                shown = "\n".join(lines(app, ".question"))
+                assert "[1] docs/[draft].md:1-3  doc  Reset [/] notes" in shown
+                assert "Reset [bold]notes[/]" in shown
+                assert app.is_running
+
+        run(body)
+
+    def test_a_typed_question_shows_as_written(self) -> None:
+        async def body() -> None:
+            app = ChatApp(Session())
+            async with app.run_test() as pilot:
+                await ask(app, pilot, "why [/] is it [bold]so[/]", 1)
+                assert "why [/] is it [bold]so[/]" in lines(app, ".question")
+                assert app.is_running
+
+        run(body)
+
+    def test_a_kept_question_shows_as_written(self, tmp_path) -> None:
+        from ish.adapters.chat_store import ChatFolder
+        from ish.application.ports.chat_store import StoredChat, StoredTurn
+
+        store = ChatFolder(tmp_path, clock=lambda: 2.0)
+        kept = StoredChat(
+            "abc",
+            "/tree",
+            1.0,
+            2.0,
+            (StoredTurn("why [/] is it [bold]so[/]", "It is.", "It is."),),
+        )
+        store.save(kept)
+        session = Session()
+        session.chat_store = lambda: store
+
+        async def body() -> None:
+            app = ChatApp(session, resumed=kept)
+            async with app.run_test() as pilot:
+                await pilot.pause()
+                assert "why [/] is it [bold]so[/]" in lines(app, ".question")
+                assert app.is_running
+
+        run(body)
+
+    def test_a_backslash_of_a_filter_stays_one(self) -> None:
+        """The escape of Textual showed C:\\docs\\ with its last backslash twice."""
+        assert Content.from_markup(as_text("label:C:\\docs\\")).plain == (
+            "label:C:\\docs\\"
+        )
+        assert Content.from_markup(as_text("docs/[ab] [/]")).plain == "docs/[ab] [/]"
+
+    def test_a_filter_with_brackets_names_itself_as_written(self) -> None:
+        async def body() -> None:
+            app = ChatApp(Session())
+            async with app.run_test() as pilot:
+                await typed(app, pilot, "/under docs/[ab]")
+                # Each holds markup that renders the text as it was typed.
+                box = app.query_one("#filters-box", Collapsible)
+                assert Content.from_markup(box.title).plain == (
+                    "Filters: under:docs/[ab]"
+                )
+                border = app.query_one("#ask-box").border_subtitle
+                assert Content.from_markup(str(border)).plain == (
+                    "under:docs/[ab] · ↵ send"
+                )
+                said = [n.message for n in app._notifications]
+                assert "Filters: under:docs/[ab]" in said
+                assert app.is_running
+
+        run(body)

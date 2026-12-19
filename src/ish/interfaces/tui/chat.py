@@ -21,6 +21,12 @@ shows the new turn in its place. ``/edit`` puts the last question in the
 field, and Esc or an empty line cancels it. Each reply shows what it
 took below it.
 
+``/pin``, ``/unpin``, ``/why``, ``/fork``, and ``/export`` keep and reuse
+the chat, as in the line chat. The heading of the filters and the border
+of the Ask box name the pins. ``/fork`` goes on with the new chat, as
+``/resume`` does. The status line names the chat by the title that the
+rerank model wrote, else by its first question.
+
 ``ish chat`` shows this when its input and its output are a terminal. A
 pipe gets the line mode of ``cli/chat.py``.
 """
@@ -60,6 +66,7 @@ from ish.interfaces.conversation import (
     AGAIN,
     EDIT_CANCELLED,
     EDITING,
+    KEEPING,
     NEW,
     REPLACE,
     SAME,
@@ -67,8 +74,10 @@ from ish.interfaces.conversation import (
     Conversation,
     command_of,
     filters_line,
+    forked_line,
     retried_question,
     standing,
+    steering_words,
     taken,
 )
 from ish.interfaces.editor import EditorError, launch, start
@@ -104,9 +113,14 @@ COMMANDS = (
     "/type",
     "/label",
     "/under",
+    "/pin",
+    "/unpin",
+    "/why",
     "/new",
     "/chats",
     "/resume",
+    "/fork",
+    "/export",
     "/quit",
 )
 
@@ -157,6 +171,16 @@ CHAT_VIM_KEYS = (
 )
 
 Run = Callable[..., subprocess.CompletedProcess]
+
+
+def as_text(text: str) -> str:
+    """Return *text* as markup that shows it as written.
+
+    Escape each ``[`` alone. The escape of Textual also doubles a
+    backslash before a tag, so a path such as ``C:\\docs\\`` lost its
+    shape.
+    """
+    return text.replace("[", r"\[")
 
 
 def failed_text(exc: Exception) -> str:
@@ -364,6 +388,7 @@ class ChatApp(Framed[None]):
             narrowing=self._narrowing,
             saved=set() if saved is None else saved,
             filters=filters,
+            on_title=self._title_landed,
         )
         # True while the field holds the last question for /edit.
         self.editing = False
@@ -450,7 +475,7 @@ class ChatApp(Framed[None]):
         if self._resumed is not None:
             await self.go_on(self._resumed)
         if self._notice:
-            self.notify(self._notice)
+            self.notify(self._notice, markup=False)
 
     def on_unmount(self) -> None:
         """Let the threads go. They are daemons, so quitting never waits."""
@@ -497,6 +522,27 @@ class ChatApp(Framed[None]):
             (f" · {model}", "$text-muted"),
         )
         self.query_one(StatusLine).show(left, right)
+
+    def _title_landed(self, chat_id: str, title: str) -> None:
+        """Hand a title that the rerank model wrote to the loop of the window.
+
+        It comes on the thread of the title. A window that closed before
+        it came, or as it came, has nothing to show it in, and the store
+        holds the title all the same.
+        """
+        if not self.is_running:
+            return
+        try:
+            self.call_from_thread(self.show_title, chat_id, title)
+        except RuntimeError:
+            # The window stopped between the test and the call.
+            return
+
+    def show_title(self, chat_id: str, title: str) -> None:
+        """Name the chat *chat_id* by *title* on the status line, while it runs."""
+        if self.conversation.chat.id == chat_id:
+            self._title = title
+            self.show_status()
 
     def show_keys(self) -> None:
         """Write the key bar: each key the chat answers in its mode."""
@@ -548,7 +594,11 @@ class ChatApp(Framed[None]):
         try:
             names = await self._lister.submit(loop, self._names)
         except Exception as exc:
-            self.notify(f"Cannot fetch the types and labels: {exc}", severity="warning")
+            self.notify(
+                f"Cannot fetch the types and labels: {exc}",
+                severity="warning",
+                markup=False,
+            )
             return
         for name, widget in TICK_LISTS:
             listed = self.query_one(widget, SelectionList)
@@ -570,11 +620,15 @@ class ChatApp(Framed[None]):
         self._show_ticked()
 
     def _show_ticked(self) -> None:
-        """Name the filters of the chat on their heading and on the Ask box."""
-        filters = self.conversation.chat.filters
-        self.query_one("#filters-box", Collapsible).title = filters_line(filters)
-        words = filters.words()
-        self.query_one("#ask-box").border_subtitle = (
+        """Name the filters and the pins of the chat on their heading and Ask box."""
+        chat = self.conversation.chat
+        # A filter holds what the person typed, such as a pattern with [ ],
+        # so the heading and the border take it as text, not as markup.
+        self.query_one("#filters-box", Collapsible).title = as_text(
+            filters_line(chat.filters, chat.pins)
+        )
+        words = steering_words(chat.filters, chat.pins)
+        self.query_one("#ask-box").border_subtitle = Content(
             f"{words} · ↵ send" if words else "↵ send"
         )
 
@@ -690,12 +744,16 @@ class ChatApp(Framed[None]):
             self.begin_edit(event.input)
         elif word in STEERING:
             self.steer(word, value)
+        elif word in KEEPING:
+            await self.keep(word, value)
         elif line == "/chats":
             await self.show_kept()
         elif word == "/resume":
             await self.resume(line.split()[1:])
         elif line.startswith("/"):
-            self.notify(f"{line} is no command. Use {', '.join(COMMANDS)}.")
+            self.notify(
+                f"{line} is no command. Use {', '.join(COMMANDS)}.", markup=False
+            )
         else:
             self._start_reply(
                 line, lambda write, step: conversation.reply(line, write, step)
@@ -706,7 +764,7 @@ class ChatApp(Framed[None]):
         try:
             field.value = self.conversation.last_question()
         except LookupError as exc:
-            self.notify(str(exc))
+            self.notify(str(exc), markup=False)
             return
         field.cursor_position = len(field.value)
         self.editing = True
@@ -725,12 +783,46 @@ class ChatApp(Framed[None]):
         try:
             said_now = self.conversation.steer(word, value)
         except (ValueError, LanguageModelError) as exc:
-            self.notify(str(exc), severity="warning")
+            self.notify(str(exc), severity="warning", markup=False)
             return
         if word != "/model":
             self._tick_filters()
         self.show_status()
-        self.notify(said_now)
+        self.notify(said_now, markup=False)
+
+    async def keep(self, word: str, value: str) -> None:
+        """Run the command *word* that keeps or reuses the chat, and say what it did.
+
+        ``/why`` shows its lines in the chat, as ``/chats`` does, and
+        ``/fork`` goes on with the new chat, as ``/resume`` does.
+        """
+        conversation = self.conversation
+        try:
+            if word == "/fork":
+                kept = conversation.fork(value)
+            elif word == "/why":
+                said_now = conversation.why()
+            elif word == "/export":
+                said_now = conversation.export(value)
+            elif word == "/pin":
+                said_now = conversation.pin(value)
+            else:
+                said_now = conversation.unpin()
+        except (LookupError, ValueError) as exc:
+            self.notify(str(exc), severity="warning", markup=False)
+            return
+        if word == "/fork":
+            self.action_new_chat()
+            await self.go_on(kept)
+            self.notify(forked_line(kept), markup=False)
+        elif word == "/why":
+            await self._turns().mount(
+                Static(said_now, classes="question", markup=False)
+            )
+            self.query_one("#messages", VerticalScroll).scroll_end(animate=False)
+        else:
+            self._show_ticked()
+            self.notify(said_now, markup=False)
 
     def _start_reply(
         self, asked: str, run: Callable[..., Any], *, turn: str = NEW
@@ -761,7 +853,7 @@ class ChatApp(Framed[None]):
         a failed reply too, goes when a reply takes the place of that turn.
         """
         messages = self.query_one("#messages", VerticalScroll)
-        question = said("you", Static(asked, classes="question"))
+        question = said("you", Static(asked, classes="question", markup=False))
         await self._turns().mount(question)
         log = StepLog()
         reply = CitedMarkdown(log.markdown())
@@ -804,11 +896,16 @@ class ChatApp(Framed[None]):
             searched = Static(
                 f"Searched for: {' | '.join(answered.searched)}",
                 classes="question aside",
+                markup=False,
             )
             await self._turns().mount(searched)
             parts.append(searched)
         await reply.update(answered.shown)
         self._answer = answered.text
+        # The store keeps the title the rerank model wrote after the first
+        # answer, which names the chat in place of its first question.
+        self._title = self.conversation.title() or self._title
+        self.show_status()
         usage = Static(answered.usage, classes="usage aside", markup=False)
         await self._turns().mount(usage)
         parts.append(usage)
@@ -918,7 +1015,7 @@ class ChatApp(Framed[None]):
         ]
         text = "\n".join(lines) if lines else "No chat of this tree is kept."
         messages = self.query_one("#messages", VerticalScroll)
-        await self._turns().mount(Static(text, classes="question"))
+        await self._turns().mount(Static(text, classes="question", markup=False))
         messages.scroll_end(animate=False)
 
     async def action_chats(self) -> None:
@@ -937,12 +1034,12 @@ class ChatApp(Framed[None]):
     async def go_on(self, kept: StoredChat) -> None:
         """Go on with the chat *kept*, and show its turns as they were kept."""
         self.conversation.resume(kept)
-        self._title = kept.title
+        self._title = kept.name
         self.show_status()
         messages = self.query_one("#messages", VerticalScroll)
         for turn in kept.turns:
             await self._turns().mount(
-                said("you", Static(turn.question, classes="question"))
+                said("you", Static(turn.question, classes="question", markup=False))
             )
             await self._turns().mount(said("ish", CitedMarkdown(turn.answer)))
         messages.scroll_end(animate=False)
@@ -1050,13 +1147,13 @@ class ChatApp(Framed[None]):
             environ=self._environ,
         )
         if plan.file is None:
-            self.notify(plan.reason, severity="warning")
+            self.notify(plan.reason, severity="warning", markup=False)
             return
         if not (plan.foreground and plan.words):
             try:
                 self._open_default(plan.words, plan.file)
             except EditorError as exc:
-                self.notify(str(exc), severity="error")
+                self.notify(str(exc), severity="error", markup=False)
             return
         try:
             with self._leave():
@@ -1064,4 +1161,6 @@ class ChatApp(Framed[None]):
         except SuspendNotSupported:
             self.notify("This terminal cannot be given to an editor.", severity="error")
         except OSError as exc:
-            self.notify(f"Cannot start {plan.words[0]}: {exc}", severity="error")
+            self.notify(
+                f"Cannot start {plan.words[0]}: {exc}", severity="error", markup=False
+            )

@@ -25,16 +25,25 @@ from ish.application.glossary import Glossary
 from ish.application.ports.language_model import LanguageModel
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
-from ish.interfaces.python.api import answer_parts, chosen_model, model_names
+from ish.interfaces.python.api import (
+    Titles,
+    answer_parts,
+    chosen_model,
+    model_names,
+)
 from ish.interfaces.python.session import Reach
 from ish.settings import Settings
 
 if TYPE_CHECKING:
-    from ish.application.chat import Reading
+    from ish.application.chat import Reading, Turn
     from ish.interfaces.copies import Opening
 
 
 log = logging.getLogger(__name__)
+
+# The chats whose texts a session keeps, the one that answered last
+# kept longest. The chat tool of a server on stdio holds as many.
+KEPT_CHATS = 16
 
 # What a preview shows of a chunk whose text the server did not send.
 NO_TEXT_SENT = "The server sent no text of this chunk."
@@ -61,11 +70,17 @@ class RemoteIsh:
         self._others: dict[tuple[bool, str], LanguageModel] = {}
         self._built = False
         self._reranker: LanguageModel | None = None
+        self._titles = Titles()
         # What the acronyms of the tree stand for, as the server sent them.
         self._glossary = Glossary()
-        # The text of each chunk the last answer read, so the next answer
-        # of a chat can read it again without asking the server for it.
+        # The text of each chunk the last answer read, which a front end
+        # shows beside the answer.
         self._texts: dict[Chunk, str] = {}
+        # The texts of the last answer of each chat, by the id of the chat,
+        # so the next answer of that chat reads a cited or a pinned chunk
+        # again without asking the server for it. One session can hold
+        # several chats, as the chat tool of ``ish remote mcp`` does.
+        self._chats: dict[str, dict[Chunk, str]] = {}
         # The text of each chunk the last ``find`` returned, for a preview.
         self._shown: dict[Chunk, str] = {}
 
@@ -156,13 +171,15 @@ class RemoteIsh:
             reading.model if reading is not None else "",
         )
         label = _labels(question, label)
+        chat = reading.chat if reading is not None else ""
+        texts = dict(self._chats.get(chat, {}))
 
         def fetch(text: str, kinds: Sequence[str], count: int) -> asking.Fetched:
             found = self._source.sources(
                 text, count, lang=lang, under=under, type=kinds, label=label
             )
             for entry in found.chunks:
-                self._texts[entry.chunk] = entry.text
+                texts[entry.chunk] = entry.text
             for term in found.terms:
                 self._glossary.keep(term)
             matches = [Match(entry.chunk, entry.score) for entry in found.chunks]
@@ -172,7 +189,7 @@ class RemoteIsh:
             question,
             fetch=fetch,
             type=type,
-            read=self._texts.get,
+            read=texts.get,
             **answer_parts(
                 self.settings,
                 model,
@@ -186,10 +203,15 @@ class RemoteIsh:
                 on_block=on_block,
             ),
         )
-        # Keep the texts of what this answer read, which a next turn of a
+        # Keep the texts of what this answer read, which a next turn of the
         # chat reads again, and no more: a server over MCP runs for days.
         read = set(answer.sources)
-        self._texts = {c: t for c, t in self._texts.items() if c in read}
+        self._texts = {c: t for c, t in texts.items() if c in read}
+        # The chat answered last goes to the end, so the bound drops the oldest.
+        self._chats.pop(chat, None)
+        self._chats[chat] = self._texts
+        while len(self._chats) > KEPT_CHATS:
+            del self._chats[next(iter(self._chats))]
         return answer
 
     @property
@@ -226,6 +248,14 @@ class RemoteIsh:
         carries it as its ``note``.
         """
         return Reach()
+
+    def title(self, turn: "Turn") -> str:
+        """Return a short title of a chat whose first turn is *turn*, or empty.
+
+        A rerank model of its own writes it, as ``Titles`` says. With no
+        rerank model, return empty, and ask no model.
+        """
+        return self._titles.write(self.settings, self._reranker, turn)
 
     def prepare(self, brief: bool = False) -> None:
         """Build the language model of an answer, and the rerank model, now.

@@ -20,7 +20,12 @@ text, so no click leads the window away.
 
 The commands that steer the chat work as in the chat of the terminal.
 ``/type`` and ``/label`` set the filters of the window, which every view
-shares, and a question takes them as the filters of the chat.
+shares, and a question takes them as the filters of the chat. So do the
+commands that keep and reuse a chat: ``/pin``, ``/unpin``, ``/why``,
+``/fork``, and ``/export``. The line of the filters names the pins, and
+``/fork`` goes on with the new chat, as a click on a kept chat does. A
+kept chat lists under the title that the rerank model wrote, else under
+its first question.
 """
 
 import asyncio
@@ -48,6 +53,7 @@ from ish.interfaces.conversation import (
     AGAIN,
     EDIT_CANCELLED,
     EDITING,
+    KEEPING,
     NEW,
     REPLACE,
     REPLACING,
@@ -56,6 +62,7 @@ from ish.interfaces.conversation import (
     Reply,
     command_of,
     filters_line,
+    forked_line,
     retried_question,
     standing,
 )
@@ -197,7 +204,7 @@ MARK_SCRIPT = """
 """
 
 # The commands of the Chat view.
-COMMANDS = (*REPLACING, *STEERING)
+COMMANDS = (*REPLACING, *STEERING, *KEEPING)
 
 # The most characters of a quote that the question field takes.
 QUOTE_CHARS = 400
@@ -458,6 +465,8 @@ class ChatView:
         self._title = ""
         # The text of the selected source, while the panel shows one.
         self.source_preview: Any = None
+        # The loop of the window, which a title from its thread goes to.
+        self._loop: asyncio.AbstractEventLoop | None = None
 
     # ------------------------------------------------------------------
     # Layout
@@ -597,6 +606,27 @@ class ChatView:
             chosen or settings.answer_model or settings.language_model
         )
 
+    def _title_landed(self, chat_id: str, title: str) -> None:
+        """Hand a title that the rerank model wrote to the loop of the window.
+
+        It comes on the thread of the title, after a turn, whose run gave
+        the loop. A loop that closed, as the window closed, shows nothing,
+        and the store holds the title all the same.
+        """
+        if self._loop is None:
+            return
+        try:
+            self._loop.call_soon_threadsafe(self.show_title, chat_id, title)
+        except RuntimeError as exc:
+            log.debug("The window closed before the title of the chat: %s", exc)
+
+    def show_title(self, chat_id: str, title: str) -> None:
+        """Name the chat *chat_id* by *title* in the head, and list the chats again."""
+        if self.conversation is not None and self.conversation.chat.id == chat_id:
+            self._title = title
+            self._show_head()
+        background_tasks.create(self.show_chats())
+
     async def show_chats(self) -> None:
         """List the chats kept of the side the window reads, newest first."""
         loop = asyncio.get_running_loop()
@@ -634,7 +664,7 @@ class ChatView:
                     .mark("kept-chat")
                 ):
                     with ui.column().classes("gap-0 items-start min-w-0 w-full"):
-                        ui.label(kept.title).classes("ish-chat-name ish-line")
+                        ui.label(kept.name).classes("ish-chat-name ish-line")
                         ui.label(chat_meta(kept)).classes("ish-muted text-xs")
 
     # ------------------------------------------------------------------
@@ -667,6 +697,8 @@ class ChatView:
             self.begin_edit()
         elif word in STEERING:
             await self.steer(word, value)
+        elif word in KEEPING:
+            await self.keep(word, value)
         elif line.startswith("/"):
             ui.notify(f"{word} is no command. Use {', '.join(COMMANDS)}.")
         else:
@@ -677,7 +709,9 @@ class ChatView:
     def _conversation(self) -> Conversation:
         """Return the chat of the view, made at its first question or command."""
         if self.conversation is None:
-            self.conversation = Conversation(self.home.source)
+            self.conversation = Conversation(
+                self.home.source, on_title=self._title_landed
+            )
         return self.conversation
 
     def _take_filters(self) -> None:
@@ -689,7 +723,7 @@ class ChatView:
         chat = self._conversation().chat
         chat.narrow("type", " ".join(self.home.types))
         chat.narrow("label", " ".join(self.home.labels))
-        self.filter_status.set_text(filters_line(chat.filters))
+        self.filter_status.set_text(filters_line(chat.filters, chat.pins))
 
     def begin_edit(self) -> None:
         """Put the last question in the field, for the person to change and send."""
@@ -732,8 +766,45 @@ class ChatView:
             self.home.types = list(filters.type)
             self.home.labels = list(filters.label)
             await self.home.load_filters()
-        self.filter_status.set_text(filters_line(filters))
+        self.filter_status.set_text(filters_line(filters, conversation.chat.pins))
         self._show_head()
+        ui.notify(said)
+
+    async def keep(self, word: str, value: str) -> None:
+        """Run the command *word* that keeps or reuses the chat, and say what it did.
+
+        ``/why`` shows its lines in the chat, and ``/fork`` goes on with
+        the new chat, as a click on a kept chat does.
+        """
+        conversation = self._conversation()
+        try:
+            if word == "/fork":
+                kept = conversation.fork(value)
+            elif word == "/why":
+                said = conversation.why()
+            elif word == "/export":
+                said = conversation.export(value)
+            elif word == "/pin":
+                said = conversation.pin(value)
+            else:
+                said = conversation.unpin()
+        except (LookupError, ValueError) as exc:
+            ui.notify(str(exc), type="warning")
+            return
+        if word == "/fork":
+            self.resume(kept)
+            ui.notify(forked_line(kept))
+            await self.show_chats()
+            return
+        if word == "/why":
+            with self.messages:
+                ui.label(said).classes("ish-muted text-xs whitespace-pre-line").mark(
+                    "why"
+                )
+            self.follow(always=True)
+            return
+        chat = conversation.chat
+        self.filter_status.set_text(filters_line(chat.filters, chat.pins))
         ui.notify(said)
 
     async def _run(
@@ -767,7 +838,7 @@ class ChatView:
                     lambda: reply.set_content(reply_html(steps.markdown())),
                 )
         self.follow(always=True)
-        loop = asyncio.get_running_loop()
+        loop = self._loop = asyncio.get_running_loop()
 
         def shown(text: str) -> None:
             stepping.cancel()
@@ -831,9 +902,9 @@ class ChatView:
         with answer:
             self._actions(answered.text, answered.cited, answered.usage)
         self.follow()
-        chat = self._conversation().chat
-        if chat.turns:
-            self._title = chat.turns[0].question
+        # The store keeps the title the rerank model wrote after the first
+        # answer, which names the chat in place of its first question.
+        self._title = self._conversation().title() or self._title
         self._show_head()
         await self.show_chats()
 
@@ -1128,7 +1199,7 @@ class ChatView:
             reply.set_content(reply_html(answered, self._chips_of(shown)))
             with answer:
                 self._actions(answered, (), "")
-        self._title = kept.title
+        self._title = kept.name
         self._show_sources()
         self._show_head()
         self._draw_chats()

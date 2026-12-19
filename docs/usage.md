@@ -526,7 +526,7 @@ its lines, in a terminal that follows links. In the line mode:
 | `/sources` | the chunks the last answer read |
 | `/open N` | open source N of the last reply as `o N` after an answer of `ish ask` does: the `editor` setting, or `$VISUAL` or `$EDITOR` at its first line, or else show its link. A source of a server opens as a copy of the text the answer read, in a file only you can read under the run-time directory |
 | `/new` | forget the chat so far, and keep the model and the filters |
-| `/chats` | the chats kept of this tree, the one updated last first |
+| `/chats` | the chats kept of this tree, the one updated last first, each under its title |
 | `/resume N` | show chat N of `/chats` again, and go on with it |
 | `/quit` | end the chat, as Ctrl-D does |
 
@@ -546,6 +546,60 @@ terminal, and in the Chat view of `ish gui`:
 | `/type KIND` | search only chunks of `KIND`, such as `code`, `doc`, or `test`. `/type` alone clears it |
 | `/label NAME` | search only files with label `NAME`. `/label` alone clears it |
 | `/under PATH` | search only paths that the pattern `PATH` matches. `/under` alone clears it |
+
+#### Keep and reuse a chat
+
+These commands work the same in the line mode, in the chat on a
+terminal, and in the Chat view of `ish gui`:
+
+| command | what it does |
+|---|---|
+| `/pin N` | each next answer reads source `N` of the last answer, whatever the search finds. `/pin` alone names the pins |
+| `/unpin` | the search alone chooses what each answer reads again |
+| `/why` | why the last answer read each source: its number, the score of its search, the slot that offered it, and the rerank model that chose it |
+| `/fork N` | go on with a new chat that keeps turns 1 to `N` of this one. `/fork` alone keeps every turn |
+| `/export [md\|json] [PATH]` | write the chat to a file, Markdown by default |
+
+Source `N` is the source that the last reply marks `[N]`, as for
+`/open N`. A chat pins at most 3 sources. A pin is a place in a file,
+not its text: each answer reads the text again, and a pin reads first,
+inside the budget of the answer. When a pin does not fit the budget, or
+its text cannot be read, the line below the reply says so, such as
+`1 pinned not read`. The prompt of the line mode, the heading of the
+filters, and the line below the filters of the window count the pins,
+such as `ish type:doc 1 pinned>`. The pins last while the chat runs, as
+the filters do, and a kept chat keeps no pin.
+
+`/pin` and `/why` need an answer of the chat itself. After `/fork` or
+`/resume`, the kept turns keep where their sources are, not the
+sources, so ask a question first, and the chat says so.
+
+The slot of `/why` says what offered a source to the answer: `doc`,
+`test`, or `code` for the best of that type, `overall` for the best of
+every type, `pinned`, `cited before` for a source of the last answer
+that no search found now, `follow-up search`, `read before` for a
+source that `/more` read again, or `looked up` for lines the model
+read in a file by their path. `chosen by` names the rerank model only
+for a source it chose. A source it passed over, which a follow-up
+search found again, shows the slot and the score of that search. A
+rerank model gives no reason for its choice, so `/why` says so, and
+shows the score and the slot. `/why` asks no model.
+
+`/fork N` keeps the new chat among the kept chats, with the title of
+the chat and `(fork)` after it, once. The chat goes on with the new
+chat, as `/resume` does, and the chat it came from stays as it was.
+
+`/export` writes what a kept chat holds: each question, its answer, and
+the path and lines of each source. It writes no text of a source. With
+no path, it writes a file named ish-chat and the date and the time in
+the `exports` folder of the data directory of the user, out of the
+tree, and says where. A relative path starts at the working directory.
+A folder gets a file named by the time. The first word is the form
+only when it is `md` or `json`, so `/export my notes.md` writes the
+file `my notes.md`. With no form word, a path that ends in `.json` gets
+JSON, a path with no suffix or `.md` gets Markdown, and another suffix
+is refused. Only you can read the file. `/export` never writes over a
+file that is there: it says so, and you name another path.
 
 The choices of `/model` are the models the settings name for the
 backend: `answer_model`, and `rerank_model` when it is set or the
@@ -626,6 +680,25 @@ line that asked. A chat holds each question, its
 answer, and the path and lines of each source it cited. It holds no text
 of a source. A chat of a server is kept on this machine too, never on
 the server.
+
+A kept chat has a short title. After the first answer of a chat, the
+rerank model writes it in one more call, with the instruction
+`title.md`, which `prompt_dir` can replace. The rerank model is
+`rerank_model`, or the default of the backend when it has one, such as
+`haiku` for `claude-cli`. The call runs on a thread of its own, so the
+reply never waits for it, and the title joins the kept chat when it
+comes, with each turn that the chat kept meanwhile. The chat on a
+terminal and the window show it at once. When ish ends with a title on
+its way, it says so on stderr and waits up to 10 seconds for it, so
+the model stops and leaves nothing behind. Ctrl-C ends the wait.
+`chat_titles = false` turns the titles off, and
+so does
+`rerank_model = "none"`. With no title, or when the call fails, the
+first question names the chat. `/chats`, the list of `ctrl+l`, the
+kept chats of the window, the history of VS Code, and the `chats` tool
+show the title. A chat that an earlier release kept has no title, and
+its first question names it. An earlier release reads a chat that this
+release kept, and ignores its title.
 
 ish keeps the last 200 chats, for 90 days, in the data directory of the
 user, as `chats/` beside the indexes. Only you can read the files. A
@@ -1225,9 +1298,11 @@ chat, or `ctrl+n`, starts a chat again.
 The middle holds the chat. Its head names the chat, the side it reads,
 and the model. Enter sends the question, and Shift+Enter writes a new
 line. The commands of the chat of the terminal work here too: `/retry`,
-`/edit`, `/model`, `/type`, `/label`, and `/under`. `/type` and `/label`
-set the Type and Label fields below the question, which Search shows as
-chips.
+`/edit`, `/model`, `/type`, `/label`, `/under`, `/pin`, `/unpin`,
+`/why`, `/fork`, and `/export`. `/type` and `/label` set the Type and
+Label fields below the question, which Search shows as chips. `/why`
+shows its lines in the chat, and `/fork` opens the new chat as a click
+on a kept chat does.
 
 Each citation of an answer is a small chip with its number. Hover, or
 the keyboard focus, shows its source. A click selects the source in the

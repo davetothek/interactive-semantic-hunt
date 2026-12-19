@@ -663,7 +663,9 @@ wording of the question, such as test cases of the rule the question
 asks about. `rerank_model` lets a model of the same backend look at the
 start of each of `rerank_candidates` chunks, 50 by default, and pick the
 ten worth reading in full. With `claude-cli` and no `rerank_model`, Haiku
-reranks, and `rerank_model = "none"` turns the rerank off. The `anthropic`
+reranks, and `rerank_model = "none"` turns the rerank off. The same model
+writes a short title for each kept chat after its first answer.
+`chat_titles = false` turns the titles off. The `anthropic`
 backend takes no model it was not given, because each call costs on the
 key of the person, so name one:
 
@@ -746,9 +748,10 @@ whole tree of a few thousand files fits in tens of megabytes.
 The instructions a language model receives are text files that ship with
 ish: `answer.md` for an answer, `answer_cited.md` for the `anthropic`
 answer with native citations, `step.md` for a turn that may ask for
-searches, `select.md` for the rerank, `check.md` for the check of the
-claims, and `brief.md`, which `--brief` adds to the instruction that
-writes the answer. Copy the ones to change into a
+searches, `select.md` for the rerank, `query.md` for the search query
+of a follow-up in a chat, `title.md` for the title of a kept chat,
+`check.md` for the check of the claims, and `brief.md`, which
+`--brief` adds to the instruction that writes the answer. Copy the ones to change into a
 directory, edit them, and point `prompt_dir` at it:
 
 ```toml

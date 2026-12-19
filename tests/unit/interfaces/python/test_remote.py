@@ -482,6 +482,55 @@ class TestAChatReading:
         # The carried chunk reads the text the server sent for it before.
         assert "Text of exposure.md." in [text for _title, text in model.read[0]]
 
+    def test_each_chat_keeps_the_texts_of_its_own_answer(
+        self, server: Server, model: Model
+    ) -> None:
+        """An answer of one chat dropped the text that a pin of another reads."""
+        from ish.application.chat import Reading
+
+        server.found["first"] = _found(EXPOSURE)
+        server.found["second"] = _found(GAIN)
+        remote = RemoteIsh(_settings())
+        remote.ask("first", reading=Reading(("first",), chat="a"))
+        remote.ask("second", reading=Reading(("second",), chat="b"))
+        model.read.clear()
+        remote.ask("second", reading=Reading(("second",), pinned=(EXPOSURE,), chat="a"))
+        assert "Text of exposure.md." in [text for _title, text in model.read[0]]
+
+    def test_an_answer_that_fails_keeps_the_texts_of_its_chat(
+        self, server: Server, model: Model, monkeypatch
+    ) -> None:
+        """A failed answer lost the texts that the pins of its chat read."""
+        from ish.application import asking
+        from ish.application.chat import Reading
+
+        server.found["first"] = _found(EXPOSURE)
+        remote = RemoteIsh(_settings())
+        remote.ask("first", reading=Reading(("first",), chat="a"))
+
+        def broken(*args, **kwargs):
+            raise RuntimeError("the model is gone")
+
+        real = asking.ask
+        monkeypatch.setattr(asking, "ask", broken)
+        with pytest.raises(RuntimeError):
+            remote.ask("first", reading=Reading(("first",), chat="a"))
+        monkeypatch.setattr(asking, "ask", real)
+        assert set(remote._chats["a"]) == {EXPOSURE}
+
+    def test_the_texts_of_the_chats_answered_longest_ago_go(
+        self, server: Server, model: Model, monkeypatch
+    ) -> None:
+        from ish.application.chat import Reading
+        from ish.interfaces.python import remote as module
+
+        monkeypatch.setattr(module, "KEPT_CHATS", 2)
+        server.found["first"] = _found(EXPOSURE)
+        remote = RemoteIsh(_settings())
+        for chat in ("a", "b", "c"):
+            remote.ask("first", reading=Reading(("first",), chat=chat))
+        assert list(remote._chats) == ["b", "c"]
+
     def test_only_reads_the_chunks_the_server_sent_before(
         self, server: Server, model: Model
     ) -> None:
@@ -569,6 +618,28 @@ class TestQueryFor:
         monkeypatch.setattr(bootstrap, "build_reranker", lambda s: None)
         assert RemoteIsh(_settings()).query_for("and it?", "Q: a") == "written: and it?"
         # Writing a query asks the server nothing.
+        assert server.calls == []
+
+    def test_the_rerank_model_of_this_machine_writes_a_title(
+        self, server: Server, monkeypatch
+    ) -> None:
+        from ish.application.answer import Answer
+        from ish.application.chat import Turn
+        from ish.application.ports.language_model import Title
+
+        class Writer:
+            model_name = "writer"
+
+            def title(self, turn):
+                return Title("Exposure control")
+
+        turn = Turn("why?", Answer(parts=(), covered=False, sources=()), "why?", True)
+        monkeypatch.setattr(bootstrap, "build_language_model", lambda s, **_: Writer())
+        monkeypatch.setattr(bootstrap, "build_reranker", lambda s: Writer())
+        remote = RemoteIsh(_settings())
+        remote.prepare(brief=True)
+        assert remote.title(turn) == "Exposure control"
+        assert list(remote._models) == [True]
         assert server.calls == []
 
 

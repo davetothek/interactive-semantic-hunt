@@ -1552,6 +1552,11 @@ class TestChat:
 
             return Query(f"config: {question}", input_tokens=9)
 
+        def title(self, turn):
+            from ish.application.ports.language_model import Title
+
+            return Title("Config loading")
+
     @pytest.fixture()
     def model(self, monkeypatch) -> "TestChat.Model":
         made = self.Model()
@@ -1798,6 +1803,42 @@ class TestChat:
         described = chat.schema["properties"]["command"]["description"]
         for word in ("/retry", "/edit", "/more", "/model", "/type", "/label"):
             assert word in described
+        for word in ("/pin", "/unpin", "/why", "/fork", "/export"):
+            assert word in described
+
+    def test_pin_shows_in_the_state_and_why_gives_the_reasons(
+        self, tools: IshTools, project: Path, stub_backend, model
+    ) -> None:
+        import json
+
+        first = tools.chat({"question": "where is the config loaded?"})
+        named = first.meta["chat"]
+        assert first.meta["pinned"] == []
+        pinned = tools.chat({"command": "/pin 1", "chat": named})
+        assert json.loads(pinned)["said"].endswith("app.py:1-2")
+        [entry] = pinned.meta["pinned"]
+        assert (entry["path"], entry["symbol"]) == ("app.py", "load_config")
+        why = tools.chat({"command": "/why", "chat": named})
+        reply = json.loads(why)
+        assert reply["said"].startswith("Why the last answer read each source")
+        reasons = reply["reasons"]
+        assert reasons[0]["n"] == 1
+        assert reasons[0]["path"] == "app.py"
+        assert {"score", "slot", "chosen"} <= set(reasons[0])
+        assert all("n" not in r for r in reasons[1:])
+
+    def test_fork_gives_the_new_chat_and_export_is_refused(
+        self, tools: IshTools, project: Path, stub_backend, model
+    ) -> None:
+        import json
+
+        first = tools.chat({"question": "where is the config loaded?"})
+        named = first.meta["chat"]
+        forked = json.loads(tools.chat({"command": "/fork", "chat": named}))
+        assert forked["chat"] != named
+        assert forked["said"].startswith("A new chat goes on from turn 1:")
+        with pytest.raises(ValueError, match="takes no /export"):
+            tools.chat({"command": "/export", "chat": named})
 
     def test_closing_the_server_forgets_its_chats(
         self, project: Path, stub_backend, model

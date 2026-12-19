@@ -7,8 +7,9 @@ each type as well, and keep the best few of each type beside the best
 overall.
 """
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, MutableMapping, Sequence
 
+from ish.application.answer import OVERALL
 from ish.application.categories import CODE, DOC, TEST
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
@@ -28,7 +29,11 @@ HIDDEN_SHARE = 2
 
 
 def candidates(
-    search: KindSearch, text: str, limit: int, hidden: Sequence[str] = ()
+    search: KindSearch,
+    text: str,
+    limit: int,
+    hidden: Sequence[str] = (),
+    slots: MutableMapping[Chunk, str] | None = None,
 ) -> list[Match]:
     """Return at most *limit* candidates for *text*, with each type in them.
 
@@ -36,37 +41,52 @@ def candidates(
     fifth of *limit* each, then fill the rest with the best overall.
     Return them by score, best first. The searches read one index with
     one model, so their scores compare. The overall search leaves out a
-    hidden type, so only its own search reaches it.
+    hidden type, so only its own search reaches it. Give *slots* the
+    slot that kept each chunk first: its type, or ``OVERALL``.
     """
     overall = search(text, (), limit)
     floor = max(1, limit // 5)
     kept: dict[Chunk, float] = {}
+    found: dict[Chunk, str] = {}
     for kind in (*KINDS, *hidden):
         for chunk, score in search(text, (kind,), floor):
             kept.setdefault(chunk, score)
+            found.setdefault(chunk, kind)
     for chunk, score in overall:
         if len(kept) >= limit:
             break
         kept.setdefault(chunk, score)
+        found.setdefault(chunk, OVERALL)
+    if slots is not None:
+        for chunk, slot in found.items():
+            slots.setdefault(chunk, slot)
     ranked = sorted(kept.items(), key=lambda pair: pair[1], reverse=True)
     return [Match(chunk, score) for chunk, score in ranked[:limit]]
 
 
 def with_hidden(
-    search: KindSearch, text: str, limit: int, hidden: Sequence[str] = ()
+    search: KindSearch,
+    text: str,
+    limit: int,
+    hidden: Sequence[str] = (),
+    slots: MutableMapping[Chunk, str] | None = None,
 ) -> list[Match]:
     """Return the best *limit* chunks for *text*, and a few of each *hidden* type.
 
     An answer with no rerank reads the chunks as ranked. A hidden type is
     not in that ranking, so add the best ``HIDDEN_SHARE`` of each one.
     A register map then gives its reset values to an answer, and never
-    fills the top of a search.
+    fills the top of a search. Give *slots* the slot of each chunk:
+    ``OVERALL``, or the hidden type whose own search found it.
     """
     found = list(search(text, (), limit))
-    seen = {match.chunk for match in found}
+    slot = {match.chunk: OVERALL for match in found}
     for kind in hidden:
         for match in search(text, (kind,), HIDDEN_SHARE):
-            if match.chunk not in seen:
-                seen.add(match.chunk)
+            if match.chunk not in slot:
+                slot[match.chunk] = kind
                 found.append(match)
+    if slots is not None:
+        for chunk, name in slot.items():
+            slots.setdefault(chunk, name)
     return found

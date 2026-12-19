@@ -26,6 +26,10 @@ MIN_QUOTE_WORDS = 4
 # "0 : DMA burst" names a setting and its value in three words.
 MIN_NAMED_QUOTE_WORDS = 2
 
+# The most characters of the title of a chat. A list of chats shows a
+# title on one line.
+TITLE_CHARS = 80
+
 # What a check found about one claim. A source writes a stated claim. An
 # implied claim follows from the sources only through a step they do not
 # write. No source supports an unsupported claim, so it is no fact.
@@ -194,6 +198,36 @@ class Selection:
     cost_usd: float = 0.0
 
 
+def fitted_title(text: str) -> str:
+    """Return *text* as one line with no quotes around it, cut to ``TITLE_CHARS``.
+
+    A backend fits the title a model wrote, and a chat fits the title of
+    a fork, so each title of a list is one short line.
+    """
+    title = " ".join(text.split()).strip("\"'`")
+    if len(title) > TITLE_CHARS:
+        title = title[: TITLE_CHARS - 1].rstrip() + "…"
+    return title
+
+
+@dataclass(frozen=True, slots=True)
+class Title:
+    """Hold the title a model wrote for a chat, and what it cost.
+
+    Attributes:
+        text: The title: a few words on one line, no question, no quotes.
+        input_tokens: Tokens the model read.
+        output_tokens: Tokens the model wrote.
+        cost_usd: What the backend says the call cost, in US dollars, or 0
+            when it does not say.
+    """
+
+    text: str
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cost_usd: float = 0.0
+
+
 @dataclass(frozen=True, slots=True)
 class Query:
     """Hold the search query a model wrote for a question, and what it cost.
@@ -331,6 +365,16 @@ class LanguageModel(Protocol):
 
         *history* is the earlier turns of a chat. The query names what the
         question asks about, so it stands alone. Raise
+        ``LanguageModelError`` when the model does not reply.
+        """
+        ...
+
+    def title(self, turn: str) -> Title:
+        """Write a short title for a chat whose first turn is *turn*.
+
+        *turn* holds the first question and what its answer says. The
+        title is a few words that name the subject, on one line, with no
+        question form and no quotes, fitted by ``fitted_title()``. Raise
         ``LanguageModelError`` when the model does not reply.
         """
         ...

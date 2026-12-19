@@ -2,16 +2,18 @@
 
 import logging
 import os
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from ish.application.answer import SEARCHING, Answer, AnswerPart, AnswerStep
+from ish.application.answer import SEARCHING, Answer, AnswerPart, AnswerStep, Reason
 from ish.application.files import Files
 from ish.application.ports.language_model import LanguageModelError
 from ish.domain.chunk import Chunk
+from ish.interfaces import chat_log
 from ish.interfaces.cli.chat import HELP, PROMPT, converse
-from ish.interfaces.conversation import EDIT_CANCELLED
+from ish.interfaces.conversation import EDIT_CANCELLED, NO_PIN
 from ish.interfaces.copies import NO_TEXT, Opening, opening
 from ish.interfaces.python.api import Reach
 from ish.settings import Settings
@@ -72,6 +74,9 @@ class Session:
 
     def reach(self) -> Reach:
         return getattr(self, "reached", Reach())
+
+    def title(self, turn: object) -> str:
+        return getattr(self, "titled", "")
 
     def query_for(self, question: str, history: str) -> str:
         self.queried.append((question, history))
@@ -509,11 +514,16 @@ class TestCompletion:
                     "/type",
                     "/label",
                     "/under",
+                    "/pin",
+                    "/unpin",
+                    "/why",
                     "/sources",
                     "/open",
                     "/new",
                     "/chats",
                     "/resume",
+                    "/fork",
+                    "/export",
                     "/help",
                     "/quit",
                 ],
@@ -1163,7 +1173,7 @@ class TestContinue:
             chat, "in_a_window", lambda s, **kw: given.append(kw["resumed"]) or 0
         )
         assert chat.run(session, Settings(), full=False, terminal=True, go_on=True) == 0
-        assert given[0].title == ASKED
+        assert given[0].name == ASKED
 
     def test_chats_lists_a_kept_ask_and_resume_reaches_it(
         self, tmp_path, capsys
@@ -1393,3 +1403,111 @@ class TestAThemeThatCannotBeKept:
         assert chat.in_a_window(session, brief=False) == 0
         err = capsys.readouterr().err
         assert err == "Cannot keep the theme ish-ink: no file\n"
+
+
+class ReasonedSession(Session):
+    """A session whose answers say why they read each source."""
+
+    def ask(self, question, **kw) -> Answer:
+        answer = super().ask(question, **kw)
+        return replace(answer, reasons=(Reason(WATCHDOG, 0.75, "doc", "haiku"),))
+
+
+class TestTheCommandsThatKeepAChat:
+    """/pin, /unpin, /why, /fork, and /export run as in every chat front end."""
+
+    def test_a_pin_reaches_the_next_question_and_the_prompt(self, capsys) -> None:
+        session = Session()
+        read = _lines("what does the watchdog do", "/pin 1", "and then?", "/unpin", "x")
+        converse(session, brief=True, report=lambda t, s: None, read_line=read)
+        assert [reading.pinned for _, _, reading in session.asked] == [
+            (),
+            (WATCHDOG,),
+            (),
+        ]
+        assert read.prompts[2] == "ish 1 pinned> "
+        err = capsys.readouterr().err
+        assert "Pinned: docs/boot.md:1-3" in err
+        assert NO_PIN in err
+
+    def test_a_pin_before_an_answer_says_to_ask(self, capsys) -> None:
+        assert _chat(Session(), "/pin 1") == 0
+        assert "There is no answer yet" in capsys.readouterr().err
+
+    def test_why_lists_each_source_with_its_reason(self, capsys) -> None:
+        assert _chat(ReasonedSession(), "what does the watchdog do", "/why") == 0
+        out = capsys.readouterr().out
+        assert "[1] docs/boot.md:1-3  doc  Watchdog  score 0.750  slot doc" in out
+        assert "chosen by haiku" in out
+
+    def test_fork_goes_on_with_a_new_kept_chat(self, tmp_path, capsys) -> None:
+        session = TestKeptChats.kept(tmp_path)
+        typed = ("what does the watchdog do", "and then?", "/fork 1", "and now?")
+        assert _chat(session, *typed) == 0
+        err = capsys.readouterr().err
+        assert "A new chat goes on from turn 1: what does the watchdog do (fork)" in err
+        assert len(session.chat_store().chats()) == 2
+        asked = session.asked[-1][0]
+        assert "Q: what does the watchdog do" in asked
+        assert "Q: and then?" not in asked
+
+    def test_export_writes_the_chat_to_the_exports_folder(
+        self, tmp_path, capsys, monkeypatch
+    ) -> None:
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        monkeypatch.chdir(tree)
+        monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+        assert _chat(Session(), "what does the watchdog do", "/export json") == 0
+        [written] = (tmp_path / "data").rglob("*.json")
+        assert written.parent.name == "exports"
+        assert list(tree.iterdir()) == []
+        assert f"Wrote the chat to {written}" in capsys.readouterr().err
+
+    def test_export_of_a_form_no_export_writes_says_so(self, capsys) -> None:
+        assert _chat(Session(), "what does the watchdog do", "/export xml a.xml") == 0
+        assert "/export writes md or json, not xml." in capsys.readouterr().err
+
+    def test_a_pin_the_answer_did_not_read_shows_below_the_reply(self, capsys) -> None:
+        other = Chunk(Path("docs/other.md"), "", "section", "markdown", "Other", 1, 2)
+
+        class Crowded(Session):
+            """Read the pin first, then find no room for it."""
+
+            def ask(self, question, **kw) -> Answer:
+                answer = super().ask(question, **kw)
+                if len(self.asked) == 1:
+                    return answer
+                part = AnswerPart("It resets.", (other,))
+                return replace(answer, parts=(part,), sources=(other,))
+
+        typed = ("what does the watchdog do", "/pin 1", "and then?")
+        assert _chat(Crowded(), *typed) == 0
+        assert " · 1 pinned not read" in capsys.readouterr().err
+
+    def test_export_of_no_turn_says_so(self, capsys) -> None:
+        assert _chat(Session(), "/export") == 0
+        assert "no turn yet" in capsys.readouterr().err
+
+    def test_the_title_the_rerank_model_wrote_names_a_kept_chat(
+        self, tmp_path, capsys, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(chat_log, "_spawn", lambda work: work())
+        session = TestKeptChats.kept(tmp_path)
+        session.titled = "Watchdog reset"
+        assert _chat(session, "what does the watchdog do", "/chats") == 0
+        assert "1 question  Watchdog reset" in capsys.readouterr().out
+
+    def test_chat_titles_off_asks_for_no_title(
+        self, tmp_path, capsys, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(chat_log, "_spawn", lambda work: work())
+        session = TestKeptChats.kept(tmp_path)
+        session.settings = Settings(chat_titles=False)
+        session.titled = "Watchdog reset"
+        assert _chat(session, "what does the watchdog do", "/chats") == 0
+        assert "1 question  what does the watchdog do" in capsys.readouterr().out
+
+    def test_help_names_the_commands(self) -> None:
+        for command in ("/pin N", "/unpin", "/why", "/fork N", "/export"):
+            assert command in HELP

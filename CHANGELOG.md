@@ -114,6 +114,34 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   unknown. When two or more servers read one tree and no `ish-serve`
   keeps it, the report suggests the service. Linux and macOS show the
   list, and macOS does not name the tree.
+- Five chat commands keep and reuse a chat, in the line chat, the chat
+  on a terminal, and the Chat view of `ish gui`. `/pin N` makes each
+  next answer read source N of the last answer, whatever the search
+  finds, and `/unpin` clears it. A chat pins at most 3 sources, and the
+  line below a reply names a pin that did not fit. The prompt and the
+  line of the filters count the pins. `/why` shows why the last answer
+  read each source: the score of its search, the slot of its type, and
+  the rerank model that chose it. It asks no model. `/fork N` goes on
+  with a new kept chat that holds turns 1 to N. `/export [md|json]
+  [PATH]` writes the chat with the path and lines of its sources, and no
+  text of a source, to a new file only you can read. With no path, the
+  file goes to `exports/` in the data directory, out of the tree. It
+  never writes over a file. The
+  `chat` tool of `ish mcp` takes `/pin`, `/unpin`, `/why`, and `/fork`
+  as its `command`, and gives the pins in `pinned`. It takes no
+  `/export`: the `chats` tool gives a chat in full.
+- A kept chat has a short title, which the rerank model writes after
+  the first answer in one cheap call, on a thread of its own, so no
+  reply waits for it. The rerank model is `rerank_model`, or the
+  default of the backend. Its instruction is `title.md`, which
+  `prompt_dir` can replace. `/chats`, the list of `ctrl+l`, the kept
+  chats of the window, the history of VS Code, and the `chats` tool
+  show it. `chat_titles = false`, `--no-chat-titles`, or
+  `ISH_CHAT_TITLES=false` turns titles off, and so does
+  `rerank_model = "none"`. With no title, the first question names the
+  chat. The file of a kept chat holds a new key, `title`. A chat that an
+  earlier release kept reads with no title, and an earlier release
+  reads a new chat and ignores its title.
 
 ### Changed
 
@@ -226,6 +254,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The chat on a terminal shows a question, a kept question, a title, a
+  filter, and a notice as written. It read each as markup, so a
+  question such as `why [/] is it` ended the window, and `[bold]` was
+  lost.
 - `ish mcp` and `ish remote mcp` stopped with SIGTERM stop the model of
   the answer under way, such as `claude`, before they end. They left it
   running, and it spent the quota of the person. On Linux and macOS

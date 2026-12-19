@@ -600,3 +600,99 @@ class TestReopenedChat:
             assert [t.question for t in kept.turns] == ["first?", "changed?"]
 
         simulate(session, test, tmp_path)
+
+
+class TestTheCommandsThatKeepAChat:
+    """/pin, /unpin, /why, /fork, /export, and the title, in the Chat view."""
+
+    def test_pin_why_unpin_and_export(self, tmp_path: Path, monkeypatch) -> None:
+        session = FakeSession()
+        session.answer = citing(chunk("alpha"))
+        monkeypatch.chdir(tmp_path)
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            with user:
+                await sent(window, "/pin 1")
+                assert view._conversation().chat.pins == ()
+                await sent(window, "first?")
+                await sent(window, "/pin 1")
+            await user.should_see("Filters: none · 1 pinned", marker="chat-filters")
+            assert view._conversation().chat.pins == (chunk("alpha"),)
+            with user:
+                await sent(window, "/why")
+            await user.should_see("The last answer read no source.", marker="why")
+            with user:
+                await sent(window, "/unpin")
+            await user.should_see("Filters: none", marker="chat-filters")
+            with user:
+                await sent(window, "/export chat.md")
+            assert (tmp_path / "chat.md").read_text().startswith("# first?\n")
+
+        simulate(session, test, tmp_path)
+
+    def test_fork_goes_on_with_the_new_chat(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        session.answer = citing(chunk("alpha"))
+        store = ChatFolder(tmp_path / "chats")
+        session.chat_store = lambda: store
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            await sent(window, "first?")
+            await sent(window, "second?")
+            with user:
+                await sent(window, "/fork 1")
+            await user.should_see("first? (fork)", marker="chat-title")
+            assert [(t.question, t.kept) for t in view.turns] == [("first?", True)]
+            assert len(store.chats()) == 2
+            assert len(user.find(marker="kept-chat").elements) == 2
+
+        simulate(session, test, tmp_path)
+
+    def test_the_head_and_the_list_take_the_title_when_it_lands(
+        self, tmp_path: Path
+    ) -> None:
+        """The title showed one answer late, at the next reply."""
+        import threading
+
+        session = FakeSession()
+        session.answer = citing(chunk("alpha"))
+        store = ChatFolder(tmp_path / "chats")
+        session.chat_store = lambda: store
+        go = threading.Event()
+
+        def title(_turn: object) -> str:
+            go.wait(10)
+            return "Watchdog reset"
+
+        session.title = title  # type: ignore[method-assign]
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            await sent(window, "what resets?")
+            assert view._title == "what resets?"
+            go.set()
+            await user.should_see("Watchdog reset", marker="chat-title")
+            await user.should_see("Watchdog reset", marker="kept-chat")
+            with user:
+                view.show_title("another chat", "Elsewhere")
+            assert view._title == "Watchdog reset"
+
+        simulate(session, test, tmp_path)
+
+    def test_a_title_after_the_loop_closed_raises_nothing(self, tmp_path: Path) -> None:
+        """A title that came after the window closed raised on its thread."""
+        session = FakeSession()
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            # No turn ran, so no loop was given: nothing shows a title.
+            view._title_landed("abc", "Late")
+            closed = asyncio.new_event_loop()
+            closed.close()
+            view._loop = closed
+            view._title_landed("abc", "Late")
+            assert view._title == ""
+
+        simulate(session, test, tmp_path)

@@ -235,6 +235,9 @@ class Session:
     def reach(self) -> Reach:
         return getattr(self, "reached", Reach())
 
+    def title(self, turn: object) -> str:
+        return getattr(self, "titled", "")
+
     def query_for(self, question: str, history: str) -> str:
         return f"the watchdog: {question}"
 

@@ -327,6 +327,29 @@ class TestCheck:
         assert verdicts == Verdicts(("stated",), 60, 6)
 
 
+class TestTitle:
+    def test_title_fixes_the_reply_to_the_schema(self, recorder) -> None:
+        recorder.reply = {
+            "stop_reason": "end_turn",
+            "usage": {"input_tokens": 70, "output_tokens": 6},
+            "content": [{"type": "text", "text": '{"title": "Watchdog reset?"}'}],
+        }
+        title = _model().title("Q: watchdog\nA: It resets.")
+        body = recorder.body
+        assert body["system"] == PROMPTS.title
+        assert body["output_config"] == {
+            "format": {"type": "json_schema", "schema": _grounded.TITLE_SCHEMA}
+        }
+        assert body["messages"][0]["content"] == _grounded.title_prompt(
+            "Q: watchdog\nA: It resets."
+        )
+        assert (title.text, title.input_tokens, title.output_tokens) == (
+            "Watchdog reset",
+            70,
+            6,
+        )
+
+
 class TestQuery:
     def test_query_fixes_the_reply_to_the_schema(self, recorder) -> None:
         recorder.reply = {

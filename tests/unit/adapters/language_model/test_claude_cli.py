@@ -401,6 +401,29 @@ class TestCheck:
         assert verdicts == Verdicts(("unsupported",), 50, 4, 0.003)
 
 
+class TestTitle:
+    def test_title_runs_the_title_prompt_and_schema(self, runner) -> None:
+        runner.stdout = json.dumps(
+            {
+                "is_error": False,
+                "structured_output": {"title": "Watchdog\nreset"},
+                "usage": {"input_tokens": 60, "output_tokens": 4},
+                "total_cost_usd": 0.0002,
+            }
+        )
+        title = ClaudeCliLanguageModel("haiku", timeout=5).title("Q: w\nA: x")
+        call = runner.calls[0]
+        assert call["args"] == command(
+            "/usr/bin/claude", "haiku", PROMPTS.title, _grounded.TITLE_SCHEMA
+        )
+        assert call["input"] == _grounded.title_prompt("Q: w\nA: x")
+        assert (title.text, title.input_tokens, title.cost_usd) == (
+            "Watchdog reset",
+            60,
+            0.0002,
+        )
+
+
 class TestQuery:
     def test_query_runs_the_query_prompt_and_schema(self, runner) -> None:
         runner.stdout = json.dumps(

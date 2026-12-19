@@ -10,9 +10,18 @@ writes no answer, so it has no chat.
 
 A call can carry a command of a chat in place of a question, as a
 person types it in every other chat front end: ``/retry``, ``/edit``,
-``/more``, ``/model``, ``/type``, ``/label``, and ``/under``. Each runs
-through the function of ``conversation.py`` or of the ``Chat`` use case
-that the other front ends call.
+``/more``, ``/model``, ``/type``, ``/label``, ``/under``, ``/pin``,
+``/unpin``, ``/why``, and ``/fork``. Each runs through the function of
+``conversation.py`` or of the ``Chat`` use case that the other front
+ends call. Source N of ``/pin`` and ``/why`` is the source that the
+last reply of the tool marks ``[N]``.
+
+The tool takes no ``/export``: a host reads a kept chat in full through
+the ``chats`` tool, and writes it where it wants, so the server writes
+no file that a call names. ``/new``, ``/chats``, and ``/resume`` are no
+commands of the tool either: a call with no ``chat`` starts a chat, the
+``chats`` tool lists them, and a call with the id of a kept chat goes on
+with it.
 """
 
 import threading
@@ -21,19 +30,26 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
-from ish.application.answer import Answer, AnswerStep
+from ish.application.answer import Answer, AnswerStep, Reason
 from ish.application.chat import Chat, Models, Reading, Turn
 from ish.application.ports.chat_store import StoredChat
+from ish.domain.chunk import Chunk
 from ish.interfaces.conversation import (
     NEW,
     REPLACING,
     SAME,
     STEERING,
     command_of,
+    fork,
+    forked_line,
+    pin,
     standing,
     start_chat,
     steer,
+    unpin,
+    why,
 )
+from ish.interfaces.format import format_chat
 from ish.interfaces.python.session import Session
 
 # The chats one host keeps. A chat past this count is the one used
@@ -47,8 +63,21 @@ MORE_OF_A_KEPT_CHAT = (
     "Ask a question with this 'chat' to go on."
 )
 
+# The commands that pin a source, which a question can follow, as it can
+# follow a command that steers.
+PINNING = ("/pin", "/unpin")
+
+# The commands about the chat itself, which take no question.
+ABOUT_THE_CHAT = ("/why", "/fork")
+
 # The commands the 'command' argument takes.
-COMMANDS = (*REPLACING, "/more", *STEERING)
+COMMANDS = (*REPLACING, "/more", *STEERING, *PINNING, *ABOUT_THE_CHAT)
+
+# What the tool says to /export.
+NO_EXPORT = (
+    "The chat tool takes no /export. Read the chat in full with the 'chats' "
+    "tool and its 'chat', and write it where you want."
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,7 +90,8 @@ class Outcome:
     it in *standing*, and the *steps* of its answer. A command that
     steers gives the line *said* and no turn, and ``/model`` gives the
     *models* too. ``/edit`` with no question gives the *question* to
-    change, and no turn.
+    change, and no turn. ``/why`` gives the *reasons* of the last
+    answer, and *numbers*, the number of each cited source in its reply.
     """
 
     chat: str
@@ -72,6 +102,8 @@ class Outcome:
     standing: str = NEW
     steps: tuple[AnswerStep, ...] = ()
     models: Models | None = None
+    reasons: tuple[Reason, ...] = ()
+    numbers: tuple[Chunk, ...] = ()
 
 
 class _Held:
@@ -83,13 +115,25 @@ class _Held:
         brief: bool,
         named: str,
         kept: StoredChat | None = None,
+        like: Chat | None = None,
     ) -> None:
+        """Hold a chat on *session*, which goes on with *kept* when given.
+
+        The chat takes the filters, the pins, and the model of *like*.
+        """
         self.session = session
         self.narrowing: dict[str, Any] = {}
         # The steps of the answer of the call under way.
         self.steps: list[AnswerStep] = []
         self.chat = start_chat(
-            session, self._ask, brief=brief, kept=kept, conversation=named
+            session,
+            self._ask,
+            brief=brief,
+            kept=kept,
+            conversation=named,
+            filters=like.filters if like else None,
+            model=like.model if like else "",
+            pins=like.pins if like else (),
         )
 
     def _ask(self, asked: str, reading: Reading, short: bool) -> Answer:
@@ -101,16 +145,40 @@ class _Held:
             **reading.narrowed(self.narrowing),
         )
 
+    def cited(self) -> list[Chunk]:
+        """Return the sources of the last reply of the tool, by their number.
+
+        The reply numbers them as ``chat_result()`` writes the turn, so
+        ``/pin N`` and ``/why`` name the source that the reply marks
+        ``[N]``.
+        """
+        last = self.chat.last
+        if last is None:
+            return []
+        _text, cited = format_chat(
+            last.answer,
+            last.question,
+            self.session.link,
+            brief=last.brief,
+            kind_of=self.session.kind_of,
+            files=self.session.files,
+            sources=False,
+        )
+        return cited
+
 
 def _command(arguments: Mapping[str, Any]) -> tuple[str, str]:
     """Return the command of a call and its value, or two empty texts.
 
-    Raise ``ValueError`` for a command that no chat knows.
+    Raise ``ValueError`` for a command that no chat knows, and for
+    ``/export``, which the tool does not take.
     """
     line = str(arguments.get("command") or "").strip()
     if not line:
         return "", ""
     word, value = command_of(line)
+    if word == "/export":
+        raise ValueError(NO_EXPORT)
     if word not in COMMANDS:
         raise ValueError(
             f"{word} is no command of a chat. Use one of: {', '.join(COMMANDS)}."
@@ -126,6 +194,13 @@ def _steered(chat: Chat, word: str, value: str) -> tuple[str, Models | None]:
     """
     said = steer(chat, word, value)
     return said, chat.models() if word == "/model" else None
+
+
+def _pinned(held: _Held, word: str, value: str) -> str:
+    """Run ``/pin`` or ``/unpin`` on the chat *held*, and return its line."""
+    if word == "/unpin":
+        return unpin(held.chat)
+    return pin(held.chat, held.cited(), value, held.session.files)
 
 
 class Chats:
@@ -153,31 +228,35 @@ class Chats:
 
         With no ``chat`` in *arguments*, start a chat. With ``more``,
         write the full answer of the last question of the chat. With a
-        ``command``, run it as ``Outcome`` says. A command that steers
-        and a ``question`` run in turn: the command, then the answer, so
-        the answer uses what the command set. Pass *narrowing* to the
-        search of this turn, as keywords of ``ask``. Raise
+        ``command``, run it as ``Outcome`` says. A command that steers or
+        pins and a ``question`` run in turn: the command, then the
+        answer, so the answer uses what the command set. Pass *narrowing*
+        to the search of this turn, as keywords of ``ask``. Raise
         ``ValueError`` for a call that names no question, a chat that is
         not open, a chat of another tree, an unknown command, a command
-        with ``more``, a ``question`` with a command other than one
-        that steers or ``/edit``, a command about the last answer with
-        no chat, and ``more`` for a kept chat before it answers.
+        with ``more``, a ``question`` with a command other than one that
+        steers, one that pins, or ``/edit``, a command about the last
+        answer or the chat with no chat, and ``more`` for a kept chat
+        before it answers. Raise ``LookupError`` for ``/pin``, ``/why``,
+        and ``/fork`` before the chat has the turn they need.
         """
         word, value = _command(arguments)
         question = str(arguments.get("question") or "").strip()
         if word and arguments.get("more"):
             raise ValueError("Give 'more' or a 'command', not both.")
-        if word and question and word not in (*STEERING, "/edit"):
+        if word and question and word not in (*STEERING, *PINNING, "/edit"):
             raise ValueError(f"'{word}' takes no 'question'.")
         more = bool(arguments.get("more")) or word == "/more"
         named = str(arguments.get("chat") or "").strip()
-        about_the_last = more or word in REPLACING
+        about_the_last = more or word in (*REPLACING, *PINNING, *ABOUT_THE_CHAT)
         if about_the_last and not named:
             asked = "more" if more else word
             raise ValueError(f"'{asked}' needs the 'chat' of the question it is about.")
         steered = (word, value) if word in STEERING else None
         if steered is not None and not question:
             return self._steer(session, named, narrowing, *steered)
+        if word in ABOUT_THE_CHAT or (word in PINNING and not question):
+            return self._about(session, named, word, value)
         if not about_the_last and not question:
             raise ValueError("The 'question' argument is required.")
         if named:
@@ -191,6 +270,9 @@ class Chats:
         said, models = "", None
         if steered is not None:
             said, models = _steered(held.chat, *steered)
+            word, value = "", ""
+        elif word in PINNING:
+            said = _pinned(held, word, value)
             word, value = "", ""
         outcome = self._go_on(held, held.chat.id, more, word, value or question)
         if not named:
@@ -222,6 +304,27 @@ class Chats:
         else:
             turn, stands = chat.ask(text), NEW
         return Outcome(named, chat, turn, standing=stands, steps=tuple(held.steps))
+
+    def _about(self, session: Session, named: str, word: str, value: str) -> Outcome:
+        """Run ``/pin``, ``/unpin``, ``/why``, or ``/fork`` on the chat *named*.
+
+        ``/fork`` opens the new chat, under its own id, with the filters,
+        the pins, and the model of the chat it comes from.
+        """
+        held = self._open(named, session)
+        chat = held.chat
+        if word == "/why":
+            cited = held.cited()
+            said = why(chat, cited, session.files, session.kind_of)
+            return Outcome(
+                named, chat, said=said, reasons=chat.why(), numbers=tuple(cited)
+            )
+        if word == "/fork":
+            kept = fork(session, chat, value)
+            forked = _Held(session, chat.brief, kept.id, kept, like=chat)
+            self._keep(forked)
+            return Outcome(kept.id, forked.chat, said=forked_line(kept))
+        return Outcome(named, chat, said=_pinned(held, word, value))
 
     def _steer(
         self,
