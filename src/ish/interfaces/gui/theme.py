@@ -951,10 +951,72 @@ body.ish-remote .ish-query.q-field--outlined.q-field--highlighted
 .ish-preview-code .{CODE_CLASS} .hll {{ display: block; }}
 /* The keys of Search at the right of the status line. */
 .ish-keybar {{ gap: 12px; font-size: 12px; color: var(--ish-muted); flex: 0 0 auto; }}
-@media (max-width: 1000px) {{ .ish-keybar {{ display: none; }} }}
+/* The status needs the room first. The bar of six keys takes about
+   500 px, so it shows from a width where the status still fits. */
+@media (max-width: 1080px) {{ .ish-keybar {{ display: none; }} }}
 .ish-keys {{ min-width: 360px; }}
 .q-btn.ish-search-all {{ font-size: 12px; color: var(--ish-primary); }}
 .ish-remote .q-btn.ish-search-all {{ color: var(--ish-secondary); }}
+
+/* The command palette: a field, the actions by group, and the keys. It
+   sits near the top, as wide as a line of a list reads well. */
+body .q-card.ish-palette {{
+  width: min(640px, calc(100vw - 32px)); max-width: none; padding: 0; gap: 0;
+  border-radius: 16px; overflow: hidden; align-self: flex-start;
+  margin-top: 10vh;
+}}
+.ish-palette-head {{
+  height: 58px; padding: 0 18px; gap: 12px;
+  border-bottom: 1px solid var(--ish-divider);
+}}
+.ish-palette-field .q-field__native {{ font-size: 17px; }}
+.q-btn.ish-palette-close {{ min-height: 0; padding: 0 6px; font-weight: 400; }}
+.ish-palette-list {{
+  max-height: min(470px, 60vh); overflow-y: auto; padding: 8px; flex: none;
+}}
+.ish-palette-group {{ padding: 10px 12px 6px; font-size: 11px; }}
+/* A column of NiceGUI lines its children up at the start. A line spans
+   the list, and cuts a long text rather than widen it. */
+.ish-palette-row {{
+  align-self: stretch; min-width: 0;
+  display: flex; align-items: center; gap: 12px; padding: 10px 12px;
+  border-radius: 10px; cursor: pointer;
+}}
+.ish-palette-row:hover {{ background: var(--ish-chip); }}
+.ish-palette-row.ish-selected:hover {{ background: var(--ish-primary-tint); }}
+.ish-remote .ish-palette-row.ish-selected:hover {{
+  background: var(--ish-secondary-tint);
+}}
+.ish-palette-icon {{
+  width: 30px; height: 30px; border-radius: 8px; flex: none;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--ish-chip); color: var(--ish-muted);
+}}
+.ish-palette-icon .material-icons {{ font-size: 18px; }}
+.ish-selected .ish-palette-icon {{
+  background: var(--ish-panel); color: var(--ish-primary);
+}}
+.ish-remote .ish-selected .ish-palette-icon {{ color: var(--ish-secondary); }}
+.ish-palette-icon.ish-palette-server,
+.ish-selected .ish-palette-icon.ish-palette-server {{
+  background: var(--ish-secondary-tint); color: var(--ish-secondary);
+}}
+.ish-palette-text {{ flex: 1 1 auto; min-width: 0; }}
+.ish-palette-title, .ish-palette-detail {{
+  display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}}
+.ish-palette-title {{ font-size: 14px; color: var(--ish-text); }}
+.ish-palette-title.ish-palette-name {{ font-weight: 500; }}
+.ish-palette-title.ish-palette-code {{ font-family: {CODE_FONT}; font-size: 13px; }}
+.ish-palette-title b {{ font-weight: 700; }}
+.ish-palette-detail {{ font-size: 12px; color: var(--ish-muted); }}
+.ish-palette-enter {{ display: none; }}
+.ish-selected .ish-palette-enter {{ display: inline-block; }}
+.ish-palette-foot {{
+  padding: 10px 16px; gap: 6px; font-size: 12px; color: var(--ish-muted);
+  background: var(--ish-background); border-top: 1px solid var(--ish-divider);
+}}
+.ish-palette-hint b {{ color: var(--ish-text); }}
 
 /* Chat: the kept chats on the page, the chat on the pane, and the
    sources of an answer on the page. */

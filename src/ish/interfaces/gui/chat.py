@@ -66,7 +66,7 @@ from ish.interfaces.format import (
     mark_citations,
     source_list,
 )
-from ish.interfaces.gui.home import Home, needs_login
+from ish.interfaces.gui.home import Home, dialog_open, needs_login, reveal
 from ish.interfaces.gui.theme import CODE_CLASS
 from ish.interfaces.results import lines_of
 from ish.interfaces.worker import DaemonWorker
@@ -183,14 +183,6 @@ QUOTE_CLICK = """() => {
   if (button) button.classList.remove("ish-shown");
   emit(window.ishQuote || "");
 }"""
-
-# Keep the selected source in view in the panel.
-REVEAL_SCRIPT = """
-(() => {
-  const card = getHtmlElement(ID);
-  if (card) card.scrollIntoView({block: "nearest"});
-})();
-"""
 
 # Mark the chips of one answer that cite the selected source.
 MARK_SCRIPT = """
@@ -1048,7 +1040,8 @@ class ChatView:
                 self._open_card(listed)
         card._props["aria-label"] = listed.tip
         if on:
-            card.client.run_javascript(REVEAL_SCRIPT.replace("ID", str(card.id)))
+            # Keep the selected source in view in the panel.
+            reveal(card)
 
     def _open_card(self, listed: Listed) -> None:
         """Show the text of the selected source, and a button that opens it."""
@@ -1099,8 +1092,7 @@ class ChatView:
             return
         if not (event.modifiers.ctrl and event.key.name == "n"):
             return
-        elements = self.keys.client.elements.values()
-        if any(isinstance(e, ui.dialog) and e.value for e in elements):
+        if dialog_open(self.keys.client):
             return
         self.new_chat()
 

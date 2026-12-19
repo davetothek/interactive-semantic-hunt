@@ -1094,6 +1094,10 @@ A click on the pill opens Trees. The status bar then names the tree the
 views read. Click the name for the folder picker, the trees opened last,
 or a path to type.
 
+`ctrl+k` opens the command palette from every view, also from a text
+field. On macOS, `cmd+k` opens it, and `ctrl+k` keeps its own work in
+a text field. See [the command palette](#the-command-palette).
+
 The window opens a result in the default application of the system, at
 no line. Set `editor` to open it with a command of your own. ish fills
 in `{file}` and `{line}`. The chat, `/open N`, and `o N` after an answer
@@ -1206,6 +1210,7 @@ first keys, and `?` shows them all:
 | Enter, `o` | Open the marked result. Enter does it in the query too. |
 | `y` | Copy the path and line of the marked result. |
 | `alt+p` | Show or hide the preview, as in the picker. |
+| `ctrl+k` | Open the [command palette](#the-command-palette). On macOS, `cmd+k`. |
 | Tab, Shift+Tab | Go to the next or the last control. In the query, Tab finishes a filter word whose key you wrote, such as `type:co`, when there is something to finish. |
 | Esc | Leave the query. |
 | `?` | Show every key. A key moves nothing while a dialog is open. |
@@ -1236,6 +1241,53 @@ first, with their numbers, then the ones the model read and did not
 cite. A source that no earlier answer of the chat read is marked new.
 A click on a source shows its text, and Open opens it in the editor. A
 link in an answer shows as text, so no click leads the window away.
+
+### The command palette
+
+`ctrl+k`, or `cmd+k` on macOS, opens one field for every action of the
+window. The palette lists three groups:
+
+- **Open a tree**: the trees opened last, the open tree first, then the
+  trees that `serve_trees` names, as Trees lists them, then the server
+  that `remote` names. A tree of this machine opens as a click in Trees
+  opens it. The open tree reads this machine again when the window
+  reads the server. The server reads the server, as the switch does.
+  The side the window reads already changes nothing, so a chat goes on.
+- **Commands**: search the server or this machine, refresh this tree,
+  add a tree, show the status of each tree, start a new chat, and use
+  the theme of the system, the dark theme, or the light theme. Each
+  command does what its button or key does. Refresh nudges the `ish
+  serve` that keeps the tree, as the Refresh of Trees does. On the
+  server, the command reads the status of the server again, because the
+  index of a server is the server's to refresh. New chat shows Chat, as
+  `ctrl+n` in Chat does.
+- **Recent searches**: the queries searched last of the side the window
+  reads. A query searches again in Search, with its chips.
+
+Type to narrow the list. A word finds an action when it starts a word
+of its name, of the line below the name, or of its group. A run of
+letters and a run of digits are words of their own. So `tree` finds
+each tree and each command that names a tree, `sem` finds
+`interactive-semantic-hunt`, and `1.2` finds `v1.2.3`. Case and accents
+do not count: `cafe` finds `café`, and `strasse` finds `Straße`. In a
+group, an action whose name holds each word comes before one that holds
+a word in the line below its name, such as its folder. The part of a
+name that a word finds shows in bold. Two prefixes keep one group:
+
+| Prefix | What the palette shows |
+|---|---|
+| `>` | The commands alone, such as `>refresh`. |
+| `@` | The trees alone, such as `@docs`. |
+
+| Key | What it does |
+|---|---|
+| `↓`, `↑`, `ctrl+n`, `ctrl+p` | Move the mark. |
+| Enter | Run the marked action. A click runs an action too. |
+| Tab, Shift+Tab | Go to the next or the last control of the palette. |
+| Esc | Close the palette, and give the focus back. |
+
+A key of the view behind does nothing while the palette shows. The
+palette does not open over another dialog, or in the setup.
 
 ## Set up ish
 

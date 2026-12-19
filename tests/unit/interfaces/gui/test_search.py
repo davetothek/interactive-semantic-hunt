@@ -844,6 +844,24 @@ class TestRecentQueries:
 
 
 class TestTheSwitch:
+    def test_a_click_on_the_side_read_already_keeps_the_chat(
+        self, tmp_path: Path
+    ) -> None:
+        """A click on the side the window read started the chat again."""
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            window.chat_view._title = "a chat in progress"
+            user.find(marker="side-local").click()
+            assert window.chat_view._title == "a chat in progress"
+            user.find(marker="side-server").click()
+            assert window.remote_on
+            window.chat_view._title = "a chat of the server"
+            user.find(marker="side-server").click()
+            assert window.chat_view._title == "a chat of the server"
+
+        simulate(with_server(), test, tmp_path, connect=FakeRemote)
+
     def test_the_server_half_names_the_host_of_the_server(self) -> None:
         assert search.server_name("https://ish.example.com/mcp") == "ish.example.com"
         assert search.server_name("ish.example.com") == "ish.example.com"

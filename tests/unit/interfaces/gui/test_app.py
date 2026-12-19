@@ -1947,6 +1947,27 @@ class TestChooseTree:
 
         simulate(session, test, tmp_path, open_session=self.opener(made))
 
+    def test_the_tree_open_now_in_the_menu_of_the_server_reads_this_machine(
+        self, tmp_path: Path
+    ) -> None:
+        """On the server, the menu of the place offered the open tree for nothing."""
+        session = FakeSession(settings=with_server().settings)
+        session.path = tmp_path
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            with user:
+                window.set_remote(True)
+            user.find(marker="place-tree").click()
+            for _ in range(100):
+                if not window.remote_on:
+                    break
+                await asyncio.sleep(0.02)
+            assert not window.remote_on
+            assert window.session is session
+
+        simulate(session, test, tmp_path, connect=FakeRemote)
+
     def test_a_tree_that_cannot_open_says_why(self, tmp_path: Path) -> None:
         def refuse(tree: Path) -> FakeSession:
             raise RuntimeError("locked")
