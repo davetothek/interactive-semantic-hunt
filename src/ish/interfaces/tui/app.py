@@ -7,15 +7,12 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, ClassVar
 
-from rich.segment import Segment
 from textual import events, work
-from textual.app import App, ComposeResult
+from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Container, Horizontal
 from textual.content import Content
 from textual.css.query import NoMatches
-from textual.strip import Strip
-from textual.widget import Widget
 from textual.widgets import Input, OptionList, Static
 from textual.widgets.option_list import Option
 
@@ -25,8 +22,19 @@ from ish.application.progress import Progress
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 from ish.interfaces import updates
-from ish.interfaces.format import display_path, lexer_of, symbol_of
+from ish.interfaces.format import display_path, format_selection, lexer_of, symbol_of
 from ish.interfaces.python.api import Ish
+from ish.interfaces.tui.frame import (
+    FRAME_CSS,
+    HERE,
+    WIDE,
+    Framed,
+    ModalInput,
+    ResultList,
+    StatusLine,
+    mode_part,
+    show_source,
+)
 from ish.interfaces.tui.rows import (
     Row,
     first_line,
@@ -36,99 +44,41 @@ from ish.interfaces.tui.rows import (
     kind_tag,
     lines_of,
     result_line,
-    spread,
 )
-from ish.interfaces.tui.source import Source
-from ish.interfaces.tui.theme import ThemeKeeper, register_themes, syntax_theme
 from ish.interfaces.worker import DaemonWorker
 
-# The width at which the results and the preview stand side by side. A
-# narrower terminal shows the results above the preview.
-WIDE = 120
+# The frame holds these three. The picker reads them here too.
+__all__ = ["WIDE", "IshApp", "ResultList", "StatusLine"]
+
+# The keys the picker answers under each keymap, for F1.
+PICKER_KEYS = (
+    ("enter", "open the highlighted result"),
+    ("up, down", "move"),
+    ("ctrl+n, ctrl+p", "move"),
+    ("ctrl+j, ctrl+k", "move"),
+    ("tab", "finish a filter word"),
+    ("ctrl+g", "group by file, or list flat"),
+    ("alt+p", "hide or show the preview"),
+    ("ctrl+c, ctrl+q", "quit"),
+)
+PICKER_STANDARD_KEYS = (("esc", "quit"),)
+PICKER_VIM_KEYS = (
+    ("j, k", "move"),
+    ("gg, G", "the first or the last result"),
+    ("ctrl+d, ctrl+u", "move half a page"),
+    ("J, K", "scroll the preview"),
+    ("]f, [f", "the next or the previous file"),
+    ("o", "open the highlighted result"),
+    ("yy", "copy path:line"),
+)
 
 
-class StatusLine(Widget):
-    """One line with a part at each end, laid out at the width it gets."""
-
-    DEFAULT_CSS = """
-    StatusLine { height: 1; }
-    """
-
-    def __init__(self, *, id: str | None = None) -> None:
-        super().__init__(id=id)
-        self.left = Content("")
-        self.right = Content("")
-
-    def show(self, left: Content, right: Content) -> None:
-        """Show *left* at the left end and *right* at the right end."""
-        self.left = left
-        self.right = right
-        self.refresh()
-
-    def render(self) -> Content:
-        return spread(self.left, self.right, self.size.width)
-
-
-class ResultList(OptionList):
-    """The result list, with a bar at the left of the highlighted row.
-
-    Each row starts with one blank cell for the bar. The bar marks the
-    row in a theme whose highlight is a faint tint.
-    """
-
-    COMPONENT_CLASSES: ClassVar[set[str]] = {
-        *OptionList.COMPONENT_CLASSES,
-        "result-list--bar",
-    }
-
-    DEFAULT_CSS = """
-    ResultList > .result-list--bar {
-        color: $accent;
-        background: $block-cursor-background;
-    }
-    """
-
-    def render_line(self, y: int) -> Strip:
-        line = super().render_line(y)
-        # Every row of this list is one line high.
-        if self.highlighted is None or self.scroll_offset.y + y != self.highlighted:
-            return line
-        bar = Strip([Segment("▌", self.get_component_rich_style("result-list--bar"))])
-        return Strip.join([bar, line.crop(1)])
-
-
-class IshApp(App[Match | None]):
+class IshApp(Framed[Match | None]):
     """Textual application for interactive semantic search."""
 
-    CSS = """
-    Screen {
-        layout: vertical;
-        background: $background;
-    }
-    #status {
-        padding: 0 1;
-    }
-    #search-box {
-        height: 3;
-        border: round $accent;
-        border-title-color: $accent;
-        border-title-style: bold;
-        border-subtitle-color: $text-muted;
-        padding: 0 1;
-    }
-    #prompt {
-        width: 2;
-        color: $accent;
-        text-style: bold;
-    }
-    #search-input, #search-input:focus {
-        width: 1fr;
-        height: 1;
-        border: none;
-        padding: 0;
-        background: $background;
-        background-tint: $background 0%;
-    }
+    CSS = (
+        FRAME_CSS
+        + """
     #filters {
         width: auto;
         padding: 0 1;
@@ -147,69 +97,45 @@ class IshApp(App[Match | None]):
         width: 1fr;
         max-height: 100%;
         padding: 0;
-        border: round $border-blurred;
-        border-title-color: $foreground;
-        border-title-style: bold;
-        border-subtitle-color: $text-muted;
-        background: $background;
-        background-tint: $background 0%;
-        scrollbar-size-vertical: 1;
     }
     #main.wide #results-list {
         width: 40%;
     }
-    /* The query field keeps the focus, so the list is never focused, and
-       an ANSI theme draws the highlight of a list without focus in the
-       colors of every other row. Draw it as the focused cursor. */
-    #results-list > .option-list--option-highlighted {
-        color: $block-cursor-foreground;
-        background: $block-cursor-background;
-        text-style: $block-cursor-text-style;
-    }
-    #results-list > .option-list--option-disabled {
-        color: $foreground;
-    }
     #preview-pane {
         width: 1fr;
         height: 1fr;
-        border: round $border-blurred;
-        border-title-color: $foreground;
-        border-title-style: bold;
-        border-subtitle-color: $text-muted;
         padding: 0 1;
-        background: $background;
         overflow-y: auto;
-        scrollbar-size-vertical: 1;
     }
     #preview-pane.hidden {
         display: none;
     }
-    #keys {
-        height: 1;
-        padding: 0 1;
-        text-wrap: nowrap;
-        text-overflow: ellipsis;
-    }
     """
+    )
 
-    # Textual binds ctrl+p to its command palette, which shadows the
-    # fzf-style "previous result" key and adds nothing to a picker.
-    ENABLE_COMMAND_PALETTE = False
+    FIELD = "#search-input"
+    PREVIEW = "#preview-pane"
+    KEY_HELP = PICKER_KEYS
+    STANDARD_HELP = PICKER_STANDARD_KEYS
+    VIM_HELP = PICKER_VIM_KEYS
 
     # Keep the query field focused while these keys drive the result list,
     # so the user never has to leave the input to choose a result.
-    BINDINGS = [
-        ("escape", "quit", "Quit"),
+    BINDINGS: ClassVar = [
+        # Esc quits. Under the keymap vim it leaves the field for the
+        # normal mode, and quits from there.
+        ("escape", "escape", "Quit"),
         ("ctrl+c", "quit", "Quit"),
         ("ctrl+q", "quit", "Quit"),
         ("down", "move(1)", "Next"),
         ("up", "move(-1)", "Previous"),
         ("ctrl+n", "move(1)", "Next"),
         ("ctrl+p", "move(-1)", "Previous"),
-        # Textual keeps its own theme switcher on the command palette,
-        # which this picker turns off. Without a key here there is no
-        # way to change theme while it runs.
-        ("ctrl+t", "cycle_theme", "Theme"),
+        # Priority, because the query field deletes to its end with
+        # ctrl+k. A terminal sends ctrl+j as a line feed, which Textual
+        # reads as ctrl+j, and Enter as a carriage return.
+        Binding("ctrl+j", "move(1)", "Next", priority=True),
+        Binding("ctrl+k", "move(-1)", "Previous", priority=True),
         ("ctrl+g", "group", "Group"),
         # Show or hide the preview. ctrl+v stays with the query field,
         # which cuts and pastes with it.
@@ -238,23 +164,14 @@ class IshApp(App[Match | None]):
         is the config file the command line named, which the settings
         read in place of the files of the tree.
         """
-        super().__init__()
-        register_themes(self)
+        super().__init__(session.settings, root_path, theme=theme, config=config)
         # The session resolves filters, opens the index, and answers.
         # This interface only draws and asks.
         self.session = session
         self.root_path = root_path
         self.limit = limit
         self.debounce = debounce_ms / 1000
-        # Take the theme at mount, not here. The app has no screen yet,
-        # and a name nobody registered must reach the user.
-        self._wanted_theme = theme
-        self._themes = ThemeKeeper(self, root_path, named=config)
-        # Why the theme could not be kept, for the caller to show after
-        # the picker has left the screen.
-        self.theme_failure = ""
         self._find_update = find_update
-        self._kind_style = session.settings.tui_kind_style
         self._kinds, self._wrong_kinds = kind_overrides(session.settings.tui_kinds)
         # Which search is the current one. A cancelled task cannot stop
         # the thread it already handed work to, so the thread asks.
@@ -284,10 +201,12 @@ class IshApp(App[Match | None]):
         self._rows: list[int | None] = []
         # Whether the terminal is wide enough for the panes side by side.
         self._wide = False
-        # Grouped by file or flat, as the person chose with ctrl+g. None
+        # Grouped by file or flat, as the settings or ctrl+g chose. None
         # follows the width: grouped when wide, flat when narrow.
-        self._grouped: bool | None = None
-        self._preview_shown = True
+        self._grouped: bool | None = {"grouped": True, "flat": False}.get(
+            self.start_group
+        )
+        self._preview_shown = self.start_preview
         # What the status line says of the index.
         self._state = Content.styled("opening the index", "$text-muted")
 
@@ -299,16 +218,16 @@ class IshApp(App[Match | None]):
     def compose(self) -> ComposeResult:
         """Create child widgets for the app."""
         yield StatusLine(id="status")
-        with Horizontal(id="search-box"):
-            yield Static("❯", id="prompt")
-            yield Input(
+        with Horizontal(id="search-box", classes="field"):
+            yield Static(self.modes.glyph, id="prompt")
+            yield ModalInput(
                 placeholder="Search, or narrow with lang:cpp type:doc under:/src/",
                 id="search-input",
             )
             yield Static("", id="filters")
         with Container(id="main"):
-            yield ResultList(id="results-list")
-            yield Static("Opening the index...", id="preview-pane")
+            yield ResultList(id="results-list", classes="box")
+            yield Static("Opening the index...", id="preview-pane", classes="box")
         yield Static("", id="keys")
 
     def on_mount(self) -> None:
@@ -318,13 +237,13 @@ class IshApp(App[Match | None]):
         large tree takes most of a second, and a field that cannot be
         typed into reads as an interface that has not started.
         """
-        self._take_theme(self._wanted_theme)
-        self._themes.start()
+        self.take_theme()
         self.query_one("#search-box").border_title = "Search"
+        self.query_one("#preview-pane").set_class(not self._preview_shown, "hidden")
         self.query_one(ResultList).border_title = "Results"
         self.query_one("#filters").display = False
         self._fit(self.size.width)
-        self._show_state()
+        self.show_status()
         if self._wrong_kinds:
             self.notify(
                 f"tui_kinds takes kind=tag, not {', '.join(self._wrong_kinds)}",
@@ -353,8 +272,8 @@ class IshApp(App[Match | None]):
             self._wide = wide
             if self._grouped is None and self._current_results:
                 self._show_rows(self._highlighted_result())
-        self._show_keys()
-        self._show_state()
+        self.show_keys()
+        self.show_status()
 
     @property
     def grouped(self) -> bool:
@@ -368,20 +287,6 @@ class IshApp(App[Match | None]):
             self.call_from_thread(
                 self.notify, updates.notice(found), title="Update", timeout=10
             )
-
-    def _take_theme(self, name: str) -> None:
-        """Draw in the theme the settings name.
-
-        Keep the default for an empty name. Report a name no theme
-        answers to, because a picker that silently ignores a setting
-        looks broken.
-        """
-        if not name:
-            return
-        if name not in self.available_themes:
-            self.notify(f"There is no theme named {name}", severity="warning")
-            return
-        self.theme = name
 
     def build_index(self) -> None:
         """Scan and embed the directory on a thread that never blocks exit."""
@@ -446,11 +351,11 @@ class IshApp(App[Match | None]):
         a chunk, and the status line alone says it.
         """
         self._state = Content.styled(f"{message}…", "$warning")
-        self._show_state()
+        self.show_status()
         if not self._current_results:
             self._say(f"{message}...")
 
-    def _show_state(self) -> None:
+    def show_status(self) -> None:
         """Write the status line: the tree, the state of its index, and the place."""
         try:
             line = self.query_one(StatusLine)
@@ -463,33 +368,37 @@ class IshApp(App[Match | None]):
         # Two cells keep the parts apart when the left one is cut.
         right = Content.assemble(
             "  ",
+            *mode_part(self.modes),
             self._state,
             ("  ·  ", "$text-disabled"),
-            ("this machine", "$accent"),
+            (HERE, "$accent"),
         )
         line.show(Content.assemble(*left), right)
 
-    def _show_keys(self) -> None:
+    def show_keys(self) -> None:
         """Write the key bar: each key the picker answers, and what it does now."""
-        try:
-            bar = self.query_one("#keys", Static)
-        except NoMatches:
-            return
-        keys = [
-            ("enter", "open"),
-            ("tab", "complete"),
-            ("^g", "flat" if self.grouped else "group"),
-            ("alt+p", "hide preview" if self._preview_shown else "preview"),
-            ("^t", "theme"),
-            ("esc", "quit"),
-        ]
-        parts: list[tuple[str, str] | str] = []
-        for key, does in keys:
-            parts += [(key, "bold $accent"), (f" {does}  ", "$text-muted")]
-        bar.update(Content.assemble(*parts).rstrip())
-        self.query_one(ResultList).border_subtitle = (
-            "^g flat list" if self.grouped else "^g group by file"
-        )
+        results = self.query_one(ResultList)
+        results.border_subtitle = "^g flat list" if self.grouped else "^g group by file"
+        if self.modes.normal:
+            keys = [
+                ("j/k", "move"),
+                ("o", "open"),
+                ("yy", "copy"),
+                ("]f", "next file"),
+                ("i", "insert"),
+                ("?", "keys"),
+                ("q", "quit"),
+            ]
+        else:
+            keys = [
+                ("enter", "open"),
+                ("^g", "flat" if self.grouped else "group"),
+                ("alt+p", "hide preview" if self._preview_shown else "preview"),
+                ("^t", "theme"),
+                ("f1 ^/", "keys"),
+                ("esc", "normal" if self.modes.vim else "quit"),
+            ]
+        self.key_bar(keys)
 
     def _show_count(self, text: str) -> None:
         """Write *text*, the count and time of a search, on the query box."""
@@ -544,7 +453,7 @@ class IshApp(App[Match | None]):
             if partial
             else Content.assemble(("up to date", "$success"), (count, "$text-muted"))
         )
-        self._show_state()
+        self.show_status()
         typed = self.query_one(Input).value
         if typed.strip():
             # Something was typed while the index opened. Answer it.
@@ -556,13 +465,13 @@ class IshApp(App[Match | None]):
     def _on_no_index(self, missing: str | None) -> None:
         """Say that the tree has no index, and how to make one."""
         self._state = Content.styled("no index", "$warning")
-        self._show_state()
+        self.show_status()
         self._say(str(missing))
 
     def _on_index_error(self, error: str) -> None:
         """Called if background indexing fails."""
         self._state = Content.styled("index failed", "$error")
-        self._show_state()
+        self.show_status()
         self._say(f"Error building index:\n{error}")
 
     def _show_listing(self, chunks: Sequence[Chunk], described: str = "") -> None:
@@ -605,7 +514,7 @@ class IshApp(App[Match | None]):
 
     def _tag(self, chunk: Chunk) -> str:
         """Return the kind column of *chunk*, in the kind style of the settings."""
-        return kind_tag(chunk.kind, self._kind_style, self._kinds)
+        return kind_tag(chunk.kind, self.kind_style, self._kinds)
 
     def _shown(self, chunk: Chunk) -> Path:
         """Return the path of *chunk* as a person reads it.
@@ -702,21 +611,18 @@ class IshApp(App[Match | None]):
             if parsed
             else load_around(chunk, self.session.settings.encodings, self.session.files)
         )
-        pane.border_title = Content(f"{self._shown(chunk)}{chunk.location.render()}")
-        pane.border_subtitle = Content(
-            " ".join(
+        show_source(
+            self,
+            pane,
+            title=f"{self._shown(chunk)}{chunk.location.render()}",
+            subtitle=" ".join(
                 part for part in (self._tag(chunk).strip(), symbol_of(chunk)) if part
-            )
-        )
-        pane.update(
-            Source(
-                around.text,
-                lexer_of(chunk),
-                syntax_theme(self),
-                around.first,
-                around.marked,
-                tint=not self.current_theme.ansi,
-            )
+            ),
+            text=around.text,
+            lexer=lexer_of(chunk),
+            first=around.first,
+            marked=around.marked,
+            top=self.view_top(chunk),
         )
 
     @work(exclusive=True)
@@ -843,7 +749,7 @@ class IshApp(App[Match | None]):
     def action_group(self) -> None:
         """Show the results grouped by file, or as a flat list."""
         self._grouped = not self.grouped
-        self._show_keys()
+        self.show_keys()
         if self._current_results:
             self._show_rows(self._highlighted_result())
 
@@ -852,17 +758,106 @@ class IshApp(App[Match | None]):
         self._preview_shown = not self._preview_shown
         pane = self.query_one("#preview-pane")
         pane.set_class(not self._preview_shown, "hidden")
-        self._show_keys()
+        self.show_keys()
 
-    def action_cycle_theme(self) -> None:
-        """Draw in the next registered theme, and name it.
-
-        The picker keeps the theme as it ends, so the next picker and
-        chat start in it.
-        """
-        self._themes.step()
-        # The preview reads its colors as it is built, so build it again.
+    def redraw_preview(self) -> None:
+        """Draw the preview of the highlighted result again."""
         self._update_preview(self._highlighted_result() or 0)
+
+    def redraw_list(self) -> None:
+        """Draw the list again, in the kind style it has now."""
+        if self._current_results:
+            self._show_rows(self._highlighted_result())
+
+    def action_escape(self) -> None:
+        """Quit, or under the keymap vim, go from the insert to the normal mode.
+
+        Esc on the list, which a click focuses, gives the focus back to
+        the query, and quits nothing.
+        """
+        # In the normal mode the query takes Esc itself, and quits.
+        if self.modes.vim:
+            self.action_normal()
+        elif self.away_from_the_field():
+            self.query_one(ModalInput).focus()
+        else:
+            self.exit()
+
+    def action_top(self) -> None:
+        """Highlight the first result."""
+        self.action_move(-len(self._rows))
+
+    def action_bottom(self) -> None:
+        """Highlight the last result."""
+        self.action_move(len(self._rows))
+
+    def action_page(self, direction: int) -> None:
+        """Move the highlight half the height of the list."""
+        rows = max(1, self.query_one(ResultList).size.height // 2)
+        self.action_move(direction * rows)
+
+    def action_aside(self, direction: int) -> None:
+        """Move the view of the preview, as J and K of Vim do in the picker."""
+        self.action_preview(direction)
+
+    def action_file(self, direction: int) -> None:
+        """Highlight the first result of the next file, or of the previous one.
+
+        A grouped list shows each file once, so its next file is the next
+        group. A flat list shows a file again after another one, so its
+        next file is the next row of another file.
+        """
+        at = self._highlighted_result()
+        if at is None:
+            return
+        results = self._current_results
+        if self.grouped:
+            order = list(dict.fromkeys(match.chunk.path for match in results))
+            here = order.index(results[at].chunk.path)
+            wanted = order[max(0, min(len(order) - 1, here + direction))]
+            target = next(i for i, m in enumerate(results) if m.chunk.path == wanted)
+        else:
+            target = self._next_file(at, direction)
+        self._highlight(target)
+
+    def _next_file(self, at: int, direction: int) -> int:
+        """Return the first result of the run of another file past *at*.
+
+        Return *at* when no other file follows in *direction*.
+        """
+        results = self._current_results
+        path = results[at].chunk.path
+        index = at
+        while 0 <= index + direction < len(results):
+            index += direction
+            if results[index].chunk.path != path:
+                break
+        else:
+            return at
+        found = results[index].chunk.path
+        while direction < 0 and index > 0 and results[index - 1].chunk.path == found:
+            index -= 1
+        return index
+
+    def _highlight(self, index: int) -> None:
+        """Highlight the result at *index*, and preview it."""
+        row = self._rows.index(index)
+        self.query_one(ResultList).highlighted = row
+        if self.grouped:
+            self._show_heading(row)
+        self._update_preview(index)
+
+    def action_open(self) -> None:
+        """Choose the highlighted result."""
+        self._choose(self._highlighted_result())
+
+    def action_copy(self) -> None:
+        """Copy the path and the first line of the highlighted result."""
+        index = self._highlighted_result()
+        if index is None:
+            return
+        chunk = self._current_results[index].chunk
+        self.copy(format_selection(chunk, self.session.files), "path:line")
 
     def action_complete(self) -> None:
         """Finish the filter word the query ends in, and name the rest.
@@ -880,19 +875,6 @@ class IshApp(App[Match | None]):
         choices = self.session.candidates(grown)
         if choices:
             self.notify("  ".join(choices), title="Complete")
-
-    def exit(
-        self,
-        result: Match | None = None,
-        return_code: int = 0,
-        message: Any | None = None,
-    ) -> None:
-        """Keep the theme the person chose, then end the picker.
-
-        ``theme_failure`` then holds why the theme could not be kept.
-        """
-        self.theme_failure = self._themes.keep()
-        super().exit(result, return_code, message)
 
     def _choose(self, index: int | None) -> None:
         """Exit with the result at *index*, if there is one."""

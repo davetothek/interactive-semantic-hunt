@@ -1,0 +1,560 @@
+"""The frame the picker and the chat share, laid out for 80 columns.
+
+Both windows show a status line at the top, boxes with a title on the
+border, a field with a prompt, and a key bar at the bottom. Both read
+the keymap of the settings, keep the theme a person chose, show a list
+of keys on F1, and change their options on F2. A list of either window
+marks its highlighted row with a bar, and a source shows in one preview.
+"""
+
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any, ClassVar
+from urllib.parse import urlparse
+
+from rich.segment import Segment
+from textual import events
+from textual.app import App
+from textual.binding import Binding
+from textual.content import Content
+from textual.css.query import NoMatches
+from textual.screen import ModalScreen
+from textual.strip import Strip
+from textual.widget import Widget
+from textual.widgets import Input, OptionList, Static
+
+from ish.interfaces.tui.keymap import Modes
+from ish.interfaces.tui.rows import spread
+from ish.interfaces.tui.screens import ENDS, Choice, KeysScreen, SettingsScreen
+from ish.interfaces.tui.source import Source
+from ish.interfaces.tui.theme import OPTION as THEME_OPTION
+from ish.interfaces.tui.theme import ThemeKeeper, register_themes, syntax_theme
+from ish.settings import Settings, set_above_the_user
+
+# The width at which the panes of a window stand side by side. A
+# narrower terminal shows them one above the other.
+WIDE = 120
+
+# The place a window reads when it reads no server.
+HERE = "this machine"
+
+# The style of a box, a field, the status line, and the key bar.
+FRAME_CSS = """
+Screen {
+    layout: vertical;
+    background: $background;
+}
+#status {
+    padding: 0 1;
+}
+.box {
+    border: round $border-blurred;
+    border-title-color: $foreground;
+    border-title-style: bold;
+    border-subtitle-color: $text-muted;
+    background: $background;
+    background-tint: $background 0%;
+    scrollbar-size-vertical: 1;
+}
+.field {
+    height: 3;
+    border: round $accent;
+    border-title-color: $accent;
+    border-title-style: bold;
+    border-subtitle-color: $text-muted;
+    padding: 0 1;
+}
+#prompt {
+    width: 2;
+    color: $accent;
+    text-style: bold;
+}
+.field Input, .field Input:focus {
+    width: 1fr;
+    height: 1;
+    border: none;
+    padding: 0;
+    background: $background;
+    background-tint: $background 0%;
+}
+/* A list keeps no focus, and an ANSI theme draws the highlight of a list
+   without focus in the colors of every other row. Draw it as the focused
+   cursor. */
+ResultList > .option-list--option-highlighted {
+    color: $block-cursor-foreground;
+    background: $block-cursor-background;
+    text-style: $block-cursor-text-style;
+}
+ResultList > .option-list--option-disabled {
+    color: $foreground;
+}
+#keys {
+    height: 1;
+    padding: 0 1;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
+"""
+
+
+class StatusLine(Widget):
+    """One line with a part at each end, laid out at the width it gets."""
+
+    DEFAULT_CSS = """
+    StatusLine { height: 1; }
+    """
+
+    def __init__(self, *, id: str | None = None) -> None:
+        super().__init__(id=id)
+        self.left = Content("")
+        self.right = Content("")
+
+    def show(self, left: Content, right: Content) -> None:
+        """Show *left* at the left end and *right* at the right end."""
+        self.left = left
+        self.right = right
+        self.refresh()
+
+    def render(self) -> Content:
+        return spread(self.left, self.right, self.size.width)
+
+
+class ResultList(OptionList):
+    """A list with a bar at the left of the highlighted row.
+
+    Each row starts with one blank cell for the bar. The bar marks the
+    row in a theme whose highlight is a faint tint.
+    """
+
+    COMPONENT_CLASSES: ClassVar[set[str]] = {
+        *OptionList.COMPONENT_CLASSES,
+        "result-list--bar",
+    }
+
+    DEFAULT_CSS = """
+    ResultList > .result-list--bar {
+        color: $accent;
+        background: $block-cursor-background;
+    }
+    """
+
+    def render_line(self, y: int) -> Strip:
+        line = super().render_line(y)
+        # Every row of this list is one line high.
+        if self.highlighted is None or self.scroll_offset.y + y != self.highlighted:
+            return line
+        bar = Strip([Segment("▌", self.get_component_rich_style("result-list--bar"))])
+        return Strip.join([bar, line.crop(1)])
+
+
+def key_bar(keys: Sequence[tuple[str, str]]) -> Content:
+    """Return the key bar: each key in the accent, and what it does."""
+    parts: list[tuple[str, str] | str] = []
+    for key, does in keys:
+        parts += [(key, "bold $accent"), (f" {does}  ", "$text-muted")]
+    return Content.assemble(*parts).rstrip()
+
+
+def mode_part(modes: Modes) -> list[tuple[str, str] | str]:
+    """Return the mode of the field for the status line, or nothing."""
+    label = modes.label
+    if not label:
+        return []
+    return [(label, "bold $warning" if modes.normal else "$text-muted"), "  "]
+
+
+def side_of(place: str) -> str:
+    """Return the side a chat of *place* reads: this machine, or the server."""
+    if "://" not in place:
+        return HERE
+    return urlparse(place).hostname or place
+
+
+# The keys that pass the normal mode on to the bindings of the window.
+# Each other key that is no command is dropped, so the normal mode
+# never edits the field: no Backspace, Delete, ctrl+w, or paste.
+PASSING = frozenset(
+    {
+        "up",
+        "down",
+        "pageup",
+        "pagedown",
+        "enter",
+        "tab",
+        "shift+tab",
+        *(f"ctrl+{letter}" for letter in "cfgjklnopqst"),
+        "ctrl+underscore",
+        "ctrl+slash",
+    }
+)
+
+
+def passes(key: str) -> bool:
+    """Return True for a key that the normal mode gives to the window."""
+    function_key = key.startswith("f") and key[1:].isdigit()
+    return key in PASSING or key.startswith("alt+") or function_key
+
+
+class ModalInput(Input):
+    """The query or the question field, which reads the normal mode of Vim.
+
+    In the insert mode, and under the keymap ``standard``, the field
+    types each key as an Input does. In the normal mode a key is a
+    command: the field runs its action and types nothing. A key of
+    ``PASSING``, such as an arrow or Enter, goes on to the bindings of
+    the window, and the field drops every other key.
+    """
+
+    def _normal(self) -> "Framed | None":
+        """Return the window while it is in the normal mode, or None."""
+        app = self.app
+        return app if isinstance(app, Framed) and app.modes.normal else None
+
+    async def _on_key(self, event: events.Key) -> None:
+        app = self._normal()
+        if app is None:
+            return
+        action = app.modes.press(event.key, event.character)
+        if action is None and not app.modes.pending and passes(event.key):
+            return
+        event.stop()
+        event.prevent_default()
+        if action is not None:
+            await app.run_action(action)
+
+    def _on_paste(self, event: events.Paste) -> None:
+        # Textual calls the handler of Input after this one, unless the
+        # normal mode prevents it.
+        if self._normal() is not None:
+            event.stop()
+            event.prevent_default()
+
+
+class Framed[R](App[R]):
+    """A window of the TUI: its keymap, its theme, its keys, and its settings.
+
+    *tree* and *config* are where the settings came from. The window
+    keeps its theme and writes an option against them.
+    """
+
+    # Textual binds ctrl+p to its command palette, which shadows the
+    # fzf-style "previous result" key and adds nothing here.
+    ENABLE_COMMAND_PALETTE = False
+
+    BINDINGS: ClassVar = [
+        # Textual keeps its own theme switcher on the command palette,
+        # which these windows turn off. Without a key here there is no
+        # way to change theme while one runs.
+        ("ctrl+t", "cycle_theme", "Theme"),
+        ("f1", "keys", "Keys"),
+        # A second key for the keys, because GNOME Terminal and the
+        # terminal of VS Code keep F1. A terminal sends ctrl+/ as the
+        # byte 0x1f, which Textual reads as ctrl+underscore, and the
+        # keyboard protocol of kitty sends it as ctrl+slash.
+        ("ctrl+underscore", "keys", "Keys"),
+        ("ctrl+slash", "keys", "Keys"),
+        ("f2", "settings", "Settings"),
+        # Priority, so they scroll the preview from the field too.
+        Binding("alt+j", "preview(1)", "Preview down", priority=True),
+        Binding("alt+k", "preview(-1)", "Preview up", priority=True),
+    ]
+
+    # The keys of the window under every keymap, the keys of standard
+    # alone, and the keys of the normal mode of vim, for F1.
+    KEY_HELP: ClassVar[tuple[tuple[str, str], ...]] = ()
+    STANDARD_HELP: ClassVar[tuple[tuple[str, str], ...]] = ()
+    VIM_HELP: ClassVar[tuple[tuple[str, str], ...]] = ()
+
+    # The field of the window, and the pane of its preview.
+    FIELD: ClassVar[str] = ""
+    PREVIEW: ClassVar[str] = ""
+
+    def __init__(
+        self,
+        settings: Settings,
+        tree: Path,
+        *,
+        theme: str = "",
+        config: str | Path | None = None,
+        environ: Mapping[str, str] | None = None,
+    ) -> None:
+        super().__init__()
+        register_themes(self)
+        self.modes = Modes(settings.tui_keymap)
+        self.kind_style = settings.tui_kind_style
+        # The two options of the start. The window reads them as it
+        # starts, and F2 writes them for the next start.
+        self.start_preview = settings.tui_preview
+        self.start_group = settings.tui_group
+        self._tree = tree
+        self._config = config
+        self._environ = environ
+        # Take the theme at mount, not here. The app has no screen yet,
+        # and a name nobody registered must reach the user.
+        self._wanted_theme = theme
+        self._themes = ThemeKeeper(self, tree, named=config, environ=environ)
+        # Why the theme could not be kept, for the caller to show after
+        # the window has left the screen.
+        self.theme_failure = ""
+        # The chunk the preview shows, and how far down its view starts.
+        self._previewed: Any = None
+        self._preview_top = 0
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool:
+        """Run no action of the window while a screen of F1 or F2 is over it, but end.
+
+        A priority binding of the window, such as ctrl+j, acts on the
+        window behind the screen, which the person does not see. The
+        screen gets the key instead. ctrl+c and ctrl+q of the screen end
+        the window, as they do without it.
+        """
+        return action in ENDS or not isinstance(self.screen, ModalScreen)
+
+    def action_interrupt(self) -> None:
+        """End the window, as ctrl+c over a screen of F1 or F2 asks."""
+        self.exit()
+
+    def view_top(self, shown: object) -> int:
+        """Return the first line in view of the preview of *shown*.
+
+        Another chunk starts its view at the top.
+        """
+        if shown != self._previewed:
+            self._previewed = shown
+            self._preview_top = 0
+        return self._preview_top
+
+    def action_preview(self, direction: int) -> None:
+        """Move the view of the preview half its height down, or up."""
+        pane = self.query_one(self.PREVIEW, Static)
+        shown = pane.content
+        if not isinstance(shown, Source):
+            return
+        step = direction * max(1, pane.size.height // 2)
+        self._preview_top = max(0, min(shown.count - 1, shown.top + step))
+        self.redraw_preview()
+
+    def take_theme(self) -> None:
+        """Draw in the theme the settings name, and remember it.
+
+        Keep the default for an empty name. Report a name no theme
+        answers to, because a window that silently ignores a setting
+        looks broken.
+        """
+        name = self._wanted_theme
+        if name and name not in self.available_themes:
+            self.notify(f"There is no theme named {name}", severity="warning")
+        elif name:
+            self.theme = name
+        self._themes.start()
+
+    def exit(
+        self,
+        result: R | None = None,
+        return_code: int = 0,
+        message: Any | None = None,
+    ) -> None:
+        """Keep the theme the person chose, then end the window.
+
+        ``theme_failure`` then holds why the theme could not be kept.
+        """
+        self.theme_failure = self._themes.keep()
+        super().exit(result, return_code, message)
+
+    def action_cycle_theme(self) -> None:
+        """Draw in the next registered theme, and name it.
+
+        The window keeps the theme as it ends, so the next picker and
+        chat start in it. The preview reads its colors as it is built,
+        so build it again.
+        """
+        self._themes.step()
+        self.redraw_preview()
+
+    def setter(self, name: str) -> str | None:
+        """Return the source that sets option *name* over the file of the user."""
+        return set_above_the_user(
+            name, start=self._tree, named=self._config, environ=self._environ
+        )
+
+    def choices(self) -> list[Choice]:
+        """Return the options that F2 changes, each with its value now."""
+        from ish.interfaces.tui.keymap import KEYMAPS
+        from ish.interfaces.tui.rows import KIND_STYLES
+
+        rows = [
+            ("tui_theme", "Theme", tuple(sorted(self.available_themes)), self.theme),
+            ("tui_keymap", "Keymap", KEYMAPS, self.modes.keymap),
+            ("tui_kind_style", "Kind column", KIND_STYLES, self.kind_style),
+            ("tui_preview", "Preview at start", (True, False), self.start_preview),
+            ("tui_group", "Group at start", GROUPS, self.start_group),
+        ]
+        return [
+            Choice(name, title, values, value, self.setter(name))
+            for name, title, values, value in rows
+        ]
+
+    def write_option(self, name: str, value: object) -> str:
+        """Write *value* of option *name* to the file of the user, and take it.
+
+        Return why it was not written, or nothing. Import the writer
+        here. It loads tomlkit, which a window must not pay for at the
+        start.
+        """
+        from ish.interfaces import config_file
+        from ish.settings import ConfigError, user_config_path
+
+        try:
+            config_file.write(user_config_path(), name, value)
+        except (ConfigError, OSError) as exc:
+            return f"Cannot write {name}: {exc}"
+        self.take_option(name, value)
+        return ""
+
+    def take_option(self, name: str, value: Any) -> None:
+        """Use *value* of option *name* now, as far as it acts while the window runs."""
+        if name == THEME_OPTION:
+            self.theme = value
+            # The file holds it now, so the end of the window writes nothing.
+            self._themes.first = value
+            self.redraw_preview()
+        elif name == "tui_keymap":
+            self.modes.use(value)
+            self.show_mode()
+        elif name == "tui_kind_style":
+            self.kind_style = value
+            self.redraw_list()
+        elif name == "tui_preview":
+            self.start_preview = value
+        else:
+            self.start_group = value
+
+    def action_settings(self) -> None:
+        """Show the options of the TUI, to change one."""
+        from ish.settings import user_config_path
+
+        path = user_config_path()
+        try:
+            where = f"~/{path.relative_to(Path.home())}"
+        except ValueError:
+            where = str(path)
+        self.modes.pending = ""
+        self.push_screen(SettingsScreen(self.choices(), self.write_option, where))
+
+    def action_keys(self) -> None:
+        """Show each key of the window under its keymap."""
+        self.modes.pending = ""
+        self.push_screen(KeysScreen(self.key_help()))
+
+    def action_insert(self) -> None:
+        """Go back to the field, in the insert mode."""
+        self.modes.normal = False
+        self.show_mode()
+
+    def action_normal(self) -> None:
+        """Go to the normal mode of Vim, in the field, from any widget.
+
+        The field reads the keys of the normal mode, so it takes the
+        focus from a list or the filters.
+        """
+        self.modes.normal = True
+        self.query_one(self.FIELD, Input).focus()
+        self.show_mode()
+
+    def away_from_the_field(self) -> bool:
+        """Return True when a widget other than the field has the focus."""
+        return self.focused is not self.query_one(self.FIELD, Input)
+
+    def show_mode(self) -> None:
+        """Show the mode in the prompt, the status line, and the key bar."""
+        self.query_one("#prompt", Static).update(self.modes.glyph)
+        self.show_status()
+        self.show_keys()
+
+    def copy(self, text: str, what: str) -> None:
+        """Copy *text* to the clipboard of the terminal, and say what it was."""
+        self.copy_to_clipboard(text)
+        self.notify(f"Copied {what}")
+
+    def key_bar(self, keys: Sequence[tuple[str, str]]) -> None:
+        """Write *keys* in the key bar, while the window has one."""
+        try:
+            bar = self.query_one("#keys", Static)
+        except NoMatches:
+            return
+        bar.update(key_bar(keys))
+
+    def show_status(self) -> None:
+        """Write the status line."""
+        ...
+
+    def show_keys(self) -> None:
+        """Write the key bar."""
+        ...
+
+    def key_help(self) -> list[tuple[str, str]]:
+        """Return each key of the window under its keymap, and what it does, for F1."""
+        keys = [*self.KEY_HELP, *SHARED_KEYS]
+        if self.modes.vim:
+            return [*keys, *VIM_KEYS, *self.VIM_HELP]
+        return [*keys, *self.STANDARD_HELP]
+
+    def redraw_preview(self) -> None:
+        """Draw the preview again, in the colors of the theme."""
+        ...
+
+    def redraw_list(self) -> None:
+        """Draw the list again, in the kind style."""
+        ...
+
+
+# How the picker lists the results at the start.
+GROUPS = ("auto", "grouped", "flat")
+
+
+def show_source(
+    app: App,
+    pane: Static,
+    *,
+    title: str,
+    subtitle: str,
+    text: str,
+    lexer: str,
+    first: int,
+    marked: range = range(0),
+    top: int = 0,
+) -> None:
+    """Show *text* in *pane*, from line *first*, with the lines of *marked* marked.
+
+    The border of the pane names the source. The picker and the chat
+    show a source this way, in the colors of the theme. The view starts
+    *top* lines down.
+    """
+    pane.border_title = Content(title)
+    pane.border_subtitle = Content(subtitle) if subtitle else None
+    pane.update(
+        Source(
+            text,
+            lexer,
+            syntax_theme(app),
+            first,
+            marked,
+            tint=not app.current_theme.ansi,
+            top=top,
+        )
+    )
+
+
+# The keys both windows share, under each keymap.
+SHARED_KEYS = (
+    ("alt+j, alt+k", "move the view of the preview"),
+    ("ctrl+t", "the next theme"),
+    ("f1, ctrl+/", "these keys"),
+    ("f2", "settings"),
+)
+VIM_KEYS = (
+    ("esc", "the normal mode, from the field"),
+    ("i a /", "back to the field"),
+    ("q, esc", "quit, in the normal mode"),
+    ("?", "these keys, in the normal mode"),
+)
