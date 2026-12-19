@@ -1,33 +1,121 @@
-"""Choose the editor that opens a result at its line, and start it.
+"""Choose the program that opens a source at its line, and start it.
 
-The GUI and the chat of the TUI open a result through this module.
+Every interface that opens a source asks ``launch``: the CLI for ``o N``
+after an answer and for ``/open N`` of the line chat, the chat of the
+TUI, and the GUI. ``copies.opening`` says where a source opens, and
+``launch`` says which program opens it there.
 
 The ``editor`` setting is empty, or a command with ``{file}`` and
-``{line}``. Empty opens the file in the default application of the
-system, without the line. A command opens it as the person says, such
-as ``code -g {file}:{line}``, or a script of their own that finds the
-editor they have open.
+``{line}``, such as ``code -g {file}:{line}``, or a script of the
+person that finds the editor they have open.
 """
 
 import os
 import shlex
 import subprocess
 import sys
+from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
+
+from ish.interfaces.copies import Opening
+
+NO_EDITOR = "Set $EDITOR, or the editor setting, to open a source."
+"""What a terminal says when no program can open a source in it."""
 
 
 class EditorError(Exception):
     """Raise when no editor can open a file. The message says what to set."""
 
 
-def from_template(template: str, file: Path, line: int) -> list[str]:
+@dataclass(frozen=True, slots=True)
+class Launch:
+    """How a source opens: a command, or why none opens.
+
+    *words* is the command, or None where only ``os.startfile`` opens
+    *file*. With *foreground*, the command uses the terminal, so the
+    caller gives it the terminal and waits for it. Otherwise the command
+    runs apart. With no *file*, *reason* says why nothing opens.
+    """
+
+    words: list[str] | None = None
+    file: Path | None = None
+    foreground: bool = False
+    reason: str = ""
+
+
+def launch(
+    found: Opening,
+    *,
+    editor: str,
+    terminal: bool,
+    environ: Mapping[str, str] | None = None,
+    platform: str = sys.platform,
+) -> Launch:
+    """Return how the source that *found* names opens.
+
+    Try in this order. A Word, PowerPoint, or Excel file opens in its
+    own program, because an editor cannot read it. The *editor* setting
+    comes next, because the person set it for ish. On a *terminal*,
+    ``$VISUAL`` or ``$EDITOR`` of *environ* follow, by default of the
+    process, at the line of the source. With
+    none of them, a terminal gives the reason, and the caller shows the
+    link. A window, with no *terminal*, opens the file in the default
+    application of the system.
+
+    On a terminal, the *editor* command runs in the terminal, so a
+    command such as ``nvim +{line} {file}`` works there too.
+    """
+    if found.file is None:
+        return Launch(reason=found.missing)
+    file, line = found.file, found.line
+    if found.own_program:
+        return Launch(system_default(file, platform), file)
+    if editor.strip():
+        try:
+            words = from_template(editor, file, line, platform)
+        except ValueError as exc:
+            return Launch(reason=f"The editor setting does not parse: {exc}.")
+        return Launch(words, file, foreground=terminal)
+    if not terminal:
+        return Launch(system_default(file, platform), file)
+    environ = os.environ if environ is None else environ
+    name = "VISUAL" if environ.get("VISUAL") else "EDITOR"
+    shell = environ.get(name)
+    if not shell:
+        return Launch(reason=NO_EDITOR)
+    try:
+        words = split_command(shell, platform)
+    except ValueError as exc:
+        return Launch(reason=f"${name} does not parse: {exc}.")
+    return Launch([*words, f"+{line}", str(file)], file, foreground=True)
+
+
+def split_command(text: str, platform: str = sys.platform) -> list[str]:
+    """Return the words of the command *text*, as the shell of *platform* reads them.
+
+    A path to a program that holds a space and no quotes stays one word,
+    such as ``C:\\Program Files\\Vim\\vim.exe``. On Windows, a backslash
+    is part of a path, and double quotes hold a word with spaces.
+    """
+    if os.path.isfile(text.strip()):
+        return [text.strip()]
+    if platform != "win32":
+        return shlex.split(text)
+    words = shlex.split(text, posix=False)
+    return [w[1:-1] if len(w) > 1 and w[0] == w[-1] == '"' else w for w in words]
+
+
+def from_template(
+    template: str, file: Path, line: int, platform: str = sys.platform
+) -> list[str]:
     """Return the command a template names, with ``{file}`` and ``{line}`` filled.
 
     Split the template into words before it is filled, so a space in a
     path stays inside one word. Expand a ``~`` at the start of the
     first word, so a script in the home directory runs.
     """
-    words = shlex.split(template)
+    words = split_command(template, platform)
     if not words:
         raise EditorError("The editor command is empty.")
     words[0] = os.path.expanduser(words[0])
@@ -43,19 +131,6 @@ def system_default(file: Path | str, platform: str = sys.platform) -> list[str] 
     if platform == "win32":
         return None
     return ["open" if platform == "darwin" else "xdg-open", str(file)]
-
-
-def command(
-    editor: str, file: Path, line: int, platform: str = sys.platform
-) -> list[str] | None:
-    """Return the command that opens *file* at *line* as *editor* says.
-
-    Return None when only ``os.startfile`` can open it.
-    """
-    choice = editor.strip()
-    if not choice:
-        return system_default(file, platform)
-    return from_template(choice, file, line)
 
 
 def start(words: list[str] | None, file: Path | str, cwd: Path | None = None) -> None:

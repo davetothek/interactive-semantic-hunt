@@ -156,6 +156,7 @@ class TestTheOptions:
             "command",
             "words",
             "brief",
+            "copy",
             "config",
             "method",
             "user",

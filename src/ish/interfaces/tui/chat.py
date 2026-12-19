@@ -22,7 +22,6 @@ pipe gets the line mode of ``cli/chat.py``.
 
 import asyncio
 import os
-import shlex
 import subprocess
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
@@ -68,7 +67,7 @@ from ish.interfaces.conversation import (
     standing,
     taken,
 )
-from ish.interfaces.editor import EditorError, start, system_default
+from ish.interfaces.editor import EditorError, launch, start
 from ish.interfaces.format import display_path, lexer_of, preview_title
 from ish.interfaces.python.session import Session
 from ish.interfaces.tui.theme import ThemeKeeper, register_themes, syntax_theme
@@ -784,7 +783,7 @@ class ChatApp(App[None]):
             self.show_source(chunk)
 
     def action_open_source(self) -> None:
-        """Open the marked source in ``$VISUAL`` or ``$EDITOR``, at its line.
+        """Open the marked source as ``editor.launch`` says, at its line.
 
         A source of a server has no file here, so its text opens from a
         copy that only this user can read, as ``/open`` of the line mode
@@ -795,24 +794,25 @@ class ChatApp(App[None]):
             self.notify("Mark a source in the list first.")
             return
         found = self.session.opening(chunk, self.conversation.text_of(chunk))
-        if found.file is None:
-            self.notify(found.missing, severity="warning")
+        plan = launch(
+            found,
+            editor=self.session.settings.editor,
+            terminal=True,
+            environ=self._environ,
+        )
+        if plan.file is None:
+            self.notify(plan.reason, severity="warning")
             return
-        if found.own_program:
+        if not (plan.foreground and plan.words):
             try:
-                self._open_default(system_default(found.file), found.file)
+                self._open_default(plan.words, plan.file)
             except EditorError as exc:
                 self.notify(str(exc), severity="error")
             return
-        editor = self._environ.get("VISUAL") or self._environ.get("EDITOR")
-        if not editor:
-            self.notify("Set $EDITOR to open a source.", severity="warning")
-            return
-        path, line = found.file, found.line
         try:
             with self._leave():
-                self._run([*shlex.split(editor), f"+{line}", str(path)], check=False)
+                self._run(plan.words, check=False)
         except SuspendNotSupported:
             self.notify("This terminal cannot be given to an editor.", severity="error")
         except OSError as exc:
-            self.notify(f"Cannot start {editor}: {exc}", severity="error")
+            self.notify(f"Cannot start {plan.words[0]}: {exc}", severity="error")

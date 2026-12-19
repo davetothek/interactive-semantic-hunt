@@ -188,7 +188,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/python/session.py` | `Session`, the contract `Ish` and `RemoteIsh` both keep, and `Reach` |
 | Interface | `src/ish/interfaces/format.py` | Shared output formatting, the sources of an answer as a terminal lists them, and `cut_left()`, a path cut from the left for the picker and the window |
 | Interface | `src/ish/interfaces/stream.py` | An answer shown a block at a time, as the model writes it |
-| Interface | `src/ish/interfaces/editor.py` | Choose the editor that opens a result at its line, and start it |
+| Interface | `src/ish/interfaces/editor.py` | `launch()`, the one choice of the program that opens a source for every interface, and `start()` |
 | Interface | `src/ish/interfaces/launcher.py` | A launcher of the GUI in the application menu of Linux, macOS, or Windows |
 | Interface | `src/ish/interfaces/icons.py`, `assets/` | The icons that the window and the launcher show |
 | Interface | `src/ish/interfaces/log.py` | Logging setup, shared by every entry point |
@@ -201,6 +201,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/cli/main.py` | The search program: search, ask, pick, list |
 | Interface | `src/ish/interfaces/cli/remote.py` | The remote program: search a server, or answer from it |
 | Interface | `src/ish/interfaces/cli/chat.py` | The loop of `ish chat` and `ish remote chat` |
+| Interface | `src/ish/interfaces/cli/actions.py` | Act on an answer of `ish ask`: `--copy` through OSC 52, and the keys of `ask_actions` read in raw mode |
 | Interface | `src/ish/interfaces/cli/complete.py` | `ish-complete` entry point |
 | Interface | `src/ish/interfaces/cli/terminal.py` | An answer rendered for a terminal: the compact form of `ish ask` in 80 columns, with one line for each file of its sources and a one-line footer, the rendered reply of a chat, and the grey of the timing table |
 | Interface | `src/ish/interfaces/tui/app.py` | Textual TUI (`ish -i`): the picker, its layout, and its keys |

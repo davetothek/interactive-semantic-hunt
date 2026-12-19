@@ -10,6 +10,15 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `ish ask --copy` and `ish remote ask --copy` put the Markdown of the
+  answer on the clipboard through OSC 52. A copy works over SSH too. A
+  pipe still gets the Markdown alone.
+- `ask_actions = true`, or `--ask-actions`, makes a terminal wait for
+  one key after an answer. `c` goes on in a chat, `o N` opens source N,
+  `y` copies the answer, and Enter ends. It is off by default. A pipe
+  never waits.
+- `o N` after an answer opens the source with the `editor` setting when
+  it is set, and else with `$VISUAL` or `$EDITOR`.
 - `ish ask` and `ish remote ask` keep each answer as a chat of one
   question, when `keep_chats` is on. `ish chat --continue` and `ish
   remote chat --continue` go on with the last chat kept of the tree or
@@ -52,6 +61,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Every interface opens a source in the same way. A Word, PowerPoint,
+  or Excel file opens in its own program, also from `/open N` of the
+  line chat. The `editor` setting comes next, in the chat window and
+  in the line chat too. Then `$VISUAL` or `$EDITOR` open it on a
+  terminal, and the default application of the system in the window.
 - The window of `ish gui` has a rail of three places: Search, Chat, and
   Trees. Settings opens from the gear at the foot of the rail, and the
   theme button sits above it. Trees holds the Service, Embedder, and
