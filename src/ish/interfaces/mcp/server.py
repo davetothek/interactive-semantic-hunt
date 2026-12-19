@@ -4,17 +4,24 @@ This interface is long-lived, which is what makes it fast: the embedding
 backend and the persistent index are opened once and reused by every
 call, so a query costs a search rather than a startup.
 
+A host keeps its server for as long as it runs, often for days. After
+``mcp_idle_seconds`` with no call, the server closes its indexes and
+stops its watches, and the next call opens them again.
+
 The server refreshes each tree it is asked about on a thread of its
 own, unless ``ish-serve`` keeps the tree current. Then it reads what
 that process writes, and passes a request for a refresh on to it.
 """
 
+import gc
 import json
 import logging
+import os
 import sys
 import threading
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, MutableMapping, Sequence
+from contextlib import contextmanager
 from ipaddress import IPv4Network, IPv6Network
 from pathlib import Path
 from typing import Any
@@ -58,6 +65,23 @@ log = logging.getLogger("ish.mcp")
 # Long enough for a refresh between two checks of the flag, short
 # enough that nobody notices.
 WATCH_STOP_SECONDS = 5.0
+
+# How long an idle server waits to release its indexes again, when a
+# refresh ran at the time it was due.
+RELEASE_RETRY_SECONDS = 30.0
+
+# The tools that a client polls. A call of one keeps the idle time as it
+# was, and starts no refresh, so a poll does not keep a server awake.
+PASSIVE_TOOLS = frozenset({"index_status"})
+
+# The threads of the OpenBLAS of numpy in a server, when the user sets
+# no count. Each of them spins for a while after a search, so 24 of them
+# cost 0.86 s of CPU for one search of 70,000 chunks, and 4 of them
+# cost 0.06 s, in less time.
+BLAS_THREADS = "4"
+BLAS_VARIABLE = "OPENBLAS_NUM_THREADS"
+# The counts that OpenBLAS honors. A user who sets one of them chose.
+USER_THREAD_VARIABLES = (BLAS_VARIABLE, "OMP_NUM_THREADS", "MKL_NUM_THREADS")
 
 SERVER_NAME = "ish"
 
@@ -225,15 +249,42 @@ _QUERY_PROPERTIES: dict[str, dict[str, Any]] = {
 class IshTools:
     """Hold one session per scanned tree, so indexes stay warm."""
 
-    def __init__(self, settings: Settings, root: Path) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        root: Path,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+        trim: Callable[[], bool] | None = None,
+    ) -> None:
         self._settings = settings
         self._root = root
         self._by_root: dict[Path, Ish] = {}
         # Trees a thread is already keeping current, and what each is
         # doing, so a caller can say so while it reads stale answers.
         self._watched: dict[Path, threading.Event] = {}
-        # The threads themselves, so closing can wait for them.
+        # How many calls asked to keep each tree current, and the trees
+        # whose watch waits for the next call. A call wakes a waiting
+        # watch, so a tree read after a long idle is refreshed at once.
+        self._asked: dict[Path, int] = {}
+        self._dozing: set[Path] = set()
+        # The idle release. A call passes the gate to start, and a
+        # release holds it, so no call runs while the indexes close.
+        self._gate = threading.Lock()
+        self._clock = clock
+        self._trim = trim or trim_heap
+        self._running = 0
+        self._last_call = clock()
+        # Whether a call opened something since the last release.
+        self._holding = False
+        self._called = threading.Event()
+        self._idle: threading.Thread | None = None
+        # The threads themselves, so closing can wait for them. The
+        # thread of each tree, and each thread a release stopped in the
+        # middle of a round, which the next watch of its tree waits for.
         self._watchers: list[threading.Thread] = []
+        self._threads: dict[Path, threading.Thread] = {}
+        self._stopped: dict[Path, threading.Thread] = {}
         self._progress: dict[Path, str] = {}
         # Trees that refresh_index asked to build. A watch of any other
         # tree refreshes the indexes that are stored, and builds none.
@@ -259,16 +310,144 @@ class IshTools:
         already been taken away.
         """
         self._closing.set()
-        for wake in self._watched.values():
+        self._called.set()
+        with self._lock:
+            wakes = list(self._watched.values())
+            watchers = [*self._watchers, *self._stopped.values()]
+        for wake in wakes:
             wake.set()
-        for watcher in self._watchers:
+        for watcher in watchers:
             watcher.join(timeout=WATCH_STOP_SECONDS)
-        self._watchers.clear()
-        self._watched.clear()
+        with self._lock:
+            self._watchers.clear()
+            self._watched.clear()
+            self._threads.clear()
+            self._stopped.clear()
+        if self._idle is not None:
+            self._idle.join(timeout=WATCH_STOP_SECONDS)
         self._chats.close()
         for session in self._by_root.values():
             session.close()
         self._by_root.clear()
+
+    # ------------------------------------------------------------------
+    # The idle release
+    # ------------------------------------------------------------------
+
+    @contextmanager
+    def calling(self, *, active: bool = True) -> Iterator[None]:
+        """Count one tool call, and start the idle release on the first one.
+
+        Wait while a release runs, so a call meets the indexes either
+        open or closed, and never half of each. A call that is not
+        *active*, such as a poll of the status, keeps the idle time as
+        it was: a client that polls does not keep the indexes open.
+        """
+        with self._gate:
+            self._running += 1
+            if active:
+                self._last_call = self._clock()
+            self._holding = True
+            self._start_idle()
+        self._called.set()
+        try:
+            yield
+        finally:
+            with self._gate:
+                self._running -= 1
+                if active:
+                    self._last_call = self._clock()
+            self._called.set()
+
+    def _start_idle(self) -> None:
+        """Start the thread of the idle release, once, when the setting asks for it.
+
+        Start none for an index in memory, which a release would lose.
+        """
+        if self._idle is not None or self._settings.mcp_idle_seconds <= 0:
+            return
+        if self._settings.no_cache:
+            return
+        self._idle = threading.Thread(
+            target=self._release_when_idle, name="ish-idle", daemon=True
+        )
+        self._idle.start()
+
+    def _release_when_idle(self) -> None:
+        """Release the indexes each time the server has been idle long enough.
+
+        Look again when the wait is over, and when a call starts or ends.
+        """
+        while not self._closing.is_set():
+            self._called.wait(self.release_if_idle())
+            self._called.clear()
+
+    def release_if_idle(self) -> float | None:
+        """Release the indexes when no call came for ``mcp_idle_seconds``.
+
+        Return the seconds to wait before the next look, or None when
+        nothing is open until the next call. Close every session and
+        stop every watch, then give the free memory back to the system.
+        Keep each session object, so a chat goes on with it. Wait while
+        a call or a refresh runs: a refresh writes to the index, and a
+        call reads it.
+        """
+        with self._gate:
+            if not self._holding:
+                return None
+            idle = float(self._settings.mcp_idle_seconds)
+            left = self._last_call + idle - self._clock()
+            if self._running:
+                return idle
+            if left > 0:
+                return left
+            if self._progress:
+                return RELEASE_RETRY_SECONDS
+            self._release()
+            return None
+
+    def _release(self) -> None:
+        """Close what the calls opened, and keep the process and its tools.
+
+        Call it under the gate. Stop each watch apart from the others,
+        so a watch that outlives the wait never takes the place of the
+        watch the next call starts. Keep each watch that still runs, so
+        the next watch of its tree waits for it. Mark each tree a watch
+        kept, so the next call refreshes it at once.
+
+        Keep each session object with what it learned: the files that
+        ``ask_warm`` parsed, the glossary, and the files of a tree on a
+        server. Each of them costs seconds to minutes to read again, and
+        a chat holds its session.
+        """
+        with self._lock:
+            stopped = dict(self._threads)
+            wakes = list(self._watched.values())
+            self._watched.clear()
+            self._watchers.clear()
+            self._threads.clear()
+        for wake in wakes:
+            wake.set()
+        for watcher in stopped.values():
+            watcher.join(timeout=WATCH_STOP_SECONDS)
+        with self._lock:
+            for root, watcher in stopped.items():
+                if watcher.is_alive():
+                    self._stopped[root] = watcher
+            if self._settings.refresh_seconds:
+                self._dozing.update(stopped)
+            sessions = list(self._by_root.values())
+        for session in sessions:
+            session.release()
+        self._holding = False
+        gc.collect()
+        trimmed = self._trim()
+        log.info(
+            "Closed %d indexes after %d s with no call%s.",
+            len(sessions),
+            self._settings.mcp_idle_seconds,
+            ", and gave the free memory back" if trimmed else "",
+        )
 
     def _resolve(self, raw: Any) -> Path:
         """Turn a tool argument into a path that exists.
@@ -300,23 +479,34 @@ class IshTools:
         current. A thread here would walk and embed the same files beside
         it. Start nothing for a tree with no index unless *build* asks:
         the thread refreshes with a build, and a read builds no index.
+
+        Wake a watch that waits for a call, and start one that refreshes
+        at once for a tree a release stopped. A tree read after a long
+        idle then comes up to date behind this call.
         """
         if not session.keepers().unkept:
             return
         if not build and session.no_index() is not None:
             return
         with self._lock:
-            if root in self._watched:
+            self._asked[root] = self._asked.get(root, 0) + 1
+            wake = self._watched.get(root)
+            if wake is not None:
+                if root in self._dozing:
+                    wake.set()
                 return
             wake = threading.Event()
+            if root in self._dozing:
+                wake.set()
             self._watched[root] = wake
             watcher = threading.Thread(
                 target=self._refresh_forever,
-                args=(root, wake),
+                args=(root, wake, self._stopped.pop(root, None)),
                 name=f"ish-refresh-{root.name}",
                 daemon=True,
             )
             self._watchers.append(watcher)
+            self._threads[root] = watcher
             watcher.start()
 
     def watch(self, root: Path) -> None:
@@ -328,15 +518,43 @@ class IshTools:
         if wake is not None:
             wake.set()
 
-    def _refresh_forever(self, root: Path, wake: threading.Event) -> None:
-        """Bring every index under *root* up to date, when asked or in time."""
-        while not self._closing.is_set():
+    def _refresh_forever(
+        self,
+        root: Path,
+        wake: threading.Event,
+        previous: threading.Thread | None = None,
+    ) -> None:
+        """Bring every index under *root* up to date, when asked or in time.
+
+        Refresh on the interval only while calls come. After a round
+        with no call since the round before, wait for the next call, so
+        an idle server walks no tree. Stop when the watch of *root* is
+        no longer this one: the server closed, or a release stopped it.
+        Wait first for the *previous* watch of the tree, which a release
+        stopped in the middle of a round, so two rounds never run at once.
+        """
+        if previous is not None:
+            previous.join()
+        interval = self._settings.refresh_seconds or None
+        seen: int | None = None
+        while self._watching(root, wake):
+            with self._lock:
+                idle = interval is not None and self._asked.get(root, 0) == seen
+                if idle:
+                    self._dozing.add(root)
             # Wake early when something asks, otherwise on the interval.
-            wake.wait(self._settings.refresh_seconds or None)
+            wake.wait(None if idle else interval)
             wake.clear()
-            if self._closing.is_set():
+            with self._lock:
+                self._dozing.discard(root)
+                seen = self._asked.get(root, 0)
+            if not self._watching(root, wake):
                 return
             self._refresh_once(root)
+
+    def _watching(self, root: Path, wake: threading.Event) -> bool:
+        """Return True while *wake* belongs to the watch of *root* that runs."""
+        return not self._closing.is_set() and self._watched.get(root) is wake
 
     def _refresh_once(self, root: Path) -> None:
         """Refresh each tree under *root* that no ``ish-serve`` keeps current.
@@ -363,9 +581,10 @@ class IshTools:
                 kept=kept.kept if kept is not None else (),
             )
             # The watch thread has nothing waiting on it, so pay the
-            # model load here rather than on the next query.
+            # model load here rather than on the next query. A watch
+            # that a release stopped opens no index again.
             session = self._by_root.get(root)
-            if session is not None:
+            if session is not None and root in self._watched:
                 session.warm()
         except Exception as exc:  # noqa: BLE001 - a watch must not die
             log.warning("Cannot refresh %s: %s", root, exc)
@@ -759,11 +978,11 @@ class IshTools:
 
         Say what ``ish-serve`` is doing when one keeps the tree, and
         what the watch thread is doing otherwise. Report the tree itself,
-        as ``Ish.status()`` does.
+        as ``Ish.status()`` does. Start no watch and no refresh: a client
+        polls this, and a poll is a cheap read.
         """
         root = self._resolve(arguments.get("path"))
         session = self._session_for(root)
-        self._keep_current(root, session)
         kept = session.kept_by()
         status = self._status_of(root, session, kept)
 
@@ -931,7 +1150,22 @@ class IshTools:
                     handler=self.sources,
                 )
             )
-        return offered
+        return [self._counted(tool) for tool in offered]
+
+    def _counted(self, tool: Tool) -> Tool:
+        """Return *tool* with a handler that counts each call, for the idle release.
+
+        A poll of ``index_status`` is a cheap read, and keeps the idle
+        time as it was.
+        """
+        handler = tool.handler
+        active = tool.name not in PASSIVE_TOOLS
+
+        def counted(arguments: Mapping[str, Any]) -> str:
+            with self.calling(active=active):
+                return handler(arguments)
+
+        return Tool(tool.name, tool.description, tool.schema, counted)
 
 
 # What a reply says about a tree with no index, in the description of
@@ -1694,6 +1928,58 @@ def _limit(value: Any, default: int) -> int:
     return value
 
 
+def trim_heap(load: Callable[[], Any] | None = None) -> bool:
+    """Give the free pages of the C heap back to the system. Return True when it did.
+
+    glibc keeps freed memory for the next allocation, and an idle server
+    holds it for days. Only glibc offers ``malloc_trim``. Another C
+    library, and another platform, keeps its memory, and this returns
+    False.
+    """
+    try:
+        if load is None:
+            import ctypes
+
+            libc: Any = ctypes.CDLL(None)
+        else:
+            libc = load()
+        trim = libc.malloc_trim
+    except (OSError, AttributeError, TypeError):
+        return False
+    trim(0)
+    return True
+
+
+def cap_blas_threads(
+    environ: MutableMapping[str, str] | None = None,
+    load: Callable[[], object] | None = None,
+) -> bool:
+    """Load numpy with ``BLAS_THREADS`` threads, unless the user set a count.
+
+    OpenBLAS reads the count once, as numpy loads it. So set the count,
+    load numpy, and take the count away again. No child process, such
+    as the reader of a PDF, gets it. A count that the user set in any of
+    ``USER_THREAD_VARIABLES`` stays, for every process, and numpy loads
+    with it. Return True when this set the count.
+    """
+    env = os.environ if environ is None else environ
+    if any(name in env for name in USER_THREAD_VARIABLES):
+        return False
+    env[BLAS_VARIABLE] = BLAS_THREADS
+    try:
+        (load or _load_numpy)()
+    finally:
+        del env[BLAS_VARIABLE]
+    return True
+
+
+def _load_numpy() -> object:
+    """Load numpy, and with it OpenBLAS."""
+    import numpy
+
+    return numpy
+
+
 def installed_version() -> str:
     """Return the installed package version."""
     from ish.interfaces.installed import version
@@ -1802,6 +2088,8 @@ def main(argv: list[str] | None = None, prog: str = "ish-mcp") -> int:
     ``ish mcp`` starts this server as well.
     """
     args = _parse(argv, prog)
+    # Load numpy now with the count of threads, before any search does.
+    cap_blas_threads()
     root = Path.cwd()
     settings = load_settings(start=root)
 

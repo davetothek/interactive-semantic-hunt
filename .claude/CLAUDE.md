@@ -221,6 +221,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/cli/service.py` | `ish service` entry point |
 | Interface | `src/ish/interfaces/config_file.py` | Write one option to a config file and keep its comments |
 | Interface | `src/ish/interfaces/doctor.py` | The checks of `ish doctor` and of the Embedder and Health cards of the GUI |
+| Interface | `src/ish/interfaces/processes.py` | The `ish-mcp` processes of the user, for `ish doctor`: from `/proc` on Linux, from `ps` on macOS |
 | Interface | `src/ish/interfaces/installed.py` | The version of ish, and the tool that installed it: uv, pipx, mise, or another |
 | Interface | `src/ish/interfaces/extras.py` | Install an extra of ish the way ish was installed |
 | Interface | `src/ish/interfaces/updates.py` | A newer ish on PyPI, asked once a day, and the update command of the tool that installed ish |
@@ -248,7 +249,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/cli/gui.py` | `ish gui` entry point |
 | Interface | `src/ish/interfaces/mcp/protocol.py` | MCP JSON-RPC dispatch |
 | Interface | `src/ish/interfaces/mcp/transport.py` | MCP framing: stdio, and HTTP behind a token |
-| Interface | `src/ish/interfaces/mcp/server.py` | MCP tools (`ish-mcp`): this tree, and with `remote` set the server too, by the `source` of a call, and `about` |
+| Interface | `src/ish/interfaces/mcp/server.py` | MCP tools (`ish-mcp`): this tree, and with `remote` set the server too, by the `source` of a call, and `about`. The idle release of the indexes |
 | Interface | `src/ish/interfaces/mcp/chats.py` | The chats of one MCP host, each continued by its id |
 | Interface | `src/ish/interfaces/mcp/remote.py` | The tools that read a server, on stdio (`ish remote mcp`) |
 
@@ -870,3 +871,45 @@ Profiled against a real 7,834-chunk index across three federated indexes:
   under the runtime directory. A server whose tree was deleted went on,
   pruned every file from the index, and wrote its status for ever. Hence
   a server stops when its tree is gone.
+- Each MCP host starts an `ish-mcp` of its own and keeps it while it
+  runs. One machine held seven, from 3 to 16 days old. With a fake
+  embedder, median of 3, on a tree of 11k chunks in one index and on a
+  root of 70k chunks over 7 indexes, one server held 29 MB after the
+  handshake, 86 and 265 MB after a search, and 88 and 240 MB after 10
+  idle minutes. Of the 265 MB, 206 MB were the mapped matrix files,
+  about 43 MB the interpreter, numpy, and the imports, and about 35 MB
+  the heap. The stores and the caches held 2 to 3 MB. With the indexes
+  closed after 600 s with no call, and the heap trimmed, the servers
+  held 56 MB, and 60 to 94 MB. The two of 93 MB had run a round that
+  wrote to the index, and the trim gave back less of that heap. The
+  first call after the release took 24 and 43 ms, and a warm call 11
+  and 24 ms after it, against 9 and 20 ms before it. Hence
+  `mcp_idle_seconds`.
+- The first release closed each session, and that reset its flag that
+  the index was brought up to date. With 20 files added during the idle
+  time, the first search after the release refreshed the tree of 11k
+  chunks on its way, 126 to 202 ms with a fake embedder that answers at
+  once, and the watch refreshed it again. A real embedder makes that
+  minutes. With `Ish.release()`, which keeps the flag, 17 to 26 ms, and
+  the watch had the new files 0.05 s later. A search of a parent of
+  several indexes refreshes nothing on its way, so the root of 7 indexes
+  took 53 to 63 ms either way. Hence a release that keeps what the
+  session knows.
+- The watch of that root walked the 7 trees every 30 s with no call:
+  9.9 s of CPU in 10 idle minutes, a burst of 0.5 s each time. Beside
+  an `ish-serve`, 0.01 s in 4 minutes. With a watch that waits for a
+  call after a round with no call, 0.55 to 0.77 s, the one round after
+  the last call. Hence a watch that follows the calls.
+- Each `ish-mcp` started 24 OpenBLAS threads, one for each core. A warm
+  search of the 70k chunks, median of 25 in 5 processes: 38 ms and
+  859 ms of CPU with no cap, 19 ms and 18 ms at 1 thread, 16 ms and
+  31 ms at 2, 16 ms and 60 ms at 4. On the 11k chunks: 18 ms and 399 ms
+  with no cap, 8 ms and 31 ms at 4. The threads spin after each
+  product. Hence a cap of 4 where the user sets no count of threads.
+- The cap was first set in the environment of the server, and with
+  `OMP_NUM_THREADS` it reached the docling child of a PDF and torch.
+  Set as `OPENBLAS_NUM_THREADS` alone while numpy loads, and taken away
+  after, it gives a warm search of 18 ms and 68 ms of CPU on the 70k
+  chunks, and 9 ms and 35 ms on the 11k, and a child sees no count.
+  numpy then loads at the start, so a server holds 45 MB after the
+  handshake in place of 29 MB.

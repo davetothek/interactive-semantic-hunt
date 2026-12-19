@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 
 from ish.application.index import no_index
-from ish.interfaces import doctor, heartbeat
+from ish.interfaces import doctor, heartbeat, processes
 from ish.interfaces import install as installs
 from ish.settings import Settings
 from tests.index_files import listing, new_files
@@ -291,6 +291,143 @@ class TestServers:
         assert check.level == doctor.INFO
 
 
+class TestMcpServers:
+    """Verify the listing of the ish-mcp processes of the user.
+
+    One machine held seven, from 3 to 16 days old, and nothing showed them.
+    """
+
+    @staticmethod
+    def server(**changes: Any) -> processes.McpProcess:
+        made = processes.McpProcess(
+            pid=200,
+            host="claude",
+            host_pid=120,
+            age=600.0,
+            rss=88 * 2**20,
+            cpu=4.97,
+            tree=Path("/fw"),
+        )
+        return replace(made, **changes)
+
+    def test_a_platform_with_no_listing_says_so(self) -> None:
+        (check,) = doctor.check_mcp(lambda: None)
+        assert check.level == doctor.INFO
+        assert "only on Linux and macOS" in check.detail
+
+    def test_no_server_is_said(self) -> None:
+        (check,) = doctor.check_mcp(lambda: [])
+        assert (check.level, check.detail) == (doctor.INFO, "No ish-mcp runs.")
+
+    def test_each_server_names_its_host_its_age_and_its_memory(self) -> None:
+        listed = [
+            self.server(),
+            self.server(pid=201, age=16 * 86400, cpu=None, tree=None),
+            self.server(pid=202, http=True, host="systemd", host_pid=1),
+        ]
+        checks = doctor.check_mcp(lambda: listed, lambda _tree: False)
+        assert [(c.level, c.detail) for c in checks] == [
+            (
+                doctor.OK,
+                "ish-mcp 200 of claude, 10 min old, 88 MB, 5.0 s of CPU, in /fw",
+            ),
+            (doctor.OK, "ish-mcp 201 of claude, 16 d old, 88 MB"),
+            (
+                doctor.OK,
+                "ish-mcp 202 over HTTP, 10 min old, 88 MB, 5.0 s of CPU, in /fw",
+            ),
+        ]
+
+    def test_a_server_whose_host_is_gone_warns(self) -> None:
+        listed = [self.server(host="systemd", host_pid=1)]
+        (check,) = doctor.check_mcp(lambda: listed, lambda _tree: False)
+        assert check.level == doctor.WARN
+        assert check.detail.endswith("Its host is gone.")
+        assert check.fix == "Run: kill 200"
+
+    def test_a_host_with_no_name_is_said(self) -> None:
+        listed = [self.server(host="", host_pid=999)]
+        (check,) = doctor.check_mcp(lambda: listed, lambda _tree: False)
+        assert check.detail.startswith("ish-mcp 200 of no host,")
+
+    def test_servers_of_one_tree_with_no_keeper_suggest_the_service(
+        self, tmp_path: Path
+    ) -> None:
+        listed = [self.server(tree=tmp_path, pid=p) for p in (200, 201, 203)]
+        checks = doctor.check_mcp(lambda: listed, lambda _tree: False)
+        assert checks[-1] == doctor.Check(
+            doctor.MCP,
+            doctor.INFO,
+            f"3 ish-mcp read {tmp_path}, and no ish-serve keeps it, so each of "
+            "them refreshes it.",
+            f"Run: ish service add {tmp_path}, then ish install service",
+        )
+
+    def test_servers_of_a_kept_tree_suggest_nothing(self, tmp_path: Path) -> None:
+        listed = [self.server(tree=tmp_path), self.server(pid=201, tree=tmp_path)]
+        checks = doctor.check_mcp(lambda: listed, lambda _tree: True)
+        assert len(checks) == 2
+
+    def test_servers_over_http_and_of_other_trees_suggest_nothing(self) -> None:
+        listed = [
+            self.server(),
+            self.server(pid=201, tree=Path("/other")),
+            self.server(pid=202, http=True),
+        ]
+        checks = doctor.check_mcp(lambda: listed, lambda _tree: False)
+        assert len(checks) == 3
+
+    def test_a_host_of_another_user_gets_no_kill(self) -> None:
+        listed = [self.server(host=processes.UNKNOWN, host_pid=4242)]
+        (check,) = doctor.check_mcp(lambda: listed, lambda _tree: False)
+        assert check.level == doctor.OK
+        assert check.detail.startswith("ish-mcp 200 of unknown,")
+        assert "kill" not in check.fix
+
+    def test_a_tree_that_is_not_utf8_is_shown(self, tmp_path: Path) -> None:
+        """A name of surrogates broke the terminal and the window."""
+        import os
+
+        odd = Path(os.fsdecode(bytes(tmp_path) + b"/tr\xffee"))
+        odd.mkdir()
+        listed = [self.server(tree=odd), self.server(pid=201, tree=odd)]
+        checks = doctor.check_mcp(lambda: listed, lambda _tree: False)
+        for check in checks:
+            (check.detail + check.fix).encode("utf-8")
+        assert checks[0].detail.endswith("tr\ufffdee")
+        assert "ish service add" in checks[-1].fix
+        assert str(tmp_path) not in checks[-1].fix
+
+    def test_a_tree_with_a_space_is_quoted(self, tmp_path: Path) -> None:
+        spaced = tmp_path / "my tree"
+        spaced.mkdir()
+        listed = [self.server(tree=spaced), self.server(pid=201, tree=spaced)]
+        checks = doctor.check_mcp(lambda: listed, lambda _tree: False)
+        assert checks[-1].fix == (
+            f"Run: ish service add '{spaced}', then ish install service"
+        )
+
+    def test_a_deleted_tree_gets_no_hint(self, tmp_path: Path) -> None:
+        gone = tmp_path / "gone (deleted)"
+        listed = [self.server(tree=gone), self.server(pid=201, tree=gone)]
+        checks = doctor.check_mcp(lambda: listed, lambda _tree: False)
+        assert len(checks) == 2
+
+    def test_a_tree_no_server_keeps_is_not_kept(
+        self, home: Path, tmp_path: Path
+    ) -> None:
+        assert doctor._kept(tmp_path) is False
+
+    def test_a_tree_a_server_keeps_is_kept(self, home: Path, tmp_path: Path) -> None:
+        import time
+
+        heartbeat.write(
+            heartbeat.status_for(tmp_path),
+            heartbeat.Status(tree=tmp_path.resolve(), pid=7, updated=time.time()),
+        )
+        assert doctor._kept(tmp_path) is True
+
+
 class TestRemote:
     def test_no_server_is_said(self) -> None:
         (check,) = doctor.check_remote(Settings())
@@ -403,6 +540,10 @@ class TestReport:
         monkeypatch.setattr(
             doctor, "check_clients", lambda: [doctor.Check("C", doctor.OK, "c")]
         )
+        # So are the ish-mcp processes of the machine.
+        monkeypatch.setattr(
+            doctor, "check_mcp", lambda: [doctor.Check("M", doctor.OK, "m")]
+        )
         report = doctor.run(home, Session())
         assert [c.area for c in report] == [
             "ish",
@@ -411,6 +552,7 @@ class TestReport:
             "L",
             "Index",
             "Servers",
+            "M",
             "S",
             "C",
             "Remote",

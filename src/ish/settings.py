@@ -784,6 +784,16 @@ class Settings:
             choices=["auto", "here", "server"],
         ),
     )
+    mcp_idle_seconds: int = field(
+        default=600,
+        metadata=_opt(
+            AGENTS,
+            "Close the indexes of ish mcp after this many seconds with no "
+            "tool call, and open them again on the next call. 0 keeps "
+            "them open.",
+            metavar="SECONDS",
+        ),
+    )
     remote: str = field(
         default="",
         metadata=_opt(

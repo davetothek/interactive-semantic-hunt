@@ -323,10 +323,21 @@ not in the top results can still be in the tree. `search_code` with
 `format` set to `text` returns the start of each chunk under its line, so
 the agent reads without a second call.
 
-The server re-checks a tree every `refresh_seconds`, 30 by default. An
-editor knows the moment a file is saved, so the Neovim and VS Code clients
-call `refresh_index` then, and an edit is searchable moments later. A client
+The server re-checks a tree every `refresh_seconds`, 30 by default, while
+calls come. After a round with no call since the round before, it waits
+for the next call, and that call starts a round at once. An editor knows
+the moment a file is saved, so the Neovim and VS Code clients call
+`refresh_index` then, and an edit is searchable moments later. A client
 of your own should do the same.
+
+A host keeps its server for as long as it runs. After `mcp_idle_seconds`
+with no call, 600 by default, the server closes its indexes and gives
+the memory back. The process and its tools stay. The next call opens the
+indexes again, and the watch brings each tree it reads up to date
+behind the call. Set `mcp_idle_seconds = 0` to keep them open. A poll of
+`index_status` is a cheap read: it keeps the idle time and starts no
+refresh, so a status bar that polls does not keep a server awake.
+`ish doctor` lists the servers that run.
 
 A call may narrow one search with `lang`, `under`, `type`, `label`, and `limit`, or
 write the same filters into the query text. It cannot change
