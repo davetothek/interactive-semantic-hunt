@@ -8,6 +8,8 @@ hold its delimiters.
 import re
 from dataclasses import dataclass
 
+from ish.domain.text import split_lines
+
 # Characters an include may bring into a section before it gets a chunk of
 # its own. A sentence or a short list stays inline. A register table does
 # not, because it would outweigh the prose around it.
@@ -51,7 +53,7 @@ def _tables(
     current: dict | None = None
     previous = ""
     for number in range(start, end + 1):
-        for line in expanded[number - 1].splitlines(keepends=True):
+        for line in split_lines(expanded[number - 1]):
             if _DELIMITER.match(line):
                 if current is None:
                     current = {

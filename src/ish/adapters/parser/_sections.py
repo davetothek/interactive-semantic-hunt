@@ -26,6 +26,7 @@ from pathlib import Path
 
 from ish.adapters.parser._limits import INCLUDED_KIND
 from ish.domain.chunk import Chunk
+from ish.domain.text import split_lines
 
 # A line that is machinery rather than prose: an attribute definition,
 # an include, a conditional, a comment, a table row or rule, a block
@@ -59,7 +60,7 @@ class SectionParser:
 
     def parse(self, path: Path, source: str) -> Sequence[Chunk]:
         """Return one chunk per heading, nested by heading level."""
-        lines = source.splitlines(keepends=True)
+        lines = split_lines(source)
         headings = self._headings(lines)
         if not headings:
             return self._whole(path, lines)

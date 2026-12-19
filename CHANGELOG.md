@@ -209,6 +209,14 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   resume read no history of the earlier ones.
 - `/chats` leaves out a kept chat with no question, such as a file
   written by hand. `/resume N` of such a chat stopped with an error.
+- A chunk of a file with a form feed, NEL, or a Unicode line separator
+  holds the text of its lines, and its lines are the lines an editor
+  shows. The parsers break a line at LF alone. The next refresh reads
+  every file again and embeds only the text it has not seen.
+- A preview and a cited range count the lines of a file as the
+  parsers do. A form feed, NEL, or a Unicode line separator in a file
+  moved the marked lines off the chunk by one line or more. They now
+  break a line at LF alone.
 
 ## 0.20.0 - 2026-12-17
 

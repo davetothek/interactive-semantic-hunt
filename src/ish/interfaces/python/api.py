@@ -53,7 +53,7 @@ from ish.application.search import Search
 from ish.application.sources import read_sources
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
-from ish.domain.text import decode
+from ish.domain.text import decode, split_lines
 from ish.interfaces import completion, heartbeat
 from ish.interfaces.python.session import Reach
 from ish.settings import Settings, load_settings
@@ -813,7 +813,7 @@ class Ish:
             return None
         try:
             raw = self.files.read_bytes(path)
-            lines = decode(raw, self.settings.encodings).splitlines(keepends=True)
+            lines = split_lines(decode(raw, self.settings.encodings))
         except (OSError, UnicodeDecodeError):
             return None
         if first > len(lines):

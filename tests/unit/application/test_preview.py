@@ -215,6 +215,16 @@ class TestReadHeads:
         target.write_bytes("one\ntwo\nthree\n".encode("utf-16"))
         assert read_heads(target, [(2, 2), (7, 1)]) == ["two\nthree\n", None]
 
+    def test_a_wide_file_ends_its_last_line_as_a_narrow_one(
+        self, tmp_path: Path
+    ) -> None:
+        narrow = tmp_path / "a.py"
+        narrow.write_bytes(b"one\ntwo")
+        wide = tmp_path / "b.py"
+        wide.write_bytes("one\ntwo".encode("utf-16"))
+        assert read_heads(narrow, [(1, 2)]) == ["one\ntwo"]
+        assert read_heads(wide, [(1, 2)]) == read_heads(narrow, [(1, 2)])
+
     def test_a_file_that_is_gone_gives_nothing(self, tmp_path: Path) -> None:
         assert read_heads(tmp_path / "gone.py", [(1, 2)]) == [None]
         assert read_heads(tmp_path / "gone.py", []) == []
@@ -248,6 +258,61 @@ class TestReadLines:
         assert read_lines(self._chunk(tmp_path / "gone", 1, 1)) is None
         assert read_lines(self._chunk(f, 5, 9)) is None
         assert read_lines(self._chunk(binary, 1, 1)) is None
+
+
+class TestLinesThatTheParsersCount:
+    """A preview and an answer number lines as the parsers do: by LF alone."""
+
+    SOURCE = 'def a():\n    "A."\n\x0c\nx = \'  \x85\'\ndef b():\n    "B."\n'
+    CHUNK_B = 'def b():\n    "B."\n'
+
+    def _target(self, tmp_path: Path) -> tuple[Path, Chunk]:
+        from ish.adapters.parser import PARSERS
+
+        target = tmp_path / "a.py"
+        target.write_bytes(self.SOURCE.encode())
+        found = PARSERS["python"].build().parse(target, self.SOURCE)
+        return target, next(c for c in found if c.symbol == "b")
+
+    def test_the_parser_counts_after_the_special_characters(
+        self, tmp_path: Path
+    ) -> None:
+        _, parsed = self._target(tmp_path)
+        assert parsed.start_line == 5
+        assert parsed.text == self.CHUNK_B
+
+    def test_read_lines_agrees_with_the_parser(self, tmp_path: Path) -> None:
+        from ish.application.preview import read_lines
+
+        target, parsed = self._target(tmp_path)
+        held = chunk(target, parsed.start_line, parsed.end_line)
+        assert read_lines(held) == self.CHUNK_B
+
+    def test_a_preview_agrees_with_the_parser(self, tmp_path: Path) -> None:
+        target, parsed = self._target(tmp_path)
+        held = chunk(target, parsed.start_line, parsed.end_line)
+        assert load_text(held) == self.CHUNK_B
+        around = load_around(held, context=1)
+        assert around.first == 4
+        assert around.text.split("\n")[1] == "def b():"
+
+    def test_read_heads_agrees_with_read_lines(self, tmp_path: Path) -> None:
+        from ish.application.preview import read_lines
+
+        target, parsed = self._target(tmp_path)
+        held = chunk(target, parsed.start_line, parsed.end_line)
+        assert read_heads(target, [(parsed.start_line, 2)]) == [read_lines(held)]
+
+    @pytest.mark.parametrize("ending", ["\r\n", "\r"])
+    def test_crlf_and_lone_cr_count_as_one_line_end(
+        self, tmp_path: Path, ending: str
+    ) -> None:
+        from ish.application.preview import read_lines
+
+        target = tmp_path / "e.py"
+        target.write_bytes(f"one{ending}two{ending}\x0c{ending}three{ending}".encode())
+        assert read_lines(chunk(target, 4, 4)) == "three\n"
+        assert read_lines(chunk(target, 2, 2)) == "two\n"
 
 
 class TestAFileThatIsNotText:

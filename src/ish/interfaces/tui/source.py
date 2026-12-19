@@ -15,6 +15,8 @@ from textual.strip import Strip
 from textual.style import Style
 from textual.visual import RenderOptions, Visual
 
+from ish.domain.text import split_lines
+
 # The cells of a tab in the preview.
 TAB_SIZE = 4
 
@@ -64,7 +66,7 @@ class Source(Visual):
         text.style = ""
         text.spans = [Span(s.start, s.end, _foreground(s.style)) for s in text.spans]
         # Pygments ends the text with a newline, which is no line of the code.
-        lines = text.split("\n", allow_blank=True)[: len(code.splitlines()) or 1]
+        lines = text.split("\n", allow_blank=True)[: len(split_lines(code)) or 1]
         self._lines = [Content.from_rich_text(line) for line in lines]
         self._gutter = len(str(first + len(self._lines) - 1))
         # The last line stays in view, however far the view goes down.

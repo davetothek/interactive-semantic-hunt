@@ -31,6 +31,7 @@ from typing import Any
 
 from ish.application.ports.parser import ParseError
 from ish.domain.chunk import Chunk
+from ish.domain.text import split_lines
 
 log = logging.getLogger(__name__)
 
@@ -124,7 +125,7 @@ class TreeSitterParser:
         """Return a chunk for every recognized definition."""
         read = self._rewrite(source) if self._rewrite is not None else source
         data = read.encode("utf-8")
-        lines = source.splitlines(keepends=True)
+        lines = split_lines(source)
         tree, chunks = self._read(self._ensure_parser(), path, lines, data)
 
         suffix = path.suffix.lower()
