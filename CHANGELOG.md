@@ -234,6 +234,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   every file again and embeds that text once. On a large tree of
   generated JSON files this can take hours. Search keeps working
   meanwhile.
+- A result whose first line is the last line of a file with no final
+  newline shows its summary in the results of VS Code. It showed none
+  for such a line in a UTF-8 file, and showed it for a UTF-16 file.
 
 ## 0.20.0 - 2026-12-17
 
