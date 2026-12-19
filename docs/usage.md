@@ -444,28 +444,53 @@ with `--brief`, or when the answer fails. `ish remote ask` takes the same
 from the chunks a search finds, as `ish ask` does, with a citation for
 each claim.
 
-On a terminal, the chat fills the screen. The replies are on the left,
-with the question field below them. The right side lists the sources of
-each reply under its question, and shows the text of the marked source
-just below the list, so a reply lists no sources of its own:
+On a terminal, the chat fills the screen. It fits a terminal of 80
+columns. From the top, it shows:
+
+- A status line: the first question of the chat, the place it reads
+  (this machine, or the host of the server), and the model.
+- The Chat box: each question after `you`, and each reply after `ish`.
+  Each citation `[n]` of a reply shows in the accent color. Below a reply,
+  one line says what it took.
+- The Sources box: the sources of each reply under its question, each with
+  its number, its name, its path and lines, and what it holds, such as
+  `code` or `doc`. The list shows three rows. A new reply marks its first
+  source. `ctrl+s` makes the list taller and shows the text of the marked
+  source below it. `ctrl+s` again makes it short.
+- The Ask box: the question field. Its border names the filters of the
+  chat.
+- A key bar.
+
+At 120 columns and more, the sources stand beside the chat, at half the
+width, and the text of the marked source always shows below the list. A
+reply lists no sources of its own.
 
 | key | what it does |
 |---|---|
 | Enter | ask the question of the field, or run `/more`, a command of [Steer a question](#steer-a-question), `/new`, `/chats`, `/resume N`, or `/quit` (also `:q`) |
 | Esc | cancel `/edit`, and keep the last question |
 | Tab | move between the question field and the list of sources |
+| ctrl+j, ctrl+k | mark the next or the previous source |
 | ctrl+o | open the marked source as `/open N` does: the `editor` setting, or `$VISUAL` or `$EDITOR` at its first line. A Word, PowerPoint, or Excel file opens in its own program |
-| ctrl+s | fold the list of sources away, or open it again |
-| ctrl+f | open the Type and Label filters, or fold them away |
-| alt+left, alt+right | narrow or widen the sidebar |
-| alt+up, alt+down | make the list of sources shorter or taller, and the preview the rest |
-
-Drag the line between the panes, or the line below the list of sources,
-with the mouse for the same result. ctrl+o opens a Word, PowerPoint, or
-Excel file in its own program, because an editor cannot read it.
+| ctrl+s | make the list of sources taller and show the marked source, or short again |
+| ctrl+f | show the Type and Label filters, or hide them |
+| ctrl+l | list the chats kept of this tree, as `/chats` does |
+| alt+left, alt+right | narrow or widen the sources beside the chat, at 120 columns and more |
+| alt+up, alt+down | make the tall list of sources shorter or taller |
 | ctrl+n | start the chat again |
 | ctrl+t | the next theme, as in the picker |
+| alt+j, alt+k | move the view of the marked source down or up |
+| F1, ctrl+/ | list the keys |
+| F2 | the settings, as in the picker. See [Change the settings of the picker and the chat](#change-the-settings-of-the-picker-and-the-chat) |
 | ctrl+q | end the chat |
+
+Esc on the list of sources or the filters gives the focus back to the
+question. Under `tui_keymap = "vim"` the chat has a normal mode too. See
+[Use the keys of Vim](#use-the-keys-of-vim).
+
+On macOS the alt keys need "Option as Meta" in the terminal: "Use
+Option as Meta key" in Terminal, or "Esc+" for the Option key in iTerm2.
+Without it, the terminal types a character such as `∆` for alt+j.
 
 A reply is the full answer, as `/more` gives it. The Type and Label
 filters offer what the tree holds. A `--type` or `--label` of the line
@@ -774,6 +799,9 @@ builds a language model and sends no text anywhere.
 | `--tui-theme NAME` | Theme for the picker and the chat: `ish-paper`, `ish-ink`, or a theme of Textual (default: `ansi-light` or `ansi-dark`, after the terminal) |
 | `--tui-kind-style text\|nerd\|none` | How the picker shows the kind of a result (default `text`) |
 | `--tui-kinds KIND=TAG ...` | The tag of a kind in the picker, such as `function=λ` |
+| `--tui-keymap standard\|vim` | Keys of the picker and the chat. `vim` adds a normal mode on Esc (default `standard`) |
+| `--tui-preview`, `--no-tui-preview` | Show the preview of the picker at the start (default: on) |
+| `--tui-group auto\|grouped\|flat` | List the results of the picker grouped by file or flat at the start. `auto` groups them at 120 columns and more (default `auto`) |
 | `--brief` | With `ish ask`, answer in a sentence or two, with no sources |
 | `--copy` | With `ish ask` and `ish remote ask`, put the Markdown of the answer on the clipboard through OSC 52 |
 | `--ask-actions`, `--no-ask-actions` | After an answer of `ish ask` on a terminal, wait for one key: chat, open a source, or copy (default: off) |
@@ -837,9 +865,25 @@ groups the results by file. A resize lays the picker out again.
 
 | key | does |
 |---|---|
+| `up`, `down`, `ctrl+n`, `ctrl+p`, `ctrl+j`, `ctrl+k` | move the highlight |
+| `enter` | open the highlighted result |
+| `tab` | finish a filter word |
 | `ctrl+g` | group the results by file, or list them flat |
 | `alt+p` | hide the preview, so that the list gets every row, or show it again |
 | `ctrl+t` | step to the next theme |
+| `alt+j`, `alt+k` | move the view of the preview down or up |
+| `F1`, `ctrl+/` | list the keys. `ctrl+/` works where the terminal keeps F1, such as GNOME Terminal and the terminal of VS Code |
+| `F2` | the settings. See [Change the settings of the picker and the chat](#change-the-settings-of-the-picker-and-the-chat) |
+| `esc`, `ctrl+q`, `ctrl+c` | quit |
+
+`ctrl+k` moves up, so it no longer deletes to the end of the query
+field. Every other key of the field works as before.
+A terminal sends `ctrl+j` as a line feed and Enter as a carriage return,
+so `ctrl+j` does not open a result.
+
+`tui_preview = false` starts the picker with the preview hidden.
+`tui_group` starts the list `grouped` by file or `flat`. `auto`, the
+default, groups it at 120 columns and more.
 
 `alt+p` is the preview key of ish. `ctrl+v` stays with the query field,
 which cuts and pastes with it. On macOS, set "Option as Meta" in the
@@ -923,6 +967,68 @@ reported in the picker, which then keeps the default.
 
 `NO_COLOR` still wins over all of it. Set it and the picker draws in
 monochrome, the preview included, whatever theme is chosen.
+
+## Use the keys of Vim
+
+`tui_keymap` sets the keys of the picker and the chat. `standard`, the
+default, keeps the query or the question field ready for typing at all
+times. `vim` adds a normal mode:
+
+```toml
+tui_keymap = "vim"
+```
+
+Under `vim`, the field is the insert mode. Esc goes to the normal mode,
+where a letter is a command and types nothing. The prompt changes from
+`❯` to `❮`, and the status line shows `-- NORMAL --` or `-- INSERT --`.
+Esc of the insert mode never quits. Esc on a list or the filters goes
+to the normal mode in the field. Esc after the first key of a chord,
+such as `g`, cancels the chord. Up, down, Enter, Tab, a function key,
+and the keys of the window with ctrl or alt do what they do in
+`standard`. Every other key does nothing, so the normal mode never
+edits the field.
+
+| key | the picker | the chat |
+|---|---|---|
+| `j`, `k` | move the highlight | scroll the chat a line |
+| `gg`, `G` | the first or the last result | the start or the end of the chat |
+| `ctrl+d`, `ctrl+u` | move half a page | scroll half a page |
+| `J`, `K` | move the preview half its height | mark the next or the previous source |
+| `]f`, `[f` | the first result of the next or the previous file | the sources of the next or the previous reply |
+| `o` | open the highlighted result | open the marked source |
+| `yy` | copy `path:line` of the highlighted result | copy the last answer, as Markdown |
+| `i`, `a`, `/` | back to the query | back to the question |
+| `q`, Esc | quit | quit |
+| `?` | list the keys | list the keys |
+
+`yy` copies through the terminal, with OSC 52. A terminal that does not
+read OSC 52 copies nothing.
+
+## Change the settings of the picker and the chat
+
+F2 shows the settings of the picker and the chat: the theme, the
+keymap, the kind column, whether the preview shows at the start, and
+whether the results group at the start.
+
+| key | what it does |
+|---|---|
+| up, down, `j`, `k`, `ctrl+j`, `ctrl+k` | mark an option |
+| Enter, right, space, `l` | give the marked option its next value |
+| left, `h` | give the marked option its previous value |
+| Esc, F2, `q` | close the settings |
+| ctrl+c, ctrl+q | end the picker or the chat, as they do without the settings. The list of keys of F1 takes them too |
+
+Each change takes effect at once and goes to your config file, as
+`ctrl+t` writes the theme. A write keeps the comments of the file. The
+two options of the start take effect at the next start.
+
+A source above your config file wins over it: a variable such as
+`ISH_TUI_KEYMAP`, the file that `--config` or `ISH_CONFIG` names, or else
+the config file of the tree. When one of them sets an option, the
+settings name that source beside the option, and a change of it writes
+nothing. A flag on the command line, such as `--tui-keymap vim`, wins
+for that run, and the settings do not name it. A change in the settings
+then goes to the file, and the next start without the flag reads it.
 
 ## Open the window
 
