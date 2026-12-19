@@ -9,6 +9,8 @@ import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { STATUS_COMMAND } from "../src/status";
+
 const root = join(__dirname, "..", "..");
 const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 const source = readFileSync(join(root, "src", "extension.ts"), "utf8");
@@ -82,6 +84,31 @@ test("a button of a view title names a declared command", () => {
     assert.ok(declared.has(entry.command), entry.command);
     assert.match(entry.when, /^view == ish\./);
   }
+});
+
+test("the menu of the editor searches a selection, and only when there is one", () => {
+  const declared = new Set(
+    manifest.contributes.commands.map((c: { command: string }) => c.command),
+  );
+  for (const entry of manifest.contributes.menus["editor/context"]) {
+    assert.ok(declared.has(entry.command), entry.command);
+    assert.equal(entry.when, "editorHasSelection");
+  }
+});
+
+test("the status bar item opens a declared command", () => {
+  const declared = manifest.contributes.commands.map((c: { command: string }) => c.command);
+  assert.ok(declared.includes(STATUS_COMMAND), STATUS_COMMAND);
+});
+
+test("open to the side takes the key of Quick Open, only in the picker", () => {
+  const bindings = (manifest.contributes.keybindings ?? []).filter(
+    (binding: { command: string }) => binding.command === "ish.openToSide",
+  );
+  assert.deepEqual(
+    bindings.map((b: { key: string; mac: string; when: string }) => [b.key, b.mac, b.when]),
+    [["ctrl+enter", "cmd+enter", "inQuickOpen && ish.pickerOpen"]],
+  );
 });
 
 test("the extension asks for a VS Code that has the secondary side bar", () => {

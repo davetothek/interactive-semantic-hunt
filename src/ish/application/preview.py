@@ -6,12 +6,17 @@ and a preview always shows the file as it is now rather than as it was
 when it was indexed.
 """
 
+import codecs
 import logging
 import math
 import threading
 import time
+from collections import deque
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from itertools import islice
+from pathlib import Path
+from typing import BinaryIO
 
 from ish.application.files import Files
 from ish.domain.chunk import Chunk
@@ -138,6 +143,134 @@ def read_lines(
     if chunk.start_line > len(lines):
         return None
     return "".join(lines[chunk.start_line - 1 : chunk.end_line])
+
+
+def read_heads(
+    path: Path, heads: Sequence[tuple[int, int]], encodings: Sequence[str] = ()
+) -> list[str | None]:
+    """Return the text of each head of *path*, or None where it cannot be read.
+
+    A head is a first line, 1-based, and a count of lines. Read the file
+    of the disk once, and only up to the last line a head needs. Read at
+    most ``HEAD_LINE_BYTES`` of a line, and end a head at a line that is
+    longer, so one long line of a minified file costs no more than a
+    short one. A head whose first line is longer gives None. Decode only
+    the lines of each head, so a large file costs a pass over its bytes
+    and not a decode of all of it. A file with a
+    UTF-16 or UTF-32 byte order mark, or with a lone CR as a line end,
+    has no lines in bytes as the parser counts them, so decode it whole.
+    """
+    if not heads:
+        return []
+    try:
+        with path.open("rb") as handle:
+            start = handle.read(LINE_END_PROBE_BYTES)
+            if start.startswith(WIDE_MARKS) or _lone_cr(start):
+                return _heads_of_text(decode(path.read_bytes(), encodings), heads)
+            handle.seek(0)
+            raw = _raw_heads(handle, heads)
+    except (OSError, UnicodeDecodeError):
+        return [None] * len(heads)
+    found: list[str | None] = []
+    for lines in raw:
+        try:
+            found.append(decode(b"".join(lines), encodings) if lines else None)
+        except UnicodeDecodeError:
+            found.append(None)
+    return found
+
+
+# The byte order marks of UTF-16 and UTF-32. UTF-32 little endian starts
+# with the mark of UTF-16 little endian, so the one test takes both.
+WIDE_MARKS = (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE, codecs.BOM_UTF32_BE)
+
+# The bytes at the start of a file that show how its lines end.
+LINE_END_PROBE_BYTES = 64 * 1024
+
+# The bytes of one line that a head reads. A summary shows one line of at
+# most a few hundred characters, so the rest of a longer line is no use.
+HEAD_LINE_BYTES = 4096
+
+# The bytes that one read takes while it skips the rest of a long line.
+SKIP_BYTES = 64 * 1024
+
+
+def _lone_cr(raw: bytes) -> bool:
+    """Return True when *raw* ends a line with a CR that no LF follows."""
+    return raw.count(b"\r") > raw.count(b"\r\n")
+
+
+def _raw_heads(handle: BinaryIO, heads: Sequence[tuple[int, int]]) -> list[list[bytes]]:
+    """Return the lines in bytes of each head, in the order of *heads*.
+
+    Read the heads in the order of their first line. Skip the lines
+    between two heads at the speed of the file object, and keep each
+    line only while a head can still need it.
+    """
+    order = sorted(range(len(heads)), key=lambda index: heads[index][0])
+    found: list[list[bytes]] = [[] for _ in heads]
+    seen: dict[int, tuple[bytes, bool]] = {}
+    # The number of the last line read, and whether the read stopped in it.
+    position = 0
+    inside = False
+    for index in order:
+        first, count = heads[index]
+        for number in range(first, first + count):
+            if number not in seen:
+                if number <= position:
+                    break  # an earlier head found the end of the file here
+                # Drop the rest of the line the last read stopped in, then
+                # the lines before *number*, without a loop in Python.
+                if inside:
+                    _skip_line(handle)
+                deque(islice(handle, number - position - 1), maxlen=0)
+                line = handle.readline(HEAD_LINE_BYTES)
+                position = number
+                inside = bool(line) and not line.endswith(b"\n")
+                if not line:
+                    break
+                seen[number] = (_whole_characters(line) if inside else line, inside)
+            line, cut = seen[number]
+            if cut and number == first:
+                # Each chunk of a minified file starts in the one long
+                # line, so its start tells nothing of the chunk.
+                found[index] = []
+                break
+            found[index].append(line)
+            if cut:
+                break
+    return found
+
+
+def _skip_line(handle: BinaryIO) -> None:
+    """Read to the end of the line the last read stopped in."""
+    while True:
+        part = handle.readline(SKIP_BYTES)
+        if not part or part.endswith(b"\n"):
+            return
+
+
+def _whole_characters(line: bytes) -> bytes:
+    """Return *line* without a UTF-8 character that the cut split."""
+    end = len(line)
+    while end > 0 and line[end - 1] & 0xC0 == 0x80:
+        end -= 1
+    if end > 0 and line[end - 1] >= 0xC0:
+        return line[: end - 1]
+    return line
+
+
+def _heads_of_text(text: str, heads: Sequence[tuple[int, int]]) -> list[str | None]:
+    """Return the text of each head of *text*, whose lines end in LF alone."""
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    return [
+        "".join(f"{line}\n" for line in lines[start - 1 : start - 1 + count])
+        if start <= len(lines)
+        else None
+        for start, count in heads
+    ]
 
 
 def load_text(

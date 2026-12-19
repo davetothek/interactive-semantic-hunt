@@ -67,10 +67,13 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   text keeps its shape for an agent: the results, or "No results for
   ...", then the note. `_meta` holds `results`, the list of entries,
   empty when nothing matched, and `note` when there is one. An entry
-  of the text shape spans lines. An editor client takes its results
-  from `results`. It reads the lines of the text only when a server
-  sends no `results`: an older server, or `ish remote mcp` with
-  results, because the server sends that tool its text alone.
+  of the text shape spans lines. A local search also gives `entries`,
+  each result as data: the fields of a source, the score, and the line
+  of `result_summaries()`, which reads a file on the disk alone and
+  never a tree on a server. An editor client takes its results from
+  `entries` first, else from `results`. It reads the lines of the text
+  only when a server sends neither: an older server, or `ish remote
+  mcp` with results, because the server sends that tool its text alone.
 - An editor runs `ish ask` or `ish remote ask` for a question. Exit 3
   is certain: only a partial answer gives it. The note line on stderr
   is not certain, because other warnings share the stream. So on exit

@@ -1,5 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
+import * as vm from "node:vm";
 
 import {
   bodyOf,
@@ -198,6 +199,57 @@ test("the page runs its own script alone, and loads nothing", () => {
   assert.ok(html.includes("script-src 'nonce-abc123'"));
   assert.ok(html.includes('<script nonce="abc123">'));
   assert.ok(!/src=|https?:\/\//.test(html));
+});
+
+test("the page puts a draft in the question field, and sends nothing", () => {
+  // "Chat about this" of the picker sends the start of a question. Run
+  // the script of the page against stand-ins for the page and the API.
+  const script = /<script nonce="abc123">([\s\S]*?)<\/script>/.exec(page("abc123"))?.[1];
+  assert.ok(script !== undefined);
+  const listeners = new Map<string, (event: unknown) => void>();
+  const element = () => ({
+    value: "",
+    focused: false,
+    selection: [0, 0],
+    disabled: false,
+    textContent: "",
+    innerHTML: "",
+    scrollTop: 0,
+    scrollHeight: 0,
+    dataset: {},
+    addEventListener: () => undefined,
+    focus() {
+      this.focused = true;
+    },
+    setSelectionRange(start: number, end: number) {
+      this.selection = [start, end];
+    },
+  });
+  const elements = new Map<string, ReturnType<typeof element>>();
+  const sent: unknown[] = [];
+  vm.runInNewContext(script, {
+    acquireVsCodeApi: () => ({ postMessage: (message: unknown) => sent.push(message) }),
+    document: {
+      getElementById: (id: string) => {
+        if (!elements.has(id)) {
+          elements.set(id, element());
+        }
+        return elements.get(id);
+      },
+    },
+    window: {
+      addEventListener: (name: string, listener: (event: unknown) => void) =>
+        listeners.set(name, listener),
+    },
+  });
+  listeners.get("message")?.({ data: { type: "draft", text: "About fuse in a.py:1-9: " } });
+  const question = elements.get("question");
+  assert.equal(question?.value, "About fuse in a.py:1-9: ");
+  assert.equal(question?.focused, true);
+  assert.deepEqual(question?.selection, [24, 24]);
+  // The page said it was ready, and asked nothing. Its objects come from
+  // another realm, so compare them as JSON.
+  assert.deepEqual(JSON.parse(JSON.stringify(sent)), [{ type: "ready" }]);
 });
 
 test("the filters travel as arguments only when they name a value", () => {
