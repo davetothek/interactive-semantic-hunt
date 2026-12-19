@@ -1043,8 +1043,7 @@ class ChatView:
 
     def copy(self, text: str) -> None:
         """Copy an answer as Markdown, as the chat of the terminal copies it."""
-        ui.clipboard.write(text)
-        ui.notify("Copied the answer.")
+        self.home.copy(text, "Copied the answer.")
 
     def follow(self, always: bool = False) -> None:
         """Keep the end of the chat in view as a reply grows.

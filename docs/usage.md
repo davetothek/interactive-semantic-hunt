@@ -1233,6 +1233,21 @@ dark preference of the desktop from `GTK_THEME`, gsettings, or the GTK
 settings file, so it follows the desktop under a window manager such as
 sway too.
 
+Copy and Copy path in the desktop window put the text on the clipboard
+through a command of the system, not through the page:
+
+| Desktop | The command |
+|---|---|
+| Linux on Wayland, such as sway | `wl-copy`, from the `wl-clipboard` package |
+| Linux on X11 | `xclip` or `xsel` |
+| macOS | `pbcopy`, which the system has |
+| Windows | `clip`, which the system has |
+
+Without the command, the window says "Could not copy" and names the
+command to install. A GTK window on X11 copies through its page then. A
+tab of the web browser always copies through its page, so it needs no
+command.
+
 `ish install launcher --tree PATH` puts a launcher of the tree in the
 application menu, and `ish uninstall launcher --tree PATH` removes it. A
 package cannot add one as it installs, so the window asks once, and

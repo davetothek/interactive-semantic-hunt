@@ -17,6 +17,7 @@ query is answered from what the index already holds.
 import asyncio
 import logging
 import multiprocessing
+import os
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -30,7 +31,7 @@ from pygments.util import ClassNotFound
 
 from ish.application.ports.chunk_source import ChunkSourceError
 from ish.domain.chunk import Chunk
-from ish.interfaces import doctor, editor, launcher, updates
+from ish.interfaces import clipboard, doctor, editor, launcher, updates
 from ish.interfaces import install as installs
 from ish.interfaces import service as services
 from ish.interfaces import setup as setups
@@ -134,6 +135,7 @@ class Window:
         *,
         config_path: Path,
         start: Callable[..., None] = editor.start,
+        copy_text: Callable[[str], None] | None = None,
         connect: Callable[[], Any] | None = None,
         state_path: Path | None = None,
         open_session: Callable[[Path], Any] | None = None,
@@ -227,6 +229,11 @@ class Window:
         self._updater = DaemonWorker("ish-gui-update")
         self.update: updates.Update | None = None
         self.native = native
+        # A window of pywebview copies through the clipboard command of
+        # the system, on a thread of its own, so a command that hangs
+        # never holds the window.
+        self._copy_text = copy_text or clipboard.copy
+        self._copier = DaemonWorker("ish-gui-copy")
         self.trees = [t for t in self.state.trees if t != str(session.path)]
         self.trees.insert(0, str(session.path))
         del self.trees[RECENT_TREES:]
@@ -547,6 +554,39 @@ class Window:
         except editor.EditorError as exc:
             ui.notify(str(exc), type="negative", multi_line=True)
 
+    def copy(self, text: str, done: str) -> None:
+        """Put *text* on the clipboard and show *done*, or say why it could not.
+
+        A tab of a browser copies through its page, because its clipboard
+        is the one of the person, on the machine of the browser. A window
+        of pywebview copies from Python: the Clipboard API of its page
+        can end the process of the window.
+        """
+        if not self.native:
+            _page_copy(text)
+            ui.notify(done)
+            return
+        background_tasks.create(
+            self._copy_from_python(ui.context.slot, text, done), name="ish-gui-copy"
+        )
+
+    async def _copy_from_python(self, slot: Any, text: str, done: str) -> None:
+        """Copy *text* on the copy thread, and say in *slot* how it went."""
+        loop = asyncio.get_running_loop()
+        try:
+            await self._copier.submit(loop, self._copy_text, text)
+        except clipboard.NoCommand as exc:
+            if not page_may_copy():
+                _not_copied(slot, exc)
+                return
+            with slot:
+                _page_copy(text)
+        except clipboard.ClipboardError as exc:
+            _not_copied(slot, exc)
+            return
+        with slot:
+            ui.notify(done)
+
     # ------------------------------------------------------------------
     # Launcher
     # ------------------------------------------------------------------
@@ -625,7 +665,14 @@ class Window:
             ui.label(f"This window runs ish {found.current}.").classes("ish-muted")
             if found.command:
                 ui.label("The window runs:").classes("ish-muted")
-                ui.code(found.line(), language="sh").classes("w-full")
+                # A code element has a copy button that runs the Clipboard
+                # API of the page, so the line copies through the window.
+                with ui.row().classes("w-full items-center no-wrap"):
+                    ui.label(found.line()).classes("font-mono text-sm grow")
+                    ui.button(
+                        "Copy",
+                        on_click=lambda: self.copy(found.line(), "Copied the command."),
+                    ).props("flat no-caps").mark("update-copy")
             else:
                 ui.label(
                     "ish cannot tell which tool installed it. Update it the "
@@ -1152,6 +1199,27 @@ def close_windows(children: Callable[[], list[Any]] | None = None) -> None:
     for child in (children or multiprocessing.active_children)():
         child.terminate()
         child.join(timeout=2)
+
+
+def _page_copy(text: str) -> None:
+    """Put *text* on the clipboard through the Clipboard API of the page."""
+    ui.clipboard.write(text)
+
+
+def page_may_copy(environ: Mapping[str, str] = os.environ) -> bool:
+    """Return True when the page of a window of pywebview may copy for itself.
+
+    A GTK window on X11 copied through its page with no fault. A Qt
+    window ends when its page copies, and so did a GTK window on Sway.
+    """
+    return environ.get("PYWEBVIEW_GUI") == "gtk" and not environ.get("WAYLAND_DISPLAY")
+
+
+def _not_copied(slot: Any, error: Exception) -> None:
+    """Say in *slot* why the copy failed."""
+    log.warning("Could not copy: %s", error)
+    with slot:
+        ui.notify(f"Could not copy: {error}", type="negative", multi_line=True)
 
 
 def _load_settings(path: Path) -> Any:

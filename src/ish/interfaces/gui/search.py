@@ -936,8 +936,7 @@ class SearchView:
         if 0 <= self.selected < len(self.results):
             self.keep_query()
             chunk = self.results[self.selected].chunk
-            ui.clipboard.write(f"{chunk.path}:{chunk.start_line}")
-            ui.notify("Copied")
+            self.home.copy(f"{chunk.path}:{chunk.start_line}", "Copied")
 
     def toggle_preview(self) -> None:
         """Show or hide the preview, and give the list its width."""

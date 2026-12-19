@@ -178,6 +178,10 @@ class Home(Protocol):
         """Open *chunk* in the editor, or say why it cannot."""
         ...
 
+    def copy(self, text: str, done: str) -> None:
+        """Put *text* on the clipboard and show *done*, or say why it could not."""
+        ...
+
 
 def dialog_open(client: Any) -> bool:
     """Return True while a dialog of the window of *client* is open.

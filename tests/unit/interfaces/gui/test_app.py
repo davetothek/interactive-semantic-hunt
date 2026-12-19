@@ -5,6 +5,7 @@ assertion reads the elements of a real page. A fake session keeps the
 tests free of a model and a daemon.
 """
 
+import ast
 import asyncio
 import json
 import os
@@ -35,7 +36,7 @@ from ish.application.progress import EMBED, Progress
 from ish.domain.chunk import Chunk
 from ish.domain.location import SlideRange
 from ish.domain.match import Match
-from ish.interfaces import doctor, editor, heartbeat, launcher, updates
+from ish.interfaces import clipboard, doctor, editor, heartbeat, launcher, updates
 from ish.interfaces import install as installs
 from ish.interfaces import service as services
 from ish.interfaces import setup as setups
@@ -834,6 +835,205 @@ class TestEditor:
             await user.should_see("Copied")
 
         simulate(FakeSession(), test, tmp_path)
+
+
+def marked_place(window: app.Window) -> str:
+    """Return the marked result of Search as ``path:line``."""
+    view = window.search_view
+    chunk = view.results[view.selected].chunk
+    return f"{chunk.path}:{chunk.start_line}"
+
+
+class TestCopyInTheWindowNeverUsesThePage:
+    """A desktop window copies from Python, never through ``navigator.clipboard``.
+
+    In a Qt window of pywebview, the Clipboard API of the page asks for a
+    permission. The handler of pywebview raises in a slot of PyQt6, and
+    PyQt6 ends the process of the window.
+    """
+
+    def test_copy_path_in_a_window_goes_to_the_system_clipboard(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        system: list[str] = []
+        page: list[str] = []
+        monkeypatch.setattr(clipboard, "copy", system.append)
+        monkeypatch.setattr(ui.clipboard, "write", page.append)
+
+        async def test(user: User, window: app.Window) -> None:
+            await every_chunk(window)
+            user.find("Copy path").click()
+            await user.should_see("Copied")
+            assert system == [marked_place(window)]
+            assert page == []
+
+        simulate(FakeSession(), test, tmp_path, native=True)
+
+    def test_copy_path_in_a_browser_goes_through_the_page(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        system: list[str] = []
+        page: list[str] = []
+        monkeypatch.setattr(clipboard, "copy", system.append)
+        monkeypatch.setattr(ui.clipboard, "write", page.append)
+
+        async def test(user: User, window: app.Window) -> None:
+            await every_chunk(window)
+            user.find("Copy path").click()
+            await user.should_see("Copied")
+            assert page == [marked_place(window)]
+            assert system == []
+
+        simulate(FakeSession(), test, tmp_path, native=False)
+
+    def test_a_failed_copy_says_why_and_the_window_goes_on(
+        self, tmp_path: Path
+    ) -> None:
+        tries: list[str] = []
+
+        def fail(text: str) -> None:
+            tries.append(text)
+            raise clipboard.ClipboardError("xclip exited with status 1.")
+
+        async def test(user: User, window: app.Window) -> None:
+            await every_chunk(window)
+            user.find("Copy path").click()
+            await user.should_see("Could not copy: xclip exited with status 1.")
+            user.find("Copy path").click()
+            await until(lambda: len(tries) == 2, "The second copy never ran.")
+            assert tries == [marked_place(window)] * 2
+
+        simulate(FakeSession(), test, tmp_path, native=True, copy_text=fail)
+
+    def test_a_command_that_hangs_never_holds_the_window(self, tmp_path: Path) -> None:
+        release = threading.Event()
+        copied: list[str] = []
+
+        def slow(text: str) -> None:
+            assert release.wait(5)
+            copied.append(text)
+
+        async def test(user: User, window: app.Window) -> None:
+            await every_chunk(window)
+            user.find("Copy path").click()
+            with user:
+                ui.notify("The window answers.")
+            await user.should_see("The window answers.")
+            assert copied == []
+            release.set()
+            await user.should_see("Copied")
+            assert copied == [marked_place(window)]
+
+        simulate(FakeSession(), test, tmp_path, native=True, copy_text=slow)
+
+
+# The calls that copy through the Clipboard API of the page.
+PAGE_COPY = ("ui.code(", "ui.clipboard", "navigator.clipboard")
+
+
+def page_copies(source: str) -> list[tuple[int, str]]:
+    """Return each line of *source* that copies through the page.
+
+    It leaves out the lines of ``_page_copy``.
+    """
+    allowed: set[int] = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.FunctionDef) and node.name == "_page_copy":
+            allowed.update(range(node.lineno, (node.end_lineno or node.lineno) + 1))
+    return [
+        (number, line.strip())
+        for number, line in enumerate(source.splitlines(), 1)
+        if number not in allowed and any(call in line for call in PAGE_COPY)
+    ]
+
+
+class TestNoModuleOfTheWindowCopiesThroughThePage:
+    """Only ``_page_copy`` of the window copies through the page.
+
+    The walk of the elements of a window sees what one test built. It
+    misses a dialog built later, and a call of ``run_javascript``.
+    """
+
+    def test_no_module_of_the_gui_copies_through_the_page(self) -> None:
+        folder = Path(app.__file__).parent
+        found = {
+            module.name: page_copies(module.read_text(encoding="utf-8"))
+            for module in sorted(folder.glob("*.py"))
+        }
+        assert {name: lines for name, lines in found.items() if lines} == {}
+        assert "app.py" in found
+
+    def test_the_check_finds_a_copy_outside_page_copy(self) -> None:
+        source = (
+            "def _page_copy(text):\n"
+            "    ui.clipboard.write(text)\n"
+            "\n"
+            "def dialog():\n"
+            "    ui.code('pipx upgrade x')\n"
+            "    run_javascript('navigator.clipboard.writeText(1)')\n"
+        )
+        assert [number for number, _line in page_copies(source)] == [5, 6]
+
+
+def no_command(_text: str) -> None:
+    """Raise as ``clipboard.copy`` raises on a desktop with no clipboard command."""
+    raise clipboard.NoCommand(clipboard.missing({"WAYLAND_DISPLAY": "wayland-1"}))
+
+
+class TestAGtkWindowOnX11MayCopyThroughItsPage:
+    """With no clipboard command, only a GTK window on X11 copies through its page.
+
+    The page of a GTK window on X11 copied with no fault. The page of a
+    Qt window ends the window, and so did a GTK window on Sway.
+    """
+
+    @pytest.mark.parametrize(
+        ("environ", "allowed"),
+        [
+            ({"PYWEBVIEW_GUI": "gtk", "DISPLAY": ":0"}, True),
+            ({"PYWEBVIEW_GUI": "gtk", "WAYLAND_DISPLAY": "wayland-1"}, False),
+            ({"PYWEBVIEW_GUI": "qt", "DISPLAY": ":0"}, False),
+            ({"DISPLAY": ":0"}, False),
+        ],
+    )
+    def test_which_window_may_copy_through_its_page(
+        self, environ: dict[str, str], allowed: bool
+    ) -> None:
+        assert app.page_may_copy(environ) is allowed
+
+    def test_gtk_on_x11_with_no_command_copies_through_the_page(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("PYWEBVIEW_GUI", "gtk")
+        monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+        page: list[str] = []
+        monkeypatch.setattr(ui.clipboard, "write", page.append)
+
+        async def test(user: User, window: app.Window) -> None:
+            await every_chunk(window)
+            user.find("Copy path").click()
+            await user.should_see("Copied")
+            assert page == [marked_place(window)]
+
+        simulate(FakeSession(), test, tmp_path, native=True, copy_text=no_command)
+
+    @pytest.mark.parametrize("toolkit", ["gtk", "qt"])
+    def test_a_window_on_wayland_with_no_command_names_wl_copy(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, toolkit: str
+    ) -> None:
+        monkeypatch.setenv("PYWEBVIEW_GUI", toolkit)
+        monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-1")
+        page: list[str] = []
+        monkeypatch.setattr(ui.clipboard, "write", page.append)
+
+        async def test(user: User, window: app.Window) -> None:
+            await every_chunk(window)
+            user.find("Copy path").click()
+            await user.should_see("Could not copy: No clipboard command was found.")
+            await user.should_see("Install wl-copy (wl-clipboard).")
+            assert page == []
+
+        simulate(FakeSession(), test, tmp_path, native=True, copy_text=no_command)
 
 
 def answered(sources: Sequence[Chunk], blocks: Sequence[AnswerBlock] = ()):

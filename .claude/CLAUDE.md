@@ -189,6 +189,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/format.py` | Shared output formatting, the sources of an answer as a terminal lists them, `citations()`, the one rule of what a citation of an answer is, and `cut_left()`, a path cut from the left for the picker and the window |
 | Interface | `src/ish/interfaces/stream.py` | An answer shown a block at a time, as the model writes it |
 | Interface | `src/ish/interfaces/editor.py` | `launch()`, the one choice of the program that opens a source for every interface, and `start()` |
+| Interface | `src/ish/interfaces/clipboard.py` | Put a text on the clipboard of the desktop through the command of the platform, for the desktop window of the GUI |
 | Interface | `src/ish/interfaces/launcher.py` | A launcher of the GUI in the application menu of Linux, macOS, or Windows |
 | Interface | `src/ish/interfaces/icons.py`, `assets/` | The icons that the window and the launcher show |
 | Interface | `src/ish/interfaces/log.py` | Logging setup, shared by every entry point |

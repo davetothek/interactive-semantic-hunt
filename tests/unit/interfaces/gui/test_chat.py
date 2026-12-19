@@ -24,6 +24,7 @@ from ish.adapters.chat_store import ChatFolder
 from ish.application.answer import Answer, AnswerBlock, AnswerPart
 from ish.application.ports.chat_store import StoredChat, StoredSource, StoredTurn
 from ish.domain.chunk import Chunk
+from ish.interfaces import clipboard, updates
 from ish.interfaces.gui import app, chat
 from ish.settings import Settings
 from tests.unit.interfaces.gui.test_app import (
@@ -32,6 +33,7 @@ from tests.unit.interfaces.gui.test_app import (
     Opened,
     answered,
     chunk,
+    every_chunk,
     replies,
     sent,
     simulate,
@@ -508,6 +510,40 @@ class TestActions:
 
         simulate(session, test, tmp_path)
 
+    def test_copy_in_a_window_never_uses_the_page(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The Clipboard API of the page ends the process of a Qt window.
+        session = FakeSession()
+        session.answer = citing(chunk("alpha"))
+        system: list[str] = []
+        page: list[str] = []
+        monkeypatch.setattr(clipboard, "copy", system.append)
+        monkeypatch.setattr(ui.clipboard, "write", page.append)
+
+        async def test(user: User, window: app.Window) -> None:
+            await sent(window, "what resets?")
+            user.find(marker="copy").click()
+            await user.should_see("Copied the answer.")
+            assert "Claim alpha. [1]" in system[0]
+            assert page == []
+
+        simulate(session, test, tmp_path, native=True)
+
+    def test_a_failed_copy_says_why(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        session.answer = citing(chunk("alpha"))
+
+        def fail(_text: str) -> None:
+            raise clipboard.ClipboardError("xclip exited with status 1.")
+
+        async def test(user: User, window: app.Window) -> None:
+            await sent(window, "what resets?")
+            user.find(marker="copy").click()
+            await user.should_see("Could not copy: xclip exited with status 1.")
+
+        simulate(session, test, tmp_path, native=True, copy_text=fail)
+
     def test_the_timing_table_shows_in_code_font(self, tmp_path: Path) -> None:
         session = FakeSession(settings=Settings(timing=True))
         session.answer = citing(chunk("alpha"))
@@ -794,3 +830,58 @@ class TestTheCommandsThatKeepAChat:
             assert view._title == ""
 
         simulate(session, test, tmp_path)
+
+
+def page_clipboard(client: Any) -> list[str]:
+    """Return each element of *client* that copies through the page."""
+    found = []
+    for element in client.elements.values():
+        if isinstance(element, ui.code):
+            found.append(f"{element.id}: a code element, whose button copies")
+        for listener in element._event_listeners.values():
+            if "clipboard" in (listener.js_handler or ""):
+                found.append(f"{element.id}: {listener.type} {listener.js_handler}")
+        for name, value in element.props.items():
+            if isinstance(value, str) and "navigator.clipboard" in value:
+                found.append(f"{element.id}: {name} {value}")
+    return found
+
+
+class TestNoPageClipboardInTheWindow:
+    """No element of a desktop window copies through ``navigator.clipboard``.
+
+    The Clipboard API of the page ends a Qt window of pywebview. The copy
+    button of ``ui.code`` in the update dialog did it too.
+    """
+
+    FOUND = updates.Update("0.17.0", "0.18.0", ("pipx", "upgrade", "x"))
+
+    def test_no_view_of_the_window_renders_a_page_copy(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        session = FakeSession()
+        session.answer = citing(chunk("alpha"))
+        system: list[str] = []
+        monkeypatch.setattr(clipboard, "copy", system.append)
+
+        async def test(user: User, window: app.Window) -> None:
+            await every_chunk(window)
+            await sent(window, "what resets?")
+            window.update = self.FOUND
+            with user:
+                window.offer_update()
+            await user.should_see("pipx upgrade x")
+            assert page_clipboard(window.update_button.client) == []
+            user.find(marker="update-copy").click()
+            await user.should_see("Copied the command.")
+            assert system == ["pipx upgrade x"]
+
+        simulate(session, test, tmp_path, native=True)
+
+    def test_the_check_finds_a_code_element(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                ui.code("pipx upgrade x")
+            assert page_clipboard(window.update_button.client) != []
+
+        simulate(FakeSession(), test, tmp_path)
