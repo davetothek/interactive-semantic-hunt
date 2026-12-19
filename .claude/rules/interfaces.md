@@ -128,13 +128,13 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 
 ## Doctor
 
-- `ish doctor` and the Health view of the GUI render one report, the
+- `ish doctor` and the Health card of the GUI render one report, the
   checks of `src/ish/interfaces/doctor.py`. A check reads a state and
   changes nothing: no index run, no model pull, no question to a model.
 
 ## Service
 
-- `ish service` and the Service view of the GUI manage one service,
+- `ish service` and the Service card of the GUI manage one service,
   `ish-serve`, through `src/ish/interfaces/service.py`. It runs the
   module of the server with no tree, so it keeps `serve_trees`. No step
   needs the rights of an administrator.
@@ -143,7 +143,7 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 
 ## Install
 
-- `ish install`, `ish uninstall`, and the Setup view of the GUI go
+- `ish install`, `ish uninstall`, and the Setup flow of the GUI go
   through the targets of `src/ish/interfaces/install.py`. A target writes below the home
   directory of the user alone, and needs no rights of an administrator.
 - A target reads its state from the system. It keeps no record of what
@@ -181,7 +181,7 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 ## Setup
 
 - `src/ish/interfaces/setup.py` alone defines the steps of the setup.
-  `ish setup`, the Setup view of the GUI, and `ish setup --status --json`
+  `ish setup`, the Setup flow of the GUI, and `ish setup --status --json`
   for the VS Code extension read them. A front end adds no step.
 - With no flag, a step takes its recommended choice and asks nothing.
 - The Answers step says where an answer sends text before it sets a

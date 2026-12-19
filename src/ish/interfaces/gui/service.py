@@ -1,6 +1,7 @@
-"""The Service view of the window: ish serve as a service of the user.
+"""The Service card of the Trees view: ish serve as a service of the user.
 
-The view installs, starts, and stops the service, and changes the trees
+The card shows whether the service runs and offers the next step. Its
+dialog installs, starts, and stops the service, and changes the trees
 of ``serve_trees``, through ``interfaces/service.py``.
 """
 
@@ -15,18 +16,19 @@ from nicegui import ui
 
 from ish.interfaces import doctor, heartbeat
 from ish.interfaces import service as services
+from ish.interfaces.format import cut_left
 from ish.interfaces.gui.home import Home, short_path
 from ish.settings import ConfigError
 
-# The buttons of the view, in the order they show.
+# The buttons of the dialog, in the order they show.
 SERVICE_ACTIONS = ("install", "uninstall", "start", "stop", "restart")
 
-# How often the view reads the service again while it shows.
-SERVICE_SECONDS = 3.0
+# The cells of a path in the dialog: the end of the path, with its tree name.
+PATH_CELLS = 56
 
 
-class ServiceView:
-    """Manage the service, and the trees it keeps current."""
+class ServiceCard:
+    """Show the service in a card, and manage it and its trees in a dialog."""
 
     def __init__(
         self,
@@ -38,11 +40,39 @@ class ServiceView:
         self.home = home
         self._services = service_manager
         self._choose_folder = choose_folder
+        # The trees of serve_trees, and each tree with the live server
+        # that keeps it, as the last read found them.
+        self.served: list[Path] = []
+        self.kept: list[services.Kept] = []
 
     def build(self) -> None:
-        """Add the widgets of the view to the page."""
+        """Add the card to the page, and the dialog it opens."""
+        with ui.column().classes("ish-card grow basis-0 gap-2").mark("service-card"):
+            ui.label("Service").classes("ish-caps")
+            with ui.row().classes("items-center no-wrap gap-2"):
+                self.dot = ui.icon("circle").classes("ish-dot ish-level-info")
+                self.title = (
+                    ui.label("Reading the service...")
+                    .classes("text-lg font-medium")
+                    .mark("service-title")
+                )
+            self.detail = ui.label("").classes("ish-muted").mark("service-detail")
+            with ui.row().classes("gap-2"):
+                # The next step the service needs: install, start, or restart.
+                self.next_button = (
+                    ui.button("Restart", on_click=self._next_step)
+                    .props("no-caps outline")
+                    .mark("service-next")
+                )
+                ui.button("Manage", on_click=self.manage).props("no-caps outline").mark(
+                    "service-manage"
+                )
+        self._next_action = "restart"
+        self._build_dialog()
+
+    def _build_dialog(self) -> None:
         self._service_buttons: dict[str, Any] = {}
-        with ui.column().classes("w-full max-w-4xl mx-auto gap-3"):
+        with ui.dialog() as self.dialog, ui.card().classes("w-[44rem] max-w-full"):
             with ui.row().classes("w-full items-center no-wrap"):
                 ui.label("Service").classes("text-xl grow")
                 self.service_state = ui.label("").mark("service-state")
@@ -83,16 +113,16 @@ class ServiceView:
                     ui.button(
                         "Browse...", icon="folder_open", on_click=self._serve_browse
                     ).props("no-caps outline").mark("serve-browse")
-        # Keep the view current while it shows: a refresh moves on its own.
-        ui.timer(SERVICE_SECONDS, self._service_tick)
+            with ui.row().classes("w-full justify-end"):
+                ui.button("Close", on_click=self.dialog.close).props("flat no-caps")
 
-    def forget(self, *, tree: bool) -> None:
-        """Keep the view as it is. It shows the service, not the tree."""
+    async def manage(self) -> None:
+        """Open the dialog of the service, with what the service does now."""
+        self.dialog.open()
+        await self.show_service()
 
-    async def _service_tick(self) -> None:
-        """Show the service again while its view shows."""
-        if self.home.tabs.value == "service":
-            await self.show_service()
+    async def _next_step(self) -> None:
+        await self.service_action(self._next_action)
 
     def _read_service(self) -> tuple[Any, list[Path], list[Any]]:
         """Return the state of the service, its trees, and what keeps each."""
@@ -105,8 +135,14 @@ class ServiceView:
         try:
             state, trees, kept = await self.home.lister.submit(loop, self._read_service)
         except Exception as exc:
-            self.service_state.set_text(f"Cannot read the service: {exc}")
+            said = f"Cannot read the service: {exc}"
+            self.service_state.set_text(said)
+            self.title.set_text("The service cannot be read")
+            self.detail.set_text(said)
+            self._show_level(doctor.FAIL)
             return
+        self.served, self.kept = trees, kept
+        self._show_card(state, trees)
         if state.running:
             said, level = "Installed, running", doctor.OK
         elif state.installed:
@@ -128,6 +164,37 @@ class ServiceView:
         }
         for action, button in self._service_buttons.items():
             button.set_enabled(allowed[action])
+        self._show_served(trees, kept)
+
+    def _show_card(self, state: Any, trees: list[Path]) -> None:
+        """Say in the card whether ish serve runs, and offer the next step."""
+        count = len(trees)
+        keeps = f"Keeps {count} tree{'' if count == 1 else 's'} current"
+        if state.running:
+            title, level, action = "ish serve is running", doctor.OK, "restart"
+        elif state.installed:
+            title, level, action = "ish serve is stopped", doctor.WARN, "start"
+        else:
+            title, level, action = "ish serve is not installed", doctor.INFO, "install"
+        if state.installed and not state.enabled:
+            # Install enables a service that someone disabled.
+            level, action = doctor.WARN, "install"
+            at_login = "does not start at login"
+        elif state.installed:
+            at_login = "runs at login"
+        else:
+            at_login = "install it to start at login"
+        self.title.set_text(title)
+        self.detail.set_text(f"{keeps} · {at_login}")
+        self._show_level(level)
+        self._next_action = action
+        self.next_button.set_text(action.capitalize())
+        self.next_button.set_enabled(action != "install" or bool(trees))
+
+    def _show_level(self, level: str) -> None:
+        self.dot.classes(replace=f"ish-dot ish-level-{level}")
+
+    def _show_served(self, trees: list[Path], kept: list[Any]) -> None:
         now = time.time()
         self.served_list.clear()
         with self.served_list:
@@ -139,7 +206,9 @@ class ServiceView:
                     "w-full items-center no-wrap gap-2 py-1 ish-setting"
                 ):
                     with ui.column().classes("grow gap-0 min-w-0"):
-                        ui.label(short_path(item.tree)).classes("font-mono ish-line")
+                        ui.label(cut_left(short_path(item.tree), PATH_CELLS)).classes(
+                            "font-mono ish-line"
+                        ).tooltip(str(item.tree))
                         doing = services.describe(item, now).split("  ", 1)[1]
                         if not named:
                             doing += ", started outside the service"
@@ -176,18 +245,26 @@ class ServiceView:
     async def change_served(
         self, add: Sequence[str] = (), remove: Sequence[str] = ()
     ) -> None:
-        """Add or remove trees of serve_trees, and start a running service again."""
+        """Add or remove trees of serve_trees, and start an installed service again.
+
+        The service reads serve_trees once, as it starts, so a new list
+        takes a restart. Settings then shows the list the file holds, so
+        a later edit there writes no list from before.
+        """
         loop = asyncio.get_running_loop()
 
-        def change() -> None:
-            services.change_trees(add, remove)
+        def change() -> list[Path]:
+            trees = services.change_trees(add, remove)
             if self._services.state().installed:
                 self._services.restart()
+            return trees
 
         try:
-            await self.home.lister.submit(loop, change)
+            trees = await self.home.lister.submit(loop, change)
         except (ConfigError, services.ServiceError) as exc:
             ui.notify(str(exc), type="negative", multi_line=True)
+        else:
+            self.home.show_option("serve_trees", tuple(str(t) for t in trees))
         self.serve_path.set_value("")
         await self.show_service()
 

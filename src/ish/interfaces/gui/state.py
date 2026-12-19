@@ -1,7 +1,7 @@
 """What the window remembers between runs, apart from the config of the person.
 
 The config file holds what a person chooses. The window keeps what it
-last showed in the state directory instead: the view, the icon bar, the
+last showed in the state directory instead: the view, the rail, the
 side it read, and the filters. It writes that at each click, and a
 config file the person edits by hand never changes for it.
 """
@@ -18,7 +18,7 @@ FILENAME = "gui.json"
 
 @dataclass
 class State:
-    """What the window last showed: the view, the icon bar, the side, and more.
+    """What the window last showed: the view, the rail, the side, and more.
 
     Each side keeps its own filters, because a server holds other labels
     than this machine. *trees* holds the trees opened last, newest first.

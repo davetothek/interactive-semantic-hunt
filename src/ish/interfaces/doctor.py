@@ -1,10 +1,11 @@
 """Check what ish needs on this machine, and say how to fix what is wrong.
 
-``ish doctor`` prints the checks, and the Health view of the GUI shows
-them. Each check reads a state and changes nothing: it builds no index,
-pulls no model, and asks a language model nothing. A check that cannot
-run says why, and the next one runs. A finding that one command of ish
-fixes with no prompt names that command, and ``repair()`` runs it.
+``ish doctor`` prints the checks, and the Embedder and Health cards of
+the Trees view of the GUI show them. Each check reads a state and
+changes nothing: it builds no index, pulls no model, and asks a
+language model nothing. A check that cannot run says why, and the next
+one runs. A finding that one command of ish fixes with no prompt names
+that command, and ``repair()`` runs it.
 """
 
 import subprocess
@@ -34,6 +35,10 @@ OK = "ok"
 WARN = "warn"
 FAIL = "fail"
 INFO = "info"
+
+# The area of the check of the embedding backend, which the GUI shows
+# in a card of its own.
+EMBEDDER = "Embedder"
 
 # The order of the levels, worst last, for the summary of a report.
 LEVELS = (INFO, OK, WARN, FAIL)
@@ -161,7 +166,7 @@ def check_embedder(
     except Exception as exc:
         return [
             Check(
-                "Embedder",
+                EMBEDDER,
                 FAIL,
                 f"{settings.embedder}: {exc}",
                 "Start the backend, and pull the model it names.",
@@ -169,7 +174,7 @@ def check_embedder(
             )
         ]
     name = getattr(embedder, "model_name", settings.embedder)
-    return [Check("Embedder", OK, f"{name} answers a query in {took:.0f} ms.")]
+    return [Check(EMBEDDER, OK, f"{name} answers a query in {took:.0f} ms.")]
 
 
 def check_language_model(
