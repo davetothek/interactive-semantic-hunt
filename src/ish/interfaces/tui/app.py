@@ -30,6 +30,7 @@ from ish.interfaces.results import (
     kind_overrides,
     lines_of,
 )
+from ish.interfaces.threads import cap_blas_threads
 from ish.interfaces.tui.frame import (
     FRAME_CSS,
     HERE,
@@ -253,6 +254,9 @@ class IshApp(Framed[Match | None]):
                 severity="warning",
             )
         self.query_one(Input).focus()
+        # Load numpy on the search thread, so the first frame never waits
+        # for it, and its first search finds it loaded.
+        self._searcher.submit(asyncio.get_running_loop(), cap_blas_threads)
         self.build_index()
         if self._find_update is not None:
             threading.Thread(
@@ -308,6 +312,7 @@ class IshApp(Framed[Match | None]):
         beside the sources a search still reads.
         """
         try:
+            cap_blas_threads()
             held = self.session.chunks(stored=True)
             if held and self._still_here():
                 self.call_from_thread(self._on_stored_ready, held)

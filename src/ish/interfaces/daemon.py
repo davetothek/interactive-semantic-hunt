@@ -35,6 +35,7 @@ from ish.interfaces import heartbeat
 from ish.interfaces.busy import Pacer
 from ish.interfaces.log import setup_logging
 from ish.interfaces.signals import terminated_as_interrupt
+from ish.interfaces.threads import cap_blas_threads
 from ish.settings import Settings, load_settings
 
 log = logging.getLogger("ish.serve")
@@ -329,6 +330,7 @@ def main(argv: list[str] | None = None, prog: str = "ish-serve") -> int:
         return 1
     first = load_settings(start=roots[0])
     setup_logging(verbosity=max(first.verbosity, args.verbose), color=False)
+    cap_blas_threads()
 
     keepers: list[Keeper] = []
     for root in roots:

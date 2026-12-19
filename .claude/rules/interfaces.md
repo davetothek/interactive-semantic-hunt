@@ -24,6 +24,17 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   the configuration for that run.
 - Apply `build_result_filter()` to every listing as well as every search.
 - Call `Search.close()`.
+- A program that loads numpy for a search or an index calls
+  `cap_blas_threads()` of `interfaces/threads.py` first. The callers are:
+  - `ish-mcp` and `ish-serve`.
+  - `ish index`, `ish list sources|labels|types`, and `ish --sweep`.
+  - The CLI search, answer, and chat, and `--refresh` before it refreshes.
+  - The picker, on its search thread and its index thread.
+  - The GUI.
+- A count that the user set wins. No child process gets a count that the
+  user did not set.
+- A command that needs no numpy does not call the cap. `ish list .` and
+  `ish doctor` are such commands.
 - Report indexing progress through the `Progress` callback. A run of minutes
   with a fixed message cannot be told from a hang.
 - A file of a tree on a server reads like a file on the disk. Pass the
@@ -234,8 +245,6 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 - `index_status` reports what the index holds. It never builds one.
   A client polls it, so a call of it keeps the idle time and starts no
   watch and no refresh.
-- `cap_blas_threads()` gives the count of OpenBLAS threads to numpy
-  alone. No child process gets a count that the user did not set.
 - A tool that reads starts no watch thread for a tree with no index.
   Only `refresh_index` starts one there. A watch builds an index only
   for a tree that `refresh_index` named, and refreshes the stored

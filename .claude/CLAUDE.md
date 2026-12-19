@@ -196,6 +196,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/heartbeat.py` | The status file of `ish-serve`, with the step of a refresh as text and as numbers, and the nudge beside it |
 | Interface | `src/ish/interfaces/daemon.py` | `ish-serve`, the one process that fills an index |
 | Interface | `src/ish/interfaces/signals.py` | SIGTERM as an interrupt, so `ish-serve`, `ish-mcp`, and `ish remote mcp` run each `finally` and stop the children they started, and the watch that ends a server on stdio when its editor goes |
+| Interface | `src/ish/interfaces/threads.py` | `cap_blas_threads()`, the count of OpenBLAS threads that numpy starts with. `rules/interfaces.md` names each caller |
 | Interface | `src/ish/interfaces/completion.py` | Finish a filter word |
 | Interface | `src/ish/interfaces/cli/args.py` | Argument parsing, derived from `Settings` |
 | Interface | `src/ish/interfaces/cli/__init__.py` | `ish` entry point: hand the line to the program its first word names |
@@ -913,3 +914,24 @@ Profiled against a real 7,834-chunk index across three federated indexes:
   chunks, and 9 ms and 35 ms on the 11k, and a child sees no count.
   numpy then loads at the start, so a server holds 45 MB after the
   handshake in place of 29 MB.
+- The same 24 threads started in `ish-serve`, the CLI, the TUI, and the
+  GUI. The cap is one function, `interfaces/threads.py`, and
+  `rules/interfaces.md` names each caller. A command that needs no numpy
+  never calls it, and a test in a fresh interpreter checks that. Another
+  test records the count at the first import of numpy on each path that
+  loads it, because a refresh before a search loaded numpy before the
+  cap did. With 24 threads (the count the user sets) against the cap,
+  median of 5 runs: a CLI search of 70,000 chunks, 657 ms and 2.35 s of
+  CPU against 649 ms and 1.09 s, and of 11,023 chunks, 230 ms and
+  1.66 s against 206 ms and 0.49 s. A keystroke of the picker, 140 ms
+  and 321 ms of CPU against 137 ms and 50 ms on 70,000 chunks, and
+  138 ms and 265 ms against 134 ms and 36 ms on 11,023. A picker open
+  for 29 s spent 46.7 s of CPU against 9.8 s. An `ish-serve --once`
+  run of 4,800 chunks, 7.48 s and 6.19 s of CPU against 7.41 s and
+  4.04 s. An `ish index` of the same chunks, median of 3, 7.12 s and
+  6.03 s against 7.03 s and 3.94 s.
+- The picker caps on its search thread and its index thread. The cap on
+  its main thread put 24 ms before the first frame: main 1,337 ms to
+  the first frame on 11,023 chunks, 1,361 ms with the cap on the main
+  thread, 1,335 ms with the cap on the two threads, median of 5. On
+  70,000 chunks, 1,334, 1,357, and 1,334 ms. A search leaves 4 threads.

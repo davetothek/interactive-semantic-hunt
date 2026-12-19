@@ -16,6 +16,7 @@ import pytest
 from ish import bootstrap
 from ish.interfaces.mcp import server as server_module
 from ish.interfaces.mcp.server import RELEASE_RETRY_SECONDS, IshTools
+from ish.interfaces.threads import USER_THREAD_VARIABLES
 from ish.settings import Settings
 from tests.unit.interfaces.mcp.test_mcp_server import StubEmbedder
 
@@ -424,44 +425,7 @@ class TestHeap:
 
 
 class TestBlasThreads:
-    """Verify the cap on the threads of OpenBLAS, and that no child gets it.
-
-    24 threads cost 0.86 s of CPU for one search of 70,000 chunks, and 4
-    cost 0.06 s, in less time. A count in the environment of the server
-    reached the reader of a PDF and torch, which run on their own terms.
-    """
-
-    def test_numpy_loads_with_the_cap(self) -> None:
-        env: dict[str, str] = {}
-        seen: list[dict[str, str]] = []
-        assert server_module.cap_blas_threads(env, lambda: seen.append(dict(env)))
-        assert seen == [{"OPENBLAS_NUM_THREADS": "4"}]
-
-    def test_no_child_gets_the_cap(self) -> None:
-        env = {"PATH": "/bin"}
-        server_module.cap_blas_threads(env, lambda: None)
-        assert env == {"PATH": "/bin"}
-
-    @pytest.mark.parametrize(
-        "name", ["OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"]
-    )
-    def test_any_count_of_the_user_stays(self, name: str) -> None:
-        """OpenBLAS honors OMP_NUM_THREADS, so a count there is a choice too."""
-        env = {name: "12"}
-        loaded: list[int] = []
-        assert not server_module.cap_blas_threads(env, lambda: loaded.append(1))
-        assert env == {name: "12"}
-        assert loaded == []
-
-    def test_the_cap_goes_when_numpy_fails_to_load(self) -> None:
-        env: dict[str, str] = {}
-
-        def broken() -> None:
-            raise ImportError("no numpy")
-
-        with pytest.raises(ImportError):
-            server_module.cap_blas_threads(env, broken)
-        assert env == {}
+    """Verify the server loads numpy with the cap as it starts."""
 
     def test_the_server_loads_numpy_as_it_starts(
         self, monkeypatch, tmp_path: Path
@@ -469,7 +433,7 @@ class TestBlasThreads:
         import io
         import sys
 
-        for name in server_module.USER_THREAD_VARIABLES:
+        for name in USER_THREAD_VARIABLES:
             monkeypatch.delenv(name, raising=False)
         monkeypatch.chdir(tmp_path)
         monkeypatch.setattr(sys, "stdin", io.StringIO(""))
