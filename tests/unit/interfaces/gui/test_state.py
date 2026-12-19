@@ -15,6 +15,11 @@ class TestState:
         state.save(path, saved)
         assert state.load(path) == saved
 
+    def test_the_queries_searched_last_load_newest_first(self, tmp_path: Path) -> None:
+        path = tmp_path / "gui.json"
+        state.save(path, state.State(queries=["type:doc fusion", "rank"]))
+        assert state.load(path).queries == ["type:doc fusion", "rank"]
+
     @pytest.mark.parametrize("text", ["not json", "[1, 2]", ""])
     def test_a_damaged_file_starts_a_new_state(self, tmp_path: Path, text) -> None:
         path = tmp_path / "gui.json"

@@ -40,7 +40,7 @@ from ish.interfaces import doctor, editor, heartbeat, launcher, updates
 from ish.interfaces import install as installs
 from ish.interfaces import service as services
 from ish.interfaces import setup as setups
-from ish.interfaces.gui import app, home, theme
+from ish.interfaces.gui import app, home, search, theme
 from ish.interfaces.gui import state as gui_state
 from ish.interfaces.python.api import Ish, Reach
 from ish.interfaces.python.remote import RemoteIsh
@@ -361,6 +361,20 @@ def labels(window: app.Window) -> list[str]:
     return [m.chunk.symbol for m in window.search_view.results]
 
 
+async def every_chunk(window: app.Window) -> None:
+    """Search for a letter each chunk of the fake session holds in its name."""
+    await ready(window)
+    await window.search_view.search_now("a")
+
+
+def side_of(window: app.Window) -> str:
+    """Return the side the switch marks: local or server."""
+    view = window.search_view
+    on = [b for b in (view.local_button, view.server_button) if "ish-on" in b.classes]
+    assert len(on) == 1
+    return "server" if on[0] is view.server_button else "local"
+
+
 async def typed(window: app.Window, query: str, *symbols: str) -> None:
     """Type *query* as a person does, and wait for the results to show *symbols*."""
     window.search_view.query.set_value(query)
@@ -372,12 +386,12 @@ async def typed(window: app.Window, query: str, *symbols: str) -> None:
 
 
 class TestStartup:
-    def test_the_stored_listing_shows_before_the_refresh(self, tmp_path: Path) -> None:
+    def test_the_stored_count_shows_before_the_refresh(self, tmp_path: Path) -> None:
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
-            await user.should_see("alpha")
-            await user.should_see("2 of 2 chunks", marker="status")
-            assert labels(window) == ["alpha", "beta"]
+            await user.should_see("2 chunks", marker="status")
+            assert window.search_view.empty_shown
+            assert labels(window) == []
 
         simulate(FakeSession(), test, tmp_path)
 
@@ -404,7 +418,11 @@ class TestStartup:
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
             note = no_index(Path("/tree"))
-            await user.should_see(f"2 of 2 chunks. {note}", marker="status")
+            # The tree itself holds no chunk, so the note says it all.
+            await user.should_see(note, marker="status")
+            assert window.status.text == note
+            await window.search_view.search_now("a")
+            await user.should_see(f"2 results. {note}", marker="status")
             assert labels(window)
             assert session.indexed == 0
 
@@ -488,7 +506,11 @@ class TestSearch:
             user.find(marker="query").type("bet")
             await user.should_see("1 results", marker="status")
             assert labels(window) == ["beta"]
-            await user.should_see("function  beta   0.90")
+            row = window.search_view._rows[0].content
+            assert '<span class="ish-kind">function</span>' in row
+            assert '<span class="ish-sym">beta</span>' in row
+            assert '<span class="ish-lines">5-6</span>' in row
+            assert 'aria-label="Score 0.90" style="--ish-fill: 90%"' in row
             assert ("bet", True) in session.searched
             assert session.indexed == 0
 
@@ -525,7 +547,8 @@ class TestSearch:
             await ready(window)
             await window.search_view.search_now("zzz")
             await user.should_see("No results.")
-            assert window.search_view.preview_title.text == ""
+            assert window.search_view.title.text == ""
+            assert not window.search_view.head.visible
 
         simulate(FakeSession(), test, tmp_path)
 
@@ -594,6 +617,7 @@ class TestSearch:
                 held.wait(2)
                 return real(query, limit, stored=stored)
 
+            await window.search_view.search_now("a")
             session.search = slow
             late = asyncio.create_task(window.search_view.search_now("alp"))
             await asyncio.sleep(0.05)
@@ -609,13 +633,19 @@ class TestSearch:
     ) -> None:
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
-            user.find(marker="query").type("ty").trigger("keydown.tab.prevent")
+            user.find(marker="query").type("ty").trigger("keydown", {"complete": True})
             assert window.search_view.query.value == "type:"
             await user.should_see("code  doc")
-            window.search_view.query.set_value("plain")
+            # With nothing to finish and no choice, Tab moves the focus on.
+            sent: list[str] = []
+            window.search_view.query.client.run_javascript = (
+                lambda code, *args, **kwargs: sent.append(code)
+            )
+            window.search_view.query.set_value("lang:zzz")
             with user:
                 window.search_view.complete()
-            assert window.search_view.query.value == "plain"
+            assert window.search_view.query.value == "lang:zzz"
+            assert sent[-1] == search.NEXT_CONTROL_SCRIPT
 
         simulate(FakeSession(), test, tmp_path)
 
@@ -625,8 +655,11 @@ class TestPreview:
         self, tmp_path: Path
     ) -> None:
         async def test(user: User, window: app.Window) -> None:
-            await ready(window)
-            assert window.search_view.preview_title.text == "src/alpha.py:1-2 · python"
+            await every_chunk(window)
+            view = window.search_view
+            assert view.crumb.text == "src  /  alpha.py"
+            assert view.title.text == "alpha"
+            assert view.meta.text == "function · lines 1–2"
             assert 'class="ish-code"' in window.search_view.preview.content
             assert ">alpha<" in window.search_view.preview.content
 
@@ -634,10 +667,10 @@ class TestPreview:
 
     def test_the_arrows_move_the_mark(self, tmp_path: Path) -> None:
         async def test(user: User, window: app.Window) -> None:
-            await ready(window)
+            await every_chunk(window)
             user.find(marker="query").trigger("keydown.down")
             assert window.search_view.selected == 1
-            assert window.search_view.preview_title.text == "src/beta.py:5-6 · python"
+            assert window.search_view.title.text == "beta"
             user.find(marker="query").trigger("keydown.down")
             assert window.search_view.selected == 1
             user.find(marker="query").trigger("keydown.up")
@@ -659,6 +692,8 @@ class TestPreview:
 
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
+            await window.search_view.search_now("deck")
+            assert window.search_view.meta.text == "function · #slide=3"
             assert ">deck</span>" in window.search_view.preview.content
             assert ">slide</span>" in window.search_view.preview.content
 
@@ -685,7 +720,7 @@ class TestEditor:
         opened = Opened()
 
         async def test(user: User, window: app.Window) -> None:
-            await ready(window)
+            await every_chunk(window)
             user.find(marker="query").trigger("keydown.down")
             user.find(marker="query").trigger("keydown.enter")
             assert opened.commands == [
@@ -701,7 +736,7 @@ class TestEditor:
         session.path = tmp_path
 
         async def test(user: User, window: app.Window) -> None:
-            await ready(window)
+            await every_chunk(window)
             with user:
                 window.search_view.open_selected()
                 window.open_in_editor(chunk("beta"))
@@ -714,7 +749,7 @@ class TestEditor:
         settings = replace(Settings(), editor="code -g {file}:{line}")
 
         async def test(user: User, window: app.Window) -> None:
-            await ready(window)
+            await every_chunk(window)
             user.find(marker="result-1").click()
             assert window.search_view.selected == 1
             assert opened.commands == []
@@ -727,7 +762,7 @@ class TestEditor:
         opened = Opened()
 
         async def test(user: User, window: app.Window) -> None:
-            await ready(window)
+            await every_chunk(window)
             user.find("Open in editor").click()
             assert len(opened.commands) == 1
 
@@ -738,7 +773,7 @@ class TestEditor:
             raise editor.EditorError("Cannot run hx")
 
         async def test(user: User, window: app.Window) -> None:
-            await ready(window)
+            await every_chunk(window)
             with user:
                 window.search_view.open_selected()
             await user.should_see("Cannot run hx")
@@ -753,7 +788,7 @@ class TestEditor:
         )
 
         async def test(user: User, window: app.Window) -> None:
-            await ready(window)
+            await every_chunk(window)
             with user:
                 window.open_in_editor(deck)
             assert opened.commands == [
@@ -792,7 +827,7 @@ class TestEditor:
 
     def test_copy_path_copies_the_path_and_line(self, tmp_path: Path) -> None:
         async def test(user: User, window: app.Window) -> None:
-            await ready(window)
+            await every_chunk(window)
             user.find("Copy path").click()
             await user.should_see("Copied")
 
@@ -1379,14 +1414,15 @@ class TestRemote:
 
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
-            assert "ish-local" in window.remote_button.classes
+            assert side_of(window) == "local"
             assert "ish-remote" not in window_body(user).classes
-            user.find(marker="remote").click()
+            await user.should_see("docs.example.invalid", marker="side-server")
+            user.find(marker="side-server").click()
             await user.should_see("docs.example.invalid", marker="place")
             assert gui_state.load(tmp_path / "state" / "gui.json").remote is True
             # The side shows in the accent of the server, and so does a mark.
-            assert "ish-server" in window.remote_button.classes
-            assert "ish-local" not in window.remote_button.classes
+            assert side_of(window) == "server"
+            assert window.search_view.server_button.props["aria-pressed"] == "true"
             assert "ish-remote" in window_body(user).classes
             assert not (tmp_path / "config.toml").exists()
             await typed(window, "rem", "remote")
@@ -1400,10 +1436,10 @@ class TestRemote:
                 .replace('<span class="n">', "")
                 .replace("</span>", "")
             )
-            user.find(marker="remote").click()
+            user.find(marker="side-local").click()
             await user.should_see("/tree", marker="place")
             assert gui_state.load(tmp_path / "state" / "gui.json").remote is False
-            assert "ish-local" in window.remote_button.classes
+            assert side_of(window) == "local"
             assert "ish-remote" not in window_body(user).classes
 
         simulate(with_server(), test, tmp_path, connect=lambda: server)
@@ -1419,7 +1455,8 @@ class TestRemote:
 
     def test_no_server_named_says_where_to_name_it(self, tmp_path: Path) -> None:
         async def test(user: User, window: app.Window) -> None:
-            user.find(marker="remote").click()
+            await user.should_see("Server", marker="side-server")
+            user.find(marker="side-server").click()
             await user.should_see("Name the server first")
             assert not window.remote_on
 
@@ -1431,7 +1468,7 @@ class TestRemote:
 
         async def test(user: User, window: app.Window) -> None:
             with user:
-                window.toggle_remote()
+                window.set_remote(not window.remote_on)
             await user.should_see("not an http or https URL")
             assert not window.remote_on
 
@@ -1460,7 +1497,7 @@ class TestRemote:
             opened: list[int] = []
             window.trees_view.sign_in = lambda: opened.append(1)
             with user:
-                window.toggle_remote()
+                window.set_remote(not window.remote_on)
             assert window.remote_on
             with user:
                 window.forget_remote()
@@ -1468,7 +1505,7 @@ class TestRemote:
             await user.should_see(f"The window reads this machine. {failure}")
             assert not window.remote_on
             assert window.remote is None
-            assert window.remote_button.props["icon"] == "computer"
+            assert side_of(window) == "local"
             assert window.place.text != "docs.example.invalid"
             assert window.state.remote
             assert opened == ([1] if "ish remote login" in failure else [])
@@ -1484,7 +1521,7 @@ class TestRemote:
 
         async def test(user: User, window: app.Window) -> None:
             with user:
-                window.toggle_remote()
+                window.set_remote(not window.remote_on)
             await user.should_see("Cannot remember the window")
             assert window.remote_on
 
@@ -1508,7 +1545,7 @@ class TestRemote:
 
         async def test(user: User, window: app.Window) -> None:
             with user:
-                window.toggle_remote()
+                window.set_remote(not window.remote_on)
             await typed(window, "rem", "remote")
             with user:
                 window.search_view.open_selected()
@@ -1535,7 +1572,7 @@ class TestRemote:
 
         async def test(user: User, window: app.Window) -> None:
             with user:
-                window.toggle_remote()
+                window.set_remote(not window.remote_on)
             await typed(window, "rem", "remote")
             with user:
                 window.search_view.open_selected()
@@ -1556,7 +1593,7 @@ class TestRemote:
 
         async def test(user: User, window: app.Window) -> None:
             with user:
-                window.toggle_remote()
+                window.set_remote(not window.remote_on)
             await typed(window, "bar", "bare")
             with user:
                 window.search_view.open_selected()
@@ -1571,7 +1608,7 @@ class TestRemote:
 
         async def test(user: User, window: app.Window) -> None:
             with user:
-                window.toggle_remote()
+                window.set_remote(not window.remote_on)
             await typed(window, "oth", "other")
             assert ">sent</span>" in window.search_view.preview.content
 
@@ -1584,7 +1621,7 @@ class TestRemote:
 
         async def test(user: User, window: app.Window) -> None:
             with user:
-                window.toggle_remote()
+                window.set_remote(not window.remote_on)
             window.chat_view.question.set_value("first?")
             await window.chat_view.ask()
             first = server._chunks[0]
@@ -1608,7 +1645,7 @@ class TestRemote:
             await window.chat_view.ask()
             assert session.asked
             with user:
-                window.toggle_remote()
+                window.set_remote(not window.remote_on)
             await user.should_not_see("local?")
             window.chat_view.question.set_value("remote?")
             await window.chat_view.ask()
@@ -1623,7 +1660,7 @@ class TestRemote:
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
             with user:
-                window.toggle_remote()
+                window.set_remote(not window.remote_on)
             await user.should_see("Index for /srv/specs (index_status)", retries=20)
             await user.should_see(
                 "On docs.example.invalid", marker="fresh-label", retries=20
@@ -1631,7 +1668,7 @@ class TestRemote:
             user.find(marker="tree-refresh").click()
             await user.should_see("Index for /srv/specs (index_status)")
             with user:
-                window.toggle_remote()
+                window.set_remote(not window.remote_on)
             await user.should_see("2 chunks in 2 files", retries=20)
 
         simulate(with_server(), test, tmp_path, connect=lambda: server)
@@ -1646,7 +1683,7 @@ class TestRemote:
 
         async def test(user: User, window: app.Window) -> None:
             with user:
-                window.toggle_remote()
+                window.set_remote(not window.remote_on)
             await user.should_see(
                 "The server did not answer: connection refused", retries=20
             )
@@ -1690,8 +1727,7 @@ class TestFilters:
                 window._filter_fields[0][1].set_value(["doc"])
             await typed(window, "", "guide")
             assert window.types == ["doc"]
-            chat_types = next(f for n, f in window._filter_fields[2:] if n == "types")
-            assert chat_types.value == ["doc"]
+            assert window.search_view.chip_words() == [("type:doc", "types")]
             assert window.filter_words() == "type:doc"
             window.labels = ["hwe", "sys"]
             assert window.filter_words() == "type:doc label:hwe,sys"
@@ -1726,17 +1762,17 @@ class TestFilters:
             await ready(window)
             window.types, window.labels = ["doc"], ["hwe"]
             with user:
-                window.toggle_remote()
+                window.set_remote(not window.remote_on)
             assert (window.types, window.labels) == ([], [])
             window.types = ["spec"]
             with user:
-                window.toggle_remote()
+                window.set_remote(not window.remote_on)
             assert (window.types, window.labels) == (["doc"], ["hwe"])
             saved = gui_state.load(state)
             assert (saved.types, saved.labels) == (["doc"], ["hwe"])
             assert saved.remote_types == ["spec"]
             with user:
-                window.toggle_remote()
+                window.set_remote(not window.remote_on)
             saved = gui_state.load(state)
             assert saved.types == ["doc"] and saved.remote_types == ["spec"]
 
@@ -1773,7 +1809,7 @@ class TestFilters:
                     break
                 await asyncio.sleep(0.02)
             before = len(calls)
-            user.find(marker="search-labels").trigger("popup-show")
+            user.find(marker="chat-labels").trigger("popup-show")
             for _ in range(50):
                 if len(calls) > before:
                     break
@@ -1813,7 +1849,7 @@ class TestFilters:
 
         async def test(user: User, window: app.Window) -> None:
             with user:
-                window.toggle_remote()
+                window.set_remote(not window.remote_on)
             await window.load_filters()
             labels = next(f for n, f in window._filter_fields if n == "labels")
             assert tuple(labels.options) == ("specs",)
@@ -1861,7 +1897,7 @@ class TestChooseTree:
                 await asyncio.sleep(0.02)
             assert made == [tree]
             assert first.closed
-            assert labels(window) == ["other"]
+            await typed(window, "oth", "other")
             assert window.trees[:2] == [str(tree), "/tree"]
             assert gui_state.load(tmp_path / "state" / "gui.json").trees[0] == str(tree)
             await user.should_see("tree", marker="recent-tree")
@@ -1931,7 +1967,7 @@ class TestChooseTree:
 
         async def test(user: User, window: app.Window) -> None:
             with user:
-                window.toggle_remote()
+                window.set_remote(not window.remote_on)
                 await window.open_tree(tmp_path)
             assert not window.remote_on
 
@@ -2018,10 +2054,10 @@ class TestAChangeResetsWhatItMust:
     ) -> None:
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
-            await typed(window, "", "alpha", "beta")
+            await typed(window, "a", "alpha", "beta")
             window.trees_view.tree_path.set_value("/tmp/tree")
             with user:
-                window.toggle_remote()
+                window.set_remote(not window.remote_on)
             assert window.remote_on
             assert labels(window) == ["alpha", "beta"]
             assert window.trees_view.tree_path.value == "/tmp/tree"
@@ -2038,7 +2074,7 @@ class TestAChangeResetsWhatItMust:
 
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
-            await typed(window, "", "alpha", "beta")
+            await typed(window, "a", "alpha", "beta")
             window.trees_view.tree_path.set_value("/tmp/tree")
             with user:
                 await window.open_tree(tmp_path)
@@ -2113,7 +2149,7 @@ class TestTrees:
                     break
                 await asyncio.sleep(0.05)
             assert session.indexed == 1
-            await user.should_see("2 of 2 chunks", marker="status", retries=20)
+            await user.should_see("2 chunks", marker="status", retries=20)
 
         simulate(session, test, tmp_path)
 
@@ -2868,7 +2904,7 @@ class TestSignIn:
 
         async def test(user: User, window: app.Window) -> None:
             with user:
-                window.toggle_remote()
+                window.set_remote(not window.remote_on)
             await until_seen(user, "sign-in-title")
             assert not window.remote_on
 
@@ -2897,7 +2933,7 @@ class TestSignIn:
         async def test(user: User, window: app.Window) -> None:
             window.trees_view.sign_in = lambda: opened.append(1)
             with user:
-                window.toggle_remote()
+                window.set_remote(not window.remote_on)
             # Let the search that switching starts end, so this one runs.
             await asyncio.sleep(0.2)
             await window.search_view.search_now("rem")
@@ -2916,7 +2952,7 @@ class TestSignIn:
             user.find(marker="server-sign-in").click()
             await until_seen(user, "sign-in-title")
             with user:
-                window.toggle_remote()
+                window.set_remote(not window.remote_on)
             assert window.remote_on
             user.find(marker="server-sign-out").click()
             for _ in range(100):
@@ -4345,7 +4381,7 @@ class TestTheStatusLineFollowsTheServer:
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
             with user:
-                window.toggle_remote()
+                window.set_remote(not window.remote_on)
             await user.should_see(
                 "On docs.example.invalid", marker="fresh-label", retries=20
             )
