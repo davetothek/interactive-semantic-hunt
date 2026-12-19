@@ -47,6 +47,7 @@ from ish.application.filters import Filters
 from ish.application.ports.chat_store import StoredChat, StoredTurn
 from ish.application.ports.language_model import LanguageModelError
 from ish.domain.chunk import Chunk
+from ish.domain.text import fences
 from ish.interfaces import chat_log
 from ish.interfaces.busy import STEP_LOG_SECONDS, StepLog
 from ish.interfaces.conversation import (
@@ -235,7 +236,7 @@ def reply_html(text: str, chips: Mapping[int, Chip] | None = None) -> str:
     """
     if text.startswith("# "):
         text = text.partition("\n")[2]
-    written = markdown2.markdown(text, extras=MARKDOWN, safe_mode="escape")
+    written = markdown2.markdown(_backticked(text), extras=MARKDOWN, safe_mode="escape")
     out: list[str] = []
     code = 0
     for piece in TAG.split(written):
@@ -256,6 +257,45 @@ def reply_html(text: str, chips: Mapping[int, Chip] | None = None) -> str:
         elif name != IMAGE_TAG:
             out.append(html.escape(piece, quote=False))
     return "".join(out)
+
+
+# A run of backticks at the start of a line, after its spaces, and the
+# run of a closing fence.
+_TICKS = re.compile(r"^ *(`{3,})", re.MULTILINE)
+_MARKS = re.compile(r"`+|~+")
+
+
+def _backticked(text: str) -> str:
+    """Return *text* with each fenced block as markdown2 reads one.
+
+    markdown2 reads a fence of backticks alone, a block that a line
+    closes, and an info string of one word. So fence each block of
+    tildes with backticks, close a block that no line closes, and keep
+    the first word of the info string alone, with no backtick in it. The
+    new fence is at least as long as the old one, and longer than each
+    run of backticks that starts a line of the block, so no line of code
+    closes it.
+    """
+    out: list[str] = []
+    start = 0
+    for fence in fences(text):
+        lines = text[fence.start : fence.end].split("\n")
+        lead, _, info = lines[0].partition(fence.mark)
+        word = next(iter(info.split()), "").replace("`", "")
+        if fence.mark[0] == "`" and fence.closed and info.strip() == word:
+            continue
+        runs = [
+            len(run[1]) + 1 for run in _TICKS.finditer(text, fence.start, fence.end)
+        ]
+        ticks = "`" * max([len(fence.mark), *runs])
+        lines[0] = f"{lead}{ticks}{word}"
+        if fence.closed:
+            lines[-1] = _MARKS.sub(ticks, lines[-1], count=1)
+        else:
+            lines.append(f"{lead}{ticks}")
+        out += [text[start : fence.start], "\n".join(lines)]
+        start = fence.end
+    return "".join([*out, text[start:]])
 
 
 def _chips(chips: Mapping[int, Chip] | None) -> Callable[[int], str]:

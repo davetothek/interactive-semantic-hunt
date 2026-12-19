@@ -4,7 +4,14 @@ import codecs
 
 import pytest
 
-from ish.domain.text import check_encodings, decode, split_lines
+from ish.domain.text import (
+    Fence,
+    check_encodings,
+    decode,
+    fenced_lines,
+    fences,
+    split_lines,
+)
 
 
 class TestUtf8:
@@ -113,3 +120,40 @@ class TestSplitLines:
     def test_does_not_break_at_the_other_line_separators(self) -> None:
         text = "a\x0cb\x0bc\x1cd\x1de\x1ef\x85g\u2028h\u2029i\n"
         assert split_lines(text) == [text]
+
+
+class TestFencedLines:
+    """A fenced block runs from its opening fence to the fence that closes it."""
+
+    def test_each_line_of_a_block_is_fenced(self) -> None:
+        text = "a\n```sh\nb\n\n```\nc"
+        assert fenced_lines(text) == [False, True, True, True, True, False]
+
+    def test_a_block_with_no_close_runs_to_the_end(self) -> None:
+        assert fenced_lines("a\n~~~\nb") == [False, True, True]
+
+    def test_only_a_fence_as_long_of_the_same_mark_closes(self) -> None:
+        text = "````\n```\n~~~~\n````\nb"
+        assert fenced_lines(text) == [True, True, True, True, False]
+
+    def test_a_fence_with_an_info_string_closes_nothing(self) -> None:
+        assert fenced_lines("```\n```python\nb") == [True, True, True]
+
+    def test_backticks_in_the_info_string_open_no_block(self) -> None:
+        assert fenced_lines("``` a`b\nc") == [False, False]
+
+    def test_a_fence_may_stand_in_as_an_item_of_a_list(self) -> None:
+        assert fenced_lines("10. Run:\n    ```\n    a\n    ```\nb") == [
+            False,
+            True,
+            True,
+            True,
+            False,
+        ]
+
+    def test_each_block_names_its_place_and_its_mark(self) -> None:
+        text = "a\n~~~~sh\nb\n~~~~\n```\nc"
+        assert fences(text) == [
+            Fence(2, 15, "~~~~"),
+            Fence(16, 21, "```", closed=False),
+        ]

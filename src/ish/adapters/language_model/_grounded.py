@@ -33,6 +33,7 @@ from ish.application.ports.language_model import (
     Verdicts,
     fitted_title,
 )
+from ish.domain.text import CODE_SPAN, fences, in_fence
 
 # Points of what the sources leave open that an answer keeps. The answer
 # instruction asks for at most this many, and the parser keeps no more.
@@ -163,9 +164,26 @@ def _term(data: dict) -> Term:
     )
 
 
-# A marker such as [16] that a model wrote into its own text. It names a
-# source by the id the model saw, which is not the number a reader sees.
-_OWN_MARKER = re.compile(r" ?\[\d+\]")
+# A code span of Markdown, or a marker such as [16] that a model wrote
+# into its own text. A marker names a source by the id the model saw,
+# which is not the number a reader sees.
+_OWN_MARKER = re.compile(rf"({CODE_SPAN})| ?\[\d+\]")
+
+
+def _unmarked(text: str) -> str:
+    """Return *text* without the markers the model wrote into it.
+
+    Keep a bracket in code as it is, such as ``a[2]`` in a code span or
+    in a fenced block.
+    """
+    found = fences(text)
+
+    def kept(marker: re.Match[str]) -> str:
+        if marker[1] or in_fence(marker.start(), found):
+            return marker[0]
+        return ""
+
+    return _OWN_MARKER.sub(kept, text)
 
 
 def _passage(data: dict) -> Passage:
@@ -174,7 +192,7 @@ def _passage(data: dict) -> Passage:
     ish numbers the citations itself, from the ids a passage lists.
     """
     return Passage(
-        text=_OWN_MARKER.sub("", str(data["text"])),
+        text=_unmarked(str(data["text"])),
         source_ids=tuple(str(i) for i in data.get("source_ids") or ()),
         quotes=_quotes(data),
     )
@@ -211,7 +229,7 @@ def _section_block(section: dict) -> Block | None:
     kind = style if style in ("prose", "steps", "table") else "prose"
     rows = tuple(
         Row(
-            cells=tuple(_OWN_MARKER.sub("", str(c)) for c in row["cells"]),
+            cells=tuple(_unmarked(str(c)) for c in row["cells"]),
             source_ids=tuple(str(i) for i in row.get("source_ids") or ()),
             quotes=_quotes(row),
         )

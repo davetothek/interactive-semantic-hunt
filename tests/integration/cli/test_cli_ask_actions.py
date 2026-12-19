@@ -13,7 +13,14 @@ from ish.interfaces.cli import chat as chat_program
 from ish.interfaces.cli import remote as remote_program
 from ish.interfaces.cli.main import main
 from tests.integration.cli.conftest import Served
-from tests.integration.cli.test_cli_ask import FLAGS, FakeModel, _model, project
+from tests.integration.cli.test_cli_ask import (
+    FENCED_CODE,
+    FLAGS,
+    FakeModel,
+    FencedModel,
+    _model,
+    project,
+)
 
 __all__ = ["project"]
 
@@ -98,6 +105,16 @@ class TestCopy:
         monkeypatch.setattr(actions, "TTY", str(tty))
         assert _ask("--brief", "--copy") == 0
         assert f"{_copied(tty.read_text())}\n" == capsys.readouterr().out
+
+    def test_a_copy_keeps_a_fenced_block_whole(
+        self, project: Path, monkeypatch, capsys, tmp_path
+    ) -> None:
+        """A copy held the code of an answer as one line of text."""
+        _model(monkeypatch, FencedModel())
+        tty = tmp_path / "tty"
+        monkeypatch.setattr(actions, "TTY", str(tty))
+        assert _ask("--copy") == 0
+        assert f"{FENCED_CODE}\n" in _copied(tty.read_text())
 
 
 class TestActions:

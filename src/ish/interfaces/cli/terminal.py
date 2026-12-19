@@ -17,6 +17,7 @@ import os
 import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
 
+from ish.domain.text import fenced_lines
 from ish.interfaces.format import (
     WIDTH,
     SourceLine,
@@ -276,12 +277,14 @@ def _pieces(lines: Sequence[str]) -> Iterator[tuple[str, list[str]]]:
 
     A piece is the question, a heading with its level, or a run of
     Markdown between them. The blank line after a heading goes, so the
-    text sits right under its rule.
+    text sits right under its rule. A line of a fenced block is no
+    heading.
     """
+    fenced = fenced_lines("\n".join(lines))
     run: list[str] = []
     at = 0
     while at < len(lines):
-        heading = _HEADING.match(lines[at])
+        heading = None if fenced[at] else _HEADING.match(lines[at])
         if heading is None:
             run.append(lines[at])
             at += 1
@@ -577,10 +580,12 @@ def _prepared(
     numbered list, with its details on lines of their own, and each marker
     as its number in brackets. When *linked*, the number opens the source:
     the URL of its number in *urls*, or else in the sources *markdown* lists.
-    Pair each line with True when it belongs to a source.
+    Keep each line of a fenced block as it is. Pair each line with True
+    when it belongs to a source.
     """
     lines = markdown.split("\n")
     urls = _urls(lines) if urls is None else urls
+    fenced = fenced_lines(markdown)
 
     def marker(cited: int) -> str:
         number = str(cited)
@@ -590,7 +595,11 @@ def _prepared(
 
     out: list[tuple[str, bool]] = []
     in_source = False
-    for line in lines:
+    for line, code in zip(lines, fenced, strict=True):
+        if code:
+            in_source = False
+            out.append((line, False))
+            continue
         source = _SOURCE.match(line)
         if source:
             out.append((f"{source[1] or source[2]}. {source[3]}", True))
@@ -606,8 +615,16 @@ def _prepared(
 
 
 def _urls(lines: Sequence[str]) -> dict[str, str]:
-    """Return the URL of each source that *lines* list, by its number."""
-    found = [source for source in map(_SOURCE.match, lines) if source]
+    """Return the URL of each source that *lines* list, by its number.
+
+    A line of a fenced block lists no source.
+    """
+    fenced = fenced_lines("\n".join(lines))
+    found = [
+        source
+        for line, code in zip(lines, fenced, strict=True)
+        if not code and (source := _SOURCE.match(line))
+    ]
     return {source[1] or source[2]: source[4] for source in found}
 
 

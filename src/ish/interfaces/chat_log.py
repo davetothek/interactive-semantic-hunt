@@ -31,14 +31,14 @@ from ish.application.chat import Chat, OnTurn, Turn, cited, said
 from ish.application.ports.chat_store import StoredChat, StoredSource, StoredTurn
 from ish.application.ports.language_model import TITLE_CHARS
 from ish.domain.chunk import Chunk
+from ish.domain.text import fenced_lines
 from ish.interfaces.format import format_answer
 from ish.interfaces.python.session import Session
 
 log = logging.getLogger(__name__)
 
-# A Markdown heading, and the start or the end of a fence of code.
+# A Markdown heading.
 _HEADING = re.compile(r"^(#{1,5}) ")
-_FENCE = re.compile(r"^\s*(```|~~~)")
 
 # A footnote mark of an answer.
 _FOOTNOTE = re.compile(r"\[\^(\d+)\]")
@@ -470,11 +470,8 @@ def _lowered(answer: str, number: int) -> list[str]:
         while lines and not lines[0].strip():
             lines = lines[1:]
     found = []
-    fenced = False
-    for line in lines:
-        if _FENCE.match(line):
-            fenced = not fenced
-        elif not fenced:
+    for line, code in zip(lines, fenced_lines("\n".join(lines)), strict=True):
+        if not code:
             line = _HEADING.sub(r"#\1 ", line)
             line = _FOOTNOTE.sub(rf"[^{number}-\1]", line)
         found.append(line)

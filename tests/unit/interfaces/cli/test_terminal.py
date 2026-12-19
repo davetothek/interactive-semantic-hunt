@@ -497,6 +497,19 @@ class TestCompactCitations:
         assert out == "It resets. [1]"
 
 
+class TestALineOfCodeListsNoSource:
+    """A line of code that looks like a source gave its URL to a citation."""
+
+    def test_the_urls_skip_a_fenced_block(self) -> None:
+        lines = [
+            "[^1]: [boot.md:1](file:///r/boot.md)",
+            "```md",
+            "[^1]: [other.md:1](https://docs.example.com/x)",
+            "```",
+        ]
+        assert term._urls(lines) == {"1": "file:///r/boot.md"}
+
+
 class TestCompactSources:
     def test_one_line_for_each_file_under_a_heading_that_counts_them(self) -> None:
         lines = term.compact("", width=80, color=False, sources=SOURCES).split("\n")

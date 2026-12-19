@@ -1,12 +1,19 @@
-"""Decode the bytes of a source file into text.
+"""Decode the bytes of a source file into text, and find the code of a text.
 
 Every reader of a source file decodes through ``decode()``: the scan,
 the preview, and the reader of an answer. Each reader must get the same
 text, or a line number from the index points at another line.
+
+Every reader of the Markdown of an answer finds its fenced blocks of
+code through ``fences()``: the reply of a model, the layout of an
+answer, the terminal, and the window. Each must see the same blocks, or
+a line of code reads as prose in one place and as code in another.
 """
 
 import codecs
+import re
 from collections.abc import Sequence
+from dataclasses import dataclass
 
 # Check UTF-32 before UTF-16, because the UTF-32 little-endian mark
 # starts with the UTF-16 little-endian mark.
@@ -79,3 +86,77 @@ def split_lines(text: str) -> list[str]:
     if last:
         found.append(last)
     return found
+
+
+# A code span of Markdown on one line: a whole run of backticks, text
+# that neither starts nor ends with a backtick, and a run of the same
+# length. Join it to another pattern as one alternative. It holds one
+# group, named run.
+CODE_SPAN = r"(?<!`)(?P<run>`+)[^`\n](?:[^\n]*?[^`\n])??(?P=run)(?!`)"
+
+# A fence of a block of code in Markdown: three or more backticks or
+# tildes, and the rest of its line. Spaces may come first, because a
+# block in an item of a list, such as step 10, stands in by the width
+# of its number.
+_FENCE = re.compile(r"^ *(`{3,}|~{3,})(.*)$", re.MULTILINE)
+
+
+@dataclass(frozen=True, slots=True)
+class Fence:
+    """One fenced block of code of a Markdown text.
+
+    Attributes:
+        start: The first character of its opening line.
+        end: The end of its closing line, or the end of the text when no
+            line closes it.
+        mark: The run of backticks or tildes that opens it.
+        closed: True when a line closes it.
+    """
+
+    start: int
+    end: int
+    mark: str
+    closed: bool = True
+
+
+def fences(text: str) -> list[Fence]:
+    """Return each fenced block of code of *text*, in order.
+
+    Read a fence as CommonMark reads it. The info string of a fence of
+    backticks holds no backtick. A closing line holds the character of
+    the opening fence, at least as many times, and nothing else.
+    """
+    found: list[Fence] = []
+    opened: re.Match[str] | None = None
+    for fence in _FENCE.finditer(text):
+        mark, rest = fence[1], fence[2]
+        if opened is None:
+            if not (mark[0] == "`" and "`" in rest):
+                opened = fence
+        elif (
+            mark[0] == opened[1][0] and len(mark) >= len(opened[1]) and not rest.strip()
+        ):
+            found.append(Fence(opened.start(), fence.end(), opened[1]))
+            opened = None
+    if opened is not None:
+        found.append(Fence(opened.start(), len(text), opened[1], closed=False))
+    return found
+
+
+def in_fence(at: int, found: Sequence[Fence]) -> bool:
+    """Return True when the character at *at* is in one of the blocks *found*."""
+    return any(fence.start <= at < fence.end for fence in found)
+
+
+def fenced_lines(text: str) -> list[bool]:
+    """Return, for each line of *text* split at LF, True when it is a line of code.
+
+    A line of code is a line of a fenced block, its fences included.
+    """
+    found = fences(text)
+    flags: list[bool] = []
+    at = 0
+    for line in text.split("\n"):
+        flags.append(in_fence(at, found))
+        at += len(line) + 1
+    return flags

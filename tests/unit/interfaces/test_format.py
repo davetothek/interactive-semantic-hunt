@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from ish.domain.chunk import Chunk
+from ish.domain.text import fenced_lines
 from ish.interfaces.format import (
     EXCERPT_CHARS,
     EXCERPT_LINES,
@@ -1444,3 +1445,254 @@ class TestCitations:
     def test_marking_keeps_code_and_writes_each_citation(self) -> None:
         marked = mark_citations("x [1] `[2]` y[3] [^4]", lambda n: f"<{n}>")
         assert marked == "x <1> `[2]` y[3] <4>"
+
+    @pytest.mark.parametrize("span", ["`a`", "`ab`", "``a``", "``a`b``"])
+    def test_a_citation_between_two_spans_is_cited(self, span: str) -> None:
+        """A span of one character ran on to the next span, over the citation."""
+        text = f"Set {span} [1] and {span} [2]."
+        assert [c.number for c in citations(text)] == [1, 2]
+
+    @pytest.mark.parametrize("span", ["`a [2]`", "``a [2]``", "```a [2]```"])
+    def test_a_bracket_in_a_span_of_any_run_is_code(self, span: str) -> None:
+        """A span of two backticks read as two empty spans, so [2] was cited."""
+        assert [c.number for c in citations(f"{span} b [3]")] == [3]
+        assert mark_citations(f"{span} b [3]", str) == f"{span} b 3"
+
+    def test_a_bracket_in_a_fenced_block_is_code(self) -> None:
+        text = "See [1].\n\n```python\nx = [2]\n\n[3]\n```\n[4]\n~~~\n [5]\n~~~"
+        assert [c.number for c in citations(text)] == [1, 4]
+        marked = mark_citations(text, lambda n: f"<{n}>")
+        assert marked == text.replace("[1]", "<1>").replace("[4]", "<4>")
+
+    def test_a_fence_with_text_after_it_closes_no_block(self) -> None:
+        assert citations("```\nx = [2]\n``` [^1]") == []
+
+
+class TestAFencedBlockKeepsItsLines:
+    """Each layout of an answer kept the prose and joined the lines of code.
+
+    A fenced block keeps its lines and its spaces in every layout, under
+    the indent of a step or a quote.
+    """
+
+    CODE = "```c\nint x;\n\n  x = 1;\n```"
+
+    @staticmethod
+    def _markdown(*blocks) -> str:
+        from ish.application.answer import Answer
+        from ish.interfaces.format import format_answer
+
+        a = Chunk(Path("/d/a.c"), "t", "function", "cpp", "a", 1, 2)
+        answer = Answer(parts=(), covered=True, sources=(a,), blocks=blocks)
+        return format_answer(answer, "q", lambda c: "", Path("/d"))
+
+    def test_a_step_indents_its_block_under_its_number(self) -> None:
+        from ish.application.answer import AnswerBlock, AnswerPart
+
+        out = self._markdown(
+            AnswerBlock("steps", parts=(AnswerPart(f"Declare it:\n{self.CODE}"),))
+        )
+        assert "1. Declare it:\n   ```c\n   int x;\n\n     x = 1;\n   ```\n" in out
+
+    def test_a_gap_keeps_its_block_in_the_quote(self) -> None:
+        from ish.application.answer import AnswerBlock, AnswerPart
+
+        out = self._markdown(
+            AnswerBlock("gaps", parts=(AnswerPart(f"{self.CODE}\nis not set."),))
+        )
+        quoted = "> - Code:\n>   ```c\n>   int x;\n>\n>     x = 1;\n>   ```\n"
+        assert f"{quoted}>   is not set.\n" in out
+
+    def test_a_long_paragraph_before_a_block_still_wraps(self) -> None:
+        from ish.application.answer import AnswerBlock, AnswerPart
+
+        words = " ".join(["word"] * 32)
+        out = self._markdown(
+            AnswerBlock("prose", parts=(AnswerPart(f"{words}\n{self.CODE}"),))
+        )
+        lines = out.split("\n")
+        at = lines.index("```c")
+        assert all(len(line) <= 80 for line in lines[:at])
+        assert lines[at - 2 : at] == [" ".join(["word"] * 16)] * 2
+        assert lines[at : at + 5] == self.CODE.split("\n")
+
+
+class TestEveryJoinKeepsAFence:
+    """A mark, a number, or a part next to code broke the block.
+
+    A cited step or gap that ended in code wrote ``` [1]``, so its block
+    never closed. A part, a short answer, or a step that opened with
+    code put the fence after other text, so no block opened. Each join
+    now puts the fence on a line of its own.
+    """
+
+    CODE = "```c\nint y = [2];\n```"
+
+    @staticmethod
+    def _markdown(*blocks) -> str:
+        from ish.application.answer import Answer
+        from ish.interfaces.format import format_answer
+
+        answer = Answer(parts=(), covered=True, sources=(A,), blocks=blocks)
+        return format_answer(answer, "q", lambda c: "", Path("/d"))
+
+    @staticmethod
+    def _closed(markdown: str) -> None:
+        """Assert that markdown-it reads the code as one closed block."""
+        from markdown_it import MarkdownIt
+
+        found = [
+            t for t in MarkdownIt("commonmark").parse(markdown) if t.type == "fence"
+        ]
+        assert [t.content for t in found] == ["int y = [2];\n"]
+
+    @staticmethod
+    def _cites_no_code(markdown: str) -> None:
+        """Assert that the bracket of the code is no citation."""
+        assert {c.number for c in citations(markdown)} == {1}
+
+    def test_a_cited_step_that_ends_in_code_closes_it(self) -> None:
+        from ish.application.answer import AnswerBlock, AnswerPart
+
+        out = self._markdown(
+            AnswerBlock("steps", parts=(AnswerPart(f"Set:\n{self.CODE}", (A,)),))
+        )
+        assert "1. Set:\n   ```c\n   int y = [2];\n   ```\n   [^1]\n" in out
+        self._closed(out)
+        self._cites_no_code(out)
+
+    def test_a_step_that_opens_with_code_writes_its_marks_by_its_number(
+        self,
+    ) -> None:
+        """A number alone on its line ended the list in markdown2."""
+        from ish.application.answer import AnswerBlock, AnswerPart
+
+        parts = (AnswerPart("First.", (A,)), AnswerPart(self.CODE, (A,)))
+        out = self._markdown(AnswerBlock("steps", parts=parts))
+        assert "1. First. [^1]\n2. [^1]\n   ```c\n   int y = [2];\n   ```\n" in out
+        self._closed(out)
+        self._cites_no_code(out)
+        from markdown_it import MarkdownIt
+
+        kinds = {"ordered_list_open", "list_item_open", "list_item_close", "fence"}
+        tokens = [
+            t.type for t in MarkdownIt("commonmark").parse(out) if t.type in kinds
+        ]
+        assert tokens == [
+            "ordered_list_open",
+            "list_item_open",
+            "list_item_close",
+            "list_item_open",
+            "fence",
+            "list_item_close",
+        ]
+
+    def test_a_step_that_opens_with_code_and_cites_nothing_leads_with_a_word(
+        self,
+    ) -> None:
+        from ish.application.answer import AnswerBlock, AnswerPart
+        from ish.interfaces.format import CODE_LEAD
+
+        out = self._markdown(AnswerBlock("steps", parts=(AnswerPart(self.CODE),)))
+        assert f"1. {CODE_LEAD}\n   ```c\n   int y = [2];\n   ```\n" in out
+        self._closed(out)
+
+    def test_a_cited_gap_that_ends_in_code_closes_it(self) -> None:
+        from ish.application.answer import AnswerBlock, AnswerPart
+
+        out = self._markdown(
+            AnswerBlock("gaps", parts=(AnswerPart(f"Unset:\n{self.CODE}", (A,)),))
+        )
+        assert "> - Unset:\n>   ```c\n>   int y = [2];\n>   ```\n>   [^1]\n" in out
+        self._closed(out)
+
+    def test_a_gap_that_opens_with_code_writes_its_marks_by_its_bullet(
+        self,
+    ) -> None:
+        """A bullet alone on its line lost the item in markdown2."""
+        from ish.application.answer import AnswerBlock, AnswerPart
+
+        out = self._markdown(AnswerBlock("gaps", parts=(AnswerPart(self.CODE, (A,)),)))
+        assert "> - [^1]\n>   ```c\n>   int y = [2];\n>   ```\n" in out
+        self._closed(out)
+
+    def test_a_short_answer_that_opens_with_code_writes_its_label_above(
+        self,
+    ) -> None:
+        from ish.application.answer import AnswerBlock, AnswerPart
+
+        out = self._markdown(
+            AnswerBlock("summary", parts=(AnswerPart(self.CODE, (A,)),))
+        )
+        assert "**Short answer:**\n```c\nint y = [2];\n```\n[^1]\n" in out
+        self._closed(out)
+        self._cites_no_code(out)
+
+    def test_a_part_that_opens_with_code_starts_a_line(self) -> None:
+        from ish.application.answer import AnswerBlock, AnswerPart
+
+        parts = (
+            AnswerPart("The code is:", (A,)),
+            AnswerPart(self.CODE, (A,)),
+            AnswerPart(" and it runs.", (A,)),
+        )
+        out = self._markdown(AnswerBlock("prose", parts=parts))
+        assert (
+            "The code is: [^1]\n```c\nint y = [2];\n```\n[^1] and it runs. [^1]\n"
+            in out
+        )
+        self._closed(out)
+        self._cites_no_code(out)
+
+    def test_a_failed_claim_that_ends_in_code_closes_it(self) -> None:
+        from ish.application.answer import UNCONFIRMED, Answer, AnswerPart
+        from ish.interfaces.format import unconfirmed_lines
+
+        failed = AnswerPart(f"Set:\n{self.CODE}", (A,), UNCONFIRMED, "no quote")
+        answer = Answer(parts=(), covered=True, sources=(A,), unconfirmed=(failed,))
+        lines = unconfirmed_lines(answer)
+        assert lines[-3:] == [">   ```", ">   (no quote.) Cites a.c:1-2.", ""]
+
+
+# The chunk the tests of a fence cite.
+A = Chunk(Path("/d/a.c"), "t", "function", "cpp", "a", 1, 2)
+
+
+class TestNoMarkOnAFence:
+    """A mark on the line of a closing fence left the block open to the end."""
+
+    @staticmethod
+    def _text(*parts) -> str:
+        from ish.application.answer import Answer
+        from ish.interfaces.format import number_citations
+
+        return number_citations(Answer(parts=parts, covered=True, sources=()))[0]
+
+    def test_the_marks_of_a_part_that_ends_in_code_take_a_line(self) -> None:
+        from ish.application.answer import AnswerPart
+
+        a = Chunk(Path("/d/a.c"), "t", "function", "cpp", "a", 1, 2)
+        text = self._text(AnswerPart("Do:\n```\nx = [2]\n```", (a,)), AnswerPart("."))
+        assert text == "Do:\n```\nx = [2]\n```\n[1]."
+        assert [c.number for c in citations(text)] == [1]
+
+    def test_a_part_after_code_starts_a_line(self) -> None:
+        from ish.application.answer import AnswerPart
+
+        text = self._text(AnswerPart("```\nx\n```"), AnswerPart("Then run it."))
+        assert text == "```\nx\n```\nThen run it."
+        assert fenced_lines(text) == [True, True, True, False]
+
+    def test_a_part_that_ends_a_line_takes_no_second_one(self) -> None:
+        from ish.application.answer import AnswerPart
+
+        text = self._text(AnswerPart("Run:\n"), AnswerPart("```\nx\n```"))
+        assert text == "Run:\n```\nx\n```"
+        assert fenced_lines(text) == [False, True, True, True]
+
+    def test_an_inference_that_opens_with_code_marks_the_line_above(self) -> None:
+        from ish.application.answer import AnswerPart
+
+        text = self._text(AnswerPart(" ```\nx\n```", basis="implied"))
+        assert text == "Inference:\n```\nx\n```"
+        assert fenced_lines(text) == [False, True, True, True]

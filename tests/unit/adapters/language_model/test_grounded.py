@@ -372,6 +372,42 @@ def test_markers_a_model_writes_into_its_text_are_dropped() -> None:
     assert block.passages[0].source_ids == ("2",)
 
 
+def test_a_bracket_in_code_is_no_marker_of_the_model() -> None:
+    """The parser dropped every [n], so the code `return a[2]` read `return a`."""
+    text = (
+        "Call `a[2]` and `x = [16]`:\n"
+        "```python\ndef f(a):\n    return a[2]\nx = [16]\n```\n"
+        "It resets [16]."
+    )
+    reply = _grounded.parse(
+        _reply(sections=[_section("prose", "", [{"text": text, "source_ids": ["1"]}])]),
+        "m",
+    )
+    assert reply.blocks[0].passages[0].text == text.replace(" [16].", ".")
+
+
+@pytest.mark.parametrize("span", ["`a`", "`ab`", "``a``", "``a`b``"])
+def test_a_marker_between_two_spans_is_dropped(span: str) -> None:
+    """A span of one character ran on to the next span, and kept the marker."""
+    text = f"Set {span} [1] and {span} [2]."
+    reply = _grounded.parse(
+        _reply(sections=[_section("prose", "", [{"text": text, "source_ids": ["1"]}])]),
+        "m",
+    )
+    assert reply.blocks[0].passages[0].text == f"Set {span} and {span}."
+
+
+@pytest.mark.parametrize("span", ["`a[2]`", "``a[2]``", "```a[2]```", "`` a`b[2] ``"])
+def test_a_marker_in_a_span_of_any_run_is_code(span: str) -> None:
+    """A span of two backticks lost its [2], so ``a[2]`` read ``a``."""
+    text = f"Call {span} [16]."
+    reply = _grounded.parse(
+        _reply(sections=[_section("prose", "", [{"text": text, "source_ids": ["1"]}])]),
+        "m",
+    )
+    assert reply.blocks[0].passages[0].text == f"Call {span}."
+
+
 class TestTerms:
     """The acronyms an answer uses arrive with what they stand for."""
 
