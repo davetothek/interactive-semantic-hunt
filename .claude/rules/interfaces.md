@@ -184,6 +184,16 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   `bootstrap.build_chat_store()`.
 - A kept chat holds each question, its answer, and the path and lines of
   each source. It holds no text of a source.
+- A window shows a source of a kept chat through
+  `conversation.read_kept()`: the GUI and the chat of the TUI. It reads
+  the lines again through `reread()` of the session, from the file here
+  or from the server, on a thread of the window, once while the chat
+  shows, and says so above them. It marks them as changed when the file
+  changed after the chat began, and says why when no lines show. A kept
+  chat is a file anyone may write, so `Ish.reread()` reads a path of a
+  tree the session reads alone, as `readable()` of
+  `application/files.py` decides, and a window opens no source it did
+  not read.
 - A chat of a server is kept on this machine. A server over HTTP keeps
   no chat of a client, and offers no `chats` tool.
 

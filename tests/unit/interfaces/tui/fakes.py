@@ -35,6 +35,7 @@ from ish.domain.match import Match
 from ish.interfaces import completion
 from ish.interfaces.python.api import Ish, Reach
 from ish.interfaces.python.remote import RemoteIsh
+from ish.interfaces.python.session import Reread
 from ish.interfaces.tui.app import IshApp
 from ish.interfaces.tui.chat import ChatApp
 from ish.interfaces.tui.frame import StatusLine
@@ -198,6 +199,8 @@ class Session:
         # The model each question asked for, empty for the default.
         self.models_used: list[str] = []
         self.listing_fails = False
+        # The lines of each file that a source of a kept chat reads again.
+        self.rereads: dict[Path, Reread] = {}
 
     def prepare(self, brief: bool = False) -> None:
         if self.no_model:
@@ -246,6 +249,10 @@ class Session:
 
     def text_of(self, chunk: Chunk) -> str | None:
         return self.texts.get(chunk)
+
+    def reread(self, chunk: Chunk) -> Reread:
+        gone = Reread(None, f"{chunk.path.name} is gone from the tree.")
+        return self.rereads.get(chunk.path, gone)
 
     def entries(self, kind: str) -> list[dict]:
         return self.listing(kind, stored=True)

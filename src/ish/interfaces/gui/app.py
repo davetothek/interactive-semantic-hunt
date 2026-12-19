@@ -526,6 +526,10 @@ class Window:
         code = self.source.preview(chunk, self.source_texts.get(chunk))
         return code_html(code, chunk.language, chunk.start_line, hit_lines(code, query))
 
+    def code_html(self, chunk: Chunk, text: str) -> str:
+        """Return *text*, the lines of *chunk*, as HTML in the code colors."""
+        return code_html(text, chunk.language, chunk.start_line)
+
     def ask_sign_in(self) -> None:
         """Ask the person to sign in to the server."""
         self.trees_view.sign_in()

@@ -2,6 +2,7 @@
 
 import json
 import stat
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -10,14 +11,18 @@ from ish.application.answer import Answer, AnswerPart, Reason
 from ish.application.chat import Chat, Reading
 from ish.application.files import Files
 from ish.application.filters import Filters
-from ish.application.ports.chat_store import StoredChat, StoredTurn
+from ish.application.ports.chat_store import StoredChat, StoredSource, StoredTurn
 from ish.domain.chunk import Chunk
 from ish.interfaces.conversation import (
     AGAIN,
+    MAY_HAVE_CHANGED,
     NO_PIN,
     NO_REASON,
+    NOT_READ_AGAIN,
+    READ_AGAIN,
     REPLACE,
     Conversation,
+    KeptText,
     command_of,
     export,
     export_form,
@@ -25,7 +30,9 @@ from ish.interfaces.conversation import (
     filters_line,
     fork,
     forked_line,
+    kept_chunk,
     pin,
+    read_kept,
     retried_question,
     standing,
     steer,
@@ -34,7 +41,7 @@ from ish.interfaces.conversation import (
     unpin,
     why,
 )
-from ish.interfaces.python.session import Reach
+from ish.interfaces.python.session import Reach, Reread
 from ish.settings import Settings
 
 WATCHDOG = Chunk(Path("docs/boot.md"), "", "section", "markdown", "Watchdog", 1, 3)
@@ -482,3 +489,59 @@ class TestTheConversationKeepsTheSourcesOfItsLastReply:
         assert conversation.title() == "what does the watchdog do"
         monkeypatch.chdir(tmp_path)
         assert conversation.export("c.md") == f"Wrote the chat to {tmp_path / 'c.md'}"
+
+
+class Rereading:
+    """A session that reads a source again as the test set, and records each read."""
+
+    def __init__(self, again: Reread) -> None:
+        self.again = again
+        self.read: list[Chunk] = []
+
+    def reread(self, chunk: Chunk) -> Reread:
+        self.read.append(chunk)
+        return self.again
+
+
+class TestASourceOfAKeptChat:
+    """A kept chat keeps the path and lines of a source, and no text."""
+
+    def test_the_chunk_names_the_path_and_the_lines_alone(self) -> None:
+        source = StoredSource("/tree/docs/clock.adoc", 4, 9, "Spec > Clock")
+        chunk = kept_chunk(source)
+        assert (chunk.path, chunk.start_line, chunk.end_line) == (
+            Path("/tree/docs/clock.adoc"),
+            4,
+            9,
+        )
+        assert (chunk.text, chunk.symbol) == ("", "Clock")
+        assert kept_chunk(StoredSource("/tree/a.md", 1, 2)).symbol is None
+
+    def test_the_lines_read_again_show_with_a_line_that_says_so(self) -> None:
+        session = Rereading(Reread("def alpha():\n", changed=50.0, language="python"))
+        chunk = kept_chunk(StoredSource("/tree/a.py", 1, 1, "alpha"))
+        found = read_kept(session, chunk, since=100.0)
+        colored = replace(chunk, language="python")
+        assert found == KeptText("def alpha():\n", READ_AGAIN, True, colored)
+        assert session.read == [chunk]
+
+    def test_a_file_that_changed_after_the_chat_began_is_marked(self) -> None:
+        session = Rereading(Reread("def alpha():\n", changed=150.0))
+        chunk = kept_chunk(StoredSource("/tree/a.py", 1, 1))
+        found = read_kept(session, chunk, since=100.0)
+        assert found == KeptText("def alpha():\n", MAY_HAVE_CHANGED, True, chunk, True)
+
+    def test_a_session_that_cannot_tell_when_a_file_changed_marks_nothing(
+        self,
+    ) -> None:
+        session = Rereading(Reread("the clock"))
+        found = read_kept(session, kept_chunk(StoredSource("a.md", 1, 1)), since=0.0)
+        assert not found.changed
+
+    def test_lines_that_cannot_be_read_say_why(self) -> None:
+        session = Rereading(Reread(None, "a.py is gone from the tree."))
+        chunk = kept_chunk(StoredSource("a.py", 1, 1))
+        found = read_kept(session, chunk, since=0.0)
+        assert found == KeptText(
+            "a.py is gone from the tree.", NOT_READ_AGAIN, False, chunk
+        )

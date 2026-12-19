@@ -459,7 +459,9 @@ columns. From the top, it shows:
   its number, its name, its path and lines, and what it holds, such as
   `code` or `doc`. The list shows three rows. A new reply marks its first
   source. `ctrl+s` makes the list taller and shows the text of the marked
-  source below it. `ctrl+s` again makes it short.
+  source below it. `ctrl+s` again makes it short. A kept chat lists the
+  sources each answer cited, and shows their lines read again, as the
+  Chat view of the window does.
 - The Ask box: the question field. Its border names the filters of the
   chat.
 - A key bar.
@@ -1310,8 +1312,9 @@ first keys, and `?` shows them all:
 ### Chat in the window
 
 Chat has three columns. The kept chats of the tree or the server list
-at the left, under Today and Earlier. A click goes on with one. New
-chat, or `ctrl+n`, starts a chat again.
+at the left, under Today and Earlier. A click goes on with one. A click
+on the chat that shows keeps it as it is and moves the focus to the
+question. New chat, or `ctrl+n`, starts a chat again.
 
 The middle holds the chat. Its head names the chat, the side it reads,
 and the model. Enter sends the question, and Shift+Enter writes a new
@@ -1323,8 +1326,8 @@ shows its lines in the chat, and `/fork` opens the new chat as a click
 on a kept chat does.
 
 Each citation of an answer is a small chip with its number. Hover, or
-the keyboard focus, shows its source. A click selects the source in the
-panel at the right. Below each answer, Open the cited in the editor
+the keyboard focus, shows its source in a tip that stays in the column
+of the chat. A click selects the source in the panel at the right. Below each answer, Open the cited in the editor
 opens each cited file once, Copy copies the answer as Markdown, and a
 line says how long the answer took, the model, the chunks it read, and
 what it cost. Select a part of an answer, and Ask about this puts it in
@@ -1335,6 +1338,16 @@ first, with their numbers, then the ones the model read and did not
 cite. A source that no earlier answer of the chat read is marked new.
 A click on a source shows its text, and Open opens it in the editor. A
 link in an answer shows as text, so no click leads the window away.
+
+A kept chat keeps where each source is, not its text. When you open a
+kept chat, a click on a source reads its lines again: from the file for
+a tree of this machine, and from the server for a tree of a server. A
+line above the text says so. When the file changed after the chat
+began, the line says that the text may have changed since the answer.
+A fork began when the chat it comes from began. A tree on a server
+gives no time of a change, so its lines carry no such mark. When the
+file is gone, the card says so. A path outside the trees that the chat
+reads is not read, and the card says so and offers no Open.
 
 ### The command palette
 

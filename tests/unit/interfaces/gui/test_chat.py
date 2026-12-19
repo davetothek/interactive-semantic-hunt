@@ -10,6 +10,7 @@ copies the answer. A part of an answer is quoted into the question.
 import asyncio
 import random
 import re
+import threading
 import time
 from dataclasses import replace
 from html.parser import HTMLParser
@@ -25,7 +26,9 @@ from ish.application.answer import Answer, AnswerBlock, AnswerPart
 from ish.application.ports.chat_store import StoredChat, StoredSource, StoredTurn
 from ish.domain.chunk import Chunk
 from ish.interfaces import clipboard, updates
-from ish.interfaces.gui import app, chat
+from ish.interfaces.conversation import MAY_HAVE_CHANGED, NOT_READ_AGAIN, READ_AGAIN
+from ish.interfaces.gui import app, chat, theme
+from ish.interfaces.python.session import Reread
 from ish.settings import Settings
 from tests.unit.interfaces.gui.test_app import (
     FakeRemote,
@@ -425,34 +428,303 @@ class TestPanel:
 
         simulate(session, test, tmp_path)
 
-    def test_a_source_of_a_kept_chat_says_its_text_is_not_kept(
-        self, tmp_path: Path
-    ) -> None:
+
+class TestASourceOfAKeptChatIsReadAgain:
+    """A click on a source of a kept chat marked the card and showed no text.
+
+    A kept chat keeps the path and the lines of a source, and no text.
+    The card said so in one muted line, with no text and no Open button.
+    The card now shows the lines that the session reads again.
+    """
+
+    TURN = StoredTurn(
+        "what resets?",
+        "# what resets?\n\nIt resets [^1].\n\n## Sources\n\n"
+        "[^1]: alpha.py:1-2\n    code · alpha\n\n"
+        "## Follow-up searches\n\n- reset cause",
+        "It resets.",
+        (StoredSource("/tree/src/alpha.py", 1, 2, "alpha"),),
+    )
+
+    def _opened(self, session: FakeSession, test: Any, tmp_path: Path) -> None:
+        """Open the kept chat that began at 100.0, click its chip, and run *test*."""
+
+        async def opened(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            with user:
+                view.resume(StoredChat("c1", "/tree", 100.0, 200.0, (self.TURN,)))
+            await user.should_see("what resets?", marker="chat-title")
+            user.find(marker="messages").trigger("click", token_of(view, 1))
+            await test(user, window)
+
+        simulate(session, opened, tmp_path)
+
+    def test_the_card_shows_the_lines_read_again(self, tmp_path: Path) -> None:
         session = FakeSession()
-        turn = StoredTurn(
-            "what resets?",
-            "# what resets?\n\nIt resets [^1].\n\n## Sources\n\n"
-            "[^1]: alpha.py:1-2\n    code · alpha\n\n"
-            "## Follow-up searches\n\n- reset cause",
-            "It resets.",
-            (StoredSource("/tree/src/alpha.py", 1, 2, "alpha"),),
+        session.rereads[Path("/tree/src/alpha.py")] = Reread(
+            "def alpha():\n    pass\n", changed=50.0, language="python"
         )
+        opened: list[Chunk] = []
 
         async def test(user: User, window: app.Window) -> None:
             view = window.chat_view
-            with user:
-                view.resume(StoredChat("c1", "/tree", 0.0, 0.0, (turn,)))
-            await user.should_see("what resets?", marker="chat-title")
+            window.open_in_editor = opened.append  # type: ignore[method-assign]
             assert not view.read_count.visible
             # The panel lists the sources, so the reply leaves its list out.
             (reply,) = replies(user)
             assert "<h2>Sources</h2>" not in reply and "code · alpha" not in reply
             assert "Follow-up searches" in reply
+            await user.should_see(READ_AGAIN, marker="kept-note")
+            note = user.find(marker="kept-note").elements.pop()
+            assert "ish-changed" not in note.classes
+            assert ">alpha</span>" in view.source_preview.content
+            user.find(marker="open-source").click()
+            (chunk_opened,) = opened
+            assert (chunk_opened.path, chunk_opened.start_line) == (
+                Path("/tree/src/alpha.py"),
+                1,
+            )
+
+        self._opened(session, test, tmp_path)
+
+    def test_a_file_that_changed_after_the_chat_began_is_marked(
+        self, tmp_path: Path
+    ) -> None:
+        session = FakeSession()
+        session.rereads[Path("/tree/src/alpha.py")] = Reread(
+            "def alpha():\n    return 2\n", changed=150.0
+        )
+
+        async def test(user: User, window: app.Window) -> None:
+            await user.should_see(MAY_HAVE_CHANGED, marker="kept-note")
+            note = user.find(marker="kept-note").elements.pop()
+            assert "ish-changed" in note.classes
+            assert "return" in window.chat_view.source_preview.content
+
+        self._opened(session, test, tmp_path)
+
+    def test_a_file_that_is_gone_says_so(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            await user.should_see(NOT_READ_AGAIN, marker="kept-note")
+            await user.should_see("alpha.py is gone from the tree.", marker="kept-gone")
+            assert window.chat_view.source_preview is None
+            await user.should_not_see(marker="open-source")
+
+        self._opened(FakeSession(), test, tmp_path)
+
+
+class TestAKeptSourceIsReadOffTheLoopOnce:
+    """The card read a kept source on the loop of the window at each redraw.
+
+    For a server, that was one request a redraw, and the window waited.
+    """
+
+    TURN = TestASourceOfAKeptChatIsReadAgain.TURN
+
+    @staticmethod
+    def _counted(session: FakeSession, again: Reread | Exception) -> list[str]:
+        """Make *session* reread as *again*, and return the thread of each read."""
+        threads: list[str] = []
+
+        def reread(chunk: Chunk) -> Reread:
+            threads.append(threading.current_thread().name)
+            if isinstance(again, Exception):
+                raise again
+            return again
+
+        session.reread = reread  # type: ignore[method-assign]
+        return threads
+
+    def _opened(self, session: FakeSession, test: Any, tmp_path: Path) -> None:
+        async def opened(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            with user:
+                view.resume(StoredChat("c1", "/tree", 100.0, 200.0, (self.TURN,)))
             user.find(marker="messages").trigger("click", token_of(view, 1))
-            await user.should_see("A kept chat keeps where a source is, not its text.")
-            assert view.source_preview is None
+            await test(user, window)
+
+        simulate(session, opened, tmp_path)
+
+    def test_the_read_runs_on_the_thread_of_the_lists_and_once(
+        self, tmp_path: Path
+    ) -> None:
+        session = FakeSession()
+        threads = self._counted(session, Reread("def alpha():\n", changed=50.0))
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            await user.should_see(READ_AGAIN, marker="kept-note")
+            assert threads == ["ish-gui-filters"]
+            with user:
+                view._show_sources()
+            await user.should_see(READ_AGAIN, marker="kept-note")
+            assert threads == ["ish-gui-filters"]
+            # A new chat reads each source again.
+            with user:
+                view.new_chat()
+            assert view._kept_texts == {}
+
+        self._opened(session, test, tmp_path)
+
+    def test_a_path_outside_the_tree_shows_why_and_no_open(
+        self, tmp_path: Path
+    ) -> None:
+        session = FakeSession()
+        self._counted(session, Reread(None, "/etc/passwd is outside the tree."))
+
+        async def test(user: User, window: app.Window) -> None:
+            await user.should_see(
+                "/etc/passwd is outside the tree.", marker="kept-gone"
+            )
+            await user.should_not_see(marker="open-source")
+
+        self._opened(session, test, tmp_path)
+
+    def test_a_read_that_fails_says_why(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        self._counted(session, RuntimeError("the store is gone"))
+
+        async def test(user: User, window: app.Window) -> None:
+            await user.should_see(
+                "Cannot read the source: the store is gone", marker="kept-gone"
+            )
+
+        self._opened(session, test, tmp_path)
+
+
+class TestAReadInProgressIsNotStartedAgain:
+    """A click during a read started another: 1,2,1,2,1 gave 4 reads for 2.
+
+    For a server, each read is one request of its sources tool.
+    """
+
+    TURN = TestASourceOfAKeptChatIsReadAgain.TURN
+
+    @staticmethod
+    def _held(session: FakeSession) -> tuple[threading.Event, list[Chunk]]:
+        """Make each reread of *session* wait for the event, and count them."""
+        go = threading.Event()
+        read: list[Chunk] = []
+
+        def reread(chunk: Chunk) -> Reread:
+            read.append(chunk)
+            go.wait(5)
+            return Reread("def alpha():\n", changed=50.0)
+
+        session.reread = reread  # type: ignore[method-assign]
+        return go, read
+
+    def test_two_clicks_during_a_read_make_one_read(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        go, read = self._held(session)
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            with user:
+                view.resume(StoredChat("c1", "/tree", 100.0, 200.0, (self.TURN,)))
+            user.find(marker="messages").trigger("click", token_of(view, 1))
+            for _ in range(100):
+                if read:
+                    break
+                await asyncio.sleep(0.02)
+            # Another click and a redraw while the read waits.
+            with user:
+                view._show_sources()
+                view.select_source(view.turns[-1].number, 0)
+            go.set()
+            await user.should_see(READ_AGAIN, marker="kept-note")
+            assert len(read) == 1
 
         simulate(session, test, tmp_path)
+
+    def test_a_read_for_a_chat_that_is_gone_keeps_nothing(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        go, read = self._held(session)
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            with user:
+                view.resume(StoredChat("c1", "/tree", 100.0, 200.0, (self.TURN,)))
+            user.find(marker="messages").trigger("click", token_of(view, 1))
+            for _ in range(100):
+                if read:
+                    break
+                await asyncio.sleep(0.02)
+            with user:
+                view.new_chat()
+            go.set()
+            # The thread runs one job at a time, so a job after the read
+            # ends after it, and the read hands its result to the loop.
+            await window.lister.submit(asyncio.get_running_loop(), lambda: None)
+            await asyncio.sleep(0)
+            assert view._kept_texts == {} and view._kept_reading == set()
+
+        simulate(session, test, tmp_path)
+
+
+class TestAClickOnTheOpenChat:
+    """A click on the chat that showed made each of its turns a kept turn.
+
+    A kept turn holds no chunk, so a click on a source then marked the
+    card and showed no text.
+    """
+
+    def test_keeps_the_text_of_its_sources(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        session.answer = citing(chunk("alpha"))
+        store = ChatFolder(tmp_path / "chats")
+        session.chat_store = lambda: store
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            await sent(window, "first?")
+            await user.should_see("first?", marker="kept-chat")
+            shown = view.turns[-1]
+            user.find(marker="kept-chat").click()
+            assert view.turns == [shown]
+            assert not shown.kept
+            user.find(marker="messages").trigger("click", token_of(view, 1))
+            assert "alpha" in view.source_preview.content
+
+        simulate(session, test, tmp_path)
+
+
+class TestTheTipOfAChip:
+    """A hover over a chip showed a tip that widened the chat sideways.
+
+    The tip was a pseudo-element on one line, placed from the chip to the
+    right, so a long path ran past the column and the chat scrolled.
+    """
+
+    def test_the_page_holds_one_tip_fixed_to_the_window(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        session = FakeSession()
+        added: list[str] = []
+        real = ui.add_body_html
+
+        def kept(code: str, *args: Any, **kwargs: Any) -> None:
+            added.append(code)
+            real(code, *args, **kwargs)
+
+        async def test(user: User, window: app.Window) -> None:
+            (script,) = [code for code in added if "ish-cite-tip" in code]
+            assert f"Math.min({chat.TIP_WIDTH}, box.width - 16)" in script
+            assert "TIP_WIDTH" not in script
+            # The tip moves left at the right edge of the column.
+            assert "box.right - 8 - size.width" in script
+
+        monkeypatch.setattr(ui, "add_body_html", kept)
+        simulate(session, test, tmp_path)
+
+    def test_the_tip_wraps_and_no_pseudo_element_draws_one(self) -> None:
+        css = theme.css()
+        rule = css[css.index(".ish-cite-tip {") :]
+        rule = rule[: rule.index("}")]
+        assert "position: fixed" in rule
+        assert "overflow-wrap: anywhere" in rule
+        assert "nowrap" not in rule
+        assert "attr(data-ish-tip)" not in css
 
 
 class TestAccess:

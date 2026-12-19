@@ -56,14 +56,19 @@ from ish.interfaces.conversation import (
     EDITING,
     KEEPING,
     NEW,
+    NOT_READ_AGAIN,
+    READING_AGAIN,
     REPLACE,
     REPLACING,
     STEERING,
     Conversation,
+    KeptText,
     Reply,
     command_of,
     filters_line,
     forked_line,
+    kept_chunk,
+    read_kept,
     retried_question,
     standing,
 )
@@ -204,6 +209,51 @@ MARK_SCRIPT = """
 })();
 """
 
+# The tip of a chip: one element of the page, fixed to the window, so a
+# long path never widens the chat. Hover and the keyboard focus show it.
+# It wraps inside the column of the chat, and it moves left at the right
+# edge, and below the chip at the top edge. A chip names its source in
+# its label, so the tip is hidden from a screen reader.
+TIP_SCRIPT = """
+<script>
+(() => {
+  const tip = document.createElement("div");
+  tip.className = "ish-cite-tip";
+  tip.setAttribute("aria-hidden", "true");
+  document.body.appendChild(tip);
+  const chipOf = (node) =>
+    node && node.closest ? node.closest(".ish-cite[data-ish-tip]") : null;
+  const hide = () => tip.classList.remove("ish-shown");
+  const show = (chip) => {
+    const column = chip.closest(".ish-chat") || document.body;
+    const box = column.getBoundingClientRect();
+    tip.textContent = chip.dataset.ishTip;
+    tip.style.maxWidth = `${Math.max(120, Math.min(TIP_WIDTH, box.width - 16))}px`;
+    tip.classList.add("ish-shown");
+    const at = chip.getBoundingClientRect();
+    const size = tip.getBoundingClientRect();
+    const left = Math.max(box.left + 8, Math.min(at.left, box.right - 8 - size.width));
+    let top = at.top - size.height - 6;
+    if (top < box.top + 4) top = at.bottom + 6;
+    tip.style.left = `${left}px`;
+    tip.style.top = `${top}px`;
+  };
+  const look = (event) => {
+    const chip = chipOf(event.target);
+    if (chip) show(chip);
+    else hide();
+  };
+  document.addEventListener("mouseover", look, true);
+  document.addEventListener("focusin", look, true);
+  document.addEventListener("focusout", hide, true);
+  document.addEventListener("scroll", hide, true);
+})();
+</script>
+"""
+
+# The widest a tip grows, in pixels, in a column wide enough for it.
+TIP_WIDTH = 420
+
 # The commands of the Chat view.
 COMMANDS = (*REPLACING, *STEERING, *KEEPING)
 
@@ -322,15 +372,16 @@ def _chip(number: int, chips: Mapping[int, Chip] | None) -> str:
 class Listed:
     """One source in the panel: its line, its lines, and its chunk.
 
-    *chunk* is None for a source of a kept chat, which keeps where a
-    source is and not its text. *cited* says the answer cites it, and
-    *new* that no earlier answer of the chat read it. *key* tells the
-    source from another across the turns of a chat.
+    The chunk of a source of a kept chat names a path and lines alone,
+    because a kept chat keeps where a source is and not its text.
+    *cited* says the answer cites it, and *new* that no earlier answer
+    of the chat read it. *key* tells the source from another across the
+    turns of a chat.
     """
 
     line: SourceLine
     lines: str
-    chunk: Chunk | None
+    chunk: Chunk
     cited: bool
     new: bool
     key: tuple[str, int, int]
@@ -410,7 +461,7 @@ def kept_sources(
         key = (source.path, source.start_line, source.end_line)
         lines = f"{source.start_line}-{source.end_line}"
         new = seen is not None and key not in seen
-        found.append(Listed(line, lines, None, True, new, key))
+        found.append(Listed(line, lines, kept_chunk(source), True, new, key))
     return found
 
 
@@ -471,6 +522,8 @@ class Shown:
     elements: list[Any]
     # True for a turn of a kept chat, which knows only the cited sources.
     kept: bool = False
+    # The time the kept chat began, which tells a file that changed since.
+    since: float = 0.0
     tokens: list[str] = field(default_factory=list)
 
 
@@ -505,6 +558,12 @@ class ChatView:
         self._title = ""
         # The text of the selected source, while the panel shows one.
         self.source_preview: Any = None
+        # Each source of a kept chat read again, while the chat shows.
+        self._kept_texts: dict[tuple[str, int, int], KeptText] = {}
+        # The sources of a kept chat read now, so a click during a read
+        # starts no second one, and the chat each read is for.
+        self._kept_reading: set[tuple[str, int, int]] = set()
+        self._kept_round = 0
         # The loop of the window, which a title from its thread goes to.
         self._loop: asyncio.AbstractEventLoop | None = None
 
@@ -515,6 +574,7 @@ class ChatView:
     def build(self) -> None:
         """Add the widgets of the view to the page."""
         ui.add_body_html(QUOTE_SCRIPT)
+        ui.add_body_html(TIP_SCRIPT.replace("TIP_WIDTH", str(TIP_WIDTH)))
         self.keys = ui.keyboard(on_key=self.on_key).mark("chat-keys")
         with ui.row().classes("w-full h-full no-wrap gap-0 ish-chat-view"):
             self._build_chats()
@@ -695,7 +755,7 @@ class ChatView:
                     heading = day
                 on = kept.id == current
                 with (
-                    ui.button(on_click=lambda k=kept: self.resume(k))
+                    ui.button(on_click=lambda k=kept: self.open_kept(k))
                     .props(
                         "flat no-caps align=left "
                         f"aria-current={'true' if on else 'false'}"
@@ -1147,30 +1207,76 @@ class ChatView:
                 ui.label(listed.line.kind).classes("ish-muted text-xs shrink-0")
             ui.label(listed.place).classes("ish-source-path ish-line")
             if on:
-                self._open_card(listed)
+                self._open_card(listed, shown)
         card._props["aria-label"] = listed.tip
         if on:
             # Keep the selected source in view in the panel.
             reveal(card)
 
-    def _open_card(self, listed: Listed) -> None:
-        """Show the text of the selected source, and a button that opens it."""
+    def _open_card(self, listed: Listed, shown: Shown) -> None:
+        """Show the text of the selected source, and a button that opens it.
+
+        A source of a kept chat shows its lines read again, through
+        ``read_kept()``, below a line that says so, or why none show. It
+        offers no Open button when no lines show, as for a path outside
+        the tree.
+        """
         chunk = listed.chunk
-        if chunk is None:
-            ui.label("A kept chat keeps where a source is, not its text.").classes(
-                "ish-muted text-xs"
-            )
-            return
+        if shown.kept:
+            found = self._kept_texts.get(listed.key)
+            if found is None:
+                ui.label(READING_AGAIN).classes("text-xs ish-kept-note").mark(
+                    "kept-note"
+                )
+                if listed.key not in self._kept_reading:
+                    self._kept_reading.add(listed.key)
+                    background_tasks.create(self._read_kept(listed, shown))
+                return
+            note = "ish-kept-note" + (" ish-changed" if found.changed else "")
+            ui.label(found.note).classes(f"text-xs {note}").mark("kept-note")
+            if not found.read:
+                ui.label(found.text).classes("text-xs ish-kept-gone").mark("kept-gone")
+                return
+            code = self.home.code_html(found.chunk, found.text)
+        else:
+            code = self.home.source_html(chunk)
         self.source_preview = (
-            ui.html(self.home.source_html(chunk))
-            .classes("w-full ish-source-code")
-            .mark("source-preview")
+            ui.html(code).classes("w-full ish-source-code").mark("source-preview")
         )
         # A click on the button reaches the card too, which selects the
         # source it holds already, and so changes nothing.
         ui.button(
             "Open", icon="open_in_new", on_click=lambda: self.home.open_in_editor(chunk)
         ).props("outline no-caps dense").classes("self-start").mark("open-source")
+
+    async def _read_kept(self, listed: Listed, shown: Shown) -> None:
+        """Read a source of a kept chat on the thread of the lists, once a chat.
+
+        The read is a file of a tree, or a call to a server, so it runs
+        off the loop of the window, once for each source while it runs.
+        Keep what it gave while the chat shows, and draw the panel again
+        while a card of that source is selected. A read for a chat that
+        is gone keeps nothing.
+        """
+        loop = asyncio.get_running_loop()
+        round_ = self._kept_round
+        try:
+            found = await self.home.lister.submit(
+                loop, read_kept, self.home.source, listed.chunk, shown.since
+            )
+        except Exception as exc:
+            log.warning("Cannot read %s again: %s", listed.place, exc)
+            found = KeptText(
+                f"Cannot read the source: {exc}", NOT_READ_AGAIN, False, listed.chunk
+            )
+        if round_ != self._kept_round:
+            return
+        self._kept_reading.discard(listed.key)
+        self._kept_texts[listed.key] = found
+        current, index = self._turn(self.panel_turn), self.selected
+        marked = None if current is None or index is None else current.sources[index]
+        if marked is not None and marked.key == listed.key:
+            self._show_sources()
 
     # ------------------------------------------------------------------
     # A quote of an answer
@@ -1210,6 +1316,18 @@ class ChatView:
     # Kept chats and a new chat
     # ------------------------------------------------------------------
 
+    def open_kept(self, kept: StoredChat) -> None:
+        """Go on with the chat *kept*, unless the view shows it already.
+
+        The chat the view shows keeps the text of each source of its
+        answers. A resume of it would show its turns as kept, with no
+        text, so a click on it moves the focus to the question alone.
+        """
+        if self.conversation is not None and self.conversation.chat.id == kept.id:
+            self.question.run_method("focus")
+            return
+        self.resume(kept)
+
     def resume(self, kept: StoredChat) -> None:
         """Show the turns of the chat *kept*, and go on with it.
 
@@ -1234,6 +1352,7 @@ class ChatView:
                     )
             shown = self._add_turn(turn.question, sources, reply, [asked, answer])
             shown.kept = True
+            shown.since = kept.started
             answered = without_sources(turn.answer)
             reply.set_content(reply_html(answered, self._chips_of(shown)))
             with answer:
@@ -1248,6 +1367,9 @@ class ChatView:
         """Forget the chat so far, and clear its messages and its sources."""
         if self.conversation is not None:
             self.conversation.new()
+        self._kept_texts.clear()
+        self._kept_reading.clear()
+        self._kept_round += 1
         self.messages.clear()
         self.home.source_texts.clear()
         self._last_shown = []

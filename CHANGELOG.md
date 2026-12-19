@@ -23,6 +23,20 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   the command of your desktop. A tab of a browser copies through its
   page, as before. When a copy fails, the window shows "Could not copy"
   and the command to install, and stays open.
+- The tip of a citation chip in the Chat view of the window stays in
+  the column of the chat. A long path wraps, and the tip moves left at
+  the right edge and below the chip at the top edge. The chat showed a
+  horizontal scroll bar while the tip showed.
+- A source of a kept chat shows its lines, read again from the tree or
+  the server, in the Chat view of the window and in the chat on a
+  terminal. A line above them says so, and marks them when the file
+  changed after the chat began. A file that is gone says so. The window
+  showed one line, "A kept chat keeps where a source is, not its text",
+  and the chat on a terminal listed no source of a kept chat. A kept
+  chat still stores no text of a source. A path of a kept chat outside
+  the trees the chat reads is not read and does not open.
+- A click on the chat that the Chat view shows keeps its answers as they
+  are. The view opened it again as a kept chat.
 
 ## 0.21.0 - 2026-12-19
 

@@ -18,6 +18,7 @@ the version the index holds, so a chunk and the text read for it agree.
 import logging
 import os
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 from ish.application.ports.file_source import FileSource
@@ -27,6 +28,36 @@ log = logging.getLogger(__name__)
 
 # The stamp an index holds for a file of a source, or None for none.
 Indexed = Callable[[Path], FileStamp | None]
+
+
+@dataclass(frozen=True, slots=True)
+class Readable:
+    """What ``readable()`` decides of a path: the path to read, and whether to.
+
+    *path* is the path with each ``..`` taken out. *allowed* says it may
+    be read. *mounted* says it names a file of a tree on a server.
+    """
+
+    path: Path
+    allowed: bool
+    mounted: bool = False
+
+
+def readable(path: Path, *, trees: Sequence[Path], sources: Sequence[Path]) -> Readable:
+    """Decide whether *path*, which a record that anyone may write names, may be read.
+
+    A kept chat is such a record. Take each ``..`` out first. A path under
+    a root of *sources* names a file of a tree on a server, which only its
+    server gives, so allow it as it is. Resolve any other path, its links
+    too, and allow it only under one of *trees*: the tree a session reads,
+    and the tree of each index that a search there reads.
+    """
+    named = Path(os.path.normpath(path))
+    if any(named == root or root in named.parents for root in sources):
+        return Readable(named, True, mounted=True)
+    real = named.resolve()
+    allowed = any(real.is_relative_to(Path(tree).resolve()) for tree in trees)
+    return Readable(named, allowed)
 
 
 class Files:

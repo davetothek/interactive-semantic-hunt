@@ -68,13 +68,18 @@ from ish.interfaces.conversation import (
     EDITING,
     KEEPING,
     NEW,
+    NOT_READ_AGAIN,
+    READING_AGAIN,
     REPLACE,
     SAME,
     STEERING,
     Conversation,
+    KeptText,
     command_of,
     filters_line,
     forked_line,
+    kept_chunk,
+    read_kept,
     retried_question,
     standing,
     steering_words,
@@ -410,6 +415,15 @@ class ChatApp(Framed[None]):
         self._lister = DaemonWorker("ish-chat-filters")
         # The source of each line of the list, and None for a question.
         self._sources: list[Chunk | None] = []
+        # The sources of the turns of a kept chat, which keeps no text,
+        # each with its lines once read again, and the time the kept chat
+        # began.
+        self._kept: dict[Chunk, KeptText | None] = {}
+        # The sources of a kept chat read now, so a mark during a read
+        # starts no second one, and the chat each read is for.
+        self._reading: set[Chunk] = set()
+        self._kept_round = 0
+        self._since = 0.0
         # True while a reply runs: the chat takes no new turn until it ends.
         self.answering = False
         # The size of the panes, which the person changes with keys.
@@ -984,18 +998,60 @@ class ChatApp(Framed[None]):
         return self.session.preview(chunk, self.conversation.text_of(chunk))
 
     def show_source(self, chunk: Chunk) -> None:
-        """Show *chunk* in the preview, in the colors of the theme."""
+        """Show *chunk* in the preview, in the colors of the theme.
+
+        The border of a source of a kept chat says that its lines are read
+        again, or that they may have changed, or why none show.
+        """
         shown = display_path(chunk.path, files=self.session.files, openable=False)
+        subtitle = symbol_of(chunk)
+        if chunk in self._kept:
+            found = self._kept[chunk]
+            if found is None:
+                text, subtitle = "", READING_AGAIN
+                if chunk not in self._reading:
+                    self._reading.add(chunk)
+                    self.run_worker(self._read_kept(chunk), group="kept")
+            else:
+                text, subtitle = found.text, found.note
+                chunk = found.chunk
+        else:
+            text = self.text_of(chunk)
         frame.show_source(
             self,
             self.query_one("#preview", Static),
             title=preview_title(chunk, shown),
-            subtitle=symbol_of(chunk),
-            text=self.text_of(chunk),
+            subtitle=subtitle,
+            text=text,
             lexer=lexer_of(chunk),
             first=chunk.start_line,
             top=self.view_top(chunk),
         )
+
+    async def _read_kept(self, chunk: Chunk) -> None:
+        """Read a source of a kept chat on the thread of the lists, once a chat.
+
+        The read is a file of a tree, or a call to a server, so it runs
+        off the loop of the window, once for each source while it runs.
+        Show it while the source is marked. A read for a chat that is
+        gone keeps nothing.
+        """
+        loop = asyncio.get_running_loop()
+        round_ = self._kept_round
+        try:
+            found = await self._lister.submit(
+                loop, read_kept, self.session, chunk, self._since
+            )
+        except Exception as exc:
+            found = KeptText(
+                f"Cannot read the source: {exc}", NOT_READ_AGAIN, False, chunk
+            )
+        if round_ != self._kept_round or chunk not in self._kept:
+            return
+        self._reading.discard(chunk)
+        self._kept[chunk] = found
+        if self._marked(self.query_one("#sources", OptionList).highlighted) == chunk:
+            self.show_source(chunk)
 
     def redraw_preview(self) -> None:
         """Draw the marked source again, in the colors of the theme."""
@@ -1035,6 +1091,7 @@ class ChatApp(Framed[None]):
         """Go on with the chat *kept*, and show its turns as they were kept."""
         self.conversation.resume(kept)
         self._title = kept.name
+        self._since = kept.started
         self.show_status()
         messages = self.query_one("#messages", VerticalScroll)
         for turn in kept.turns:
@@ -1042,6 +1099,9 @@ class ChatApp(Framed[None]):
                 said("you", Static(turn.question, classes="question", markup=False))
             )
             await self._turns().mount(said("ish", CitedMarkdown(turn.answer)))
+            cited = [kept_chunk(source) for source in turn.sources]
+            self._kept.update(dict.fromkeys(cited))
+            self._list_sources(turn.question, cited)
         messages.scroll_end(animate=False)
 
     def action_new_chat(self) -> None:
@@ -1053,6 +1113,9 @@ class ChatApp(Framed[None]):
         self._turns().remove_children()
         self.query_one("#sources", OptionList).clear_options()
         self._sources.clear()
+        self._kept.clear()
+        self._reading.clear()
+        self._kept_round += 1
         self._last_shown = []
         self._last_sources = 0
         self._failed_shown = []
@@ -1139,6 +1202,13 @@ class ChatApp(Framed[None]):
         if chunk is None:
             self.notify("Mark a source in the list first.")
             return
+        if chunk in self._kept:
+            # A source of a kept chat opens only once its lines read, so
+            # a path outside the tree never reaches the editor.
+            kept = self._kept[chunk]
+            if kept is None or not kept.read:
+                self.notify(kept.text if kept else READING_AGAIN, markup=False)
+                return
         found = self.session.opening(chunk, self.conversation.text_of(chunk))
         plan = launch(
             found,

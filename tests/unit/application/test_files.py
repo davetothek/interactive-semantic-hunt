@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from ish.application.files import Files
+from ish.application.files import Files, Readable, readable
 from ish.application.ports.file_source import FileSource
 from ish.domain.stamp import FileStamp
 from tests.unit.application.fake_source import FakeSource
@@ -297,3 +297,54 @@ class TestAReadAtTheIndexedVersion:
         on_disk.write_bytes(b"disk")
         indexed = self._indexed(source, {on_disk: FileStamp(1, 1)})
         assert indexed.read_bytes(on_disk) == b"disk"
+
+
+class TestAKeptSourceOutsideTheTreeIsNotRead:
+    """A kept chat is a file anyone may write. Its paths named any file.
+
+    A chat that named /etc/passwd, or a path with ``..`` out of the tree,
+    showed that file in the window, with an Open button.
+    """
+
+    @pytest.fixture()
+    def tree(self, tmp_path: Path) -> Path:
+        (tmp_path / "tree" / "docs").mkdir(parents=True)
+        (tmp_path / "outside").mkdir()
+        (tmp_path / "outside" / "secret.md").write_text("the secret\n")
+        return tmp_path / "tree"
+
+    def test_a_path_of_the_tree_is_read(self, tree: Path) -> None:
+        path = tree / "docs" / "a.md"
+        assert readable(path, trees=[tree], sources=[]) == Readable(path, True)
+
+    def test_a_path_with_dots_out_of_the_tree(self, tree: Path) -> None:
+        found = readable(
+            tree / ".." / "outside" / "secret.md", trees=[tree], sources=[]
+        )
+        assert found == Readable(tree.parent / "outside" / "secret.md", False)
+
+    def test_dots_that_stay_in_the_tree_are_taken_out(self, tree: Path) -> None:
+        found = readable(tree / "docs" / ".." / "a.md", trees=[tree], sources=[])
+        assert found == Readable(tree / "a.md", True)
+
+    def test_an_absolute_path_out_of_the_tree(self, tree: Path) -> None:
+        for path in (tree.parent / "outside" / "secret.md", Path("/etc/hostname")):
+            assert readable(path, trees=[tree], sources=[]) == Readable(path, False)
+
+    def test_a_link_that_points_out_of_the_tree(self, tree: Path) -> None:
+        link = tree / "linked.md"
+        link.symlink_to(tree.parent / "outside" / "secret.md")
+        assert readable(link, trees=[tree], sources=[]) == Readable(link, False)
+
+    def test_a_tree_of_an_index_a_search_reads_is_read(self, tree: Path) -> None:
+        """A search reads the index of a tree beside it, so its sources read."""
+        secret = tree.parent / "outside" / "secret.md"
+        found = readable(secret, trees=[tree, tree.parent / "outside"], sources=[])
+        assert found == Readable(secret, True)
+
+    def test_a_path_of_a_source_is_read_from_its_server(self, tree: Path) -> None:
+        root = tree / "specs"
+        path = root / "docs" / "a.adoc"
+        found = readable(path, trees=[], sources=[root])
+        assert found == Readable(path, True, mounted=True)
+        assert readable(root, trees=[], sources=[root]).mounted

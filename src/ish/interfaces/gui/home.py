@@ -170,6 +170,10 @@ class Home(Protocol):
         """Return the source of *chunk* as HTML, each hit of *query* marked."""
         ...
 
+    def code_html(self, chunk: Chunk, text: str) -> str:
+        """Return *text*, the lines of *chunk*, as HTML in the code colors."""
+        ...
+
     def remember(self) -> None:
         """Write what the window shows to its state, or say why it cannot."""
         ...

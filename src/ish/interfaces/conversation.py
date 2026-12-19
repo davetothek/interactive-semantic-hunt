@@ -27,7 +27,7 @@ so each front end gives the sources of the last reply it showed.
 import os
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import InitVar, dataclass, field
+from dataclasses import InitVar, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -43,7 +43,7 @@ from ish.application.chat import (
 )
 from ish.application.files import Files
 from ish.application.filters import Filters
-from ish.application.ports.chat_store import StoredChat
+from ish.application.ports.chat_store import StoredChat, StoredSource
 from ish.domain.chunk import Chunk
 from ish.interfaces import chat_log
 from ish.interfaces.format import (
@@ -200,6 +200,68 @@ def place_of(chunk: Chunk, files: Files | None = None) -> str:
     """Return the path and the lines of *chunk*, as a person reads them."""
     shown = display_path(chunk.path, files=files, openable=False)
     return f"{shown}{chunk.location.render()}"
+
+
+# What a window says above a source of a kept chat. The store keeps the
+# path and the lines of a source, and no text, so a window reads the
+# lines again through the session.
+READ_AGAIN = (
+    "A kept chat keeps where a source is, not its text. "
+    "These lines are read again from the tree."
+)
+MAY_HAVE_CHANGED = (
+    "May have changed since this answer: the file changed after the chat began."
+)
+NOT_READ_AGAIN = "A kept chat keeps where a source is, not its text."
+READING_AGAIN = "Reading the lines of the source again..."
+
+
+@dataclass(frozen=True, slots=True)
+class KeptText:
+    """The text a window shows of a source of a kept chat, and what it says above it.
+
+    *text* is the lines read again, or why they cannot be read when not
+    *read*. *changed* says the file changed after the chat began. *chunk*
+    is the source with the language of its file, which colors the text.
+    """
+
+    text: str
+    note: str
+    read: bool
+    chunk: Chunk
+    changed: bool = False
+
+
+def kept_chunk(source: StoredSource) -> Chunk:
+    """Return the chunk a source of a kept chat names: a path and lines, no text."""
+    symbol = source.title.rsplit(" > ", 1)[-1]
+    return Chunk(
+        path=Path(source.path),
+        text="",
+        kind="",
+        language="",
+        symbol=symbol or None,
+        start_line=source.start_line,
+        end_line=source.end_line,
+    )
+
+
+def read_kept(session: Session, chunk: Chunk, since: float) -> KeptText:
+    """Read a source of a kept chat again, through ``reread()`` of *session*.
+
+    The GUI and the chat of the terminal show a source of a kept chat
+    through this function. A kept chat keeps no text, so the lines are
+    those of the tree now. Mark them as changed when the file changed
+    after *since*, the time the chat began. A session that cannot tell
+    when a file changed marks nothing.
+    """
+    again = session.reread(chunk)
+    if again.text is None:
+        return KeptText(again.reason, NOT_READ_AGAIN, False, chunk)
+    named = replace(chunk, language=again.language or chunk.language)
+    changed = again.changed is not None and again.changed > since
+    note = MAY_HAVE_CHANGED if changed else READ_AGAIN
+    return KeptText(again.text, note, True, named, changed)
 
 
 def pins_line(pins: Sequence[Chunk], files: Files | None = None) -> str:

@@ -2,6 +2,7 @@
 
 import json
 import threading
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -408,10 +409,14 @@ class TestFork:
     def test_a_fork_keeps_the_turns_up_to_n(self, tmp_path: Path) -> None:
         store = ChatFolder(tmp_path, clock=lambda: 50.0)
         chat = a_chat("one", "two", "three")
+        held = chat_log.current(Session(store), chat)
+        store.save(replace(held, started=3.0, updated=4.0))
         forked = chat_log.fork(Session(store), chat, 2, clock=lambda: 7.0)
         assert [t.question for t in forked.turns] == ["one", "two"]
         assert forked.id != chat.id
-        assert (forked.started, forked.updated) == (7.0, 7.0)
+        # The fork began when its turns were answered, and lists first.
+        assert (forked.started, forked.updated) == (3.0, 7.0)
+        assert store.chats()[0].id == forked.id
         assert forked.title == "one (fork)"
         assert store.load(forked.id) == forked
 

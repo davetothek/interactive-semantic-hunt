@@ -37,7 +37,7 @@ from ish.application.answer import (
     AnswerBlock,
     AnswerCallback,
 )
-from ish.application.files import Files
+from ish.application.files import Files, readable
 from ish.application.filters import Filters, parse_query
 from ish.application.glossary import Glossary
 from ish.application.grepable import parse_grepable
@@ -55,7 +55,7 @@ from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 from ish.domain.text import decode, split_lines
 from ish.interfaces import completion, heartbeat
-from ish.interfaces.python.session import Reach
+from ish.interfaces.python.session import Reach, Reread
 from ish.settings import Settings, load_settings
 
 if TYPE_CHECKING:
@@ -981,6 +981,40 @@ class Ish:
         """
         parsed = self.text_of(chunk) if chunk.place is not None else None
         return parsed or load_text(chunk, self.settings.encodings, self.files)
+
+    def reread(self, chunk: Chunk) -> Reread:
+        """Read the lines of *chunk* again, as the index parses its file now.
+
+        *chunk* comes from a kept chat, a file that anyone may write, so
+        ``readable()`` decides whether its path may be read, from the
+        trees a search here reads and the roots of the sources. Read the
+        file through the reader that answers share, so an AsciiDoc section
+        shows the rows its includes bring. Say so when the file is gone or
+        cannot be read. Give the time the file last changed, so a front end
+        can tell that the lines may differ from what an answer read. A file
+        of a tree on a server has a stamp that is no time, so give none.
+        """
+        from ish.interfaces.format import display_path
+
+        trees = [self.path] if self.settings.no_cache else [self.path, *self._indexes()]
+        found = readable(chunk.path, trees=trees, sources=self.files.roots)
+        path = found.path
+        shown = display_path(path, self.path, self.files, openable=False)
+        if not found.allowed:
+            return Reread(None, f"{shown} is outside the tree.")
+        try:
+            stamp = self.files.stamp(path)
+        except FileNotFoundError:
+            return Reread(None, f"{shown} is gone from the tree.")
+        except OSError as exc:
+            return Reread(None, f"Cannot read {shown}: {exc}")
+        language = self._language_of(path)
+        text = self.text_of(replace(chunk, path=path, language=language))
+        if text is None:
+            lines = f"{chunk.start_line}-{chunk.end_line}"
+            return Reread(None, f"{shown} has no lines {lines} now.")
+        changed = None if found.mounted else stamp.mtime_ns / 1e9
+        return Reread(text, changed=changed, language=language)
 
     def opening(self, chunk: Chunk, sent: str | None = None) -> "Opening":
         """Return where *chunk* opens: its file, at its line or in its own program.
