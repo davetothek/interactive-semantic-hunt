@@ -41,6 +41,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   line numbers also painted a box behind each line number. Every marked
   line spans the width of the longest line.
 
+- The window now shows the colors of `gui_code_style` on each page
+  load. A reload, a second tab, or a check that the server was ready
+  gave a page with no colors of the style, until the window started
+  again.
+
 ## 0.22.0 - 2026-12-20
 
 ### Added
