@@ -9,6 +9,7 @@ import pytest
 from pygments.style import Style
 
 from ish.interfaces.gui import theme
+from ish.interfaces.palettes import contrast
 
 
 class TestModes:
@@ -221,25 +222,25 @@ class TestContrast:
     """Every text and icon the window draws reads on its surface."""
 
     def test_the_ratio_follows_wcag(self) -> None:
-        assert theme.contrast("#000000", "#ffffff") == pytest.approx(21.0)
-        assert theme.contrast("#ffffff", "#000000") == pytest.approx(21.0)
-        assert theme.contrast("#777777", "#777777") == pytest.approx(1.0)
-        assert theme.contrast("#767676", "#ffffff") == pytest.approx(4.54, abs=0.01)
+        assert contrast("#000000", "#ffffff") == pytest.approx(21.0)
+        assert contrast("#ffffff", "#000000") == pytest.approx(21.0)
+        assert contrast("#777777", "#777777") == pytest.approx(1.0)
+        assert contrast("#767676", "#ffffff") == pytest.approx(4.54, abs=0.01)
 
     @pytest.mark.parametrize("palette", PALETTES)
     @pytest.mark.parametrize(("role", "surface", "need"), READS)
     def test_each_role_reads_on_its_surface(
         self, palette: theme.Palette, role: str, surface: str, need: float
     ) -> None:
-        ratio = theme.contrast(getattr(palette, role), getattr(palette, surface))
+        ratio = contrast(getattr(palette, role), getattr(palette, surface))
         assert ratio >= need, f"{role} on {surface}: {ratio:.2f}"
 
     def test_paper_positive_is_darker_than_the_mockup_to_read_on_its_tint(
         self,
     ) -> None:
         tint = theme.PAPER.positive_tint
-        assert theme.contrast("#2f8f46", tint) < 4.5
-        assert theme.contrast(theme.PAPER.positive, tint) >= 4.5
+        assert contrast("#2f8f46", tint) < 4.5
+        assert contrast(theme.PAPER.positive, tint) >= 4.5
 
 
 class TestTheIshScheme:

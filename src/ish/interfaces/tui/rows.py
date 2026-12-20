@@ -17,6 +17,7 @@ from textual.visual import RenderOptions, Visual
 
 from ish.interfaces.format import cell_width, cut_left
 from ish.interfaces.results import tag_of
+from ish.interfaces.tui.theme import NO_TEXT
 
 # The cells of the kind column in every style but `none`, so the names
 # start in one column.
@@ -26,9 +27,14 @@ KIND_WIDTH = 3
 SCORE_CELLS = 5
 SCORE_GLYPH = "━"
 
+# The mark of the cells of the score bar that the score does not fill.
+# They show the length of the bar and hold no text, so the highlighted
+# row keeps their faint color.
+TRACK = Style.from_meta({NO_TEXT: True})
+
 # The style of the quiet parts of a row: the kind, the place, the lines,
-# and the score. Dim fades the color of the row itself, so the parts
-# stay legible on the highlighted row of every theme, an ANSI one too.
+# and the score. Dim fades the color of the row itself. The highlighted
+# row draws them in a color that ``theme.readable()`` checks.
 QUIET = "dim"
 
 # The cells a name keeps before a row gives up its lines and its score.
@@ -62,7 +68,7 @@ def score_bar(score: float) -> Content:
     return Content.assemble(
         (SCORE_GLYPH * filled, QUIET),
         (SCORE_GLYPH * (SCORE_CELLS - filled), "$border-blurred"),
-    )
+    ).stylize(TRACK, filled, SCORE_CELLS)
 
 
 def fit(content: Content, width: int) -> Content:

@@ -103,13 +103,16 @@ from ish.interfaces.conversation import (
     steering_words,
     suggestions,
     taken,
+    without_sources,
 )
 from ish.interfaces.editor import EditorError, launch, start
 from ish.interfaces.format import (
     citations,
     display_path,
     lexer_of,
+    mark_citations,
     preview_title,
+    spaced,
     symbol_of,
 )
 from ish.interfaces.python.session import Session
@@ -283,6 +286,16 @@ class CitedMarkdown(Markdown):
     """The Markdown of a reply, whose citations stand out from the text."""
 
     BLOCKS = {**Markdown.BLOCKS, "paragraph_open": CitedParagraph}
+
+
+def kept_reply(answer: str) -> str:
+    """Return the Markdown a reply of a kept chat shows: *answer* as a new reply.
+
+    The panel lists the sources, so leave the list of sources out. A
+    kept answer marks a citation as a footnote, ``[^n]``, whose
+    definition goes with the list, so mark it ``[n]``.
+    """
+    return mark_citations(without_sources(answer), spaced)
 
 
 def said(who: str, widget: Widget) -> Horizontal:
@@ -1372,7 +1385,9 @@ class ChatApp(Framed[None]):
             await self._turns().mount(
                 said("you", Static(turn.question, classes="question", markup=False))
             )
-            await self._turns().mount(said("ish", CitedMarkdown(turn.answer)))
+            await self._turns().mount(
+                said("ish", CitedMarkdown(kept_reply(turn.answer)))
+            )
             cited = [kept_chunk(source) for source in turn.sources]
             self._kept.update(dict.fromkeys(cited))
             self._list_sources(turn.question, cited)
