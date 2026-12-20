@@ -7,6 +7,8 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
 
 ## Unreleased
 
+## 0.7.0 - 2026-12-20
+
 ### Added
 
 - The history of the Chat view pins a chat, unpins it, and deletes it,
