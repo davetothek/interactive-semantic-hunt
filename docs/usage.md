@@ -1286,7 +1286,13 @@ The switch "This machine | server" beside the query of Search changes
 between this machine and the server that `remote` names. The button at
 the left of the status line does the same from every view. The side read
 shows in its accent: orange for this machine, teal for the server, in the
-`ish` scheme. Sign in first with `ish remote login`. On the server,
+`ish` scheme. Some texts in an accent sit on a highlight. These are the
+selected command of the `/` list, the command under the mouse, and a
+citation. The pill of the side and the label of a focused field are two
+more. Such a text keeps
+the accent only where it reaches a contrast of 4.5:1. Else it takes the
+text color of the scheme, as the highlighted row of the TUI does. Sign
+in first with `ish remote login`. On the server,
 search and chat read its tree, and the status bar names the server. The
 window opens on the side it closed on.
 

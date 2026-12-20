@@ -209,13 +209,80 @@ READS = [
     # The option chosen in a list, and the button of this machine.
     pytest.param("primary", "panel", 4.5, id="primary-on-panel"),
     pytest.param("primary", "background", 4.5, id="primary-on-background"),
-    # The label of the place shown, and the "open" pill, on their tint.
+    # The accent of this machine reads on its tint in every scheme, so a
+    # text on that tint keeps the accent.
     pytest.param("primary", "primary_tint", 4.5, id="primary-on-primary-tint"),
     # A link of an answer, and the button of a server.
     pytest.param("secondary", "panel", 4.5, id="secondary-on-panel"),
     pytest.param("secondary", "background", 4.5, id="secondary-on-background"),
+    # The icon of a server on its tint. A text on that tint takes on().
     pytest.param("secondary", "secondary_tint", 3.0, id="server-icon-on-tint"),
 ]
+
+TEXT, ICON = 4.5, 3.0
+
+# Each rule of the style sheet that colors a text or an icon in an
+# accent, or in a role ACCENT-on-NAME. Each entry gives each surface
+# behind the rule and the contrast it needs. A new rule in an accent
+# fails the test until it is listed here with its surfaces.
+ACCENT_RULES: dict[str, tuple[tuple[str, ...], float]] = {
+    # The class of a Quasar color prop. No view passes one of an accent.
+    ".text-ish-primary": (("panel",), TEXT),
+    ".text-ish-secondary": (("panel",), TEXT),
+    # A link of an answer, on the pane of the chat.
+    ".ish-answer a": (("panel",), TEXT),
+    ".ish-link": (("panel",), TEXT),
+    # The side button of the status line, and a button on a card of Trees.
+    ".q-btn.ish-local": (("panel",), TEXT),
+    ".q-btn.ish-server": (("panel",), TEXT),
+    # The label of a focused field, outlined on the field or plain on a pane.
+    "body .q-field--highlighted .q-field__label": (("field", "panel"), TEXT),
+    # The icon of a server, and of an action of the palette on a server.
+    ".ish-server-icon": (("secondary_tint",), ICON),
+    (
+        ".ish-palette-icon.ish-palette-server, "
+        ".ish-selected .ish-palette-icon.ish-palette-server"
+    ): (("secondary_tint",), ICON),
+    # The pills, the place shown on the rail, and the active tab.
+    ".ish-pill.ish-open": (("primary_tint",), TEXT),
+    ".ish-pill.ish-side-local": (("primary_tint",), TEXT),
+    ".ish-pill.ish-side-server": (("secondary_tint",), TEXT),
+    ".ish-rail .q-btn.ish-active": (("primary_tint",), TEXT),
+    "body .q-tab--active": (("primary_tint",), TEXT),
+    # The side read, raised on the pane of the switch.
+    ".ish-side .q-btn.ish-on.ish-side-local": (("panel",), TEXT),
+    ".ish-side .q-btn.ish-on.ish-side-server": (("panel",), TEXT),
+    # "Search all" below the facets, on the page of the results.
+    ".q-btn.ish-search-all": (("background",), TEXT),
+    ".ish-remote .q-btn.ish-search-all": (("background",), TEXT),
+    # The icon of the selected action of the palette, on the pane.
+    ".ish-selected .ish-palette-icon": (("panel",), ICON),
+    ".ish-remote .ish-selected .ish-palette-icon": (("panel",), ICON),
+    # The pin of a kept chat, on the page, and on the row of the open chat.
+    ".ish-chat-pin": (("background", "panel"), ICON),
+    # A citation, and the number of a source.
+    ".ish-cite": (("primary_tint",), TEXT),
+    ".ish-remote .ish-cite": (("secondary_tint",), TEXT),
+    ".ish-cite-badge": (("primary_tint",), TEXT),
+    # The name of a command of the / list. It sits plain on the pane, on
+    # the chip under the mouse, and on the tint of the selected line.
+    ".ish-slash-name": (("panel",), TEXT),
+    ".ish-remote .ish-slash-name": (("panel",), TEXT),
+    ".ish-slash-row:hover .ish-slash-name": (("chip",), TEXT),
+    ".ish-remote .ish-slash-row:hover .ish-slash-name": (("chip",), TEXT),
+    ".ish-slash-row.ish-selected .ish-slash-name": (("primary_tint",), TEXT),
+    ".ish-remote .ish-slash-row.ish-selected .ish-slash-name": (
+        ("secondary_tint",),
+        TEXT,
+    ),
+}
+
+# A color property in an accent, or in a role of a text on a highlight,
+# with any spacing. A border color or a background is no color property.
+ACCENT_COLOR = re.compile(
+    r"(?<![-\w])color\s*:\s*var\(\s*--ish-"
+    r"(primary|secondary)(?:-on-(tint|field|chip))?\s*\)"
+)
 
 
 class TestContrast:
@@ -235,12 +302,133 @@ class TestContrast:
         ratio = contrast(getattr(palette, role), getattr(palette, surface))
         assert ratio >= need, f"{role} on {surface}: {ratio:.2f}"
 
+    @pytest.mark.parametrize("palette", PALETTES)
+    @pytest.mark.parametrize("accent", theme.ACCENTS)
+    @pytest.mark.parametrize("highlight", theme.HIGHLIGHTS)
+    def test_a_text_in_an_accent_reads_on_each_highlight(
+        self, palette: theme.Palette, accent: str, highlight: str
+    ) -> None:
+        surface = theme.surface_role(accent, highlight)
+        shown = theme.on(palette, accent, surface)
+        ratio = contrast(shown, getattr(palette, surface))
+        assert ratio >= 4.5, f"{accent} text on {surface}: {ratio:.2f}"
+
     def test_paper_positive_is_darker_than_the_mockup_to_read_on_its_tint(
         self,
     ) -> None:
         tint = theme.PAPER.positive_tint
         assert contrast("#2f8f46", tint) < 4.5
         assert contrast(theme.PAPER.positive, tint) >= 4.5
+
+
+def rules(sheet: str) -> list[tuple[str, str]]:
+    """Return each rule of *sheet* as its selector and its body, with no comment."""
+    plain = re.sub(r"/\*.*?\*/", "", sheet, flags=re.DOTALL)
+    return [
+        (" ".join(selector.split()), body)
+        for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", plain)
+    ]
+
+
+def accent_rules(sheet: str) -> dict[str, tuple[str, str | None]]:
+    """Return each rule of *sheet* that colors in an accent, with its role.
+
+    The role is the accent and the name of its highlight, or None for
+    the accent itself.
+    """
+    found = {}
+    for selector, body in rules(sheet):
+        for accent, highlight in ACCENT_COLOR.findall(body):
+            found[selector] = (accent, highlight or None)
+    return found
+
+
+def drawn(palette: theme.Palette, accent: str, highlight: str | None) -> str:
+    """Return the color that the role of *accent* on *highlight* gives."""
+    if highlight is None:
+        return getattr(palette, accent)
+    return theme.on(palette, accent, theme.surface_role(accent, highlight))
+
+
+class TestEveryAccentReadsOnItsSurface:
+    """Each text and icon in an accent reads on each surface behind it.
+
+    The selected command of the / list of a server drew ``secondary`` on
+    ``secondary_tint``: 3.98:1 to 4.21:1 in four modes, where a text
+    needs 4.5:1. ``ACCENT_RULES`` names the surfaces of every such rule.
+    It found two more faults. The label of a focused field read at
+    4.26:1 on ``field`` in solarized dark. The name of a command under
+    the mouse read at 4.00:1 to 4.46:1 on ``chip`` in seven modes.
+    """
+
+    def test_every_rule_in_an_accent_is_listed_with_its_surfaces(self) -> None:
+        found = set(accent_rules(theme.css()))
+        assert found - set(ACCENT_RULES) == set(), "an accent rule with no surface"
+        assert set(ACCENT_RULES) - found == set(), "a listed rule is gone"
+
+    @pytest.mark.parametrize("palette", PALETTES)
+    def test_each_listed_rule_reads_on_each_surface(
+        self, palette: theme.Palette
+    ) -> None:
+        faded = []
+        for selector, (accent, highlight) in accent_rules(theme.css()).items():
+            surfaces, need = ACCENT_RULES[selector]
+            color = drawn(palette, accent, highlight)
+            for surface in surfaces:
+                ratio = contrast(color, getattr(palette, surface))
+                if ratio < need:
+                    faded.append(f"{selector} on {surface}: {ratio:.2f}")
+        assert faded == []
+
+    @pytest.mark.parametrize(
+        ("palette", "accent", "surface"),
+        [
+            (theme.SOLARIZED_DARK, "secondary", "secondary_tint"),
+            (theme.NORD_DARK, "secondary", "secondary_tint"),
+            (theme.NORD_LIGHT, "secondary", "secondary_tint"),
+            (theme.CATPPUCCIN_LIGHT, "secondary", "secondary_tint"),
+            (theme.SOLARIZED_DARK, "primary", "field"),
+            (theme.SOLARIZED_DARK, "primary", "chip"),
+            (theme.NORD_DARK, "secondary", "chip"),
+        ],
+    )
+    def test_an_accent_that_fades_gives_way_to_the_text(
+        self, palette: theme.Palette, accent: str, surface: str
+    ) -> None:
+        assert contrast(getattr(palette, accent), getattr(palette, surface)) < 4.5
+        assert theme.on(palette, accent, surface) == palette.text
+
+    def test_an_accent_that_reads_keeps_its_color(self) -> None:
+        for palette in (theme.INK, theme.PAPER):
+            for accent in theme.ACCENTS:
+                surface = theme.surface_role(accent, "tint")
+                assert theme.on(palette, accent, surface) == getattr(palette, accent)
+
+    def test_each_mode_gives_the_color_of_a_text_on_each_highlight(self) -> None:
+        sheet = theme.css()
+        solarized = sheet.split(".ish-scheme-solarized.body--dark {", 1)[1]
+        mode = solarized.split("}", 1)[0]
+        text, primary = theme.SOLARIZED_DARK.text, theme.SOLARIZED_DARK.primary
+        assert f"--ish-secondary-on-tint: {text};" in mode
+        assert f"--ish-primary-on-tint: {primary};" in mode
+        assert f"--ish-primary-on-field: {text};" in mode
+        assert f"--ish-primary-on-chip: {text};" in mode
+
+    def test_the_command_takes_the_role_of_its_highlight(self) -> None:
+        roles = accent_rules(theme.css())
+        name = ".ish-slash-name"
+        assert roles[f".ish-slash-row.ish-selected {name}"] == ("primary", "tint")
+        assert roles[f".ish-remote .ish-slash-row.ish-selected {name}"] == (
+            "secondary",
+            "tint",
+        )
+        assert roles[f".ish-slash-row:hover {name}"] == ("primary", "chip")
+        # A line with no highlight keeps the accent on the pane.
+        assert roles[f".ish-remote {name}"] == ("secondary", None)
+
+    def test_the_label_of_a_focused_field_takes_the_role_of_the_field(self) -> None:
+        label = "body .q-field--highlighted .q-field__label"
+        assert accent_rules(theme.css())[label] == ("primary", "field")
 
 
 class TestTheIshScheme:

@@ -35,14 +35,14 @@ from ish.application.progress import EMBED, Progress
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 from ish.interfaces import completion
-from ish.interfaces.palettes import contrast
+from ish.interfaces.palettes import READABLE, contrast
 from ish.interfaces.python.api import Ish, Reach
 from ish.interfaces.python.remote import RemoteIsh
 from ish.interfaces.python.session import Reread
 from ish.interfaces.tui.app import IshApp
 from ish.interfaces.tui.chat import ChatApp
 from ish.interfaces.tui.frame import StatusLine
-from ish.interfaces.tui.theme import NO_TEXT, READABLE
+from ish.interfaces.tui.theme import NO_TEXT
 from ish.settings import Settings
 
 # What the registered languages hold, the way the real session reads it

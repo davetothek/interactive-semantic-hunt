@@ -21,6 +21,16 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   muted color that ish checks, in place of the dim of the terminal. A
   row that is not highlighted keeps its colors.
 
+- In `ish gui`, a text in an accent on a highlight reaches a contrast
+  of 4.5:1 in every scheme. On the server side, the selected command of
+  the `/` list, a citation, and the pill of the side read at 3.98:1 to
+  4.21:1. That was in solarized dark, nord dark and light, and
+  catppuccin light. The command under the mouse read at 4.00:1 to
+  4.46:1 in seven modes. The label of a focused field read at 4.26:1 in
+  solarized dark. Such a text now keeps the accent only where it reads.
+  Else it takes the text color of the scheme, by the rule of the
+  highlighted row of the TUI. A line with no highlight keeps its colors.
+
 - A reply of a kept chat in `ish chat` lists no sources of its own, as a
   new reply does, and marks each citation `[n]` in the accent. From 120
   columns it listed the sources a second time beside the panel. Below

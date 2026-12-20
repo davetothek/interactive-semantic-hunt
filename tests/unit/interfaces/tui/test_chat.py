@@ -39,13 +39,12 @@ from ish.domain.location import SlideRange
 from ish.interfaces.conversation import DELETE_WHILE_REPLYING
 from ish.interfaces.copies import NO_TEXT
 from ish.interfaces.editor import EditorError
-from ish.interfaces.palettes import contrast
+from ish.interfaces.palettes import READABLE, contrast
 from ish.interfaces.python.api import Reach
 from ish.interfaces.python.session import Reread
 from ish.interfaces.tui.chat import ChatApp, CitedParagraph, as_text, kept_reply
 from ish.interfaces.tui.frame import StatusLine
 from ish.interfaces.tui.source import Source
-from ish.interfaces.tui.theme import READABLE
 from ish.settings import Settings, user_config_path
 from tests.unit.interfaces.tui.fakes import (
     WATCHDOG,

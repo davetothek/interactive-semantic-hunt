@@ -24,7 +24,7 @@ from pygments.formatters.html import HtmlFormatter
 from pygments.style import Style
 from pygments.styles import get_all_styles
 
-from ish.interfaces.palettes import INK, PAPER, Palette
+from ish.interfaces.palettes import INK, PAPER, Palette, readable
 
 MODES = ("system", "dark", "light")
 
@@ -411,6 +411,31 @@ def swatches() -> dict[str, str]:
 # The roles a color class may name. The shadow is no color of a text.
 _COLORS = tuple(f.name for f in fields(Palette) if f.name not in ("lift", "syntax"))
 
+# The accents of the window: this machine, and a server.
+ACCENTS = ("primary", "secondary")
+
+# The surfaces that a highlight puts behind a text in an accent, by the
+# name in the role --ish-ACCENT-on-NAME. Each gives the role of its
+# color. A tint is the tint of the accent itself.
+HIGHLIGHTS = {"tint": "{accent}_tint", "field": "field", "chip": "chip"}
+
+
+def surface_role(accent: str, highlight: str) -> str:
+    """Return the role of the color of *highlight* behind a text in *accent*."""
+    return HIGHLIGHTS[highlight].format(accent=accent)
+
+
+def on(palette: Palette, accent: str, surface: str) -> str:
+    """Return the color of a text in *accent* on the role *surface*.
+
+    The selected line of the ``/`` list, a citation, a pill, and the
+    label of a focused field draw an accent on a highlight. Keep the
+    accent where ``keeps()`` of ``ish.interfaces.palettes`` allows it,
+    else draw the text of the palette, as the TUI does. The style sheet
+    gives the color of each name of ``HIGHLIGHTS`` as a role.
+    """
+    return readable(getattr(palette, accent), getattr(palette, surface), palette.text)
+
 
 def css() -> str:
     """Return the style sheet of every scheme in both modes."""
@@ -468,6 +493,11 @@ def _mode(selector: str, palette: Palette, *, dark: bool) -> str:
         f"--ish-{f.name.replace('_', '-')}: {getattr(palette, f.name)};"
         for f in fields(palette)
         if f.name != "syntax"
+    ]
+    roles += [
+        f"--ish-{accent}-on-{name}: {on(palette, accent, surface_role(accent, name))};"
+        for accent in ACCENTS
+        for name in HIGHLIGHTS
     ]
     # Quasar writes its own brand colors into the style of the body,
     # which outweighs a class unless the class marks them important.
@@ -654,7 +684,7 @@ body .q-field--outlined.q-field--highlighted .q-field__control:after {{
 }}
 body .q-field__native, body .q-field__input {{ color: var(--ish-text); }}
 body .q-field__label, body .q-field__marginal {{ color: var(--ish-muted); }}
-body .q-field--highlighted .q-field__label {{ color: var(--ish-primary); }}
+body .q-field--highlighted .q-field__label {{ color: var(--ish-primary-on-field); }}
 body .q-field__native::placeholder, body .q-field__input::placeholder {{
   color: var(--ish-muted); opacity: 1;
 }}
@@ -692,6 +722,8 @@ body .q-field__native::placeholder, body .q-field__input::placeholder {{
 /* The path of the open tree in the status line keeps room for its name. */
 .q-btn.ish-place {{ min-width: 8rem; max-width: 40%; }}
 .q-btn.ish-place .q-btn__content {{ flex-wrap: nowrap; white-space: nowrap; }}
+/* An icon reads at 3:1, so it keeps its accent on the tint. A text on
+   a highlight takes the role ACCENT-on-NAME of that highlight. */
 .ish-server-icon {{
   color: var(--ish-secondary); background: var(--ish-secondary-tint);
   border-radius: 10px; padding: 10px;
@@ -710,7 +742,9 @@ body .q-chip {{
 .ish-pill.ish-level-fail {{ background: var(--ish-negative-tint); }}
 /* The text of a status pill keeps the text color, and its dot the level. */
 .ish-pill .ish-pill-text {{ color: var(--ish-text); }}
-.ish-pill.ish-open {{ background: var(--ish-primary-tint); color: var(--ish-primary); }}
+.ish-pill.ish-open {{
+  background: var(--ish-primary-tint); color: var(--ish-primary-on-tint);
+}}
 .q-btn.ish-pill {{ border-radius: 999px; min-height: 0; }}
 .q-btn.ish-pill .q-btn__content {{ gap: 6px; flex-wrap: nowrap; }}
 .ish-dot {{ font-size: 10px; }}
@@ -773,11 +807,11 @@ body .q-tooltip {{
 .ish-rail .q-tab__label {{ font-size: 12px; font-weight: 500; }}
 .ish-rail .q-btn {{ color: var(--ish-muted); }}
 .ish-rail .q-btn.ish-active {{
-  color: var(--ish-primary); background: var(--ish-primary-tint);
+  color: var(--ish-primary-on-tint); background: var(--ish-primary-tint);
 }}
 .q-tab__indicator {{ display: none; }}
 body .q-tab--active {{
-  color: var(--ish-primary); background: var(--ish-primary-tint);
+  color: var(--ish-primary-on-tint); background: var(--ish-primary-tint);
 }}
 
 /* Thin lines between panes and rows. */
@@ -1069,10 +1103,11 @@ body .q-btn.bg-primary.ish-danger {{ --q-primary: var(--ish-negative); }}
 }}
 .ish-chat-title {{ font-size: 16px; font-weight: 600; }}
 .ish-pill.ish-side-local {{
-  background: var(--ish-primary-tint); color: var(--ish-primary); font-size: 12px;
+  background: var(--ish-primary-tint); color: var(--ish-primary-on-tint);
+  font-size: 12px;
 }}
 .ish-pill.ish-side-server {{
-  background: var(--ish-secondary-tint); color: var(--ish-secondary);
+  background: var(--ish-secondary-tint); color: var(--ish-secondary-on-tint);
   font-size: 12px;
 }}
 .ish-chat {{ padding: 24px 28px 12px; gap: 22px; }}
@@ -1093,7 +1128,7 @@ body .q-btn.bg-primary.ish-danger {{ --q-primary: var(--ish-negative); }}
   position: relative; display: inline-flex; align-items: center;
   justify-content: center; min-width: 20px; height: 20px; padding: 0 5px;
   margin: 0 1px; border: 0; border-radius: 6px; vertical-align: 1px;
-  background: var(--ish-primary-tint); color: var(--ish-primary);
+  background: var(--ish-primary-tint); color: var(--ish-primary-on-tint);
   font: 600 11.5px/1 {TEXT_FONT}; cursor: pointer;
 }}
 span.ish-cite {{ cursor: default; }}
@@ -1101,7 +1136,7 @@ button.ish-cite:hover, .ish-cite.ish-on {{
   background: var(--ish-primary); color: var(--ish-panel);
 }}
 .ish-remote .ish-cite {{
-  background: var(--ish-secondary-tint); color: var(--ish-secondary);
+  background: var(--ish-secondary-tint); color: var(--ish-secondary-on-tint);
 }}
 .ish-remote button.ish-cite:hover, .ish-remote .ish-cite.ish-on {{
   background: var(--ish-secondary); color: var(--ish-panel);
@@ -1159,6 +1194,17 @@ button.ish-cite:hover, .ish-cite.ish-on {{
   color: var(--ish-primary); white-space: nowrap;
 }}
 .ish-remote .ish-slash-name {{ color: var(--ish-secondary); }}
+/* A line under the mouse draws its name on the chip, and the selected
+   line on the tint, so the name takes the color of a text on each. The
+   selected line comes last, so it wins under the mouse. */
+.ish-slash-row:hover .ish-slash-name {{ color: var(--ish-primary-on-chip); }}
+.ish-remote .ish-slash-row:hover .ish-slash-name {{
+  color: var(--ish-secondary-on-chip);
+}}
+.ish-slash-row.ish-selected .ish-slash-name {{ color: var(--ish-primary-on-tint); }}
+.ish-remote .ish-slash-row.ish-selected .ish-slash-name {{
+  color: var(--ish-secondary-on-tint);
+}}
 .ish-slash-detail {{
   flex: 1 1 auto; min-width: 0; font-size: 12.5px; color: var(--ish-muted);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -1197,7 +1243,7 @@ button.ish-cite:hover, .ish-cite.ish-on {{
 .ish-cite-badge {{
   display: inline-flex; align-items: center; justify-content: center;
   min-width: 20px; height: 20px; padding: 0 5px; border-radius: 6px;
-  background: var(--ish-primary-tint); color: var(--ish-primary);
+  background: var(--ish-primary-tint); color: var(--ish-primary-on-tint);
   font-size: 11.5px; font-weight: 600; flex: none;
 }}
 .ish-selected .ish-cite-badge {{
