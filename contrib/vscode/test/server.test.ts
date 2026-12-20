@@ -4,7 +4,8 @@ import * as assert from "node:assert/strict";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { IshServer, parseStatus } from "../src/server";
+import { IshServer, parseCommands, parseStatus } from "../src/server";
+import { LISTED } from "./fake_commands";
 
 const FAKE = join(__dirname, "fake_server.js");
 
@@ -339,4 +340,62 @@ test("an idle status has no refreshing field", () => {
 
 test("a status with nothing readable is empty", () => {
   assert.deepEqual(parseStatus("garbage"), {});
+});
+
+test("the commands of a chat come from the chats listing, once for each process", async () => {
+  const server = fake();
+  try {
+    assert.deepEqual(await server.chatCommands("/tree"), LISTED);
+    assert.deepEqual(await server.chatCommands("/tree"), LISTED);
+    assert.equal(await server.callTool("listings", {}), "1");
+    server.stop();
+    // A new process can be a newer ish, so it is asked again.
+    assert.deepEqual(await server.chatCommands("/tree"), LISTED);
+    assert.equal(await server.callTool("listings", {}), "1");
+  } finally {
+    server.stop();
+  }
+});
+
+test("an older ish gives no commands of a chat, and the client keeps its own", async () => {
+  const server = fake({ args: [FAKE, "--older"] });
+  try {
+    assert.equal(await server.chatCommands("/tree"), undefined);
+  } finally {
+    server.stop();
+  }
+});
+
+test("a server that cannot list its chats gives no commands", async () => {
+  const server = fake({ args: [FAKE], command: "ish-no-such-command" });
+  assert.equal(await server.chatCommands("/tree"), undefined);
+  server.stop();
+});
+
+test("an empty command gives no commands of a chat, and throws nothing", async () => {
+  // spawn throws at once for an empty command, before any process runs.
+  const server = fake({ command: "" });
+  assert.equal(await server.chatCommands("/tree"), undefined);
+  assert.equal(server.running, false);
+});
+
+test("the commands of a listing are read in order, and an entry that is no command is left out", () => {
+  const reply = JSON.stringify({
+    chats: [],
+    commands: [
+      { name: "/retry", argument: "", description: "ask again" },
+      "not an entry",
+      null,
+      { name: "retry", description: "no slash" },
+      { name: "/pin", argument: "N" },
+    ],
+  });
+  assert.deepEqual(parseCommands(reply), [
+    { name: "/retry", argument: "", description: "ask again" },
+    { name: "/pin", argument: "N", description: "" },
+  ]);
+  assert.equal(parseCommands(JSON.stringify({ chats: [] })), undefined);
+  assert.equal(parseCommands(JSON.stringify({ chats: [], commands: "all" })), undefined);
+  assert.equal(parseCommands("null"), undefined);
+  assert.equal(parseCommands("not json"), undefined);
 });

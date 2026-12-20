@@ -10,7 +10,8 @@ import { test } from "node:test";
 import type { Conversation, Filters, Side, Turn } from "../src/chat";
 import { type ChatHost, ChatView, DELETE_WARNING, STOPPED } from "../src/chatView";
 import { FakeQuickPick, quickPicks, shown, warningAnswers } from "./fake_vscode";
-import type { ToolReply } from "../src/server";
+import type { ChatCommand, ToolReply } from "../src/server";
+import { LISTED } from "./fake_commands";
 
 type Answer = (args: Record<string, unknown>) => ToolReply | Promise<ToolReply>;
 
@@ -29,12 +30,37 @@ class Host implements ChatHost {
   /** Reject the call in flight, as a stopped process fails it. */
   private failHeld: ((error: Error) => void) | undefined;
 
+  /** The tree in view. */
+  tree = "/tree";
+
   root(): string {
-    return "/tree";
+    return this.tree;
   }
 
+  /** The side the person chooses, and how many times the view asked. */
+  local = true;
+  sides = 0;
+
   async side(): Promise<boolean> {
-    return true;
+    this.sides++;
+    return this.local;
+  }
+
+  /** The commands of a chat the server lists, or undefined as an older ish. */
+  listed: ChatCommand[] | undefined;
+  /** Fail the listing of the commands, as a server that cannot start. */
+  listingFails = false;
+  /** Throw before any promise, as `spawn` throws for an empty command. */
+  listingThrowsAtOnce = false;
+
+  commands(): Promise<ChatCommand[] | undefined> {
+    if (this.listingThrowsAtOnce) {
+      throw new Error("The argument 'file' cannot be empty");
+    }
+    if (this.listingFails) {
+      return Promise.reject(new Error("cannot start ish-mcp"));
+    }
+    return Promise.resolve(this.listed);
   }
 
   async call(_root: string, _local: boolean, tool: string, args: Record<string, unknown>): Promise<ToolReply> {
@@ -439,4 +465,192 @@ test("Enter on a kept chat shows it again, and a history with no chat says so", 
   assert.equal(pick.shown, false);
   assert.equal(chat()?.chat, "a");
   assert.deepEqual(chat()?.turns.map((turn) => turn.question), ["Boot?"]);
+});
+
+/** The commands the view runs, in its own order, as it lists them with no list of the server. */
+const OWN = ["/retry", "/edit", "/model", "/type", "/label", "/under", "/more", "/new"];
+
+/** The names of the commands that the completion lists last. */
+function listedNames(posted: Array<Record<string, unknown>>): string[] {
+  return (posted.at(-1)?.commands as Array<{ cmd: string }>).map((entry) => entry.cmd);
+}
+
+test("the view lists the commands that the server gives, in its order and its words", async () => {
+  const host = new Host();
+  host.listed = LISTED;
+  const { send, ask, posted } = open(host);
+  send({ type: "ready" });
+  // No chat asked the server yet, so the view lists its own.
+  assert.deepEqual(listedNames(posted), OWN);
+  host.answers.push(turnReply("It resets."));
+  await ask("why?");
+  // The view runs no /quit, so it lists none.
+  assert.deepEqual(posted.at(-1)?.commands, [
+    { cmd: "/more", what: "the full answer of the last question" },
+    { cmd: "/model", what: "answer with model NAME", argument: "NAME" },
+  ]);
+  await ask("/zap");
+  assert.equal(posted.at(-1)?.notice, "/zap is no command. Use /more, /model.");
+});
+
+test("the view keeps its own list for a server that gives none, or cannot list", async () => {
+  const host = new Host();
+  const first = open(host);
+  host.answers.push(turnReply("It resets."));
+  await first.ask("why?");
+  assert.deepEqual(listedNames(first.posted), OWN);
+  host.listed = LISTED;
+  host.listingFails = true;
+  const second = open(host);
+  host.answers.push(turnReply("It waits."));
+  await second.ask("and then?");
+  assert.deepEqual(listedNames(second.posted), OWN);
+});
+
+test("a listing that throws before it starts leaves no unhandled rejection", async () => {
+  const unhandled: unknown[] = [];
+  const record = (error: unknown) => unhandled.push(error);
+  process.on("unhandledRejection", record);
+  try {
+    const host = new Host();
+    host.listingThrowsAtOnce = true;
+    const { ask, posted } = open(host);
+    host.answers.push(turnReply("It resets."));
+    await ask("why?");
+    await settle();
+    assert.deepEqual(listedNames(posted), OWN);
+    assert.deepEqual(unhandled, []);
+  } finally {
+    process.off("unhandledRejection", record);
+  }
+});
+
+test("/new keeps the side and the model of the last chat, as ish chat does", async () => {
+  const host = new Host();
+  host.local = false;
+  const { chat, ask, posted } = open(host);
+  host.answers.push(
+    turnReply("It resets."),
+    saidReply("Model: haiku. Choices: sonnet, haiku.", { model: "haiku", models: ["sonnet", "haiku"] }),
+  );
+  await ask("why?");
+  await ask("/model haiku");
+  const left = chat();
+  assert.equal(host.sides, 1);
+  await ask("/new");
+  assert.equal(chat(), undefined);
+  // The chip names the kept model before the next chat starts.
+  assert.match(String(posted.at(-1)?.chips), /model:haiku/);
+  host.answers.push(turnReply("It waits."));
+  await ask("and then?");
+  const next = chat();
+  assert.notEqual(next, left);
+  assert.equal(next?.local, false);
+  assert.equal(next?.model, "haiku");
+  // The view asked no side again, and the new chat took the model.
+  assert.equal(host.sides, 1);
+  assert.deepEqual(host.calls.at(-1), { tool: "chat", question: "and then?", command: "/model haiku" });
+});
+
+test("a change of the side starts a new chat that keeps no side and no model", async () => {
+  const host = new Host();
+  const { view, chat, ask } = open(host);
+  host.answers.push(
+    turnReply("It resets."),
+    saidReply("Model: haiku. Choices: sonnet, haiku.", { model: "haiku", models: ["sonnet", "haiku"] }),
+  );
+  await ask("why?");
+  await ask("/model haiku");
+  view.newChat(false);
+  host.local = false;
+  host.answers.push(turnReply("It waits."));
+  await ask("and then?");
+  assert.equal(host.sides, 2);
+  assert.equal(chat()?.local, false);
+  assert.equal(chat()?.model, undefined);
+  assert.deepEqual(host.calls.at(-1), { tool: "chat", question: "and then?" });
+});
+
+/** Ask a first question, then choose haiku, as a person does before /new. */
+async function chooseHaiku(host: Host, ask: (text: string) => Promise<void>): Promise<void> {
+  host.answers.push(
+    turnReply("It resets."),
+    saidReply("Model: haiku. Choices: sonnet, haiku.", { model: "haiku", models: ["sonnet", "haiku"] }),
+  );
+  await ask("why?");
+  await ask("/model haiku");
+}
+
+test("the cross of the model chip after /new clears the kept model", async () => {
+  const host = new Host();
+  const { send, ask, posted } = open(host);
+  await chooseHaiku(host, ask);
+  await ask("/new");
+  assert.match(String(posted.at(-1)?.chips), /model:haiku/);
+  send({ type: "remove", filter: "model", value: "haiku" });
+  await settle();
+  assert.doesNotMatch(String(posted.at(-1)?.chips), /model:haiku/);
+  host.answers.push(turnReply("It waits."));
+  await ask("and then?");
+  assert.deepEqual(host.calls.at(-1), { tool: "chat", question: "and then?" });
+  // The side stays kept.
+  assert.equal(host.sides, 1);
+});
+
+test("a second /new before a question keeps what the first one kept", async () => {
+  const host = new Host();
+  const { view, chat, ask } = open(host);
+  await chooseHaiku(host, ask);
+  await ask("/new");
+  view.newChat();
+  host.answers.push(turnReply("It waits."));
+  await ask("and then?");
+  assert.equal(chat()?.model, "haiku");
+  assert.equal(host.sides, 1);
+  assert.deepEqual(host.calls.at(-1), { tool: "chat", question: "and then?", command: "/model haiku" });
+});
+
+test("the kept model shows only while the tree in view is the tree of the chat", async () => {
+  const host = new Host();
+  const { view, ask, posted } = open(host);
+  await chooseHaiku(host, ask);
+  await ask("/new");
+  host.tree = "/other";
+  view.refresh();
+  assert.doesNotMatch(String(posted.at(-1)?.chips), /model:haiku/);
+  host.tree = "/tree";
+  view.refresh();
+  assert.match(String(posted.at(-1)?.chips), /model:haiku/);
+});
+
+test("a kept model that the server refuses fails one question, and the next goes without it", async () => {
+  const host = new Host();
+  const { chat, ask } = open(host);
+  await chooseHaiku(host, ask);
+  await ask("/new");
+  const refusal = "haiku is no model of this chat. Choose one of: sonnet.";
+  host.answers.push(() => {
+    throw new Error(refusal);
+  });
+  await ask("and then?");
+  assert.equal(chat()?.turns.at(-1)?.error, refusal);
+  assert.equal(chat()?.model, undefined);
+  host.answers.push(turnReply("It waits."));
+  await ask("/retry");
+  assert.deepEqual(host.calls.at(-1), { tool: "chat", question: "and then?" });
+  assert.equal(chat()?.turns.at(-1)?.error, undefined);
+});
+
+test("a kept chat shown again lists the commands of its server", async () => {
+  const host = new Host();
+  host.listed = LISTED;
+  const { view, posted } = open(host);
+  host.answers.push(keptReply({ chat: "a", title: "Boot" }));
+  const pick = await history(view);
+  host.answers.push(() => ({
+    text: JSON.stringify({ chat: "a", turns: [{ question: "Boot?", answer: "It arms." }] }),
+  }));
+  pick.accept(pick.items[0]);
+  await settle();
+  assert.deepEqual(listedNames(posted), ["/more", "/model"]);
 });

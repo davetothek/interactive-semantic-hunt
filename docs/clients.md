@@ -170,8 +170,9 @@ server. Each citation is a chip with a card of its source, and a click
 opens the file with the lines of the source marked. Under each reply,
 the view names the steps of the answer, its time, model, and cost, and
 the sources, the cited ones first. The text box completes the commands
-of [Steer a question](usage.md#steer-a-question), and a Stop button
-ends an answer. The history lists the chats ish kept of the tree, the
+of [Steer a question](usage.md#steer-a-question) that it runs, in the
+words of the `commands` of the `chats` tool, and a Stop button ends an
+answer. The history lists the chats ish kept of the tree, the
 pinned ones first. The buttons of a row pin a chat or unpin it, and
 delete it after a dialog asks, through the `action` of the `chats`
 tool. A deleted chat that the view shows goes, and the next question
@@ -261,7 +262,13 @@ them, and a call with the id of a kept chat goes on with it.
 
 `chats` lists the chats this machine kept of a tree, the pinned ones
 first. Each entry has `chat`, `title`, `questions`, `started`,
-`updated`, and `pinned`. With `chat`, the reply is that chat in full,
+`updated`, and `pinned`. The listing also has `commands`, each command
+of a chat in the order that `ish chat` lists them. Each command has
+`name`, such as `/model`, `argument`, what it takes, such as `NAME`, or
+empty, and `description`. An editor client shows the commands of this
+list that it runs, in these words, so it shows no command that ish does
+not know. An ish of 0.21.0 or older sends no `commands`, so the client
+shows a list of its own. With `chat`, the reply is that chat in full,
 with `pinned` and its `turns`. With `chat` and `action`, the call
 changes that chat:
 

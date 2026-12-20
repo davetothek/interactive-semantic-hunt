@@ -267,6 +267,24 @@ test("the text box completes a command, with the models /model named", () => {
   assert.ok(html.includes('<div class="slash-row" role="option" data-cmd="/more">'));
 });
 
+test("the text box completes the commands of the server that the view runs, in its words", () => {
+  const listed = [
+    { name: "/new", argument: "", description: "forget the chat so far" },
+    { name: "/export", argument: "[md|json] [PATH]", description: "write the chat" },
+    { name: "/model", argument: "NAME", description: "answer with model NAME" },
+  ];
+  const commands = slashCommands(["sonnet"], listed);
+  assert.deepEqual(commands, [
+    { cmd: "/new", what: "forget the chat so far" },
+    { cmd: "/model", what: "answer with model NAME: sonnet", argument: "NAME" },
+  ]);
+  assert.deepEqual(slashCommands([], []), []);
+  // A row names what the command takes, and a pick takes the name alone.
+  const html = slashHtml(commands, 1);
+  assert.ok(html.includes('data-cmd="/model"><span class="slash-cmd">/model NAME</span>'));
+  assert.ok(html.includes('data-cmd="/new"><span class="slash-cmd">/new</span>'));
+});
+
 test("a command line is its first word and the rest", () => {
   assert.deepEqual(commandOf("  /type code  doc "), ["/type", "code  doc"]);
   assert.deepEqual(commandOf("/retry"), ["/retry", ""]);

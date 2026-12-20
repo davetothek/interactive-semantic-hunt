@@ -7,6 +7,8 @@
 import { spawn } from "node:child_process";
 import * as readline from "node:readline";
 
+import { LISTED } from "./fake_commands";
+
 interface Message {
   id?: number;
   method?: string;
@@ -20,6 +22,12 @@ function reply(id: number, result: unknown): void {
 function text(id: number, value: string, isError = false): void {
   reply(id, { content: [{ type: "text", text: value }], isError });
 }
+
+/** An ish of 0.21.0 or older lists its chats with no commands. */
+const OLDER = process.argv.includes("--older");
+
+/** How many times this process listed the chats. */
+let listings = 0;
 
 const lines = readline.createInterface({ input: process.stdin });
 lines.on("line", (line) => {
@@ -151,6 +159,13 @@ lines.on("line", (line) => {
         return;
       }
       text(id, JSON.stringify({ chat: "c1", text: "An answer." }));
+      return;
+    case "chats":
+      listings++;
+      text(id, JSON.stringify(OLDER ? { chats: [] } : { chats: [], commands: LISTED }));
+      return;
+    case "listings":
+      text(id, String(listings));
       return;
     case "complete_filter":
       text(id, JSON.stringify({ text: "type:co", candidates: ["code", "config"] }));

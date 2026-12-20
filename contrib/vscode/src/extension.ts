@@ -1103,6 +1103,7 @@ export function activate(context: vscode.ExtensionContext): void {
       }
       return (await pickSource(servers, root))?.local;
     },
+    commands: (root, local) => servers.chat(root, local).chatCommands(root),
     call: (root, local, tool, args) =>
       servers.chat(root, local).callToolReply(tool, local ? { ...args, path: root } : args),
     stop: (root, local) => servers.chat(root, local).stop(),
@@ -1176,7 +1177,7 @@ export function activate(context: vscode.ExtensionContext): void {
         await state.update(CHAT_SIDE, picked.side);
         // A chat stays with its side, so the next question starts a new
         // one. The line above the question says where it goes.
-        chatView.newChat();
+        chatView.newChat(false);
       }
     }),
   );

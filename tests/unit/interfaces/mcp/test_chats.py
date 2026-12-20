@@ -19,7 +19,16 @@ from ish.application.files import Files
 from ish.application.filters import Filters
 from ish.application.ports.language_model import LanguageModelError
 from ish.domain.chunk import Chunk
-from ish.interfaces.conversation import AGAIN, NEW, NO_PIN, REPLACE, SAME
+from ish.interfaces import conversation
+from ish.interfaces.conversation import (
+    AGAIN,
+    CHAT_COMMANDS,
+    NEW,
+    NO_PIN,
+    REPLACE,
+    SAME,
+    ChatCommand,
+)
 from ish.interfaces.mcp.chats import (
     MAX_CHATS,
     MORE_OF_A_KEPT_CHAT,
@@ -517,6 +526,36 @@ class TestTheChatsTool:
         with pytest.raises(ValueError, match="is open"):
             ask(chats, session, question="and then?", chat=named)
         assert store.chats() == []
+
+    def test_the_list_gives_every_command_of_a_chat_in_order(self, tmp_path) -> None:
+        session, _store = self.kept(tmp_path)
+        listed = json.loads(Chats().kept(session, {}))
+        assert listed["chats"] == []
+        assert [
+            (c["name"], c["argument"], c["description"]) for c in listed["commands"]
+        ] == [(c.name, c.argument, c.description) for c in CHAT_COMMANDS]
+
+    def test_a_command_added_to_the_list_is_listed(self, tmp_path, monkeypatch) -> None:
+        added = ChatCommand("/zoom", "N", "show source N in full")
+        monkeypatch.setattr(
+            conversation,
+            "CHAT_COMMANDS",
+            (*CHAT_COMMANDS[:2], added, *CHAT_COMMANDS[2:]),
+        )
+        session, _store = self.kept(tmp_path)
+        listed = json.loads(Chats().kept(session, {}))["commands"]
+        assert listed[2] == {
+            "name": "/zoom",
+            "argument": "N",
+            "description": "show source N in full",
+        }
+        assert len(listed) == len(CHAT_COMMANDS) + 1
+
+    def test_a_chat_in_full_gives_no_commands(self, tmp_path) -> None:
+        session, _store = self.kept(tmp_path)
+        chats = Chats()
+        named, _turn = ask(chats, session, question="why does it reset?")
+        assert "commands" not in json.loads(chats.kept(session, {"chat": named}))
 
     def test_an_action_the_tool_does_not_know_or_with_no_chat_is_refused(
         self, tmp_path

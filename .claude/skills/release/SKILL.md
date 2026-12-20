@@ -129,13 +129,17 @@ report the log. Do not retry by moving the tag.
 ## 10. Say whether the extension needs a release
 
 The VS Code extension ships apart, with `/release-vscode`, and talks to
-the `ish` that is installed. It calls five tools of `ish mcp`:
-`index_exists`, `search_code`, `refresh_index`, `index_status`, and
-`complete_filter`. It also runs `ish ask` and `ish remote ask`. Read what
-this release changed in the tools:
+the `ish` that is installed. It calls eight tools of `ish mcp`:
+`index_exists`, `search_code`, `refresh_index`, `index_status`,
+`complete_filter`, `list`, `chat`, and `chats`. The Chat view calls
+`list` for the filters and `chat` for each turn. `chats` serves the
+history, the pin and the delete of a kept chat, and the commands of a
+chat. When the Chat view reads a server, `ish remote mcp` answers
+`chat`, `chats`, and `list`. The extension also runs `ish ask` and
+`ish remote ask`. Read what this release changed in the tools:
 
 ```
-git diff "$(git describe --tags --match 'v[0-9]*' --abbrev=0 v$ARGUMENTS^)" v$ARGUMENTS -- src/ish/interfaces/mcp/server.py
+git diff "$(git describe --tags --match 'v[0-9]*' --abbrev=0 v$ARGUMENTS^)" v$ARGUMENTS -- src/ish/interfaces/mcp/server.py src/ish/interfaces/mcp/chats.py src/ish/interfaces/mcp/remote.py
 ```
 
 When the name, an argument, or the reply of one of them changed, say

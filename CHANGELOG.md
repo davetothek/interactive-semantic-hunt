@@ -10,6 +10,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- The listing of the `chats` tool of `ish mcp` and `ish remote mcp`
+  has `commands`: each command of a chat, in the order that `ish chat`
+  lists them, with its `name`, its `argument`, and its `description`.
+  The Chat view of VS Code shows the commands from this list, so it
+  shows no command that ish does not know.
+
 - Pin a kept chat to keep it at the top of the list, and delete a kept
   chat you no longer want. A pinned chat lists first, and ish never
   drops it for its age or its count. A delete asks first, because

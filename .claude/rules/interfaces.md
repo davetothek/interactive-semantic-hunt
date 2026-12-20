@@ -137,8 +137,10 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   TUI and the GUI, through `suggestions()` and `picked()`, and the
   commands of the `chat` tool read it. Enter of that list runs only a
   whole name, or one the arrows chose.
-  The VS Code extension keeps a list of its own, because the server
-  serves none.
+  The `chats` listing gives the list as `commands`, through
+  `command_entries()`, and the VS Code extension shows the commands of
+  it that the view runs. The extension keeps a list of its own only for
+  an ish of 0.21.0 or older, which sends none.
 
 ## TUI
 

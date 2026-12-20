@@ -24,9 +24,10 @@ commands of the tool either: a call with no ``chat`` starts a chat, the
 with it.
 
 ``Chats.kept()`` answers the ``chats`` tool: it lists the chats this
-machine kept, gives one in full, or pins, unpins, or deletes one through
-``chat_log``. A deleted chat that the host held open is open no more, so
-a later turn of its id fails and writes no file again.
+machine kept with every command of a chat, gives one in full, or pins,
+unpins, or deletes one through ``chat_log``. A deleted chat that the
+host held open is open no more, so a later turn of its id fails and
+writes no file again.
 """
 
 import json
@@ -47,6 +48,7 @@ from ish.interfaces.conversation import (
     SAME,
     STEERING,
     chat_commands,
+    command_entries,
     command_of,
     fork,
     forked_line,
@@ -241,16 +243,21 @@ class Chats:
         """Answer the ``chats`` tool on *session*, as JSON.
 
         With no ``action``, list the chats this machine kept of the place,
-        or give the one that ``chat`` names in full. ``pin`` and ``unpin``
-        give ``chat`` and ``pinned``. ``delete`` gives ``chat`` and
-        ``deleted``, and lets go of the chat when the host held it open.
+        with ``commands``, every command of a chat as
+        ``command_entries()`` gives it. Give the one that ``chat`` names
+        in full. ``pin`` and ``unpin`` give ``chat`` and ``pinned``.
+        ``delete`` gives ``chat`` and ``deleted``, and lets go of the chat
+        when the host held it open.
         Raise ``ValueError`` for an unknown action, an action with no
         ``chat``, and a chat that the place did not keep.
         """
         named = str(arguments.get("chat") or "").strip()
         action = str(arguments.get("action") or "").strip()
         if not action:
-            return json.dumps(chat_log.listing(session, named), ensure_ascii=False)
+            listed = chat_log.listing(session, named)
+            if not named:
+                listed["commands"] = command_entries()
+            return json.dumps(listed, ensure_ascii=False)
         if action not in ACTIONS:
             raise ValueError(
                 f"{action} is no action of 'chats'. Use one of: {', '.join(ACTIONS)}."

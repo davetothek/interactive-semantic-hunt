@@ -39,10 +39,10 @@ import {
   parseReply,
   parseSaid,
   placeLine,
+  refusesModel,
   type Side,
   sideWord,
   slashCommands,
-  SLASH_COMMANDS,
   sourcesOf,
   targetOf,
   titleOf,
@@ -52,7 +52,7 @@ import {
   updateAdvice,
   withoutValue,
 } from "./chat";
-import type { ToolReply } from "./server";
+import type { ChatCommand, ToolReply } from "./server";
 
 /** What the view asks of the extension. */
 export interface ChatHost {
@@ -63,6 +63,11 @@ export interface ChatHost {
    * for the server, and undefined when there is nothing to ask.
    */
   side(root: string): Promise<boolean | undefined>;
+  /**
+   * The commands of a chat that the chat server of *root* gives, or
+   * undefined when it gives none. Each process of the server is asked once.
+   */
+  commands(root: string, local: boolean): Promise<ChatCommand[] | undefined>;
   /** Call one tool of the chat server of *root*, and resolve its text and its `_meta`. */
   call(root: string, local: boolean, tool: string, args: Record<string, unknown>): Promise<ToolReply>;
   /**
@@ -159,6 +164,16 @@ export class ChatView implements vscode.WebviewViewProvider {
   private ready = false;
   /** Whether a person stopped the answer under way. */
   private stopping = false;
+  /**
+   * The commands of a chat that the server of the last chat started or
+   * opened gives, or undefined for a server that gives none.
+   */
+  private listed: ChatCommand[] | undefined;
+  /**
+   * The side and the model that `/new` keeps for the next chat, until
+   * that chat starts.
+   */
+  private carried: Pick<Conversation, "root" | "local" | "model" | "models"> | undefined;
   /** The line under the turns: what a command set, or why it failed. */
   private notice: string | undefined;
   /** The text the box takes once the page is ready. */
@@ -231,11 +246,23 @@ export class ChatView implements vscode.WebviewViewProvider {
     }
   }
 
-  /** Leave the chat in view, so the next question starts a new one. */
-  newChat(): void {
+  /**
+   * Leave the chat in view, so the next question starts a new one. With
+   * *keep*, the new chat keeps the side and the model of the chat it
+   * follows, as `/new` of `ish chat` keeps them. A change of the side
+   * keeps neither, so the new chat asks where the person chose.
+   */
+  newChat(keep = true): void {
     if (this.waiting()) {
       return;
     }
+    const left = this.book.current;
+    // A second /new before a question keeps what the first one kept.
+    this.carried = keep
+      ? left !== undefined
+        ? { root: left.root, local: left.local, model: left.model, models: left.models }
+        : this.carried
+      : undefined;
     this.book.leave();
     this.notice = undefined;
     this.show();
@@ -374,10 +401,13 @@ export class ChatView implements vscode.WebviewViewProvider {
 
   /** Show the kept chat *entry* again, to go on with it. */
   private async openKept(root: string, local: boolean, entry: Kept): Promise<void> {
+    // A chat shown again replaces the chat that /new left.
+    this.carried = undefined;
     const open = this.book.find(entry.chat);
     if (open !== undefined) {
       this.book.open(open);
       this.show(true);
+      void this.learn(open);
       return;
     }
     let turns: KeptTurn[];
@@ -407,6 +437,7 @@ export class ChatView implements vscode.WebviewViewProvider {
     }
     this.book.adopt(chat);
     this.show(true);
+    void this.learn(chat);
   }
 
   /** Choose the types and labels that narrow each question from now on. */
@@ -495,16 +526,26 @@ export class ChatView implements vscode.WebviewViewProvider {
     // it for the first question of a chat it holds no id of.
     const held = chat !== undefined &&
       (chat.chat === undefined || modelHeld(chat, this.host.starts(chat.root, chat.local)));
-    const chosen = held ? chat?.model : undefined;
+    // Before the next chat starts, the chip names the model that /new
+    // kept, while the tree in view is the tree of that chat.
+    const carried = this.carriedHere();
+    const chosen = chat === undefined ? carried?.model : held ? chat.model : undefined;
     void this.view?.webview.postMessage({
       type: "turns",
       html: turnsHtml(chat?.turns ?? [], this.busy),
       chips: chipsHtml(this.host.filters(), sideWord(chat, wanted), placeLine(chat, folder, wanted), chosen),
       notice: this.notice ?? "",
-      commands: slashCommands(chat?.models),
+      commands: slashCommands((chat ?? carried)?.models, this.listed),
       busy: this.busy,
       scroll,
     });
+  }
+
+  /** What /new kept, when the tree in view is the tree of the chat it left. */
+  private carriedHere(): Pick<Conversation, "root" | "local" | "model" | "models"> | undefined {
+    return this.carried !== undefined && this.carried.root === this.host.root()
+      ? this.carried
+      : undefined;
   }
 
   /** Run the line a person sent: a command, the changed question of an edit, or a question. */
@@ -530,7 +571,7 @@ export class ChatView implements vscode.WebviewViewProvider {
     } else if (word === "/model" || Object.hasOwn(FILTER_COMMANDS, word)) {
       await this.steer(line);
     } else if (line.startsWith("/")) {
-      const known = SLASH_COMMANDS.map((entry) => entry.cmd).join(", ");
+      const known = slashCommands([], this.listed).map((entry) => entry.cmd).join(", ");
       this.say(`${word} is no command. Use ${known}.`);
     } else {
       await this.question(line);
@@ -548,6 +589,17 @@ export class ChatView implements vscode.WebviewViewProvider {
       void vscode.window.showWarningMessage("ish: open a folder or a file first.");
       return undefined;
     }
+    const carried = this.carried;
+    this.carried = undefined;
+    if (carried !== undefined && carried.root === root) {
+      // The chat that /new left was about this tree, so the new one asks
+      // the same side, with the same model.
+      const kept = this.book.start(root, carried.local, Date.now());
+      kept.model = carried.model;
+      kept.models = carried.models;
+      void this.learn(kept);
+      return kept;
+    }
     this.busy = true;
     this.show();
     const local = await this.host.side(root).catch(() => undefined);
@@ -556,7 +608,28 @@ export class ChatView implements vscode.WebviewViewProvider {
       this.show();
       return undefined;
     }
-    return this.book.start(root, local, Date.now());
+    const started = this.book.start(root, local, Date.now());
+    void this.learn(started);
+    return started;
+  }
+
+  /**
+   * Show the commands that the server of *chat* gives, once it gives
+   * them, while the chat stays in view. The call goes before the
+   * question of the chat, which the server answers after it.
+   */
+  private async learn(chat: Conversation): Promise<void> {
+    let listed: ChatCommand[] | undefined;
+    try {
+      listed = await this.host.commands(chat.root, chat.local);
+    } catch {
+      // A server that cannot list its commands gets the view's own list.
+      listed = undefined;
+    }
+    if (this.book.current === chat) {
+      this.listed = listed;
+      this.show();
+    }
   }
 
   private async question(text: string): Promise<void> {
@@ -776,6 +849,14 @@ export class ChatView implements vscode.WebviewViewProvider {
     try {
       reply = await this.host.call(chat.root, chat.local, "chat", this.withChat(chat, args));
     } catch (error) {
+      if (chat.chat === undefined && chat.model !== undefined && refusesModel(reason(error))) {
+        // The question carried a model that the server no longer offers.
+        // The turn shows the refusal once, and the next question goes
+        // with the model of the settings.
+        chat.model = undefined;
+        chat.modelStarts = undefined;
+        throw error;
+      }
       if (chat.chat === undefined || args.question === undefined || !chatIsGone(reason(error))) {
         throw error;
       }
@@ -866,6 +947,12 @@ export class ChatView implements vscode.WebviewViewProvider {
       return;
     }
     const chat = this.book.current;
+    if (filter === "model" && chat === undefined && this.carried !== undefined) {
+      // No chat holds the model yet, so the next chat goes without it.
+      this.carried = { ...this.carried, model: undefined };
+      this.show();
+      return;
+    }
     if (filter === "model") {
       const first = chat?.models?.[0];
       if (first !== undefined) {

@@ -158,13 +158,20 @@ keys, and press Tab or Enter:
 | `/model NAME` | answer the next questions with another model of the settings. `/model` alone names the model and the choices |
 | `/type`, `/label`, `/under` | narrow the next searches. Each alone clears its filter |
 | `/more` | write the full answer of a brief one |
-| `/new` | start a new chat |
+| `/new` | start a new chat, with the side, the model, and the filters of the last one |
+
+The view asks ish for the commands of a chat once for each server, and
+lists those of them that it runs, in the words of `ish chat`. An ish of
+0.21.0 or older gives no list, and the view lists the commands above.
 
 The filters and the side show as chips above the text box. A click on
 the cross of a filter clears it, and a click on the side chooses where
-a new chat asks. The ish server runs each command, as `ish chat` does,
-so a command works the same in each chat of ish. The commands need an
-ish newer than 0.20.0. An older ish says so when you give one.
+a new chat asks. The ish server runs `/retry`, `/model`, `/type`,
+`/label`, `/under`, `/more`, and the changed question of `/edit`, as
+`ish chat` does. The view runs `/new`, and puts the question of `/edit`
+in the text box. Each acts as it does in `ish chat`, so a command works
+the same in each chat of ish. The commands need an ish newer than
+0.20.0. An older ish says so when you give one.
 
 To ask about code, select it, and choose `Ask ish about this` in the
 context menu of the editor. The text box gets the selection as a quote,
