@@ -8,6 +8,19 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Fixed
+
+- Each part of a highlighted row reads on the highlight: the results of
+  the picker, the sources and the commands of `ish chat`, the settings
+  on F2, and the kept chats on ctrl+l. Under `ansi-dark`, the default on
+  a dark terminal, the bar, the number of a source, a command, and the
+  value of a setting were green on the white highlight. Under
+  `ansi-light` they were magenta on blue. A part that does not reach a
+  contrast of 4.5:1 now takes the text color of the highlight, unless
+  that color reads less well. The kind, the place, and the score take a
+  muted color that ish checks, in place of the dim of the terminal. A
+  row that is not highlighted keeps its colors.
+
 ## 0.22.0 - 2026-12-20
 
 ### Added

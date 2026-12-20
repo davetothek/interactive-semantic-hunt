@@ -26,6 +26,7 @@ from textual.widgets import OptionList, Static
 from textual.widgets.option_list import Option
 
 from ish.application.ports.chat_store import StoredChat
+from ish.interfaces.tui.theme import ReadableList
 
 SCREEN_CSS = """
 {name} {{
@@ -175,7 +176,7 @@ class SettingsScreen(OverScreen):
         with Vertical() as box:
             box.border_title = "Settings"
             box.border_subtitle = "enter or ← → change · esc close"
-            yield OptionList(*(Option(c.line()) for c in self.choices), id="choices")
+            yield ReadableList(*(Option(c.line()) for c in self.choices), id="choices")
             yield Static(f"A change is written to {self.where}", id="where")
 
     def on_mount(self) -> None:
@@ -298,7 +299,7 @@ class ChatsScreen(OverScreen):
             box.border_subtitle = (
                 f"{move} move · ↵ open · p pin or unpin · d delete · esc close"
             )
-            yield OptionList(id="kept-chats")
+            yield ReadableList(id="kept-chats")
 
     def on_mount(self) -> None:
         self.show(None)

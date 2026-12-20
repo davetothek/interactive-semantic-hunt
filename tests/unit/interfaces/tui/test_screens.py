@@ -18,7 +18,15 @@ from ish.interfaces.tui.frame import ModalInput, key_bar, mode_part, side_of
 from ish.interfaces.tui.keymap import Modes
 from ish.interfaces.tui.screens import Choice, SettingsScreen
 from ish.settings import user_config_path
-from tests.unit.interfaces.tui.fakes import FakeSession, Session, _ready, ask, row_text
+from tests.unit.interfaces.tui.fakes import (
+    FakeSession,
+    Session,
+    _ready,
+    ask,
+    drawn_parts,
+    row_text,
+    unreadable,
+)
 
 # The rows of the screen, in order.
 ROWS = ["tui_theme", "tui_keymap", "tui_kind_style", "tui_preview", "tui_group"]
@@ -77,6 +85,38 @@ class TestChoice:
 
 
 class TestTheSettingsScreen:
+    @pytest.mark.parametrize(
+        "theme", ["ish-paper", "ish-ink", "ansi-dark", "ansi-light"]
+    )
+    def test_each_part_of_the_marked_option_reads(self, theme: str) -> None:
+        """Issue #361: under ansi-dark the green value faded into the highlight.
+
+        The value keeps the accent where the accent reads on the
+        highlight, and takes the foreground of the highlight elsewhere.
+        """
+        app = IshApp(FakeSession(), Path("."), theme=theme)
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                await pilot.press("f2")
+                await pilot.pause()
+                listed = app.screen.query_one("#choices", OptionList)
+                assert listed.highlighted == 0
+                assert unreadable(listed, 0) == []
+                value = dict(drawn_parts(listed, 0))[theme]
+                cursor = listed.get_component_rich_style(
+                    "option-list--option-highlighted"
+                )
+                return value.color, cursor.color, app.theme_variables["accent"]
+
+        color, cursor, accent = run(body())
+        if theme.startswith("ansi"):
+            assert color == cursor
+        else:
+            assert color is not None
+            assert color.get_truecolor().hex == accent.lower()
+
     def test_f2_lists_the_options_with_their_values(self) -> None:
         app = IshApp(FakeSession(), Path("."), theme="ish-ink")
 

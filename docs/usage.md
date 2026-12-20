@@ -1079,6 +1079,17 @@ terminal that does not answer for its background leaves the light or dark
 choice to a guess, and the ANSI themes follow the colors of the terminal
 whichever way the guess goes.
 
+Each theme keeps the highlighted row of a list readable: the result list
+of the picker, the sources and the commands of the chat, the settings on
+F2, and the kept chats on ctrl+l. Each part of the row reaches a contrast
+of 4.5:1 against the highlight, or takes the text color of the highlight.
+Some themes of Textual pair their highlight with a text color below
+4.5:1. There a part keeps the color that reads better. The kind, the
+place, and the score show in a muted color in place of the dim of the
+terminal. An ANSI theme takes its colors from the terminal, and ish
+cannot measure them. Under such a theme the whole highlighted row takes
+the text color of the highlight.
+
 `ctrl+t` steps to the next theme, in the picker and in the chat, and names
 the one it lands on. When the picker or the chat ends, it writes the theme
 it ended in as `tui_theme` to your config file, once, and only when the

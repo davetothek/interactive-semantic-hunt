@@ -28,7 +28,12 @@ from ish.interfaces.tui.rows import spread
 from ish.interfaces.tui.screens import ENDS, Choice, KeysScreen, SettingsScreen
 from ish.interfaces.tui.source import Source
 from ish.interfaces.tui.theme import OPTION as THEME_OPTION
-from ish.interfaces.tui.theme import ThemeKeeper, register_themes, syntax_theme
+from ish.interfaces.tui.theme import (
+    ReadableList,
+    ThemeKeeper,
+    register_themes,
+    syntax_theme,
+)
 from ish.settings import Settings, set_above_the_user
 
 # The width at which the panes of a window stand side by side. A
@@ -119,11 +124,12 @@ class StatusLine(Widget):
         return spread(self.left, self.right, self.size.width)
 
 
-class ResultList(OptionList):
+class ResultList(ReadableList):
     """A list with a bar at the left of the highlighted row.
 
     Each row starts with one blank cell for the bar. The bar marks the
-    row in a theme whose highlight is a faint tint.
+    row in a theme whose highlight is a faint tint. The highlighted row
+    reads on the highlight, as ``ReadableList`` draws it.
     """
 
     COMPONENT_CLASSES: ClassVar[set[str]] = {
@@ -138,13 +144,10 @@ class ResultList(OptionList):
     }
     """
 
-    def render_line(self, y: int) -> Strip:
-        line = super().render_line(y)
-        # Every row of this list is one line high.
-        if self.highlighted is None or self.scroll_offset.y + y != self.highlighted:
-            return line
-        bar = Strip([Segment("▌", self.get_component_rich_style("result-list--bar"))])
-        return Strip.join([bar, line.crop(1)])
+    def highlighted_parts(self, line: Strip) -> list[Segment]:
+        """Return the bar, then the highlighted *line* from its second cell."""
+        bar = Segment("▌", self.get_component_rich_style("result-list--bar"))
+        return [bar, *line.crop(1)]
 
 
 def key_bar(keys: Sequence[tuple[str, str]]) -> Content:

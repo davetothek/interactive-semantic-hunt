@@ -31,7 +31,7 @@ from ish.interfaces.tui import app as tui_app
 from ish.interfaces.tui.app import IshApp, ResultList, StatusLine
 from ish.interfaces.tui.app import _home as app_home
 from ish.interfaces.tui.source import Source
-from ish.interfaces.tui.theme import DARK_SYNTAX, LIGHT_SYNTAX
+from ish.interfaces.tui.theme import DARK_SYNTAX, LIGHT_SYNTAX, NO_TEXT
 from ish.settings import Settings, user_config_path
 from tests.unit.interfaces.tui.fakes import (
     SETTLE,
@@ -39,9 +39,11 @@ from tests.unit.interfaces.tui.fakes import (
     _ready,
     _until,
     chunk,
+    drawn_parts,
     row_text,
     status_text,
     two_files,
+    unreadable,
 )
 
 
@@ -1394,6 +1396,77 @@ class TestTheme:
                 )
                 assert found.highlighted == 0
                 assert marked.bgcolor != found.rich_style.bgcolor
+
+        run(body())
+
+    @pytest.mark.parametrize(
+        "theme", ["ish-paper", "ish-ink", "ansi-dark", "ansi-light"]
+    )
+    def test_each_part_of_the_highlighted_result_reads(self, theme) -> None:
+        """Issue #361: a part of the highlighted row faded into the highlight.
+
+        Under ansi-dark the bar was green on the white highlight, and in
+        every theme the terminal dimmed the kind, the place, and the score
+        by a factor of its own. A row that is not highlighted keeps its dim.
+        """
+        app = IshApp(FakeSession(), Path("."), theme=theme)
+
+        async def body() -> None:
+            async with app.run_test() as pilot:
+                await _ready(app, pilot)
+                await pilot.press(*"alpha")
+                await _until(lambda: "━" in row_text(app, 0))
+                found = app.query_one(ResultList)
+                assert found.highlighted == 0
+                assert row_text(app, 0).endswith(" ━━━━━")
+                assert unreadable(found, 0) == []
+                drawn = drawn_parts(found, 0)
+                assert drawn[0][0] == "▌"
+                cursor = found.get_component_rich_style(
+                    "option-list--option-highlighted"
+                )
+                if theme.startswith("ansi"):
+                    assert {style.color for _, style in drawn} == {cursor.color}
+                else:
+                    accent = found.get_component_rich_style("result-list--bar")
+                    assert drawn[0][1].color == accent.color
+
+        run(body())
+
+    def test_a_row_that_is_not_highlighted_keeps_its_colors(self) -> None:
+        app = IshApp(FakeSession(two_files()), Path("."), theme="ish-ink")
+
+        async def body() -> None:
+            async with app.run_test() as pilot:
+                await _ready(app, pilot)
+                await pilot.press(*"alpha")
+                await _until(lambda: "━" in row_text(app, 0))
+                found = app.query_one(ResultList)
+                await _until(lambda: found.option_count == 3)
+                quiet = [text for text, style in drawn_parts(found, 1) if style.dim]
+                assert "fn " in quiet
+                assert "━━━━━" in quiet
+
+        run(body())
+
+    def test_the_track_of_a_score_keeps_its_faint_color(self) -> None:
+        """The track holds no text, so the highlighted row keeps its color."""
+
+        def one(name: str, score: float) -> list[Match]:
+            return [Match(chunk(name), score)]
+
+        session = FakeSession()
+        session.search = lambda query, limit=5: one("alpha", 0.4)  # type: ignore[method-assign]
+        app = IshApp(session, Path("."), theme="ish-paper")
+
+        async def body() -> None:
+            async with app.run_test() as pilot:
+                await _ready(app, pilot)
+                await pilot.press(*"alpha")
+                await _until(lambda: "━" in row_text(app, 0))
+                found = app.query_one(ResultList)
+                tracks = [s for _, s in drawn_parts(found, 0) if s.meta.get(NO_TEXT)]
+                assert [s.color.get_truecolor().hex for s in tracks] == ["#e6e3dd"]
 
         run(body())
 

@@ -12,6 +12,7 @@ from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
 
+from rich.style import Style
 from textual.widgets import (
     Input,
     Markdown,
@@ -34,12 +35,14 @@ from ish.application.progress import EMBED, Progress
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 from ish.interfaces import completion
+from ish.interfaces.palettes import contrast
 from ish.interfaces.python.api import Ish, Reach
 from ish.interfaces.python.remote import RemoteIsh
 from ish.interfaces.python.session import Reread
 from ish.interfaces.tui.app import IshApp
 from ish.interfaces.tui.chat import ChatApp
 from ish.interfaces.tui.frame import StatusLine
+from ish.interfaces.tui.theme import NO_TEXT, READABLE
 from ish.settings import Settings
 
 # What the registered languages hold, the way the real session reads it
@@ -166,6 +169,44 @@ async def _until(condition: Callable[[], object], timeout: float = 5.0) -> None:
 def row_text(app: IshApp, row: int, width: int = 76) -> str:
     """Read row *row* of the result list as plain text, at *width* cells."""
     return app.query_one(OptionList).get_option_at_index(row).prompt.plain(width)
+
+
+def drawn_parts(found: OptionList, y: int) -> list[tuple[str, Style]]:
+    """Return each part of line *y* of *found* that holds text, with its style."""
+    return [
+        (segment.text, segment.style)
+        for segment in found.render_line(y)
+        if segment.text.strip() and segment.style is not None
+    ]
+
+
+def unreadable(found: OptionList, y: int) -> list[str]:
+    """Return each part of line *y* of *found* that fades into its background.
+
+    A part reads when it reaches ``READABLE``, or reads at least as well
+    as the foreground of the highlight, where the theme pairs the two
+    below it. A part in a color of the terminal reads only in that
+    foreground. The track of a score bar holds no text, so it is left out.
+    """
+    cursor = found.get_component_rich_style("option-list--option-highlighted")
+    faded = []
+    for text, style in drawn_parts(found, y):
+        if style.meta.get(NO_TEXT):
+            continue
+        back, fore = style.bgcolor, style.color
+        if style.dim:
+            faded.append(f"{text!r} is dim")
+        elif back is None or fore is None or None in (back.triplet, fore.triplet):
+            if fore != cursor.color:
+                faded.append(f"{text!r} is {fore}")
+        else:
+            behind = back.get_truecolor().hex
+            ratio = contrast(fore.get_truecolor().hex, behind)
+            assert cursor.color is not None
+            own = contrast(cursor.color.get_truecolor().hex, behind)
+            if ratio < min(READABLE, own):
+                faded.append(f"{text!r} reads at {ratio:.2f}")
+    return faded
 
 
 def status_text(app: IshApp) -> str:

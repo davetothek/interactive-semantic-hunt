@@ -36,11 +36,13 @@ from ish.domain.location import SlideRange
 from ish.interfaces.conversation import DELETE_WHILE_REPLYING
 from ish.interfaces.copies import NO_TEXT
 from ish.interfaces.editor import EditorError
+from ish.interfaces.palettes import contrast
 from ish.interfaces.python.api import Reach
 from ish.interfaces.python.session import Reread
 from ish.interfaces.tui.chat import ChatApp, CitedParagraph, as_text
 from ish.interfaces.tui.frame import StatusLine
 from ish.interfaces.tui.source import Source
+from ish.interfaces.tui.theme import READABLE
 from ish.settings import Settings, user_config_path
 from tests.unit.interfaces.tui.fakes import (
     WATCHDOG,
@@ -48,9 +50,11 @@ from tests.unit.interfaces.tui.fakes import (
     Server,
     Session,
     ask,
+    drawn_parts,
     lines,
     listed,
     replies,
+    unreadable,
 )
 
 
@@ -453,6 +457,35 @@ class TestSources:
         await ask(app, pilot, "why?", 1)
         app.query_one("#sources", OptionList).highlighted = 1
         await pilot.pause()
+
+    @pytest.mark.parametrize(
+        "theme", ["ish-paper", "ish-ink", "ansi-dark", "ansi-light"]
+    )
+    def test_each_part_of_the_marked_source_reads(self, theme: str) -> None:
+        """Issue #361: under ansi-dark the green number faded into the highlight.
+
+        The number keeps the accent where the accent reads on the
+        highlight, and takes the foreground of the highlight elsewhere.
+        """
+
+        async def body() -> None:
+            app = ChatApp(Session(), theme=theme)
+            async with app.run_test() as pilot:
+                await self.marked(app, pilot)
+                found = app.query_one("#sources", OptionList)
+                assert unreadable(found, 1) == []
+                number = dict(drawn_parts(found, 1))["[1]"]
+                cursor = found.get_component_rich_style(
+                    "option-list--option-highlighted"
+                )
+                accent = found.get_component_rich_style("result-list--bar")
+                if theme.startswith("ansi"):
+                    assert accent.color != cursor.color
+                    assert number.color == cursor.color
+                else:
+                    assert number.color == accent.color
+
+        run(body)
 
     def test_a_marked_source_shows_its_lines_below_the_list(self, tmp_path) -> None:
         page = tmp_path / "boot.md"
@@ -1999,6 +2032,65 @@ def slashed(app: ChatApp) -> list[str]:
 
 class TestTheListOfTheCommands:
     """A / at the start of the question lists the commands, over the field."""
+
+    @pytest.mark.parametrize(
+        "theme", ["ish-paper", "ish-ink", "ansi-dark", "ansi-light"]
+    )
+    def test_each_part_of_the_marked_command_reads(self, theme: str) -> None:
+        """Issue #361: the accent of a command faded into the highlight."""
+
+        async def body() -> None:
+            app = ChatApp(Session(), theme=theme)
+            async with app.run_test() as pilot:
+                await pilot.press("slash")
+                found = app.query_one("#slash", OptionList)
+                assert found.highlighted == 0
+                assert unreadable(found, 0) == []
+                command = dict(drawn_parts(found, 0))["/more"]
+                cursor = found.get_component_rich_style(
+                    "option-list--option-highlighted"
+                )
+                accent = found.get_component_rich_style("result-list--bar")
+                if theme.startswith("ansi"):
+                    assert command.color == cursor.color
+                else:
+                    assert command.color == accent.color
+
+        run(body)
+
+    def test_a_part_keeps_its_color_where_the_foreground_reads_less(self) -> None:
+        """Under solarized-dark the highlight pairs two colors below 4.5:1.
+
+        What a command does reads better on the highlight in its own
+        color than in the foreground of the highlight, so it keeps its
+        color. The command reads less well in the accent, so it takes
+        the foreground.
+        """
+
+        async def body() -> None:
+            app = ChatApp(Session(), theme="solarized-dark")
+            async with app.run_test() as pilot:
+                await pilot.press("slash")
+                found = app.query_one("#slash", OptionList)
+                assert unreadable(found, 0) == []
+                parts = drawn_parts(found, 0)
+                cursor = found.get_component_rich_style(
+                    "option-list--option-highlighted"
+                )
+                assert cursor.color is not None
+                assert cursor.bgcolor is not None
+                behind = cursor.bgcolor.get_truecolor().hex
+                theirs = contrast(cursor.color.get_truecolor().hex, behind)
+                assert theirs < READABLE
+                command = dict(parts)["/more"]
+                assert command.color == cursor.color
+                [does] = [style for text, style in parts if text.startswith("the ")]
+                assert does.color is not None
+                assert does.color != cursor.color
+                own = contrast(does.color.get_truecolor().hex, behind)
+                assert theirs < own < READABLE
+
+        run(body)
 
     def test_a_slash_lists_the_commands_and_typing_narrows_them(self) -> None:
         async def body() -> None:

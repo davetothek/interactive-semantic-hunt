@@ -433,25 +433,6 @@ def code_css(style: str) -> str:
     return HtmlFormatter(style=style).get_style_defs(f"{selector} .{CODE_CLASS}")
 
 
-def contrast(foreground: str, background: str) -> float:
-    """Return the contrast ratio of two colors ``#rrggbb``, as WCAG 2 defines it."""
-    lighter, darker = sorted(
-        (_luminance(foreground), _luminance(background)), reverse=True
-    )
-    return (lighter + 0.05) / (darker + 0.05)
-
-
-def _luminance(color: str) -> float:
-    """Return the relative luminance of a color ``#rrggbb``."""
-    channels = []
-    for start in (1, 3, 5):
-        value = int(color[start : start + 2], 16) / 255
-        linear = value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4
-        channels.append(linear)
-    red, green, blue = channels
-    return 0.2126 * red + 0.7152 * green + 0.0722 * blue
-
-
 def _swatch(name: str, dark: Palette, light: Palette) -> str:
     """Return the preview of scheme *name*: its light page and accent, then its dark."""
     stops = (
