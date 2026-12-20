@@ -38,6 +38,7 @@ from ish.interfaces.gui.home import (
     short_path,
 )
 from ish.interfaces.gui.palette import OPEN_KEY
+from ish.interfaces.gui.theme import CODE_PANE
 from ish.interfaces.gui.trees import listed
 from ish.interfaces.results import group_by_file, kind_label, lines_of
 from ish.interfaces.worker import DaemonWorker
@@ -410,7 +411,9 @@ class SearchView:
                     ):
                         ui.label("o").classes("ish-kbd")
             self.preview = (
-                ui.html("").classes("w-full grow ish-preview-code").mark("preview")
+                ui.html("")
+                .classes(f"w-full grow ish-preview-code {CODE_PANE}")
+                .mark("preview")
             )
         self.head.set_visibility(False)
 

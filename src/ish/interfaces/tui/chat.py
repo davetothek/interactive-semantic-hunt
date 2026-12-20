@@ -94,6 +94,7 @@ from ish.interfaces.conversation import (
     first_mark,
     forked_line,
     kept_chunk,
+    kept_opening,
     model_failed,
     picked,
     read_kept,
@@ -1492,13 +1493,12 @@ class ChatApp(Framed[None]):
             self.notify("Mark a source in the list first.")
             return
         if chunk in self._kept:
-            # A source of a kept chat opens only once its lines read, so
-            # a path outside the tree never reaches the editor.
-            kept = self._kept[chunk]
-            if kept is None or not kept.read:
-                self.notify(kept.text if kept else READING_AGAIN, markup=False)
+            found = kept_opening(self.session, self._kept[chunk])
+            if found.file is None:
+                self.notify(found.missing, markup=False)
                 return
-        found = self.session.opening(chunk, self.conversation.text_of(chunk))
+        else:
+            found = self.session.opening(chunk, self.conversation.text_of(chunk))
         plan = launch(
             found,
             editor=self.session.settings.editor,

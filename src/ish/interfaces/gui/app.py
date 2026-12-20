@@ -18,6 +18,7 @@ import asyncio
 import logging
 import multiprocessing
 import os
+import weakref
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -35,6 +36,7 @@ from ish.interfaces import clipboard, doctor, editor, launcher, updates
 from ish.interfaces import install as installs
 from ish.interfaces import service as services
 from ish.interfaces import setup as setups
+from ish.interfaces.copies import Opening
 from ish.interfaces.format import LEXERS, cut_left
 from ish.interfaces.gui import config, theme
 from ish.interfaces.gui import state as gui_state
@@ -175,8 +177,11 @@ class Window:
         self.footer: Any = None
         self.sidebar = self.state.sidebar
         self.code_style = settings.gui_code_style
-        # The code styles whose colors the page holds already.
-        self._styled: set[str] = set()
+        # The code styles whose colors each page holds already, by the
+        # client of the page. Each page load builds a page of its own.
+        self._styled: weakref.WeakKeyDictionary[Any, set[str]] = (
+            weakref.WeakKeyDictionary()
+        )
         # What the desktop prefers, for the system mode.
         self.desktop_dark = desktop_dark
         self.editor = settings.editor
@@ -553,7 +558,10 @@ class Window:
 
     def open_in_editor(self, chunk: Chunk) -> None:
         """Open *chunk* where ``opening`` says it opens, or say why it cannot."""
-        found = self.source.opening(chunk, self.source_texts.get(chunk))
+        self.open_at(self.source.opening(chunk, self.source_texts.get(chunk)))
+
+    def open_at(self, found: Opening) -> None:
+        """Open the source where *found* says it opens, or say why it cannot."""
         plan = editor.launch(found, editor=self.editor, terminal=False)
         if plan.file is None:
             ui.notify(plan.reason, type="warning", multi_line=True)
@@ -1232,16 +1240,18 @@ class Window:
     def show_code_style(self, name: str) -> None:
         """Show code in Pygments style *name*, or in that of the scheme when empty.
 
-        Add the colors of a style the first time it shows. Leave out a
-        name Pygments does not know, so a typed name cannot break the
-        page.
+        Add the colors of a style the first time it shows on the page.
+        A reload or a second tab is a page of its own, and gets them
+        too. Leave out a name Pygments does not know, so a typed name
+        cannot break the page.
         """
         ui.query("body").classes(remove=theme.style_class(self.code_style))
         self.code_style = name
         if name in theme.CODE_STYLES:
-            if name not in self._styled:
+            styled = self._styled.setdefault(ui.context.client, set())
+            if name not in styled:
                 ui.add_css(theme.code_css(name))
-                self._styled.add(name)
+                styled.add(name)
             ui.query("body").classes(add=theme.style_class(name))
         self.settings_view.show_value("gui_code_style", name)
 

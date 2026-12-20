@@ -21,6 +21,7 @@ from dataclasses import fields
 from pathlib import Path
 
 from pygments.formatters.html import HtmlFormatter
+from pygments.style import Style
 from pygments.styles import get_all_styles
 
 from ish.interfaces.palettes import INK, PAPER, Palette
@@ -32,6 +33,9 @@ ICONS = {"system": "brightness_auto", "dark": "dark_mode", "light": "light_mode"
 
 # The class of a block of highlighted code, which the syntax colors key on.
 CODE_CLASS = "ish-code"
+
+# The class of a pane that scrolls a block of code, which the block fills.
+CODE_PANE = "ish-code-pane"
 
 # The fonts of the window: Inter and JetBrains Mono where they are
 # installed, else the fonts of the system. The window loads no font file,
@@ -430,7 +434,23 @@ def code_css(style: str) -> str:
     scheme, which names two classes of the body.
     """
     selector = "." + ".".join([style_class(style)] * 3)
-    return HtmlFormatter(style=style).get_style_defs(f"{selector} .{CODE_CLASS}")
+    return _code_colors(style, f"{selector} .{CODE_CLASS}")
+
+
+def _code_colors(style: str | type[Style], selector: str) -> str:
+    """Return the background and the token colors of Pygments style *style*.
+
+    Each rule names *selector*. Pygments also writes rules for ``pre``
+    and the line numbers with no selector. Such a rule reaches all code
+    on the page, and the style added last wins. Leave them out, so the
+    line numbers of every scheme take the rule of the base CSS alone.
+    """
+    formatter = HtmlFormatter(style=style)
+    rules = [
+        *formatter.get_background_style_defs(selector),
+        *formatter.get_token_style_defs(selector),
+    ]
+    return "\n".join(rules)
 
 
 def _swatch(name: str, dark: Palette, light: Palette) -> str:
@@ -462,9 +482,7 @@ def _mode(selector: str, palette: Palette, *, dark: bool) -> str:
             f"--q-dark: {palette.panel} !important;",
             f"--q-dark-page: {palette.background} !important;",
         ]
-    code = HtmlFormatter(style=palette.syntax).get_style_defs(
-        f"{selector} .{CODE_CLASS}"
-    )
+    code = _code_colors(palette.syntax, f"{selector} .{CODE_CLASS}")
     # The code of a scheme sits on its pane, as text does, and a
     # highlighted line takes the highlight of the palette.
     pane = (
@@ -539,7 +557,23 @@ body {{ background: var(--ish-background); color: var(--ish-text); }}
   display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   max-width: 100%;
 }}
-.{CODE_CLASS} .linenos {{ color: var(--ish-muted); padding-right: 1em; }}
+.{CODE_CLASS} .linenos {{
+  color: var(--ish-muted); padding-left: 5px; padding-right: 1em;
+}}
+/* A marked line spans the block of code, as wide as its longest line. */
+.{CODE_CLASS} .hll {{ display: block; }}
+/* Code reads at the line height that Pygments gives it. */
+pre {{ line-height: 125%; }}
+/* A pane of source that scrolls: the preview of Search and a source
+   card of Chat. A long line scrolls sideways and never wraps under the
+   line numbers. The block of code grows to the longest line and to the
+   height of the pane, so the background of a code style and each
+   marked line cover all that scrolls. */
+.{CODE_PANE} {{ display: flex; flex-direction: column; }}
+.{CODE_PANE} > .{CODE_CLASS} {{
+  flex: 1 0 auto; width: max-content; min-width: 100%; max-width: none;
+}}
+.{CODE_PANE} .{CODE_CLASS} pre {{ white-space: pre; }}
 .ish-answer table {{ border-collapse: collapse; margin: 0.5em 0; }}
 .ish-answer th, .ish-answer td {{
   border: 1px solid var(--ish-border); padding: 2px 8px; text-align: left;
@@ -919,17 +953,14 @@ body.ish-remote .ish-query.q-field--outlined.q-field--highlighted
   letter-spacing: -0.01em;
 }}
 .ish-title.ish-title-doc {{ font-family: {TEXT_FONT}; }}
-.ish-preview-code {{ overflow: auto; min-height: 0; padding: 10px 0; }}
-/* A long line scrolls sideways and never wraps under the line numbers.
-   A marked line spans the width of the longest line. */
+.ish-preview-code {{ overflow: auto; min-height: 0; }}
+.ish-preview-code > .ish-hint {{ margin-top: 10px; }}
 .ish-preview-code .{CODE_CLASS} pre {{
-  line-height: 22px; font-size: 13px; white-space: pre;
-  width: max-content; min-width: 100%;
+  line-height: 22px; font-size: 13px; padding: 10px 0;
 }}
 .ish-preview-code .{CODE_CLASS} .linenos {{
   display: inline-block; width: 56px; text-align: right; padding-right: 18px;
 }}
-.ish-preview-code .{CODE_CLASS} .hll {{ display: block; }}
 /* The keys of Search at the right of the status line. */
 .ish-keybar {{ gap: 12px; font-size: 12px; color: var(--ish-muted); flex: 0 0 auto; }}
 /* The status needs the room first. The bar of six keys takes about
@@ -1193,10 +1224,7 @@ button.ish-cite:hover, .ish-cite.ish-on {{
   max-height: 320px; overflow: auto; border-radius: 8px; margin-top: 6px;
   background: var(--ish-background); font-size: 12px;
 }}
-.ish-source-code .{CODE_CLASS} pre {{
-  white-space: pre; width: max-content; min-width: 100%; padding: 8px 0;
-  line-height: 1.6;
-}}
+.ish-source-code .{CODE_CLASS} pre {{ padding: 8px 0; line-height: 1.6; }}
 """
 
 _BASE = _LAYOUT + _COMPONENTS

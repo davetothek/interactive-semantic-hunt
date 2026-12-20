@@ -2551,7 +2551,9 @@ class TestSchemes:
             body = window_body(user)
             assert "ish-style-dracula" in body.classes
             assert "ish-style-zenburn" not in body.classes
-            assert window._styled == {"dracula", "zenburn"}
+            with user as client:
+                assert client._head_html.count(style_sheet("dracula")) == 1
+                assert client._head_html.count(style_sheet("zenburn")) == 1
             user.find(marker="reset-gui_code_style").click()
             assert "ish-style-dracula" not in window_body(user).classes
 
@@ -2564,9 +2566,40 @@ class TestSchemes:
             assert not any(
                 c.startswith("ish-style-") for c in window_body(user).classes
             )
-            assert window._styled == set()
+            with user as client:
+                assert "ish-style-" not in client._head_html
 
         simulate(FakeSession(settings=settings), test, tmp_path)
+
+    def test_each_page_load_gets_the_colors_of_the_code_style(
+        self, tmp_path: Path
+    ) -> None:
+        """A reload, a second tab, or a check that the server was ready dropped them.
+
+        The window remembered the styles that it added for itself, not
+        for each page. The second page got the class of the style and
+        none of its colors.
+        """
+        settings = replace(Settings(), gui_code_style="monokai")
+
+        async def test(user: User, window: app.Window) -> None:
+            with user as first:
+                pass
+            await user.open("/")
+            with user as second:
+                pass
+            assert first is not second
+            for client in (first, second):
+                assert client._head_html.count(style_sheet("monokai")) == 1
+            assert "ish-style-monokai" in window_body(user).classes
+
+        simulate(FakeSession(settings=settings), test, tmp_path)
+
+
+def style_sheet(style: str) -> str:
+    """Return a rule that the stylesheet of code style *style* alone holds."""
+    selector = "." + ".".join([theme.style_class(style)] * 3)
+    return f"{selector} .{theme.CODE_CLASS} .hll"
 
 
 class Body:

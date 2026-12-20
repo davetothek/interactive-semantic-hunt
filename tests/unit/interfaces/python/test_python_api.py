@@ -1989,6 +1989,23 @@ class TestOpening:
         assert found.file.parent == tmp_path / "run" / "ish" / "open"
         assert "The watchdog resets the chip." in found.file.read_text()
 
+    def test_a_chunk_of_a_tree_on_a_server_opens_the_text_a_window_read(
+        self, world, tmp_path: Path
+    ) -> None:
+        """Open read the source from the server again, on the loop of the window.
+
+        A window gives the text it read again for a kept chat. The
+        session read the text once more and ignored it, so the text that
+        opened was not the text that the window showed.
+        """
+        with Ish(world.project, settings=world.settings) as ish:
+            chunk = self.guide(ish)
+            del world.source.files["docs/guide.md"]
+            world.source.history.clear()
+            found = ish.opening(chunk, "the lines the window read")
+        assert found.file is not None
+        assert found.file.read_text() == "the lines the window read"
+
     def test_a_chunk_whose_text_cannot_be_read_opens_nothing(
         self, world, tmp_path: Path
     ) -> None:

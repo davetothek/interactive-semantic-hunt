@@ -2052,6 +2052,62 @@ class TestAKeptSourceIsReadOffTheLoopOnce:
         assert READING_AGAIN in notices
 
 
+class TestCtrlOOpensTheLinesOfAKeptSourceReadAgain:
+    """ctrl+o on a source of a kept chat of a server said that it sent no text.
+
+    A kept chat keeps no text. The preview showed the lines read again,
+    and ctrl+o asked for the text the chat kept, which is none.
+    """
+
+    KEPT = TestASourceOfAKeptChatIsReadAgain._kept()
+
+    READ = Reread("# Watchdog\nIt resets.\n")
+
+    def _opened(self, session: Session, again: Reread = READ) -> list[list[str]]:
+        """Open the source of the kept chat with ctrl+o, and return the commands.
+
+        The session reads the source again as *again*.
+        """
+        editor = Editor()
+        session.reread = lambda chunk: again  # type: ignore[method-assign]
+
+        async def body() -> None:
+            app = ChatApp(
+                session,
+                resumed=self.KEPT,
+                environ={"VISUAL": "vi"},
+                run=editor,
+                leave=nullcontext,
+            )
+            async with app.run_test(size=(120, 40)) as pilot:
+                await kept_read(app, pilot)
+                app.action_open_source()
+
+        run(body)
+        return editor.calls
+
+    def test_a_source_of_a_server_opens_a_copy_of_its_lines(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+        ((vi, line, file),) = self._opened(Session(remote=True))
+        assert (vi, line) == ("vi", "+1")
+        assert Path(file).read_text() == "# Watchdog\nIt resets.\n"
+
+    def test_a_source_of_a_tree_here_opens_its_file(self) -> None:
+        assert self._opened(Session()) == [["vi", "+1", "/tree/docs/boot.md"]]
+
+    def test_the_path_that_read_is_the_path_that_opens(self) -> None:
+        """ctrl+o opened the path that the kept chat wrote, not the one read.
+
+        For ``lnk/../boot.md``, with ``lnk`` a link out of the tree, the
+        session reads ``boot.md`` of the tree, and the system opens the
+        file beside the target of the link.
+        """
+        again = Reread("# Watchdog\n", path=Path("/tree/boot.md"))
+        assert self._opened(Session(), again) == [["vi", "+1", "/tree/boot.md"]]
+
+
 class TestAReadInProgressIsNotStartedAgain:
     """A mark during a read started another, one request of a server a key."""
 

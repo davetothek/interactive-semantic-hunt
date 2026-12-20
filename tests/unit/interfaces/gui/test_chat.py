@@ -454,29 +454,41 @@ class TestASourceOfAKeptChatIsReadAgain:
         (StoredSource("/tree/src/alpha.py", 1, 2, "alpha"),),
     )
 
-    def _opened(self, session: FakeSession, test: Any, tmp_path: Path) -> None:
-        """Open the kept chat that began at 100.0, click its chip, and run *test*."""
+    def _opened(
+        self,
+        session: FakeSession,
+        test: Any,
+        tmp_path: Path,
+        *,
+        remote: bool = False,
+        **window: Any,
+    ) -> None:
+        """Open the kept chat that began at 100.0, click its chip, and run *test*.
+
+        With *remote*, the window reads the server first.
+        """
 
         async def opened(user: User, window: app.Window) -> None:
             view = window.chat_view
             with user:
+                if remote:
+                    window.set_remote(True)
                 view.resume(StoredChat("c1", "/tree", 100.0, 200.0, (self.TURN,)))
             await user.should_see("what resets?", marker="chat-title")
             user.find(marker="messages").trigger("click", token_of(view, 1))
             await test(user, window)
 
-        simulate(session, opened, tmp_path)
+        simulate(session, opened, tmp_path, **window)
 
     def test_the_card_shows_the_lines_read_again(self, tmp_path: Path) -> None:
-        session = FakeSession()
+        session = FakeSession(settings=Settings(editor="code -g {file}:{line}"))
         session.rereads[Path("/tree/src/alpha.py")] = Reread(
             "def alpha():\n    pass\n", changed=50.0, language="python"
         )
-        opened: list[Chunk] = []
+        opened = Opened()
 
         async def test(user: User, window: app.Window) -> None:
             view = window.chat_view
-            window.open_in_editor = opened.append  # type: ignore[method-assign]
             assert not view.read_count.visible
             # The panel lists the sources, so the reply leaves its list out.
             (reply,) = replies(user)
@@ -486,14 +498,43 @@ class TestASourceOfAKeptChatIsReadAgain:
             note = user.find(marker="kept-note").elements.pop()
             assert "ish-changed" not in note.classes
             assert ">alpha</span>" in view.source_preview.content
+            # The code fills the card, as it fills the preview of Search.
+            assert theme.CODE_PANE in view.source_preview.classes
             user.find(marker="open-source").click()
-            (chunk_opened,) = opened
-            assert (chunk_opened.path, chunk_opened.start_line) == (
-                Path("/tree/src/alpha.py"),
-                1,
-            )
+            # A source of a tree here opens its file, at its first line.
+            ((words, file),) = opened.commands
+            assert file == Path("/tree/src/alpha.py")
+            assert words == ["code", "-g", "/tree/src/alpha.py:1"]
 
-        self._opened(session, test, tmp_path)
+        self._opened(session, test, tmp_path, start=opened)
+
+    def test_open_of_a_source_of_a_server_opens_the_lines_read_again(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """Open said that the server sent no text, because a kept chat keeps none."""
+        monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+        opened = Opened()
+        server = FakeRemote()
+        server.reread = lambda chunk: Reread("def alpha():\n    pass\n")  # type: ignore[attr-defined]
+        settings = Settings(
+            editor="code -g {file}:{line}", remote=server.settings.remote
+        )
+
+        async def test(user: User, window: app.Window) -> None:
+            await user.should_see(READ_AGAIN, marker="kept-note")
+            user.find(marker="open-source").click()
+            ((words, file),) = opened.commands
+            assert Path(file).read_text() == "def alpha():\n    pass\n"
+            assert words == ["code", "-g", f"{file}:1"]
+
+        self._opened(
+            FakeSession(settings=settings),
+            test,
+            tmp_path,
+            remote=True,
+            start=opened,
+            connect=lambda: server,
+        )
 
     def test_a_file_that_changed_after_the_chat_began_is_marked(
         self, tmp_path: Path
@@ -519,6 +560,42 @@ class TestASourceOfAKeptChatIsReadAgain:
             await user.should_not_see(marker="open-source")
 
         self._opened(FakeSession(), test, tmp_path)
+
+
+class TestOpenOfAKeptSourceOpensThePathItRead:
+    """Open of a kept source opened a file that the card did not read.
+
+    The session reads ``lnk/../secret.py`` as ``secret.py`` of the tree,
+    with each ``..`` taken out. Open took the path as the kept chat
+    wrote it, and the system follows the link first, out of the tree.
+    """
+
+    TURN = StoredTurn(
+        "what is inside?",
+        "# what is inside?\n\nIt is inside [^1].\n",
+        "It is inside.",
+        (StoredSource("/tree/lnk/../secret.py", 1, 2, "inside"),),
+    )
+
+    def test_open_opens_the_path_that_read(self, tmp_path: Path) -> None:
+        session = FakeSession(settings=Settings(editor="code -g {file}:{line}"))
+        session.rereads[Path("/tree/lnk/../secret.py")] = Reread(
+            "def inside():\n    pass\n", path=Path("/tree/secret.py")
+        )
+        opened = Opened()
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            with user:
+                view.resume(StoredChat("c1", "/tree", 100.0, 200.0, (self.TURN,)))
+            user.find(marker="messages").trigger("click", token_of(view, 1))
+            await user.should_see(READ_AGAIN, marker="kept-note")
+            user.find(marker="open-source").click()
+            assert opened.commands == [
+                (["code", "-g", "/tree/secret.py:1"], Path("/tree/secret.py"))
+            ]
+
+        simulate(session, test, tmp_path, start=opened)
 
 
 class TestAKeptSourceIsReadOffTheLoopOnce:

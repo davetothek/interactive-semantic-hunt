@@ -332,7 +332,7 @@ class RemoteIsh:
                 chunk.start_line,
                 chunk.end_line,
             ):
-                return Reread(entry.text, language=held.language)
+                return Reread(entry.text, language=held.language, path=held.path)
         lines = f"{chunk.start_line}-{chunk.end_line}"
         return Reread(None, f"The server holds no lines {lines} of {chunk.path} now.")
 

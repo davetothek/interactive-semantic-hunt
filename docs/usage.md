@@ -1445,7 +1445,10 @@ began, the line says that the text may have changed since the answer.
 A fork began when the chat it comes from began. A tree on a server
 gives no time of a change, so its lines carry no such mark. When the
 file is gone, the card says so. A path outside the trees that the chat
-reads is not read, and the card says so and offers no Open.
+reads is not read, and the card says so and offers no Open. Open opens
+the file for a tree of this machine. For a tree of a server, it opens a
+private copy of the lines that the card shows. `ctrl+o` in the chat of
+the terminal does the same.
 
 ### The command palette
 
