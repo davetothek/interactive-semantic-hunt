@@ -1,5 +1,6 @@
 """Test the chats of an MCP host: one turn in a call, continued by an id."""
 
+import json
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -479,3 +480,52 @@ class TestTheCommandsOfTheToolFollowTheOneList:
 
         for name in (*chats.COMMANDS, "/export"):
             assert f"'{name}" in server.COMMAND_DESCRIPTION, name
+
+
+class TestTheChatsTool:
+    """The chats tool lists, reads, pins, unpins, and deletes a kept chat."""
+
+    def kept(self, tmp_path) -> tuple[Session, Any]:
+        from ish.adapters.chat_store import ChatFolder
+
+        store = ChatFolder(tmp_path)
+        session = Session()
+        session.chat_store = lambda: store
+        return session, store
+
+    def test_a_chat_is_pinned_unpinned_and_listed(self, tmp_path) -> None:
+        session, _store = self.kept(tmp_path)
+        chats = Chats()
+        named, _turn = ask(chats, session, question="why does it reset?")
+        listed = json.loads(chats.kept(session, {}))["chats"]
+        assert [(c["chat"], c["pinned"]) for c in listed] == [(named, False)]
+        pinned = json.loads(chats.kept(session, {"chat": named, "action": "pin"}))
+        assert pinned == {"chat": named, "pinned": True}
+        full = json.loads(chats.kept(session, {"chat": named}))
+        assert full["pinned"] is True
+        unpinned = json.loads(chats.kept(session, {"chat": named, "action": "unpin"}))
+        assert unpinned == {"chat": named, "pinned": False}
+
+    def test_a_deleted_chat_is_open_no_more_and_writes_no_file(self, tmp_path) -> None:
+        session, store = self.kept(tmp_path)
+        chats = Chats()
+        named, _turn = ask(chats, session, question="why does it reset?")
+        deleted = json.loads(chats.kept(session, {"chat": named, "action": "delete"}))
+        assert deleted == {"chat": named, "deleted": True}
+        assert len(chats) == 0
+        assert store.load(named) is None
+        with pytest.raises(ValueError, match="is open"):
+            ask(chats, session, question="and then?", chat=named)
+        assert store.chats() == []
+
+    def test_an_action_the_tool_does_not_know_or_with_no_chat_is_refused(
+        self, tmp_path
+    ) -> None:
+        session, _store = self.kept(tmp_path)
+        chats = Chats()
+        with pytest.raises(ValueError, match="no action of 'chats'"):
+            chats.kept(session, {"chat": "abc", "action": "rename"})
+        with pytest.raises(ValueError, match="'pin' needs the 'chat'"):
+            chats.kept(session, {"action": "pin"})
+        with pytest.raises(ValueError, match="No chat 'abc'"):
+            chats.kept(session, {"chat": "abc", "action": "delete"})

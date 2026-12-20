@@ -22,6 +22,9 @@ front end too. ``pin()`` and ``unpin()`` run ``/pin`` and ``/unpin``,
 ``why()`` runs ``/why``, ``fork()`` runs ``/fork``, and ``export()``
 runs ``/export``. Source N is the source that a reply marks ``[N]``,
 so each front end gives the sources of the last reply it showed.
+
+``Conversation.delete_chat()`` deletes a kept chat for each window, and
+starts a new chat when the deleted chat is the open one.
 """
 
 import os
@@ -72,6 +75,10 @@ EDITING = "Change the question, then press Enter. Esc cancels."
 
 # The commands that keep and reuse a chat.
 KEEPING = ("/pin", "/unpin", "/fork", "/export", "/why")
+
+# What a window says when a person deletes the open chat while it replies.
+# The reply would keep the chat again as it ends.
+DELETE_WHILE_REPLYING = "Wait for the reply to finish, then delete the chat."
 
 # The lists of values that a front end offers for the argument of a
 # command, by name.
@@ -800,6 +807,8 @@ class Conversation:
     _texts: dict[Chunk, str] = field(default_factory=dict, init=False)
     # The sources of the last reply, by number, which /pin and /why name.
     _cited: list[Chunk] = field(default_factory=list, init=False)
+    # True while a reply runs, on the thread that asks.
+    _replying: bool = field(default=False, init=False)
 
     def __post_init__(self, filters: Filters | None, model: str) -> None:
         self._chat = self._begin(filters=filters or Filters(), model=model)
@@ -931,6 +940,23 @@ class Conversation:
             pins=self._chat.pins,
         )
 
+    def delete_chat(self, chat_id: str) -> bool:
+        """Delete the kept chat *chat_id*, as ``chat_log.delete_chat()`` does.
+
+        Every window that deletes a chat calls this. The open chat cannot
+        go on once its file is gone, so a new chat takes its place. Return
+        True then, so the window clears the turns it shows. Raise
+        ``ValueError`` with ``DELETE_WHILE_REPLYING`` for the open chat
+        while it replies, and as ``chat_log.delete_chat()`` does.
+        """
+        if self._replying and self._chat.id == chat_id:
+            raise ValueError(DELETE_WHILE_REPLYING)
+        chat_log.delete_chat(self.session, chat_id)
+        if self._chat.id != chat_id:
+            return False
+        self.new()
+        return True
+
     def new(self) -> None:
         """Forget the chat so far, and the texts of its sources."""
         self._chat.new()
@@ -969,7 +995,11 @@ class Conversation:
             files=session.files,
             sources=False,
         )
-        turn = run(self._chat)
+        self._replying = True
+        try:
+            turn = run(self._chat)
+        finally:
+            self._replying = False
         if self._stream.shown:
             rest = self._stream.rest(turn.answer, kind_of=session.kind_of)
             text, cited = f"{''.join(shown)}\n{rest}", self._stream.cited

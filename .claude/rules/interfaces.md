@@ -204,6 +204,12 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   not read.
 - A chat of a server is kept on this machine. A server over HTTP keeps
   no chat of a client, and offers no `chats` tool.
+- `chat_log.pin_chat()`, `unpin_chat()`, and `delete_chat()` alone change
+  a kept chat: the list of `ctrl+l` in the TUI, the menu of a kept chat
+  in the GUI, and the `action` of the `chats` tool, which the history of
+  VS Code calls. A window deletes through `Conversation.delete_chat()`,
+  which starts a new chat when the deleted chat is the open one. Each
+  front end asks the person before a delete.
 
 ## Update
 

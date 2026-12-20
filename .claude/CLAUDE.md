@@ -211,14 +211,14 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/results.py` | The results as the picker and the window lay them out: grouped by file, the tag or label of a kind, where a chunk starts, and the lines that hold a word of the query |
 | Interface | `src/ish/interfaces/tui/frame.py` | What the picker and the chat share: the status line, the boxes, the field and its normal mode, the key bar, the list with its bar, the preview, the theme kept, and F1 and F2 |
 | Interface | `src/ish/interfaces/tui/keymap.py` | The keymaps `standard` and `vim`, and the keys of the normal mode |
-| Interface | `src/ish/interfaces/tui/screens.py` | The keys on F1, and the settings on F2, which write one option to the config file of the user |
+| Interface | `src/ish/interfaces/tui/screens.py` | The keys on F1, the settings on F2, which write one option to the config file of the user, and the kept chats on `ctrl+l` of the chat, to open, pin, or delete one |
 | Interface | `src/ish/interfaces/tui/rows.py` | One line of the result list, laid out at the width it gets: kind, name, place, score. One source of a reply in the chat |
 | Interface | `src/ish/interfaces/tui/source.py` | The source in the preview of the picker and the chat, with the lines of a result marked |
 | Interface | `src/ish/interfaces/tui/theme.py` | The Textual themes `ish-paper` and `ish-ink`, the Pygments theme of the preview, and the theme a TUI keeps as it ends |
 | Interface | `src/ish/interfaces/palettes.py` | Paper and Ink, the palettes and code styles of the scheme `ish` that the GUI and the TUI share |
 | Interface | `src/ish/interfaces/tui/chat.py` | The chat of `ish chat` on a terminal: the replies, the sources below them or beside them from 120 columns, and the question |
-| Interface | `src/ish/interfaces/conversation.py` | One chat as a window shows it: each reply, and its sources apart, the commands that keep and reuse a chat: /pin, /unpin, /why, /fork, and /export, `CHAT_COMMANDS`, the one list of the commands with what each takes and does, and `read_kept()`, a source of a kept chat read again |
-| Interface | `src/ish/interfaces/chat_log.py` | Keep each chat of every front end, list the kept chats, go on with one, fork a chat, and export it as Markdown or JSON |
+| Interface | `src/ish/interfaces/conversation.py` | One chat as a window shows it: each reply, and its sources apart, the commands that keep and reuse a chat: /pin, /unpin, /why, /fork, and /export, `delete_chat()` of a kept chat, which starts a new chat for the open one, `CHAT_COMMANDS`, the one list of the commands with what each takes and does, and `read_kept()`, a source of a kept chat read again |
+| Interface | `src/ish/interfaces/chat_log.py` | Keep each chat of every front end, list the kept chats, go on with one, fork a chat, export it as Markdown or JSON, and pin, unpin, or delete a kept chat |
 | Interface | `src/ish/interfaces/service.py` | ish serve as a service of the user: systemd, launchd, and the Task Scheduler, and the trees of `serve_trees` |
 | Interface | `src/ish/interfaces/cli/service.py` | `ish service` entry point |
 | Interface | `src/ish/interfaces/config_file.py` | Write one option to a config file and keep its comments |
@@ -252,7 +252,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/mcp/protocol.py` | MCP JSON-RPC dispatch |
 | Interface | `src/ish/interfaces/mcp/transport.py` | MCP framing: stdio, and HTTP behind a token |
 | Interface | `src/ish/interfaces/mcp/server.py` | MCP tools (`ish-mcp`): this tree, and with `remote` set the server too, by the `source` of a call, and `about`. The idle release of the indexes |
-| Interface | `src/ish/interfaces/mcp/chats.py` | The chats of one MCP host, each continued by its id |
+| Interface | `src/ish/interfaces/mcp/chats.py` | The chats of one MCP host, each continued by its id, and the `chats` tool that lists, pins, unpins, and deletes a kept chat |
 | Interface | `src/ish/interfaces/mcp/remote.py` | The tools that read a server, on stdio (`ish remote mcp`) |
 
 Servers of a tree: `svn`, `git`.

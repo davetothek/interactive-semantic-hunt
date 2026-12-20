@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from textual.containers import VerticalScroll
+from textual.containers import Vertical, VerticalScroll
 from textual.content import Content
 from textual.widgets import (
     Collapsible,
@@ -32,6 +32,7 @@ from ish.application.answer import (
 from ish.application.filters import Filters
 from ish.domain.chunk import Chunk
 from ish.domain.location import SlideRange
+from ish.interfaces.conversation import DELETE_WHILE_REPLYING
 from ish.interfaces.copies import NO_TEXT
 from ish.interfaces.editor import EditorError
 from ish.interfaces.python.api import Reach
@@ -2166,3 +2167,213 @@ class TestTheListOfTheCommands:
                 assert not app.query_one("#question", Input).has_focus
 
         run(body)
+
+
+def chats_rows(app: ChatApp) -> list[str]:
+    """Return each row of the list of kept chats that ctrl+l shows."""
+    listed = app.screen.query_one("#kept-chats", OptionList)
+    return [
+        " ".join(listed.get_option_at_index(i).prompt.plain.split()[4:])
+        for i in range(listed.option_count)
+    ]
+
+
+def kept_store(tmp_path, session: Session, *names: str):
+    """Keep a chat of one turn for each of *names*, the last one newest."""
+    import time
+
+    from ish.adapters.chat_store import ChatFolder
+    from ish.application.ports.chat_store import StoredChat, StoredTurn
+
+    store = ChatFolder(tmp_path)
+    now = time.time()
+    for number, name in enumerate(names):
+        turn = StoredTurn(name, f"About {name}.", f"About {name}.")
+        # In the past, so an unpin, which counts as an update now, is newer.
+        store.save(StoredChat(name, "/tree", now - 100, now - 100 + number, (turn,)))
+    session.chat_store = lambda: store
+    return store
+
+
+class TestTheListOfKeptChats:
+    """ctrl+l lists the kept chats, to open, pin, or delete one."""
+
+    def test_p_pins_a_chat_first_and_p_again_unpins_it(self, tmp_path) -> None:
+        from ish.interfaces.tui.screens import ChatsScreen
+
+        session = Session()
+        store = kept_store(tmp_path, session, "boot", "reset")
+
+        async def body() -> None:
+            app = ChatApp(session)
+            async with app.run_test(size=(120, 30)) as pilot:
+                await pilot.press("ctrl+l")
+                await pilot.pause()
+                assert isinstance(app.screen, ChatsScreen)
+                assert chats_rows(app) == ["reset", "boot"]
+                assert "↑↓ move" in str(app.screen.query_one(Vertical).border_subtitle)
+                await pilot.press("down", "p")
+                await pilot.pause()
+                assert chats_rows(app) == ["pinned boot", "reset"]
+                assert store.load("boot").pinned
+                assert app.screen.marked().id == "boot"
+                await pilot.press("p")
+                await pilot.pause()
+                # An unpin counts as an update, so boot lists first now.
+                assert chats_rows(app) == ["boot", "reset"]
+                assert not store.load("boot").pinned
+                await pilot.press("k", "j", "escape")
+                await pilot.pause()
+                assert not isinstance(app.screen, ChatsScreen)
+
+        run(body)
+
+    def test_d_asks_and_only_y_deletes(self, tmp_path) -> None:
+        from ish.interfaces.tui.screens import ChatsScreen, ConfirmScreen
+
+        session = Session()
+        store = kept_store(tmp_path, session, "boot", "reset", "clock")
+
+        async def body() -> None:
+            app = ChatApp(session)
+            async with app.run_test(size=(120, 30)) as pilot:
+                await pilot.press("ctrl+l")
+                await pilot.pause()
+                await pilot.press("down", "d")
+                await pilot.pause()
+                assert isinstance(app.screen, ConfirmScreen)
+                said = str(app.screen.query_one("#question-text", Static).content)
+                assert "reset" in said and "You cannot undo it." in said
+                await pilot.press("n")
+                await pilot.pause()
+                assert isinstance(app.screen, ChatsScreen)
+                assert store.load("reset") is not None
+                await pilot.press("d", "y")
+                await pilot.pause()
+                assert store.load("reset") is None
+                assert chats_rows(app) == ["clock", "boot"]
+                # The chat below the deleted one is marked.
+                assert app.screen.marked().id == "boot"
+                # The last row goes, and the one above it is marked.
+                await pilot.press("d", "y")
+                await pilot.pause()
+                assert app.screen.marked().id == "clock"
+                await pilot.press("d", "y")
+                await pilot.pause()
+                # No chat is left, so the list closes.
+                assert not isinstance(app.screen, (ChatsScreen, ConfirmScreen))
+                assert store.chats() == []
+
+        run(body)
+
+    def test_enter_opens_a_chat_and_a_delete_of_the_open_chat_clears_it(
+        self, tmp_path
+    ) -> None:
+        session = Session()
+        store = kept_store(tmp_path, session, "boot", "reset")
+
+        async def body() -> None:
+            app = ChatApp(session)
+            async with app.run_test(size=(120, 30)) as pilot:
+                await pilot.press("ctrl+l")
+                await pilot.pause()
+                await pilot.press("enter")
+                await pilot.pause()
+                assert app.conversation.chat.id == "reset"
+                assert replies(app) == ["About reset."]
+                # Enter on the open chat keeps it as it is.
+                await pilot.press("ctrl+l")
+                await pilot.pause()
+                await pilot.press("enter")
+                await pilot.pause()
+                assert replies(app) == ["About reset."]
+                await pilot.press("ctrl+l")
+                await pilot.pause()
+                await pilot.press("d", "y")
+                await pilot.pause()
+                assert store.load("reset") is None
+                assert app.conversation.chat.id != "reset"
+                assert replies(app) == []
+                await pilot.press("escape")
+                await ask(app, pilot, "why?", 1)
+                ids = {c.id for c in store.chats()}
+                assert "reset" not in ids and len(ids) == 2
+
+        run(body)
+
+    def test_a_reply_that_runs_keeps_its_chat_and_a_failure_says_why(
+        self, tmp_path
+    ) -> None:
+        from ish.interfaces.tui.screens import ChatsScreen
+
+        session = Session()
+        store = kept_store(tmp_path, session, "boot", "reset")
+        said: list[str] = []
+
+        async def body() -> None:
+            app = ChatApp(session)
+            app.notify = lambda message, **_kw: said.append(message)  # type: ignore[method-assign]
+            async with app.run_test(size=(120, 30)) as pilot:
+                await pilot.press("ctrl+l")
+                await pilot.pause()
+                await pilot.press("enter")
+                await pilot.pause()
+                app.answering = True
+                app.conversation._replying = True
+                await pilot.press("ctrl+l")
+                await pilot.pause()
+                screen = app.screen
+                assert isinstance(screen, ChatsScreen)
+                screen.notify = lambda message, **_kw: said.append(message)  # type: ignore[method-assign]
+                await pilot.press("d", "y")
+                await pilot.pause()
+                assert store.load("reset") is not None
+                assert said[-1] == DELETE_WHILE_REPLYING
+                # Another chat opens only once the reply ends.
+                await pilot.press("down", "enter")
+                await pilot.pause()
+                assert app.conversation.chat.id == "reset"
+                assert said[-1] == "Wait for the reply to finish."
+                app.answering = False
+                app.conversation._replying = False
+                await pilot.press("ctrl+l")
+                await pilot.pause()
+                screen = app.screen
+                screen.notify = lambda message, **_kw: said.append(message)  # type: ignore[method-assign]
+
+                def broken(_chat):
+                    raise OSError("disk full")
+
+                screen._pin = broken
+                await pilot.press("p")
+                await pilot.pause()
+                assert said[-1] == "disk full"
+
+        run(body)
+
+    def test_the_keys_of_the_list_are_named_under_each_keymap(self) -> None:
+        from ish.interfaces.tui.chat import (
+            CHAT_KEYS,
+            CHAT_STANDARD_KEYS,
+            CHAT_VIM_KEYS,
+        )
+
+        keys = dict(CHAT_KEYS)
+        assert "pin" in keys["ctrl+l then p"]
+        assert "y confirms" in keys["ctrl+l then d"]
+        assert "ctrl+l then up, down" in dict(CHAT_STANDARD_KEYS)
+        assert "ctrl+l then j, k" in dict(CHAT_VIM_KEYS)
+
+    def test_the_vim_keymap_names_j_and_k_on_the_list(self, tmp_path) -> None:
+        session = Session()
+        session.settings = Settings(tui_keymap="vim")
+        kept_store(tmp_path, session, "boot")
+
+        async def body() -> str:
+            app = ChatApp(session)
+            async with app.run_test(size=(120, 30)) as pilot:
+                await pilot.press("ctrl+l")
+                await pilot.pause()
+                return str(app.screen.query_one(Vertical).border_subtitle)
+
+        assert "j/k move" in asyncio.run(body())

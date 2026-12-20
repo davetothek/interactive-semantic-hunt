@@ -1,11 +1,13 @@
 """Keep the chats of a user as one JSON file each, in a folder only the user reads.
 
 A chat that no one updated for ``MAX_DAYS`` days goes, and so does each
-chat past the ``MAX_CHATS`` updated last. A file that cannot be read is
-left out of the list, and stays on the disk for the person to read.
+chat past the ``MAX_CHATS`` updated last. A pinned chat never goes, and
+does not count against ``MAX_CHATS``. A file that cannot be read is left
+out of the list, and stays on the disk for the person to read.
 
-A file holds the ``title`` of its chat. A file with no ``title`` reads
-as a chat with no title, and a release that does not know the key
+A file holds the ``title`` of its chat, and ``pinned``. A file with no
+``title`` reads as a chat with no title, and a file with no ``pinned``
+as a chat that is not pinned. A release that does not know a key
 ignores it, so each release reads the files of the other.
 """
 
@@ -31,7 +33,7 @@ FILE_MODE = 0o600
 DIRECTORY_MODE = 0o700
 
 # The id of a chat names its file, so it holds no path separator.
-_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
 class ChatFolder:
@@ -80,29 +82,32 @@ class ChatFolder:
 
     def load(self, chat_id: str) -> StoredChat | None:
         """Return the chat with *chat_id*, or None."""
-        if not _ID.match(chat_id):
+        if not _ID.fullmatch(chat_id):
             return None
         return self._read(self._path(chat_id))
 
     def delete(self, chat_id: str) -> None:
         """Remove the file of the chat with *chat_id*."""
-        if _ID.match(chat_id):
+        if _ID.fullmatch(chat_id):
             self._path(chat_id).unlink(missing_ok=True)
 
     def _path(self, chat_id: str) -> Path:
-        if not _ID.match(chat_id):
+        if not _ID.fullmatch(chat_id):
             raise ValueError(f"{chat_id!r} is no id of a chat.")
         return self._folder / f"{chat_id}.json"
 
     def _prune(self) -> None:
         """Drop the chats past the limits, and each temporary file a day old.
 
+        Count no pinned chat, and drop none.
+
         A process that stopped while it wrote leaves its temporary file,
         which no later save of its name replaces.
         """
         now = self._clock()
         oldest = now - self._max_age
-        for index, chat in enumerate(self.chats()):
+        unpinned = [chat for chat in self.chats() if not chat.pinned]
+        for index, chat in enumerate(unpinned):
             if index >= self._max_chats or chat.updated < oldest:
                 self.delete(chat.id)
         for left in self._folder.glob(".*.tmp"):
@@ -125,7 +130,8 @@ class ChatFolder:
                 )
                 for t in raw["turns"]
             )
-            # A chat kept before titles has no title, and reads as before.
+            # A chat kept before titles or pins has no title and no pin,
+            # and reads as before.
             return StoredChat(
                 raw["id"],
                 raw["place"],
@@ -133,6 +139,7 @@ class ChatFolder:
                 raw["updated"],
                 turns,
                 str(raw.get("title") or ""),
+                raw.get("pinned") is True,
             )
         except FileNotFoundError:
             return None

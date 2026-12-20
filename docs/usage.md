@@ -479,7 +479,7 @@ reply lists no sources of its own.
 | ctrl+o | open the marked source as `/open N` does: the `editor` setting, or `$VISUAL` or `$EDITOR` at its first line. A Word, PowerPoint, or Excel file opens in its own program |
 | ctrl+s | make the list of sources taller and show the marked source, or short again |
 | ctrl+f | show the Type and Label filters, or hide them |
-| ctrl+l | list the chats kept of this tree, as `/chats` does |
+| ctrl+l | list the chats kept of this tree, the pinned ones first. In the list, Enter opens the marked chat, `p` pins a chat or unpins it, and `d` deletes it after `y` confirms. The arrows, or `j` and `k`, mark a chat, and Esc closes the list. With no chat kept, the chat says so, as `/chats` does |
 | alt+left, alt+right | narrow or widen the sources beside the chat, at 120 columns and more |
 | alt+up, alt+down | make the tall list of sources shorter or taller |
 | ctrl+n | start the chat again |
@@ -531,7 +531,7 @@ its lines, in a terminal that follows links. In the line mode:
 | `/sources` | the chunks the last answer read |
 | `/open N` | open source N of the last reply as `o N` after an answer of `ish ask` does: the `editor` setting, or `$VISUAL` or `$EDITOR` at its first line, or else show its link. A source of a server opens as a copy of the text the answer read, in a file only you can read under the run-time directory |
 | `/new` | forget the chat so far, and keep the model and the filters |
-| `/chats` | the chats kept of this tree, the one updated last first, each under its title |
+| `/chats` | the chats kept of this tree, the pinned ones first, then the one updated last first, each under its title. A pinned chat says `pinned` before its title |
 | `/resume N` | show chat N of `/chats` again, and go on with it |
 | `/quit` | end the chat, as Ctrl-D does |
 
@@ -729,6 +729,33 @@ In the window, the Chat view lists the kept chats at its left.
 In VS Code, the history command of the Chat view lists the chats ish
 kept of the tree, also those of an earlier window. An agent reads them
 through the `chats` tool of `ish mcp`, and goes on with one by its id.
+
+Pin a chat to keep it. A pinned chat lists first, and ish never drops
+it for its age or its count, so it does not count against the 200.
+Delete a chat to remove its file from this machine. Each front end asks
+before it deletes, because nothing brings the chat back. When you
+delete the chat that is open, a new chat starts in its place. In the
+chat of the terminal, `ctrl+l` lists the chats, and `p` and `d` pin and
+delete one. In the window, the menu of a kept chat does it. In VS Code,
+the buttons of a row of the history do it. An agent does it through the
+`action` of the `chats` tool. To pin a chat is not `/pin N`, which pins a
+source of an answer. A chat that an earlier release kept is not pinned.
+An earlier release reads a pinned chat, and ignores the pin.
+
+When you unpin a chat, it counts as updated at that time. It lists first
+of the chats that are not pinned, ish keeps it for 90 days more, so an
+unpin never removes an old chat at once, and `--continue` goes on with
+it until a new question updates another chat.
+
+A delete does not reach a chat that another running front end holds
+open, such as a second window or an `ish mcp` of an editor. That front
+end writes the chat back with its next turn.
+
+ish 0.21.0 and earlier drop a pinned chat past the 200 newest or past
+90 days, and a turn or a title of such a release clears the pin. An
+`ish mcp` of an editor can run for days. After you update ish, restart
+every ish that runs on the machine, `ish mcp` too, so no earlier release
+writes a chat.
 
 The chat keeps what was asked and answered while it runs, so a follow-up
 can say "it" and "that register". The model reads that history as context
@@ -1328,9 +1355,16 @@ first keys, and `?` shows them all:
 ### Chat in the window
 
 Chat has three columns. The kept chats of the tree or the server list
-at the left, under Today and Earlier. A click goes on with one. A click
+at the left, the pinned ones under Pinned, then the others under Today
+and Earlier. A pin marks a pinned chat. A click goes on with one. A click
 on the chat that shows keeps it as it is and moves the focus to the
 question. New chat, or `ctrl+n`, starts a chat again.
+
+Each kept chat has a menu with Pin chat, or Unpin chat, and Delete chat.
+A right click on the chat opens it, and so do the context-menu key and
+`shift+F10` on the focused chat, and the `⋯` button that shows on hover
+and on focus. Delete chat asks in a dialog first, and Cancel has the
+focus. When you delete the chat that shows, a new chat starts.
 
 The middle holds the chat. Its head names the chat, the side it reads,
 and the model. Enter sends the question, and Shift+Enter writes a new
@@ -1387,7 +1421,8 @@ window. The palette lists three groups:
   The side the window reads already changes nothing, so a chat goes on.
 - **Commands**: search the server or this machine, refresh this tree,
   add a tree, show the status of each tree, hide or show the kept chats
-  and the sources of Chat, start a new chat, and use
+  and the sources of Chat, start a new chat, pin or unpin the chat that
+  Chat shows, delete it after the dialog asks, and use
   the theme of the system, the dark theme, or the light theme. Each
   command does what its button or key does. Refresh nudges the `ish
   serve` that keeps the tree, as the Refresh of Trees does. On the

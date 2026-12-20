@@ -27,7 +27,12 @@ from ish.application.answer import Answer, AnswerBlock, AnswerPart
 from ish.application.ports.chat_store import StoredChat, StoredSource, StoredTurn
 from ish.domain.chunk import Chunk
 from ish.interfaces import clipboard, updates
-from ish.interfaces.conversation import MAY_HAVE_CHANGED, NOT_READ_AGAIN, READ_AGAIN
+from ish.interfaces.conversation import (
+    DELETE_WHILE_REPLYING,
+    MAY_HAVE_CHANGED,
+    NOT_READ_AGAIN,
+    READ_AGAIN,
+)
 from ish.interfaces.gui import app, chat, home, theme
 from ish.interfaces.python.session import Reread
 from ish.settings import Settings
@@ -44,6 +49,7 @@ from tests.unit.interfaces.gui.test_app import (
     simulate,
     with_server,
 )
+from tests.unit.interfaces.gui.test_palette import run_title
 
 
 def press(user: User, key: str, **modifiers: bool) -> None:
@@ -1577,3 +1583,206 @@ class TestTheListOfTheCommands:
         assert 'document.getElementById("LIST")' in script
         assert 'emit({pick: true, enter: event.key === "Enter"' in script
         assert "emit({send: true})" in script
+
+
+def kept_chats(tmp_path: Path, *names: str) -> tuple[FakeSession, ChatFolder]:
+    """Return a session that keeps a chat of one turn for each of *names*."""
+    session = FakeSession()
+    session.answer = citing(chunk("alpha"))
+    store = ChatFolder(tmp_path / "chats")
+    session.chat_store = lambda: store
+    now = time.time()
+    for number, name in enumerate(names):
+        turn = StoredTurn(name, f"About {name}.", f"About {name}.")
+        # In the past, so an unpin, which counts as an update now, is newer.
+        updated = now - 100 + number
+        store.save(StoredChat(name, session.place, now - 100, updated, (turn,)))
+    return session, store
+
+
+def menu_of(user: User, name: str, marker: str) -> Any:
+    """Return the item *marker* of the menu of the kept chat *name*."""
+    for item in user.find(marker="kept-item").elements:
+        if any(isinstance(e, ui.label) and e.text == name for e in item.descendants()):
+            return next(e for e in item.descendants() if marker in e._markers)
+    raise AssertionError(f"no kept chat {name}")
+
+
+def item_text(item: Any) -> str:
+    """Return the text of the menu item *item*."""
+    return " ".join(str(e.text) for e in item.descendants() if hasattr(e, "text"))
+
+
+async def until(check: Any, what: str) -> None:
+    """Wait for *check* to hold, as a click runs its handler as a task."""
+    for _ in range(100):
+        if check():
+            return
+        await asyncio.sleep(0.02)
+    raise AssertionError(what)
+
+
+class TestTheMenuOfAKeptChat:
+    """Each kept chat has a menu: pin or unpin the chat, and delete it."""
+
+    def test_pin_lists_the_chat_first_under_pinned_and_unpin_undoes_it(
+        self, tmp_path: Path
+    ) -> None:
+        session, store = kept_chats(tmp_path, "boot", "reset")
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            await user.should_see("boot", marker="kept-chat")
+            assert [k.id for k in view.kept] == ["reset", "boot"]
+            pin = menu_of(user, "boot", "chat-pin")
+            assert item_text(pin) == "Pin chat"
+            UserInteraction(user, {pin}, None).click()
+            await user.should_see("Pinned")
+            await user.should_see(marker="chat-pinned")
+            assert store.load("boot").pinned
+            assert [k.id for k in view.kept] == ["boot", "reset"]
+            assert user.notify.contains("Pinned the chat: boot")
+            unpin = menu_of(user, "boot", "chat-pin")
+            assert item_text(unpin) == "Unpin chat"
+            UserInteraction(user, {unpin}, None).click()
+            await user.should_not_see(marker="chat-pinned")
+            assert not store.load("boot").pinned
+
+        simulate(session, test, tmp_path)
+
+    def test_the_row_and_the_more_button_open_the_one_menu(
+        self, tmp_path: Path
+    ) -> None:
+        session, _store = kept_chats(tmp_path, "boot")
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            await user.should_see("boot", marker="kept-chat")
+            row = user.find(marker="kept-chat").elements.pop()
+            listened = {
+                listener.type: listener.js_handler
+                for listener in row._event_listeners.values()
+            }
+            assert listened["contextmenu"] == chat.ROW_MENU_SCRIPT
+            assert listened["keydown"] == chat.ROW_MENU_SCRIPT
+            for key in ("ContextMenu", "F10", "ish-chat-more"):
+                assert key in chat.ROW_MENU_SCRIPT
+            more = user.find(marker="chat-more").elements.pop()
+            assert more.props["aria-label"] == "More for boot"
+            assert len(user.find(marker="chat-menu").elements) == 1
+
+        simulate(session, test, tmp_path)
+
+    def test_delete_asks_first_and_cancel_keeps_the_chat(self, tmp_path: Path) -> None:
+        session, store = kept_chats(tmp_path, "boot", "reset")
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            await user.should_see("boot", marker="kept-chat")
+            UserInteraction(user, {menu_of(user, "boot", "chat-delete")}, None).click()
+            await user.should_see("Delete this chat?")
+            await user.should_see("You cannot undo it.")
+            user.find(marker="delete-cancel").click()
+            assert store.load("boot") is not None
+            UserInteraction(user, {menu_of(user, "boot", "chat-delete")}, None).click()
+            # Each delete builds a dialog of its own. The second one asks now.
+            confirm = list(user.find(marker="delete-confirm").elements)[-1]
+            UserInteraction(user, {confirm}, None).click()
+            await until(lambda: store.load("boot") is None, "no delete")
+            view = window.chat_view
+            await until(lambda: [k.id for k in view.kept] == ["reset"], "no list")
+            assert user.notify.contains("Deleted the chat: boot")
+
+        simulate(session, test, tmp_path)
+
+    def test_a_delete_of_the_open_chat_starts_a_new_chat(self, tmp_path: Path) -> None:
+        session, store = kept_chats(tmp_path)
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            await sent(window, "first?")
+            await user.should_see("first?", marker="kept-chat")
+            gone = view.conversation.chat.id
+            assert view.open_chat().id == gone
+            with user:
+                await view.delete_kept(view.open_chat())
+            assert store.load(gone) is None
+            assert view.turns == []
+            assert view.conversation.chat.id != gone
+            assert view.open_chat() is None
+            await sent(window, "second?")
+            assert [c.turns[0].question for c in store.chats()] == ["second?"]
+
+        simulate(session, test, tmp_path)
+
+    def test_a_reply_that_runs_keeps_the_open_chat(self, tmp_path: Path) -> None:
+        session, store = kept_chats(tmp_path)
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            await sent(window, "first?")
+            kept = view.open_chat()
+            view.conversation._replying = True
+            with user:
+                await view.delete_kept(kept)
+            assert user.notify.contains(DELETE_WHILE_REPLYING)
+            assert store.load(kept.id) is not None
+
+        simulate(session, test, tmp_path)
+
+    def test_a_change_that_fails_says_why(self, tmp_path: Path, monkeypatch) -> None:
+        session, store = kept_chats(tmp_path, "boot")
+
+        def full(_session, _chat_id):
+            raise OSError("disk full")
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            await user.should_see("boot", marker="kept-chat")
+            [kept] = view.kept
+            monkeypatch.setattr(chat.chat_log, "pin_chat", full)
+            with user:
+                await view.pin_kept(kept)
+            assert user.notify.contains("disk full")
+            # A chat that no longer lists after its pin gives no row the focus.
+            monkeypatch.undo()
+            monkeypatch.setattr(chat.chat_log, "kept", lambda _session: [])
+            with user:
+                await view.pin_kept(kept)
+            assert store.load("boot").pinned
+            assert view.kept == []
+            store.delete("boot")
+            with user:
+                await view.delete_kept(kept)
+            assert user.notify.contains("No chat 'boot' of this tree is kept.")
+
+        simulate(session, test, tmp_path)
+
+    def test_the_palette_pins_and_deletes_the_open_chat(self, tmp_path: Path) -> None:
+        session, store = kept_chats(tmp_path)
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            assert view.chat_actions() == []
+            await sent(window, "first?")
+            await user.should_see("first?", marker="kept-chat")
+            titles = [a.title for a in window.palette_actions()]
+            assert "Pin this chat" in titles
+            assert "Delete this chat..." in titles
+            open_id = view.conversation.chat.id
+            # Through the palette, as a person runs it: the coroutine of the
+            # action runs as a task, in the slot of the page.
+            await run_title(user, window, ">pin this chat")
+            await until(lambda: user.notify.contains("Pinned the chat: first?"), "pin")
+            assert store.load(open_id).pinned
+            await until(lambda: view.kept and view.kept[0].pinned, "no redraw")
+            assert view.chat_actions()[0].title == "Unpin this chat"
+            await run_title(user, window, ">delete this chat")
+            await user.should_see("Delete this chat?")
+
+        simulate(session, test, tmp_path)

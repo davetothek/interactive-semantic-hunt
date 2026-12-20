@@ -201,6 +201,44 @@ export interface Kept {
   title: string;
   questions: number;
   updated: number;
+  /** Whether a person pinned the chat. An older ish names no pin. */
+  pinned: boolean;
+}
+
+/** A change of a kept chat that the `action` argument of the `chats` tool makes. */
+export type KeptAction = "pin" | "unpin" | "delete";
+
+/** The newest version of ish whose `chats` tool changes no chat. */
+export const CHAT_ACTIONS_AFTER = "0.21.0";
+
+/** What to tell a person whose ish cannot pin or delete a kept chat. */
+export function chatActionAdvice(): string {
+  return (
+    `To pin or delete a chat, the view needs an ish newer than ${CHAT_ACTIONS_AFTER}. ` +
+    "Update it, for example with: uv tool upgrade interactive-semantic-hunt"
+  );
+}
+
+/**
+ * Read the reply of the `chats` tool with an `action`. Return what
+ * changed, or undefined when the reply names no change: an older ish
+ * ignores the argument it does not know, and lists the chats instead.
+ */
+export function parseChanged(reply: string): { pinned?: boolean; deleted?: boolean } | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(reply);
+  } catch {
+    return undefined;
+  }
+  const changed = parsed as { pinned?: unknown; deleted?: unknown } | null;
+  if (typeof changed?.pinned === "boolean") {
+    return { pinned: changed.pinned };
+  }
+  if (changed?.deleted === true) {
+    return { deleted: true };
+  }
+  return undefined;
 }
 
 /** One turn of a kept chat, as the `chats` tool gives it with a `chat`. */
@@ -233,6 +271,7 @@ export function parseKept(reply: string): Kept[] {
       title: entry.title,
       questions: typeof entry.questions === "number" ? entry.questions : 0,
       updated: typeof entry.updated === "number" ? entry.updated : 0,
+      pinned: entry.pinned === true,
     }));
 }
 
@@ -300,6 +339,21 @@ export class ChatBook {
   /** The chat of this window with the id *id* that a server gave, if any. */
   find(id: string): Conversation | undefined {
     return this.kept.find((chat) => chat.chat === id);
+  }
+
+  /**
+   * Let go of the chat of this window with the id *id*, which ish
+   * deleted. Return true when it was the chat in view: the view then
+   * shows no chat, so the next question starts a new one, as in every
+   * other chat of ish.
+   */
+  forget(id: string): boolean {
+    const shown = this.shown?.chat === id;
+    this.kept = this.kept.filter((chat) => chat.chat !== id);
+    if (shown) {
+      this.shown = undefined;
+    }
+    return shown;
   }
 
   /** Take *chat*, a kept chat read again, and show it. */

@@ -33,7 +33,7 @@ from ish.application.files import Files
 from ish.application.grepable import listing, parse_grepable
 from ish.application.progress import Progress
 from ish.domain.chunk import Chunk
-from ish.interfaces import chat_log, heartbeat
+from ish.interfaces import heartbeat
 from ish.interfaces.conversation import turn_usage
 from ish.interfaces.format import (
     NOT_COVERED_TEXT,
@@ -51,7 +51,7 @@ from ish.interfaces.format import (
     terms_data,
 )
 from ish.interfaces.log import setup_logging
-from ish.interfaces.mcp.chats import MAX_CHATS, Chats, Outcome
+from ish.interfaces.mcp.chats import ACTIONS, MAX_CHATS, Chats, Outcome
 from ish.interfaces.mcp.protocol import Reply, Server, Tool
 from ish.interfaces.mcp.transport import TOKEN_VARIABLE, HttpTransport
 from ish.interfaces.python.api import LISTINGS, Ish
@@ -864,10 +864,9 @@ class IshTools:
         )
 
     def chats(self, arguments: Mapping[str, Any]) -> str:
-        """List the chats kept of a tree, or give one in full, as JSON."""
+        """List the chats kept of a tree, give one in full, or change one, as JSON."""
         session = self._session_for(self._resolve(arguments.get("path")))
-        named = str(arguments.get("chat") or "").strip()
-        return json.dumps(chat_log.listing(session, named), ensure_ascii=False)
+        return self._chats.kept(session, arguments)
 
     def sources(self, arguments: Mapping[str, Any]) -> str:
         """Return the chunks a search finds with the text of each, as JSON.
@@ -1428,12 +1427,18 @@ def chats_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
     return Tool(
         name="chats",
         description=(
-            "List the chats this machine kept of a tree, the one updated "
-            "last first: 'chat', the id that chat takes to go on with it, "
-            "'title', 'questions', 'started', and 'updated'. A title is the "
-            "one the rerank model wrote after the first answer, else the "
-            "first question. With 'chat', return that chat in full: each "
-            "question, its answer as Markdown, and its sources."
+            "List the chats this machine kept of a tree, the pinned ones "
+            "first, then the one updated last first: 'chat', the id that "
+            "chat takes to go on with it, 'title', 'questions', 'started', "
+            "'updated', and 'pinned'. A title is the one the rerank model "
+            "wrote after the first answer, else the first question. With "
+            "'chat', return that chat in full: each question, its answer as "
+            "Markdown, and its sources. With 'chat' and 'action', change "
+            "that chat: 'pin' and 'unpin' return 'chat' and 'pinned', and "
+            "'delete' returns 'chat' and 'deleted'. A pinned chat lists "
+            "first, and ish never drops it for its age or its count. "
+            "'delete' removes the chat from this machine, and nothing can "
+            "undo it, so ask the person first."
         ),
         schema={
             "type": "object",
@@ -1441,7 +1446,16 @@ def chats_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
                 "path": _PATH_PROPERTY,
                 "chat": {
                     "type": "string",
-                    "description": "The id of a kept chat, to read it in full.",
+                    "description": (
+                        "The id of a kept chat, to read it in full or to change it."
+                    ),
+                },
+                "action": {
+                    "type": "string",
+                    "enum": list(ACTIONS),
+                    "description": (
+                        "Pin a chat, unpin it, or delete it. Needs 'chat'."
+                    ),
                 },
             },
         },

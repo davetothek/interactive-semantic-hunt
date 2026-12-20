@@ -443,6 +443,17 @@ class Palette:
             # The action gives the focus to a control of its own.
             self.dialog.props(add="no-refocus")
         self.dialog.close()
-        done = action.run()
+        # Each action runs in the slot of the page, as a click on its own
+        # control does. A coroutine runs as a task, whose slot stack starts
+        # empty, so it enters the slot itself.
+        layout = self.dialog.client.layout
+        with layout:
+            done = action.run()
         if inspect.iscoroutine(done):
-            background_tasks.create(done)
+            background_tasks.create(_within(layout, done))
+
+
+async def _within(layout: Any, done: Any) -> None:
+    """Run the coroutine *done* in the slot of *layout*."""
+    with layout:
+        await done
