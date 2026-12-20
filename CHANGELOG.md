@@ -8,6 +8,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.22.1 - 2026-12-20
+
 ### Fixed
 
 - Each part of a highlighted row reads on the highlight: the results of
