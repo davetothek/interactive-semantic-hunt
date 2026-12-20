@@ -15,6 +15,7 @@ import {
   adopted,
   bodyOf,
   ChatBook,
+  chatActionAdvice,
   chatIsGone,
   chipsHtml,
   commandAdvice,
@@ -24,12 +25,14 @@ import {
   type FilterWord,
   type Filters,
   type Kept,
+  type KeptAction,
   type KeptTurn,
   lacksChat,
   lacksCommands,
   modelHeld,
   needsLogin,
   page,
+  parseChanged,
   parseKept,
   parseKeptTurns,
   parseListing,
@@ -86,6 +89,43 @@ const EDITING = "Change the question, then press Enter. Esc cancels.";
 
 /** What the view says when an edit stops. */
 const EDIT_CANCELLED = "The edit is cancelled. The last question stays.";
+
+/** What the view says before it deletes a kept chat. */
+export const DELETE_WARNING = "This deletes the chat from this machine. You cannot undo it.";
+
+/** The button of the dialog that confirms a delete. */
+const DELETE = "Delete";
+
+/** A button of a row of the kept chats, and the change it makes. */
+interface KeptButton extends vscode.QuickInputButton {
+  action: KeptAction;
+}
+
+/** A row of the kept chats. */
+interface KeptItem extends vscode.QuickPickItem {
+  entry: Kept;
+}
+
+/** The rows of the kept chats: a pinned chat marked, each with its buttons. */
+function keptItems(kept: Kept[]): KeptItem[] {
+  return kept.map((entry) => {
+    const pin: KeptButton = entry.pinned
+      ? { iconPath: new vscode.ThemeIcon("pinned"), tooltip: "Unpin chat", action: "unpin" }
+      : { iconPath: new vscode.ThemeIcon("pin"), tooltip: "Pin chat", action: "pin" };
+    const remove: KeptButton = {
+      iconPath: new vscode.ThemeIcon("trash"),
+      tooltip: "Delete chat",
+      action: "delete",
+    };
+    return {
+      label: entry.pinned ? `$(pinned) ${entry.title}` : entry.title,
+      description: `${entry.questions} ${entry.questions === 1 ? "question" : "questions"}`,
+      detail: new Date(entry.updated * 1000).toLocaleString(),
+      buttons: [pin, remove],
+      entry,
+    };
+  });
+}
 
 /** What a command about the last answer says before the first answer. */
 const NO_ANSWER = "There is no answer yet. Ask a question first.";
@@ -222,7 +262,11 @@ export class ChatView implements vscode.WebviewViewProvider {
     this.pendingFill = undefined;
   }
 
-  /** Pick one of the chats ish kept of this tree, and show it again to go on with it. */
+  /**
+   * List the chats ish kept of this tree, the pinned ones first. Enter
+   * shows the chosen chat again to go on with it. The buttons of a row
+   * pin the chat or unpin it, and delete it after the person confirms.
+   */
   async history(): Promise<void> {
     if (this.waiting()) {
       return;
@@ -236,30 +280,101 @@ export class ChatView implements vscode.WebviewViewProvider {
     if (local === undefined) {
       return;
     }
-    let kept: Kept[];
-    try {
-      kept = parseKept((await this.host.call(root, local, "chats", {})).text);
-    } catch (error) {
-      void vscode.window.showWarningMessage(`ish: ${reason(error)}`);
+    const kept = await this.listKept(root, local);
+    if (kept === undefined) {
       return;
     }
     if (kept.length === 0) {
       void vscode.window.showInformationMessage("ish: no chat of this tree is kept yet.");
       return;
     }
-    const picked = await vscode.window.showQuickPick(
-      kept.map((entry) => ({
-        label: entry.title,
-        description: `${entry.questions} ${entry.questions === 1 ? "question" : "questions"}`,
-        detail: new Date(entry.updated * 1000).toLocaleString(),
-        entry,
-      })),
-      { placeHolder: "A chat ish kept of this tree" },
-    );
-    if (picked === undefined) {
-      return;
+    const pick = vscode.window.createQuickPick<KeptItem>();
+    pick.placeholder = "A chat ish kept of this tree. The buttons pin a chat or delete it.";
+    // The dialog that confirms a delete takes the focus. The list stays.
+    pick.ignoreFocusOut = true;
+    pick.items = keptItems(kept);
+    const hidden = new Promise<void>((resolve) => {
+      pick.onDidHide(() => {
+        pick.dispose();
+        resolve();
+      });
+    });
+    pick.onDidAccept(() => {
+      const chosen = pick.selectedItems[0];
+      pick.hide();
+      if (chosen !== undefined) {
+        void this.openKept(root, local, chosen.entry);
+      }
+    });
+    pick.onDidTriggerItemButton(async (event) => {
+      const action = (event.button as KeptButton).action;
+      if (!(await this.changeKept(root, local, event.item.entry, action))) {
+        return;
+      }
+      const listed = await this.listKept(root, local);
+      if (listed === undefined || listed.length === 0) {
+        pick.hide();
+        return;
+      }
+      pick.items = keptItems(listed);
+    });
+    pick.show();
+    await hidden;
+  }
+
+  /** Read the chats ish kept of *root*, or undefined after a warning. */
+  private async listKept(root: string, local: boolean): Promise<Kept[] | undefined> {
+    try {
+      return parseKept((await this.host.call(root, local, "chats", {})).text);
+    } catch (error) {
+      void vscode.window.showWarningMessage(`ish: ${reason(error)}`);
+      return undefined;
     }
-    const open = this.book.find(picked.entry.chat);
+  }
+
+  /**
+   * Pin the kept chat *entry*, unpin it, or delete it, as *action* says.
+   * Ask before a delete, because nothing brings the chat back. A deleted
+   * chat that the view shows goes, so the next question starts a new
+   * chat. Return true when the chat changed.
+   */
+  async changeKept(root: string, local: boolean, entry: Kept, action: KeptAction): Promise<boolean> {
+    if (this.waiting()) {
+      return false;
+    }
+    if (action === "delete") {
+      const answer = await vscode.window.showWarningMessage(
+        `Delete the chat "${entry.title}"?`,
+        { modal: true, detail: DELETE_WARNING },
+        DELETE,
+      );
+      if (answer !== DELETE) {
+        return false;
+      }
+    }
+    let changed: ReturnType<typeof parseChanged>;
+    try {
+      changed = parseChanged(
+        (await this.host.call(root, local, "chats", { chat: entry.chat, action })).text,
+      );
+    } catch (error) {
+      void vscode.window.showWarningMessage(`ish: ${reason(error)}`);
+      return false;
+    }
+    if (changed === undefined) {
+      void vscode.window.showWarningMessage(`ish: ${chatActionAdvice()}`);
+      return false;
+    }
+    if (changed.deleted === true && this.book.forget(entry.chat)) {
+      this.notice = undefined;
+      this.show();
+    }
+    return true;
+  }
+
+  /** Show the kept chat *entry* again, to go on with it. */
+  private async openKept(root: string, local: boolean, entry: Kept): Promise<void> {
+    const open = this.book.find(entry.chat);
     if (open !== undefined) {
       this.book.open(open);
       this.show(true);
@@ -268,7 +383,7 @@ export class ChatView implements vscode.WebviewViewProvider {
     let turns: KeptTurn[];
     try {
       turns = parseKeptTurns(
-        (await this.host.call(root, local, "chats", { chat: picked.entry.chat })).text,
+        (await this.host.call(root, local, "chats", { chat: entry.chat })).text,
       );
     } catch (error) {
       void vscode.window.showWarningMessage(`ish: ${reason(error)}`);
@@ -277,8 +392,8 @@ export class ChatView implements vscode.WebviewViewProvider {
     const chat: Conversation = {
       root,
       local,
-      chat: picked.entry.chat,
-      started: picked.entry.updated * 1000,
+      chat: entry.chat,
+      started: entry.updated * 1000,
       turns: [],
     };
     for (const turn of turns) {

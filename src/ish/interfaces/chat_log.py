@@ -11,6 +11,10 @@ as a new chat. This module alone writes a chat to the store.
 ``current`` gives a chat with every turn it holds, the kept turns that
 it goes on with too, and ``exported`` writes such a chat as Markdown or
 as JSON for ``/export``.
+
+``pin_chat``, ``unpin_chat``, and ``delete_chat`` change a kept chat for
+every front end. A pinned chat lists first, and the store never drops
+it. A deleted chat leaves no file, and no title lands on it after.
 """
 
 import atexit
@@ -128,6 +132,14 @@ def wait_for_titles(seconds: float = EXIT_SECONDS) -> None:
 
 atexit.register(wait_for_titles)
 
+# The id of each chat that this process deleted, so a title that lands
+# after the delete writes no file again.
+_deleted: set[str] = set()
+
+# Held by a delete, and by the save of a title from its check of
+# ``_deleted`` to its write, so a delete never lands between the two.
+_deleting = threading.Lock()
+
 
 def recorder(
     session: Session,
@@ -180,11 +192,14 @@ def recorder(
                 started[chat_id] = kept.started if kept is not None else now
                 earlier[chat_id] = kept.turns if kept is not None else ()
                 titles[chat_id] = kept.title if kept is not None else ""
-            elif not titles[chat_id] and earlier[chat_id]:
-                # The thread of another writer of this chat can have given
-                # it a title since: keep it.
+                pinned = kept is not None and kept.pinned
+            else:
+                # Another writer of this chat can have given it a title,
+                # or a person can have pinned it or unpinned it, since.
                 kept = store.load(chat_id)
-                titles[chat_id] = kept.title if kept is not None else ""
+                if kept is not None and kept.title:
+                    titles[chat_id] = kept.title
+                pinned = kept is not None and kept.pinned
             stored = StoredChat(
                 chat_id,
                 place,
@@ -192,6 +207,7 @@ def recorder(
                 now,
                 earlier[chat_id] + tuple(_turn(t, base, files) for t in turns),
                 titles[chat_id],
+                pinned,
             )
             if not _saved(store, stored):
                 return
@@ -215,11 +231,15 @@ def recorder(
             return
         if not named:
             return
-        with lock:
-            titles[chat_id] = named
+        with lock, _deleting:
+            if chat_id in _deleted:
+                # A person deleted the chat while its title was on its way.
+                return
             # What the store holds now, which another writer of this chat
             # can have grown since this one saved it.
-            now = store.load(chat_id) or latest[chat_id]
+            now = store.load(chat_id)
+            titles[chat_id] = named
+            now = now or latest[chat_id]
             if not _saved(store, replace(now, title=named)):
                 return
         if on_title is None:
@@ -356,20 +376,111 @@ def resumed(chat: StoredChat) -> str:
 
 
 def kept(session: Session) -> list[StoredChat]:
-    """Return the chats kept of the place of *session*, the one updated last first.
+    """Return the chats kept of the place of *session*, the pinned ones first.
 
-    Leave out a chat with no turn, such as a file written by hand: there
-    is nothing in it to show or to go on with.
+    Within the pinned chats and within the others, the one updated last
+    comes first. Leave out a chat with no turn, such as a file written
+    by hand: there is nothing in it to show or to go on with.
     """
     store = session.chat_store()
     found = store.chats() if store is not None else []
-    return [c for c in found if c.place == session.place and c.turns]
+    own = [c for c in found if c.place == session.place and c.turns]
+    # The sort is stable, so each group keeps the order of the store.
+    return sorted(own, key=lambda c: not c.pinned)
+
+
+# What a change of a kept chat says when the session keeps no chat.
+NOT_KEPT = "No chat is kept: keep_chats is off."
+
+# What a front end says before it deletes a chat.
+DELETE_WARNING = "This deletes the chat from this machine. You cannot undo it."
+
+
+def _own(session: Session, chat_id: str) -> tuple[Any, StoredChat]:
+    """Return the store of *session*, and its kept chat *chat_id* of the place.
+
+    Raise ``ValueError`` when the session keeps no chat, for an id that
+    no kept chat of the place has, and for a file that holds a chat of
+    another id, which a person wrote or copied by hand.
+    """
+    store = session.chat_store()
+    if store is None:
+        raise ValueError(NOT_KEPT)
+    chosen = store.load(chat_id)
+    if chosen is None or chosen.place != session.place or not chosen.turns:
+        raise ValueError(f"No chat {chat_id!r} of this tree is kept.")
+    if chosen.id != chat_id:
+        raise ValueError(
+            f"The file of the chat {chat_id!r} holds the chat {chosen.id!r}. "
+            "Correct the id in the file, or remove the file."
+        )
+    return store, chosen
+
+
+def pin_chat(session: Session, chat_id: str) -> StoredChat:
+    """Pin the kept chat *chat_id*, so it lists first and the store keeps it.
+
+    Keep the time it was updated, so the order of the other chats stays.
+    Return the chat as the store holds it now. Raise ``ValueError`` as
+    ``_own()`` does, and ``OSError`` when the store cannot write.
+    """
+    return _pinned(session, chat_id, True)
+
+
+def unpin_chat(
+    session: Session, chat_id: str, clock: Callable[[], float] = time.time
+) -> StoredChat:
+    """Unpin the kept chat *chat_id*, and make it the chat updated last.
+
+    The store drops a chat past its age or its count as it saves. A chat
+    that was pinned for long would go at once, with no question. Updated
+    now, it lives for the full age again, and lists first of the chats
+    that are not pinned. Raise as ``pin_chat()`` does.
+    """
+    return _pinned(session, chat_id, False, clock())
+
+
+def switch_pin(session: Session, chat: StoredChat) -> StoredChat:
+    """Unpin *chat* when it is pinned, else pin it. Return it as the store holds it."""
+    if chat.pinned:
+        return unpin_chat(session, chat.id)
+    return pin_chat(session, chat.id)
+
+
+def _pinned(
+    session: Session, chat_id: str, pinned: bool, updated: float | None = None
+) -> StoredChat:
+    store, chosen = _own(session, chat_id)
+    changed = replace(chosen, pinned=pinned)
+    if updated is not None:
+        changed = replace(changed, updated=updated)
+    store.save(changed)
+    return changed
+
+
+def delete_chat(session: Session, chat_id: str) -> StoredChat:
+    """Delete the kept chat *chat_id* from the store, and return what it held.
+
+    A front end asks the person first, with ``DELETE_WARNING``, because
+    the file goes and nothing brings it back. A title on its way to the
+    chat lands nowhere. Raise ``ValueError`` as ``_own()`` does.
+    """
+    with _deleting:
+        store, chosen = _own(session, chat_id)
+        _deleted.add(chat_id)
+        store.delete(chat_id)
+    return chosen
 
 
 def last(session: Session) -> StoredChat | None:
-    """Return the chat of the place of *session* that was updated last, or None."""
+    """Return the chat of the place of *session* that was updated last, or None.
+
+    A pinned chat lists first, but a pin does not count here. An unpin
+    counts as an update, so ``--continue`` goes on with a chat that was
+    unpinned after the last question.
+    """
     found = kept(session)
-    return found[0] if found else None
+    return max(found, key=lambda c: c.updated) if found else None
 
 
 def listing(session: Session, chat_id: str = "") -> dict[str, Any]:
@@ -378,7 +489,7 @@ def listing(session: Session, chat_id: str = "") -> dict[str, Any]:
     With *chat_id*, return that chat with each question, answer, and
     source. Raise ``ValueError`` for an id that no kept chat of the
     place has. A title is the one the rerank model wrote, else the
-    first question.
+    first question. A pinned chat lists first.
     """
     found = kept(session)
     if not chat_id:
@@ -390,6 +501,7 @@ def listing(session: Session, chat_id: str = "") -> dict[str, Any]:
                     "questions": len(c.turns),
                     "started": c.started,
                     "updated": c.updated,
+                    "pinned": c.pinned,
                 }
                 for c in found
             ]
@@ -407,6 +519,7 @@ def _data(chosen: StoredChat) -> dict[str, Any]:
         "title": chosen.name,
         "started": chosen.started,
         "updated": chosen.updated,
+        "pinned": chosen.pinned,
         "turns": [
             {
                 "question": t.question,
@@ -426,11 +539,19 @@ def _data(chosen: StoredChat) -> dict[str, Any]:
     }
 
 
+# What marks a pinned chat in a line of a list.
+PINNED_MARK = "pinned"
+
+
 def summary(chat: StoredChat) -> str:
-    """Return one line that names *chat*: when, how many questions, and its name."""
+    """Return one line that names *chat*: when, how many questions, and its name.
+
+    A pinned chat says so before its name.
+    """
     count = len(chat.turns)
     asked = f"{count} question" + ("" if count == 1 else "s")
-    return f"{_stamp(chat.updated)}  {asked}  {chat.name}"
+    mark = f"{PINNED_MARK}  " if chat.pinned else ""
+    return f"{_stamp(chat.updated)}  {asked}  {mark}{chat.name}"
 
 
 def exported(chat: StoredChat, form: str = "md") -> str:

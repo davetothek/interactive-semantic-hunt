@@ -26,6 +26,12 @@ commands that keep and reuse a chat: ``/pin``, ``/unpin``, ``/why``,
 ``/fork`` goes on with the new chat, as a click on a kept chat does. A
 kept chat lists under the title that the rerank model wrote, else under
 its first question.
+
+Each kept chat has a menu: Pin chat or Unpin chat, and Delete chat. A
+right click on the row opens it, and so do the context-menu key and
+``shift+F10`` on the focused row, and the ``⋯`` button that shows on
+hover and focus. A pinned chat lists first, under Pinned. Delete asks
+first in a dialog, because nothing brings a deleted chat back.
 """
 
 import asyncio
@@ -96,7 +102,8 @@ from ish.interfaces.gui.home import (
     needs_login,
     reveal,
 )
-from ish.interfaces.gui.palette import OPEN_KEY
+from ish.interfaces.gui.palette import COMMANDS as COMMAND_GROUP
+from ish.interfaces.gui.palette import OPEN_KEY, Action
 from ish.interfaces.gui.theme import CODE_CLASS
 from ish.interfaces.results import lines_of
 from ish.interfaces.worker import DaemonWorker
@@ -331,12 +338,38 @@ KEYS: tuple[tuple[tuple[str, ...], str], ...] = (
     (("↓", "↑"), "move in the list of the commands"),
     (("Tab", "Enter"), "take the marked command, or its value"),
     (("ctrl+n",), "a new chat"),
+    (("Shift+F10", "Menu"), "the menu of the focused kept chat: pin, unpin, delete"),
     ((CHATS_KEY,), "hide or show the chats"),
     ((SOURCES_KEY,), "hide or show the sources"),
     ((OPEN_KEY,), "commands"),
     (("Esc",), "close the list of the commands, or cancel /edit"),
     (("?",), "keys"),
 )
+
+# What the list of the kept chats names the group of the pinned ones.
+PINNED = "Pinned"
+
+# Open the menu of a kept chat from its row: a right click, the
+# context-menu key, or shift+F10. The ⋯ button of the row holds the menu,
+# so a click on it opens the one menu of the row.
+ROW_MENU_SCRIPT = """(event) => {
+  if (event.type === "keydown"
+      && event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) {
+    return;
+  }
+  event.preventDefault();
+  const more = event.currentTarget.parentElement.querySelector(".ish-chat-more");
+  if (more) more.click();
+}"""
+
+# Give the focus to an element, so a keyboard keeps its place after the
+# list of the kept chats is drawn again.
+FOCUS_SCRIPT = """
+(() => {
+  const element = getHtmlElement(ID);
+  if (element) element.focus();
+})();
+"""
 
 # The commands of the Chat view, and what the list of the commands offers.
 COMMANDS = (*REPLACING, *STEERING, *KEEPING)
@@ -668,6 +701,8 @@ class ChatView:
         self._values: dict[str, list[str]] = {}
         self._asked: set[str] = set()
         self._closed_for: str | None = None
+        # The row of each kept chat as the list shows it, by the id of the chat.
+        self._rows: dict[str, Any] = {}
 
     # ------------------------------------------------------------------
     # Layout
@@ -927,6 +962,7 @@ class ChatView:
     def _draw_chats(self) -> None:
         current = self.conversation.chat.id if self.conversation else ""
         self.chat_list.clear()
+        self._rows = {}
         with self.chat_list:
             if not self.kept:
                 ui.label("No chat of this tree is kept.").classes(
@@ -934,23 +970,143 @@ class ChatView:
                 ).mark("no-chats")
             heading = ""
             for kept in self.kept:
-                day = day_of(kept.updated)
+                day = PINNED if kept.pinned else day_of(kept.updated)
                 if day != heading:
                     ui.label(day).classes("ish-caps ish-day")
                     heading = day
-                on = kept.id == current
-                with (
-                    ui.button(on_click=lambda k=kept: self.open_kept(k))
-                    .props(
-                        "flat no-caps align=left "
-                        f"aria-current={'true' if on else 'false'}"
-                    )
-                    .classes("ish-chat-row" + (" ish-on" if on else ""))
-                    .mark("kept-chat")
-                ):
-                    with ui.column().classes("gap-0 items-start min-w-0 w-full"):
+                self._chat_row(kept, kept.id == current)
+
+    def _chat_row(self, kept: StoredChat, on: bool) -> None:
+        """Add the row of the kept chat *kept*, with its ⋯ button and its menu."""
+        name = html.escape(kept.name, quote=True)
+        with ui.element("div").classes("ish-chat-item").mark("kept-item"):
+            with (
+                ui.button(on_click=lambda k=kept: self.open_kept(k))
+                .props(
+                    f"flat no-caps align=left aria-current={'true' if on else 'false'}"
+                )
+                .classes("ish-chat-row" + (" ish-on" if on else ""))
+                .mark("kept-chat") as row
+            ):
+                self._rows[kept.id] = row
+                with ui.column().classes("gap-0 items-start min-w-0 w-full"):
+                    with ui.row().classes("w-full no-wrap items-center gap-1"):
+                        if kept.pinned:
+                            ui.icon("push_pin").classes("ish-chat-pin").props(
+                                'role=img aria-label="Pinned"'
+                            ).mark("chat-pinned")
                         ui.label(kept.name).classes("ish-chat-name ish-line")
-                        ui.label(chat_meta(kept)).classes("ish-muted text-xs")
+                    ui.label(chat_meta(kept)).classes("ish-muted text-xs")
+            for event in ("contextmenu", "keydown"):
+                row.on(event, js_handler=ROW_MENU_SCRIPT)
+            with (
+                ui.button(icon="more_horiz")
+                .props(
+                    f'flat dense round aria-label="More for {name}" aria-haspopup=menu'
+                )
+                .classes("ish-chat-more")
+                .mark("chat-more")
+            ):
+                with ui.menu().props('aria-label="Kept chat"').mark("chat-menu"):
+                    pinning = "Unpin chat" if kept.pinned else "Pin chat"
+                    ui.menu_item(
+                        pinning, on_click=lambda k=kept: self.pin_kept(k)
+                    ).mark("chat-pin")
+                    ui.menu_item(
+                        "Delete chat...", on_click=lambda k=kept: self.ask_delete(k)
+                    ).mark("chat-delete")
+
+    async def pin_kept(self, kept: StoredChat) -> None:
+        """Pin the kept chat *kept*, or unpin it, and list the chats again."""
+        try:
+            changed = chat_log.switch_pin(self.home.source, kept)
+        except (ValueError, OSError) as exc:
+            ui.notify(str(exc), type="negative", multi_line=True)
+            return
+        said = "Pinned" if changed.pinned else "Unpinned"
+        ui.notify(f"{said} the chat: {kept.name}")
+        await self.show_chats()
+        # The menu that had the focus went with the list. The row takes it.
+        row = self._rows.get(kept.id)
+        if row is not None:
+            row.client.run_javascript(FOCUS_SCRIPT.replace("ID", str(row.id)))
+
+    def ask_delete(self, kept: StoredChat) -> None:
+        """Ask whether to delete the kept chat *kept*, in a dialog.
+
+        The dialog stands in the panel of the kept chats, outside the list,
+        because the list is drawn again while the dialog still runs.
+        """
+        with (
+            self._boxes[CHATS],
+            ui.dialog()
+            .props('aria-label="Delete a chat"')
+            .mark("delete-dialog") as dialog,
+            ui.card().classes("w-96"),
+        ):
+            ui.label("Delete this chat?").classes("text-lg")
+            ui.label(kept.name).classes("ish-chat-name ish-wrap")
+            ui.label(chat_log.DELETE_WARNING).classes("ish-muted")
+            with ui.row().classes("w-full justify-end"):
+                ui.button("Cancel", on_click=dialog.close).props(
+                    "flat no-caps autofocus"
+                ).mark("delete-cancel")
+
+                async def chosen() -> None:
+                    dialog.close()
+                    await self.delete_kept(kept)
+
+                ui.button("Delete", on_click=chosen).props("no-caps").classes(
+                    "ish-danger"
+                ).mark("delete-confirm")
+        dialog.on("hide", dialog.delete)
+        dialog.open()
+
+    async def delete_kept(self, kept: StoredChat) -> None:
+        """Delete the kept chat *kept*. Start a new chat when it is the open one."""
+        try:
+            gone = self._conversation().delete_chat(kept.id)
+        except (ValueError, OSError) as exc:
+            ui.notify(str(exc), type="negative", multi_line=True)
+            return
+        if gone:
+            self.new_chat()
+        ui.notify(f"Deleted the chat: {kept.name}")
+        await self.show_chats()
+        # The row that had the focus is gone. The question takes it.
+        self.question.run_method("focus")
+
+    def open_chat(self) -> StoredChat | None:
+        """Return the kept chat that the view shows, or None."""
+        if self.conversation is None:
+            return None
+        current = self.conversation.chat.id
+        return next((k for k in self.kept if k.id == current), None)
+
+    def chat_actions(self) -> list[Action]:
+        """Return the actions of the palette on the kept chat that the view shows."""
+        kept = self.open_chat()
+        if kept is None:
+            return []
+        return [
+            Action(
+                COMMAND_GROUP,
+                "Unpin this chat" if kept.pinned else "Pin this chat",
+                lambda: self.pin_kept(kept),
+                "push_pin",
+                detail=kept.name,
+                words="chat keep top",
+            ),
+            Action(
+                COMMAND_GROUP,
+                "Delete this chat...",
+                lambda: self.ask_delete(kept),
+                "delete",
+                detail=kept.name,
+                words="chat remove forget",
+                focus=True,
+            ),
+        ]
 
     # ------------------------------------------------------------------
     # The list of the commands

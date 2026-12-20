@@ -8,7 +8,8 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 
 import type { Conversation, Filters, Side, Turn } from "../src/chat";
-import { type ChatHost, ChatView, STOPPED } from "../src/chatView";
+import { type ChatHost, ChatView, DELETE_WARNING, STOPPED } from "../src/chatView";
+import { FakeQuickPick, quickPicks, shown, warningAnswers } from "./fake_vscode";
 import type { ToolReply } from "../src/server";
 
 type Answer = (args: Record<string, unknown>) => ToolReply | Promise<ToolReply>;
@@ -324,4 +325,118 @@ test("a command an older ish refuses says to update", async () => {
   });
   await ask("/type doc");
   assert.match(String(posted.at(-1)?.notice), /newer than 0\.20\.0/);
+});
+
+
+/** The reply of the `chats` tool that lists *chats*. */
+function keptReply(...chats: Array<{ chat: string; title: string; pinned?: boolean }>): Answer {
+  return () => ({
+    text: JSON.stringify({
+      chats: chats.map((c) => ({ questions: 1, updated: 1700000000, pinned: false, ...c })),
+    }),
+  });
+}
+
+/** A row of the list of kept chats, as the view made it. */
+interface Row {
+  label: string;
+  entry: { chat: string };
+  buttons: Array<{ tooltip: string }>;
+}
+
+/** Open the history, and return its list once it shows. */
+async function history(view: ChatView): Promise<FakeQuickPick<Row>> {
+  const before = quickPicks.length;
+  void view.history();
+  await settle();
+  assert.equal(quickPicks.length, before + 1);
+  return quickPicks.at(-1) as FakeQuickPick<Row>;
+}
+
+test("the history pins a chat through the chats tool, and lists the chats again", async () => {
+  const host = new Host();
+  const { view } = open(host);
+  host.answers.push(keptReply({ chat: "a", title: "Boot" }, { chat: "b", title: "Reset" }));
+  const pick = await history(view);
+  assert.deepEqual(pick.items.map((row) => row.buttons.map((b) => b.tooltip)), [
+    ["Pin chat", "Delete chat"],
+    ["Pin chat", "Delete chat"],
+  ]);
+  host.answers.push(
+    () => ({ text: JSON.stringify({ chat: "b", pinned: true }) }),
+    keptReply({ chat: "b", title: "Reset", pinned: true }, { chat: "a", title: "Boot" }),
+  );
+  await pick.press(pick.items[1], 0);
+  assert.deepEqual(host.calls.at(-2), { tool: "chats", chat: "b", action: "pin" });
+  assert.deepEqual(pick.items.map((row) => row.label), ["$(pinned) Reset", "Boot"]);
+  assert.equal(pick.items[0].buttons[0].tooltip, "Unpin chat");
+  pick.hide();
+  assert.equal(pick.disposed, true);
+});
+
+test("a delete asks first, and a delete of the chat in view starts a new chat", async () => {
+  const host = new Host();
+  const { view, chat, ask } = open(host);
+  host.answers.push(turnReply("It resets."));
+  await ask("why?");
+  assert.equal(chat()?.chat, "c1");
+  host.answers.push(keptReply({ chat: "c1", title: "why?" }, { chat: "d", title: "Other" }));
+  const pick = await history(view);
+  // A person who cancels the dialog deletes nothing.
+  warningAnswers.push(undefined);
+  await pick.press(pick.items[0], 1);
+  assert.equal(host.calls.at(-1)?.tool, "chats");
+  assert.equal(host.calls.at(-1)?.action, undefined);
+  assert.equal(chat()?.chat, "c1");
+  warningAnswers.push("Delete");
+  host.answers.push(
+    () => ({ text: JSON.stringify({ chat: "c1", deleted: true }) }),
+    keptReply({ chat: "d", title: "Other" }),
+  );
+  await pick.press(pick.items[0], 1);
+  assert.deepEqual(host.calls.at(-2), { tool: "chats", chat: "c1", action: "delete" });
+  assert.equal(chat(), undefined);
+  assert.deepEqual(pick.items.map((row) => row.entry.chat), ["d"]);
+  assert.ok(shown.includes('Delete the chat "why?"?'));
+  // The last chat goes, and the list closes.
+  warningAnswers.push("Delete");
+  host.answers.push(() => ({ text: JSON.stringify({ chat: "d", deleted: true }) }), keptReply());
+  await pick.press(pick.items[0], 1);
+  assert.equal(pick.shown, false);
+  assert.ok(DELETE_WARNING.includes("cannot undo"));
+});
+
+test("an older ish that ignores the action says to update, and the list stays", async () => {
+  const host = new Host();
+  const { view } = open(host);
+  host.answers.push(keptReply({ chat: "a", title: "Boot" }));
+  const pick = await history(view);
+  host.answers.push(keptReply({ chat: "a", title: "Boot" }));
+  await pick.press(pick.items[0], 0);
+  assert.match(shown.at(-1) ?? "", /To pin or delete a chat, the view needs an ish newer than/);
+  host.answers.push(() => {
+    throw new Error("the server stopped");
+  });
+  await pick.press(pick.items[0], 0);
+  assert.equal(shown.at(-1), "ish: the server stopped");
+  assert.equal(pick.shown, true);
+  pick.hide();
+});
+
+test("Enter on a kept chat shows it again, and a history with no chat says so", async () => {
+  const host = new Host();
+  const { view, chat } = open(host);
+  host.answers.push(keptReply());
+  await view.history();
+  assert.equal(shown.at(-1), "ish: no chat of this tree is kept yet.");
+  host.answers.push(keptReply({ chat: "a", title: "Boot" }));
+  const pick = await history(view);
+  host.answers.push(() => ({
+    text: JSON.stringify({ chat: "a", turns: [{ question: "Boot?", answer: "It arms." }] }),
+  }));
+  pick.accept(pick.items[0]);
+  await settle();
+  assert.equal(pick.shown, false);
+  assert.equal(chat()?.chat, "a");
+  assert.deepEqual(chat()?.turns.map((turn) => turn.question), ["Boot?"]);
 });

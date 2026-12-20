@@ -7,6 +7,14 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
 
 ## Unreleased
 
+### Added
+
+- The history of the Chat view pins a chat, unpins it, and deletes it,
+  with a button on each row. A pinned chat lists first, with a pin. A
+  delete asks first, because nothing brings the chat back, and a delete
+  of the chat in view starts a new chat. It needs an ish newer than
+  0.21.0, and an older ish says to update.
+
 ## 0.6.0 - 2026-12-19
 
 ### Changed

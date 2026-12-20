@@ -115,6 +115,7 @@ from ish.interfaces.tui.frame import (
     side_of,
 )
 from ish.interfaces.tui.rows import Row, command_line, question_heading, source_line
+from ish.interfaces.tui.screens import ChatsScreen
 from ish.interfaces.worker import DaemonWorker
 
 PLACEHOLDER = "Ask about the files. /more for the full answer, /new to start again."
@@ -173,15 +174,21 @@ CHAT_KEYS = (
     ("ctrl+o", "open the marked source"),
     ("ctrl+s", "grow the list of sources and show the marked one, or shrink it"),
     ("ctrl+f", "the Type and Label filters"),
-    ("ctrl+l", "the chats kept of this tree"),
+    ("ctrl+l", "the chats kept of this tree: enter opens the marked one"),
+    ("ctrl+l then p", "pin the marked chat, or unpin it"),
+    ("ctrl+l then d", "delete the marked chat, after y confirms"),
     ("ctrl+n", "start the chat again"),
     ("alt+left, alt+right", "narrow or widen the sources, from 120 columns"),
     ("alt+up, alt+down", "a shorter or a taller list of sources"),
     ("ctrl+q", "end the chat"),
 )
-CHAT_STANDARD_KEYS = (("esc", "close the list of the commands, or cancel /edit"),)
+CHAT_STANDARD_KEYS = (
+    ("esc", "close the list of the commands, or cancel /edit"),
+    ("ctrl+l then up, down", "mark the next or the previous chat"),
+)
 CHAT_VIM_KEYS = (
     ("j, k", "scroll the chat a line"),
+    ("ctrl+l then j, k", "mark the next or the previous chat"),
     ("gg, G", "the start or the end of the chat"),
     ("ctrl+d, ctrl+u", "scroll the chat half a page"),
     ("J, K", "mark the next or the previous source"),
@@ -1216,8 +1223,44 @@ class ChatApp(Framed[None]):
         messages.scroll_end(animate=False)
 
     async def action_chats(self) -> None:
-        """List the chats kept of this tree, as ``/chats`` does."""
-        await self.show_kept()
+        """Show the chats kept of this tree, to open, pin, or delete one.
+
+        With no chat kept, say so in the chat, as ``/chats`` does.
+        """
+        session = self.conversation.session
+        if not chat_log.kept(session):
+            await self.show_kept()
+            return
+        self.modes.pending = ""
+        self.push_screen(
+            ChatsScreen(
+                lambda: chat_log.kept(session),
+                line=chat_log.summary,
+                pin=lambda c: chat_log.switch_pin(session, c),
+                delete=self._delete_kept,
+                opened=self._open_kept,
+                warning=chat_log.DELETE_WARNING,
+                vim=self.modes.vim,
+            )
+        )
+
+    async def _open_kept(self, kept: StoredChat) -> None:
+        """Go on with the chat *kept* that the list of ``ctrl+l`` chose."""
+        if kept.id == self.conversation.chat.id:
+            return
+        if self.answering:
+            self.notify(WAIT)
+            return
+        self.action_new_chat()
+        await self.go_on(kept)
+
+    async def _delete_kept(self, kept: StoredChat) -> None:
+        """Delete the chat *kept*. Clear the chat when it is the open one.
+
+        Raise ``ValueError`` as ``Conversation.delete_chat()`` does.
+        """
+        if self.conversation.delete_chat(kept.id):
+            self.action_new_chat()
 
     async def resume(self, words: list[str]) -> None:
         """Go on with the chat that ``/resume N`` names, and show its turns."""

@@ -1037,6 +1037,17 @@ body .q-card.ish-palette {{
 .q-btn.ish-chat-row.ish-on {{
   background: var(--ish-panel); box-shadow: 0 1px 2px var(--ish-lift);
 }}
+.ish-chat-item {{ position: relative; width: 100%; }}
+.ish-chat-item .q-btn.ish-chat-row {{ padding-right: 34px; }}
+.q-btn.ish-chat-more {{
+  position: absolute; top: 50%; right: 4px; transform: translateY(-50%);
+  color: var(--ish-muted); opacity: 0;
+}}
+.ish-chat-item:hover .q-btn.ish-chat-more,
+.ish-chat-item:focus-within .q-btn.ish-chat-more,
+.q-btn.ish-chat-more[aria-expanded="true"] {{ opacity: 1; }}
+.ish-chat-pin {{ font-size: 14px; color: var(--ish-primary); flex: none; }}
+body .q-btn.bg-primary.ish-danger {{ --q-primary: var(--ish-negative); }}
 .ish-chat-name {{ font-size: 13px; font-weight: 500; }}
 .ish-chat-row.ish-on .ish-chat-name {{ font-weight: 600; }}
 .ish-chat-main {{ flex: 1 1 0; min-width: 0; background: var(--ish-panel); }}

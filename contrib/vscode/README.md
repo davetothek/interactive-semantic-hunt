@@ -174,15 +174,16 @@ The buttons of the view title:
 
 | button | what it does |
 |---|---|
-| history | show a chat that ish kept of this tree, and go on with it |
+| history | show a chat that ish kept of this tree, and go on with it. The buttons of a row pin a chat, unpin it, or delete it after a dialog asks. A pinned chat lists first. Pin and delete need an ish newer than 0.21.0 |
 | `+` | start a new chat. The chat you leave stays in the history |
 | `...` → Narrow the chat by type and label | narrow each question to the types and the labels you tick. The tree gives the values |
 | `...` → Ask this tree or the server | choose where a new chat asks: this tree, the server, or as the search does |
 
 The filters and the side stay with the workspace. A chat stays with the
-tree and the side of its first question. The chats of a window are in
-memory alone, so a reload of the window forgets them: an answer can
-hold text of a tree, and ish writes no chat to disk. When the server
+tree and the side of its first question. The view holds the chats of
+a window in memory, so a reload of the window forgets them. ish keeps
+each chat on this machine, as `ish chat` does, unless `keep_chats` is
+off, and the history opens a kept chat again. When the server
 asks for a sign-in, the view offers to run `ish remote login` in a
 terminal.
 

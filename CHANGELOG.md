@@ -10,6 +10,22 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Pin a kept chat to keep it at the top of the list, and delete a kept
+  chat you no longer want. A pinned chat lists first, and ish never
+  drops it for its age or its count. A delete asks first, because
+  nothing brings the chat back, and a delete of the open chat starts a
+  new chat. In the chat of the terminal, `p` and `d` act on the list of
+  `ctrl+l`, and Enter opens a chat. In the Chat view of the window, each
+  kept chat has a menu: a right click, the context-menu key,
+  `shift+F10`, or its `⋯` button opens it. The command palette pins and
+  deletes the chat that shows. The `chats` tool of `ish mcp` takes an
+  `action` of `pin`, `unpin`, or `delete`, and its entries name
+  `pinned`. `/chats` marks a pinned chat. An earlier release reads a
+  pinned chat, and ignores the pin. An unpin counts as an update, so
+  ish keeps the chat for 90 days more. ish 0.21.0 drops a pinned chat
+  past its age or its count, and clears a pin as it keeps a turn. After
+  the update, restart every ish on the machine, `ish mcp` too.
+
 - `ish gui -v` logs the steps of the window, and `-vv` every detail.
 - The Chat view of the window hides and shows the list of the kept chats
   and the panel of the sources, so the chat alone can take the width. A
@@ -37,6 +53,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A command of the command palette of the window that runs as a task,
+  such as Open a tree, ran with no place on the page. A notice or a
+  dialog that it showed failed. Each command now runs in the page.
 - With `-vv`, the log names each config file once, and again only when its options change. A refresh reads the file beside each tree again, and the log named it on every read.
 - Copy below an answer in the Chat view, Copy path (`y`) in Search,
   and the copy of the update command no longer close the desktop window

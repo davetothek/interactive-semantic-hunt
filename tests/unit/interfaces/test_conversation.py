@@ -16,6 +16,7 @@ from ish.domain.chunk import Chunk
 from ish.interfaces.conversation import (
     AGAIN,
     CHAT_COMMANDS,
+    DELETE_WHILE_REPLYING,
     LABELS,
     MAY_HAVE_CHANGED,
     MODELS,
@@ -713,3 +714,67 @@ class TestHelpLines:
             "  /export [md|json] [PATH]\n"
             "               write the chat with the path and lines of its sources\n"
         )
+
+
+class TestADeleteOfTheOpenChat:
+    """Each window deletes a kept chat through the conversation, alike."""
+
+    def test_the_open_chat_goes_and_a_new_chat_takes_its_place(self, tmp_path) -> None:
+        from ish.adapters.chat_store import ChatFolder
+
+        store = ChatFolder(tmp_path / "chats")
+        session = Session()
+        session.chat_store = lambda: store
+        conversation = Conversation(session)
+        conversation.reply("why")
+        gone = conversation.chat.id
+        assert conversation.delete_chat(gone) is True
+        assert store.load(gone) is None
+        assert conversation.chat.id != gone
+        assert conversation.chat.turns == ()
+        # The next question starts a chat of its own, and keeps no turn of
+        # the chat that went.
+        conversation.reply("and now?")
+        (kept,) = store.chats()
+        assert [t.question for t in kept.turns] == ["and now?"]
+
+    def test_the_open_chat_that_replies_is_not_deleted(self, tmp_path) -> None:
+        """A reply that ends after the delete kept the chat again."""
+        from ish.adapters.chat_store import ChatFolder
+
+        store = ChatFolder(tmp_path / "chats")
+        session = Session()
+        session.chat_store = lambda: store
+        conversation = Conversation(session)
+        conversation.reply("why")
+        open_id = conversation.chat.id
+        refused: list[str] = []
+        answer = session.ask
+
+        def deleting(question: str, **kw):
+            try:
+                conversation.delete_chat(open_id)
+            except ValueError as exc:
+                refused.append(str(exc))
+            return answer(question, **kw)
+
+        session.ask = deleting
+        conversation.reply("and then?")
+        assert refused == [DELETE_WHILE_REPLYING]
+        assert len(store.load(open_id).turns) == 2
+        # The reply has ended, so the delete goes through now.
+        assert conversation.delete_chat(open_id) is True
+
+    def test_another_chat_goes_and_the_open_chat_stays(self, tmp_path) -> None:
+        from ish.adapters.chat_store import ChatFolder
+
+        store = ChatFolder(tmp_path / "chats", clock=lambda: 2.0)
+        store.save(StoredChat("other", "/tree", 1.0, 2.0, (StoredTurn("Q", "A", "A"),)))
+        session = Session()
+        session.chat_store = lambda: store
+        conversation = Conversation(session)
+        conversation.reply("why")
+        open_id = conversation.chat.id
+        assert conversation.delete_chat("other") is False
+        assert conversation.chat.id == open_id
+        assert [c.id for c in store.chats()] == [open_id]

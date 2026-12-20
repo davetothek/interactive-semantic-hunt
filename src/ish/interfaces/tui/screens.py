@@ -1,13 +1,18 @@
-"""The two screens over a window of the TUI: its keys, and its settings.
+"""The screens over a window of the TUI: its keys, its settings, and the kept chats.
 
 F1, and ``?`` in the normal mode of Vim, show each key of the window.
 F2 shows the options of the TUI. A change writes one option to the
 config file of the user. When a source above that file sets the option,
 the screen names the source and writes nothing, because the next start
 would not read the value.
+
+``ctrl+l`` in the chat shows the chats kept of the tree. Enter opens the
+marked chat, ``p`` pins it or unpins it, and ``d`` deletes it after the
+person confirms with ``y``. The screen changes a chat through the
+functions that the chat gives it, and decides nothing of its own.
 """
 
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import ClassVar
 
@@ -19,6 +24,8 @@ from textual.content import Content
 from textual.screen import ModalScreen
 from textual.widgets import OptionList, Static
 from textual.widgets.option_list import Option
+
+from ish.application.ports.chat_store import StoredChat
 
 SCREEN_CSS = """
 {name} {{
@@ -207,3 +214,160 @@ class SettingsScreen(OverScreen):
             return
         choice.value = value
         listed.replace_option_prompt_at_index(index, choice.line())
+
+
+class ConfirmScreen(ModalScreen[bool]):
+    """A question that ``y`` answers yes. Any other key answers no."""
+
+    DEFAULT_CSS = SCREEN_CSS.format(name="ConfirmScreen")
+
+    def __init__(self, title: str, text: str) -> None:
+        super().__init__()
+        self.title_text = title
+        self.text = text
+
+    def compose(self) -> ComposeResult:
+        with Vertical() as box:
+            box.border_title = self.title_text
+            box.border_subtitle = "y yes · any other key no"
+            yield Static(Content(self.text), id="question-text")
+
+    def on_key(self, event: events.Key) -> None:
+        event.stop()
+        self.dismiss(event.character == "y")
+
+
+class ChatsScreen(OverScreen):
+    """The chats kept of a tree: open one, pin or unpin it, or delete it.
+
+    *listed* reads the chats again, the pinned ones first. *pin* pins a
+    chat or unpins it. *delete* deletes it, and *opened* opens it, after
+    the screen closes. *line* gives the line of a chat. A change that
+    fails raises ``ValueError`` or ``OSError``, and the screen shows
+    why. Under the keymap ``vim``, the key bar names ``j`` and ``k``.
+    """
+
+    DEFAULT_CSS = (
+        SCREEN_CSS.format(name="ChatsScreen")
+        + """
+    ChatsScreen > Vertical { width: 96; }
+    ChatsScreen OptionList, ChatsScreen OptionList:focus {
+        height: auto;
+        max-height: 20;
+        border: none;
+        padding: 0;
+        background: $background;
+        background-tint: $background 0%;
+    }
+    """
+    )
+
+    BINDINGS: ClassVar = [
+        Binding("escape,q", "close", "Close"),
+        Binding("j,ctrl+j", "cursor(1)", "Next chat"),
+        Binding("k,ctrl+k", "cursor(-1)", "Previous chat"),
+        Binding("p", "pin", "Pin a chat"),
+        Binding("d", "delete", "Delete a chat"),
+    ]
+
+    def __init__(
+        self,
+        listed: Callable[[], list[StoredChat]],
+        *,
+        line: Callable[[StoredChat], str],
+        pin: Callable[[StoredChat], StoredChat],
+        delete: Callable[[StoredChat], Awaitable[None]],
+        opened: Callable[[StoredChat], Awaitable[None]],
+        warning: str,
+        vim: bool = False,
+    ) -> None:
+        super().__init__()
+        self._listed = listed
+        self._line = line
+        self._pin = pin
+        self._delete = delete
+        self._opened = opened
+        self._warning = warning
+        self.vim = vim
+        self.chats: list[StoredChat] = []
+
+    def compose(self) -> ComposeResult:
+        move = "j/k" if self.vim else "↑↓"
+        with Vertical() as box:
+            box.border_title = "Kept chats"
+            box.border_subtitle = (
+                f"{move} move · ↵ open · p pin or unpin · d delete · esc close"
+            )
+            yield OptionList(id="kept-chats")
+
+    def on_mount(self) -> None:
+        self.show(None)
+        self.query_one(OptionList).focus()
+
+    def show(self, marked: str | None) -> None:
+        """Read the chats again, and mark the chat *marked*, else the first."""
+        self.chats = self._listed()
+        if not self.chats:
+            self.dismiss()
+            return
+        listed = self.query_one(OptionList)
+        listed.clear_options()
+        listed.add_options(Option(Content(self._line(c))) for c in self.chats)
+        ids = [c.id for c in self.chats]
+        listed.highlighted = ids.index(marked) if marked in ids else 0
+
+    def marked(self) -> StoredChat:
+        """Return the marked chat."""
+        return self.chats[self.query_one(OptionList).highlighted or 0]
+
+    def action_close(self) -> None:
+        self.dismiss()
+
+    def action_cursor(self, step: int) -> None:
+        """Mark the chat *step* rows on, as the arrows do."""
+        listed = self.query_one(OptionList)
+        at = (listed.highlighted or 0) + step
+        listed.highlighted = max(0, min(listed.option_count - 1, at))
+
+    async def on_option_list_option_selected(
+        self, event: OptionList.OptionSelected
+    ) -> None:
+        event.stop()
+        chosen = self.marked()
+        self.dismiss()
+        await self._opened(chosen)
+
+    def action_pin(self) -> None:
+        """Pin the marked chat, or unpin it, and list the chats again."""
+        chosen = self.marked()
+        try:
+            changed = self._pin(chosen)
+        except (ValueError, OSError) as exc:
+            self.notify(str(exc), severity="error", markup=False)
+            return
+        said = "pinned" if changed.pinned else "unpinned"
+        self.notify(f"The chat is {said}: {changed.name}", markup=False)
+        self.show(chosen.id)
+
+    def action_delete(self) -> None:
+        """Ask whether to delete the marked chat, and delete it on ``y``."""
+        chosen = self.marked()
+
+        async def answered(yes: bool | None) -> None:
+            if not yes:
+                return
+            try:
+                await self._delete(chosen)
+            except (ValueError, OSError) as exc:
+                self.notify(str(exc), severity="error", markup=False)
+                return
+            self.notify(f"The chat is deleted: {chosen.name}", markup=False)
+            # Mark the chat below the deleted one, else the one above it.
+            at = self.chats.index(chosen)
+            rest = self.chats[at + 1 :] + self.chats[:at][::-1]
+            self.show(rest[0].id if rest else None)
+
+        self.app.push_screen(
+            ConfirmScreen("Delete a chat", f"{chosen.name}\n\n{self._warning}"),
+            answered,
+        )

@@ -22,8 +22,14 @@ no file that a call names. ``/new``, ``/chats``, and ``/resume`` are no
 commands of the tool either: a call with no ``chat`` starts a chat, the
 ``chats`` tool lists them, and a call with the id of a kept chat goes on
 with it.
+
+``Chats.kept()`` answers the ``chats`` tool: it lists the chats this
+machine kept, gives one in full, or pins, unpins, or deletes one through
+``chat_log``. A deleted chat that the host held open is open no more, so
+a later turn of its id fails and writes no file again.
 """
 
+import json
 import threading
 import uuid
 from collections.abc import Mapping
@@ -34,6 +40,7 @@ from ish.application.answer import Answer, AnswerStep, Reason
 from ish.application.chat import Chat, Models, Reading, Turn
 from ish.application.ports.chat_store import StoredChat
 from ish.domain.chunk import Chunk
+from ish.interfaces import chat_log
 from ish.interfaces.conversation import (
     NEW,
     REPLACING,
@@ -85,6 +92,11 @@ NO_EXPORT = (
     "The chat tool takes no /export. Read the chat in full with the 'chats' "
     "tool and its 'chat', and write it where you want."
 )
+
+
+# The changes of a kept chat that the 'action' argument of the 'chats'
+# tool names.
+ACTIONS = ("pin", "unpin", "delete")
 
 
 @dataclass(frozen=True, slots=True)
@@ -224,6 +236,34 @@ class Chats:
         """Forget every chat."""
         with self._lock:
             self._held.clear()
+
+    def kept(self, session: Session, arguments: Mapping[str, Any]) -> str:
+        """Answer the ``chats`` tool on *session*, as JSON.
+
+        With no ``action``, list the chats this machine kept of the place,
+        or give the one that ``chat`` names in full. ``pin`` and ``unpin``
+        give ``chat`` and ``pinned``. ``delete`` gives ``chat`` and
+        ``deleted``, and lets go of the chat when the host held it open.
+        Raise ``ValueError`` for an unknown action, an action with no
+        ``chat``, and a chat that the place did not keep.
+        """
+        named = str(arguments.get("chat") or "").strip()
+        action = str(arguments.get("action") or "").strip()
+        if not action:
+            return json.dumps(chat_log.listing(session, named), ensure_ascii=False)
+        if action not in ACTIONS:
+            raise ValueError(
+                f"{action} is no action of 'chats'. Use one of: {', '.join(ACTIONS)}."
+            )
+        if not named:
+            raise ValueError(f"'{action}' needs the 'chat' to change.")
+        if action == "delete":
+            chat_log.delete_chat(session, named)
+            with self._lock:
+                self._held.pop(named, None)
+            return json.dumps({"chat": named, "deleted": True})
+        change = chat_log.pin_chat if action == "pin" else chat_log.unpin_chat
+        return json.dumps({"chat": named, "pinned": change(session, named).pinned})
 
     def turn(
         self,

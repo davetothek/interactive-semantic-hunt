@@ -40,7 +40,8 @@ class StoredChat:
 
     *place* is the path of a tree, or the URL of a server. *title* is the
     short title that the rerank model wrote, or empty. A chat kept before
-    titles has none.
+    titles has none. *pinned* is True for a chat that a person pinned: it
+    lists first, and the store never drops it for its age or its count.
     """
 
     id: str
@@ -49,6 +50,7 @@ class StoredChat:
     updated: float
     turns: tuple[StoredTurn, ...] = ()
     title: str = ""
+    pinned: bool = False
 
     @property
     def name(self) -> str:
@@ -63,7 +65,10 @@ class ChatStore(Protocol):
     """Contract for keeping the chats of a user."""
 
     def save(self, chat: StoredChat) -> None:
-        """Keep *chat* in place of the chat with its id, and drop the oldest."""
+        """Keep *chat* in place of the chat with its id, and drop the oldest.
+
+        Drop no pinned chat.
+        """
         ...
 
     def chats(self) -> list[StoredChat]:

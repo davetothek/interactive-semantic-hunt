@@ -560,6 +560,8 @@ class TestOnlyQueryScopeIsOverridable:
             "chat",
             "more",
             "command",
+            # The chats tool: pin, unpin, or delete a kept chat.
+            "action",
         }
         assert self._properties(tools) <= allowed
 

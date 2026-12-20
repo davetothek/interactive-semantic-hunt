@@ -4,12 +4,15 @@ import * as vm from "node:vm";
 
 import {
   bodyOf,
+  CHAT_ACTIONS_AFTER,
   ChatBook,
+  chatActionAdvice,
   chatIsGone,
   filterArgs,
   filtersLine,
   MAX_KEPT,
   needsLogin,
+  parseChanged,
   parseKept,
   parseKeptTurns,
   parseListing,
@@ -406,15 +409,15 @@ test("a source of a server opens its copy, and never its page", () => {
 test("the chats tool lists each kept chat, and drops what is no chat", () => {
   const reply = JSON.stringify({
     chats: [
-      { chat: "abc", title: "How does it boot?", questions: 2, updated: 1700000000 },
+      { chat: "abc", title: "How does it boot?", questions: 2, updated: 1700000000, pinned: true },
       { chat: "def", title: "Watchdog" },
       { title: "no id" },
       "not a chat",
     ],
   });
   assert.deepEqual(parseKept(reply), [
-    { chat: "abc", title: "How does it boot?", questions: 2, updated: 1700000000 },
-    { chat: "def", title: "Watchdog", questions: 0, updated: 0 },
+    { chat: "abc", title: "How does it boot?", questions: 2, updated: 1700000000, pinned: true },
+    { chat: "def", title: "Watchdog", questions: 0, updated: 0, pinned: false },
   ]);
   assert.deepEqual(parseKept("not json"), []);
   assert.deepEqual(parseKept(JSON.stringify({ chats: "x" })), []);
@@ -433,6 +436,31 @@ test("a kept chat in full gives each question and its answer", () => {
   ]);
   assert.deepEqual(parseKeptTurns("{"), []);
   assert.deepEqual(parseKeptTurns("{}"), []);
+});
+
+test("the reply of a change of a kept chat says what changed, and an older ish says nothing", () => {
+  assert.deepEqual(parseChanged(JSON.stringify({ chat: "abc", pinned: true })), { pinned: true });
+  assert.deepEqual(parseChanged(JSON.stringify({ chat: "abc", pinned: false })), { pinned: false });
+  assert.deepEqual(parseChanged(JSON.stringify({ chat: "abc", deleted: true })), { deleted: true });
+  // An older ish ignores the action, and lists the chats.
+  assert.equal(parseChanged(JSON.stringify({ chats: [] })), undefined);
+  assert.equal(parseChanged("null"), undefined);
+  assert.equal(parseChanged("not json"), undefined);
+  assert.match(chatActionAdvice(), new RegExp(`newer than ${CHAT_ACTIONS_AFTER.replace(/\./g, "\\.")}`));
+});
+
+test("a deleted chat goes from the book, and the view shows no chat when it was in view", () => {
+  const book = new ChatBook();
+  const first = { root: "/srv/fw", local: true, chat: "abc", turns: [], started: 0 };
+  const second = { root: "/srv/fw", local: true, chat: "def", turns: [], started: 1 };
+  book.adopt(first);
+  book.adopt(second);
+  assert.equal(book.forget("abc"), false);
+  assert.equal(book.current, second);
+  assert.equal(book.find("abc"), undefined);
+  assert.equal(book.forget("def"), true);
+  assert.equal(book.current, undefined);
+  assert.equal(book.find("def"), undefined);
 });
 
 test("a kept chat read again is shown, and found by its id", () => {

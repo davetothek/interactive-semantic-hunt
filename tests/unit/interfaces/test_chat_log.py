@@ -134,6 +134,7 @@ class TestKept:
                     "questions": 2,
                     "started": 0.0,
                     "updated": 2.0,
+                    "pinned": False,
                 }
             ]
         }
@@ -626,3 +627,210 @@ class TestATitleForAWindowThatClosed:
         )
         assert store.load("abc").title == "T"
         assert "No window showed the title of the chat" in caplog.text
+
+
+class TestPinAndDeleteAKeptChat:
+    """chat_log alone pins, unpins, and deletes a kept chat, for every front end."""
+
+    def test_a_pinned_chat_lists_first_and_keeps_its_time(self, tmp_path: Path) -> None:
+        store = ChatFolder(tmp_path, clock=lambda: 9.0)
+        for chat_id, updated in (("a", 1.0), ("b", 2.0), ("c", 3.0)):
+            store.save(stored(chat_id, updated=updated))
+        session = Session(store)
+        pinned = chat_log.pin_chat(session, "a")
+        assert (pinned.pinned, pinned.updated) == (True, 1.0)
+        assert [c.id for c in chat_log.kept(session)] == ["a", "c", "b"]
+        listed = chat_log.listing(session)["chats"]
+        assert [(c["chat"], c["pinned"]) for c in listed] == [
+            ("a", True),
+            ("c", False),
+            ("b", False),
+        ]
+        assert chat_log.listing(session, "a")["pinned"] is True
+        assert "pinned  Q1" in chat_log.summary(store.load("a"))
+        assert chat_log.unpin_chat(session, "a", clock=lambda: 4.0).pinned is False
+        # An unpinned chat is updated at the unpin, so it lists first.
+        assert [c.id for c in chat_log.kept(session)] == ["a", "c", "b"]
+        assert "pinned" not in chat_log.summary(store.load("a"))
+
+    def test_a_delete_removes_the_file_and_returns_the_chat(
+        self, tmp_path: Path
+    ) -> None:
+        store = ChatFolder(tmp_path, clock=lambda: 9.0)
+        store.save(stored("a"))
+        session = Session(store)
+        assert chat_log.delete_chat(session, "a").id == "a"
+        assert not (tmp_path / "a.json").exists()
+        assert chat_log.kept(session) == []
+
+    @pytest.mark.parametrize(
+        "change", [chat_log.pin_chat, chat_log.unpin_chat, chat_log.delete_chat]
+    )
+    def test_only_a_kept_chat_of_the_place_changes(
+        self, tmp_path: Path, change
+    ) -> None:
+        store = ChatFolder(tmp_path, clock=lambda: 9.0)
+        store.save(stored("there", place="/other"))
+        store.save(StoredChat("empty", "/tree", 0.0, 1.0))
+        session = Session(store)
+        for chat_id in ("gone", "there", "empty"):
+            with pytest.raises(ValueError, match=f"No chat '{chat_id}'"):
+                change(session, chat_id)
+        assert (tmp_path / "there.json").exists()
+        with pytest.raises(ValueError, match="keep_chats is off"):
+            change(Session(None), "there")
+
+    def test_a_turn_keeps_a_pin_that_a_person_set_while_the_chat_ran(
+        self, tmp_path: Path
+    ) -> None:
+        store = ChatFolder(tmp_path, clock=lambda: 9.0)
+        session = Session(store)
+        keep = chat_log.recorder(session, clock=lambda: 5.0)
+        keep("abc", (turn(),))
+        chat_log.pin_chat(session, "abc")
+        keep("abc", (turn(), turn("And then?")))
+        assert store.load("abc").pinned is True
+        chat_log.unpin_chat(session, "abc")
+        keep("abc", (turn(), turn("And then?"), turn("Why?")))
+        assert store.load("abc").pinned is False
+
+    def test_a_kept_chat_that_goes_on_keeps_its_pin(self, tmp_path: Path) -> None:
+        store = ChatFolder(tmp_path, clock=lambda: 9.0)
+        store.save(replace(stored("abc"), pinned=True))
+        chat_log.recorder(Session(store), clock=lambda: 5.0)("abc", (turn(),))
+        kept = store.load("abc")
+        assert (kept.pinned, len(kept.turns)) == (True, 3)
+
+    def test_a_turn_after_a_delete_by_another_writer_keeps_the_chat_again(
+        self, tmp_path: Path
+    ) -> None:
+        store = ChatFolder(tmp_path, clock=lambda: 9.0)
+        session = Session(store)
+        keep = chat_log.recorder(session, clock=lambda: 5.0)
+        keep("abc", (turn(),))
+        store.delete("abc")
+        keep("abc", (turn(), turn("And then?")))
+        kept = store.load("abc")
+        assert (kept.pinned, len(kept.turns)) == (False, 2)
+
+
+class TestATitleLandsNowhereAfterADelete:
+    """A title on its way wrote the file of a deleted chat again."""
+
+    def test_the_title_of_a_deleted_chat_writes_no_file(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        store = ChatFolder(tmp_path, clock=lambda: 9.0)
+        session = Session(store)
+        works: list = []
+        landed: list[str] = []
+        monkeypatch.setattr(chat_log, "_spawn", works.append)
+        keep = chat_log.recorder(
+            session,
+            clock=lambda: 5.0,
+            title=Titles("Late"),
+            on_title=lambda _id, title: landed.append(title),
+        )
+        keep("gone1", (turn(),))
+        chat_log.delete_chat(session, "gone1")
+        [work] = works
+        work()
+        assert store.load("gone1") is None
+        assert landed == []
+
+
+class TestContinueGoesOnWithTheChatUpdatedLast:
+    """--continue and the c key opened a pinned chat, not the last one asked."""
+
+    def test_a_pinned_older_chat_is_not_the_last(self, tmp_path: Path) -> None:
+        store = ChatFolder(tmp_path, clock=lambda: 9.0)
+        store.save(replace(stored("old", updated=1.0), pinned=True))
+        store.save(stored("new", updated=2.0))
+        session = Session(store)
+        assert chat_log.kept(session)[0].id == "old"
+        assert chat_log.last(session).id == "new"
+        assert chat_log.last(Session(None)) is None
+
+
+class TestAnUnpinKeepsAnOldChat:
+    """An unpin saved the chat, and the save dropped a pinned chat past its age."""
+
+    def test_an_unpinned_chat_is_updated_now_and_stays(self, tmp_path: Path) -> None:
+        from ish.adapters.chat_store.file import DAY
+
+        now = 100 * DAY
+        store = ChatFolder(tmp_path, clock=lambda: now, max_days=90)
+        store.save(replace(stored("old", updated=1.0), pinned=True))
+        store.save(stored("other", updated=now - DAY))
+        session = Session(store)
+        unpinned = chat_log.unpin_chat(session, "old", clock=lambda: now)
+        assert (unpinned.pinned, unpinned.updated) == (False, now)
+        assert store.load("old") is not None
+        assert [c.id for c in chat_log.kept(session)] == ["old", "other"]
+
+    def test_switch_pin_pins_and_unpins(self, tmp_path: Path) -> None:
+        store = ChatFolder(tmp_path, clock=lambda: 9.0)
+        store.save(stored("a"))
+        session = Session(store)
+        pinned = chat_log.switch_pin(session, store.load("a"))
+        assert pinned.pinned
+        assert not chat_log.switch_pin(session, pinned).pinned
+
+
+class TestAFileOfAnotherId:
+    """A file copied by hand holds a chat whose id is not its file name."""
+
+    def test_a_pin_and_a_delete_say_so(self, tmp_path: Path) -> None:
+        store = ChatFolder(tmp_path, clock=lambda: 9.0)
+        store.save(stored("a"))
+        (tmp_path / "copy.json").write_text((tmp_path / "a.json").read_text())
+        session = Session(store)
+        for change in (chat_log.pin_chat, chat_log.delete_chat):
+            with pytest.raises(ValueError, match="holds the chat 'a'"):
+                change(session, "copy")
+        assert (tmp_path / "copy.json").exists()
+
+
+class TestATitleDuringADelete:
+    """A delete from another thread while the title read or wrote the chat.
+
+    The delete landed between the check of the title and its write, and
+    the title brought the file back.
+    """
+
+    # How long the thread of the title gives the delete to run. With the
+    # lock, the delete waits for the title, and the join runs out.
+    WAIT = 0.2
+
+    @pytest.mark.parametrize("step", ["load", "save"])
+    def test_the_file_stays_deleted(self, tmp_path: Path, monkeypatch, step) -> None:
+        store = ChatFolder(tmp_path, clock=lambda: 9.0)
+        session = Session(store)
+        works: list = []
+        monkeypatch.setattr(chat_log, "_spawn", works.append)
+        keep = chat_log.recorder(session, clock=lambda: 5.0, title=Titles("Late"))
+        chat_id = f"race-{step}"
+        keep(chat_id, (turn(),))
+        real = getattr(store, step)
+        deleters: list[threading.Thread] = []
+
+        def hooked(*args):
+            # The person deletes the chat as the thread of the title reads
+            # or writes it, from a thread of their own.
+            if threading.current_thread().name == "title" and not deleters:
+                deleter = threading.Thread(
+                    target=chat_log.delete_chat, args=(session, chat_id)
+                )
+                deleters.append(deleter)
+                deleter.start()
+                deleter.join(self.WAIT)
+            return real(*args)
+
+        monkeypatch.setattr(store, step, hooked)
+        [work] = works
+        title = threading.Thread(target=work, name="title")
+        title.start()
+        title.join()
+        [deleter] = deleters
+        deleter.join()
+        assert ChatFolder(tmp_path).load(chat_id) is None

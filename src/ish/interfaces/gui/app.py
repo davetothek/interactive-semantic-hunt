@@ -830,6 +830,7 @@ class Window:
                 words="ask question",
                 focus=True,
             ),
+            *self.chat_view.chat_actions(),
         ]
         actions += [
             Action(

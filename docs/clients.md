@@ -171,7 +171,11 @@ opens the file with the lines of the source marked. Under each reply,
 the view names the steps of the answer, its time, model, and cost, and
 the sources, the cited ones first. The text box completes the commands
 of [Steer a question](usage.md#steer-a-question), and a Stop button
-ends an answer. `Ask ish about this` in the context menu of the editor
+ends an answer. The history lists the chats ish kept of the tree, the
+pinned ones first. The buttons of a row pin a chat or unpin it, and
+delete it after a dialog asks, through the `action` of the `chats`
+tool. A deleted chat that the view shows goes, and the next question
+starts a new chat. `Ask ish about this` in the context menu of the editor
 quotes the selection in the text box. It needs `ish-mcp` on PATH,
 and `ish` for a question, like the Neovim client, and
 [its README](https://github.com/davetothek/interactive-semantic-hunt/blob/main/contrib/vscode/README.md) says how to build, install, and
@@ -254,6 +258,27 @@ tool, and write it where you want: the server writes no file that a
 call names. `/new`, `/chats`, and `/resume` are no commands of the tool
 either. A call with no `chat` starts a chat, the `chats` tool lists
 them, and a call with the id of a kept chat goes on with it.
+
+`chats` lists the chats this machine kept of a tree, the pinned ones
+first. Each entry has `chat`, `title`, `questions`, `started`,
+`updated`, and `pinned`. With `chat`, the reply is that chat in full,
+with `pinned` and its `turns`. With `chat` and `action`, the call
+changes that chat:
+
+| `action` | what the call does | reply |
+|---|---|---|
+| `pin` | pin a chat: it lists first, and ish never drops it for its age or its count | `{"chat": ID, "pinned": true}` |
+| `unpin` | unpin a chat | `{"chat": ID, "pinned": false}` |
+| `delete` | delete a chat from this machine. Nothing can undo it, so ask the person first. A chat of this id that the server held open is open no more | `{"chat": ID, "deleted": true}` |
+
+An `action` with no `chat`, an unknown `action`, and the id of a chat
+that this tree did not keep fail the call. An ish of 0.21.0 or older
+ignores `action` and lists the chats, so a client that finds no
+`pinned` or `deleted` in the reply says that ish needs an update. A pin
+of a chat is not `/pin N` of the `chat` tool, which pins a source of an
+answer. Only a server on stdio offers `chats`, as it offers `chat`.
+A delete does not reach a chat that another running front end holds
+open, and that front end writes the chat back with its next turn.
 
 `/retry`, `/edit`, `/more`, `/pin`, `/unpin`, `/why`, and `/fork` need
 the `chat`. `/pin` and `/unpin` can come with a `question`, as a

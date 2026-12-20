@@ -3,6 +3,7 @@
 import json
 import os
 import stat
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -131,7 +132,7 @@ class TestChatFolder:
         folder.delete("abc")
         assert folder.chats() == []
 
-    @pytest.mark.parametrize("bad", ["../escape", "a/b", "", "x" * 65])
+    @pytest.mark.parametrize("bad", ["../escape", "a/b", "", "x" * 65, "abc\n"])
     def test_an_id_that_could_name_another_file_is_no_id(
         self, tmp_path: Path, bad: str
     ) -> None:
@@ -185,3 +186,46 @@ class TestTheTitleOfAChat:
         raw = json.loads(path.read_text()) | {"later": 1}
         path.write_text(json.dumps(raw))
         assert folder.load("abc") == chat("abc", 2.0)
+
+
+class TestAPinnedChat:
+    """A file keeps the pin of its chat. A pinned chat never goes."""
+
+    def test_a_pin_is_kept_and_read_again(self, tmp_path: Path) -> None:
+        folder = ChatFolder(tmp_path, clock=lambda: 2.0)
+        pinned = StoredChat("abc", "/tree", 1.0, 2.0, (TURN,), pinned=True)
+        folder.save(pinned)
+        assert folder.load("abc") == pinned
+        assert json.loads((tmp_path / "abc.json").read_text())["pinned"] is True
+
+    def test_a_file_kept_before_pins_reads_as_not_pinned(self, tmp_path: Path) -> None:
+        folder = ChatFolder(tmp_path, clock=lambda: 2.0)
+        folder.save(chat("abc", 2.0))
+        path = tmp_path / "abc.json"
+        raw = json.loads(path.read_text())
+        del raw["pinned"]
+        path.write_text(json.dumps(raw))
+        assert folder.load("abc").pinned is False
+
+    def test_a_pin_that_is_no_true_reads_as_not_pinned(self, tmp_path: Path) -> None:
+        folder = ChatFolder(tmp_path, clock=lambda: 2.0)
+        folder.save(chat("abc", 2.0))
+        path = tmp_path / "abc.json"
+        path.write_text(json.dumps(json.loads(path.read_text()) | {"pinned": "yes"}))
+        assert folder.load("abc").pinned is False
+
+    def test_past_the_count_a_pinned_chat_stays_and_counts_for_none(
+        self, tmp_path: Path
+    ) -> None:
+        folder = ChatFolder(tmp_path, clock=lambda: 10.0, max_chats=2)
+        folder.save(replace(chat("kept", 1.0), pinned=True))
+        for number in range(3):
+            folder.save(chat(f"c{number}", float(number + 2)))
+        assert [c.id for c in folder.chats()] == ["c2", "c1", "kept"]
+
+    def test_past_the_days_a_pinned_chat_stays(self, tmp_path: Path) -> None:
+        now = 100 * DAY
+        folder = ChatFolder(tmp_path, clock=lambda: now, max_days=90)
+        folder.save(replace(chat("old", now - 91 * DAY), pinned=True))
+        folder.save(chat("new", now - 89 * DAY))
+        assert [c.id for c in folder.chats()] == ["new", "old"]
