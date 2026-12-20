@@ -81,6 +81,7 @@ from ish.interfaces.conversation import (
     first_mark,
     forked_line,
     kept_chunk,
+    kept_opening,
     picked,
     read_kept,
     retried_question,
@@ -104,7 +105,7 @@ from ish.interfaces.gui.home import (
 )
 from ish.interfaces.gui.palette import COMMANDS as COMMAND_GROUP
 from ish.interfaces.gui.palette import OPEN_KEY, Action
-from ish.interfaces.gui.theme import CODE_CLASS
+from ish.interfaces.gui.theme import CODE_CLASS, CODE_PANE
 from ish.interfaces.results import lines_of
 from ish.interfaces.worker import DaemonWorker
 
@@ -1699,9 +1700,11 @@ class ChatView:
         A source of a kept chat shows its lines read again, through
         ``read_kept()``, below a line that says so, or why none show. It
         offers no Open button when no lines show, as for a path outside
-        the tree.
+        the tree. Its Open goes through ``kept_opening()``, which opens
+        the lines read again, because a kept chat keeps no text.
         """
         chunk = listed.chunk
+        home = self.home
         if shown.kept:
             found = self._kept_texts.get(listed.key)
             if found is None:
@@ -1717,17 +1720,28 @@ class ChatView:
             if not found.read:
                 ui.label(found.text).classes("text-xs ish-kept-gone").mark("kept-gone")
                 return
-            code = self.home.code_html(found.chunk, found.text)
+            code = home.code_html(found.chunk, found.text)
+            read = found
+
+            def open_it() -> None:
+                home.open_at(kept_opening(home.source, read))
+
         else:
-            code = self.home.source_html(chunk)
+            code = home.source_html(chunk)
+
+            def open_it() -> None:
+                home.open_in_editor(chunk)
+
         self.source_preview = (
-            ui.html(code).classes("w-full ish-source-code").mark("source-preview")
+            ui.html(code)
+            .classes(f"w-full ish-source-code {CODE_PANE}")
+            .mark("source-preview")
         )
         # A click on the button reaches the card too, which selects the
         # source it holds already, and so changes nothing.
-        ui.button(
-            "Open", icon="open_in_new", on_click=lambda: self.home.open_in_editor(chunk)
-        ).props("outline no-caps dense").classes("self-start").mark("open-source")
+        ui.button("Open", icon="open_in_new", on_click=open_it).props(
+            "outline no-caps dense"
+        ).classes("self-start").mark("open-source")
 
     async def _read_kept(self, listed: Listed, shown: Shown) -> None:
         """Read a source of a kept chat on the thread of the lists, once a chat.

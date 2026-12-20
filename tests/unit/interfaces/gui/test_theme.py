@@ -457,7 +457,7 @@ class TestComponents:
         sheet = theme.css()
         hidden = ".ish-search-split.ish-no-preview .q-splitter__before"
         assert f"{hidden} {{ width: 100% !important; }}" in sheet
-        assert ".ish-preview-code .ish-code .hll { display: block; }" in sheet
+        assert "\n.ish-code .hll { display: block; }" in sheet
 
     def test_a_long_file_name_never_covers_its_count(self) -> None:
         sheet = theme.css()
@@ -466,7 +466,66 @@ class TestComponents:
 
     def test_a_long_line_of_the_preview_scrolls_and_never_wraps(self) -> None:
         sheet = theme.css()
-        assert "line-height: 22px; font-size: 13px; white-space: pre;" in sheet
+        assert ".ish-code-pane .ish-code pre { white-space: pre; }" in sheet
+        assert ".ish-preview-code { overflow: auto;" in sheet
+
+
+class TestTheCodeOfAPaneCoversAllThatScrolls:
+    """The background of a code style stopped short in the preview and the cards.
+
+    The block of code was as wide as the pane and as tall as its lines.
+    A line longer than the pane scrolled past the end of the background,
+    and a short source left the rest of a tall pane in the page color.
+    """
+
+    def test_the_block_grows_to_its_longest_line_and_to_the_pane(self) -> None:
+        sheet = theme.css()
+        pane = f".{theme.CODE_PANE}"
+        assert f"{pane} {{ display: flex; flex-direction: column; }}" in sheet
+        assert (
+            f"{pane} > .{theme.CODE_CLASS} {{\n"
+            "  flex: 1 0 auto; width: max-content; min-width: 100%; max-width: none;\n"
+            "}"
+        ) in sheet
+
+    def test_the_padding_of_the_preview_is_inside_the_block(self) -> None:
+        sheet = theme.css()
+        assert ".ish-preview-code { overflow: auto; min-height: 0; }" in sheet
+        assert "line-height: 22px; font-size: 13px; padding: 10px 0;" in sheet
+
+    def test_every_marked_line_spans_the_block(self) -> None:
+        assert f"\n.{theme.CODE_CLASS} .hll {{ display: block; }}" in theme.css()
+
+
+class TestNoCodeStyleWritesARuleForAllCode:
+    """The line numbers took the background of the code style added last.
+
+    Pygments writes the rules of ``span.linenos`` with no selector. Each
+    scheme and each code style added its own, and the last one reached
+    every block of code, so a style such as dracula painted a box behind
+    each line number of every scheme.
+    """
+
+    @staticmethod
+    def _unscoped(sheet: str) -> list[str]:
+        return [
+            line
+            for line in sheet.splitlines()
+            if line.startswith(("span.linenos", "td.linenos"))
+        ]
+
+    def test_the_style_sheet_and_a_code_style_scope_every_rule(self) -> None:
+        assert self._unscoped(theme.css()) == []
+        sheet = theme.code_css("dracula")
+        assert self._unscoped(sheet) == []
+        selector = ".ish-style-dracula.ish-style-dracula.ish-style-dracula"
+        assert all(line.startswith(selector) for line in sheet.splitlines())
+
+    def test_the_line_numbers_keep_their_color_and_room(self) -> None:
+        assert (
+            f".{theme.CODE_CLASS} .linenos {{\n"
+            "  color: var(--ish-muted); padding-left: 5px; padding-right: 1em;\n}"
+        ) in theme.css()
 
     def test_a_row_the_keyboard_reaches_shows_a_ring(self) -> None:
         sheet = theme.css()

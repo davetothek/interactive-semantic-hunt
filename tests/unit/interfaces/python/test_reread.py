@@ -53,6 +53,7 @@ class TestIshRereadsTheFile:
         with Ish(tree, settings=Settings(no_cache=True, git=False)) as session:
             again = session.reread(_named(tree / "gone.py", 1, 2))
         assert again.text is None
+        assert again.path is None
         assert again.reason == "gone.py is gone from the tree."
 
     def test_lines_past_the_end_say_so(self, tree: Path) -> None:
@@ -110,6 +111,7 @@ class TestRemoteIshAsksTheServer:
         session = _remote(monkeypatch, server)
         again = session.reread(_named(SECTION.path, 4, 9, "Clock"))
         assert again.text == "the clock"
+        assert again.path == SECTION.path
         assert again.changed is None
         # One search of that file alone, by the name of the source.
         assert server.calls == [("Clock", 50, r"(^|/)specs/docs/clock\.adoc$")]
@@ -154,6 +156,35 @@ class TestAKeptSourceOutsideTheTreeIsNotRead:
                 again = session.reread(_named(path, 1, 2))
                 assert again.text is None
                 assert again.reason.endswith(" is outside the tree.")
+
+
+class TestAKeptSourceOpensThePathItRead:
+    """Open of a kept source opened a file that the window did not read.
+
+    ``readable()`` takes each ``..`` out of a path before it reads. Open
+    took the path as the kept chat wrote it, and the system follows a
+    link before it takes ``..`` out. With ``lnk`` a link to a folder
+    outside the tree, ``lnk/../secret.py`` read the file of the tree and
+    opened the file beside the target of the link.
+    """
+
+    def test_the_path_that_read_is_the_path_that_opens(
+        self, tree: Path, tmp_path: Path
+    ) -> None:
+        from ish.interfaces.conversation import kept_opening, read_kept
+
+        outside = tmp_path / "outside"
+        (outside / "dir").mkdir(parents=True)
+        (outside / "secret.py").write_text("OUTSIDE = 1\n")
+        (tree / "secret.py").write_text("def inside():\n    pass\n")
+        (tree / "lnk").symlink_to(outside / "dir")
+        kept = _named(tree / "lnk" / ".." / "secret.py", 1, 2, "inside")
+        with Ish(tree, settings=Settings(no_cache=True, git=False)) as session:
+            again = session.reread(kept)
+            found = kept_opening(session, read_kept(session, kept, since=0.0))
+        assert again.text == "def inside():\n    pass\n"
+        assert again.path == tree / "secret.py"
+        assert found.file == tree / "secret.py"
 
 
 class TestATreeOnAServerGivesNoTime:

@@ -51,6 +51,7 @@ from ish.application.ports.chat_store import StoredChat, StoredSource
 from ish.application.progress import EMBED, READ, Progress
 from ish.domain.chunk import Chunk
 from ish.interfaces import chat_log
+from ish.interfaces.copies import Opening
 from ish.interfaces.format import (
     SOURCES_HEADINGS,
     answer_footer,
@@ -483,7 +484,8 @@ class KeptText:
 
     *text* is the lines read again, or why they cannot be read when not
     *read*. *changed* says the file changed after the chat began. *chunk*
-    is the source with the language of its file, which colors the text.
+    is the source with the path that the session read, which opens, and
+    the language of its file, which colors the text.
     """
 
     text: str
@@ -537,10 +539,31 @@ def read_kept(session: Session, chunk: Chunk, since: float) -> KeptText:
     again = session.reread(chunk)
     if again.text is None:
         return KeptText(again.reason, NOT_READ_AGAIN, False, chunk)
-    named = replace(chunk, language=again.language or chunk.language)
+    named = replace(
+        chunk,
+        path=again.path or chunk.path,
+        language=again.language or chunk.language,
+    )
     changed = again.changed is not None and again.changed > since
     note = MAY_HAVE_CHANGED if changed else READ_AGAIN
     return KeptText(again.text, note, True, named, changed)
+
+
+def kept_opening(session: Session, kept: KeptText | None) -> Opening:
+    """Return where a source of a kept chat opens, from what ``read_kept()`` gave.
+
+    The GUI and the chat of the terminal open a source of a kept chat
+    through this function. A kept chat keeps no text, so a source of a
+    server opens from the lines read again. A source of a tree here
+    opens its file. *kept* is None while the lines are read. A source
+    opens only once its lines read, so a path outside the tree never
+    reaches an editor. Otherwise the opening says why nothing opens.
+    """
+    if kept is None:
+        return Opening(missing=READING_AGAIN)
+    if not kept.read:
+        return Opening(missing=kept.text)
+    return session.opening(kept.chunk, kept.text)
 
 
 def pins_line(pins: Sequence[Chunk], files: Files | None = None) -> str:

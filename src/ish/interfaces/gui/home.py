@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 from nicegui import ui
 
 from ish.domain.chunk import Chunk
+from ish.interfaces.copies import Opening
 from ish.interfaces.python.session import Session
 from ish.interfaces.worker import DaemonWorker
 
@@ -193,6 +194,10 @@ class Home(Protocol):
 
     def open_in_editor(self, chunk: Chunk) -> None:
         """Open *chunk* in the editor, or say why it cannot."""
+        ...
+
+    def open_at(self, found: Opening) -> None:
+        """Open the source where *found* says it opens, or say why it cannot."""
         ...
 
     def copy(self, text: str, done: str) -> None:

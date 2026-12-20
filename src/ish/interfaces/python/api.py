@@ -1065,20 +1065,21 @@ class Ish:
             lines = f"{chunk.start_line}-{chunk.end_line}"
             return Reread(None, f"{shown} has no lines {lines} now.")
         changed = None if found.mounted else stamp.mtime_ns / 1e9
-        return Reread(text, changed=changed, language=language)
+        return Reread(text, changed=changed, language=language, path=path)
 
     def opening(self, chunk: Chunk, sent: str | None = None) -> "Opening":
         """Return where *chunk* opens: its file, at its line or in its own program.
 
         A chunk of a tree on a server has no file here, because the root
         of the tree stays empty. Its text, read from the server, opens
-        from a private copy.
+        from a private copy: *sent*, the text a front end read already,
+        or else the text the reader of answers gives.
         """
         from ish.interfaces.copies import opening
 
         if self.files.mount_of(chunk.path) is None:
             return opening(chunk, remote=False)
-        return opening(chunk, remote=True, text=self.text_of(chunk))
+        return opening(chunk, remote=True, text=sent or self.text_of(chunk))
 
     def excerpt(self, chunk: Chunk, query: str = "") -> tuple[str | None, bool]:
         """Return the text of a result, and whether it is the part that matched.

@@ -12,6 +12,7 @@ and ``RemoteIsh`` returns the lines and the JSON that the server writes.
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from ish.application.answer import Answer, AnswerBlock, AnswerCallback
@@ -72,13 +73,16 @@ class Reread:
     *text* is None when the session cannot read them, and *reason* then
     says why. *changed* is the time in seconds when the file last
     changed, or None when the session cannot tell. *language* is the
-    language of the file, which colors the text.
+    language of the file, which colors the text. *path* is the path that
+    the session read, and so the path that opens. It is None when the
+    session read no text.
     """
 
     text: str | None
     reason: str = ""
     changed: float | None = None
     language: str = ""
+    path: Path | None = None
 
 
 @runtime_checkable

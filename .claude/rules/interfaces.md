@@ -221,7 +221,10 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   chat is a file anyone may write, so `Ish.reread()` reads a path of a
   tree the session reads alone, as `readable()` of
   `application/files.py` decides, and a window opens no source it did
-  not read.
+  not read. A window opens a source of a kept chat through
+  `conversation.kept_opening()`, with the lines and the path that
+  `reread()` read. A source of a server has no other text to open, and
+  a path as the chat wrote it can follow a link out of the tree.
 - A chat of a server is kept on this machine. A server over HTTP keeps
   no chat of a client, and offers no `chats` tool.
 - `chat_log.pin_chat()`, `unpin_chat()`, and `delete_chat()` alone change

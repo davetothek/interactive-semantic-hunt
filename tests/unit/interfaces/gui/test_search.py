@@ -15,7 +15,7 @@ from nicegui import ui
 from nicegui.testing.user import User
 
 from ish.domain.chunk import Chunk
-from ish.interfaces.gui import app, search
+from ish.interfaces.gui import app, search, theme
 from ish.interfaces.gui import state as gui_state
 from ish.settings import Settings
 from tests.unit.interfaces.gui.test_app import (
@@ -153,6 +153,19 @@ class TestTheHits:
             content = window.search_view.preview.content
             assert content.count('class="hll"') == 1
             assert '<span class="hll"><span class="linenos">1</span>' in content
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_the_preview_is_a_pane_the_code_fills(self, tmp_path: Path) -> None:
+        """The background of a code style stopped at the width of the pane.
+
+        The block of code was as wide as the pane and as tall as its
+        lines, so a long line and a short source showed past its end.
+        """
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            assert theme.CODE_PANE in window.search_view.preview.classes
 
         simulate(FakeSession(), test, tmp_path)
 

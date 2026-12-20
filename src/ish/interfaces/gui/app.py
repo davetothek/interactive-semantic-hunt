@@ -35,6 +35,7 @@ from ish.interfaces import clipboard, doctor, editor, launcher, updates
 from ish.interfaces import install as installs
 from ish.interfaces import service as services
 from ish.interfaces import setup as setups
+from ish.interfaces.copies import Opening
 from ish.interfaces.format import LEXERS, cut_left
 from ish.interfaces.gui import config, theme
 from ish.interfaces.gui import state as gui_state
@@ -553,7 +554,10 @@ class Window:
 
     def open_in_editor(self, chunk: Chunk) -> None:
         """Open *chunk* where ``opening`` says it opens, or say why it cannot."""
-        found = self.source.opening(chunk, self.source_texts.get(chunk))
+        self.open_at(self.source.opening(chunk, self.source_texts.get(chunk)))
+
+    def open_at(self, found: Opening) -> None:
+        """Open the source where *found* says it opens, or say why it cannot."""
         plan = editor.launch(found, editor=self.editor, terminal=False)
         if plan.file is None:
             ui.notify(plan.reason, type="warning", multi_line=True)

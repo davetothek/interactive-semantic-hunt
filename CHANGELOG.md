@@ -28,6 +28,19 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   panel lists the sources at every width. The line chat, `ish ask`, and
   the window keep their output.
 
+- Open of a source of a kept chat of a server now opens its lines. A
+  kept chat keeps no text. So the Chat view of the window and `ctrl+o`
+  in the chat of the terminal said "The server sent no text of this
+  source". They now open a private copy of the lines read again, from
+  the path that was read.
+
+- The code of the preview of Search and of a source card of Chat now
+  fills its pane. With `gui_code_style` set, a long line scrolled past
+  the end of the background of the code. A short source left the rest
+  of the pane in the color of the page. A code style that colors its
+  line numbers also painted a box behind each line number. Every marked
+  line spans the width of the longest line.
+
 ## 0.22.0 - 2026-12-20
 
 ### Added

@@ -24,6 +24,7 @@ from ish.interfaces.conversation import (
     NO_REASON,
     NOT_READ_AGAIN,
     READ_AGAIN,
+    READING_AGAIN,
     REPLACE,
     TYPES,
     Conversation,
@@ -40,6 +41,7 @@ from ish.interfaces.conversation import (
     forked_line,
     help_lines,
     kept_chunk,
+    kept_opening,
     picked,
     pin,
     read_kept,
@@ -53,6 +55,7 @@ from ish.interfaces.conversation import (
     why,
     without_sources,
 )
+from ish.interfaces.copies import Opening
 from ish.interfaces.python.session import Reach, Reread
 from ish.settings import Settings
 
@@ -557,6 +560,61 @@ class TestASourceOfAKeptChat:
         assert found == KeptText(
             "a.py is gone from the tree.", NOT_READ_AGAIN, False, chunk
         )
+
+
+class Opens:
+    """A session that records what it opens, as ``opening`` of a server does."""
+
+    def __init__(self) -> None:
+        self.opened: list[tuple[Chunk, str | None]] = []
+
+    def opening(self, chunk: Chunk, sent: str | None = None) -> Opening:
+        self.opened.append((chunk, sent))
+        return Opening(Path("/run/copy.py"))
+
+
+class TestAKeptSourceOpensTheLinesReadAgain:
+    """Open of a source of a kept chat of a server said that it sent no text.
+
+    A kept chat keeps no text, and the window gave ``opening`` the text
+    the chat kept, which is none. ``kept_opening`` gives it the lines
+    read again.
+    """
+
+    def test_the_session_opens_the_lines_read_again(self) -> None:
+        session = Opens()
+        chunk = kept_chunk(StoredSource("/tree/a.py", 1, 1, "alpha"))
+        read = KeptText("def alpha():\n", READ_AGAIN, True, chunk)
+        assert kept_opening(session, read) == Opening(Path("/run/copy.py"))
+        assert session.opened == [(chunk, "def alpha():\n")]
+
+    def test_the_path_that_read_is_the_path_that_opens(self) -> None:
+        """Open took the path that the kept chat wrote, not the one read.
+
+        A session takes each ``..`` out before it reads. The system
+        follows a link first, so ``lnk/../a.py`` opened a file out of the
+        tree when ``lnk`` pointed out of it.
+        """
+        kept = kept_chunk(StoredSource("/tree/lnk/../a.py", 1, 1))
+        read = read_kept(
+            Rereading(Reread("x = 1\n", path=Path("/tree/a.py"))), kept, since=0.0
+        )
+        session = Opens()
+        kept_opening(session, read)
+        ((opened, sent),) = session.opened
+        assert (opened.path, sent) == (Path("/tree/a.py"), "x = 1\n")
+
+    def test_a_source_opens_nothing_before_or_without_its_lines(self) -> None:
+        session = Opens()
+        chunk = kept_chunk(StoredSource("/etc/passwd", 1, 1))
+        outside = KeptText(
+            "/etc/passwd is outside the tree.", NOT_READ_AGAIN, False, chunk
+        )
+        assert kept_opening(session, None) == Opening(missing=READING_AGAIN)
+        assert kept_opening(session, outside) == Opening(
+            missing="/etc/passwd is outside the tree."
+        )
+        assert session.opened == []
 
 
 class TestTheCommandsOfAChat:
