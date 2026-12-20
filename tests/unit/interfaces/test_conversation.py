@@ -51,6 +51,7 @@ from ish.interfaces.conversation import (
     taken,
     unpin,
     why,
+    without_sources,
 )
 from ish.interfaces.python.session import Reach, Reread
 from ish.settings import Settings
@@ -778,3 +779,21 @@ class TestADeleteOfTheOpenChat:
         assert conversation.delete_chat("other") is False
         assert conversation.chat.id == open_id
         assert [c.id for c in store.chats()] == [open_id]
+
+
+class TestAKeptAnswerWithoutItsSources:
+    """A window whose panel lists the sources shows a kept answer this way."""
+
+    def test_the_list_goes_and_a_later_section_stays(self) -> None:
+        text = (
+            "# why?\n\nIt resets. [^1]\n\n## Sources\n\n[^1]: boot.md:1-3\n"
+            "    doc · Watchdog\n\n## Follow-up searches\n\n- the timer\n"
+        )
+        shown = without_sources(text)
+        assert shown.startswith("# why?\n\nIt resets. [^1]")
+        assert "boot.md" not in shown
+        assert shown.endswith("## Follow-up searches\n\n- the timer")
+
+    def test_the_closest_sources_go_too(self) -> None:
+        text = "Not covered.\n\n## Closest sources\n\n1. boot.md:1-3\n"
+        assert without_sources(text) == "Not covered."

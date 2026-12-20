@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from rich.segment import Segment
 from textual.containers import Vertical, VerticalScroll
 from textual.content import Content
 from textual.widgets import (
@@ -21,6 +22,7 @@ from textual.widgets import (
     SelectionList,
     Static,
 )
+from textual.widgets.markdown import MarkdownBlock
 
 from ish.application.answer import (
     SEARCHING,
@@ -30,6 +32,7 @@ from ish.application.answer import (
     AnswerStep,
 )
 from ish.application.filters import Filters
+from ish.application.ports.chat_store import StoredChat
 from ish.application.progress import DISCOVER, EMBED, Progress
 from ish.domain.chunk import Chunk
 from ish.domain.location import SlideRange
@@ -39,7 +42,7 @@ from ish.interfaces.editor import EditorError
 from ish.interfaces.palettes import contrast
 from ish.interfaces.python.api import Reach
 from ish.interfaces.python.session import Reread
-from ish.interfaces.tui.chat import ChatApp, CitedParagraph, as_text
+from ish.interfaces.tui.chat import ChatApp, CitedParagraph, as_text, kept_reply
 from ish.interfaces.tui.frame import StatusLine
 from ish.interfaces.tui.source import Source
 from ish.interfaces.tui.theme import READABLE
@@ -49,6 +52,7 @@ from tests.unit.interfaces.tui.fakes import (
     Editor,
     Server,
     Session,
+    _until,
     ask,
     drawn_parts,
     lines,
@@ -56,6 +60,16 @@ from tests.unit.interfaces.tui.fakes import (
     replies,
     unreadable,
 )
+
+
+def drawn_replies(app: ChatApp) -> list[Segment]:
+    """Return each part that holds text, as Textual draws the replies."""
+    drawn = []
+    for reply in app.query(Markdown):
+        for block in reply.query(MarkdownBlock):
+            for y in range(block.size.height):
+                drawn += [s for s in block.render_line(y) if s.text.strip()]
+    return drawn
 
 
 def run(body) -> None:
@@ -1330,7 +1344,7 @@ class TestKeptChats:
             app = ChatApp(session, resumed=kept)
             async with app.run_test() as pilot:
                 await pilot.pause()
-                assert replies(app) == [kept.turns[0].answer]
+                assert replies(app) == [kept_reply(kept.turns[0].answer)]
                 assert "why?" in lines(app, ".question")
                 assert session.asked == []
                 app.query_one("#question", Input).value = "/more"
@@ -1344,6 +1358,83 @@ class TestKeptChats:
                 [(asked, _brief)] = session.asked
                 assert "Q: why?\nA: The watchdog resets the board." in asked
                 assert asked.endswith("Question: and then?")
+
+        run(body)
+
+    def kept_chat(self, tmp_path) -> tuple[Session, StoredChat]:
+        """Return a session that keeps one chat, and that chat."""
+        from ish.adapters.chat_store import ChatFolder
+        from ish.interfaces import chat_log
+
+        store = ChatFolder(tmp_path)
+        session = Session()
+        session.chat_store = lambda: store
+        answer = Answer(
+            parts=(AnswerPart("The watchdog resets the board.", (WATCHDOG,)),),
+            covered=True,
+            sources=(WATCHDOG,),
+        )
+        assert chat_log.keep_answer(session, "why?", answer, brief=False)
+        [kept] = store.chats()
+        assert "## Sources" in kept.turns[0].answer
+        return session, kept
+
+    @pytest.mark.parametrize("width", [100, 140])
+    def test_a_kept_reply_lists_no_sources_and_cites_as_a_new_one(
+        self, tmp_path, width: int
+    ) -> None:
+        """Issue #362: a kept reply listed the sources the panel lists.
+
+        Below 120 columns Textual hid the list as link definitions, and a
+        citation showed as ``^1``. The reply shows ``[1]`` in the accent
+        at every width, as a new reply does.
+        """
+        session, kept = self.kept_chat(tmp_path)
+
+        async def body() -> None:
+            app = ChatApp(session, resumed=kept, theme="ish-ink")
+            async with app.run_test(size=(width, 30)) as pilot:
+                await pilot.pause()
+                assert app.query_one("#main").has_class("wide") is (width >= 120)
+                shown = drawn_replies(app)
+                text = "".join(segment.text for segment in shown)
+                assert "The watchdog resets the board." in text
+                assert "^1" not in text
+                assert "Sources" not in text
+                assert "boot.md" not in text
+                [cited] = [s for s in shown if s.text.strip() == "[1]"]
+                assert cited.style is not None
+                assert cited.style.color is not None
+                accent = app.theme_variables["accent"].lower()
+                assert cited.style.color.get_truecolor().hex == accent
+                assert listed(app) == ["why?", "[1] Watchdog docs/boot.md:1-3 doc"]
+
+        run(body)
+
+    def test_a_resize_keeps_the_list_out_of_a_kept_reply(self, tmp_path) -> None:
+        session, kept = self.kept_chat(tmp_path)
+
+        async def body() -> None:
+            app = ChatApp(session, resumed=kept)
+            async with app.run_test(size=(100, 30)) as pilot:
+                await pilot.pause()
+                [shown] = replies(app)
+                assert "## Sources" not in shown
+                await pilot.resize_terminal(140, 30)
+                await _until(lambda: app.query_one("#main").has_class("wide"))
+                assert replies(app) == [shown]
+
+        run(body)
+
+    def test_a_new_reply_lists_no_sources_at_any_width(self) -> None:
+        async def body() -> None:
+            app = ChatApp(Session())
+            async with app.run_test(size=(140, 30)) as pilot:
+                await ask(app, pilot, "what resets the board?", 1)
+                assert "boot.md" not in replies(app)[0]
+                await pilot.resize_terminal(100, 30)
+                await pilot.pause()
+                assert "boot.md" not in replies(app)[0]
 
         run(body)
 

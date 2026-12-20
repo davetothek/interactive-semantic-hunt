@@ -52,6 +52,7 @@ from ish.application.progress import EMBED, READ, Progress
 from ish.domain.chunk import Chunk
 from ish.interfaces import chat_log
 from ish.interfaces.format import (
+    SOURCES_HEADINGS,
     answer_footer,
     answer_usage,
     display_path,
@@ -504,6 +505,24 @@ def kept_chunk(source: StoredSource) -> Chunk:
         start_line=source.start_line,
         end_line=source.end_line,
     )
+
+
+def without_sources(text: str) -> str:
+    """Return the Markdown of a kept answer without its list of sources.
+
+    A window that lists the sources of an answer in a panel shows the
+    answer this way: the GUI, and the chat of the terminal while the
+    sources stand beside it. A section after the list, such as the
+    follow-up searches, stays.
+    """
+    kept: list[str] = []
+    listing = False
+    for line in text.split("\n"):
+        if line.startswith("## "):
+            listing = line in SOURCES_HEADINGS
+        if not listing:
+            kept.append(line)
+    return "\n".join(kept).rstrip()
 
 
 def read_kept(session: Session, chunk: Chunk, since: float) -> KeptText:

@@ -21,6 +21,13 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   muted color that ish checks, in place of the dim of the terminal. A
   row that is not highlighted keeps its colors.
 
+- A reply of a kept chat in `ish chat` lists no sources of its own, as a
+  new reply does, and marks each citation `[n]` in the accent. From 120
+  columns it listed the sources a second time beside the panel. Below
+  120 columns the list was garbled, and a citation showed as `^1`. The
+  panel lists the sources at every width. The line chat, `ish ask`, and
+  the window keep their output.
+
 ## 0.22.0 - 2026-12-20
 
 ### Added

@@ -86,9 +86,9 @@ from ish.interfaces.conversation import (
     retried_question,
     standing,
     suggestions,
+    without_sources,
 )
 from ish.interfaces.format import (
-    SOURCES_HEADINGS,
     SourceLine,
     display_path,
     mark_citations,
@@ -581,22 +581,6 @@ def kept_sources(
         new = seen is not None and key not in seen
         found.append(Listed(line, lines, kept_chunk(source), True, new, key))
     return found
-
-
-def without_sources(text: str) -> str:
-    """Return the Markdown of a kept answer without its list of sources.
-
-    The panel lists the sources of the answer. A section after the list,
-    such as the follow-up searches, stays.
-    """
-    kept: list[str] = []
-    listing = False
-    for line in text.split("\n"):
-        if line.startswith("## "):
-            listing = line in SOURCES_HEADINGS
-        if not listing:
-            kept.append(line)
-    return "\n".join(kept).rstrip()
 
 
 def _no_link(_chunk: Chunk) -> str:

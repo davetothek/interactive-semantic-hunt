@@ -483,8 +483,10 @@ columns. From the top, it shows:
 - A key bar.
 
 At 120 columns and more, the sources stand beside the chat, at half the
-width, and the text of the marked source always shows below the list. A
-reply lists no sources of its own.
+width, and the text of the marked source always shows below the list.
+
+A reply lists no sources of its own, at any width. The Sources box lists
+them, for a new reply and for a reply of a kept chat.
 
 | key | what it does |
 |---|---|
