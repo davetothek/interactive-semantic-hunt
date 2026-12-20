@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from ish.application.answer import Answer, AnswerBlock, AnswerCallback
 from ish.application.files import Files
+from ish.application.index import REFRESHING, not_refreshed
 from ish.domain.chunk import Chunk
 from ish.settings import Settings
 
@@ -30,10 +31,28 @@ class Reach:
 
     *missing* is the text of a tree with no index, or None. *beside*
     says that a search still reads an indexed source beside the tree.
+    *stale* says that a refresh of the index runs on a thread, so a read
+    reaches the index as it was before the refresh. *failed* says why the
+    last such refresh failed, or is None.
     """
 
     missing: str | None = None
     beside: bool = False
+    stale: bool = False
+    failed: str | None = None
+
+    @property
+    def note(self) -> str | None:
+        """Return the text a reply shows beside it, or None.
+
+        The text of a tree with no index comes first. A refresh that
+        runs gives ``REFRESHING``, and a refresh that failed says why.
+        """
+        if self.missing is not None:
+            return self.missing
+        if self.stale:
+            return REFRESHING
+        return None if self.failed is None else not_refreshed(self.failed)
 
     @property
     def partial(self) -> bool:

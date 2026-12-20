@@ -48,6 +48,7 @@ from ish.application.chat import (
 from ish.application.files import Files
 from ish.application.filters import Filters
 from ish.application.ports.chat_store import StoredChat, StoredSource
+from ish.application.progress import EMBED, READ, Progress
 from ish.domain.chunk import Chunk
 from ish.interfaces import chat_log
 from ish.interfaces.format import (
@@ -79,6 +80,32 @@ KEEPING = ("/pin", "/unpin", "/fork", "/export", "/why")
 # What a window says when a person deletes the open chat while it replies.
 # The reply would keep the chat again as it ends.
 DELETE_WHILE_REPLYING = "Wait for the reply to finish, then delete the chat."
+
+# What a chat says when the refresh behind it read or embedded a file.
+UP_TO_DATE = "The index is up to date."
+
+
+def changes_the_index(step: Progress) -> bool:
+    """Return True for a step of a refresh that reads or embeds a file.
+
+    A refresh that finds nothing to do walks the tree and says nothing
+    when it ends.
+    """
+    return step.stage in (READ, EMBED)
+
+
+def refresh_failed(error: object) -> str:
+    """Return what a front end says when the refresh behind it fails with *error*."""
+    return f"The refresh of the index failed: {error}"
+
+
+def model_failed(error: object) -> str:
+    """Return what a front end says when the embedding model fails to load.
+
+    The refresh ended well before it, so the index is up to date.
+    """
+    return f"Could not load the model: {error}"
+
 
 # The lists of values that a front end offers for the argument of a
 # command, by name.
@@ -320,8 +347,10 @@ def start_chat(
     of the terminal, the line chat, and the ``chat`` tool. Each turn
     asks ``reach()`` of the session first. A tree that reaches no index
     raises ``NothingToRead`` with the shared text, and a partial answer
-    carries that text as the note of its turn. Build the models of the
-    session after the first reach and before the first search, so a
+    carries that text as the note of its turn. A turn during a refresh
+    of the index on a thread carries ``REFRESHING`` as its note. Build
+    the models of the session after the first reach and before the first
+    search, so a
     tree with no index says so before a missing model does. *prepared*
     says the caller built them already. Add the id of the chat to
     *saved* each time the store keeps it. Search under *filters*, read
@@ -347,7 +376,7 @@ def start_chat(
         if not built[0]:
             session.prepare(brief)
             built[0] = True
-        return found.missing
+        return found.note
 
     return Chat(
         ask,

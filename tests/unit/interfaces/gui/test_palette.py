@@ -403,6 +403,48 @@ class TestActions:
 
         simulate(FakeSession(), test, tmp_path, open_session=open_session)
 
+    def test_a_tree_opens_once_the_refresh_of_the_last_one_stops(
+        self, tmp_path: Path
+    ) -> None:
+        """The palette runs a switch in the slot of the page, under its lock."""
+        import threading
+
+        from ish.application.progress import EMBED, Progress
+        from tests.unit.interfaces.gui.test_app import THREAD_SECONDS
+        from tests.unit.interfaces.gui.test_app import until as waiting
+
+        with_trees(tmp_path, "specs")
+        first = FakeSession()
+        first.refresh_hold = threading.Event()
+        first.steps_after_hold = [Progress(EMBED, done=2, total=2)]
+
+        def open_session(tree: Path) -> FakeSession:
+            session = FakeSession([chunk("other")])
+            session.path = tree
+            return session
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            await waiting(lambda: first.refreshing, "No refresh.", THREAD_SECONDS)
+            await run_title(user, window, "@specs")
+            await waiting(
+                lambda: window.status.text == "Stopping the refresh of tree...",
+                f"No word of the wait: {window.status.text}",
+                THREAD_SECONDS,
+            )
+            first.refresh_hold.set()
+            await waiting(
+                lambda: window.session.path == tmp_path / "specs",
+                "The tree never opened.",
+                THREAD_SECONDS,
+            )
+            assert first.closed
+
+        try:
+            simulate(first, test, tmp_path, open_session=open_session)
+        finally:
+            first.refresh_hold.set()
+
     def test_the_server_and_the_switch_go_through_set_remote(
         self, tmp_path: Path
     ) -> None:

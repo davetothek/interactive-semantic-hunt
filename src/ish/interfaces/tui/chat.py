@@ -27,6 +27,11 @@ of the Ask box name the pins. ``/fork`` goes on with the new chat, as
 ``/resume`` does. The status line names the chat by the title that the
 rerank model wrote, else by its first question.
 
+The window shows its question field at once. When the chat reads a tree
+of this machine, the index refreshes on a thread, as the picker does, and
+the status line shows each step of the refresh. A question asked before
+the refresh ends reads the index as it was, and its reply says so.
+
 ``ish chat`` shows this when its input and its output are a terminal. A
 pipe gets the line mode of ``cli/chat.py``.
 """
@@ -37,7 +42,7 @@ import subprocess
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from rich.segment import Segment
 from textual import events
@@ -60,9 +65,10 @@ from textual.widgets.option_list import Option, OptionDoesNotExist
 
 from ish.application.ports.chat_store import StoredChat
 from ish.application.ports.language_model import LanguageModelError
+from ish.application.progress import Progress
 from ish.domain.chunk import Chunk
 from ish.interfaces import chat_log
-from ish.interfaces.busy import STEP_LOG_SECONDS, StepLog
+from ish.interfaces.busy import STEP_LOG_SECONDS, Pacer, StepLog
 from ish.interfaces.conversation import (
     AGAIN,
     EDIT_CANCELLED,
@@ -77,17 +83,21 @@ from ish.interfaces.conversation import (
     SAME,
     STEERING,
     TYPES,
+    UP_TO_DATE,
     Conversation,
     KeptText,
     Suggestion,
+    changes_the_index,
     chat_commands,
     command_of,
     filters_line,
     first_mark,
     forked_line,
     kept_chunk,
+    model_failed,
     picked,
     read_kept,
+    refresh_failed,
     retried_question,
     standing,
     steering_words,
@@ -117,6 +127,10 @@ from ish.interfaces.tui.frame import (
 from ish.interfaces.tui.rows import Row, command_line, question_heading, source_line
 from ish.interfaces.tui.screens import ChatsScreen
 from ish.interfaces.worker import DaemonWorker
+
+if TYPE_CHECKING:
+    from ish.interfaces.python.session import Reach
+    from ish.interfaces.refresher import Refresher
 
 PLACEHOLDER = "Ask about the files. /more for the full answer, /new to start again."
 
@@ -398,6 +412,7 @@ class ChatApp(Framed[None]):
         saved: set[str] | None = None,
         tree: Path | None = None,
         config: str | Path | None = None,
+        refresher: "Refresher | None" = None,
     ) -> None:
         """Chat about the files of *session*.
 
@@ -405,7 +420,8 @@ class ChatApp(Framed[None]):
         *config* the config file the command line named. The chat keeps
         its theme and writes an option against them. A chat of a server
         has no tree here, and reads the configuration of the working
-        directory.
+        directory. *refresher* refreshes the index of a tree here on a
+        thread, from the first frame.
         """
         environ = os.environ if environ is None else environ
         super().__init__(
@@ -485,6 +501,13 @@ class ChatApp(Framed[None]):
         self._values: dict[str, list[str]] = {TYPES: [], LABELS: [], MODELS: []}
         self._models_asked = False
         self._closed_for: str | None = None
+        self._refresher = refresher
+        # The step of the refresh that runs, which the status line shows,
+        # or None. The pace comes from the steps the refresh gave.
+        self._refreshing: str | None = None
+        self._pacer = Pacer()
+        # True once the refresh read or embedded a file.
+        self._refresh_worked = False
 
     def compose(self) -> ComposeResult:
         yield StatusLine(id="status")
@@ -536,6 +559,14 @@ class ChatApp(Framed[None]):
         self._show_ticked()
         self.show_keys()
         self.run_worker(self.load_filters(), exclusive=True, group="filters")
+        if self._refresher is not None:
+            self._refresher.start(
+                on_step=self._refresh_step,
+                on_ready=self._refresh_ready,
+                on_error=self._refresh_failed,
+                on_model_error=self._model_failed,
+                name="ish-refresh",
+            )
         if self._resumed is not None:
             await self.go_on(self._resumed)
         if self._notice:
@@ -545,6 +576,8 @@ class ChatApp(Framed[None]):
         """Let the threads go. They are daemons, so quitting never waits."""
         self._asker.stop()
         self._lister.stop()
+        if self._refresher is not None:
+            self._refresher.stop()
 
     def on_resize(self, event: events.Resize) -> None:
         """Lay the panes out again for the new width of the terminal."""
@@ -565,7 +598,7 @@ class ChatApp(Framed[None]):
         self.query_one("#side", Vertical).set_class(self.grown, "grown")
 
     def show_status(self) -> None:
-        """Write the status line: the chat, the side it reads, and the model."""
+        """Write the status line: the chat, the refresh, the side, and the model."""
         chat = self.conversation.chat
         settings = self.session.settings
         model = (
@@ -579,28 +612,85 @@ class ChatApp(Framed[None]):
                 "$foreground" if self._title else "$text-muted",
             ),
         )
+        refreshing: list[tuple[str, str]] = (
+            [(f"{self._refreshing}…", "$warning"), ("  ·  ", "$text-disabled")]
+            if self._refreshing
+            else []
+        )
         right = Content.assemble(
             "  ",
             *mode_part(self.modes),
+            *refreshing,
             (side_of(self.session.place), "$accent"),
             (f" · {model}", "$text-muted"),
         )
         self.query_one(StatusLine).show(left, right)
 
-    def _title_landed(self, chat_id: str, title: str) -> None:
-        """Hand a title that the rerank model wrote to the loop of the window.
+    def _from_thread(self, callback: Callable[..., Any], *arguments: Any) -> None:
+        """Hand *callback* to the loop of the window, from another thread.
 
-        It comes on the thread of the title. A window that closed before
-        it came, or as it came, has nothing to show it in, and the store
-        holds the title all the same.
+        A window that closed before the call, or as it came, has nothing
+        to show it in, so drop the call.
         """
         if not self.is_running:
             return
         try:
-            self.call_from_thread(self.show_title, chat_id, title)
+            self.call_from_thread(callback, *arguments)
         except RuntimeError:
             # The window stopped between the test and the call.
             return
+
+    def _title_landed(self, chat_id: str, title: str) -> None:
+        """Hand a title that the rerank model wrote to the loop of the window.
+
+        It comes on the thread of the title. The store holds the title
+        when the window closed before it came.
+        """
+        self._from_thread(self.show_title, chat_id, title)
+
+    def _refresh_step(self, step: Progress) -> None:
+        """Hand a step of the refresh to the status line, from its thread."""
+        if changes_the_index(step):
+            self._refresh_worked = True
+        self._from_thread(self.show_refresh, self._pacer.describe(step))
+
+    def _refresh_ready(self, _reach: "Reach") -> None:
+        """Say that the refresh ended, from its thread."""
+        self._from_thread(self.refreshed)
+
+    def _refresh_failed(self, error: Exception) -> None:
+        """Say that the refresh failed, from its thread."""
+        self._from_thread(self.show_refresh_failed, str(error))
+
+    def _model_failed(self, error: Exception) -> None:
+        """Say that the embedding model did not load, from the thread of the refresh."""
+        self._from_thread(self.show_model_failed, model_failed(error))
+
+    def show_model_failed(self, text: str) -> None:
+        """Say *text*, why the embedding model did not load, in a notice."""
+        self.notify(text, severity="warning", markup=False)
+
+    def show_refresh(self, step: str) -> None:
+        """Show *step*, what the refresh of the index does now, on the status line."""
+        self._refreshing = step
+        self.show_status()
+
+    def refreshed(self) -> None:
+        """Take the step off the status line, and say when the index changed."""
+        self._refreshing = None
+        self.show_status()
+        if self._refresh_worked:
+            self.notify(UP_TO_DATE)
+
+    def show_refresh_failed(self, error: str) -> None:
+        """Take the step off the status line, and say why the refresh failed."""
+        self._refreshing = None
+        self.show_status()
+        self.notify(
+            refresh_failed(error),
+            severity="error",
+            markup=False,
+        )
 
     def show_title(self, chat_id: str, title: str) -> None:
         """Name the chat *chat_id* by *title* on the status line, while it runs."""

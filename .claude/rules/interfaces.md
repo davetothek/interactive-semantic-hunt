@@ -29,7 +29,8 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   - `ish-mcp` and `ish-serve`.
   - `ish index`, `ish list sources|labels|types`, and `ish --sweep`.
   - The CLI search, answer, and chat, and `--refresh` before it refreshes.
-  - The picker, on its search thread and its index thread.
+  - The picker, on its search thread, and the refresh of
+    `interfaces/refresher.py`, on its thread or the worker of the GUI.
   - The GUI.
 - A count that the user set wins. No child process gets a count that the
   user did not set.
@@ -141,6 +142,23 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 
 ## TUI
 
+- The picker, the chat of the terminal, the line chat, and the GUI
+  show their field at once, and refresh the index of a tree here on a
+  thread, through `Refresher` of `interfaces/refresher.py`. It marks the
+  refresh through `Ish.refresh_pending()` before the work starts. A
+  question during the refresh reads what is stored, and the reach of
+  the session is stale, so a reply carries `REFRESHING` as its note.
+  Once marked, a session never refreshes on the way to a question. After
+  a failed refresh, a reply carries `not_refreshed()` as its note, and
+  only `Ish.index()` tries again. A failure of the model is reported
+  apart. Each front end calls `Refresher.stop()` before its session
+  closes: the GUI waits for the end of the refresh before it closes the
+  session of a tree it leaves, and switches one tree at a time, to the
+  tree asked for last. A program that ends closes its session at once.
+  The chat shows the step of the refresh in its status line, the GUI in
+  its status line and pill, and the line chat on stderr while no reply
+  runs and no person types at a terminal. `ish remote chat` refreshes
+  nothing.
 - The query field keeps focus at all times. Navigate the list through app
   bindings, never by moving focus.
 - `ENABLE_COMMAND_PALETTE` stays off. It would shadow `ctrl+p`.

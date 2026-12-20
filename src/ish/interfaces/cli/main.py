@@ -36,6 +36,7 @@ from ish.interfaces.format import (
 from ish.interfaces.log import resolve_color, setup_logging
 from ish.interfaces.python.api import Ish
 from ish.interfaces.python.session import Session
+from ish.interfaces.refresher import Refresher
 from ish.interfaces.threads import cap_blas_threads
 from ish.settings import CONFIG_OPTION, Settings
 
@@ -100,6 +101,15 @@ def _refreshed(ish: Ish, line: ProgressLine) -> int:
     """
     ish.refresh(on_progress=line.show)
     line.clear()
+    return _reached(ish)
+
+
+def _reached(ish: Ish) -> int:
+    """Say when the tree has no index, and return the exit code of the run.
+
+    Return 0 to go on with a full answer, ``PARTIAL`` to go on with the
+    sources beside the tree, and 1 to stop.
+    """
     reach = ish.reach()
     if reach.missing is None:
         return 0
@@ -543,15 +553,15 @@ def _run_index(args: CliArgs) -> int:
 def _run_chat(args: CliArgs) -> int:
     """Chat about the files of the path, until the person ends it.
 
-    Bring the index up to date first, behind the line a search shows, so
-    no reply waits for a walk of the tree. Return 1 for a tree with no
-    index, and build none. Return 3 when only the sources beside such a
-    tree answer.
+    Start at once on what the index holds, and refresh the index on a
+    thread, as the picker does. After an upgrade that reads every file
+    again, a refresh takes minutes, and the chat does not wait for it.
+    Return 1 for a tree with no index, and build none. Return 3 when
+    only the sources beside such a tree answer.
     """
     from ish.interfaces.cli import chat
 
     cap_blas_threads()
-    line = ProgressLine()
     settings = chat.for_chat(args.settings)
     terminal = chat.on_a_terminal()
     # A type, a label, or a path of the settings would filter every search
@@ -565,7 +575,7 @@ def _run_chat(args: CliArgs) -> int:
     }
     settings = replace(settings, type=(), label=(), under="")
     with Ish(args.path, settings=settings) as ish:
-        state = _refreshed(ish, line)
+        state = _reached(ish)
         if state == 1:
             return 1
         ended = chat.run(
@@ -580,6 +590,7 @@ def _run_chat(args: CliArgs) -> int:
             ),
             tree=args.path,
             config=args.overrides.get(CONFIG_OPTION),
+            refresher=Refresher(ish) if state == 0 else None,
         )
         return ended or state
 

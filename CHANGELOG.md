@@ -47,6 +47,34 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- `ish chat` starts at once on what the index holds, as the picker
+  does, and refreshes the index on a thread. The status line of the
+  chat on a terminal shows each step of the refresh. The line chat
+  writes it on stderr while no reply runs, unless the questions come
+  from a terminal. A reply to a question asked before the refresh ends
+  says that it reads the index as it was before the refresh. A piped
+  `ish chat` answers from the stored index too. When the refresh read
+  or embedded a file, the chat says "The index is up to date." at its
+  end. When the refresh fails, no question refreshes on its way: each
+  reply says why the refresh failed and that the index can be out of
+  date, and a new `ish chat` tries again. A model that does not load
+  says "Could not load the model" apart. After an upgrade that reads
+  every file again, the chat waited minutes before it showed the
+  question field.
+- `ish gui` refreshes the index of the tree it opens on a thread, and
+  the status line and the pill show each step. The first question of
+  Chat no longer refreshes a stale tree before it answers, which took
+  minutes after an upgrade. It reads the index as it was, and the
+  answer says so, or says why the refresh failed. Refresh says that the
+  refresh runs, and starts no second one. After a failed refresh,
+  Refresh tries again. When the window opens another tree, it stops the
+  refresh of the tree it leaves at its next step, before it closes it,
+  and the status line says so meanwhile. A second switch waits for the
+  first, and the window opens the tree asked for last.
+  The pill of an indexed tree that no server keeps says that the window
+  refreshes it when it opens the tree. A tree with no index, and a tree
+  that `ish serve` keeps, behave as before in the chat and in the
+  window.
 - `/help` of the line chat lists `/help` too, and its text comes from
   the one list of the commands that the chat on a terminal and the
   window show.

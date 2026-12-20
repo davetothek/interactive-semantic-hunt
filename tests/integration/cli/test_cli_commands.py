@@ -401,6 +401,40 @@ class TestChat:
         assert main(["chat", "--cache-dir", str(project / "idx")]) == 1
         assert "Set language_model" in caplog.text
 
+    def test_a_question_does_not_wait_for_the_refresh(
+        self, project: Path, monkeypatch, capsys, caplog
+    ) -> None:
+        """The chat read no question until the refresh of a stale index ended.
+
+        The embedder holds the refresh until the chat has ended, so the
+        answer can only come from what the index held before.
+        """
+        import threading
+
+        from ish.application.index import REFRESHING
+
+        release = threading.Event()
+
+        class Held(FakeEmbedder):
+            def embed_documents(self, texts):
+                release.wait(timeout=60)
+                return super().embed_documents(texts)
+
+        monkeypatch.setattr(bootstrap, "build_embedder", lambda settings: Held())
+        (project / "docs" / "timer.md").write_text("# Timer\n\nThe timer counts.\n")
+        _model(monkeypatch, FakeModel())
+        self._typed(monkeypatch, QUESTION)
+        try:
+            with caplog.at_level(logging.WARNING):
+                assert main(["chat", "--cache-dir", str(project / "idx")]) == 0
+        finally:
+            release.set()
+            for thread in threading.enumerate():
+                if thread.name == "ish-refresh":
+                    thread.join(timeout=60)
+        assert "The watchdog resets the board [1]." in capsys.readouterr().out
+        assert REFRESHING in _warnings(caplog)
+
 
 def _kept() -> list:
     """Return the chats this user keeps, in the data directory the test isolates."""

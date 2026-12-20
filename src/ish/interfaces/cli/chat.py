@@ -7,6 +7,12 @@ command of the chat. A question that fails says why in one line, and the
 chat goes on. Ctrl-C stops the reply that runs, and Ctrl-C or Ctrl-D at
 the prompt ends the chat.
 
+The chat of a tree here starts at once. The index refreshes on a thread,
+and its step shows on stderr in the line that a search shows, while no
+reply runs and no person types the question at a terminal. A question
+asked before the refresh ends reads the index as it was, and its reply
+says so.
+
 On a terminal, Tab finishes a command and the arrows reach the questions
 asked before, through `readline`, which keeps them in memory only. A
 reply is Markdown, and a terminal shows it rendered. With color, a
@@ -17,19 +23,21 @@ each a link to its file at its lines.
 import logging
 import shutil
 import sys
+import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ish.application.answer import Answer
 from ish.application.chat import Chat, Reading, Turn
 from ish.application.filters import Filters
 from ish.application.ports.chat_store import StoredChat
 from ish.application.ports.language_model import LanguageModelError
+from ish.application.progress import Progress
 from ish.domain.chunk import Chunk
 from ish.interfaces import chat_log
-from ish.interfaces.busy import Ticker
+from ish.interfaces.busy import ProgressLine, Ticker
 from ish.interfaces.cli.terminal import (
     MAX_WIDTH,
     fitted_footer,
@@ -41,12 +49,16 @@ from ish.interfaces.conversation import (
     CHAT_COMMANDS,
     EDIT_CANCELLED,
     STEERING,
+    UP_TO_DATE,
+    changes_the_index,
     command_of,
     export,
     fork,
     forked_line,
     help_lines,
+    model_failed,
     pin,
+    refresh_failed,
     retried_question,
     start_chat,
     steer,
@@ -61,6 +73,10 @@ from ish.interfaces.log import resolve_color
 from ish.interfaces.python.session import Session
 from ish.interfaces.stream import StreamedAnswer
 from ish.settings import Settings
+
+if TYPE_CHECKING:
+    from ish.interfaces.python.session import Reach
+    from ish.interfaces.refresher import Refresher
 
 log = logging.getLogger("ish.cli")
 
@@ -167,6 +183,10 @@ class _Loop:
         # of this tree shows it before the chat starts. A server sends it
         # with the first search.
         self.noted = session.reach().missing
+        # True while a reply runs, and its busy line holds the line of stderr.
+        # The lock keeps the test of it and a draw of the refresh together.
+        self.replying = False
+        self.line_lock = threading.Lock()
 
     def reply(self, run: Callable[[], Turn], *, question: str, full: bool) -> None:
         """Run one reply behind a busy line, and print it, or why it failed.
@@ -176,6 +196,8 @@ class _Loop:
         """
         self.ticker[:] = [Ticker()]
         self.stream = self._streamed(question) if full and self.render else None
+        with self.line_lock:
+            self.replying = True
         try:
             turn = run()
         except KeyboardInterrupt:
@@ -191,6 +213,9 @@ class _Loop:
             log.error("%s", exc)
             log.debug("Traceback:", exc_info=True)
             return
+        finally:
+            with self.line_lock:
+                self.replying = False
         self.ticker[0].stop()
         if turn.note != self.noted:
             self.noted = turn.note
@@ -285,6 +310,65 @@ class _Loop:
         sys.stdout.write(_UP * rows + grey(prompt + line) + "\n")
 
 
+class _Refreshing:
+    """Show the refresh of the index on stderr, behind the questions.
+
+    The step shows in the line that a search shows, while no reply runs.
+    The busy line of a reply holds that line until the reply ends. When
+    a person *types* at a terminal, the line would draw over the text of
+    the question. The prompt then shows no step, no notice, and no
+    failure, and the note of the next reply says why a refresh failed.
+    """
+
+    def __init__(self, loop: _Loop, *, typing: bool) -> None:
+        self.loop = loop
+        self.typing = typing
+        self.line = ProgressLine()
+        # True once the refresh read or embedded a file.
+        self.worked = False
+        # Set when the chat ends, so a late step or failure says nothing.
+        self.ended = threading.Event()
+
+    def step(self, step: Progress) -> None:
+        """Show *step* of the refresh, unless a reply holds the line."""
+        if changes_the_index(step):
+            self.worked = True
+        with self.loop.line_lock:
+            if not (self.ended.is_set() or self.loop.replying or self.typing):
+                self.line.show(step)
+
+    def ready(self, _reach: "Reach") -> None:
+        """Clear the line, and say when the refresh changed the index."""
+        with self.loop.line_lock:
+            if self.ended.is_set():
+                return
+            if self.loop.replying:
+                if self.worked:
+                    self.loop.ticker[0].note(UP_TO_DATE)
+                return
+            if self.typing:
+                return
+            self.line.clear()
+            if self.worked:
+                self.line.note(UP_TO_DATE)
+
+    def failed(self, error: Exception) -> None:
+        """Say why the refresh failed, unless the chat ended or a person types."""
+        self._said(logging.ERROR, refresh_failed(error))
+
+    def model_failed(self, error: Exception) -> None:
+        """Say that the model did not load, unless the chat ended or a person types."""
+        self._said(logging.WARNING, model_failed(error))
+
+    def _said(self, level: int, text: str) -> None:
+        with self.loop.line_lock:
+            if self.ended.is_set() or self.typing:
+                return
+            if not self.loop.replying:
+                self.line.clear()
+            log.log(level, "%s", text)
+
+
 def _readline() -> Any:
     """Return the `readline` module, or None on a system without it."""
     try:
@@ -334,6 +418,7 @@ def run(
     where: str = "tree",
     tree: Path | None = None,
     config: str | None = None,
+    refresher: "Refresher | None" = None,
 ) -> int:
     """Run the chat on *session*: the window on a *terminal*, else the line loop.
 
@@ -343,7 +428,8 @@ def run(
     go on with the last chat kept of the place, as ``/resume`` does.
     *where* names the place, a tree or a server, when none is kept.
     When the chat kept a turn, name *follow_up*, the line that goes on
-    with it later, after the window has left the screen.
+    with it later, after the window has left the screen. *refresher*
+    refreshes the index of a tree here on a thread, while the chat runs.
     """
     from ish.interfaces.cli.main import hint, report_step
 
@@ -365,6 +451,7 @@ def run(
             saved=saved,
             tree=tree,
             config=config,
+            refresher=refresher,
         )
     else:
         ended = converse(
@@ -376,6 +463,7 @@ def run(
             render=sys.stdout.isatty(),
             resumed=resumed,
             saved=saved,
+            refresher=refresher,
         )
     if follow_up and saved:
         hint(settings, f"Continue later: {follow_up}")
@@ -399,6 +487,7 @@ def in_a_window(
     saved: set[str] | None = None,
     tree: Path | None = None,
     config: str | None = None,
+    refresher: "Refresher | None" = None,
 ) -> int:
     """Run the chat of the TUI on *session* until the person quits it.
 
@@ -408,7 +497,8 @@ def in_a_window(
     *notice* when it opens, because it hides what stderr shows. Add the
     id of each chat the window keeps to *saved*.
     *tree* and *config* are where the settings came from, which the
-    chat keeps its theme against.
+    chat keeps its theme against. *refresher* refreshes the index on a
+    thread, and the status line shows its step.
     """
     from ish.interfaces.tui.chat import ChatApp
 
@@ -422,6 +512,7 @@ def in_a_window(
         saved=saved,
         tree=tree,
         config=config,
+        refresher=refresher,
     )
     app.run()
     if app.theme_failure:
@@ -457,6 +548,7 @@ def converse(
     terminal: bool | None = None,
     resumed: StoredChat | None = None,
     saved: set[str] | None = None,
+    refresher: "Refresher | None" = None,
 ) -> int:
     """Run the chat on *session* until the person ends it. Return an exit code.
 
@@ -472,7 +564,8 @@ def converse(
     or a path of it starts as a filter of the chat, which its command
     changes. A filter word in a question still wins over them. With
     *resumed*, go on with that kept chat, as ``/resume`` does. Add the
-    id of each chat the store keeps to *saved*.
+    id of each chat the store keeps to *saved*. Start *refresher* once
+    the models are built, and show its steps on stderr.
     """
     read = read_line or input
     terminal = sys.stdin.isatty() if terminal is None else terminal
@@ -533,6 +626,37 @@ def converse(
     if terminal:
         _use_readline()
     sys.stderr.write("Ask about the files. /help names the commands.\n")
+    refreshing = _Refreshing(loop, typing=terminal)
+    if refresher is not None:
+        refresher.start(
+            on_step=refreshing.step,
+            on_ready=refreshing.ready,
+            on_error=refreshing.failed,
+            on_model_error=refreshing.model_failed,
+            name="ish-refresh",
+        )
+    try:
+        return _talk(loop, read, go_on, resumed, terminal=terminal, color=color)
+    finally:
+        refreshing.ended.set()
+        if refresher is not None:
+            refresher.stop()
+
+
+def _talk(
+    loop: _Loop,
+    read: Callable[[str], str],
+    go_on: Callable[[StoredChat], None],
+    resumed: StoredChat | None,
+    *,
+    terminal: bool,
+    color: bool,
+) -> int:
+    """Read each line of the chat, and answer it or run its command, until the end.
+
+    Return 0 for Ctrl-D and ``/quit``, and 130 for Ctrl-C at the prompt.
+    """
+    session = loop.session
     if resumed is not None:
         go_on(resumed)
     while True:

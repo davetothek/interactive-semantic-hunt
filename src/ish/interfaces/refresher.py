@@ -1,0 +1,153 @@
+"""Refresh the stored index of a session on a thread, behind a field.
+
+A person types into the picker, a chat, and the window of ``ish gui``
+from the first frame. A walk of a large tree takes most of a second, and
+an index run after an upgrade can take minutes, so none of them waits
+for it. The picker, the chat of the terminal, the line chat, and the
+window start the refresh here. A question that comes first reads what
+the index holds, and its reply says that a refresh still runs. After a
+refresh that failed, a question still reads what is stored, and its
+reply says why the refresh failed.
+
+``stop()`` ends the refresh at its next step. The window waits for that
+end before it closes the session of a tree it leaves, so that refresh
+writes nothing to a closed store. A program that ends, such as the
+picker or a chat, stops the refresh and closes its session at once. A
+step under way then fails on the closed store, and no callback reports
+it.
+"""
+
+import threading
+from collections.abc import Callable
+from contextlib import AbstractContextManager
+from functools import partial
+from typing import Any
+
+from ish.application.progress import Progress, ProgressCallback
+from ish.interfaces.python.api import Ish
+from ish.interfaces.python.session import Reach
+from ish.interfaces.threads import cap_blas_threads
+
+
+def _nothing() -> None:
+    """Do nothing. A caller with no step before the refresh gives this."""
+
+
+class _Stopped(Exception):
+    """End a refresh that ``stop()`` asked to end, at its next step."""
+
+
+class Refresher:
+    """Refresh the stored index of one session on a daemon thread."""
+
+    def __init__(self, session: Ish) -> None:
+        self.session = session
+        self._stop = threading.Event()
+
+    def stop(self) -> None:
+        """End the refresh at its next step, and call no callback after it.
+
+        Call it before the session closes. A step comes after each batch
+        of vectors and each few files, so the refresh ends within one
+        request to the embedder.
+        """
+        self._stop.set()
+
+    @property
+    def stopped(self) -> bool:
+        """Return True once ``stop()`` asked the refresh to end."""
+        return self._stop.is_set()
+
+    def work(
+        self,
+        *,
+        on_step: ProgressCallback,
+        on_ready: Callable[[Reach], None],
+        on_error: Callable[[Exception], None],
+        on_model_error: Callable[[Exception], None] = lambda _error: None,
+        before: Callable[[], None] = _nothing,
+    ) -> Callable[[], None]:
+        """Mark the refresh as under way now, and return the work that runs it.
+
+        From now on a question reads what is stored, and runs no refresh
+        of its own. Run the work on a thread that no question waits on.
+        The work caps the threads of numpy, runs *before*, and refreshes
+        with each step to *on_step*. Then it gives the reach of the tree
+        to *on_ready*, and loads the embedding model of a tree with an
+        index, so the first question does not wait for it. It gives a
+        failure of the refresh to *on_error*, and a failure of the model
+        to *on_model_error*. Each callback runs on the thread of the
+        work. The session refreshes nothing when ``ish-serve`` keeps the
+        tree, and builds no index for a tree with none.
+        """
+        pending = self.session.refresh_pending()
+        return partial(
+            self._run, pending, on_step, on_ready, on_error, on_model_error, before
+        )
+
+    def start(
+        self,
+        *,
+        on_step: ProgressCallback,
+        on_ready: Callable[[Reach], None],
+        on_error: Callable[[Exception], None],
+        on_model_error: Callable[[Exception], None] = lambda _error: None,
+        before: Callable[[], None] = _nothing,
+        name: str = "ish-index",
+    ) -> threading.Thread:
+        """Start the work of ``work()`` on a daemon thread named *name*.
+
+        Return the thread at once. A window with a worker of its own runs
+        the work there instead.
+        """
+        thread = threading.Thread(
+            target=self.work(
+                on_step=on_step,
+                on_ready=on_ready,
+                on_error=on_error,
+                on_model_error=on_model_error,
+                before=before,
+            ),
+            name=name,
+            daemon=True,
+        )
+        thread.start()
+        return thread
+
+    def _step(self, on_step: ProgressCallback, step: Progress) -> None:
+        """Give *step* to *on_step*, unless ``stop()`` asked the refresh to end."""
+        if self._stop.is_set():
+            raise _Stopped
+        on_step(step)
+
+    def _run(
+        self,
+        pending: AbstractContextManager[Any],
+        on_step: ProgressCallback,
+        on_ready: Callable[[Reach], None],
+        on_error: Callable[[Exception], None],
+        on_model_error: Callable[[Exception], None],
+        before: Callable[[], None],
+    ) -> None:
+        try:
+            with pending:
+                try:
+                    cap_blas_threads()
+                    before()
+                    self.session.refresh(partial(self._step, on_step))
+                except _Stopped:
+                    return
+            if self._stop.is_set():
+                return
+            reach = self.session.reach()
+            on_ready(reach)
+        except Exception as exc:
+            if not self._stop.is_set():
+                on_error(exc)
+            return
+        if reach.empty or self._stop.is_set():
+            return
+        try:
+            self.session.warm()
+        except Exception as exc:
+            on_model_error(exc)

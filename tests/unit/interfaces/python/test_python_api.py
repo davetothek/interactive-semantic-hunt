@@ -2065,3 +2065,97 @@ class TestOpening:
         assert editor == "vi"
         assert Path(copy).parent == tmp_path / "run" / "ish" / "open"
         assert "The watchdog resets the chip." in Path(copy).read_text()
+
+
+class TestTheSessionMarksTheRefresh:
+    """A question during a refresh on a thread reads what is stored.
+
+    ``ish chat`` waited minutes for a refresh before it showed the chat.
+    A question asked while the refresh runs must neither wait for it nor
+    run a second refresh beside it.
+    """
+
+    def test_a_question_does_not_refresh_once_a_refresh_is_marked(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        ish = _ish(tmp_path)
+        refreshed: list[int] = []
+        monkeypatch.setattr(Ish, "refresh", lambda self, *a: refreshed.append(1))
+        with ish.refresh_pending():
+            assert ish.refreshing
+            ish._ensure_indexed()
+        assert not ish.refreshing
+        # The caller refreshes the session on a thread of its own, also
+        # after this refresh.
+        ish._ensure_indexed()
+        assert refreshed == []
+
+    def test_an_unmarked_session_refreshes_on_the_first_question(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        ish = _ish(tmp_path)
+        refreshed: list[int] = []
+        monkeypatch.setattr(Ish, "refresh", lambda self, *a: refreshed.append(1))
+        ish._ensure_indexed()
+        assert refreshed == [1]
+
+    def test_the_reach_says_that_a_refresh_runs(self, tmp_path: Path) -> None:
+        from ish.application.index import REFRESHING
+
+        ish = _ish(tmp_path)
+        assert ish.reach().note is None
+        with ish.refresh_pending():
+            reach = ish.reach()
+            assert reach.stale
+            assert reach.note == REFRESHING
+            assert reach.missing is None
+        assert ish.reach() == api.Reach()
+
+    def test_a_tree_with_no_index_names_that_first(self) -> None:
+        assert api.Reach("no index", stale=True, failed="x").note == "no index"
+
+
+class TestAQuestionAfterAFailedRefresh:
+    """A question after a failed refresh does not refresh in line.
+
+    The mark ended with the failure, and the next question refreshed the
+    tree on its way, which took minutes again.
+    """
+
+    def test_a_question_after_a_failed_refresh_does_not_refresh_in_line(
+        self, project: Path, monkeypatch
+    ) -> None:
+        from ish.application.index import not_refreshed
+
+        class Down:
+            model_name = "fake"
+
+            def embed_documents(self, texts):
+                raise RuntimeError("embedder down")
+
+            def embed_query(self, text):
+                return [1.0, 1.0]
+
+        monkeypatch.setattr(bootstrap, "build_embedder", lambda settings: Down())
+        ish = _ish(project)
+        with pytest.raises(RuntimeError), ish.refresh_pending():
+            ish.refresh()
+        reach = ish.reach()
+        assert reach.failed == "embedder down"
+        assert reach.note == not_refreshed("embedder down")
+        refreshed: list[int] = []
+        monkeypatch.setattr(Ish, "refresh", lambda self, *a: refreshed.append(1))
+        ish.search("configure", 3)
+        assert refreshed == []
+
+    def test_an_index_tries_again_and_clears_the_failure(
+        self, project: Path, offline
+    ) -> None:
+        ish = _ish(project)
+        with pytest.raises(ValueError), ish.refresh_pending():
+            raise ValueError
+        # An error with no text is named by its type.
+        assert ish.reach().failed == "ValueError"
+        ish.index()
+        assert ish.reach().failed is None
+        assert ish.reach().note is None

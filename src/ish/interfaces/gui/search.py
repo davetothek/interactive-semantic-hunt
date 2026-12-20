@@ -591,8 +591,8 @@ class SearchView:
             found = remote.find(text, home.limit) if ranked else []
             total = len(found)
         elif ranked:
-            # Read what is stored. A search that refreshed first would
-            # index the tree, which only Refresh does.
+            # Read what is stored. The window refreshes the tree on a
+            # thread of its own, so no search waits for the refresh.
             found = list(home.session.search(text, home.limit, stored=True))
             total = len(found)
         else:

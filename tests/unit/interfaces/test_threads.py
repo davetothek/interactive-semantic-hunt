@@ -131,15 +131,19 @@ class TestEachProgramCapsTheThreads:
         import asyncio
         import threading
 
+        from ish.interfaces import refresher
         from ish.interfaces.tui import app as tui_app
         from tests.unit.interfaces.tui.fakes import FakeSession, _ready
 
         names: list[str] = []
-        monkeypatch.setattr(
-            tui_app,
-            "cap_blas_threads",
-            lambda: names.append(threading.current_thread().name),
-        )
+        # The search thread caps in the picker, and the index thread in
+        # the refresh that the picker and the chats share.
+        for module in (tui_app, refresher):
+            monkeypatch.setattr(
+                module,
+                "cap_blas_threads",
+                lambda: names.append(threading.current_thread().name),
+            )
         app = tui_app.IshApp(FakeSession(), Path("."))
 
         async def body() -> None:
