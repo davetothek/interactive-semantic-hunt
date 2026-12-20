@@ -22,8 +22,11 @@ from ish.application.progress import Progress
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 from ish.interfaces import updates
+from ish.interfaces.conversation import model_failed
 from ish.interfaces.format import display_path, format_selection, lexer_of, symbol_of
 from ish.interfaces.python.api import Ish
+from ish.interfaces.python.session import Reach
+from ish.interfaces.refresher import Refresher
 from ish.interfaces.results import (
     first_line,
     group_by_file,
@@ -196,6 +199,8 @@ class IshApp(Framed[Match | None]):
         # hold the interface open: a pool waited for the whole request,
         # which is why quitting during an embed appeared to hang.
         self._searcher = DaemonWorker("ish-search")
+        # The refresh behind the field, which the interface stops as it closes.
+        self._refresher = Refresher(session)
         self._current_results: list[Match] = []
         self._all_chunks: list[Chunk] = []
         # Whether the results show a score: a search does, a listing not.
@@ -217,6 +222,7 @@ class IshApp(Framed[Match | None]):
     def on_unmount(self) -> None:
         """Let the worker threads go when the interface closes."""
         self._searcher.stop()
+        self._refresher.stop()
         self._leaving.set()
 
     def compose(self) -> ComposeResult:
@@ -296,13 +302,7 @@ class IshApp(Framed[Match | None]):
             )
 
     def build_index(self) -> None:
-        """Scan and embed the directory on a thread that never blocks exit."""
-        threading.Thread(
-            target=self._build_index, name="ish-index", daemon=True
-        ).start()
-
-    def _build_index(self) -> None:
-        """Scan and embed, reporting progress into the preview pane.
+        """Refresh the index on a thread that never blocks exit.
 
         Show what the index already holds first. Opening an index of a
         large tree spends most of a second walking it for changes, and
@@ -311,32 +311,47 @@ class IshApp(Framed[Match | None]):
         index: a tree with none shows the text that says how to make one,
         beside the sources a search still reads.
         """
-        try:
-            cap_blas_threads()
-            held = self.session.chunks(stored=True)
-            if held and self._still_here():
-                self.call_from_thread(self._on_stored_ready, held)
-            self.session.refresh(self._report_progress)
-            reach = self.session.reach()
-            if reach.empty:
-                if self._still_here():
-                    self.call_from_thread(self._on_no_index, reach.missing)
-                return
-            self._all_chunks = list(self.session.chunks())
+        self._refresher.start(
+            on_step=self._report_progress,
+            on_ready=self._index_reached,
+            on_error=self._index_failed,
+            on_model_error=self._model_failed,
+            before=self._show_stored,
+        )
+
+    def _show_stored(self) -> None:
+        """Show what the index held before this run, on the thread of the index."""
+        held = self.session.chunks(stored=True)
+        if held and self._still_here():
+            self.call_from_thread(self._on_stored_ready, held)
+
+    def _index_reached(self, reach: Reach) -> None:
+        """List what the refreshed index holds, on the thread of the index."""
+        if reach.empty:
             if self._still_here():
-                self.call_from_thread(self._on_index_ready, reach.partial)
-                if reach.partial:
-                    # The listing comes from the sources beside the tree.
-                    # The preview follows the highlight, so say it apart.
-                    self.call_from_thread(
-                        self.notify, str(reach.missing), severity="warning"
-                    )
-            # Nothing waits on this thread now, so pay the model load
-            # here rather than on the first keystroke.
-            self.session.warm()
-        except Exception as e:
-            if self._still_here():
-                self.call_from_thread(self._on_index_error, str(e))
+                self.call_from_thread(self._on_no_index, reach.missing)
+            return
+        self._all_chunks = list(self.session.chunks())
+        if self._still_here():
+            self.call_from_thread(self._on_index_ready, reach.partial)
+            if reach.partial:
+                # The listing comes from the sources beside the tree.
+                # The preview follows the highlight, so say it apart.
+                self.call_from_thread(
+                    self.notify, str(reach.missing), severity="warning"
+                )
+
+    def _model_failed(self, error: Exception) -> None:
+        """Say that the embedding model did not load, on the thread of the index."""
+        if self._still_here():
+            self.call_from_thread(
+                self.notify, model_failed(error), severity="warning", markup=False
+            )
+
+    def _index_failed(self, error: Exception) -> None:
+        """Say that the refresh failed, on the thread of the index."""
+        if self._still_here():
+            self.call_from_thread(self._on_index_error, str(error))
 
     def _still_here(self) -> bool:
         """Return False once the interface is closing."""

@@ -170,7 +170,10 @@ class TestFreshness:
 
     @pytest.mark.parametrize(
         ("served", "said"),
-        [(False, "a search refreshes it"), (True, "ish serve does not run")],
+        [
+            (False, "the window refreshes it when it opens the tree"),
+            (True, "ish serve does not run"),
+        ],
     )
     def test_a_tree_no_server_keeps_says_who_refreshes_it(
         self, served: bool, said: str

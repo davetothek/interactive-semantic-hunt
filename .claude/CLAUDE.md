@@ -236,6 +236,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/clients/` | The files a target copies: the Lua modules of the Neovim client, the completions of zsh and bash, and the Claude Code plugin with its two skills |
 | Interface | `src/ish/interfaces/copies.py` | Where a source opens: its file, its own program, or a private copy of the text a server sent |
 | Interface | `src/ish/interfaces/worker.py` | `DaemonWorker`, the one search thread of the TUI and the GUI |
+| Interface | `src/ish/interfaces/refresher.py` | `Refresher`, the refresh of the index on a thread behind the field of the picker, the chat of the terminal, the line chat, and the GUI |
 | Interface | `src/ish/interfaces/gui/app.py` | NiceGUI window (`ish gui`): the rail of three places, Settings behind the gear, the Setup flow, the status line with its freshness pill and the keys of Search, the theme, and the state the views share |
 | Interface | `src/ish/interfaces/gui/home.py` | `Home`, what a view of the window may read and call, `View`, what the window asks of each view, and `dialog_open()` and `reveal()`, which every view shares |
 | Interface | `src/ish/interfaces/gui/search.py` | The Search view: a query with its filters as chips, the switch of the side, the results by file with facets of their types, a preview that marks the hits, the keys of the picker, and the queries searched last |
@@ -833,6 +834,16 @@ Profiled against a real 7,834-chunk index across three federated indexes:
 
 ### Interfaces
 
+- `ish chat` refreshed the index before it showed the window. On a copy
+  of `src/ish`, 2,834 chunks with 1,820 of them stale and a fake
+  embedder of 10 ms a text, the question field showed after 22.7 s,
+  median of 5. With the refresh on a thread, as the picker does, it
+  showed after 0.34 s, the first step of the refresh at 1.4 s, and the
+  end of the refresh at 20.8 s. The first question of the Chat view of
+  the GUI refreshed the tree on its way: 22.1 s to the reply against
+  0.088 s with the refresh behind the window, median of 5, a fake model.
+  Hence `Refresher`, and a question that reads what is stored while the
+  refresh runs.
 - Each interface opened a source of a server in its own way. The GUI
   and the Chat view of VS Code fell back to the page of the server,
   which asks for the token of the user, and a browser gave 401. The

@@ -447,11 +447,27 @@ with `--brief`, or when the answer fails. `ish remote ask` takes the same
 from the chunks a search finds, as `ish ask` does, with a citation for
 each claim.
 
+The chat starts at once on what the index holds, as the picker does,
+and refreshes the index on a thread. On a terminal, the status line
+shows each step of the refresh. The line mode writes the step on
+stderr while no reply runs, unless you type the questions at a
+terminal. A piped chat starts at once too, and answers from the stored
+index. A reply to a question asked before the refresh ends says that it
+reads the index as it was before the refresh. When the refresh read or
+embedded a file, the chat says "The index is up to date." at its end.
+When the refresh fails, no question refreshes on its way. Each reply
+says why the refresh failed and that the index can be out of date, and
+the next `ish chat` tries again. A model that does not load says
+"Could not load the model" apart. When `ish serve` keeps the tree, the
+chat refreshes nothing. A chat of a tree with no index says so, as a search
+does. See [A tree with no index](#a-tree-with-no-index).
+
 On a terminal, the chat fills the screen. It fits a terminal of 80
 columns. From the top, it shows:
 
-- A status line: the first question of the chat, the place it reads
-  (this machine, or the host of the server), and the model.
+- A status line: the first question of the chat, the step of the
+  refresh of the index while it runs, the place the chat reads (this
+  machine, or the host of the server), and the model.
 - The Chat box: each question after `you`, and each reply after `ish`.
   Each citation `[n]` of a reply shows in the accent color. Below a reply,
   one line says what it took.
@@ -1165,8 +1181,15 @@ The rail on the left holds three places:
 
 - **Search** shows the results and a preview as you type. See
   [Search in the window](#search-in-the-window). A search reads the
-  stored index. The window indexes a tree only when Refresh or Build the
-  index in Trees asks for it.
+  stored index. When the window opens a tree with an index, it refreshes
+  the index on a thread, and the status line and the pill show each
+  step. No search and no question waits for that refresh. Refresh says
+  so while it runs, and tries again after a refresh that failed. When
+  the window opens another tree, it stops the refresh of the tree it
+  leaves at its next step, and the status line says so meanwhile. A
+  second switch waits for the first, and the window opens the tree
+  asked for last. Only Build the index in Trees builds the index of a tree with
+  none. When `ish serve` keeps the tree, the window refreshes nothing.
 - **Chat** answers a question from the tree. It is the one place of
   the window that asks. See [Chat in the window](#chat-in-the-window).
 - **Trees** shows what ish keeps searchable on this machine, and how
@@ -1367,7 +1390,10 @@ and on focus. Delete chat asks in a dialog first, and Cancel has the
 focus. When you delete the chat that shows, a new chat starts.
 
 The middle holds the chat. Its head names the chat, the side it reads,
-and the model. Enter sends the question, and Shift+Enter writes a new
+and the model. A question asked while the window refreshes the tree
+reads the index as it was before the refresh, and the answer says so.
+After a refresh that failed, the answer says why, and that the index
+can be out of date. Enter sends the question, and Shift+Enter writes a new
 line. The commands of the chat of the terminal work here too: `/retry`,
 `/edit`, `/model`, `/type`, `/label`, `/under`, `/pin`, `/unpin`,
 `/why`, `/fork`, and `/export`. `/type` and `/label` set the Type and

@@ -5,6 +5,10 @@ of ish. Below them, each tree of this machine shows how fresh its index
 is, and whether ``ish serve`` keeps it current. A last row signs this
 machine in to the server that ``remote`` names.
 
+When the window opens a tree, the index of the tree refreshes on a
+thread, through the ``Refresher`` that the picker and the chats use. The
+status line and the pill show each step, as for Refresh.
+
 The window reads the status files of the servers on every tick, Trees
 shown or not, so the pill of the status line follows a refresh of a
 server. A tick opens no session. It opens one for a tree only when the
@@ -23,16 +27,21 @@ from nicegui import background_tasks, ui
 
 from ish.application.progress import DISCOVER, EMBED, READ, READY, Progress
 from ish.interfaces import doctor, heartbeat
+from ish.interfaces.conversation import model_failed, refresh_failed
 from ish.interfaces.format import cut_left
 from ish.interfaces.gui.health import HealthCard
 from ish.interfaces.gui.home import Home, short_path
 from ish.interfaces.gui.service import ServiceCard
+from ish.interfaces.refresher import Refresher
 from ish.interfaces.service import ago
 from ish.interfaces.worker import DaemonWorker
 
 # How often the window reads the status files of the servers. A tick
 # reads files of a few hundred bytes, so it runs while any view shows.
 TICK_SECONDS = 2.0
+
+# What Refresh says while the refresh that the window started runs.
+REFRESHING_NOW = "The index of this tree refreshes now."
 
 # The cells of a path in a row: the end of the path, with its tree name.
 PATH_CELLS = 64
@@ -149,8 +158,9 @@ def freshness(
 
     Only the server that keeps *tree* itself tells that it refreshes. A
     tree with no chunk has no index yet. A tree that servers keep is up
-    to date. A search brings any other tree up to date, and a tree that
-    ``serve_trees`` names says that no server runs for it.
+    to date. The window brings any other tree up to date when it opens
+    it, and a tree that ``serve_trees`` names says that no server runs
+    for it.
     """
     for status in servers_of(tree, keepers):
         if status is not None and status.refreshing is not None:
@@ -166,7 +176,9 @@ def freshness(
         return Fresh(doctor.OK, "Up to date", held)
     if served:
         return Fresh(doctor.OK, "Indexed", f"{held} · ish serve does not run")
-    return Fresh(doctor.OK, "Indexed", f"{held} · a search refreshes it")
+    return Fresh(
+        doctor.OK, "Indexed", f"{held} · the window refreshes it when it opens the tree"
+    )
 
 
 # What a pill says of a tree whose folder is gone.
@@ -237,6 +249,11 @@ class TreesView:
             home, service_manager=service_manager, choose_folder=choose_folder
         )
         self.health = HealthCard(home, checks=checks, repair=repair)
+        # The refresh of the open tree when the window opens it, on a
+        # thread of its own, so a read of the status never waits for it.
+        self._refresher = DaemonWorker("ish-gui-refresh")
+        # The refresh of the open tree, and the event of its end.
+        self._behind: tuple[Refresher, asyncio.Event] | None = None
         # The trees of this machine are read on a thread of their own,
         # because each opens its index.
         self._reader = DaemonWorker("ish-gui-trees")
@@ -700,13 +717,102 @@ class TreesView:
             self._redraw(tree)
         await self._read_again([tree])
 
+    def refresh_behind(self) -> Callable[[], None]:
+        """Mark the refresh of the open tree now, and return what starts it.
+
+        The window marks the refresh before it reads what the index
+        holds, so a question or a Refresh during that read finds the
+        mark, and starts the refresh after the read. From the mark on, a
+        question of Chat reads what is stored, and its reply says that
+        the refresh runs, or why it failed. The status line and the pill
+        show each step, as for Refresh. A refresh that showed a step
+        shows the results and the status again at its end. The session
+        refreshes nothing for a tree that ``ish serve`` keeps, and builds
+        no index for a tree with none.
+        """
+        home = self.home
+        session, loop = home.session, asyncio.get_running_loop()
+        # The refresh draws in the page when it ends, wherever the window
+        # started it from.
+        layout = ui.context.client.layout
+        path = session.path
+        report = self._progress(loop, path)
+        stepped: list[Progress] = []
+        failed: list[Exception] = []
+        model: list[Exception] = []
+
+        def step(progress: Progress) -> None:
+            stepped.append(progress)
+            report(progress)
+
+        refresher = Refresher(session)
+        work = refresher.work(
+            on_step=step,
+            on_ready=lambda _reach: None,
+            on_error=failed.append,
+            on_model_error=model.append,
+        )
+        ended = asyncio.Event()
+        self._behind = (refresher, ended)
+
+        async def run() -> None:
+            try:
+                await self._refresher.submit(loop, work)
+            finally:
+                self._building.pop(path, None)
+                self._redraw(path)
+                ended.set()
+            if refresher.stopped or session is not home.session:
+                # The window left the tree, and closes its session.
+                return
+            with layout:
+                if failed:
+                    home.status.set_text(refresh_failed(failed[0]))
+                    return
+                if stepped:
+                    await home.search_again()
+                    await self.show_tree_status()
+                if model:
+                    home.status.set_text(model_failed(model[0]))
+
+        def start() -> None:
+            background_tasks.create(run(), name="ish-gui-refresh")
+
+        return start
+
+    async def stop_refresh(self) -> None:
+        """End the refresh of the open tree at its next step, and wait for its end.
+
+        The window calls this before it closes the session of a tree it
+        leaves, so the refresh writes nothing to a closed store, and the
+        refresh of the next tree does not wait behind it. The status line
+        says so while it waits. The refresh stays the one of the open
+        tree until it ends.
+        """
+        behind = self._behind
+        if behind is None:
+            return
+        refresher, ended = behind
+        refresher.stop()
+        if not ended.is_set():
+            name = refresher.session.path.name
+            self.home.status.set_text(f"Stopping the refresh of {name}...")
+        await ended.wait()
+        if self._behind is behind:
+            self._behind = None
+
     async def refresh(self) -> None:
         """Bring the index of the open tree up to date again, and show what it holds.
 
         The index of a server is the server's to refresh, so on the
-        server this reads its status again and changes nothing.
+        server this reads its status again and changes nothing. A
+        refresh that the window started runs already, so say so and
+        start no second one.
         """
         home = self.home
+        if not home.remote_on and home.session.refreshing:
+            home.status.set_text(REFRESHING_NOW)
+            return
         if not home.remote_on:
             loop = asyncio.get_running_loop()
             path = home.session.path

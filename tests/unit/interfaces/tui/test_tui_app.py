@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 import time
+from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
 
@@ -893,6 +894,9 @@ class TestStaleWorkIsDropped:
             self.begun: list[str] = []
             self._chunks = [chunk(f"sym{i}") for i in range(5)]
 
+        def refresh_pending(self):
+            return nullcontext()
+
         def refresh(self, on_progress=None):
             return len(self._chunks)
 
@@ -1002,6 +1006,9 @@ class TestQuittingIsImmediate:
             self.entered = threading.Event()
             self.settings = Settings()
 
+        def refresh_pending(self):
+            return nullcontext()
+
         def refresh(self, on_progress=None):
             if on_progress is not None:
                 on_progress(Progress(EMBED, done=1, total=100000))
@@ -1098,6 +1105,9 @@ class TestTypingBeforeTheIndexOpens:
             self.files = Files()
             self.queries: list[str] = []
             self._chunks = [chunk("alpha"), chunk("beta", line=5)]
+
+        def refresh_pending(self):
+            return nullcontext()
 
         def refresh(self, on_progress=None):
             if on_progress is not None:
@@ -1612,6 +1622,9 @@ class TestPaintBeforeTheScan:
             # hold it open until it has seen what it needs.
             self.release = threading.Event()
 
+        def refresh_pending(self):
+            return nullcontext()
+
         def refresh(self, on_progress=None):
             if on_progress is not None:
                 on_progress(Progress(EMBED, done=1, total=2))
@@ -1784,6 +1797,28 @@ class TestWarmUp:
 
         run(body())
         assert order == ["refresh", "warm"]
+
+    def test_a_model_that_fails_to_load_leaves_the_index_ready(self) -> None:
+        """A failure of the model read as a failed index, after the index was ready."""
+
+        class NoModel(FakeSession):
+            def warm(self) -> None:
+                raise RuntimeError("no daemon")
+
+        app = IshApp(NoModel(), Path("."))
+
+        async def body():
+            async with app.run_test() as pilot:
+                await _ready(app, pilot)
+                await _until(
+                    lambda: [n.message for n in app._notifications],
+                    timeout=10,
+                )
+                said = [n.message for n in app._notifications]
+                assert said == ["Could not load the model: no daemon"]
+                assert app._index_ready
+
+        run(body())
 
 
 class TestASearchThatEndsAsThePickerQuits:

@@ -184,6 +184,11 @@ class Window:
         delay = settings.tui_debounce_ms if debounce_ms is None else debounce_ms
         self._start = start
         self.indexer = DaemonWorker("ish-gui-index")
+        # One switch of the tree at a time, and the tree asked for last.
+        # A switch waits for the refresh of the tree it leaves, and a
+        # second switch in that wait closed a session under its refresh.
+        self._switching = asyncio.Lock()
+        self._wanted: Path | None = None
         # The types and labels come on a thread of their own, so they
         # never wait behind an index run.
         self.lister = DaemonWorker("ish-gui-filters")
@@ -485,12 +490,24 @@ class Window:
     # ------------------------------------------------------------------
 
     async def open_index(self) -> None:
-        """Show what the index of the tree stores, and index nothing.
+        """Show what the index of the tree stores, then refresh it behind the views.
 
-        An index run of a large tree takes minutes and loads the
-        embedding model, so it runs only when the person asks for it
-        with Refresh. Until then a search reads what is stored.
+        Mark the refresh before the first read, so a question or a
+        Refresh during the read starts no refresh of its own. Start it
+        once the first listing shows, so the listing does not hide its
+        first step. A search and a question read what is stored from the
+        start, and the status line shows each step of the refresh. A
+        refresh of a tree with no index builds none: only Build the index
+        and Refresh build one.
         """
+        start = self.trees_view.refresh_behind()
+        try:
+            await self._show_stored()
+        finally:
+            start()
+
+    async def _show_stored(self) -> None:
+        """Show what the index of the tree stores, and how fresh it is."""
         loop = asyncio.get_running_loop()
         try:
             reach = await self.indexer.submit(loop, self.session.reach)
@@ -730,13 +747,26 @@ class Window:
     async def open_tree(self, tree: Path) -> None:
         """Search *tree* from now on, in place of the tree open now.
 
-        Close the session of the tree before, start a chat again, and
-        show what the index of the new tree holds before it refreshes.
+        Open the session of *tree*, then stop the refresh of the tree open
+        now, and wait for its end. Close the session of that tree, start
+        a chat again, and show what the index of the new tree holds
+        before it refreshes. One switch runs at a time. A switch that
+        waits for another opens its tree only when no later switch asked
+        for another tree, so the tree asked for last is the one the
+        window shows.
         """
         tree = tree.resolve()
         if not tree.is_dir():
             ui.notify(f"{tree} is no folder.", type="warning")
             return
+        self._wanted = tree
+        async with self._switching:
+            if self._wanted != tree:
+                return
+            await self._switch_to(tree)
+
+    async def _switch_to(self, tree: Path) -> None:
+        """Open *tree* in place of the tree open now. Hold the lock of a switch."""
         if tree == self.session.path:
             # The tree is open already. On the server, read it again.
             if self.remote_on:
@@ -748,6 +778,7 @@ class Window:
         except Exception as exc:
             ui.notify(f"Cannot open {tree}: {exc}", type="negative", multi_line=True)
             return
+        await self.trees_view.stop_refresh()
         old, self.session = self.session, session
         await self.indexer.submit(loop, old.close)
         self.trees = [str(tree), *[t for t in self.trees if t != str(tree)]]

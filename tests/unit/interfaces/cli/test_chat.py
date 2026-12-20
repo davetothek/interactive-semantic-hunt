@@ -10,6 +10,7 @@ import pytest
 from ish.application.answer import SEARCHING, Answer, AnswerPart, AnswerStep, Reason
 from ish.application.files import Files
 from ish.application.ports.language_model import LanguageModelError
+from ish.application.progress import DISCOVER, EMBED, Progress
 from ish.domain.chunk import Chunk
 from ish.interfaces import chat_log
 from ish.interfaces.cli.chat import HELP, PROMPT, converse
@@ -1511,3 +1512,220 @@ class TestTheCommandsThatKeepAChat:
     def test_help_names_the_commands(self) -> None:
         for command in ("/pin N", "/unpin", "/why", "/fork N", "/export"):
             assert command in HELP
+
+
+class Refreshing:
+    """Stand in for the refresh behind the chat, and record how it started."""
+
+    def __init__(self) -> None:
+        self.given: dict = {}
+        self.stopped = False
+
+    def start(self, **given) -> None:
+        self.given = given
+
+    def stop(self) -> None:
+        self.stopped = True
+
+    def step(self, stage: str = EMBED) -> None:
+        self.given["on_step"](Progress(stage, done=1, total=2))
+
+
+def _refreshed_chat(
+    session: Session, refresh: Refreshing, *typed, terminal: bool = False
+) -> int:
+    """Chat with *refresh* behind, and run each callable of *typed* as it comes."""
+    left = list(typed)
+
+    def read(prompt: str) -> str:
+        while left and callable(left[0]):
+            left.pop(0)()
+        if not left:
+            raise EOFError
+        return left.pop(0)
+
+    return converse(
+        session,
+        brief=True,
+        report=lambda ticker, step: None,
+        read_line=read,
+        terminal=terminal,
+        refresher=refresh,  # type: ignore[arg-type]
+    )
+
+
+class TestTheLineChatStartsBeforeTheRefresh:
+    """The line chat reads at once, and shows the refresh on stderr.
+
+    ``ish chat`` refreshed the index before it read the first question.
+    After an upgrade that read every file again, that took minutes.
+    """
+
+    @staticmethod
+    def _terminal(monkeypatch) -> None:
+        """Make stderr a terminal. Call it in the test, where capsys holds it."""
+        import sys
+
+        monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
+
+    def test_a_step_shows_on_stderr_before_the_first_question(
+        self, capsys, monkeypatch
+    ) -> None:
+        self._terminal(monkeypatch)
+        refresh = Refreshing()
+        _refreshed_chat(Session(), refresh, refresh.step)
+        assert refresh.given["name"] == "ish-refresh"
+        assert "Embedded 1 of 2 chunks" in capsys.readouterr().err
+
+    def test_a_reply_says_that_the_refresh_runs(self, caplog) -> None:
+        from ish.application.index import REFRESHING
+
+        session = Session()
+        session.reached = Reach(stale=True)
+        with caplog.at_level(logging.WARNING):
+            _refreshed_chat(session, Refreshing(), "why")
+        assert REFRESHING in caplog.text
+        assert session.asked
+
+    def test_a_step_during_a_reply_leaves_the_busy_line_alone(
+        self, capsys, monkeypatch
+    ) -> None:
+        self._terminal(monkeypatch)
+        refresh = Refreshing()
+        session = Session()
+        asked = session.ask
+
+        def ask(*args, **named):
+            refresh.step()
+            refresh.given["on_ready"](Reach())
+            return asked(*args, **named)
+
+        session.ask = ask  # type: ignore[method-assign]
+        _refreshed_chat(session, refresh, "why")
+        err = capsys.readouterr().err
+        assert "Embedded 1 of 2" not in err
+        # The busy line of the reply carries the notice.
+        assert "The index is up to date." in err
+
+    def test_the_end_of_a_refresh_that_embedded_says_so(
+        self, capsys, monkeypatch
+    ) -> None:
+        self._terminal(monkeypatch)
+        refresh = Refreshing()
+        _refreshed_chat(
+            Session(), refresh, refresh.step, lambda: refresh.given["on_ready"](Reach())
+        )
+        assert "The index is up to date." in capsys.readouterr().err
+
+    def test_a_refresh_with_nothing_to_do_ends_with_no_word(
+        self, capsys, monkeypatch
+    ) -> None:
+        self._terminal(monkeypatch)
+        refresh = Refreshing()
+        _refreshed_chat(
+            Session(),
+            refresh,
+            lambda: refresh.step(DISCOVER),
+            lambda: refresh.given["on_ready"](Reach()),
+        )
+        assert "up to date" not in capsys.readouterr().err
+
+    def test_a_failed_refresh_says_why_and_the_chat_goes_on(
+        self, caplog, monkeypatch
+    ) -> None:
+        self._terminal(monkeypatch)
+        refresh = Refreshing()
+        session = Session()
+        with caplog.at_level(logging.ERROR):
+            _refreshed_chat(
+                session,
+                refresh,
+                lambda: refresh.given["on_error"](RuntimeError("disk full")),
+                "why",
+            )
+        assert "The refresh of the index failed: disk full" in caplog.text
+        assert session.asked
+
+    def test_a_failure_during_a_reply_keeps_the_busy_line(self, caplog) -> None:
+        refresh = Refreshing()
+        session = Session()
+        asked = session.ask
+
+        def ask(*args, **named):
+            refresh.given["on_error"](RuntimeError("disk full"))
+            return asked(*args, **named)
+
+        session.ask = ask  # type: ignore[method-assign]
+        with caplog.at_level(logging.ERROR):
+            _refreshed_chat(session, refresh, "why")
+        assert "disk full" in caplog.text
+
+    def test_nothing_shows_after_the_chat_ended(
+        self, capsys, caplog, monkeypatch
+    ) -> None:
+        self._terminal(monkeypatch)
+        refresh = Refreshing()
+        _refreshed_chat(Session(), refresh)
+        capsys.readouterr()
+        with caplog.at_level(logging.ERROR):
+            refresh.step()
+            refresh.given["on_ready"](Reach())
+            refresh.given["on_error"](RuntimeError("closed"))
+        assert capsys.readouterr().err == ""
+        assert "closed" not in caplog.text
+
+    def test_no_step_draws_over_a_question_typed_at_a_terminal(
+        self, capsys, monkeypatch
+    ) -> None:
+        """Input at a terminal and output to a file: the step line erased the text."""
+        self._terminal(monkeypatch)
+        refresh = Refreshing()
+        _refreshed_chat(
+            Session(),
+            refresh,
+            refresh.step,
+            lambda: refresh.given["on_ready"](Reach()),
+            terminal=True,
+        )
+        err = capsys.readouterr().err
+        assert "Embedded" not in err
+        assert "up to date" not in err
+        assert "\r" not in err
+
+    def test_a_failure_at_a_terminal_waits_for_the_next_reply(
+        self, caplog, monkeypatch
+    ) -> None:
+        """A log line over the prompt erased the question a person typed."""
+        from ish.application.index import not_refreshed
+
+        self._terminal(monkeypatch)
+        refresh = Refreshing()
+        session = Session()
+
+        def fail() -> None:
+            refresh.given["on_error"](RuntimeError("disk full"))
+            refresh.given["on_model_error"](RuntimeError("no daemon"))
+            # The session keeps why the refresh failed, for the next reply.
+            session.reached = Reach(failed="disk full")
+            assert caplog.text == ""
+
+        with caplog.at_level(logging.WARNING):
+            _refreshed_chat(session, refresh, fail, "why", terminal=True)
+        assert not_refreshed("disk full") in caplog.text
+        assert "no daemon" not in caplog.text
+
+    def test_a_model_that_fails_to_load_says_so_apart(self, caplog) -> None:
+        refresh = Refreshing()
+        with caplog.at_level(logging.WARNING):
+            _refreshed_chat(
+                Session(),
+                refresh,
+                lambda: refresh.given["on_model_error"](RuntimeError("no daemon")),
+            )
+        assert "Could not load the model: no daemon" in caplog.text
+        assert "refresh of the index failed" not in caplog.text
+
+    def test_the_end_of_the_chat_stops_the_refresh(self) -> None:
+        refresh = Refreshing()
+        _refreshed_chat(Session(), refresh)
+        assert refresh.stopped

@@ -23,7 +23,7 @@ import logging
 import re
 import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import replace
 from functools import wraps
 from pathlib import Path
@@ -247,9 +247,10 @@ class Ish:
     Bring a stored index up to date once, on the first question, and
     then answer from what is stored. Call `refresh()` to bring it up to
     date again; a resident interface does that on a thread, so a
-    question never waits for a walk of the tree. When `ish-serve` keeps
-    the tree current, `refresh()` reads what it wrote and refreshes
-    nothing.
+    question never waits for a walk of the tree. Once a caller marks a
+    refresh with `refresh_pending()`, a question reads what is stored and
+    never refreshes on its way. When `ish-serve` keeps the tree current,
+    `refresh()` reads what it wrote and refreshes nothing.
 
     Only `index()` and `refresh_all()` build an index. Every other
     method reads, and writes no file for a tree with no index.
@@ -288,6 +289,14 @@ class Ish:
         # The listing of the catalog that one call of this thread shares.
         self._call = threading.local()
         self._indexed = False
+        # The refreshes that a caller marked as under way on a thread.
+        self._pending = 0
+        self._pending_lock = threading.Lock()
+        # True once a caller refreshes this session on a thread of its own,
+        # so a question never refreshes on its way.
+        self._behind = False
+        # Why the last refresh that a caller marked failed, or None.
+        self._failed: str | None = None
         self._vocabulary: bootstrap.Vocabulary | None = None
         self._identity: bootstrap.RepositoryCheckout | None = None
         self._models: dict[bool, LanguageModel] = {}
@@ -578,6 +587,7 @@ class Ish:
                 )
             held = self.held()
         self._indexed = True
+        self._failed = None
         return held
 
     def held(self) -> int:
@@ -644,10 +654,46 @@ class Ish:
 
         A tree with an index gives a full answer. A tree with none gives
         a partial answer from the indexed sources beside it, or nothing.
-        Both carry the text of ``no_index()``.
+        Both carry the text of ``no_index()``. While a refresh that
+        ``refresh_pending()`` marked runs, the reach is stale. After such
+        a refresh failed, the reach names why.
         """
         missing = self.no_index()
-        return Reach(missing, missing is not None and self.reads_beside())
+        beside = missing is not None and self.reads_beside()
+        return Reach(missing, beside, stale=self.refreshing, failed=self._failed)
+
+    def refresh_pending(self) -> AbstractContextManager[None]:
+        """Mark a refresh of this session as under way, until the context ends.
+
+        Call this before the thread that refreshes starts, and run the
+        refresh inside the context on that thread. From now on a
+        question reads what is stored: it does not wait for the refresh,
+        and runs no refresh of its own, also after a refresh that failed.
+        ``reach()`` says that the refresh runs, or why it failed. A
+        refresh through ``index()``, such as Refresh of the window, tries
+        again.
+        """
+        with self._pending_lock:
+            self._pending += 1
+            self._behind = True
+        return self._marked()
+
+    @contextmanager
+    def _marked(self) -> Iterator[None]:
+        """Keep why the refresh in the context failed, and end its mark."""
+        try:
+            yield
+        except Exception as exc:
+            self._failed = str(exc) or type(exc).__name__
+            raise
+        finally:
+            with self._pending_lock:
+                self._pending -= 1
+
+    @property
+    def refreshing(self) -> bool:
+        """Return True while a refresh that ``refresh_pending()`` marked runs."""
+        return self._pending > 0
 
     def warm(self) -> None:
         """Load the model before the first query waits on it.
@@ -659,8 +705,13 @@ class Ish:
         self._use_case.warm()
 
     def _ensure_indexed(self) -> None:
-        """Bring a stored index up to date once, before the first question."""
-        if not self._indexed:
+        """Bring a stored index up to date once, before the first question.
+
+        Refresh nothing once a caller marked a refresh through
+        ``refresh_pending()``. That caller refreshes on a thread of its
+        own, and the question reads what is stored.
+        """
+        if not self._indexed and not self._behind:
             self.refresh()
 
     def refresh_all(

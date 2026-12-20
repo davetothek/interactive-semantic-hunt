@@ -30,6 +30,7 @@ from ish.application.answer import (
     AnswerStep,
 )
 from ish.application.filters import Filters
+from ish.application.progress import DISCOVER, EMBED, Progress
 from ish.domain.chunk import Chunk
 from ish.domain.location import SlideRange
 from ish.interfaces.conversation import DELETE_WHILE_REPLYING
@@ -2377,3 +2378,140 @@ class TestTheListOfKeptChats:
                 return str(app.screen.query_one(Vertical).border_subtitle)
 
         assert "j/k move" in asyncio.run(body())
+
+
+class Refreshing:
+    """Stand in for the refresh behind the chat.
+
+    The test gives each step and the end of the refresh on a thread, as
+    the real refresh does, through ``call``.
+    """
+
+    def __init__(self) -> None:
+        self.given: dict[str, Any] = {}
+        self.stopped = False
+
+    def start(self, **given: Any) -> None:
+        self.given = given
+
+    def stop(self) -> None:
+        self.stopped = True
+
+    async def call(self, name: str, *arguments: Any) -> None:
+        await asyncio.to_thread(self.given[name], *arguments)
+
+
+class TestTheChatStartsBeforeTheRefresh:
+    """The chat opens on what the index holds, and refreshes behind it.
+
+    ``ish chat`` refreshed the index before it showed the window. After an
+    upgrade that read every file again, a person waited minutes for the
+    question field.
+    """
+
+    def test_the_field_takes_a_question_while_the_refresh_runs(self) -> None:
+        from ish.application.index import REFRESHING
+
+        session = Session()
+        refresh = Refreshing()
+
+        async def body() -> None:
+            app = ChatApp(session, refresher=refresh)  # type: ignore[arg-type]
+            async with app.run_test(size=(120, 30)) as pilot:
+                assert refresh.given["name"] == "ish-refresh"
+                await refresh.call("on_step", Progress(EMBED, done=0, total=867))
+                await pilot.pause()
+                assert "Embedding 867 chunks (0 reused)…" in status_of(app)
+                # The session reads what is stored while a refresh runs,
+                # and its reach says so.
+                session.reached = Reach(stale=True)
+                await ask(app, pilot, "what resets the board?", 1)
+                (reply,) = replies(app)
+                assert reply.endswith(f"> {REFRESHING}")
+                assert app.query_one("#question", Input).has_focus
+
+        run(body)
+
+    def test_the_end_of_a_refresh_that_embedded_says_so(self) -> None:
+        refresh = Refreshing()
+
+        async def body() -> None:
+            app = ChatApp(Session(), refresher=refresh)  # type: ignore[arg-type]
+            async with app.run_test(size=(120, 30)) as pilot:
+                await refresh.call("on_step", Progress(EMBED, done=8, total=16))
+                await refresh.call("on_ready", Reach())
+                await pilot.pause()
+                assert "Embed" not in status_of(app)
+                said = [n.message for n in app._notifications]
+                assert said == ["The index is up to date."]
+
+        run(body)
+
+    def test_a_refresh_with_nothing_to_do_ends_with_no_word(self) -> None:
+        refresh = Refreshing()
+
+        async def body() -> None:
+            app = ChatApp(Session(), refresher=refresh)  # type: ignore[arg-type]
+            async with app.run_test(size=(120, 30)) as pilot:
+                await refresh.call("on_step", Progress(DISCOVER))
+                await pilot.pause()
+                assert "Looking for source files…" in status_of(app)
+                await refresh.call("on_ready", Reach())
+                await pilot.pause()
+                assert "Looking" not in status_of(app)
+                assert [n.message for n in app._notifications] == []
+
+        run(body)
+
+    def test_a_failed_refresh_says_why(self) -> None:
+        refresh = Refreshing()
+
+        async def body() -> None:
+            app = ChatApp(Session(), refresher=refresh)  # type: ignore[arg-type]
+            async with app.run_test(size=(120, 30)) as pilot:
+                await refresh.call("on_step", Progress(DISCOVER))
+                await refresh.call("on_error", RuntimeError("disk full"))
+                await pilot.pause()
+                assert "Looking" not in status_of(app)
+                said = [n.message for n in app._notifications]
+                assert said == ["The refresh of the index failed: disk full"]
+
+        run(body)
+
+    def test_a_model_that_fails_to_load_says_so_apart(self) -> None:
+        refresh = Refreshing()
+
+        async def body() -> None:
+            app = ChatApp(Session(), refresher=refresh)  # type: ignore[arg-type]
+            async with app.run_test(size=(120, 30)) as pilot:
+                await refresh.call("on_ready", Reach())
+                await refresh.call("on_model_error", RuntimeError("no daemon"))
+                await pilot.pause()
+                said = [n.message for n in app._notifications]
+                assert said == ["Could not load the model: no daemon"]
+
+        run(body)
+
+    def test_the_end_of_the_window_stops_the_refresh(self) -> None:
+        refresh = Refreshing()
+
+        async def body() -> None:
+            app = ChatApp(Session(), refresher=refresh)  # type: ignore[arg-type]
+            async with app.run_test(size=(120, 30)):
+                assert not refresh.stopped
+
+        run(body)
+        assert refresh.stopped
+
+    def test_a_step_after_the_window_closed_shows_nowhere(self) -> None:
+        app = ChatApp(Session())
+        app._refresh_step(Progress(DISCOVER))
+        assert app._refreshing is None
+
+    def test_a_chat_with_no_refresher_starts_none(self) -> None:
+        async def body() -> None:
+            app = ChatApp(Session())
+            async with app.run_test(size=(120, 30)):
+                assert "…" not in status_of(app)
+
+        run(body)

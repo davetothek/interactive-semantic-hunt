@@ -8,6 +8,7 @@ import asyncio
 import json
 import subprocess
 from collections.abc import Callable, Sequence
+from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
 
@@ -88,6 +89,9 @@ class FakeSession:
         self.files = Files()
         self.missing: str | None = None
         self.beside = False
+
+    def refresh_pending(self):
+        return nullcontext()
 
     def refresh(self, on_progress=None) -> int:
         if on_progress is not None:

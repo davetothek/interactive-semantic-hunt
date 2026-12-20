@@ -44,6 +44,25 @@ def no_index(tree: Path, *, on_a_server: bool = False, building: bool = False) -
     return f"{tree} has no index yet. Run {command} to make one."
 
 
+# What a reply says when it reads the index while a refresh of the tree
+# runs on a thread. Every chat shows this text.
+REFRESHING = (
+    "The refresh of the index is not complete. "
+    "This answer reads the index as it was before the refresh."
+)
+
+
+def not_refreshed(reason: str) -> str:
+    """Return what a reply says when the refresh of its tree failed for *reason*.
+
+    Every chat shows this text. A new refresh tries again.
+    """
+    return (
+        f"The refresh of the index failed: {reason}. This answer reads the "
+        "index as it was before, which can be out of date."
+    )
+
+
 # Store vectors this many at a time, and write the rows of every file
 # whose vectors are all stored right after. A first index of a large
 # tree runs for hours, and a coarser batch loses more when it is

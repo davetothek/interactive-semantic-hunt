@@ -13,6 +13,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Coroutine, Sequence
+from contextlib import ExitStack
 from dataclasses import fields, replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -102,12 +103,56 @@ class FakeSession:
         self.closed = False
         # The lines of each file that a source of a kept chat reads again.
         self.rereads: dict[Path, Reread] = {}
+        # The refresh behind the views: how often it ran, the steps it
+        # gives, what holds it, and why it fails.
+        self.refreshed = 0
+        self.refresh_steps: list[Progress] = []
+        self.refresh_hold: threading.Event | None = None
+        # The steps after the hold, as an embedder gives them once it answers.
+        self.steps_after_hold: list[Progress] = []
+        # What holds the first read of what is stored, as a slow disk does.
+        self.listing_hold: threading.Event | None = None
+        self.fail_refresh = ""
+        self._pending = 0
+        self.wrote_closed = False
+
+    def refresh_pending(self) -> ExitStack:
+        self._pending += 1
+        marked = ExitStack()
+        marked.callback(self._settled)
+        return marked
+
+    def _settled(self) -> None:
+        self._pending -= 1
+
+    @property
+    def refreshing(self) -> bool:
+        return self._pending > 0
+
+    def refresh(self, on_progress=None) -> int:
+        self.refreshed += 1
+        for step in self.refresh_steps:
+            on_progress(step)
+        if self.refresh_hold is not None:
+            self.refresh_hold.wait(timeout=THREAD_SECONDS)
+        for step in self.steps_after_hold:
+            on_progress(step)
+        # The refresh writes what it read: a closed store would fail here.
+        self.wrote_closed = self.wrote_closed or self.closed
+        if self.fail_refresh:
+            raise RuntimeError(self.fail_refresh)
+        return len(self._chunks)
+
+    def warm(self) -> None:
+        pass
 
     def reach(self) -> Reach:
         missing = None if self._stored else no_index(self.path)
         return Reach(missing, missing is not None and self._beside)
 
     def chunks(self, query: str = "", *, stored: bool = False) -> list[Chunk]:
+        if stored and self.listing_hold is not None:
+            self.listing_hold.wait(timeout=THREAD_SECONDS)
         if stored and not (self._stored or self._beside):
             return []
         keep = build_result_filter(self.filters_of(query), HOLDS)
@@ -3911,13 +3956,21 @@ class TestSetupSteps:
         assert window.setup_view._load().remote == ""
 
 
-async def until(check: Callable[[], bool], what: str) -> None:
-    """Wait for *check* to hold, or fail with *what*."""
-    for _ in range(100):
+async def until(check: Callable[[], bool], what: str, seconds: float = 2.0) -> None:
+    """Wait for *check* to hold, or fail with *what* after *seconds*.
+
+    A test that waits on a thread gives more time, so a slow runner does
+    not fail it.
+    """
+    for _ in range(round(seconds / 0.02)):
         if check():
             return
         await asyncio.sleep(0.02)
     raise AssertionError(what)
+
+
+# How long a test of the refresh behind the window waits for its thread.
+THREAD_SECONDS = 20.0
 
 
 class TestRail:
@@ -4277,7 +4330,9 @@ class TestTreeRows:
             await user.should_see("No index yet")
             await user.should_see("Cannot read")
             await user.should_see("locked")
-            await user.should_see("2 chunks · a search refreshes it")
+            await user.should_see(
+                "2 chunks · the window refreshes it when it opens the tree"
+            )
             await user.should_see("5 trees", marker="tree-count")
             (bar,) = user.find(marker="progress").elements
             assert bar.props["value"] == pytest.approx(312 / 488)
@@ -4621,3 +4676,348 @@ class TestTheStatusLineFollowsTheServer:
             await user.should_see("On docs.example.invalid", marker="fresh-label")
 
         simulate(with_server(), test, tmp_path, connect=FakeRemote)
+
+
+class TestTheWindowRefreshesBehindItsViews:
+    """The window refreshes the open tree on a thread, and no question waits.
+
+    The first question of Chat refreshed a stale tree on its way, which
+    took minutes after an upgrade that read every file again.
+    """
+
+    def test_a_question_during_the_refresh_reads_what_is_stored(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        from ish import bootstrap
+        from ish.application.index import REFRESHING
+        from tests.integration.cli.test_cli_ask import FakeEmbedder, FakeModel
+
+        tree = tmp_path / "tree"
+        (tree / "docs").mkdir(parents=True)
+        (tree / "docs" / "boot.md").write_text(
+            "# Watchdog\n\nThe watchdog resets the board.\n"
+        )
+        held = threading.Event()
+        held.set()
+
+        class Held(FakeEmbedder):
+            def embed_documents(self, texts):
+                held.wait(timeout=30)
+                return super().embed_documents(texts)
+
+        monkeypatch.setattr(bootstrap, "build_embedder", lambda settings: Held())
+        monkeypatch.setattr(
+            bootstrap, "build_language_model", lambda settings, **_: FakeModel()
+        )
+        settings = Settings(cache_dir=str(tmp_path / "idx"), git=False)
+        with Ish(tree, settings=settings) as first:
+            first.index()
+        # A new file makes the index stale, and its refresh embeds.
+        (tree / "docs" / "timer.md").write_text("# Timer\n\nThe timer counts.\n")
+        held.clear()
+        session = Ish(tree, settings=settings)
+        refreshes: list[Path] = []
+        real = Ish.refresh
+
+        def counted(self: Ish, *args: Any, **named: Any) -> int:
+            refreshes.append(self.path)
+            return real(self, *args, **named)
+
+        monkeypatch.setattr(Ish, "refresh", counted)
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            await until(
+                lambda: session.refreshing, "No refresh started.", THREAD_SECONDS
+            )
+            window.chat_view.question.set_value("what does the watchdog do")
+            await window.chat_view.ask()
+            reply = replies(user)[0]
+            assert "The watchdog resets the board" in reply
+            note = chat.reply_html(f"> {REFRESHING}").strip()
+            assert reply.rstrip().endswith(note)
+            # The question did not wait: the refresh is still held.
+            assert session.refreshing
+            held.set()
+            await until(
+                lambda: not session.refreshing,
+                "The refresh never ended.",
+                THREAD_SECONDS,
+            )
+
+        try:
+            simulate(session, test, tmp_path)  # type: ignore[arg-type]
+        finally:
+            held.set()
+            session.close()
+        assert refreshes == [tree.resolve()]
+
+    def test_the_status_line_shows_each_step(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        session.refresh_steps = [Progress(EMBED, done=1, total=2)]
+        session.refresh_hold = threading.Event()
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            await until(
+                lambda: window.status.text == "Embedded 1 of 2 chunks...",
+                f"No step showed: {window.status.text}",
+                THREAD_SECONDS,
+            )
+            session.refresh_hold.set()
+            # The end of the refresh shows the results again, and their count.
+            await until(
+                lambda: "Embedded" not in window.status.text,
+                "Step stayed.",
+                THREAD_SECONDS,
+            )
+            assert session.refreshed == 1
+
+        try:
+            simulate(session, test, tmp_path)
+        finally:
+            session.refresh_hold.set()
+
+    def test_refresh_during_the_refresh_starts_no_second(self, tmp_path: Path) -> None:
+        from ish.interfaces.gui.trees import REFRESHING_NOW
+
+        session = FakeSession()
+        session.refresh_hold = threading.Event()
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            await until(
+                lambda: session.refreshing, "No refresh started.", THREAD_SECONDS
+            )
+            await window.trees_view.refresh()
+            assert window.status.text == REFRESHING_NOW
+            assert session.indexed == 0
+            session.refresh_hold.set()
+            await until(
+                lambda: not session.refreshing,
+                "The refresh never ended.",
+                THREAD_SECONDS,
+            )
+
+        try:
+            simulate(session, test, tmp_path)
+        finally:
+            session.refresh_hold.set()
+
+    def test_a_failed_refresh_says_why(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        session.fail_refresh = "disk full"
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            await until(
+                lambda: (
+                    window.status.text == "The refresh of the index failed: disk full"
+                ),
+                f"No failure showed: {window.status.text}",
+                THREAD_SECONDS,
+            )
+
+        simulate(session, test, tmp_path)
+
+    def test_a_model_that_fails_to_load_says_so_apart(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        session.refresh_steps = [Progress(EMBED, done=1, total=2)]
+
+        def no_model() -> None:
+            raise RuntimeError("no daemon")
+
+        session.warm = no_model  # type: ignore[method-assign]
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            await until(
+                lambda: window.status.text == "Could not load the model: no daemon",
+                f"No failure of the model showed: {window.status.text}",
+                THREAD_SECONDS,
+            )
+
+        simulate(session, test, tmp_path)
+
+    def test_a_tree_with_no_index_builds_nothing(self, tmp_path: Path) -> None:
+        session = FakeSession(stored=False)
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            await until(lambda: session.refreshed, "No refresh ran.", THREAD_SECONDS)
+            await until(lambda: not session.refreshing, "Never ended.", THREAD_SECONDS)
+            assert session.indexed == 0
+            assert window.status.text == no_index(Path("/tree"))
+
+        simulate(session, test, tmp_path)
+
+    def test_the_mark_comes_before_the_first_read(self, tmp_path: Path) -> None:
+        """A Refresh or a question while the window read the index refreshed twice."""
+        from ish.interfaces.gui.trees import REFRESHING_NOW
+
+        session = FakeSession()
+        session.answer = answered([chunk("alpha")])
+        session.listing_hold = threading.Event()
+
+        async def test(user: User, window: app.Window) -> None:
+            await until(lambda: session.refreshing, "No mark.", THREAD_SECONDS)
+            assert not window.listed
+            await window.trees_view.refresh()
+            assert window.status.text == REFRESHING_NOW
+            window.chat_view.question.set_value("what resets?")
+            await window.chat_view.ask()
+            assert session.asked == ["what resets?"]
+            assert session.refreshed == 0
+            session.listing_hold.set()
+            await ready(window)
+            await until(lambda: session.refreshed, "No refresh ran.", THREAD_SECONDS)
+            await until(lambda: not session.refreshing, "Never ended.", THREAD_SECONDS)
+            assert (session.refreshed, session.indexed) == (1, 0)
+
+        try:
+            simulate(session, test, tmp_path)
+        finally:
+            session.listing_hold.set()
+
+    def test_a_second_stop_waits_for_nothing(self, tmp_path: Path) -> None:
+        session = FakeSession()
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            await window.trees_view.stop_refresh()
+            # The refresh ended, and the window holds no refresh to stop.
+            await window.trees_view.stop_refresh()
+            assert not session.refreshing
+
+        simulate(session, test, tmp_path)
+
+    def test_a_switch_stops_the_refresh_of_the_tree_left(self, tmp_path: Path) -> None:
+        """The refresh of the tree left failed on its closed store.
+
+        The refresh of the next tree waited behind it, with its mark set.
+        """
+        tree = tmp_path / "fw"
+        tree.mkdir()
+        first = FakeSession()
+        first.refresh_hold = threading.Event()
+        # The step after the hold is where the refresh sees the stop.
+        first.steps_after_hold = [Progress(EMBED, done=2, total=2)]
+        made: list[FakeSession] = []
+
+        def open_session(path: Path) -> FakeSession:
+            session = FakeSession([chunk("other")])
+            session.path = path
+            made.append(session)
+            return session
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            await until(lambda: first.refreshing, "No refresh started.", THREAD_SECONDS)
+            user.find(marker="tree-path").type(str(tree)).trigger("keydown.enter")
+            await until(lambda: made, "No session opened.", THREAD_SECONDS)
+            first.refresh_hold.set()
+            await until(
+                lambda: window.session.path == tree, "No tree opened.", THREAD_SECONDS
+            )
+            assert first.closed
+            assert not first.refreshing
+            await until(
+                lambda: made[0].refreshed == 1, "No new refresh.", THREAD_SECONDS
+            )
+            assert "failed" not in window.status.text
+
+        try:
+            simulate(first, test, tmp_path, open_session=open_session)
+        finally:
+            first.refresh_hold.set()
+
+    @staticmethod
+    def _switching(tmp_path: Path, *names: str):
+        """Return the trees *names*, the first session held, and what opens each."""
+        trees = []
+        for name in names:
+            tree = tmp_path / name
+            tree.mkdir()
+            trees.append(tree.resolve())
+        first = FakeSession()
+        first.refresh_hold = threading.Event()
+        first.steps_after_hold = [Progress(EMBED, done=2, total=2)]
+        made: list[FakeSession] = []
+
+        def open_session(path: Path) -> FakeSession:
+            session = FakeSession([chunk("other")])
+            session.path = path
+            session.steps_after_hold = [Progress(EMBED, done=1, total=1)]
+            made.append(session)
+            return session
+
+        return trees, first, made, open_session
+
+    def test_a_second_switch_waits_and_the_last_tree_wins(self, tmp_path: Path) -> None:
+        """A second switch during the wait closed a session under its refresh.
+
+        The window then showed the tree asked for first, and kept a
+        session open that it no longer showed.
+        """
+        (b, c), first, made, open_session = self._switching(tmp_path, "b", "c")
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            await until(lambda: first.refreshing, "No refresh started.", THREAD_SECONDS)
+
+            async def switch(tree: Path) -> None:
+                with user:
+                    await window.open_tree(tree)
+
+            to_b = asyncio.create_task(switch(b))
+            await until(
+                lambda: window.status.text == "Stopping the refresh of tree...",
+                f"No word of the wait: {window.status.text}",
+                THREAD_SECONDS,
+            )
+            to_c = asyncio.create_task(switch(c))
+            await asyncio.sleep(0)
+            first.refresh_hold.set()
+            await asyncio.gather(to_b, to_c)
+            assert window.session.path == c
+            assert window.session is made[-1]
+            await until(
+                lambda: not window.session.refreshing, "Never ended.", THREAD_SECONDS
+            )
+            left = [first, *made[:-1]]
+            assert all(session.closed for session in left)
+            assert not any(s.wrote_closed for s in [first, *made])
+
+        try:
+            simulate(first, test, tmp_path, open_session=open_session)
+        finally:
+            first.refresh_hold.set()
+
+    def test_a_switch_that_a_later_one_replaced_opens_nothing(
+        self, tmp_path: Path
+    ) -> None:
+        (b, c), first, made, open_session = self._switching(tmp_path, "b", "c")
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            await until(lambda: first.refreshing, "No refresh started.", THREAD_SECONDS)
+
+            async def switch(tree: Path) -> None:
+                with user:
+                    await window.open_tree(tree)
+
+            tasks = [asyncio.create_task(switch(b))]
+            await until(lambda: made, "No session of b opened.", THREAD_SECONDS)
+            tasks += [asyncio.create_task(switch(c)), asyncio.create_task(switch(b))]
+            await asyncio.sleep(0)
+            first.refresh_hold.set()
+            await asyncio.gather(*tasks)
+            # The switch to c waited, and a later one asked for b again.
+            assert [session.path for session in made] == [b]
+            assert window.session is made[0]
+            assert first.closed
+
+        try:
+            simulate(first, test, tmp_path, open_session=open_session)
+        finally:
+            first.refresh_hold.set()
