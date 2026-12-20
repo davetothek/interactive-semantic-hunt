@@ -7,6 +7,7 @@ import pytest
 
 from ish import bootstrap
 from ish.application.ports.chunk_source import Sources
+from ish.interfaces.conversation import CHAT_COMMANDS
 from ish.interfaces.mcp.remote import NO_PATH, RemoteTools
 from ish.interfaces.mcp.server import IshTools
 from ish.interfaces.python import api as session_api
@@ -152,6 +153,9 @@ class TestChat:
         reply = json.loads(tools.chat({"question": QUESTION}))
         listed = json.loads(tools.chats({}))
         assert [c["chat"] for c in listed["chats"]] == [reply["chat"]]
+        assert [c["name"] for c in listed["commands"]] == [
+            c.name for c in CHAT_COMMANDS
+        ]
         full = json.loads(tools.chats({"chat": reply["chat"]}))
         assert full["turns"][0]["question"] == QUESTION
 

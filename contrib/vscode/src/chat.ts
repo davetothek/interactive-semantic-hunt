@@ -5,6 +5,8 @@
 // builds the page. It knows nothing of the editor, so it needs no
 // window to test.
 
+import type { ChatCommand } from "./server";
+
 /** The first version of ish whose server has the `chat` tool. */
 export const NEEDS_ISH = "0.18.0";
 
@@ -689,6 +691,14 @@ export function parseSaid(reply: string, meta?: unknown): Said {
 }
 
 /**
+ * Whether *message* is the refusal of a model that the chat does not
+ * offer, as `no_such_model()` of `src/ish/application/chat.py` writes it.
+ */
+export function refusesModel(message: string): boolean {
+  return message.includes("is no model of this chat");
+}
+
+/**
  * Whether *message* is the refusal of a server that has no `chat` tool:
  * an ish from before `NEEDS_ISH`.
  */
@@ -735,15 +745,18 @@ export function commandOf(line: string): [string, string] {
 export interface SlashCommand {
   cmd: string;
   what: string;
+  /** What the command takes, such as `NAME`, when it takes something. */
+  argument?: string;
 }
 
 /**
- * The commands of the view, in the order the completion lists them.
+ * The commands the view runs, in the order the completion lists them,
+ * with the words the view shows when the server gives no list.
  *
- * The server gives no list of the commands of a chat, so the view keeps
- * its own. `CHAT_COMMANDS` of `src/ish/interfaces/conversation.py` holds
- * the list of the line chat, the chat of the terminal, and the window.
- * Change a command in both places.
+ * An ish newer than 0.21.0 gives the commands of a chat in the `chats`
+ * listing, from `CHAT_COMMANDS` of `src/ish/interfaces/conversation.py`,
+ * and the view shows those of them that it runs, in the words of ish.
+ * An older ish gives none, so the view shows this list.
  */
 export const SLASH_COMMANDS: readonly SlashCommand[] = [
   { cmd: "/retry", what: "Ask the last question again with a new search" },
@@ -756,9 +769,28 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
   { cmd: "/new", what: "Start a new chat" },
 ];
 
-/** The commands of the view, with the models `/model` named, when it named them. */
-export function slashCommands(models: readonly string[] = []): SlashCommand[] {
-  return SLASH_COMMANDS.map((entry) =>
+/**
+ * The commands the completion lists: those of *listed*, the list of the
+ * server, that the view runs, in the order and the words of the server.
+ * With no list of the server, the view's own list. `/model` adds the
+ * models it named, when it named them.
+ */
+export function slashCommands(
+  models: readonly string[] = [],
+  listed?: readonly ChatCommand[],
+): SlashCommand[] {
+  const runs = new Set(SLASH_COMMANDS.map((entry) => entry.cmd));
+  const shown: readonly SlashCommand[] =
+    listed === undefined
+      ? SLASH_COMMANDS
+      : listed
+          .filter((entry) => runs.has(entry.name))
+          .map((entry) =>
+            entry.argument === ""
+              ? { cmd: entry.name, what: entry.description }
+              : { cmd: entry.name, what: entry.description, argument: entry.argument },
+          );
+  return shown.map((entry) =>
     entry.cmd === "/model" && models.length > 0
       ? { ...entry, what: `${entry.what}: ${models.join(", ")}` }
       : { ...entry },
@@ -777,14 +809,18 @@ export function slashMatches(typed: string, commands: readonly SlashCommand[]): 
   return commands.filter((entry) => entry.cmd.startsWith(word));
 }
 
-/** The list of the completion, with the entry *selected* marked. */
+/**
+ * The list of the completion, with the entry *selected* marked. A row
+ * shows the name with what it takes, such as `/model NAME`, and a pick
+ * puts the name alone in the text box.
+ */
 export function slashHtml(matches: readonly SlashCommand[], selected: number): string {
   return matches
     .map((entry, index) => {
       const chosen = index === selected ? " selected" : "";
       return (
         `<div class="slash-row${chosen}" role="option" data-cmd="${escapeHtml(entry.cmd)}">` +
-        `<span class="slash-cmd">${escapeHtml(entry.cmd)}</span>` +
+        `<span class="slash-cmd">${escapeHtml(entry.argument ? `${entry.cmd} ${entry.argument}` : entry.cmd)}</span>` +
         `<span class="slash-what">${escapeHtml(entry.what)}</span></div>`
       );
     })
@@ -1156,7 +1192,8 @@ export function page(nonce: string): string {
     color: var(--vscode-editorSuggestWidget-foreground); }
   .slash-row.selected { background: var(--vscode-editorSuggestWidget-selectedBackground);
     color: var(--vscode-editorSuggestWidget-selectedForeground, inherit); }
-  .slash-cmd { font-family: var(--vscode-editor-font-family); width: 64px; flex: none; }
+  .slash-cmd { font-family: var(--vscode-editor-font-family); min-width: 64px; flex: none;
+    white-space: nowrap; }
   .slash-what { color: var(--vscode-descriptionForeground); }
   .slash-row.selected .slash-what { color: inherit; }
   #notice { font-size: 12px; color: var(--vscode-descriptionForeground); margin-bottom: 6px; }

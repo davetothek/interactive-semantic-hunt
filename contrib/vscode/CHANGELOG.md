@@ -15,6 +15,20 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
   of the chat in view starts a new chat. It needs an ish newer than
   0.21.0, and an older ish says to update.
 
+### Changed
+
+- The text box of the Chat view lists the commands of a chat that ish
+  gives, in the words of `ish chat`, and asks for them once for each
+  server. It lists only the commands that the view runs, each with
+  what it takes, such as `/model NAME`. An ish of 0.21.0 or older gives
+  no list, and the view lists its own.
+- `/new` keeps the side and the model of the last chat, as `/new` of
+  `ish chat` does. The filters stay too. A change of the side starts a
+  chat that keeps neither the side nor the model. The cross of the
+  model chip clears the kept model. A kept model that the server no
+  longer offers fails one question, which says why, and the next
+  question uses the model of the settings.
+
 ## 0.6.0 - 2026-12-19
 
 ### Changed

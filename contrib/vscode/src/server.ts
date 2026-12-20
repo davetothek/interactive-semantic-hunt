@@ -73,6 +73,16 @@ interface ToolResult {
   _meta?: { note?: unknown; results?: unknown; entries?: unknown; [key: string]: unknown };
 }
 
+/**
+ * One command of a chat, as the `commands` of the `chats` listing gives
+ * it: the name, what it takes, empty for nothing, and what it does.
+ */
+export interface ChatCommand {
+  name: string;
+  argument: string;
+  description: string;
+}
+
 /** The text of a tool result, and the `_meta` beside it when the server sent one. */
 export interface ToolReply {
   text: string;
@@ -94,6 +104,8 @@ export class IshServer {
   private readonly pending = new Pending();
   /** The last line the process wrote on stderr, to say why it stopped. */
   lastError = "";
+  /** The commands of a chat that the process `process` gave, once asked. */
+  private listed: { process: number; commands: Promise<ChatCommand[] | undefined> } | undefined;
 
   constructor(private readonly options: ServerOptions) {}
 
@@ -312,6 +324,32 @@ export class IshServer {
     return found;
   }
 
+  /**
+   * The commands of a chat, from the `chats` listing of the tree at
+   * *path*. Ask once for each process, so a new process of a newer ish
+   * gives its own list. Resolve undefined when the listing has no
+   * `commands`, as from an ish of 0.21.0 or older, and when the call
+   * fails, so the client shows its own list. A command that cannot
+   * start, such as an empty one, fails too.
+   */
+  chatCommands(path: string): Promise<ChatCommand[] | undefined> {
+    try {
+      this.ensure();
+    } catch {
+      return Promise.resolve(undefined);
+    }
+    if (this.listed?.process !== this.started) {
+      this.listed = {
+        process: this.started,
+        commands: this.callTool("chats", this.located({}, path)).then(
+          parseCommands,
+          () => undefined,
+        ),
+      };
+    }
+    return this.listed.commands;
+  }
+
   /** Ask the server to bring the index up to date, and return at once. */
   async refresh(path: string): Promise<void> {
     await this.callTool("refresh_index", this.located({}, path));
@@ -397,4 +435,31 @@ export function parseStatus(text: string): IndexState {
     state.chunks = Number(chunks);
   }
   return state;
+}
+
+/**
+ * Read the `commands` of a `chats` listing, in their order. Resolve
+ * undefined for a reply with no list. Leave out an entry whose name is
+ * no command, as a command starts with a slash.
+ */
+export function parseCommands(text: string): ChatCommand[] | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  const commands = (parsed as { commands?: unknown } | null)?.commands;
+  if (!Array.isArray(commands)) {
+    return undefined;
+  }
+  const words = (value: unknown) => (typeof value === "string" ? value : "");
+  return commands
+    .filter((entry): entry is Record<string, unknown> => typeof entry === "object" && entry !== null)
+    .map((entry) => ({
+      name: words(entry.name),
+      argument: words(entry.argument),
+      description: words(entry.description),
+    }))
+    .filter((entry) => entry.name.startsWith("/"));
 }

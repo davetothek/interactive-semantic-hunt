@@ -10,6 +10,7 @@ import pytest
 from ish import bootstrap
 from ish.application.progress import DISCOVER, READ, REFRESH, Progress
 from ish.interfaces import heartbeat
+from ish.interfaces.conversation import CHAT_COMMANDS
 from ish.interfaces.mcp import server as server_module
 from ish.interfaces.mcp.server import AGENT_INSTRUCTIONS, IshTools, main
 from ish.interfaces.python import api
@@ -1609,6 +1610,9 @@ class TestChat:
         first = json.loads(tools.chat({"question": "config", "path": str(project)}))
         listed = json.loads(tools.chats({"path": str(project)}))
         assert [c["chat"] for c in listed["chats"]] == [first["chat"]]
+        assert [c["name"] for c in listed["commands"]] == [
+            c.name for c in CHAT_COMMANDS
+        ]
         full = json.loads(tools.chats({"path": str(project), "chat": first["chat"]}))
         assert full["turns"][0]["question"] == "config"
         assert full["turns"][0]["sources"][0]["path"].endswith("app.py")
@@ -1636,7 +1640,7 @@ class TestChat:
             tools.chat({"question": "q", "chat": "elsewhere1", "path": str(project)})
         with pytest.raises(ValueError, match="No chat 'gone"):
             tools.chat({"question": "q", "chat": "gone", "path": str(project)})
-        assert json.loads(tools.chats({"path": str(project)})) == {"chats": []}
+        assert json.loads(tools.chats({"path": str(project)}))["chats"] == []
 
     def test_a_follow_up_carries_the_chat_to_the_model(
         self, tools: IshTools, project: Path, stub_backend, model

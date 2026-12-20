@@ -202,6 +202,19 @@ def chat_commands(names: Sequence[str]) -> tuple[ChatCommand, ...]:
     return tuple(c for c in CHAT_COMMANDS if c.name in names)
 
 
+def command_entries() -> list[dict[str, str]]:
+    """Return each command of ``CHAT_COMMANDS`` as data, in the order of the list.
+
+    Each entry gives ``name``, ``argument``, and ``description``. The
+    ``chats`` tool gives this list, so a client in another language,
+    such as the VS Code extension, reads the commands from ish.
+    """
+    return [
+        {"name": c.name, "argument": c.argument, "description": c.description}
+        for c in CHAT_COMMANDS
+    ]
+
+
 @dataclass(frozen=True, slots=True)
 class Suggestion:
     """One line of the list that a ``/`` at the start of a question shows.
