@@ -33,8 +33,9 @@ import html
 import logging
 import re
 import secrets
+import sys
 import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Coroutine, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -55,17 +56,30 @@ from ish.interfaces.conversation import (
     EDIT_CANCELLED,
     EDITING,
     KEEPING,
+    LABELS,
+    MODELS,
     NEW,
+    NOT_READ_AGAIN,
+    READING_AGAIN,
     REPLACE,
     REPLACING,
     STEERING,
+    TYPES,
     Conversation,
+    KeptText,
     Reply,
+    Suggestion,
+    chat_commands,
     command_of,
     filters_line,
+    first_mark,
     forked_line,
+    kept_chunk,
+    picked,
+    read_kept,
     retried_question,
     standing,
+    suggestions,
 )
 from ish.interfaces.format import (
     SOURCES_HEADINGS,
@@ -74,7 +88,15 @@ from ish.interfaces.format import (
     mark_citations,
     source_list,
 )
-from ish.interfaces.gui.home import Home, dialog_open, needs_login, reveal
+from ish.interfaces.gui.home import (
+    Home,
+    dialog_open,
+    key_script,
+    keys_dialog,
+    needs_login,
+    reveal,
+)
+from ish.interfaces.gui.palette import OPEN_KEY
 from ish.interfaces.gui.theme import CODE_CLASS
 from ish.interfaces.results import lines_of
 from ish.interfaces.worker import DaemonWorker
@@ -139,13 +161,37 @@ CHIP_SCRIPT = """(event) => {
   if (chip) emit(chip.dataset.ishCite);
 }"""
 
-# Enter sends the question, and Shift+Enter writes a new line. A key that
-# an input method composes is left alone.
-ENTER_SCRIPT = """(event) => {
-  if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
-  if (event.keyCode === 229) return;
+# The keys of the question that the browser decides on, as it alone knows
+# whether the list of the commands shows at the moment of the key. While
+# it shows, the arrows move its mark, and Tab and Enter take the marked
+# line, with the text the field holds. Else Enter sends the question, and
+# Shift+Enter writes a new line. Esc closes the list, or cancels /edit. A
+# key that an input method composes is left alone.
+COMPOSER_KEYS_SCRIPT = """(event) => {
+  if (event.isComposing || event.keyCode === 229) return;
+  if (event.key === "Escape") {
+    emit({escape: true});
+    return;
+  }
+  const plain = !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey;
+  const list = document.getElementById("LIST");
+  const open = !!(list && list.offsetParent !== null
+    && list.querySelector("[role=option]"));
+  if (open && plain) {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      emit({move: event.key === "ArrowDown" ? 1 : -1});
+      return;
+    }
+    if (event.key === "Tab" || event.key === "Enter") {
+      event.preventDefault();
+      emit({pick: true, enter: event.key === "Enter", text: event.target.value});
+      return;
+    }
+  }
+  if (event.key !== "Enter" || event.shiftKey) return;
   event.preventDefault();
-  emit();
+  emit({send: true});
 }"""
 
 # Show "Ask about this" below a text selected in an answer, and keep the
@@ -204,8 +250,97 @@ MARK_SCRIPT = """
 })();
 """
 
-# The commands of the Chat view.
+# The tip of a chip: one element of the page, fixed to the window, so a
+# long path never widens the chat. Hover and the keyboard focus show it.
+# It wraps inside the column of the chat, and it moves left at the right
+# edge, and below the chip at the top edge. A chip names its source in
+# its label, so the tip is hidden from a screen reader.
+TIP_SCRIPT = """
+<script>
+(() => {
+  const tip = document.createElement("div");
+  tip.className = "ish-cite-tip";
+  tip.setAttribute("aria-hidden", "true");
+  document.body.appendChild(tip);
+  const chipOf = (node) =>
+    node && node.closest ? node.closest(".ish-cite[data-ish-tip]") : null;
+  const hide = () => tip.classList.remove("ish-shown");
+  const show = (chip) => {
+    const column = chip.closest(".ish-chat") || document.body;
+    const box = column.getBoundingClientRect();
+    tip.textContent = chip.dataset.ishTip;
+    tip.style.maxWidth = `${Math.max(120, Math.min(TIP_WIDTH, box.width - 16))}px`;
+    tip.classList.add("ish-shown");
+    const at = chip.getBoundingClientRect();
+    const size = tip.getBoundingClientRect();
+    const left = Math.max(box.left + 8, Math.min(at.left, box.right - 8 - size.width));
+    let top = at.top - size.height - 6;
+    if (top < box.top + 4) top = at.bottom + 6;
+    tip.style.left = `${left}px`;
+    tip.style.top = `${top}px`;
+  };
+  const look = (event) => {
+    const chip = chipOf(event.target);
+    if (chip) show(chip);
+    else hide();
+  };
+  document.addEventListener("mouseover", look, true);
+  document.addEventListener("focusin", look, true);
+  document.addEventListener("focusout", hide, true);
+  document.addEventListener("scroll", hide, true);
+})();
+</script>
+"""
+
+# The widest a tip grows, in pixels, in a column wide enough for it.
+TIP_WIDTH = 420
+
+
+def panel_keys(platform: str = sys.platform) -> tuple[str, str]:
+    """Return the keys that hide or show the chats and the sources on *platform*.
+
+    The keys are those of the side bars of VS Code. macOS keeps ``ctrl+b``
+    to move back a letter in a text field, so the keys take ``cmd`` there,
+    as the key of the palette does.
+    """
+    held = "cmd" if platform == "darwin" else "ctrl"
+    return f"{held}+b", f"{held}+alt+b"
+
+
+CHATS_KEY, SOURCES_KEY = panel_keys()
+
+# The option that keeps each side panel, the global event of its key,
+# what its button and the palette call it, and the icon of its button
+# while the panel is hidden and while it shows.
+CHATS, SOURCES = "gui_chat_list", "gui_chat_sources"
+PANEL_EVENTS = {CHATS: "ish-chat-list", SOURCES: "ish-chat-sources"}
+PANEL_ACTIONS = {
+    CHATS: ("chats", CHATS_KEY, "view_sidebar"),
+    SOURCES: ("sources", SOURCES_KEY, "vertical_split"),
+}
+PANEL_ICONS = {
+    CHATS: {False: "last_page", True: "first_page"},
+    SOURCES: {False: "first_page", True: "last_page"},
+}
+
+# The keys of the view, which ``?`` shows outside the question field.
+KEYS: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("Enter",), "send the question"),
+    (("Shift+Enter",), "a new line in the question"),
+    (("/",), "the commands, at the start of the question"),
+    (("↓", "↑"), "move in the list of the commands"),
+    (("Tab", "Enter"), "take the marked command, or its value"),
+    (("ctrl+n",), "a new chat"),
+    ((CHATS_KEY,), "hide or show the chats"),
+    ((SOURCES_KEY,), "hide or show the sources"),
+    ((OPEN_KEY,), "commands"),
+    (("Esc",), "close the list of the commands, or cancel /edit"),
+    (("?",), "keys"),
+)
+
+# The commands of the Chat view, and what the list of the commands offers.
 COMMANDS = (*REPLACING, *STEERING, *KEEPING)
+OFFERED = chat_commands(COMMANDS)
 
 # The most characters of a quote that the question field takes.
 QUOTE_CHARS = 400
@@ -322,15 +457,16 @@ def _chip(number: int, chips: Mapping[int, Chip] | None) -> str:
 class Listed:
     """One source in the panel: its line, its lines, and its chunk.
 
-    *chunk* is None for a source of a kept chat, which keeps where a
-    source is and not its text. *cited* says the answer cites it, and
-    *new* that no earlier answer of the chat read it. *key* tells the
-    source from another across the turns of a chat.
+    The chunk of a source of a kept chat names a path and lines alone,
+    because a kept chat keeps where a source is and not its text.
+    *cited* says the answer cites it, and *new* that no earlier answer
+    of the chat read it. *key* tells the source from another across the
+    turns of a chat.
     """
 
     line: SourceLine
     lines: str
-    chunk: Chunk | None
+    chunk: Chunk
     cited: bool
     new: bool
     key: tuple[str, int, int]
@@ -410,7 +546,7 @@ def kept_sources(
         key = (source.path, source.start_line, source.end_line)
         lines = f"{source.start_line}-{source.end_line}"
         new = seen is not None and key not in seen
-        found.append(Listed(line, lines, None, True, new, key))
+        found.append(Listed(line, lines, kept_chunk(source), True, new, key))
     return found
 
 
@@ -471,6 +607,8 @@ class Shown:
     elements: list[Any]
     # True for a turn of a kept chat, which knows only the cited sources.
     kept: bool = False
+    # The time the kept chat began, which tells a file that changed since.
+    since: float = 0.0
     tokens: list[str] = field(default_factory=list)
 
 
@@ -505,8 +643,31 @@ class ChatView:
         self._title = ""
         # The text of the selected source, while the panel shows one.
         self.source_preview: Any = None
+        # Each source of a kept chat read again, while the chat shows.
+        self._kept_texts: dict[tuple[str, int, int], KeptText] = {}
+        # The sources of a kept chat read now, so a click during a read
+        # starts no second one, and the chat each read is for.
+        self._kept_reading: set[tuple[str, int, int]] = set()
+        self._kept_round = 0
         # The loop of the window, which a title from its thread goes to.
         self._loop: asyncio.AbstractEventLoop | None = None
+        # Whether each side panel shows, by the option that keeps it, with
+        # its box and the button that hides or shows it.
+        self._shown: dict[str, bool] = {CHATS: True, SOURCES: True}
+        self._boxes: dict[str, Any] = {}
+        self._toggles: dict[str, Any] = {}
+        self._tips: dict[str, Any] = {}
+        # The lines of the list of the commands, the marked one, each line
+        # shown, the values each list of values holds, the lists asked of
+        # the side the window reads, and the text whose list Esc closed.
+        self._slash: list[Suggestion] = []
+        self._slash_mark = -1
+        # True once the arrows moved the mark, so Enter runs a choice.
+        self._slash_moved = False
+        self._slash_rows: list[Any] = []
+        self._values: dict[str, list[str]] = {}
+        self._asked: set[str] = set()
+        self._closed_for: str | None = None
 
     # ------------------------------------------------------------------
     # Layout
@@ -515,6 +676,11 @@ class ChatView:
     def build(self) -> None:
         """Add the widgets of the view to the page."""
         ui.add_body_html(QUOTE_SCRIPT)
+        for name, event in PANEL_EVENTS.items():
+            key = PANEL_ACTIONS[name][1]
+            ui.add_body_html(key_script(key, event, scope=".ish-chat-view"))
+            ui.on(event, lambda n=name: self._panel_key(n))
+        ui.add_body_html(TIP_SCRIPT.replace("TIP_WIDTH", str(TIP_WIDTH)))
         self.keys = ui.keyboard(on_key=self.on_key).mark("chat-keys")
         with ui.row().classes("w-full h-full no-wrap gap-0 ish-chat-view"):
             self._build_chats()
@@ -537,6 +703,9 @@ class ChatView:
         )
         self.quote_button.on("click", self._quote_clicked, js_handler=QUOTE_CLICK)
         self.home.source_texts.clear()
+        settings = self.home.session.settings
+        self.show_panel(CHATS, settings.gui_chat_list)
+        self.show_panel(SOURCES, settings.gui_chat_sources)
         self._show_head()
         self._show_sources()
         self._draw_chats()
@@ -547,7 +716,9 @@ class ChatView:
             ui.column()
             .classes("h-full no-wrap shrink-0 ish-chats")
             .props('role=navigation aria-label="Chats"')
+            .mark("chats-panel") as box
         ):
+            self._boxes[CHATS] = box
             with (
                 ui.button(on_click=self.new_chat)
                 .props("outline no-caps")
@@ -562,6 +733,7 @@ class ChatView:
 
     def _build_head(self) -> None:
         with ui.row().classes("w-full items-center no-wrap ish-chat-head"):
+            self._toggle_button(CHATS)
             with (
                 ui.label("")
                 .classes("ish-chat-title ish-line")
@@ -573,18 +745,52 @@ class ChatView:
             self.model_label = (
                 ui.label("").classes("ish-muted text-xs shrink-0").mark("chat-model")
             )
+            self._toggle_button(SOURCES)
+
+    def _toggle_button(self, name: str) -> None:
+        """Add the button that hides or shows the side panel that *name* keeps."""
+        thing = PANEL_ACTIONS[name][0]
+        with (
+            ui.button(on_click=lambda: self.toggle_panel(name))
+            .props(f'flat round dense aria-label="{thing.capitalize()}"')
+            .classes("shrink-0 ish-panel-toggle")
+            .mark(f"toggle-{thing}") as button
+        ):
+            self._tips[name] = ui.tooltip("")
+        self._toggles[name] = button
 
     def _build_composer(self) -> None:
         with ui.column().classes("w-full ish-composer-box"):
+            # The field names the marked line, so the list takes no focus.
+            self.slash_list = (
+                ui.column()
+                .classes("w-full gap-0 ish-slash")
+                .props('role=listbox aria-label="Commands"')
+                .mark("slash")
+            )
+            self.slash_list.set_visibility(False)
             with ui.column().classes("w-full gap-1 ish-composer"):
+                # The question is a combobox of the list of the commands.
                 self.question = (
-                    ui.textarea(placeholder=PLACEHOLDER)
-                    .props('borderless autogrow rows=1 aria-label="Question"')
+                    ui.textarea(
+                        placeholder=PLACEHOLDER,
+                        on_change=lambda e: self.show_slash(e.value or ""),
+                    )
+                    .props(
+                        'borderless autogrow rows=1 aria-label="Question" '
+                        "role=combobox aria-autocomplete=list aria-expanded=false "
+                        f"aria-controls={self.slash_list.html_id}"
+                    )
                     .classes("w-full")
                     .mark("question")
                 )
-                self.question.on("keydown", self.ask, js_handler=ENTER_SCRIPT)
-                self.question.on("keydown.escape", self.cancel_edit)
+                self.question.on(
+                    "keydown",
+                    self._composer_key,
+                    js_handler=COMPOSER_KEYS_SCRIPT.replace(
+                        "LIST", self.slash_list.html_id
+                    ),
+                )
                 self.question.on("keydown.ctrl.n.prevent", self.new_chat)
                 with ui.row().classes("w-full items-center no-wrap gap-2"):
                     with ui.element("div").classes("ish-composer-filters"):
@@ -614,7 +820,9 @@ class ChatView:
             ui.column()
             .classes("h-full no-wrap gap-0 shrink-0 ish-sources")
             .props('role=complementary aria-label="Sources"')
+            .mark("sources-panel") as box
         ):
+            self._boxes[SOURCES] = box
             with ui.row().classes("w-full items-center no-wrap ish-sources-head"):
                 ui.label("Sources").classes("ish-sources-title")
                 self.cited_count = (
@@ -626,6 +834,43 @@ class ChatView:
             self.source_list = (
                 ui.column().classes("w-full no-wrap ish-source-cards").mark("sources")
             )
+
+    # ------------------------------------------------------------------
+    # The side panels
+    # ------------------------------------------------------------------
+
+    def panel_shown(self, name: str) -> bool:
+        """Return True while the side panel that option *name* keeps shows."""
+        return self._shown[name]
+
+    def show_panel(self, name: str, shown: bool) -> None:
+        """Show or hide the side panel that option *name* keeps.
+
+        Its button names the panel it controls, says whether the panel
+        shows, and names the key that does the same.
+        """
+        self._shown[name] = shown
+        box, button = self._boxes[name], self._toggles[name]
+        box.set_visibility(shown)
+        thing, key, _icon = PANEL_ACTIONS[name]
+        button.props(
+            f"icon={PANEL_ICONS[name][shown]} "
+            f"aria-expanded={'true' if shown else 'false'} "
+            f"aria-controls={box.html_id}"
+        )
+        self._tips[name].set_text(f"{'Hide' if shown else 'Show'} the {thing} · {key}")
+
+    def toggle_panel(self, name: str) -> None:
+        """Hide or show the side panel that option *name* keeps, and keep the choice."""
+        shown = not self._shown[name]
+        self.show_panel(name, shown)
+        self.home.save_option(name, shown)
+
+    def _panel_key(self, name: str) -> None:
+        """Answer the key of a side panel, while Chat shows and no dialog is open."""
+        if self.home.tabs.value != "chat" or dialog_open(self.keys.client):
+            return
+        self.toggle_panel(name)
 
     # ------------------------------------------------------------------
     # The head and the kept chats
@@ -695,7 +940,7 @@ class ChatView:
                     heading = day
                 on = kept.id == current
                 with (
-                    ui.button(on_click=lambda k=kept: self.resume(k))
+                    ui.button(on_click=lambda k=kept: self.open_kept(k))
                     .props(
                         "flat no-caps align=left "
                         f"aria-current={'true' if on else 'false'}"
@@ -706,6 +951,156 @@ class ChatView:
                     with ui.column().classes("gap-0 items-start min-w-0 w-full"):
                         ui.label(kept.name).classes("ish-chat-name ish-line")
                         ui.label(chat_meta(kept)).classes("ish-muted text-xs")
+
+    # ------------------------------------------------------------------
+    # The list of the commands
+    # ------------------------------------------------------------------
+
+    def show_slash(self, line: str) -> None:
+        """List the commands, or the values of one, that *line* starts.
+
+        Esc closes the list until the text changes. Ask for the values of
+        a command the first time the line names it.
+        """
+        if line != self._closed_for:
+            self._closed_for = None
+        self._want_values(line)
+        found: list[Suggestion] = []
+        if self._closed_for is None:
+            found = suggestions(line, OFFERED, self._values)
+        self._slash = found
+        self._slash_rows = []
+        self.slash_list.clear()
+        with self.slash_list:
+            for index, suggestion in enumerate(found):
+                self._slash_rows.append(self._slash_row(index, suggestion))
+        self.slash_list.set_visibility(bool(found))
+        self.question.props(f"aria-expanded={'true' if found else 'false'}")
+        self._slash_mark = -1
+        self._slash_moved = False
+        self.question.props(remove="aria-activedescendant")
+        mark = first_mark(line)
+        if found and mark >= 0:
+            self._mark_slash(mark)
+
+    def _slash_row(self, index: int, suggestion: Suggestion) -> Any:
+        """Add the line of *suggestion* at *index*: one element, an option."""
+        detail = (
+            f'<span class="ish-slash-detail">{html.escape(suggestion.detail)}</span>'
+            if suggestion.detail
+            else ""
+        )
+        name = f'<span class="ish-slash-name">{html.escape(suggestion.label)}</span>'
+        return (
+            ui.html(name + detail, sanitize=False)
+            .classes("ish-slash-row")
+            .props("role=option aria-selected=false")
+            .on("click", lambda: self._slash_clicked(index))
+            .mark("slash-row")
+        )
+
+    def _mark_slash(self, index: int) -> None:
+        """Mark the line at *index*, and name it to a screen reader."""
+        if 0 <= self._slash_mark < len(self._slash_rows):
+            before = self._slash_rows[self._slash_mark]
+            before.classes(remove="ish-selected")
+            before.props("aria-selected=false")
+        self._slash_mark = index
+        row = self._slash_rows[index]
+        row.classes(add="ish-selected")
+        row.props("aria-selected=true")
+        self.question.props(f"aria-activedescendant={row.html_id}")
+        reveal(row)
+
+    def move_slash(self, step: int) -> None:
+        """Move the mark by *step*, and stop at the first and the last line."""
+        if self._slash_rows:
+            self._slash_moved = True
+            last = len(self._slash_rows) - 1
+            self._mark_slash(max(0, min(last, self._slash_mark + step)))
+
+    def pick_slash(self, text: str, *, enter: bool) -> Coroutine[Any, Any, None] | None:
+        """Take the marked line into the field, and send it when ``picked()`` says.
+
+        *text* is what the field held at the key, which a fast typist may
+        have changed since the list was drawn. Return the question to
+        send, for the handler to return: NiceGUI awaits a coroutine that
+        a handler returns in the slot of its element, where a reply and a
+        notice find the page.
+        """
+        if text != (self.question.value or ""):
+            self.question.set_value(text)
+        chosen, send = picked(
+            text, self._slash, self._slash_mark, enter=enter, moved=self._slash_moved
+        )
+        if chosen != text:
+            self.question.set_value(chosen)
+        if send:
+            self.show_slash("")
+            return self.ask()
+        self.question.run_method("focus")
+        return None
+
+    def close_slash(self) -> None:
+        """Close the list of the commands until the text of the field changes."""
+        self._closed_for = self.question.value or ""
+        self.show_slash(self._closed_for)
+
+    def _slash_clicked(self, index: int) -> None:
+        """Take the line at *index*, as Tab takes the marked one."""
+        self._mark_slash(index)
+        self.pick_slash(self.question.value or "", enter=False)
+
+    def _composer_key(
+        self, event: GenericEventArguments
+    ) -> Coroutine[Any, Any, None] | None:
+        """Act on a key of the question that the browser decided on.
+
+        Act at once, and return the question to send, which NiceGUI
+        awaits in the slot of the field.
+        """
+        key = dict(event.args) if isinstance(event.args, dict) else {}
+        if key.get("escape"):
+            if self._slash:
+                self.close_slash()
+            else:
+                self.cancel_edit()
+        elif "move" in key:
+            self.move_slash(int(key["move"]))
+        elif key.get("pick"):
+            text = str(key.get("text", self.question.value or ""))
+            return self.pick_slash(text, enter=bool(key.get("enter")))
+        elif key.get("send"):
+            return self.ask()
+        return None
+
+    def _want_values(self, line: str) -> None:
+        """Ask for the values that *line* needs, once for the side the window reads."""
+        for kind, start in (
+            (MODELS, "/model "),
+            (TYPES, "/type "),
+            (LABELS, "/label "),
+        ):
+            if line.startswith(start) and kind not in self._asked:
+                self._asked.add(kind)
+                background_tasks.create(self._load_values(kind))
+
+    async def _load_values(self, kind: str) -> None:
+        """Offer the models, the types, or the labels of the side the window reads."""
+        source = self.home.source
+
+        def names() -> list[str]:
+            if kind == MODELS:
+                return list(source.models())
+            return [str(entry["name"]) for entry in source.entries(kind)]
+
+        loop = asyncio.get_running_loop()
+        try:
+            self._values[kind] = await self.home.lister.submit(loop, names)
+        except Exception as exc:
+            log.warning("Cannot list the %s: %s", kind, exc)
+            return
+        self.show_slash(self.question.value or "")
 
     # ------------------------------------------------------------------
     # Asking
@@ -1083,6 +1478,11 @@ class ChatView:
         shown = self._turn(number)
         if shown is None or not 0 <= index < len(shown.sources):
             return
+        if not self._shown[SOURCES]:
+            # A chip shows its source in the panel that the person hid.
+            # The config file keeps the choice: a look at one source
+            # changes no choice.
+            self.show_panel(SOURCES, True)
         if (self.panel_turn, self.selected) == (number, index):
             return
         self.panel_turn, self.selected = number, index
@@ -1147,30 +1547,76 @@ class ChatView:
                 ui.label(listed.line.kind).classes("ish-muted text-xs shrink-0")
             ui.label(listed.place).classes("ish-source-path ish-line")
             if on:
-                self._open_card(listed)
+                self._open_card(listed, shown)
         card._props["aria-label"] = listed.tip
         if on:
             # Keep the selected source in view in the panel.
             reveal(card)
 
-    def _open_card(self, listed: Listed) -> None:
-        """Show the text of the selected source, and a button that opens it."""
+    def _open_card(self, listed: Listed, shown: Shown) -> None:
+        """Show the text of the selected source, and a button that opens it.
+
+        A source of a kept chat shows its lines read again, through
+        ``read_kept()``, below a line that says so, or why none show. It
+        offers no Open button when no lines show, as for a path outside
+        the tree.
+        """
         chunk = listed.chunk
-        if chunk is None:
-            ui.label("A kept chat keeps where a source is, not its text.").classes(
-                "ish-muted text-xs"
-            )
-            return
+        if shown.kept:
+            found = self._kept_texts.get(listed.key)
+            if found is None:
+                ui.label(READING_AGAIN).classes("text-xs ish-kept-note").mark(
+                    "kept-note"
+                )
+                if listed.key not in self._kept_reading:
+                    self._kept_reading.add(listed.key)
+                    background_tasks.create(self._read_kept(listed, shown))
+                return
+            note = "ish-kept-note" + (" ish-changed" if found.changed else "")
+            ui.label(found.note).classes(f"text-xs {note}").mark("kept-note")
+            if not found.read:
+                ui.label(found.text).classes("text-xs ish-kept-gone").mark("kept-gone")
+                return
+            code = self.home.code_html(found.chunk, found.text)
+        else:
+            code = self.home.source_html(chunk)
         self.source_preview = (
-            ui.html(self.home.source_html(chunk))
-            .classes("w-full ish-source-code")
-            .mark("source-preview")
+            ui.html(code).classes("w-full ish-source-code").mark("source-preview")
         )
         # A click on the button reaches the card too, which selects the
         # source it holds already, and so changes nothing.
         ui.button(
             "Open", icon="open_in_new", on_click=lambda: self.home.open_in_editor(chunk)
         ).props("outline no-caps dense").classes("self-start").mark("open-source")
+
+    async def _read_kept(self, listed: Listed, shown: Shown) -> None:
+        """Read a source of a kept chat on the thread of the lists, once a chat.
+
+        The read is a file of a tree, or a call to a server, so it runs
+        off the loop of the window, once for each source while it runs.
+        Keep what it gave while the chat shows, and draw the panel again
+        while a card of that source is selected. A read for a chat that
+        is gone keeps nothing.
+        """
+        loop = asyncio.get_running_loop()
+        round_ = self._kept_round
+        try:
+            found = await self.home.lister.submit(
+                loop, read_kept, self.home.source, listed.chunk, shown.since
+            )
+        except Exception as exc:
+            log.warning("Cannot read %s again: %s", listed.place, exc)
+            found = KeptText(
+                f"Cannot read the source: {exc}", NOT_READ_AGAIN, False, listed.chunk
+            )
+        if round_ != self._kept_round:
+            return
+        self._kept_reading.discard(listed.key)
+        self._kept_texts[listed.key] = found
+        current, index = self._turn(self.panel_turn), self.selected
+        marked = None if current is None or index is None else current.sources[index]
+        if marked is not None and marked.key == listed.key:
+            self._show_sources()
 
     # ------------------------------------------------------------------
     # A quote of an answer
@@ -1193,22 +1639,41 @@ class ChatView:
     # ------------------------------------------------------------------
 
     def on_key(self, event: KeyEventArguments) -> None:
-        """Start a new chat on ``ctrl+n``, while Chat shows and no dialog is open.
+        """Answer a key outside a text field, while Chat shows and no dialog is open.
 
-        The question field takes ``ctrl+n`` itself, because the keyboard
+        ``ctrl+n`` starts a new chat, and ``?`` shows the keys. The
+        question field takes ``ctrl+n`` itself, because the keyboard
         element ignores a key while a field has the focus.
         """
         if not event.action.keydown or self.home.tabs.value != "chat":
             return
-        if not (event.modifiers.ctrl and event.key.name == "n"):
-            return
         if dialog_open(self.keys.client):
             return
-        self.new_chat()
+        modifiers = event.modifiers
+        if modifiers.ctrl and event.key.name == "n":
+            self.new_chat()
+        elif event.key.name == "?" and not (modifiers.ctrl or modifiers.alt):
+            self.show_keys()
+
+    def show_keys(self) -> None:
+        """Show every key of the view in a dialog, which Esc closes."""
+        keys_dialog(KEYS, "? shows the keys while the question has no focus.")
 
     # ------------------------------------------------------------------
     # Kept chats and a new chat
     # ------------------------------------------------------------------
+
+    def open_kept(self, kept: StoredChat) -> None:
+        """Go on with the chat *kept*, unless the view shows it already.
+
+        The chat the view shows keeps the text of each source of its
+        answers. A resume of it would show its turns as kept, with no
+        text, so a click on it moves the focus to the question alone.
+        """
+        if self.conversation is not None and self.conversation.chat.id == kept.id:
+            self.question.run_method("focus")
+            return
+        self.resume(kept)
 
     def resume(self, kept: StoredChat) -> None:
         """Show the turns of the chat *kept*, and go on with it.
@@ -1234,6 +1699,7 @@ class ChatView:
                     )
             shown = self._add_turn(turn.question, sources, reply, [asked, answer])
             shown.kept = True
+            shown.since = kept.started
             answered = without_sources(turn.answer)
             reply.set_content(reply_html(answered, self._chips_of(shown)))
             with answer:
@@ -1248,6 +1714,9 @@ class ChatView:
         """Forget the chat so far, and clear its messages and its sources."""
         if self.conversation is not None:
             self.conversation.new()
+        self._kept_texts.clear()
+        self._kept_reading.clear()
+        self._kept_round += 1
         self.messages.clear()
         self.home.source_texts.clear()
         self._last_shown = []
@@ -1263,8 +1732,11 @@ class ChatView:
     def forget(self, *, tree: bool) -> None:
         """Start a chat again, because its history is of the tree or side before.
 
-        List the kept chats of the tree or side the window reads now.
+        List the kept chats of the tree or side the window reads now, and
+        ask for the values of the commands again.
         """
+        self._values = {}
+        self._asked = set()
         if tree:
             self.conversation = None
             self.new_chat()

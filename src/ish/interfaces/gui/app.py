@@ -38,7 +38,7 @@ from ish.interfaces import setup as setups
 from ish.interfaces.format import LEXERS, cut_left
 from ish.interfaces.gui import config, theme
 from ish.interfaces.gui import state as gui_state
-from ish.interfaces.gui.chat import ChatView
+from ish.interfaces.gui.chat import PANEL_ACTIONS, ChatView
 from ish.interfaces.gui.home import (
     GONE,
     SETTINGS,
@@ -526,6 +526,10 @@ class Window:
         code = self.source.preview(chunk, self.source_texts.get(chunk))
         return code_html(code, chunk.language, chunk.start_line, hit_lines(code, query))
 
+    def code_html(self, chunk: Chunk, text: str) -> str:
+        """Return *text*, the lines of *chunk*, as HTML in the code colors."""
+        return code_html(text, chunk.language, chunk.start_line)
+
     def ask_sign_in(self) -> None:
         """Ask the person to sign in to the server."""
         self.trees_view.sign_in()
@@ -814,6 +818,7 @@ class Window:
                 "monitor_heart",
                 words="trees fresh health service",
             ),
+            *self._panel_actions(),
             # ctrl+n moves the mark in the palette, so its key shows as
             # the key of Chat.
             Action(
@@ -887,6 +892,29 @@ class Window:
                 )
             )
         return actions
+
+    def _panel_actions(self) -> list[Action]:
+        """Return the actions that hide or show each side panel of Chat."""
+        view = self.chat_view
+        actions = []
+        for name, (thing, key, icon) in PANEL_ACTIONS.items():
+            shown = view.panel_shown(name)
+            actions.append(
+                Action(
+                    COMMANDS,
+                    f"{'Hide' if shown else 'Show'} the {thing}",
+                    lambda n=name: self._toggle_panel(n),
+                    icon,
+                    detail=f"Also {key} in Chat",
+                    words="chat panel side",
+                )
+            )
+        return actions
+
+    def _toggle_panel(self, name: str) -> None:
+        """Show Chat, and hide or show its side panel *name*, as its key does."""
+        self.tabs.set_value("chat")
+        self.chat_view.toggle_panel(name)
 
     def _new_chat(self) -> None:
         """Show Chat, and start a chat again, as ``ctrl+n`` in Chat does."""
@@ -1188,10 +1216,26 @@ class Window:
     def save_mode(self, mode: str) -> None:
         """Show the theme in *mode*, and write it to the config file."""
         self.show_mode(mode)
+        self.save_option("gui_theme", mode)
+
+    def save_option(self, name: str, value: Any) -> bool:
+        """Write option *name* to the config file, and show it in Settings.
+
+        A view keeps a choice of the person this way, as the toggle of
+        the theme does. Say why when the file cannot take it, and return
+        False then.
+        """
         try:
-            config.write(self.config_path, "gui_theme", mode)
+            held = config.write(self.config_path, name, value)
         except ConfigError as exc:
             ui.notify(str(exc), type="negative", multi_line=True)
+            return False
+        self.settings_view.show_value(name, held)
+        return True
+
+    def show_chat_panel(self, name: str, shown: bool) -> None:
+        """Show or hide the side panel of Chat that option *name* keeps."""
+        self.chat_view.show_panel(name, shown)
 
 
 def close_windows(children: Callable[[], list[Any]] | None = None) -> None:

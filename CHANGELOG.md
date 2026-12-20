@@ -11,6 +11,29 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 ### Added
 
 - `ish gui -v` logs the steps of the window, and `-vv` every detail.
+- The Chat view of the window hides and shows the list of the kept chats
+  and the panel of the sources, so the chat alone can take the width. A
+  button in the head of the chat, `ctrl+b`, and `ctrl+alt+b` do it, or
+  `cmd+b` and `cmd+alt+b` on macOS, and so does the command palette.
+  `gui_chat_list` and `gui_chat_sources` keep the choice in the config
+  file, as `gui_theme` keeps the theme. A citation chip shows the hidden
+  sources. `?` outside the question shows the keys of Chat.
+- A `/` at the start of the question lists the commands of the chat,
+  each with what it takes and what it does, in the chat on a terminal
+  and in the Chat view of the window. Typing narrows the list. The
+  arrows move in it, Tab or Enter takes a command, and Esc closes it.
+  Enter runs a command only when its whole name is written, or when
+  the arrows chose it. On a part of a name, it finishes the name.
+  After `/model`, `/type`, or `/label` and a space, the list offers the
+  models, the types, or the labels. Under the keymap `vim`, Esc closes
+  the list first and keeps the insert mode. The window names the list
+  to a screen reader as the list of the question field.
+
+### Changed
+
+- `/help` of the line chat lists `/help` too, and its text comes from
+  the one list of the commands that the chat on a terminal and the
+  window show.
 
 ### Fixed
 
@@ -23,6 +46,20 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   the command of your desktop. A tab of a browser copies through its
   page, as before. When a copy fails, the window shows "Could not copy"
   and the command to install, and stays open.
+- The tip of a citation chip in the Chat view of the window stays in
+  the column of the chat. A long path wraps, and the tip moves left at
+  the right edge and below the chip at the top edge. The chat showed a
+  horizontal scroll bar while the tip showed.
+- A source of a kept chat shows its lines, read again from the tree or
+  the server, in the Chat view of the window and in the chat on a
+  terminal. A line above them says so, and marks them when the file
+  changed after the chat began. A file that is gone says so. The window
+  showed one line, "A kept chat keeps where a source is, not its text",
+  and the chat on a terminal listed no source of a kept chat. A kept
+  chat still stores no text of a source. A path of a kept chat outside
+  the trees the chat reads is not read and does not open.
+- A click on the chat that the Chat view shows keeps its answers as they
+  are. The view opened it again as a kept chat.
 
 ## 0.21.0 - 2026-12-19
 

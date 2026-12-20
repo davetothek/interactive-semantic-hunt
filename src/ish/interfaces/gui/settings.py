@@ -21,6 +21,8 @@ LIVE = (
     "gui_theme",
     "gui_scheme",
     "gui_code_style",
+    "gui_chat_list",
+    "gui_chat_sources",
     "editor",
 )
 
@@ -232,6 +234,8 @@ class SettingsView:
             home.show_scheme(held)
         elif f.name == "gui_code_style":
             home.show_code_style(held)
+        elif f.name in ("gui_chat_list", "gui_chat_sources"):
+            home.show_chat_panel(f.name, bool(held))
         elif f.name in LIVE:
             setattr(home, f.name, held)
         if f.name in LIVE:

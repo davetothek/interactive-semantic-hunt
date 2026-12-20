@@ -44,6 +44,7 @@ from ish.interfaces.gui import app, chat, home, search, theme
 from ish.interfaces.gui import state as gui_state
 from ish.interfaces.python.api import Ish, Reach
 from ish.interfaces.python.remote import RemoteIsh
+from ish.interfaces.python.session import Reread
 from ish.settings import WINDOW, Settings
 
 HOLDS = by_language({"markdown": "doc", "python": "code"})
@@ -99,6 +100,8 @@ class FakeSession:
         self.servers: dict[Path, Any] = {Path("/tree"): None}
         self.listing_fails = False
         self.closed = False
+        # The lines of each file that a source of a kept chat reads again.
+        self.rereads: dict[Path, Reread] = {}
 
     def reach(self) -> Reach:
         missing = None if self._stored else no_index(self.path)
@@ -168,6 +171,10 @@ class FakeSession:
 
     def text_of(self, chunk: Chunk) -> str | None:
         return f"slide text of {chunk.symbol}"
+
+    def reread(self, chunk: Chunk) -> Reread:
+        gone = Reread(None, f"{chunk.path.name} is gone from the tree.")
+        return self.rereads.get(chunk.path, gone)
 
     def complete(self, text: str) -> str:
         return "type:" if text == "ty" else text

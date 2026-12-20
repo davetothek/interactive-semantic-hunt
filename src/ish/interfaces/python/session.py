@@ -46,6 +46,22 @@ class Reach:
         return self.missing is not None and not self.beside
 
 
+@dataclass(frozen=True)
+class Reread:
+    """The lines of a source read again, as a kept chat names them.
+
+    *text* is None when the session cannot read them, and *reason* then
+    says why. *changed* is the time in seconds when the file last
+    changed, or None when the session cannot tell. *language* is the
+    language of the file, which colors the text.
+    """
+
+    text: str | None
+    reason: str = ""
+    changed: float | None = None
+    language: str = ""
+
+
 @runtime_checkable
 class Session(Protocol):
     """Read one tree, here or on a server, and answer from it."""
@@ -121,6 +137,15 @@ class Session(Protocol):
 
     def opening(self, chunk: Chunk, sent: str | None = None) -> "Opening":
         """Return where *chunk* opens, with *sent* as for ``preview``."""
+        ...
+
+    def reread(self, chunk: Chunk) -> Reread:
+        """Read the lines of *chunk* again, as the index reads them now.
+
+        *chunk* names a path and lines alone, as a source of a kept chat
+        does. A session of a tree here reads the file, and a session of
+        a server asks the server.
+        """
         ...
 
     def link(self, chunk: Chunk) -> str:

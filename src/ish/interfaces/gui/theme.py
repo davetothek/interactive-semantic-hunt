@@ -1065,7 +1065,7 @@ body .q-card.ish-palette {{
 .ish-answer .{CODE_CLASS} pre {{ background: var(--ish-background); }}
 .ish-link {{ color: var(--ish-secondary); }}
 /* A citation: a small chip in the accent. Hover and the keyboard show
-   its source above it. */
+   its source in the tip, above it. */
 .ish-cite {{
   position: relative; display: inline-flex; align-items: center;
   justify-content: center; min-width: 20px; height: 20px; padding: 0 5px;
@@ -1086,12 +1086,17 @@ button.ish-cite:hover, .ish-cite.ish-on {{
 .ish-cite:focus-visible {{
   outline: 2px solid var(--ish-primary); outline-offset: 1px;
 }}
-.ish-cite[data-ish-tip]:hover::after, .ish-cite[data-ish-tip]:focus-visible::after {{
-  content: attr(data-ish-tip); position: absolute; left: 0;
-  bottom: calc(100% + 6px); z-index: 10; padding: 4px 8px; border-radius: 6px;
-  white-space: nowrap; background: var(--ish-text); color: var(--ish-panel);
+/* The tip of a chip is fixed to the window, so it never widens a box
+   that scrolls. A long path wraps inside the column of the chat. */
+.ish-cite-tip {{
+  display: none; position: fixed; z-index: 3000; width: max-content;
+  max-width: 420px; padding: 4px 8px; border-radius: 6px;
+  white-space: normal; overflow-wrap: anywhere;
+  background: var(--ish-text); color: var(--ish-panel);
   font: 400 12px/1.4 {CODE_FONT}; pointer-events: none;
+  box-shadow: 0 6px 18px var(--ish-lift);
 }}
+.ish-cite-tip.ish-shown {{ display: block; }}
 .ish-actions {{ gap: 8px; margin-top: 6px; flex-wrap: wrap; }}
 .ish-actions .q-btn {{ min-height: 32px; font-size: 12.5px; }}
 .ish-usage {{ white-space: pre; padding-left: 4px; }}
@@ -1113,6 +1118,28 @@ button.ish-cite:hover, .ish-cite.ish-on {{
 .ish-send-hint {{ flex: 0 1 auto; min-width: 0; }}
 @media (max-width: 1400px) {{ .ish-send-hint {{ display: none; }} }}
 .q-btn.ish-send {{ width: 36px; height: 36px; border-radius: 10px; }}
+/* The commands of a chat, over the question while it starts with "/". */
+.ish-slash {{
+  max-width: 820px; max-height: 280px; overflow-y: auto; margin-bottom: 8px;
+  padding: 6px; border: 1px solid var(--ish-border); border-radius: 12px;
+  background: var(--ish-panel); box-shadow: 0 8px 24px var(--ish-lift);
+}}
+.ish-slash-row {{
+  display: flex; align-items: baseline; gap: 12px; padding: 6px 10px;
+  border-radius: 8px; cursor: pointer; min-width: 0; align-self: stretch;
+}}
+.ish-slash-row:hover {{ background: var(--ish-chip); }}
+.ish-slash-row.ish-selected {{ background: var(--ish-primary-tint); }}
+.ish-remote .ish-slash-row.ish-selected {{ background: var(--ish-secondary-tint); }}
+.ish-slash-name {{
+  flex: none; font-family: {CODE_FONT}; font-size: 13px; font-weight: 600;
+  color: var(--ish-primary); white-space: nowrap;
+}}
+.ish-remote .ish-slash-name {{ color: var(--ish-secondary); }}
+.ish-slash-detail {{
+  flex: 1 1 auto; min-width: 0; font-size: 12.5px; color: var(--ish-muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}}
 /* "Ask about this" shows below a text selected in an answer. */
 .q-btn.ish-quote-ask {{
   display: none; position: fixed; z-index: 3000;
@@ -1164,6 +1191,12 @@ button.ish-cite:hover, .ish-cite.ish-on {{
   font-size: 10.5px; font-weight: 600; padding: 1px 7px; border-radius: 999px;
   background: var(--ish-positive-tint); color: var(--ish-positive);
 }}
+.ish-kept-note {{ color: var(--ish-muted); }}
+.ish-kept-note.ish-changed {{
+  color: var(--ish-warning); background: var(--ish-warning-tint);
+  padding: 2px 6px; border-radius: 6px;
+}}
+.ish-kept-gone {{ color: var(--ish-negative); }}
 .ish-source-code {{
   max-height: 320px; overflow: auto; border-radius: 8px; margin-top: 6px;
   background: var(--ish-background); font-size: 12px;

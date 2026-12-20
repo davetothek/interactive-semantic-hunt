@@ -30,7 +30,13 @@ from nicegui.events import GenericEventArguments, KeyEventArguments
 from ish.application.filters import FILTER_KEYS, parse_query
 from ish.domain.match import Match
 from ish.interfaces.format import display_path, symbol_of
-from ish.interfaces.gui.home import Home, dialog_open, needs_login, short_path
+from ish.interfaces.gui.home import (
+    Home,
+    dialog_open,
+    keys_dialog,
+    needs_login,
+    short_path,
+)
 from ish.interfaces.gui.palette import OPEN_KEY
 from ish.interfaces.gui.trees import listed
 from ish.interfaces.results import group_by_file, kind_label, lines_of
@@ -986,16 +992,4 @@ class SearchView:
 
     def show_keys(self) -> None:
         """Show every key of the view in a dialog, which Esc closes."""
-        with ui.dialog() as dialog, ui.card().classes("ish-keys").mark("key-overlay"):
-            ui.label("Keys").classes("text-lg font-medium")
-            with ui.grid(columns="auto 1fr").classes("items-center gap-x-4 gap-y-2"):
-                for caps, what in KEYS:
-                    with ui.row().classes("no-wrap gap-1"):
-                        for cap in caps:
-                            ui.label(cap).classes("ish-kbd")
-                    ui.label(what)
-            ui.label(
-                "A letter goes to the query while the query has the focus."
-            ).classes("ish-muted text-xs")
-        dialog.on("hide", dialog.delete)
-        dialog.open()
+        keys_dialog(KEYS, "A letter goes to the query while the query has the focus.")

@@ -13,6 +13,7 @@ same use case and the same model rules as an answer from a local tree.
 
 import json
 import logging
+import re
 from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
@@ -22,6 +23,7 @@ from ish.application.answer import Answer, AnswerBlock, AnswerCallback
 from ish.application.files import Files
 from ish.application.filters import Filters, parse_query
 from ish.application.glossary import Glossary
+from ish.application.ports.chunk_source import ChunkSourceError
 from ish.application.ports.language_model import LanguageModel
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
@@ -31,7 +33,7 @@ from ish.interfaces.python.api import (
     chosen_model,
     model_names,
 )
-from ish.interfaces.python.session import Reach
+from ish.interfaces.python.session import Reach, Reread
 from ish.settings import Settings
 
 if TYPE_CHECKING:
@@ -47,6 +49,9 @@ KEPT_CHATS = 16
 
 # What a preview shows of a chunk whose text the server did not send.
 NO_TEXT_SENT = "The server sent no text of this chunk."
+
+# The most chunks of one file that a read of a kept source asks for.
+REREAD_CHUNKS = 50
 
 
 class RemoteIsh:
@@ -304,6 +309,32 @@ class RemoteIsh:
         chunks of an earlier answer of a chat, which this session lets go.
         """
         return self._sent(chunk, sent) or NO_TEXT_SENT
+
+    def reread(self, chunk: Chunk) -> Reread:
+        """Ask the server for the lines of *chunk* again, as its index holds them.
+
+        Search the file of the chunk alone, through the ``sources`` tool
+        that an answer reads, and take the chunk with the same path and
+        lines. The filter names the whole path, so another file of the
+        same name takes no place in the result. The server says no time
+        of a change, so none is given.
+        """
+        whole = "(^|/)" + re.escape(chunk.path.as_posix()) + "$"
+        query = chunk.symbol or chunk.path.name
+        try:
+            found = self._source.sources(query, REREAD_CHUNKS, under=whole)
+        except (ChunkSourceError, OSError) as exc:
+            return Reread(None, f"The server did not answer: {exc}")
+        for entry in found.chunks:
+            held = entry.chunk
+            if (held.path, held.start_line, held.end_line) == (
+                chunk.path,
+                chunk.start_line,
+                chunk.end_line,
+            ):
+                return Reread(entry.text, language=held.language)
+        lines = f"{chunk.start_line}-{chunk.end_line}"
+        return Reread(None, f"The server holds no lines {lines} of {chunk.path} now.")
 
     def opening(self, chunk: Chunk, sent: str | None = None) -> "Opening":
         """Return where *chunk* opens: a private copy of the text the server sent."""

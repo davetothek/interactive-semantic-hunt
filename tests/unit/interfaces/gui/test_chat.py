@@ -10,6 +10,7 @@ copies the answer. A part of an answer is quoted into the question.
 import asyncio
 import random
 import re
+import threading
 import time
 from dataclasses import replace
 from html.parser import HTMLParser
@@ -19,19 +20,23 @@ from typing import Any
 import pytest
 from nicegui import ui
 from nicegui.testing.user import User
+from nicegui.testing.user_interaction import UserInteraction
 
 from ish.adapters.chat_store import ChatFolder
 from ish.application.answer import Answer, AnswerBlock, AnswerPart
 from ish.application.ports.chat_store import StoredChat, StoredSource, StoredTurn
 from ish.domain.chunk import Chunk
 from ish.interfaces import clipboard, updates
-from ish.interfaces.gui import app, chat
+from ish.interfaces.conversation import MAY_HAVE_CHANGED, NOT_READ_AGAIN, READ_AGAIN
+from ish.interfaces.gui import app, chat, home, theme
+from ish.interfaces.python.session import Reread
 from ish.settings import Settings
 from tests.unit.interfaces.gui.test_app import (
     FakeRemote,
     FakeSession,
     Opened,
     answered,
+    answered_once,
     chunk,
     every_chunk,
     replies,
@@ -425,34 +430,303 @@ class TestPanel:
 
         simulate(session, test, tmp_path)
 
-    def test_a_source_of_a_kept_chat_says_its_text_is_not_kept(
-        self, tmp_path: Path
-    ) -> None:
+
+class TestASourceOfAKeptChatIsReadAgain:
+    """A click on a source of a kept chat marked the card and showed no text.
+
+    A kept chat keeps the path and the lines of a source, and no text.
+    The card said so in one muted line, with no text and no Open button.
+    The card now shows the lines that the session reads again.
+    """
+
+    TURN = StoredTurn(
+        "what resets?",
+        "# what resets?\n\nIt resets [^1].\n\n## Sources\n\n"
+        "[^1]: alpha.py:1-2\n    code · alpha\n\n"
+        "## Follow-up searches\n\n- reset cause",
+        "It resets.",
+        (StoredSource("/tree/src/alpha.py", 1, 2, "alpha"),),
+    )
+
+    def _opened(self, session: FakeSession, test: Any, tmp_path: Path) -> None:
+        """Open the kept chat that began at 100.0, click its chip, and run *test*."""
+
+        async def opened(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            with user:
+                view.resume(StoredChat("c1", "/tree", 100.0, 200.0, (self.TURN,)))
+            await user.should_see("what resets?", marker="chat-title")
+            user.find(marker="messages").trigger("click", token_of(view, 1))
+            await test(user, window)
+
+        simulate(session, opened, tmp_path)
+
+    def test_the_card_shows_the_lines_read_again(self, tmp_path: Path) -> None:
         session = FakeSession()
-        turn = StoredTurn(
-            "what resets?",
-            "# what resets?\n\nIt resets [^1].\n\n## Sources\n\n"
-            "[^1]: alpha.py:1-2\n    code · alpha\n\n"
-            "## Follow-up searches\n\n- reset cause",
-            "It resets.",
-            (StoredSource("/tree/src/alpha.py", 1, 2, "alpha"),),
+        session.rereads[Path("/tree/src/alpha.py")] = Reread(
+            "def alpha():\n    pass\n", changed=50.0, language="python"
         )
+        opened: list[Chunk] = []
 
         async def test(user: User, window: app.Window) -> None:
             view = window.chat_view
-            with user:
-                view.resume(StoredChat("c1", "/tree", 0.0, 0.0, (turn,)))
-            await user.should_see("what resets?", marker="chat-title")
+            window.open_in_editor = opened.append  # type: ignore[method-assign]
             assert not view.read_count.visible
             # The panel lists the sources, so the reply leaves its list out.
             (reply,) = replies(user)
             assert "<h2>Sources</h2>" not in reply and "code · alpha" not in reply
             assert "Follow-up searches" in reply
+            await user.should_see(READ_AGAIN, marker="kept-note")
+            note = user.find(marker="kept-note").elements.pop()
+            assert "ish-changed" not in note.classes
+            assert ">alpha</span>" in view.source_preview.content
+            user.find(marker="open-source").click()
+            (chunk_opened,) = opened
+            assert (chunk_opened.path, chunk_opened.start_line) == (
+                Path("/tree/src/alpha.py"),
+                1,
+            )
+
+        self._opened(session, test, tmp_path)
+
+    def test_a_file_that_changed_after_the_chat_began_is_marked(
+        self, tmp_path: Path
+    ) -> None:
+        session = FakeSession()
+        session.rereads[Path("/tree/src/alpha.py")] = Reread(
+            "def alpha():\n    return 2\n", changed=150.0
+        )
+
+        async def test(user: User, window: app.Window) -> None:
+            await user.should_see(MAY_HAVE_CHANGED, marker="kept-note")
+            note = user.find(marker="kept-note").elements.pop()
+            assert "ish-changed" in note.classes
+            assert "return" in window.chat_view.source_preview.content
+
+        self._opened(session, test, tmp_path)
+
+    def test_a_file_that_is_gone_says_so(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            await user.should_see(NOT_READ_AGAIN, marker="kept-note")
+            await user.should_see("alpha.py is gone from the tree.", marker="kept-gone")
+            assert window.chat_view.source_preview is None
+            await user.should_not_see(marker="open-source")
+
+        self._opened(FakeSession(), test, tmp_path)
+
+
+class TestAKeptSourceIsReadOffTheLoopOnce:
+    """The card read a kept source on the loop of the window at each redraw.
+
+    For a server, that was one request a redraw, and the window waited.
+    """
+
+    TURN = TestASourceOfAKeptChatIsReadAgain.TURN
+
+    @staticmethod
+    def _counted(session: FakeSession, again: Reread | Exception) -> list[str]:
+        """Make *session* reread as *again*, and return the thread of each read."""
+        threads: list[str] = []
+
+        def reread(chunk: Chunk) -> Reread:
+            threads.append(threading.current_thread().name)
+            if isinstance(again, Exception):
+                raise again
+            return again
+
+        session.reread = reread  # type: ignore[method-assign]
+        return threads
+
+    def _opened(self, session: FakeSession, test: Any, tmp_path: Path) -> None:
+        async def opened(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            with user:
+                view.resume(StoredChat("c1", "/tree", 100.0, 200.0, (self.TURN,)))
             user.find(marker="messages").trigger("click", token_of(view, 1))
-            await user.should_see("A kept chat keeps where a source is, not its text.")
-            assert view.source_preview is None
+            await test(user, window)
+
+        simulate(session, opened, tmp_path)
+
+    def test_the_read_runs_on_the_thread_of_the_lists_and_once(
+        self, tmp_path: Path
+    ) -> None:
+        session = FakeSession()
+        threads = self._counted(session, Reread("def alpha():\n", changed=50.0))
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            await user.should_see(READ_AGAIN, marker="kept-note")
+            assert threads == ["ish-gui-filters"]
+            with user:
+                view._show_sources()
+            await user.should_see(READ_AGAIN, marker="kept-note")
+            assert threads == ["ish-gui-filters"]
+            # A new chat reads each source again.
+            with user:
+                view.new_chat()
+            assert view._kept_texts == {}
+
+        self._opened(session, test, tmp_path)
+
+    def test_a_path_outside_the_tree_shows_why_and_no_open(
+        self, tmp_path: Path
+    ) -> None:
+        session = FakeSession()
+        self._counted(session, Reread(None, "/etc/passwd is outside the tree."))
+
+        async def test(user: User, window: app.Window) -> None:
+            await user.should_see(
+                "/etc/passwd is outside the tree.", marker="kept-gone"
+            )
+            await user.should_not_see(marker="open-source")
+
+        self._opened(session, test, tmp_path)
+
+    def test_a_read_that_fails_says_why(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        self._counted(session, RuntimeError("the store is gone"))
+
+        async def test(user: User, window: app.Window) -> None:
+            await user.should_see(
+                "Cannot read the source: the store is gone", marker="kept-gone"
+            )
+
+        self._opened(session, test, tmp_path)
+
+
+class TestAReadInProgressIsNotStartedAgain:
+    """A click during a read started another: 1,2,1,2,1 gave 4 reads for 2.
+
+    For a server, each read is one request of its sources tool.
+    """
+
+    TURN = TestASourceOfAKeptChatIsReadAgain.TURN
+
+    @staticmethod
+    def _held(session: FakeSession) -> tuple[threading.Event, list[Chunk]]:
+        """Make each reread of *session* wait for the event, and count them."""
+        go = threading.Event()
+        read: list[Chunk] = []
+
+        def reread(chunk: Chunk) -> Reread:
+            read.append(chunk)
+            go.wait(5)
+            return Reread("def alpha():\n", changed=50.0)
+
+        session.reread = reread  # type: ignore[method-assign]
+        return go, read
+
+    def test_two_clicks_during_a_read_make_one_read(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        go, read = self._held(session)
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            with user:
+                view.resume(StoredChat("c1", "/tree", 100.0, 200.0, (self.TURN,)))
+            user.find(marker="messages").trigger("click", token_of(view, 1))
+            for _ in range(100):
+                if read:
+                    break
+                await asyncio.sleep(0.02)
+            # Another click and a redraw while the read waits.
+            with user:
+                view._show_sources()
+                view.select_source(view.turns[-1].number, 0)
+            go.set()
+            await user.should_see(READ_AGAIN, marker="kept-note")
+            assert len(read) == 1
 
         simulate(session, test, tmp_path)
+
+    def test_a_read_for_a_chat_that_is_gone_keeps_nothing(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        go, read = self._held(session)
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            with user:
+                view.resume(StoredChat("c1", "/tree", 100.0, 200.0, (self.TURN,)))
+            user.find(marker="messages").trigger("click", token_of(view, 1))
+            for _ in range(100):
+                if read:
+                    break
+                await asyncio.sleep(0.02)
+            with user:
+                view.new_chat()
+            go.set()
+            # The thread runs one job at a time, so a job after the read
+            # ends after it, and the read hands its result to the loop.
+            await window.lister.submit(asyncio.get_running_loop(), lambda: None)
+            await asyncio.sleep(0)
+            assert view._kept_texts == {} and view._kept_reading == set()
+
+        simulate(session, test, tmp_path)
+
+
+class TestAClickOnTheOpenChat:
+    """A click on the chat that showed made each of its turns a kept turn.
+
+    A kept turn holds no chunk, so a click on a source then marked the
+    card and showed no text.
+    """
+
+    def test_keeps_the_text_of_its_sources(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        session.answer = citing(chunk("alpha"))
+        store = ChatFolder(tmp_path / "chats")
+        session.chat_store = lambda: store
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            await sent(window, "first?")
+            await user.should_see("first?", marker="kept-chat")
+            shown = view.turns[-1]
+            user.find(marker="kept-chat").click()
+            assert view.turns == [shown]
+            assert not shown.kept
+            user.find(marker="messages").trigger("click", token_of(view, 1))
+            assert "alpha" in view.source_preview.content
+
+        simulate(session, test, tmp_path)
+
+
+class TestTheTipOfAChip:
+    """A hover over a chip showed a tip that widened the chat sideways.
+
+    The tip was a pseudo-element on one line, placed from the chip to the
+    right, so a long path ran past the column and the chat scrolled.
+    """
+
+    def test_the_page_holds_one_tip_fixed_to_the_window(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        session = FakeSession()
+        added: list[str] = []
+        real = ui.add_body_html
+
+        def kept(code: str, *args: Any, **kwargs: Any) -> None:
+            added.append(code)
+            real(code, *args, **kwargs)
+
+        async def test(user: User, window: app.Window) -> None:
+            (script,) = [code for code in added if "ish-cite-tip" in code]
+            assert f"Math.min({chat.TIP_WIDTH}, box.width - 16)" in script
+            assert "TIP_WIDTH" not in script
+            # The tip moves left at the right edge of the column.
+            assert "box.right - 8 - size.width" in script
+
+        monkeypatch.setattr(ui, "add_body_html", kept)
+        simulate(session, test, tmp_path)
+
+    def test_the_tip_wraps_and_no_pseudo_element_draws_one(self) -> None:
+        css = theme.css()
+        rule = css[css.index(".ish-cite-tip {") :]
+        rule = rule[: rule.index("}")]
+        assert "position: fixed" in rule
+        assert "overflow-wrap: anywhere" in rule
+        assert "nowrap" not in rule
+        assert "attr(data-ish-tip)" not in css
 
 
 class TestAccess:
@@ -582,7 +856,8 @@ class TestKeys:
 
         async def test(user: User, window: app.Window) -> None:
             window.chat_view.question.set_value("what resets?")
-            user.find(marker="question").trigger("keydown")
+            # The browser decides that Enter sends, as no list shows.
+            user.find(marker="question").trigger("keydown", {"send": True})
             for _ in range(100):
                 if window.chat_view.turns:
                     break
@@ -885,3 +1160,420 @@ class TestNoPageClipboardInTheWindow:
             assert page_clipboard(window.update_button.client) != []
 
         simulate(FakeSession(), test, tmp_path)
+
+
+def panel_key(user: User, window: app.Window, name: str) -> None:
+    """Send the event that the key of the side panel *name* sends from the page."""
+    layout = window.chat_view.keys.client.layout
+    UserInteraction(user, {layout}, None).trigger(chat.PANEL_EVENTS[name])
+
+
+class TestTheSidePanels:
+    """The kept chats and the sources hide and show, and the window keeps the choice."""
+
+    def test_a_button_hides_the_chats_and_the_config_file_keeps_it(
+        self, tmp_path: Path
+    ) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            button = user.find(marker="toggle-chats").elements.pop()
+            box = window.chat_view._boxes[chat.CHATS]
+            assert box.visible
+            assert button.props["aria-expanded"] == "true"
+            assert button.props["aria-controls"] == box.html_id
+            assert button.props["aria-label"] == "Chats"
+            user.find(marker="toggle-chats").click()
+            assert not box.visible
+            assert button.props["aria-expanded"] == "false"
+            assert not view.panel_shown(chat.CHATS)
+            assert "gui_chat_list = false" in (tmp_path / "config.toml").read_text()
+            # Settings shows what the file holds.
+            assert window.settings_view._widgets["gui_chat_list"].value is False
+            user.find(marker="toggle-chats").click()
+            assert box.visible
+            assert "gui_chat_list = true" in (tmp_path / "config.toml").read_text()
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_the_window_opens_with_the_panels_the_config_file_hides(
+        self, tmp_path: Path
+    ) -> None:
+        settings = Settings(gui_chat_list=False, gui_chat_sources=False)
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            assert not window.chat_view._boxes[chat.CHATS].visible
+            assert not window.chat_view._boxes[chat.SOURCES].visible
+            sources = user.find(marker="toggle-sources").elements.pop()
+            assert sources.props["aria-expanded"] == "false"
+
+        simulate(FakeSession(settings=settings), test, tmp_path)
+
+    def test_a_key_hides_and_shows_a_panel_while_chat_shows(
+        self, tmp_path: Path
+    ) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            panel_key(user, window, chat.SOURCES)
+            assert not view.panel_shown(chat.SOURCES)
+            assert "gui_chat_sources = false" in (tmp_path / "config.toml").read_text()
+            panel_key(user, window, chat.SOURCES)
+            assert view.panel_shown(chat.SOURCES)
+            # A key of Chat does nothing while another view shows.
+            window.tabs.set_value("search")
+            panel_key(user, window, chat.CHATS)
+            assert view.panel_shown(chat.CHATS)
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_a_key_does_nothing_while_a_dialog_is_open(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            with user:
+                view.show_keys()
+            panel_key(user, window, chat.CHATS)
+            assert view.panel_shown(chat.CHATS)
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_a_chip_shows_the_sources_the_person_hid(self, tmp_path: Path) -> None:
+        session = FakeSession(settings=Settings(gui_chat_sources=False))
+        session.answer = citing(chunk("alpha"))
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            await sent(window, "what resets?")
+            assert not view.panel_shown(chat.SOURCES)
+            user.find(marker="messages").trigger("click", token_of(view, 1))
+            assert view.panel_shown(chat.SOURCES)
+            assert window.chat_view._boxes[chat.SOURCES].visible
+            # A look at one source writes no choice.
+            assert not (tmp_path / "config.toml").exists()
+
+        simulate(session, test, tmp_path)
+
+    def test_settings_shows_or_hides_a_panel_at_once(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            field = window.settings_view._widgets["gui_chat_sources"]
+            field.set_value(False)
+            assert not window.chat_view.panel_shown(chat.SOURCES)
+            assert "gui_chat_sources = false" in (tmp_path / "config.toml").read_text()
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_a_config_file_that_cannot_be_written_says_why(
+        self, tmp_path: Path
+    ) -> None:
+        (tmp_path / "config.toml").write_text("this is = = not toml\n")
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            user.find(marker="toggle-chats").click()
+            await user.should_see("config.toml")
+            # The panel hides all the same, for this window.
+            assert not window.chat_view.panel_shown(chat.CHATS)
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_the_palette_hides_and_shows_each_panel(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            actions = {a.title: a for a in window.palette_actions()}
+            hide = actions["Hide the chats"]
+            assert hide.detail == f"Also {chat.CHATS_KEY} in Chat"
+            assert "Hide the sources" in actions
+            window.tabs.set_value("search")
+            hide.run()
+            assert window.tabs.value == "chat"
+            assert not window.chat_view.panel_shown(chat.CHATS)
+            actions = {a.title: a for a in window.palette_actions()}
+            assert "Show the chats" in actions
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_question_mark_shows_the_keys_of_chat(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            press(user, "?")
+            await user.should_see(marker="key-overlay")
+            await user.should_see(chat.CHATS_KEY, marker="key-overlay")
+            await user.should_see(chat.SOURCES_KEY, marker="key-overlay")
+            # A second ? opens no second dialog.
+            press(user, "?")
+            assert len(user.find(marker="key-overlay").elements) == 1
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_macos_takes_cmd_and_other_systems_ctrl(self) -> None:
+        assert chat.panel_keys("darwin") == ("cmd+b", "cmd+alt+b")
+        assert chat.panel_keys("linux") == ("ctrl+b", "ctrl+alt+b")
+
+    def test_the_key_of_the_sources_reads_the_place_of_the_letter(self) -> None:
+        """macOS writes another letter with alt, so the place of the key counts."""
+        script = home.key_script("ctrl+alt+b", "x", scope=".ish-chat-view")
+        assert "if (!event.ctrlKey || !event.altKey || event.metaKey" in script
+        assert 'event.code !== "KeyB"' in script
+        assert 'document.querySelector(".ish-chat-view")' in script
+        # AltGr types a letter, and Windows reports it as ctrl and alt.
+        assert 'event.getModifierState("AltGraph")) return;' in script
+        plain = home.key_script("ctrl+b", "x")
+        assert 'event.key.toLowerCase() !== "b"' in plain
+        assert "querySelector" not in plain
+
+
+def composer_key(user: User, **key: Any) -> None:
+    """Send a key of the question, as the browser decides on it."""
+    user.find(marker="question").trigger("keydown", key)
+
+
+def slash_labels(window: app.Window) -> list[str]:
+    return [s.label for s in window.chat_view._slash]
+
+
+class TestTheListOfTheCommands:
+    """A / at the start of the question lists the commands of the chat."""
+
+    def test_a_slash_lists_the_commands_and_marks_the_first(
+        self, tmp_path: Path
+    ) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            user.find(marker="question").type("/")
+            assert slash_labels(window)[:3] == ["/retry", "/edit", "/model NAME"]
+            listing = window.chat_view.slash_list
+            assert listing.visible
+            assert listing.props["role"] == "listbox"
+            question = view.question
+            assert question.props["role"] == "combobox"
+            assert question.props["aria-expanded"] == "true"
+            assert question.props["aria-controls"] == listing.html_id
+            first = view._slash_rows[0]
+            assert question.props["aria-activedescendant"] == first.html_id
+            assert first.props["aria-selected"] == "true"
+            await user.should_see("ask the last question again", marker="slash")
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_typing_narrows_and_a_question_hides_the_list(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            view.question.set_value("/un")
+            assert slash_labels(window) == ["/under PATH", "/unpin"]
+            view.question.set_value("why?")
+            assert slash_labels(window) == []
+            assert not window.chat_view.slash_list.visible
+            assert view.question.props["aria-expanded"] == "false"
+            assert "aria-activedescendant" not in view.question.props
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_the_arrows_move_and_stop_at_the_ends(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            view.question.set_value("/un")
+            composer_key(user, move=1)
+            assert view._slash_mark == 1
+            composer_key(user, move=1)
+            assert view._slash_mark == 1
+            composer_key(user, move=-1)
+            composer_key(user, move=-1)
+            assert view._slash_mark == 0
+            assert view._slash_rows[0].props["aria-selected"] == "true"
+            assert view._slash_rows[1].props["aria-selected"] == "false"
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_enter_on_a_part_of_a_name_finishes_it_and_runs_nothing(
+        self, tmp_path: Path
+    ) -> None:
+        """/ then Enter ran /retry, and a command can cost a model call."""
+        session = FakeSession()
+        session.answer = citing(chunk("alpha"))
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            await sent(window, "what resets?")
+            view.question.set_value("/")
+            composer_key(user, pick=True, enter=True, text="/")
+            assert view.question.value == "/retry"
+            view.question.set_value("/ret")
+            composer_key(user, pick=True, enter=True, text="/ret")
+            assert view.question.value == "/retry"
+            # The handler acts at once, and returned no question to send.
+            assert session.asked == ["what resets?"]
+            # The whole name is written now, so Enter runs it.
+            composer_key(user, pick=True, enter=True, text="/retry")
+            for _ in range(100):
+                if len(session.asked) == 2:
+                    break
+                await asyncio.sleep(0.02)
+            assert session.asked == ["what resets?", "what resets?"]
+            assert view.question.value == ""
+
+        simulate(session, test, tmp_path)
+
+    def test_enter_runs_a_command_the_arrows_chose(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        session.answer = citing(chunk("alpha"))
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            await sent(window, "what resets?")
+            view.question.set_value("/re")
+            composer_key(user, move=1)
+            composer_key(user, move=-1)
+            composer_key(user, pick=True, enter=True, text="/re")
+            for _ in range(100):
+                if len(session.asked) == 2:
+                    break
+                await asyncio.sleep(0.02)
+            assert session.asked == ["what resets?", "what resets?"]
+
+        simulate(session, test, tmp_path)
+
+    def test_tab_takes_a_command_and_its_values_follow(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            view.question.set_value("/mo")
+            composer_key(user, pick=True, enter=False, text="/mo")
+            assert view.question.value == "/model "
+            for _ in range(100):
+                if slash_labels(window):
+                    break
+                await asyncio.sleep(0.02)
+            # The models of the session, with none marked, so Enter sends
+            # /model as it is.
+            assert slash_labels(window) == ["sonnet", "haiku"]
+            assert view._slash_mark == -1
+            composer_key(user, move=1)
+            composer_key(user, move=1)
+            composer_key(user, pick=True, enter=True, text="/model ")
+            await user.should_see("haiku", marker="chat-model")
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_the_types_follow_type(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            view.question.set_value("/type ")
+            for _ in range(100):
+                if slash_labels(window):
+                    break
+                await asyncio.sleep(0.02)
+            assert slash_labels(window) == ["code", "doc"]
+            view.question.set_value("/type d")
+            assert slash_labels(window) == ["doc"]
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_a_list_of_values_that_fails_offers_none(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        session.no_model = True
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            view.question.set_value("/model ")
+            await asyncio.sleep(0.1)
+            assert slash_labels(window) == []
+
+        simulate(session, test, tmp_path)
+
+    def test_esc_closes_the_list_until_the_text_changes(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            view.question.set_value("/re")
+            composer_key(user, escape=True)
+            assert slash_labels(window) == []
+            assert view.question.value == "/re"
+            view.question.set_value("/r")
+            assert slash_labels(window)
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_esc_with_no_list_cancels_an_edit(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        session.answer = citing(chunk("alpha"))
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            await sent(window, "what resets?")
+            with user:
+                await sent(window, "/edit")
+            assert view.editing
+            composer_key(user, escape=True)
+            assert not view.editing
+
+        simulate(session, test, tmp_path)
+
+    def test_a_pick_reads_the_text_the_field_held_at_the_key(
+        self, tmp_path: Path
+    ) -> None:
+        """A fast typist wrote a letter more than the list was drawn for."""
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            view.question.set_value("/un")
+            composer_key(user, pick=True, enter=False, text="/unp")
+            assert view.question.value == "/unpin"
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_a_click_on_a_line_takes_it(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            view.question.set_value("/un")
+            user.find(marker="slash-row", content="/unpin").click()
+            assert view.question.value == "/unpin"
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_enter_with_no_list_sends_the_question(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        session.answer = citing(chunk("alpha"))
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            window.chat_view.question.set_value("what resets?")
+            composer_key(user, send=True)
+            await answered_once(window)
+            assert session.asked == ["what resets?"]
+
+        simulate(session, test, tmp_path)
+
+    def test_a_new_side_asks_for_the_values_again(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            view.question.set_value("/type ")
+            for _ in range(100):
+                if slash_labels(window):
+                    break
+                await asyncio.sleep(0.02)
+            with user:
+                view.forget(tree=False)
+            assert view._values == {} and view._asked == set()
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_the_keys_of_the_question_are_decided_in_the_browser(self) -> None:
+        script = chat.COMPOSER_KEYS_SCRIPT
+        assert 'document.getElementById("LIST")' in script
+        assert 'emit({pick: true, enter: event.key === "Enter"' in script
+        assert "emit({send: true})" in script

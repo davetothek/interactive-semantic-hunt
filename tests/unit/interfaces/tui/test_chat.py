@@ -35,6 +35,7 @@ from ish.domain.location import SlideRange
 from ish.interfaces.copies import NO_TEXT
 from ish.interfaces.editor import EditorError
 from ish.interfaces.python.api import Reach
+from ish.interfaces.python.session import Reread
 from ish.interfaces.tui.chat import ChatApp, CitedParagraph, as_text
 from ish.interfaces.tui.frame import StatusLine
 from ish.interfaces.tui.source import Source
@@ -1733,5 +1734,435 @@ class TestAFencedBlockShowsItsLines:
                 assert [fence.code for fence in fences] == ["x = [2]", "x = [2]"]
                 shown = [p.content.plain for p in app.query(CitedParagraph)]
                 assert shown == ["Set:", "[1]", "Not in the documents", "Unset:", "[1]"]
+
+        run(body)
+
+
+class TestASourceOfAKeptChatIsReadAgain:
+    """A reopened chat listed no source, so none of its sources could show.
+
+    A kept chat keeps the path and the lines of each source it cited,
+    and no text. The window lists them under each kept question, and
+    shows the lines that the session reads again.
+    """
+
+    @staticmethod
+    def _kept() -> Any:
+        from ish.application.ports.chat_store import (
+            StoredChat,
+            StoredSource,
+            StoredTurn,
+        )
+
+        turn = StoredTurn(
+            "why?",
+            "It resets [1].",
+            "It resets.",
+            (StoredSource("/tree/docs/boot.md", 1, 3, "Boot > Watchdog"),),
+        )
+        return StoredChat("abc", "/tree", 100.0, 200.0, (turn,))
+
+    def _shown(self, session: Session, check: Any) -> None:
+        async def body() -> None:
+            app = ChatApp(session, resumed=self._kept())
+            async with app.run_test(size=(120, 40)) as pilot:
+                await pilot.pause()
+                assert listed(app)[-1] == "[1] Watchdog /tree/docs/boot.md:1-3 doc"
+                check(await kept_read(app, pilot))
+
+        run(body)
+
+    def test_the_lines_read_again_show_with_a_line_that_says_so(self) -> None:
+        from ish.interfaces.conversation import READ_AGAIN
+
+        session = Session()
+        session.rereads[Path("/tree/docs/boot.md")] = Reread(
+            "# Watchdog\n\nIt resets the board.\n", changed=50.0, language="markdown"
+        )
+
+        def check(preview: Static) -> None:
+            assert preview.border_subtitle == READ_AGAIN
+            assert str(preview.border_title).endswith("boot.md:1-3 · markdown")
+            shown = preview.content
+            assert isinstance(shown, Source)
+            assert shown.plain(40)[2].endswith("It resets the board.")
+
+        self._shown(session, check)
+
+    def test_a_file_that_changed_after_the_chat_began_is_marked(self) -> None:
+        from ish.interfaces.conversation import MAY_HAVE_CHANGED
+
+        session = Session()
+        session.rereads[Path("/tree/docs/boot.md")] = Reread(
+            "# Watchdog\n", changed=150.0
+        )
+
+        def check(preview: Static) -> None:
+            assert preview.border_subtitle == MAY_HAVE_CHANGED
+
+        self._shown(session, check)
+
+    def test_a_file_that_is_gone_says_so(self) -> None:
+        from ish.interfaces.conversation import NOT_READ_AGAIN
+
+        def check(preview: Static) -> None:
+            assert preview.border_subtitle == NOT_READ_AGAIN
+            shown = preview.content
+            assert isinstance(shown, Source)
+            assert shown.plain(60)[0].endswith("boot.md is gone from the tree.")
+
+        self._shown(Session(), check)
+
+    def test_a_new_chat_forgets_the_kept_sources(self) -> None:
+        async def body() -> None:
+            app = ChatApp(Session(), resumed=self._kept())
+            async with app.run_test() as pilot:
+                await pilot.pause()
+                assert app._kept
+                app.action_new_chat()
+                assert not app._kept
+
+        run(body)
+
+
+async def kept_read(app: ChatApp, pilot) -> Static:
+    """Wait until the preview shows a source of a kept chat read again."""
+    from ish.interfaces.conversation import READING_AGAIN
+
+    preview = app.query_one("#preview", Static)
+    for _ in range(100):
+        await pilot.pause(0.02)
+        if preview.border_subtitle not in (None, READING_AGAIN):
+            break
+    return preview
+
+
+class TestAKeptSourceIsReadOffTheLoopOnce:
+    """The preview read a kept source on the loop of the window at each mark.
+
+    For a server, that was one request a key, and the window waited.
+    """
+
+    KEPT = TestASourceOfAKeptChatIsReadAgain._kept()
+
+    @staticmethod
+    def _counted(session: Session, again: Reread | Exception) -> list[str]:
+        """Make *session* reread as *again*, and return the thread of each read."""
+        threads: list[str] = []
+
+        def reread(chunk: Chunk) -> Reread:
+            threads.append(threading.current_thread().name)
+            if isinstance(again, Exception):
+                raise again
+            return again
+
+        session.reread = reread  # type: ignore[method-assign]
+        return threads
+
+    def test_the_read_runs_on_the_thread_of_the_lists_and_once(self) -> None:
+        session = Session()
+        threads = self._counted(session, Reread("# Watchdog\n", changed=50.0))
+
+        async def body() -> None:
+            app = ChatApp(session, resumed=self.KEPT)
+            async with app.run_test(size=(120, 40)) as pilot:
+                await kept_read(app, pilot)
+                assert threads == ["ish-chat-filters"]
+                app.redraw_preview()
+                await pilot.pause()
+                assert threads == ["ish-chat-filters"]
+
+        run(body)
+
+    def test_a_read_that_fails_says_why(self) -> None:
+        session = Session()
+        self._counted(session, RuntimeError("the store is gone"))
+
+        async def body() -> None:
+            app = ChatApp(session, resumed=self.KEPT)
+            async with app.run_test(size=(120, 40)) as pilot:
+                preview = await kept_read(app, pilot)
+                shown = preview.content
+                assert isinstance(shown, Source)
+                assert "Cannot read the source: the store is gone" in shown.plain(80)[0]
+
+        run(body)
+
+    def test_a_read_after_a_new_chat_is_dropped(self) -> None:
+        session = Session()
+        self._counted(session, Reread("# Watchdog\n"))
+
+        async def body() -> None:
+            app = ChatApp(session, resumed=self.KEPT)
+            async with app.run_test(size=(120, 40)) as pilot:
+                await kept_read(app, pilot)
+                (chunk,) = app._kept
+                app.action_new_chat()
+                await app._read_kept(chunk)
+                assert app._kept == {}
+
+        run(body)
+
+    def test_ctrl_o_opens_no_source_whose_lines_did_not_read(self) -> None:
+        """A path outside the tree must never reach the editor."""
+        from ish.interfaces.conversation import READING_AGAIN
+
+        notices: list[str] = []
+        session = Session()
+        self._counted(session, Reread(None, "/etc/passwd is outside the tree."))
+
+        async def body() -> None:
+            app = ChatApp(session, resumed=self.KEPT)
+            app.notify = lambda message, **_kw: notices.append(message)  # type: ignore[method-assign]
+            async with app.run_test(size=(120, 40)) as pilot:
+                await kept_read(app, pilot)
+                app.action_open_source()
+                (chunk,) = app._kept
+                app._kept[chunk] = None
+                app.action_open_source()
+
+        run(body)
+        assert "/etc/passwd is outside the tree." in notices
+        assert READING_AGAIN in notices
+
+
+class TestAReadInProgressIsNotStartedAgain:
+    """A mark during a read started another, one request of a server a key."""
+
+    KEPT = TestASourceOfAKeptChatIsReadAgain._kept()
+
+    @staticmethod
+    def _held(session: Session) -> tuple[threading.Event, list[Chunk]]:
+        """Make each reread of *session* wait for the event, and count them."""
+        go = threading.Event()
+        read: list[Chunk] = []
+
+        def reread(chunk: Chunk) -> Reread:
+            read.append(chunk)
+            go.wait(5)
+            return Reread("# Watchdog\n", changed=50.0)
+
+        session.reread = reread  # type: ignore[method-assign]
+        return go, read
+
+    def test_two_marks_during_a_read_make_one_read(self) -> None:
+        session = Session()
+        go, read = self._held(session)
+
+        async def body() -> None:
+            app = ChatApp(session, resumed=self.KEPT)
+            async with app.run_test(size=(120, 40)) as pilot:
+                for _ in range(100):
+                    if read:
+                        break
+                    await pilot.pause(0.02)
+                app.redraw_preview()
+                app.redraw_preview()
+                go.set()
+                await kept_read(app, pilot)
+                assert len(read) == 1
+
+        run(body)
+
+    def test_a_read_for_a_chat_that_is_gone_keeps_nothing(self) -> None:
+        session = Session()
+        go, read = self._held(session)
+
+        async def body() -> None:
+            app = ChatApp(session, resumed=self.KEPT)
+            async with app.run_test(size=(120, 40)) as pilot:
+                for _ in range(100):
+                    if read:
+                        break
+                    await pilot.pause(0.02)
+                (chunk,) = app._kept
+                app.action_new_chat()
+                await app.go_on(self.KEPT)
+                go.set()
+                await kept_read(app, pilot)
+                # The first read was for the chat before, and kept nothing.
+                # The chat open now read the source again, once.
+                assert len(read) == 2
+                assert app._reading == set()
+                assert app._kept[chunk] is not None
+
+
+def slashed(app: ChatApp) -> list[str]:
+    """Return what each line of the list of the commands shows."""
+    listed = app.query_one("#slash", OptionList)
+    if not listed.has_class("shown"):
+        return []
+    return [s.label for s in app._slash]
+
+
+class TestTheListOfTheCommands:
+    """A / at the start of the question lists the commands, over the field."""
+
+    def test_a_slash_lists_the_commands_and_typing_narrows_them(self) -> None:
+        async def body() -> None:
+            app = ChatApp(Session())
+            async with app.run_test() as pilot:
+                await pilot.press("slash")
+                assert slashed(app)[:3] == ["/more", "/retry", "/edit"]
+                assert app.query_one("#slash", OptionList).highlighted == 0
+                await pilot.press("u", "n")
+                assert slashed(app) == ["/under PATH", "/unpin"]
+                await pilot.press("down")
+                assert app.query_one("#slash", OptionList).highlighted == 1
+                await pilot.press("down")
+                assert app.query_one("#slash", OptionList).highlighted == 1
+                await pilot.press("up", "up")
+                assert app.query_one("#slash", OptionList).highlighted == 0
+
+        run(body)
+
+    def test_tab_takes_a_command_and_its_values_follow(self) -> None:
+        async def body() -> None:
+            app = ChatApp(Session())
+            async with app.run_test() as pilot:
+                await pilot.pause()
+                await pilot.press("slash", "t", "y")
+                await pilot.press("tab")
+                field = app.query_one("#question", Input)
+                assert field.value == "/type "
+                assert field.has_focus
+                for _ in range(100):
+                    if slashed(app):
+                        break
+                    await pilot.pause(0.02)
+                assert slashed(app) == ["code", "doc"]
+                assert app.query_one("#slash", OptionList).highlighted is None
+                await pilot.press("tab")
+                assert field.value == "/type code"
+                # A whole value lists nothing, so Enter sends the command.
+                assert slashed(app) == []
+                await pilot.press("enter")
+                await pilot.pause()
+                assert app.conversation.chat.filters.type == ("code",)
+
+        run(body)
+
+    def test_enter_on_a_part_of_a_name_finishes_it_and_runs_nothing(self) -> None:
+        """/ then Enter ran /more, and a command can cost a model call."""
+
+        async def body() -> None:
+            app = ChatApp(Session())
+            async with app.run_test() as pilot:
+                await ask(app, pilot, "why?", 1)
+                field = app.query_one("#question", Input)
+                await pilot.press("slash", "enter")
+                assert field.value == "/more"
+                field.value = ""
+                await pilot.press("slash", "r", "e", "t", "enter")
+                assert field.value == "/retry"
+                await pilot.pause()
+                assert len(app.session.asked) == 1
+                # The whole name is written now, so Enter runs it.
+                await pilot.press("enter")
+                for _ in range(100):
+                    if len(app.session.asked) == 2:
+                        break
+                    await pilot.pause(0.02)
+                assert [q for q, _ in app.session.asked] == ["why?", "why?"]
+                assert field.value == ""
+                assert slashed(app) == []
+
+        run(body)
+
+    def test_enter_runs_a_command_the_arrows_chose(self) -> None:
+        async def body() -> None:
+            app = ChatApp(Session())
+            async with app.run_test() as pilot:
+                await ask(app, pilot, "why?", 1)
+                await pilot.press("slash", "r", "down", "up", "enter")
+                for _ in range(100):
+                    if len(app.session.asked) == 2:
+                        break
+                    await pilot.pause(0.02)
+                assert [q for q, _ in app.session.asked] == ["why?", "why?"]
+
+        run(body)
+
+    def test_the_models_follow_model(self) -> None:
+        async def body() -> None:
+            app = ChatApp(Session())
+            async with app.run_test() as pilot:
+                await pilot.press("slash", "m", "o", "d", "tab")
+                for _ in range(100):
+                    if slashed(app):
+                        break
+                    await pilot.pause(0.02)
+                assert slashed(app) == ["sonnet", "haiku"]
+
+        run(body)
+
+    def test_models_that_cannot_be_named_say_why(self) -> None:
+        notices: list[str] = []
+        session = Session()
+        session.no_model = True
+
+        async def body() -> None:
+            app = ChatApp(session)
+            app.notify = lambda message, **_kw: notices.append(message)  # type: ignore[method-assign]
+            async with app.run_test() as pilot:
+                await pilot.press("slash", "m", "o", "d", "tab")
+                for _ in range(100):
+                    if notices:
+                        break
+                    await pilot.pause(0.02)
+                assert slashed(app) == []
+
+        run(body)
+        assert any("Cannot name the models" in n for n in notices)
+
+    def test_esc_closes_the_list_and_stays_in_the_field(self) -> None:
+        async def body() -> None:
+            app = ChatApp(Session())
+            async with app.run_test() as pilot:
+                await pilot.press("slash", "r")
+                await pilot.press("escape")
+                assert slashed(app) == []
+                field = app.query_one("#question", Input)
+                assert field.value == "/r"
+                assert field.has_focus
+                await pilot.press("e")
+                assert slashed(app) == ["/retry", "/resume N"]
+
+        run(body)
+
+    def test_vim_esc_closes_the_list_and_keeps_the_insert_mode(self) -> None:
+        async def body() -> None:
+            app = ChatApp(Session(), environ={})
+            app.modes.use("vim")
+            async with app.run_test() as pilot:
+                await pilot.press("slash", "r")
+                assert slashed(app) == ["/retry", "/resume N"]
+                await pilot.press("escape")
+                assert slashed(app) == []
+                assert not app.modes.normal
+                # A second Esc goes to the normal mode, which shows no list.
+                await pilot.press("escape")
+                assert app.modes.normal
+                await pilot.press("i")
+                assert not app.modes.normal
+                await pilot.press("e")
+                assert slashed(app) == ["/retry", "/resume N"]
+                await pilot.press("escape")
+                await pilot.press("escape")
+                assert app.modes.normal
+                assert slashed(app) == []
+
+        run(body)
+
+    def test_with_no_list_the_keys_do_what_they_did(self) -> None:
+        async def body() -> None:
+            app = ChatApp(Session())
+            async with app.run_test() as pilot:
+                await ask(app, pilot, "why?", 1)
+                await pilot.press("up", "down")
+                assert app.query_one("#question", Input).value == ""
+                await pilot.press("tab")
+                # Tab moves the focus to the sources, as before.
+                assert not app.query_one("#question", Input).has_focus
 
         run(body)

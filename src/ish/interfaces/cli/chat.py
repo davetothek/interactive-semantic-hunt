@@ -38,12 +38,14 @@ from ish.interfaces.cli.terminal import (
     tui_theme,
 )
 from ish.interfaces.conversation import (
+    CHAT_COMMANDS,
     EDIT_CANCELLED,
     STEERING,
     command_of,
     export,
     fork,
     forked_line,
+    help_lines,
     pin,
     retried_question,
     start_chat,
@@ -67,53 +69,15 @@ PROMPT = "ish> "
 # The prompt of the line that changes the last question.
 EDIT_PROMPT = "edit> "
 
-COMMANDS = (
-    "/more",
-    "/retry",
-    "/edit",
-    "/model",
-    "/type",
-    "/label",
-    "/under",
-    "/pin",
-    "/unpin",
-    "/why",
-    "/sources",
-    "/open",
-    "/new",
-    "/chats",
-    "/resume",
-    "/fork",
-    "/export",
-    "/help",
-    "/quit",
-)
+# The line chat runs every command of a chat.
+COMMANDS = tuple(command.name for command in CHAT_COMMANDS)
 
-HELP = """\
-Ask a question about the files, and ask again from the answer.
-  /more        the full answer of the last question, from what it read
-  /retry       ask the last question again, with a new search
-  /edit        change the last question, and ask it in place of the last turn
-  /model NAME  answer with model NAME. /model alone names the choices
-  /type KIND   search only chunks of KIND. /type alone clears it
-  /label NAME  search only files with label NAME. /label alone clears it
-  /under PATH  search only paths that PATH matches. /under alone clears it
-  /pin N       read source N of the last answer in each next answer.
-               /pin alone names the pins
-  /unpin       let the search alone choose what each answer reads
-  /why         why the last answer read each source: score, slot, rerank
-  /sources     the chunks the last answer read
-  /open N      open source N in your editor, or show its link
-  /new         forget the chat so far, and keep the model and the filters
-  /chats       the chats kept of this tree, the last first
-  /resume N    go on with chat N of /chats
-  /fork N      go on with a new chat that keeps turns 1 to N of this one
-  /export [md|json] [PATH]
-               write the chat with the path and lines of its sources
-  /quit        end the chat, as Ctrl-D does
-The prompt shows the filters and the pins. A kept chat keeps no model,
-no filter, and no pin. Tab finishes a command.
-"""
+HELP = (
+    "Ask a question about the files, and ask again from the answer.\n"
+    + help_lines(CHAT_COMMANDS)
+    + "The prompt shows the filters and the pins. A kept chat keeps no model,\n"
+    "no filter, and no pin. Tab finishes a command. Ctrl-D ends the chat.\n"
+)
 
 
 def prompt_of(filters: Filters, pins: Sequence[Chunk] = ()) -> str:

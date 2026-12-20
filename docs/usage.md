@@ -459,7 +459,9 @@ columns. From the top, it shows:
   its number, its name, its path and lines, and what it holds, such as
   `code` or `doc`. The list shows three rows. A new reply marks its first
   source. `ctrl+s` makes the list taller and shows the text of the marked
-  source below it. `ctrl+s` again makes it short.
+  source below it. `ctrl+s` again makes it short. A kept chat lists the
+  sources each answer cited, and shows their lines read again, as the
+  Chat view of the window does.
 - The Ask box: the question field. Its border names the filters of the
   chat.
 - A key bar.
@@ -535,6 +537,20 @@ its lines, in a terminal that follows links. In the line mode:
 
 On a terminal, Tab finishes a command, and the arrow keys reach the
 questions asked before.
+
+In the chat on a terminal, and in the Chat view of `ish gui`, a `/` at
+the start of the question lists the commands, each with what it takes
+and what it does. Typing narrows the list. The arrow keys move in it.
+Tab takes the marked command into the field. Enter on a part of a
+name, or on a `/` alone, finishes the name and runs nothing, because a
+command can cost a model call. Enter runs a command when you wrote its
+whole name, or when you chose it with the arrow keys and it needs
+nothing more. Esc closes the list. After
+`/model`, `/type`, or `/label` and a space, the list offers the models
+you may choose, or the types or labels the tree holds. No value is
+marked at first, so Enter runs `/model` alone, which names the
+choices. Under the keymap `vim`, Esc closes the list first, and the
+field stays in the insert mode. The normal mode shows no list.
 
 #### Steer a question
 
@@ -1200,6 +1216,8 @@ light. `gui_theme` keeps the choice. `gui_scheme` chooses the colors:
 `solarized`, `nord`, or `catppuccin`. `gui_code_style` names a
 Pygments style for the code, such as `monokai`. Empty takes the code
 colors of the scheme. Settings changes all three at once.
+`gui_chat_list` and `gui_chat_sources` show or hide the two side panels
+of Chat.
 
 The switch "This machine | server" beside the query of Search changes
 between this machine and the server that `remote` names. The button at
@@ -1310,8 +1328,9 @@ first keys, and `?` shows them all:
 ### Chat in the window
 
 Chat has three columns. The kept chats of the tree or the server list
-at the left, under Today and Earlier. A click goes on with one. New
-chat, or `ctrl+n`, starts a chat again.
+at the left, under Today and Earlier. A click goes on with one. A click
+on the chat that shows keeps it as it is and moves the focus to the
+question. New chat, or `ctrl+n`, starts a chat again.
 
 The middle holds the chat. Its head names the chat, the side it reads,
 and the model. Enter sends the question, and Shift+Enter writes a new
@@ -1323,8 +1342,8 @@ shows its lines in the chat, and `/fork` opens the new chat as a click
 on a kept chat does.
 
 Each citation of an answer is a small chip with its number. Hover, or
-the keyboard focus, shows its source. A click selects the source in the
-panel at the right. Below each answer, Open the cited in the editor
+the keyboard focus, shows its source in a tip that stays in the column
+of the chat. A click selects the source in the panel at the right. Below each answer, Open the cited in the editor
 opens each cited file once, Copy copies the answer as Markdown, and a
 line says how long the answer took, the model, the chunks it read, and
 what it cost. Select a part of an answer, and Ask about this puts it in
@@ -1335,6 +1354,25 @@ first, with their numbers, then the ones the model read and did not
 cite. A source that no earlier answer of the chat read is marked new.
 A click on a source shows its text, and Open opens it in the editor. A
 link in an answer shows as text, so no click leads the window away.
+
+The buttons at the two ends of the head of the chat hide or show the
+kept chats and the sources, so the chat alone can take the width.
+`ctrl+b` does it for the kept chats and `ctrl+alt+b` for the sources, in
+the question field too, or `cmd+b` and `cmd+alt+b` on macOS. The
+command palette offers both. `gui_chat_list` and `gui_chat_sources` keep
+the choice in the config file, and Settings changes them too. A click on
+a citation chip shows the sources while they are hidden. `?` outside the
+question shows the keys of Chat.
+
+A kept chat keeps where each source is, not its text. When you open a
+kept chat, a click on a source reads its lines again: from the file for
+a tree of this machine, and from the server for a tree of a server. A
+line above the text says so. When the file changed after the chat
+began, the line says that the text may have changed since the answer.
+A fork began when the chat it comes from began. A tree on a server
+gives no time of a change, so its lines carry no such mark. When the
+file is gone, the card says so. A path outside the trees that the chat
+reads is not read, and the card says so and offers no Open.
 
 ### The command palette
 
@@ -1348,7 +1386,8 @@ window. The palette lists three groups:
   reads the server. The server reads the server, as the switch does.
   The side the window reads already changes nothing, so a chat goes on.
 - **Commands**: search the server or this machine, refresh this tree,
-  add a tree, show the status of each tree, start a new chat, and use
+  add a tree, show the status of each tree, hide or show the kept chats
+  and the sources of Chat, start a new chat, and use
   the theme of the system, the dark theme, or the light theme. Each
   command does what its button or key does. Refresh nudges the `ish
   serve` that keeps the tree, as the Refresh of Trees does. On the

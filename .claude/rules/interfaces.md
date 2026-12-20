@@ -130,6 +130,14 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   citation as `[n]` where an answer writes `[^n]`.
 - Import Rich only inside the function that renders an answer. A search
   and a plain answer must not load it.
+- `conversation.CHAT_COMMANDS` is the one list of the commands of a
+  chat, each with what it takes and what it does. The help and the Tab
+  of the line chat, the list that a `/` opens over the question in the
+  TUI and the GUI, through `suggestions()` and `picked()`, and the
+  commands of the `chat` tool read it. Enter of that list runs only a
+  whole name, or one the arrows chose.
+  The VS Code extension keeps a list of its own, because the server
+  serves none.
 
 ## TUI
 
@@ -184,6 +192,16 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   `bootstrap.build_chat_store()`.
 - A kept chat holds each question, its answer, and the path and lines of
   each source. It holds no text of a source.
+- A window shows a source of a kept chat through
+  `conversation.read_kept()`: the GUI and the chat of the TUI. It reads
+  the lines again through `reread()` of the session, from the file here
+  or from the server, on a thread of the window, once while the chat
+  shows, and says so above them. It marks them as changed when the file
+  changed after the chat began, and says why when no lines show. A kept
+  chat is a file anyone may write, so `Ish.reread()` reads a path of a
+  tree the session reads alone, as `readable()` of
+  `application/files.py` decides, and a window opens no source it did
+  not read.
 - A chat of a server is kept on this machine. A server over HTTP keeps
   no chat of a client, and offers no `chats` tool.
 

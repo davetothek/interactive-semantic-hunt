@@ -180,7 +180,7 @@ class TestOpening:
             ctrl_k(user, window)
             assert window.palette.dialog.value
             shown = window.palette.shown
-            assert [a.group for a in shown] == [TREES] * 2 + [COMMANDS] * 7 + [RECENT]
+            assert [a.group for a in shown] == [TREES] * 2 + [COMMANDS] * 9 + [RECENT]
             assert titles(window)[:2] == ["tree", "specs"]
             assert shown[0].detail == "This machine · / · open"
             assert shown[1].detail.startswith("This machine · ")

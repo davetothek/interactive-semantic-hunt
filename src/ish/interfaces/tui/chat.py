@@ -41,6 +41,7 @@ from typing import Any, ClassVar
 
 from rich.segment import Segment
 from textual import events
+from textual.actions import SkipAction
 from textual.app import ComposeResult, SuspendNotSupported
 from textual.binding import Binding
 from textual.containers import Container, Horizontal, Vertical, VerticalScroll
@@ -67,17 +68,30 @@ from ish.interfaces.conversation import (
     EDIT_CANCELLED,
     EDITING,
     KEEPING,
+    LABELS,
+    MODELS,
     NEW,
+    NOT_READ_AGAIN,
+    READING_AGAIN,
     REPLACE,
     SAME,
     STEERING,
+    TYPES,
     Conversation,
+    KeptText,
+    Suggestion,
+    chat_commands,
     command_of,
     filters_line,
+    first_mark,
     forked_line,
+    kept_chunk,
+    picked,
+    read_kept,
     retried_question,
     standing,
     steering_words,
+    suggestions,
     taken,
 )
 from ish.interfaces.editor import EditorError, launch, start
@@ -100,7 +114,7 @@ from ish.interfaces.tui.frame import (
     mode_part,
     side_of,
 )
-from ish.interfaces.tui.rows import Row, question_heading, source_line
+from ish.interfaces.tui.rows import Row, command_line, question_heading, source_line
 from ish.interfaces.worker import DaemonWorker
 
 PLACEHOLDER = "Ask about the files. /more for the full answer, /new to start again."
@@ -123,6 +137,9 @@ COMMANDS = (
     "/export",
     "/quit",
 )
+
+# The commands that the list over the question field offers.
+OFFERED = chat_commands(COMMANDS)
 
 # The filter lists of the window, by the word of the filter.
 TICK_LISTS = (("type", "#types"), ("label", "#labels"))
@@ -148,6 +165,9 @@ LIST_BOUNDS = (3, 40)
 # The keys the chat answers under each keymap, for F1.
 CHAT_KEYS = (
     ("enter", "ask the question, or run a command"),
+    ("/", "the commands, at the start of the question"),
+    ("up, down", "move in the list of the commands"),
+    ("tab, enter", "take the marked command, or its value"),
     ("tab", "move between the question and the sources"),
     ("ctrl+j, ctrl+k", "mark the next or the previous source"),
     ("ctrl+o", "open the marked source"),
@@ -159,7 +179,7 @@ CHAT_KEYS = (
     ("alt+up, alt+down", "a shorter or a taller list of sources"),
     ("ctrl+q", "end the chat"),
 )
-CHAT_STANDARD_KEYS = (("esc", "cancel /edit"),)
+CHAT_STANDARD_KEYS = (("esc", "close the list of the commands, or cancel /edit"),)
 CHAT_VIM_KEYS = (
     ("j, k", "scroll the chat a line"),
     ("gg, G", "the start or the end of the chat"),
@@ -276,6 +296,17 @@ class ChatApp(Framed[None]):
         background-tint: $background 0%;
     }
     #filters-box { height: auto; }
+    #slash {
+        display: none;
+        height: auto;
+        max-height: 10;
+        border: round $accent;
+        border-title-color: $accent;
+        padding: 0;
+        background: $background;
+        background-tint: $background 0%;
+    }
+    #slash.shown { display: block; }
     #types, #labels { height: auto; max-height: 8; border: none; }
     /* A ticked box in the success color and bold, an unticked one dim, so
        the two differ in any theme, also one of the terminal colors. */
@@ -335,6 +366,13 @@ class ChatApp(Framed[None]):
         Binding("alt+up", "list(-3)", "Shorter list", priority=True),
         Binding("alt+down", "list(3)", "Taller list", priority=True),
         Binding("escape", "escape", "Cancel edit", show=False),
+        # Priority, so the list of the commands takes the key before the
+        # question field and the window. Each skips while no list shows.
+        Binding("up", "slash(-1)", "Previous command", show=False, priority=True),
+        Binding("down", "slash(1)", "Next command", show=False, priority=True),
+        Binding("tab", "slash_pick(0)", "Take command", show=False, priority=True),
+        Binding("enter", "slash_pick(1)", "Take command", show=False, priority=True),
+        Binding("escape", "slash_close", "Close commands", show=False, priority=True),
     ]
 
     def __init__(
@@ -410,6 +448,15 @@ class ChatApp(Framed[None]):
         self._lister = DaemonWorker("ish-chat-filters")
         # The source of each line of the list, and None for a question.
         self._sources: list[Chunk | None] = []
+        # The sources of the turns of a kept chat, which keeps no text,
+        # each with its lines once read again, and the time the kept chat
+        # began.
+        self._kept: dict[Chunk, KeptText | None] = {}
+        # The sources of a kept chat read now, so a mark during a read
+        # starts no second one, and the chat each read is for.
+        self._reading: set[Chunk] = set()
+        self._kept_round = 0
+        self._since = 0.0
         # True while a reply runs: the chat takes no new turn until it ends.
         self.answering = False
         # The size of the panes, which the person changes with keys.
@@ -423,6 +470,14 @@ class ChatApp(Framed[None]):
         # the last answer, which yy copies.
         self._title = ""
         self._answer = ""
+        # The lines of the list of the commands, the values each list of
+        # values holds, and the text whose list Esc closed.
+        self._slash: list[Suggestion] = []
+        # True once the arrows moved the mark, so Enter runs a choice.
+        self._slash_moved = False
+        self._values: dict[str, list[str]] = {TYPES: [], LABELS: [], MODELS: []}
+        self._models_asked = False
+        self._closed_for: str | None = None
 
     def compose(self) -> ComposeResult:
         yield StatusLine(id="status")
@@ -447,6 +502,7 @@ class ChatApp(Framed[None]):
                 with Vertical(id="sources-box", classes="box"):
                     yield ResultList(id="sources")
                 yield Static("", id="preview", classes="box")
+        yield ResultList(id="slash")
         with Horizontal(id="ask-box", classes="field"):
             yield Static(self.modes.glyph, id="prompt")
             yield ModalInput(placeholder=PLACEHOLDER, id="question")
@@ -462,6 +518,7 @@ class ChatApp(Framed[None]):
         sources.border_title = "Sources"
         self.query_one("#preview", Static).border_title = "Source"
         self.query_one("#ask-box").border_title = "Ask"
+        self.query_one("#slash").border_title = "Commands"
         self.query_one("#filters-box").display = False
         self.query_one("#question", Input).focus()
         # Keep the end of the chat in view as a reply grows. A scroll of the
@@ -600,6 +657,8 @@ class ChatApp(Framed[None]):
                 markup=False,
             )
             return
+        self._values[TYPES] = names["type"]
+        self._values[LABELS] = names["label"]
         for name, widget in TICK_LISTS:
             listed = self.query_one(widget, SelectionList)
             have = {
@@ -676,6 +735,102 @@ class ChatApp(Framed[None]):
         box.display = not box.collapsed
         if not box.collapsed:
             self.query_one("#types", SelectionList).focus()
+
+    # ------------------------------------------------------------------
+    # The list of the commands
+    # ------------------------------------------------------------------
+
+    def on_input_changed(self, event: Input.Changed) -> None:
+        """Show the commands that the question starts, as the person types."""
+        if event.input.id == "question":
+            self.show_slash(event.value)
+
+    def show_slash(self, line: str) -> None:
+        """List the commands, or the values of one, that *line* starts.
+
+        The normal mode of vim shows no list, because a key is a command
+        there. Esc closes the list until the text changes.
+        """
+        if line != self._closed_for:
+            self._closed_for = None
+        found: list[Suggestion] = []
+        if not self.modes.normal and self._closed_for is None:
+            found = suggestions(line, OFFERED, self._values)
+        if line.startswith("/model ") and not self._models_asked:
+            self._models_asked = True
+            self.run_worker(self._load_models(), group="models")
+        self._slash = found
+        listed = self.query_one("#slash", OptionList)
+        listed.clear_options()
+        listed.add_options(
+            [Option(Row(command_line(s.label, s.detail))) for s in found]
+        )
+        listed.set_class(bool(found), "shown")
+        mark = first_mark(line)
+        listed.highlighted = mark if found and mark >= 0 else None
+        self._slash_moved = False
+
+    async def _load_models(self) -> None:
+        """Offer the models the session names for ``/model``, behind the chat."""
+        loop = asyncio.get_running_loop()
+        try:
+            names = await self._lister.submit(loop, self.session.models)
+        except Exception as exc:
+            self.notify(f"Cannot name the models: {exc}", severity="warning")
+            return
+        self._values[MODELS] = list(names)
+        self.show_slash(self.query_one("#question", Input).value)
+
+    def _slash_open(self) -> bool:
+        """Return True while the list of the commands shows for the question field."""
+        return bool(self._slash) and self.focused is self.query_one("#question", Input)
+
+    def action_slash(self, step: int) -> None:
+        """Mark the next or the previous line of the list, and stop at its ends."""
+        if not self._slash_open():
+            raise SkipAction()
+        listed = self.query_one("#slash", OptionList)
+        current = listed.highlighted
+        start = -1 if current is None else current
+        listed.highlighted = max(0, min(len(self._slash) - 1, start + step))
+        self._slash_moved = True
+
+    async def action_slash_pick(self, enter: int) -> None:
+        """Take the marked line of the list into the field, and send it on Enter.
+
+        Tab takes the marked line, or the first. Enter sends a whole
+        command, or a line the arrows chose, as ``picked()`` decides, and
+        else finishes the name.
+        """
+        if not self._slash_open():
+            raise SkipAction()
+        field = self.query_one("#question", Input)
+        marked = self.query_one("#slash", OptionList).highlighted
+        text, send = picked(
+            field.value,
+            self._slash,
+            -1 if marked is None else marked,
+            enter=bool(enter),
+            moved=self._slash_moved,
+        )
+        field.value = text
+        field.cursor_position = len(text)
+        self.show_slash(text)
+        if send:
+            self.show_slash("")
+            await field.action_submit()
+
+    def action_slash_close(self) -> None:
+        """Close the list of the commands, and keep the mode of the field."""
+        if not self._slash_open():
+            raise SkipAction()
+        self._closed_for = self.query_one("#question", Input).value
+        self.show_slash(self._closed_for)
+
+    def show_mode(self) -> None:
+        """Show the mode, and the list of the commands in the insert mode alone."""
+        super().show_mode()
+        self.show_slash(self.query_one("#question", Input).value)
 
     def action_interrupt(self) -> None:
         """End the chat as Ctrl-C ends a program, with the exit code 130."""
@@ -984,18 +1139,60 @@ class ChatApp(Framed[None]):
         return self.session.preview(chunk, self.conversation.text_of(chunk))
 
     def show_source(self, chunk: Chunk) -> None:
-        """Show *chunk* in the preview, in the colors of the theme."""
+        """Show *chunk* in the preview, in the colors of the theme.
+
+        The border of a source of a kept chat says that its lines are read
+        again, or that they may have changed, or why none show.
+        """
         shown = display_path(chunk.path, files=self.session.files, openable=False)
+        subtitle = symbol_of(chunk)
+        if chunk in self._kept:
+            found = self._kept[chunk]
+            if found is None:
+                text, subtitle = "", READING_AGAIN
+                if chunk not in self._reading:
+                    self._reading.add(chunk)
+                    self.run_worker(self._read_kept(chunk), group="kept")
+            else:
+                text, subtitle = found.text, found.note
+                chunk = found.chunk
+        else:
+            text = self.text_of(chunk)
         frame.show_source(
             self,
             self.query_one("#preview", Static),
             title=preview_title(chunk, shown),
-            subtitle=symbol_of(chunk),
-            text=self.text_of(chunk),
+            subtitle=subtitle,
+            text=text,
             lexer=lexer_of(chunk),
             first=chunk.start_line,
             top=self.view_top(chunk),
         )
+
+    async def _read_kept(self, chunk: Chunk) -> None:
+        """Read a source of a kept chat on the thread of the lists, once a chat.
+
+        The read is a file of a tree, or a call to a server, so it runs
+        off the loop of the window, once for each source while it runs.
+        Show it while the source is marked. A read for a chat that is
+        gone keeps nothing.
+        """
+        loop = asyncio.get_running_loop()
+        round_ = self._kept_round
+        try:
+            found = await self._lister.submit(
+                loop, read_kept, self.session, chunk, self._since
+            )
+        except Exception as exc:
+            found = KeptText(
+                f"Cannot read the source: {exc}", NOT_READ_AGAIN, False, chunk
+            )
+        if round_ != self._kept_round or chunk not in self._kept:
+            return
+        self._reading.discard(chunk)
+        self._kept[chunk] = found
+        if self._marked(self.query_one("#sources", OptionList).highlighted) == chunk:
+            self.show_source(chunk)
 
     def redraw_preview(self) -> None:
         """Draw the marked source again, in the colors of the theme."""
@@ -1035,6 +1232,7 @@ class ChatApp(Framed[None]):
         """Go on with the chat *kept*, and show its turns as they were kept."""
         self.conversation.resume(kept)
         self._title = kept.name
+        self._since = kept.started
         self.show_status()
         messages = self.query_one("#messages", VerticalScroll)
         for turn in kept.turns:
@@ -1042,6 +1240,9 @@ class ChatApp(Framed[None]):
                 said("you", Static(turn.question, classes="question", markup=False))
             )
             await self._turns().mount(said("ish", CitedMarkdown(turn.answer)))
+            cited = [kept_chunk(source) for source in turn.sources]
+            self._kept.update(dict.fromkeys(cited))
+            self._list_sources(turn.question, cited)
         messages.scroll_end(animate=False)
 
     def action_new_chat(self) -> None:
@@ -1053,6 +1254,9 @@ class ChatApp(Framed[None]):
         self._turns().remove_children()
         self.query_one("#sources", OptionList).clear_options()
         self._sources.clear()
+        self._kept.clear()
+        self._reading.clear()
+        self._kept_round += 1
         self._last_shown = []
         self._last_sources = 0
         self._failed_shown = []
@@ -1139,6 +1343,13 @@ class ChatApp(Framed[None]):
         if chunk is None:
             self.notify("Mark a source in the list first.")
             return
+        if chunk in self._kept:
+            # A source of a kept chat opens only once its lines read, so
+            # a path outside the tree never reaches the editor.
+            kept = self._kept[chunk]
+            if kept is None or not kept.read:
+                self.notify(kept.text if kept else READING_AGAIN, markup=False)
+                return
         found = self.session.opening(chunk, self.conversation.text_of(chunk))
         plan = launch(
             found,

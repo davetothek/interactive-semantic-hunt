@@ -7,6 +7,7 @@ reaches into another view: what two views do together goes through a
 method of the home.
 """
 
+from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -29,6 +30,10 @@ REVEAL_SCRIPT = """
   if (element) element.scrollIntoView({block: "nearest"});
 })();
 """
+
+# The modifiers of a key, as the key of the page names them, and the flag
+# of each in a key event of the browser, in the order a test reads them.
+MODIFIERS = {"ctrl": "ctrlKey", "cmd": "metaKey", "alt": "altKey", "shift": "shiftKey"}
 
 # A view name that no place of the window has, and the view it opens:
 # Trees holds the service and the health, and Settings opens the setup.
@@ -170,8 +175,20 @@ class Home(Protocol):
         """Return the source of *chunk* as HTML, each hit of *query* marked."""
         ...
 
+    def code_html(self, chunk: Chunk, text: str) -> str:
+        """Return *text*, the lines of *chunk*, as HTML in the code colors."""
+        ...
+
     def remember(self) -> None:
         """Write what the window shows to its state, or say why it cannot."""
+        ...
+
+    def save_option(self, name: str, value: Any) -> bool:
+        """Write option *name* to the config file, and show it in Settings."""
+        ...
+
+    def show_chat_panel(self, name: str, shown: bool) -> None:
+        """Show or hide the side panel of Chat that option *name* keeps."""
         ...
 
     def open_in_editor(self, chunk: Chunk) -> None:
@@ -191,6 +208,61 @@ def dialog_open(client: Any) -> bool:
     """
     elements = client.elements.values()
     return any(isinstance(e, ui.dialog) and e.value for e in elements)
+
+
+def key_script(key: str, event: str, *, scope: str = "") -> str:
+    """Return the script that sends *event* on *key*, from anywhere in the page.
+
+    *key* names its modifiers and its letter, as ``ctrl+k`` or
+    ``cmd+alt+b``. The script catches the key before a text field does,
+    so the key works in a field too, and the browser keeps none of it.
+    With *scope*, the key acts only while the element of that selector
+    shows. A key with alt reads the letter from the place of the key,
+    because macOS writes another letter with alt. A key that an input
+    method composes is left alone, and so is a key with AltGr: Windows
+    reports AltGr as ctrl and alt, and AltGr+B types a letter, such as
+    { on some layouts.
+    """
+    *held, letter = key.split("+")
+    flags = [f"!event.{MODIFIERS[m]}" for m in held]
+    flags += [f"event.{flag}" for m, flag in MODIFIERS.items() if m not in held]
+    if "alt" in held:
+        which = f'event.code !== "Key{letter.upper()}"'
+    else:
+        which = f'event.key.toLowerCase() !== "{letter}"'
+    shown = ""
+    if scope:
+        shown = (
+            f'  const view = document.querySelector("{scope}");\n'
+            "  if (!view || !view.offsetParent) return;\n"
+        )
+    return f"""
+<script>
+document.addEventListener("keydown", (event) => {{
+  if (event.isComposing || event.keyCode === 229) return;
+  if (event.getModifierState && event.getModifierState("AltGraph")) return;
+  if ({" || ".join(flags)}) return;
+  if ({which}) return;
+{shown}  event.preventDefault();
+  emitEvent("{event}");
+}}, true);
+</script>
+"""
+
+
+def keys_dialog(keys: Sequence[tuple[Sequence[str], str]], note: str) -> None:
+    """Show each key of *keys* and what it does in a dialog, which Esc closes."""
+    with ui.dialog() as dialog, ui.card().classes("ish-keys").mark("key-overlay"):
+        ui.label("Keys").classes("text-lg font-medium")
+        with ui.grid(columns="auto 1fr").classes("items-center gap-x-4 gap-y-2"):
+            for caps, what in keys:
+                with ui.row().classes("no-wrap gap-1"):
+                    for cap in caps:
+                        ui.label(cap).classes("ish-kbd")
+                ui.label(what)
+        ui.label(note).classes("ish-muted text-xs")
+    dialog.on("hide", dialog.delete)
+    dialog.open()
 
 
 def reveal(element: Any) -> None:

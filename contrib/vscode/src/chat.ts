@@ -683,7 +683,14 @@ export interface SlashCommand {
   what: string;
 }
 
-/** The commands of the view, in the order the completion lists them. */
+/**
+ * The commands of the view, in the order the completion lists them.
+ *
+ * The server gives no list of the commands of a chat, so the view keeps
+ * its own. `CHAT_COMMANDS` of `src/ish/interfaces/conversation.py` holds
+ * the list of the line chat, the chat of the terminal, and the window.
+ * Change a command in both places.
+ */
 export const SLASH_COMMANDS: readonly SlashCommand[] = [
   { cmd: "/retry", what: "Ask the last question again with a new search" },
   { cmd: "/edit", what: "Change the last question, and answer it in its place" },

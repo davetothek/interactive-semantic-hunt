@@ -299,8 +299,11 @@ def fork(
     With no *upto*, take every turn. The new chat has a new id, and the
     name of *chat* with "(fork)" after it as its title. A front end goes
     on with it as with any kept chat. Without a store, the new chat
-    lives while the front end runs. Raise ``LookupError`` for a chat
-    with no turn, and ``ValueError`` for a turn the chat does not have.
+    lives while the front end runs. The new chat began when *chat* began,
+    because its turns were answered then, and a window marks a source
+    whose file changed after that. It is updated now, so it lists first.
+    Raise ``LookupError`` for a chat with no turn, and ``ValueError``
+    for a turn the chat does not have.
     """
     kept = current(session, chat)
     count = len(kept.turns)
@@ -309,7 +312,12 @@ def fork(
         raise ValueError(f"Give the number of a turn: /fork 1 to /fork {count}.")
     now = clock()
     forked = StoredChat(
-        uuid.uuid4().hex, kept.place, now, now, kept.turns[:upto], forked_title(kept)
+        uuid.uuid4().hex,
+        kept.place,
+        kept.started,
+        now,
+        kept.turns[:upto],
+        forked_title(kept),
     )
     store = session.chat_store()
     if store is not None:
