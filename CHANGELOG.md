@@ -8,6 +8,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.22.0 - 2026-12-20
+
 ### Added
 
 - The listing of the `chats` tool of `ish mcp` and `ish remote mcp`
