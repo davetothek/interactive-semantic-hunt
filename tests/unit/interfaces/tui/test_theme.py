@@ -6,8 +6,8 @@ from rich.style import Style
 from textual.filter import dim_color
 from textual.theme import Theme
 
-from ish.interfaces.palettes import contrast
-from ish.interfaces.tui.theme import READABLE, THEMES, readable
+from ish.interfaces.palettes import READABLE, contrast
+from ish.interfaces.tui.theme import THEMES, readable
 
 
 def cursor_of(theme: Theme) -> Style:

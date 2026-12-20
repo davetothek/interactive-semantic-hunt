@@ -5,6 +5,8 @@ draws them as its scheme ``ish``, and the picker and the chat of the
 terminal as the Textual themes ``ish-paper`` and ``ish-ink``. Each
 front end reads its colors here, by role, so the two never drift apart.
 ``contrast()`` gives the ratio that both front ends hold a text to.
+``keeps()`` decides for both whether a part of a selected row keeps its
+color or takes the text color of the row.
 
 This module imports the standard library and Pygments alone, so either
 front end can read it without the other.
@@ -23,6 +25,10 @@ from pygments.token import (
     Text,
     Token,
 )
+
+# The contrast that a text reaches against its background, as WCAG AA
+# asks of a normal text.
+READABLE = 4.5
 
 
 class PaperStyle(Style):
@@ -78,8 +84,10 @@ class Palette:
     ``primary`` is the accent of this machine, and ``secondary`` the
     accent of a server. A role that ends in ``_tint`` is the soft
     background of its color: behind a selected row, a pill, a
-    notification, or a focus ring. Each color reads on its tint, and
-    ``test_theme.TestContrast`` holds every pair the window shows.
+    notification, or a focus ring. Each color reads on its tint at 3:1,
+    as an icon needs. A text on the tint of an accent keeps the accent
+    only where ``keeps()`` allows it. ``test_theme.TestContrast`` holds
+    every pair the window shows.
     ``syntax`` names a Pygments style, or is the class of one.
     """
 
@@ -174,6 +182,27 @@ def contrast(foreground: str, background: str) -> float:
         (_luminance(foreground), _luminance(background)), reverse=True
     )
     return (lighter + 0.05) / (darker + 0.05)
+
+
+def keeps(color: str, background: str, fallback: str | None) -> bool:
+    """Return whether a text in *color* keeps that color on *background*.
+
+    A selected or highlighted row draws a part in its own color when the
+    color reaches ``READABLE``. Else the part takes *fallback*, the color
+    of a text that the surface pairs with *background*. Some surfaces
+    pair a fallback below ``READABLE``, and there a color that reads at
+    least as well stays. A fallback of None has no value to measure, such
+    as a color of the terminal, so it counts as the best contrast.
+    """
+    need = READABLE
+    if fallback is not None:
+        need = min(need, contrast(fallback, background))
+    return contrast(color, background) >= need
+
+
+def readable(color: str, background: str, fallback: str) -> str:
+    """Return the color of a text in *color* on *background*, as ``keeps()`` decides."""
+    return color if keeps(color, background, fallback) else fallback
 
 
 def _luminance(color: str) -> float:

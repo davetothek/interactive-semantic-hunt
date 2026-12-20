@@ -23,7 +23,7 @@ from textual.strip import Strip
 from textual.theme import Theme
 from textual.widgets import OptionList
 
-from ish.interfaces.palettes import INK, PAPER, Palette, contrast
+from ish.interfaces.palettes import INK, PAPER, Palette, keeps
 from ish.settings import set_above_the_user
 
 # The Pygments themes the preview reads the source in. A Textual theme
@@ -35,10 +35,6 @@ LIGHT_SYNTAX = "gruvbox-light"
 # The option that keeps the theme.
 OPTION = "tui_theme"
 
-# The contrast that each text of the highlighted row of a list reaches
-# against the background of the row, as WCAG AA asks of a normal text.
-READABLE = 4.5
-
 # The key of the meta of a part that holds no text, such as the track
 # of a score bar. The highlighted row keeps the color of such a part.
 NO_TEXT = "no_text"
@@ -47,35 +43,31 @@ NO_TEXT = "no_text"
 def readable(style: Style, cursor: Style) -> Style:
     """Return *style* as the highlighted row of a list draws it.
 
-    *cursor* is the style of the highlighted row. Keep a color that
-    reaches ``READABLE`` against the background of the row. Draw any
-    other color in the foreground of *cursor*, which the theme pairs with
-    that background, unless that foreground reads less well. A terminal
-    dims a color by a factor of its own, so replace dim with the color
-    that Textual gives it, and check that color. A color of the
-    terminal, as an ANSI theme gives, has no value to check, so draw it
-    in the foreground of *cursor*.
+    *cursor* is the style of the highlighted row. ``keeps()`` of
+    ``ish.interfaces.palettes`` decides whether a color stays on the
+    background of the row. Else the color gives way to the foreground of
+    *cursor*. The GUI follows the same rule. A terminal dims a color by
+    a factor of its own. So replace dim with the color that Textual
+    gives it, and check that color. A color of the terminal, as an ANSI
+    theme gives, has no value to check. Draw it in the foreground of
+    *cursor*.
     """
     background = style.bgcolor or cursor.bgcolor
     color = style.color or cursor.color
     if background is not None and color is not None:
         if background.triplet is not None and color.triplet is not None:
             shown = dim_color(background, color) if style.dim else color
-            best = min(READABLE, _ratio(cursor.color, background))
-            if _ratio(shown, background) >= best:
+            behind = background.get_truecolor().hex
+            if keeps(shown.get_truecolor().hex, behind, _hex(cursor.color)):
                 return style + Style(color=shown, dim=False)
     return style + Style(color=cursor.color, dim=False)
 
 
-def _ratio(color: Color | None, background: Color) -> float:
-    """Return the contrast of *color* on the measured *background*.
-
-    A color of the terminal has no value to measure. Count it as the
-    best contrast, because the theme pairs it with the background.
-    """
+def _hex(color: Color | None) -> str | None:
+    """Return *color* as ``#rrggbb``, or None for a color of the terminal."""
     if color is None or color.triplet is None:
-        return float("inf")
-    return contrast(color.triplet.hex, background.get_truecolor().hex)
+        return None
+    return color.triplet.hex
 
 
 class ReadableList(OptionList):
