@@ -96,9 +96,10 @@ class RemoteClient:
         """Raise ``ChunkSourceError`` when *tool* of the server lacks *argument*.
 
         A server ignores an argument it does not know, so a filter it
-        cannot apply would give results that it did not narrow. Ask the
+        cannot apply would give results that it did not narrow. A server
+        of an older release can also lack the tool itself. Ask the
         server for its tools once a session, and only when a call needs
-        an argument that an older release lacks.
+        a tool or an argument that an older release lacks.
         """
         self._start()
         if self._arguments is None:
@@ -110,8 +111,13 @@ class RemoteClient:
                 for entry in listed
                 if isinstance(entry, dict)
             }
-        if argument not in self._arguments.get(tool, set()):
-            release = self.server_version or "an older release"
+        release = self.server_version or "an older release"
+        if tool not in self._arguments:
+            raise ChunkSourceError(
+                f"{self.host} runs ish {release}, which has no {tool} tool. "
+                "Update ish on the server."
+            )
+        if argument not in self._arguments[tool]:
             raise ChunkSourceError(
                 f"{self.host} runs ish {release}, which cannot filter "
                 f"{tool} by {argument}. Update ish on the server."

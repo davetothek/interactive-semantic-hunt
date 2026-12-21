@@ -17,7 +17,14 @@ from ish.domain.definition import Definition
 
 # The tools of a source that read and change nothing. A call that
 # changes the source, such as a refresh, does not travel.
-READ_TOOLS = ("list_chunks", "list", "index_status", "complete_filter", "about")
+READ_TOOLS = (
+    "list_chunks",
+    "list",
+    "index_status",
+    "complete_filter",
+    "about",
+    "read_file",
+)
 
 
 class ChunkSourceError(Exception):

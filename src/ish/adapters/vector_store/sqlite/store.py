@@ -843,6 +843,14 @@ class SqliteVectorStore:
             rows = self._db.execute("SELECT path FROM files ORDER BY path").fetchall()
         return [Path(str(row[0])) for row in rows]
 
+    def chunk_paths(self) -> Sequence[Path]:
+        """Return every file that holds at least one chunk."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT DISTINCT path FROM chunks ORDER BY path"
+            ).fetchall()
+        return [Path(str(row[0])) for row in rows]
+
     def _to_chunk(self, row: Sequence[Any]) -> Chunk:
         """Build a Chunk from the stored column order.
 

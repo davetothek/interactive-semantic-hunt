@@ -135,6 +135,16 @@ class TestReading:
         federated = FederatedReader([one, two])
         assert federated.indexed_paths() == [Path("alpha.py"), Path("empty.adoc")]
 
+    def test_chunk_paths_join_every_index_once_and_skip_a_file_with_none(
+        self,
+    ) -> None:
+        one = store_with(("alpha", [1.0]))
+        two = store_with(("beta", [0.5]))
+        two.set_file(Path("empty.adoc"), STAMP, [])
+        three = store_with(("alpha", [1.0]))
+        federated = FederatedReader([one, two, three])
+        assert federated.chunk_paths() == [Path("alpha.py"), Path("beta.py")]
+
     def test_the_same_chunk_in_two_checkouts_is_shown_once(self) -> None:
         """Two checkouts hold the chunk under two paths. One result, from the first."""
         repo = Path("/repo")

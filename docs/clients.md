@@ -176,7 +176,9 @@ turns this off. The Chat view in the
 secondary side bar holds a chat about the tree, with follow-up
 questions and the sources of each reply, through the `chat` tool of the
 server. Each citation is a chip with a card of its source, and a click
-opens the file with the lines of the source marked. Under each reply,
+opens the file with the lines of the source marked. A source of a server
+opens as a copy of the lines of the source alone, not of its whole file.
+Under each reply,
 the view names the steps of the answer, its time, model, and cost, and
 the sources, the cited ones first. The text box completes the commands
 of [Steer a question](usage.md#steer-a-question) that it runs, in the
@@ -440,6 +442,26 @@ another kind, such as `{"kind": "slide", "start": 4, "end": 4}`, and also
 `lines`, which tell two chunks of one file apart. The tool runs no language
 model. A client reads it to write an answer with a model of its own. One
 call returns at most 200 chunks.
+
+A server over HTTP also offers `read_file`, which gives the whole text of
+one file that its index holds. A client opens a source of the server
+from a copy of the whole file, at the line of the source. `read_file`
+takes `file`, the `path` of a source as `sources` gives it. It reads the
+tree that the server serves, and a call with a `path` gets an error. It
+returns JSON: `path`, the file as the call names it, and `text`, the
+whole file. A file of a tree of git or Subversion comes at the version
+that the index holds. A file on the disk of the server comes as it is
+now. The server gives only a file that holds a chunk of its index, so
+`..`, a path outside the index, and a file that the index read and
+found no chunk in reach nothing. A link must point to a file of a tree
+that the server reads. It gives no PDF, Word, PowerPoint, or Excel
+file, and no file of more than 4 MiB. A refusal fails the call, and its
+text says why, such as "The index holds no file docs/x.md.". The call
+needs the token or the login of the user, as every tool does. No reply
+of another tool changes. A client checks the tool list of the server
+before the first call, so a server of an older release, which has no
+`read_file`, costs no failed call. The client then opens the copy of
+the text of the source alone, and says why in one line.
 
 ### Sign users in
 

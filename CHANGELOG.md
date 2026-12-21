@@ -35,6 +35,19 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   opened outside the terminal looked like a fault. A source of a server
   opens from a private copy of its text.
 
+- Open of a source of a tree of a git or Subversion repository, or of
+  the tree of an ish server, opens the whole file at the line of the
+  source, in `ish chat`, after `ish ask`, in the line chat, and in
+  `ish gui`. It opened a copy of the lines of the source alone. ish
+  reads a file of git or Subversion at the version that the index
+  holds. A server over HTTP gives the file through the new `read_file`
+  tool, of the tree it serves alone, only for a text file that holds a
+  chunk of its index, and only up to 4 MiB. A larger file, a file that
+  does not read, and a server of an older release open the lines of the
+  source alone, and ish says why in one line. The chat of the terminal
+  and `ish gui` read the file on a thread, so they keep working while a
+  server answers. The replies of the other tools do not change.
+
 - A document of more chunks than `max_chunks`, such as a PDF of more
   than about 1,000 pages, opens in its own program too. ish reads such
   a file as one chunk with lines and no place, so it opened in the

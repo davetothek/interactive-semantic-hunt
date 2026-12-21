@@ -75,6 +75,7 @@ class TestIndexMaintenance:
         store.set_file(Path("empty.adoc"), STAMP, [])
         store.set_file(Path("a.py"), STAMP, [(make_chunk("f"), "h")])
         assert store.indexed_paths() == [Path("a.py"), Path("empty.adoc")]
+        assert store.chunk_paths() == [Path("a.py")]
 
     def test_set_file_records_stamp_and_chunks(
         self, store: PurePythonVectorStore

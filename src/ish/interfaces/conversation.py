@@ -575,8 +575,9 @@ def kept_opening(session: Session, kept: KeptText | None) -> Opening:
 
     The GUI and the chat of the terminal open a source of a kept chat
     through this function. A kept chat keeps no text, so a source of a
-    server opens from the lines read again. A source of a tree here
-    opens its file. *kept* is None while the lines are read. A source
+    server opens its whole file at the path read again, or the lines
+    read again when the whole file does not open. A source of a tree
+    here opens its file. *kept* is None while the lines are read. A source
     opens only once its lines read, so a path outside the tree never
     reaches an editor. Otherwise the opening says why nothing opens.
     """

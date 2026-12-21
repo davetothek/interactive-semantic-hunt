@@ -33,6 +33,13 @@ QUIET_SECONDS = 0.5
 # reader sees where the chunk starts and ends.
 CONTEXT_LINES = 3
 
+# The largest file that opens whole from a private copy, in bytes. A
+# file of a tree on a server has no file on this machine, so it opens
+# from a copy, and a server sends the text of the copy in one reply. A
+# larger file is mostly one that a program wrote, such as a register
+# map, and the lines of the chunk alone then open.
+MAX_WHOLE_BYTES = 4 * 1024 * 1024
+
 
 class Reader:
     """Read the text of a chunk, and let a question read before a warm-up.
@@ -143,6 +150,67 @@ def read_lines(
     if chunk.start_line > len(lines):
         return None
     return "".join(lines[chunk.start_line - 1 : chunk.end_line])
+
+
+@dataclass(frozen=True, slots=True)
+class Whole:
+    """The text of a whole file, or the reason that it does not open whole.
+
+    *text* is None when the file cannot open whole, and *reason* then
+    says why in one sentence. *unheld* is True when no file that the
+    caller may read has that name: no index holds it, or its place is
+    outside what a server over HTTP serves.
+    """
+
+    text: str | None
+    reason: str = ""
+    unheld: bool = False
+
+
+def read_whole(
+    path: Path,
+    encodings: Sequence[str] = (),
+    files: Files | None = None,
+    *,
+    shown: str = "",
+) -> Whole:
+    """Return the text of the whole file at *path*, read through *files*.
+
+    Read a file of a tree of git or Subversion at the version that its
+    index holds, when *files* read that way, so the lines of each chunk
+    are where the index says. A file on the disk gives its text now.
+    Refuse a file of more than ``MAX_WHOLE_BYTES``, a file that cannot
+    be read, and a file that no encoding reads. Name the file in a
+    reason as *shown*, or else by the name that *files* gives it.
+
+    Refuse a large file by its stamp before the read, so it never fills
+    the memory. A stamp that names a version, as a git blob does, holds
+    no count of bytes, so the read measures that file.
+    """
+    files = files or Files()
+    shown = shown or files.name_of(path) or str(path)
+    try:
+        stamp = files.version(path)
+        if stamp is not None and not stamp.version and stamp.size > MAX_WHOLE_BYTES:
+            return _too_large(shown, stamp.size)
+        raw = files.read_bytes(path)
+    except OSError as exc:
+        return Whole(None, f"Cannot read {shown}: {exc}")
+    if len(raw) > MAX_WHOLE_BYTES:
+        return _too_large(shown, len(raw))
+    try:
+        return Whole(decode(raw, encodings))
+    except UnicodeDecodeError:
+        return Whole(None, f"{shown} is not text in an encoding that ish reads.")
+
+
+def _too_large(shown: str, size: int) -> Whole:
+    """Return the refusal of a file of *size* bytes, over ``MAX_WHOLE_BYTES``."""
+    return Whole(
+        None,
+        f"{shown} holds {size:,} bytes, more than the {MAX_WHOLE_BYTES:,} "
+        "that open whole.",
+    )
 
 
 def read_heads(

@@ -105,6 +105,10 @@ class Search:
         scope = self._scope
         return paths if scope is None else [path for path in paths if scope(path)]
 
+    def chunk_paths(self) -> Sequence[Path]:
+        """Return every file that holds at least one chunk."""
+        return self._reader.chunk_paths()
+
     def all_chunks(self, keep: ResultFilter = None) -> list[Chunk]:
         """Return the chunks the store holds, for a plain listing.
 

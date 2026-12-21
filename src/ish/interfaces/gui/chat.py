@@ -1704,8 +1704,9 @@ class ChatView:
         A source of a kept chat shows its lines read again, through
         ``read_kept()``, below a line that says so, or why none show. It
         offers no Open button when no lines show, as for a path outside
-        the tree. Its Open goes through ``kept_opening()``, which opens
-        the lines read again, because a kept chat keeps no text.
+        the tree. Its Open goes through ``kept_opening()``, off the loop,
+        which opens the whole file of a server, or the lines read again,
+        because a kept chat keeps no text.
         """
         chunk = listed.chunk
         home = self.home
@@ -1728,7 +1729,8 @@ class ChatView:
             read = found
 
             def open_it() -> None:
-                home.open_at(kept_opening(home.source, read))
+                source = home.source
+                home.open_from(chunk, lambda: kept_opening(source, read))
 
         else:
             code = home.source_html(chunk)

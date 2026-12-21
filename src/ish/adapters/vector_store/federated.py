@@ -78,6 +78,13 @@ class FederatedReader:
             seen.update(reader.indexed_paths())
         return sorted(seen)
 
+    def chunk_paths(self) -> Sequence[Path]:
+        """Return every file that holds a chunk in any index, each once."""
+        seen: set[Path] = set()
+        for reader in self._readers:
+            seen.update(reader.chunk_paths())
+        return sorted(seen)
+
     def search(
         self,
         query_vector: Sequence[float],

@@ -7,6 +7,8 @@ import threading
 import urllib.error
 import urllib.request
 from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -261,6 +263,7 @@ class TestEntryPoint:
         monkeypatch.setattr(HttpTransport, "serve", serve)
         assert server_module.main(["--http", "127.0.0.1:8765"]) == 0
         assert "sources" in offered
+        assert "read_file" in offered
         assert "ask" not in offered
 
     def test_a_server_over_http_shows_who_calls_at_every_verbosity(
@@ -446,6 +449,160 @@ class TestSourcesOverHttp:
         }
         assert served.post(message, token=None) == (401, None)
         assert served.calls == []
+
+
+class TestReadFileOverHttp:
+    """A source of a server opened as a copy of its chunk alone.
+
+    A client asks for the whole file through ``read_file``, and opens it
+    at the line of the chunk. The server gives only a file that its index
+    holds, up to a limit, to a caller that it admits.
+    """
+
+    BOOT = "# Boot\n\nThe chip starts.\n\n## Watchdog\n\nThe watchdog resets it.\n"
+
+    @pytest.fixture()
+    def tree(self, tmp_path, monkeypatch) -> Path:
+        from ish import bootstrap
+
+        tree = tmp_path / "tree"
+        (tree / "docs").mkdir(parents=True)
+        (tree / "docs" / "boot.md").write_text(self.BOOT)
+        # A file of the tree that no parser reads, so the index holds none.
+        (tree / "docs" / "secret.txt").write_text("not indexed\n")
+        # A file the index reads and finds no chunk in.
+        (tree / "docs" / "consts.py").write_text("TOKEN = 'ZERO_CHUNK_SECRET'\n")
+        # Another tree beside the served one.
+        (tmp_path / "other").mkdir()
+        (tmp_path / "other" / "o.md").write_text("# Other\n\nOther tree.\n")
+        (tmp_path / "outside.md").write_text("# Outside\n\nNot of the tree.\n")
+        embedder = TestSourcesOverHttp.Embedder()
+        monkeypatch.setattr(bootstrap, "build_embedder", lambda s: embedder)
+        monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+        monkeypatch.setenv(TOKEN_VARIABLE, TOKEN)
+        return tree
+
+    def _serve(self, tree: Path, *, older: bool = False) -> tuple[Running, Any]:
+        from dataclasses import replace
+
+        from ish.settings import Settings
+
+        settings = replace(Settings(), no_cache=True, git=False)
+        tools = server_module.IshTools(settings, tree, over_http=True)
+        offered = tools.tools()
+        if older:
+            # A server of an older release offers no read_file tool.
+            offered = [tool for tool in offered if tool.name != "read_file"]
+        return Running(offered), tools
+
+    @pytest.fixture()
+    def served(self, tree: Path) -> Iterator[Running]:
+        made, tools = self._serve(tree)
+        yield made
+        made.close()
+        tools.close()
+
+    def _read(self, served: Running, name: str) -> dict:
+        from ish.adapters.chunk_source._client import RemoteClient
+
+        client = RemoteClient(f"{served.url}/mcp", TOKEN, TOKEN_VARIABLE, timeout=10)
+        return json.loads(client.call("read_file", {"file": name}))
+
+    def test_a_file_the_index_holds_comes_whole(self, served: Running) -> None:
+        reply = self._read(served, "docs/boot.md")
+        assert reply == {"path": "docs/boot.md", "text": self.BOOT}
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "docs/secret.txt",
+            "docs/consts.py",
+            "../outside.md",
+            "../other/o.md",
+            "/etc/hostname",
+            "docs",
+        ],
+    )
+    def test_a_file_the_index_does_not_hold_is_refused(
+        self, served: Running, name: str
+    ) -> None:
+        from ish.application.ports.chunk_source import ChunkSourceError
+
+        with pytest.raises(ChunkSourceError) as refused:
+            self._read(served, name)
+        assert str(refused.value) == server_module.not_served(name)
+
+    def test_a_path_is_refused(self, served: Running, tree: Path) -> None:
+        """A path named any directory of the server, also one it does not serve."""
+        from ish.adapters.chunk_source._client import RemoteClient
+        from ish.application.ports.chunk_source import ChunkSourceError
+
+        client = RemoteClient(f"{served.url}/mcp", TOKEN, TOKEN_VARIABLE, timeout=10)
+        for path in (str(tree), str(tree.parent / "other")):
+            with pytest.raises(ChunkSourceError) as refused:
+                client.call("read_file", {"file": "o.md", "path": path})
+            assert str(refused.value) == server_module.NO_PATH
+
+    def test_a_file_over_the_limit_is_refused(self, served: Running, monkeypatch):
+        from ish.application import preview
+        from ish.application.ports.chunk_source import ChunkSourceError
+
+        monkeypatch.setattr(preview, "MAX_WHOLE_BYTES", 10)
+        with pytest.raises(ChunkSourceError) as refused:
+            self._read(served, "docs/boot.md")
+        assert str(refused.value) == (
+            f"docs/boot.md holds {len(self.BOOT)} bytes, more than the 10 that "
+            "open whole."
+        )
+
+    def test_a_call_without_the_token_reads_nothing(self, served: Running) -> None:
+        message = {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "read_file", "arguments": {"file": "docs/boot.md"}},
+        }
+        assert served.post(message, token="wrong") == (401, None)
+        assert served.calls == []
+
+    def test_a_session_opens_the_whole_file_at_the_line_of_the_chunk(
+        self, served: Running
+    ) -> None:
+        from ish.interfaces.python.remote import RemoteIsh
+        from ish.settings import Settings
+
+        remote = RemoteIsh(Settings(remote=f"{served.url}/mcp"))
+        chunk = next(m.chunk for m in remote.find("watchdog") if m.chunk.start_line > 1)
+        found = remote.opening(chunk)
+        assert found.file is not None
+        assert found.file.read_text() == self.BOOT
+        assert (found.line, found.note) == (5, "")
+
+    def test_an_older_server_opens_the_chunk_with_a_note(self, tree: Path) -> None:
+        from ish.interfaces.python.remote import RemoteIsh
+        from ish.settings import Settings
+
+        made, tools = self._serve(tree, older=True)
+        try:
+            remote = RemoteIsh(Settings(remote=f"{made.url}/mcp"))
+            chunk = next(
+                m.chunk for m in remote.find("watchdog") if m.chunk.start_line > 1
+            )
+            found = remote.opening(chunk)
+            asked = [json.loads(line).get("method") for line in made.calls]
+        finally:
+            made.close()
+            tools.close()
+        assert found.file is not None
+        assert found.file.read_text() == "## Watchdog\n\nThe watchdog resets it.\n"
+        assert found.line == 1
+        assert found.note == (
+            f"Only lines 5-7 of boot.md open. {made.url.removeprefix('http://')} "
+            "runs ish 0, which has no read_file tool. Update ish on the server."
+        )
+        # The client read the tool list, and called no tool the server lacks.
+        assert "tools/list" in asked
+        assert all("read_file" not in line for line in made.calls)
 
 
 class TestNoAskOverHttp:
@@ -818,6 +975,28 @@ class TestAnIndexAboveTheServedTreeStaysOutOfAReply:
         assert "secret.md" not in text
         assert "private" not in text
 
+    @pytest.mark.parametrize("name", ["../private/secret.md", "ln.md"])
+    def test_read_file_refuses_a_file_of_the_tree_above(self, tree, name) -> None:
+        """read_file gave a file that the index above holds, out of the served tree.
+
+        ``ln.md`` is a link in the served tree to such a file. The index
+        above holds the file, so the index reads the link as readable.
+        """
+        from ish import bootstrap
+        from ish.settings import Settings
+
+        (tree / "ln.md").symlink_to(tree.parent / "private" / "secret.md")
+        bootstrap.refresh_indexes(Settings(git=False), tree.parent, create=True)
+        tools, running = self.serve(tree)
+        try:
+            failed, text = call_tool(running, "read_file", {"file": name})
+        finally:
+            running.close()
+            tools.close()
+        assert failed
+        assert text == server_module.not_served(name)
+        assert self.MARK not in text
+
     def test_each_count_is_of_the_tree_alone(self, tree) -> None:
         tools, running = self.serve(tree)
         try:
@@ -928,6 +1107,39 @@ class TestALinkOutOfTheServedTreeStaysOutOfAReply:
         assert not failed, text
         assert self.MARK not in text
         assert "filelink" not in text
+
+    def test_read_file_refuses_the_file_of_the_link(self, served) -> None:
+        """read_file gave the whole text of a file that a link points out to."""
+        asked = {"file": "filelink.md"}
+        failed, text = call_tool(served, "read_file", asked)
+        assert failed
+        assert text == server_module.not_served("filelink.md")
+        assert self.MARK not in text
+
+    def test_read_file_asks_the_gate_when_the_trees_of_a_read_hold_the_file(
+        self, served, world, tmp_path, monkeypatch
+    ) -> None:
+        """read_file asks the gate also when readable() allows the file.
+
+        A tree that a search reads, such as the tree of a covering index,
+        can hold a file that the server does not serve. The file read of
+        the link is then readable, and only the gate refuses it.
+        """
+        from ish.interfaces.python.api import Ish
+
+        trees = Ish._trees
+        monkeypatch.setattr(
+            Ish, "_trees", lambda self: [*trees(self), tmp_path / "outside"]
+        )
+        failed, text = call_tool(served, "read_file", {"file": "filelink.md"})
+        assert failed
+        assert text == server_module.not_served("filelink.md")
+        assert self.MARK not in text
+
+    def test_read_file_still_reads_a_served_file(self, served, world) -> None:
+        failed, text = call_tool(served, "read_file", {"file": "a/one.py"})
+        assert not failed, text
+        assert json.loads(text)["text"] == "def one():\n    pass\n"
 
     def test_each_count_leaves_the_link_out(self, served, local) -> None:
         held = json.loads(local.about({}))["here"]["chunks"]

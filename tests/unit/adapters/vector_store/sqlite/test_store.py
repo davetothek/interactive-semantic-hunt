@@ -232,6 +232,17 @@ class TestIndexedPaths:
 
     def test_an_empty_store_lists_nothing(self, store: SqliteVectorStore) -> None:
         assert store.indexed_paths() == []
+        assert store.chunk_paths() == []
+
+    def test_only_a_file_with_chunks_holds_chunks(
+        self, store: SqliteVectorStore
+    ) -> None:
+        """A file that parsed to no chunk was given whole to a client."""
+        store.add_vectors({"h": [1.0, 0.0], "i": [0.0, 1.0]})
+        two = [(make_chunk("f"), "h"), (make_chunk("g"), "i")]
+        store.set_file(Path("a.py"), STAMP, two)
+        store.set_file(Path("broken.py"), STAMP, [])
+        assert store.chunk_paths() == [Path("a.py")]
 
 
 class TestMaintenance:

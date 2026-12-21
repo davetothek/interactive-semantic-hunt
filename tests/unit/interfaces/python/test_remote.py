@@ -1,12 +1,13 @@
 """Test the session that answers from the chunks of a server."""
 
+import json
 from pathlib import Path
 
 import pytest
 
 from ish import bootstrap
 from ish.application.answer import AnswerStep, AnswerTerm
-from ish.application.ports.chunk_source import ChunkText, Sources
+from ish.application.ports.chunk_source import ChunkSourceError, ChunkText, Sources
 from ish.application.ports.language_model import (
     LanguageModelError,
     Passage,
@@ -669,3 +670,86 @@ class TestTheNoteOfAServer:
         remote = RemoteIsh(_settings())
         remote.ask(QUESTION)
         assert remote.reach() == Reach()
+
+
+class TestASourceOfAServerOpensItsWholeFile:
+    """A source of a server opened as a copy of the text of its chunk alone.
+
+    A person who opens a source wants the whole file around it, at the
+    line. The server gives a file its index holds through ``read_file``.
+    """
+
+    WHOLE = "# Gain\n\nIntro.\n\n## Stage\n\nThe gain runs after the exposure.\n"
+    STAGE = _chunk("docs/gain.md", 5)
+
+    @pytest.fixture(autouse=True)
+    def runtime(self, tmp_path: Path, monkeypatch) -> None:
+        monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+
+    def _reading(self, server: Server, reply: str | Exception) -> list[tuple]:
+        asked: list[tuple] = []
+
+        def read(tool, arguments):
+            asked.append((tool, dict(arguments)))
+            if isinstance(reply, Exception):
+                raise reply
+            return reply
+
+        server.read = read  # type: ignore[method-assign]
+        return asked
+
+    def test_the_whole_file_opens_at_the_line_of_the_chunk(
+        self, server: Server
+    ) -> None:
+        reply = json.dumps({"path": "docs/gain.md", "text": self.WHOLE})
+        asked = self._reading(server, reply)
+        found = RemoteIsh(_settings()).opening(self.STAGE, "## Stage\n")
+        assert asked == [("read_file", {"file": "docs/gain.md"})]
+        assert found.file is not None
+        assert found.file.read_text() == self.WHOLE
+        assert (found.line, found.note) == (5, "")
+        assert found.file.suffix == ".md"
+
+    def test_an_older_server_opens_the_chunk_and_says_why(self, server: Server) -> None:
+        older = (
+            "docs.example.invalid runs ish 0.22.1, which has no read_file tool. "
+            "Update ish on the server."
+        )
+        self._reading(server, ChunkSourceError(older))
+        found = RemoteIsh(_settings()).opening(self.STAGE, "## Stage\n")
+        assert found.file is not None
+        assert found.file.read_text() == "## Stage\n"
+        assert found.line == 1
+        assert found.note == f"Only lines 5-7 of gain.md open. {older}"
+
+    def test_a_refusal_of_the_server_opens_the_chunk_and_says_why(
+        self, server: Server
+    ) -> None:
+        """A file over the limit, or one the index does not hold."""
+        refusal = "docs/gain.md holds 9,000,000 bytes, more than the 4,194,304"
+        self._reading(server, ChunkSourceError(refusal))
+        found = RemoteIsh(_settings()).opening(self.STAGE, "## Stage\n")
+        assert found.note.endswith(refusal)
+        assert found.file is not None and found.file.read_text() == "## Stage\n"
+
+    @pytest.mark.parametrize("reply", ["no json", "{}", "[]", '{"text": null}'])
+    def test_a_reply_in_another_shape_opens_the_chunk(
+        self, server: Server, reply: str
+    ) -> None:
+        self._reading(server, reply)
+        found = RemoteIsh(_settings()).opening(self.STAGE, "## Stage\n")
+        assert found.note.endswith(
+            "docs.example.invalid answered read_file in a shape this ish cannot read."
+        )
+
+    def test_a_kept_source_opens_its_whole_file(self, server: Server) -> None:
+        from ish.interfaces.conversation import kept_opening, read_kept
+
+        server.found["Stage"] = _found(self.STAGE)
+        self._reading(server, json.dumps({"path": "x", "text": self.WHOLE}))
+        remote = RemoteIsh(_settings())
+        kept = Chunk(self.STAGE.path, "", "", "", "Stage", 5, 7)
+        found = kept_opening(remote, read_kept(remote, kept, since=0.0))
+        assert found.file is not None
+        assert found.file.read_text() == self.WHOLE
+        assert found.line == 5

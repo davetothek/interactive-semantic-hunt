@@ -677,6 +677,18 @@ class TestOpenSource:
         actions.open_source(FakeSession(), Settings(), _chunk(1))
         assert capsys.readouterr().out == "/tree/docs/doc1.md:1-3\n"
 
+    def test_a_copy_of_the_chunk_alone_says_why_and_opens(
+        self, runs, monkeypatch, capsys
+    ) -> None:
+        """A server that gives no whole file opens the chunk, and says so."""
+        monkeypatch.setenv("EDITOR", "vim")
+        note = "Only lines 1-3 of doc1.md open. The server has no read_file tool."
+        copy = Path("/run/ish/open/doc1-1-3-0a1b2c3d.md")
+        session = FakeSession(Opening(copy, note=note))
+        actions.open_source(session, Settings(), _chunk(1))
+        assert capsys.readouterr().err == f"{note}\n"
+        assert runs == [["vim", "+1", str(copy)]]
+
     def test_a_source_with_no_text_says_why(self, runs, capsys) -> None:
         session = FakeSession(Opening(missing="The server sent no text."), url="u")
         actions.open_source(session, Settings(), _chunk(1))

@@ -1439,14 +1439,16 @@ class TestSources:
     def test_only_a_server_over_http_offers_the_tool(self, tools: IshTools) -> None:
         local = [t.name for t in tools.tools()]
         assert "sources" not in local
+        assert "read_file" not in local
         offered = [t.name for t in http_tools(tools)]
         # A server over HTTP runs no model, so it has no ask and no chat,
-        # and it keeps no chat of a client.
+        # and it keeps no chat of a client. A client on another machine
+        # has no file of the tree, so it reads a whole file through it.
         assert offered == [
             name
             for name in local
             if name not in ("ask", "index_exists", "chat", "chats")
-        ] + ["sources"]
+        ] + ["sources", "read_file"]
 
     def test_the_server_on_stdio_keeps_its_ask(self, tools: IshTools) -> None:
         assert "ask" in [t.name for t in tools.tools()]
@@ -1454,7 +1456,7 @@ class TestSources:
     def test_the_tool_says_what_it_accepts(self, tools: IshTools) -> None:
         from ish.interfaces.mcp.server import MAX_SOURCES
 
-        sources = http_tools(tools)[-1]
+        (sources,) = [t for t in http_tools(tools) if t.name == "sources"]
         assert sources.schema["required"] == ["query"]
         assert set(sources.schema["properties"]) == {
             "query",
@@ -1467,6 +1469,15 @@ class TestSources:
         }
         assert sources.schema["properties"]["limit"]["maximum"] == MAX_SOURCES
         assert len(sources.description) > 40
+
+    def test_read_file_says_what_it_accepts_and_its_limit(
+        self, tools: IshTools
+    ) -> None:
+        (read,) = [t for t in http_tools(tools) if t.name == "read_file"]
+        assert read.schema["required"] == ["file"]
+        # It reads the tree the server serves, never a path of the call.
+        assert set(read.schema["properties"]) == {"file"}
+        assert "4 MiB" in read.description
 
     def test_the_stdio_server_does_not_list_the_tool(
         self, monkeypatch, tmp_path: Path

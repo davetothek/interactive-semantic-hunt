@@ -19,7 +19,7 @@ import logging
 import os
 import stat
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -60,6 +60,48 @@ def readable(path: Path, *, trees: Sequence[Path], sources: Sequence[Path]) -> R
     real = named.resolve()
     allowed = any(real.is_relative_to(Path(tree).resolve()) for tree in trees)
     return Readable(named, allowed)
+
+
+def _under(path: Path, trees: Sequence[Path]) -> bool:
+    """Return whether *path* is one of *trees* or lies under one."""
+    return any(path == tree or tree in path.parents for tree in trees)
+
+
+def held_file(
+    name: str,
+    *,
+    base: Path,
+    files: "Files",
+    held: Collection[Path],
+    trees: Sequence[Path],
+) -> Path | None:
+    """Return the file that *name* gives, when an index holds it, or None.
+
+    *name* is a path as a reply of a server writes it: from *base*, from
+    the name of a source or a place, such as ``specs/docs/a.adoc``, or
+    whole for a file outside *base*. Take each ``..`` out first. *held*
+    is each file that holds a chunk of an index, so a name never gives
+    a file that no result can name. A file on the disk must also be
+    ``readable()`` from *trees*, the trees a search reads, so a link
+    that points out of them gives nothing. A file of a tree on a server
+    must lie at or under one of *trees* too: the index of a parent tree
+    holds files outside the tree of this session.
+    """
+    given = Path(name)
+    found = [base / given]
+    located = files.locate(given)
+    if located is not None:
+        found.append(located)
+    for path in found:
+        clean = Path(os.path.normpath(path))
+        if clean not in held:
+            continue
+        found_at = readable(clean, trees=trees, sources=files.roots)
+        if found_at.mounted and not _under(clean, trees):
+            continue
+        if found_at.allowed:
+            return clean
+    return None
 
 
 class Files:

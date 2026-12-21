@@ -25,6 +25,7 @@ from ish.application.filters import Filters, parse_query
 from ish.application.glossary import Glossary
 from ish.application.ports.chunk_source import ChunkSourceError
 from ish.application.ports.language_model import LanguageModel
+from ish.application.preview import Whole
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 from ish.interfaces.python.api import (
@@ -52,6 +53,9 @@ NO_TEXT_SENT = "The server sent no text of this chunk."
 
 # The most chunks of one file that a read of a kept source asks for.
 REREAD_CHUNKS = 50
+
+# The tool of a server that gives the whole text of a file its index holds.
+FILE_TOOL = "read_file"
 
 
 class RemoteIsh:
@@ -337,13 +341,44 @@ class RemoteIsh:
         return Reread(None, f"The server holds no lines {lines} of {chunk.path} now.")
 
     def opening(self, chunk: Chunk, sent: str | None = None) -> "Opening":
-        """Return where *chunk* opens: a private copy of the text the server sent."""
+        """Return where *chunk* opens: a private copy of its file, from the server.
+
+        Ask the server for the whole file. When the server cannot give
+        it, the copy holds the text of the chunk that the server sent.
+        """
         from ish.interfaces.copies import opening
 
         documents = bootstrap.build_documents(self.settings)
         return opening(
-            chunk, remote=True, documents=documents, text=self._sent(chunk, sent)
+            chunk,
+            remote=True,
+            documents=documents,
+            text=self._sent(chunk, sent),
+            whole=lambda: self._whole(chunk),
         )
+
+    def _whole(self, chunk: Chunk) -> Whole:
+        """Ask the server for the whole text of the file of *chunk*.
+
+        Send the path the server gave, through the ``read_file`` tool.
+        The server gives only a file that its index holds, up to its
+        limit. A server of an older release has no such tool. Each
+        refusal gives the reason the server or the client gave.
+        """
+        try:
+            reply = self._source.read(FILE_TOOL, {"file": chunk.path.as_posix()})
+        except (ChunkSourceError, OSError) as exc:
+            return Whole(None, str(exc))
+        try:
+            text = json.loads(reply)["text"]
+        except (ValueError, KeyError, TypeError):
+            text = None
+        if not isinstance(text, str):
+            return Whole(
+                None,
+                f"{self.host} answered {FILE_TOOL} in a shape this ish cannot read.",
+            )
+        return Whole(text)
 
     def _sent(self, chunk: Chunk, sent: str | None) -> str:
         """Return the text the server sent of *chunk*, or an empty text."""

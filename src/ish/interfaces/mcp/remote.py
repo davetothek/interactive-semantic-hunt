@@ -166,6 +166,9 @@ class RemoteTools:
 
         This server runs on the machine of the person, so a client opens
         the copy as a file. Return nothing when the server sent no text.
+        The copy holds the chunk alone, not its whole file: a client opens
+        the copy at its first line, and a reply writes a copy of each
+        source before a person opens one.
         """
         documents = bootstrap.build_documents(self._remote.settings)
         text = self._remote.text_of(chunk)

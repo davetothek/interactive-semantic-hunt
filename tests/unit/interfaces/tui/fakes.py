@@ -31,6 +31,7 @@ from ish.application.categories import by_language
 from ish.application.files import Files
 from ish.application.filters import Filters, build_result_filter, parse_query
 from ish.application.ports.language_model import LanguageModelError
+from ish.application.preview import Whole
 from ish.application.progress import EMBED, Progress
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
@@ -246,6 +247,8 @@ class Session:
         self.listing_fails = False
         # The lines of each file that a source of a kept chat reads again.
         self.rereads: dict[Path, Reread] = {}
+        # The whole text of each file that a server gives, as read_file does.
+        self.wholes: dict[Path, str] = {}
 
     def prepare(self, brief: bool = False) -> None:
         if self.no_model:
@@ -311,6 +314,11 @@ class Session:
     def opening(self, chunk: Chunk, sent: str | None = None):
         return (RemoteIsh if self.remote else Ish).opening(self, chunk, sent)  # type: ignore[arg-type]
 
+    def _whole(self, chunk: Chunk) -> Whole:
+        if chunk.path in self.wholes:
+            return Whole(self.wholes[chunk.path])
+        return Whole(None, "The server runs ish 0.22.1, which has no read_file tool.")
+
     def listing(self, kind: str, stored: bool = False) -> list[dict]:
         if self.listing_fails:
             raise RuntimeError("no index")
@@ -331,6 +339,15 @@ class Server(Session):
         names = {"types": ["spec"], "labels": ["specs"]}[kind]
         entries = [{"name": name, "chunks": 3} for name in names]
         return json.dumps({"kind": kind, "entries": entries})
+
+
+async def open_marked(app: ChatApp) -> None:
+    """Open the marked source as ctrl+o does, and wait until it opened.
+
+    The chat reads the source on a thread, then opens it from its loop.
+    """
+    app.action_open_source()
+    await app.workers.wait_for_complete([w for w in app.workers if w.group == "open"])
 
 
 async def ask(app: ChatApp, pilot, line: str, replies: int) -> None:

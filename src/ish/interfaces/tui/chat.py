@@ -107,6 +107,7 @@ from ish.interfaces.conversation import (
     suggestions,
     taken,
 )
+from ish.interfaces.copies import OPENING, Opening
 from ish.interfaces.editor import EditorError, launch, start
 from ish.interfaces.format import (
     citations,
@@ -487,6 +488,8 @@ class ChatApp(Framed[None]):
         # and one fetches the types and labels, so neither waits on the other.
         self._asker = DaemonWorker("ish-chat")
         self._lister = DaemonWorker("ish-chat-filters")
+        # The sources whose Open still reads, so a second Open of one waits.
+        self._opening: set[Chunk] = set()
         # The source of each line of the list, and None for a question.
         self._sources: list[Chunk | None] = []
         # The sources of the turns of a kept chat, which keeps no text,
@@ -1516,21 +1519,54 @@ class ChatApp(Framed[None]):
     def action_open_source(self) -> None:
         """Open the marked source as ``editor.launch`` says, at its line.
 
-        A source of a server has no file here, so its text opens from a
-        copy that only this user can read, as ``/open`` of the line mode
-        does.
+        A source of a server has no file here, so its whole file opens
+        from a copy that only this user can read, as ``/open`` of the
+        line mode does. The session reads that file from the server, so
+        the read runs on the thread of the lists, and the window says so
+        and keeps drawing. An Open of a source whose Open still reads
+        does nothing.
         """
         chunk = self._marked(self.query_one("#sources", OptionList).highlighted)
         if chunk is None:
             self.notify("Mark a source in the list first.")
             return
         if chunk in self._kept:
-            found = kept_opening(self.session, self._kept[chunk])
-            if found.file is None:
-                self.notify(found.missing, markup=False)
-                return
+            kept = self._kept[chunk]
+
+            def where() -> Opening:
+                return kept_opening(self.session, kept)
+
         else:
-            found = self.session.opening(chunk, self.conversation.text_of(chunk))
+            sent = self.conversation.text_of(chunk)
+
+            def where() -> Opening:
+                return self.session.opening(chunk, sent)
+
+        if chunk in self._opening:
+            return
+        self._opening.add(chunk)
+        self.notify(OPENING, markup=False)
+        self.run_worker(self._open_source(chunk, where), group="open")
+
+    async def _open_source(self, chunk: Chunk, where: Callable[[], Opening]) -> None:
+        """Open the source of *chunk*, and allow its next Open when this one ends."""
+        try:
+            await self._open_found(where)
+        finally:
+            self._opening.discard(chunk)
+
+    async def _open_found(self, where: Callable[[], Opening]) -> None:
+        """Ask *where* on the thread of the lists, then open its source on the loop."""
+        loop = asyncio.get_running_loop()
+        try:
+            found = await self._lister.submit(loop, where)
+        except Exception as exc:
+            self.notify(
+                f"Cannot open the source: {exc}", severity="error", markup=False
+            )
+            return
+        if found.note:
+            self.notify(found.note, markup=False)
         plan = launch(
             found,
             editor=self.session.settings.editor,

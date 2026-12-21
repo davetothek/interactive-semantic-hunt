@@ -84,6 +84,15 @@ class VectorReader(Protocol):
         """
         ...
 
+    def chunk_paths(self) -> Sequence[Path]:
+        """Return every file that holds at least one chunk, each once.
+
+        A file that yielded no chunk, such as one with a syntax error,
+        is no source of a result. A caller that gives the text of a file
+        only for a source of a result asks here, not ``indexed_paths``.
+        """
+        ...
+
     def search(
         self,
         query_vector: Sequence[float],

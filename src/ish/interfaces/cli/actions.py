@@ -259,12 +259,15 @@ def open_source(session: Session, settings: Settings, chunk: Chunk) -> None:
     a source here. A command that uses the terminal runs in it, and the
     caller goes on when the command ends. When nothing opens, say why
     on stderr, and write the link of the source on stdout, or its path
-    and lines when it has no link.
+    and lines when it has no link. Write the note of the opening on
+    stderr, such as why a copy holds the lines of the source alone.
     """
     from ish.interfaces import editor
     from ish.interfaces.format import display_path
 
     found = session.opening(chunk)
+    if found.note:
+        sys.stderr.write(f"{found.note}\n")
     plan = editor.launch(
         found, editor=settings.editor, environ=os.environ, terminal=True
     )

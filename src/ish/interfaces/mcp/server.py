@@ -31,6 +31,7 @@ from ish.application.categories import TYPES
 from ish.application.chat import NothingToRead
 from ish.application.files import Files
 from ish.application.grepable import listing, parse_grepable
+from ish.application.preview import MAX_WHOLE_BYTES
 from ish.application.progress import Progress
 from ish.domain.chunk import Chunk
 from ish.interfaces import heartbeat
@@ -968,6 +969,32 @@ class IshTools:
             ensure_ascii=False,
         )
 
+    def read_file(self, arguments: Mapping[str, Any]) -> str:
+        """Return the whole text of one file that the index holds, as JSON.
+
+        A client opens a source of this tree as its whole file, from a
+        copy on its own machine. ``file`` names the file as ``sources``
+        writes its path. Read the tree this server serves alone, and
+        refuse a ``path``, as ``ish remote mcp`` does. Give only a file
+        that holds a chunk of the index, as ``Ish.whole_file()`` decides,
+        and refuse a file of more than ``MAX_WHOLE_BYTES``. A refusal
+        fails the call with the reason. Over HTTP the file must also pass
+        the gate of what the server serves.
+        """
+        if arguments.get("path"):
+            raise ValueError(NO_PATH)
+        name = required(arguments, "file")
+        root = self._resolve(None)
+        session, _note = self._reading(root)
+        whole = session.whole_file(name)
+        if whole.text is None:
+            # Over HTTP a file out of the served trees gets the one text of
+            # every other refusal, as a file that no index holds does.
+            raise ValueError(
+                not_served(name) if self._over_http and whole.unheld else whole.reason
+            )
+        return json.dumps({"path": name, "text": whole.text}, ensure_ascii=False)
+
     def index_exists(self, arguments: Mapping[str, Any]) -> str:
         """Say whether a stored index holds chunks for a path, as JSON.
 
@@ -1206,6 +1233,7 @@ class IshTools:
                     handler=self.sources,
                 )
             )
+            offered.append(file_tool(self.read_file))
         return [self._counted(tool) for tool in offered]
 
     def _counted(self, tool: Tool) -> Tool:
@@ -1468,6 +1496,35 @@ _REMOTE_HANDLERS = {
     "index_status": "index_status",
     "complete_filter": "complete_filter",
 }
+
+
+def file_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
+    """Describe the tool that gives the whole text of one file the index holds."""
+    megabytes = MAX_WHOLE_BYTES // (1024 * 1024)
+    return Tool(
+        name="read_file",
+        description=(
+            "Return the whole text of one file that the index holds, for a "
+            "client that opens a source as its whole file. Returns JSON: "
+            "'path', the file as the call names it, and 'text'. It reads the "
+            "tree the server serves, and takes no path. A file that holds no "
+            f"chunk of the index, a document, or a file of more than {megabytes} "
+            "MiB fails the call with the reason."
+        ),
+        schema={
+            "type": "object",
+            "properties": {
+                "file": {
+                    "type": "string",
+                    "description": (
+                        "The path of the file, as the sources tool gives it."
+                    ),
+                },
+            },
+            "required": ["file"],
+        },
+        handler=handler,
+    )
 
 
 def answers_here(settings: Settings) -> bool:
