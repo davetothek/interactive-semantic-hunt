@@ -5,6 +5,11 @@ all times. ``vim`` adds a normal mode. The field is the insert mode, and
 Esc goes to the normal mode, where a letter is a command, not a
 character. Both windows read the same keys, and each window gives each
 action its own meaning.
+
+``q`` quits both windows. Esc of the normal mode runs ``cancel``, apart
+from ``quit``: the picker ends, as fzf ends on Esc, and the chat names
+the key that quits. Esc is the key a person of Vim presses most, so it
+must not end a chat.
 """
 
 STANDARD = "standard"
@@ -30,7 +35,7 @@ NORMAL = {
     "a": "insert",
     "/": "insert",
     "q": "quit",
-    "escape": "quit",
+    "escape": "cancel",
     "?": "keys",
 }
 

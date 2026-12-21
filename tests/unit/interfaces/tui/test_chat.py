@@ -37,16 +37,18 @@ from ish.application.ports.chat_store import StoredChat
 from ish.application.progress import DISCOVER, EMBED, Progress
 from ish.domain.chunk import Chunk
 from ish.domain.location import PageRange, SlideRange
-from ish.interfaces.conversation import DELETE_WHILE_REPLYING
+from ish.interfaces.conversation import DELETE_WHILE_REPLYING, reply_text
 from ish.interfaces.copies import NO_TEXT
 from ish.interfaces.editor import EditorError
+from ish.interfaces.format import CLOSEST_LEAD
 from ish.interfaces.palettes import READABLE, contrast
 from ish.interfaces.python.api import Reach
 from ish.interfaces.python.session import Reread
-from ish.interfaces.tui.chat import ChatApp, CitedParagraph, as_text, kept_reply
+from ish.interfaces.tui.chat import ChatApp, CitedParagraph, as_text
 from ish.interfaces.tui.frame import StatusLine
 from ish.interfaces.tui.source import Source
 from ish.settings import Settings, user_config_path
+from tests.unit.interfaces import copy_rule
 from tests.unit.interfaces.tui.fakes import (
     WATCHDOG,
     Editor,
@@ -1401,7 +1403,7 @@ class TestKeptChats:
             app = ChatApp(session, resumed=kept)
             async with app.run_test() as pilot:
                 await pilot.pause()
-                assert replies(app) == [kept_reply(kept.turns[0].answer)]
+                assert replies(app) == [reply_text(kept.turns[0].answer)]
                 assert "why?" in lines(app, ".question")
                 assert session.asked == []
                 app.query_one("#question", Input).value = "/more"
@@ -1518,6 +1520,109 @@ class TestKeptChats:
                 assert "No chat of this tree is kept." in lines(app, ".question")
 
         run(body)
+
+
+class Answers(Session):
+    """Answer each question with one *answer*."""
+
+    def __init__(self, answer: Answer) -> None:
+        super().__init__()
+        self.answer = answer
+
+    def ask(self, question: str, *, brief: bool = False, reading=None, **kw) -> Answer:
+        return self.answer
+
+
+class TestCopyOfAReopenedChat:
+    """Issue #375: yy of a reopened chat said there was no answer yet.
+
+    The chat showed its kept replies, but only a reply of this run set
+    the text that yy copies. yy copies the last reply that the chat
+    shows, new or kept, by one rule: ``reply_text()``.
+    """
+
+    NOTHING = "There is no answer yet. Ask a question first."
+
+    def vim_store(
+        self, tmp_path, session: Session | None = None
+    ) -> tuple[Session, Any]:
+        """Return a session under vim that keeps its chats, and the store."""
+        from ish.adapters.chat_store import ChatFolder
+
+        store = ChatFolder(tmp_path)
+        session = session or Session()
+        session.settings = Settings(tui_keymap="vim")
+        session.chat_store = lambda: store
+        return session, store
+
+    async def copy(self, app: ChatApp, pilot) -> list[str]:
+        """Press yy in the normal mode, and return the notices."""
+        await pilot.press("escape", "y", "y")
+        await pilot.pause()
+        return [str(n.message) for n in app._notifications]
+
+    @pytest.mark.parametrize("how", ["continue", "/resume", "ctrl+l"])
+    def test_yy_copies_the_last_kept_reply(self, tmp_path, how: str) -> None:
+        from ish.interfaces.conversation import Conversation
+
+        session, store = self.vim_store(tmp_path)
+        conversation = Conversation(session)
+        conversation.reply("why?")
+        conversation.reply("and then?")
+        [kept] = store.chats()
+        copied: list[str] = []
+
+        async def body() -> None:
+            app = ChatApp(session, resumed=kept if how == "continue" else None)
+            app.copy_to_clipboard = copied.append  # type: ignore[method-assign]
+            async with app.run_test(size=(120, 30)) as pilot:
+                if how == "/resume":
+                    for line in ("/chats", "/resume 1"):
+                        app.query_one("#question", Input).value = line
+                        await pilot.press("enter")
+                        await pilot.pause()
+                elif how == "ctrl+l":
+                    await pilot.press("ctrl+l")
+                    await pilot.pause()
+                    await pilot.press("enter")
+                await _until(lambda: len(replies(app)) == 2)
+                notices = await self.copy(app, pilot)
+                assert self.NOTHING not in notices
+                assert "Copied the answer" in notices
+
+        run(body)
+        assert copied == ["# and then?\n\nThe watchdog resets the board. [1]"]
+
+    @pytest.mark.parametrize("name", copy_rule.NAMES)
+    def test_a_new_and_a_kept_reply_copy_by_one_rule(self, tmp_path, name) -> None:
+        other = replace(WATCHDOG, start_line=40, end_line=50, symbol="Other")
+        answer, brief = copy_rule.replies(WATCHDOG, other)[name]
+        session, _store = self.vim_store(tmp_path, Answers(answer))
+        copied: list[str] = []
+        shown: list[str] = []
+
+        async def body() -> None:
+            app = ChatApp(session, brief=brief)
+            app.copy_to_clipboard = copied.append  # type: ignore[method-assign]
+            async with app.run_test(size=(120, 30)) as pilot:
+                await ask(app, pilot, "why?", 1)
+                await self.copy(app, pilot)
+                await pilot.press("ctrl+n")
+                await pilot.pause()
+                assert self.NOTHING in await self.copy(app, pilot)
+                await pilot.press("ctrl+l")
+                await pilot.pause()
+                await pilot.press("enter")
+                await _until(lambda: len(replies(app)) == 1)
+                shown.extend(replies(app))
+                await self.copy(app, pilot)
+
+        run(body)
+        assert len(copied) == 2
+        for text in copied:
+            copy_rule.follows_the_rule(name, text)
+        # The kept reply shows no sentence that leads into nothing.
+        assert CLOSEST_LEAD not in shown[0]
 
 
 class TestTheStepsOfAReply:

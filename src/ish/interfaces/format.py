@@ -584,7 +584,11 @@ def format_selection(
     return f"{shown}:{chunk.start_line}"
 
 
-NOT_COVERED_TEXT = "The documents do not answer this. The closest sources:"
+# What an answer says when the documents do not cover the question, and
+# the sentence that leads into the list of the closest sources.
+NOT_COVERED = "The documents do not answer this."
+CLOSEST_LEAD = "The closest sources:"
+NOT_COVERED_TEXT = f"{NOT_COVERED} {CLOSEST_LEAD}"
 
 # The headings of the list of sources of an answer, and of the closest
 # sources of a question that the documents do not cover. A window that

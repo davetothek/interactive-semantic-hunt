@@ -84,6 +84,7 @@ from ish.interfaces.conversation import (
     kept_opening,
     picked,
     read_kept,
+    reply_text,
     retried_question,
     standing,
     suggestions,
@@ -1578,8 +1579,11 @@ class ChatView:
             self.home.open_in_editor(chunk)
 
     def copy(self, text: str) -> None:
-        """Copy an answer as Markdown, as the chat of the terminal copies it."""
-        self.home.copy(text, "Copied the answer.")
+        """Copy a reply, new or kept, as ``reply_text()`` gives it.
+
+        The chat of the terminal copies a reply by the same rule.
+        """
+        self.home.copy(reply_text(text), "Copied the answer.")
 
     def follow(self, always: bool = False) -> None:
         """Keep the end of the chat in view as a reply grows.

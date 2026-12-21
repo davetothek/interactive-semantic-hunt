@@ -336,6 +336,14 @@ class Framed[R](App[R]):
         """End the window, as ctrl+c over a screen of F1 or F2 asks."""
         self.exit()
 
+    def action_cancel(self) -> None:
+        """End the window with no result, as Esc of the normal mode asks.
+
+        The picker ends, as fzf ends on Esc. The chat gives the action a
+        meaning of its own, because Esc must not end a chat.
+        """
+        self.exit()
+
     def view_top(self, shown: object) -> int:
         """Return the first line in view of the preview of *shown*.
 
@@ -620,6 +628,6 @@ SHARED_KEYS = (
 VIM_KEYS = (
     ("esc", "the normal mode, from the field"),
     ("i a /", "back to the field"),
-    ("q, esc", "quit, in the normal mode"),
+    ("q", "quit, in the normal mode"),
     ("?", "these keys, in the normal mode"),
 )

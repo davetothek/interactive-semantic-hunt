@@ -39,6 +39,7 @@ pipe gets the line mode of ``cli/chat.py``.
 import asyncio
 import os
 import subprocess
+import time
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from pathlib import Path
@@ -99,21 +100,19 @@ from ish.interfaces.conversation import (
     picked,
     read_kept,
     refresh_failed,
+    reply_text,
     retried_question,
     standing,
     steering_words,
     suggestions,
     taken,
-    without_sources,
 )
 from ish.interfaces.editor import EditorError, launch, start
 from ish.interfaces.format import (
     citations,
     display_path,
     lexer_of,
-    mark_citations,
     preview_title,
-    spaced,
     symbol_of,
 )
 from ish.interfaces.python.session import Session
@@ -170,6 +169,13 @@ QUIT = ("/quit", ":q")
 # What the chat says to a new turn while a reply still runs.
 WAIT = "Wait for the reply to finish."
 
+# What Esc says when it has nothing to cancel, with the key that quits:
+# q in the normal mode of vim, else ctrl+q. Esc never ends the chat.
+QUIT_KEY = "Press {} to quit."
+
+# How long that notice shows. Esc again while it shows adds no second one.
+QUIT_KEY_SECONDS = 3.0
+
 # The width of the sources beside the replies, in percent of the screen,
 # and its bounds.
 SIDE_PERCENT = 50
@@ -202,7 +208,7 @@ CHAT_KEYS = (
     ("ctrl+q", "end the chat"),
 )
 CHAT_STANDARD_KEYS = (
-    ("esc", "close the list of the commands, or cancel /edit"),
+    ("esc", "close the commands, cancel /edit, or name the quit key"),
     ("ctrl+l then up, down", "mark the next or the previous chat"),
 )
 CHAT_VIM_KEYS = (
@@ -214,6 +220,7 @@ CHAT_VIM_KEYS = (
     ("]f, [f", "the sources of the next or the previous reply"),
     ("o", "open the marked source"),
     ("yy", "copy the last answer"),
+    ("esc", "name the key that quits, in the normal mode"),
 )
 
 Run = Callable[..., subprocess.CompletedProcess]
@@ -292,16 +299,6 @@ class CitedMarkdown(Markdown):
     """The Markdown of a reply, whose citations stand out from the text."""
 
     BLOCKS = {**Markdown.BLOCKS, "paragraph_open": CitedParagraph}
-
-
-def kept_reply(answer: str) -> str:
-    """Return the Markdown a reply of a kept chat shows: *answer* as a new reply.
-
-    The panel lists the sources, so leave the list of sources out. A
-    kept answer marks a citation as a footnote, ``[^n]``, whose
-    definition goes with the list, so mark it ``[n]``.
-    """
-    return mark_citations(without_sources(answer), spaced)
 
 
 def said(who: str, widget: Widget) -> Horizontal:
@@ -432,6 +429,7 @@ class ChatApp(Framed[None]):
         tree: Path | None = None,
         config: str | Path | None = None,
         refresher: "Refresher | None" = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         """Chat about the files of *session*.
 
@@ -440,7 +438,8 @@ class ChatApp(Framed[None]):
         its theme and writes an option against them. A chat of a server
         has no tree here, and reads the configuration of the working
         directory. *refresher* refreshes the index of a tree here on a
-        thread, from the first frame.
+        thread, from the first frame. *clock* times the notice of the key
+        that quits.
         """
         environ = os.environ if environ is None else environ
         super().__init__(
@@ -508,8 +507,9 @@ class ChatApp(Framed[None]):
         self.grown = False
         # Whether the terminal is wide enough for the panes side by side.
         self._wide = False
-        # The first question of the chat, which names it, and the text of
-        # the last answer, which yy copies.
+        # The first question of the chat, which names it, and the Markdown
+        # of the last reply, new or kept, which yy copies through
+        # reply_text().
         self._title = ""
         self._answer = ""
         # The lines of the list of the commands, the values each list of
@@ -527,6 +527,9 @@ class ChatApp(Framed[None]):
         self._pacer = Pacer()
         # True once the refresh read or embedded a file.
         self._refresh_worked = False
+        self._clock = clock
+        # The time the notice of the key that quits showed last, or None.
+        self._quit_key_shown: float | None = None
 
     def compose(self) -> ComposeResult:
         yield StatusLine(id="status")
@@ -953,20 +956,42 @@ class ChatApp(Framed[None]):
         self.exit(return_code=130)
 
     def action_escape(self) -> None:
-        """Cancel an edit, and under the keymap vim, go to the normal mode or quit.
+        """Cancel an edit, leave the insert mode, or name the key that quits.
 
-        Esc of the insert mode goes to the normal mode, and Esc of the
-        normal mode quits. Under ``standard`` Esc cancels an edit. Esc on
-        the list of sources or the filters gives the focus back to the
-        question, in the normal mode under vim, and quits nothing.
+        Esc never ends the chat. It cancels an edit. Esc on the list of
+        sources or the filters gives the focus back to the question, in
+        the normal mode under vim. Under vim, Esc of the insert mode goes
+        to the normal mode. When Esc has nothing else to do, a notice
+        names the key that quits.
         """
-        if self.editing:
+        edited = self.editing
+        if edited:
             self.action_cancel_edit()
-        # In the normal mode the field takes Esc itself, and quits.
-        if self.modes.vim:
+        away = self.away_from_the_field()
+        if self.modes.vim and (away or not self.modes.normal):
             self.action_normal()
-        elif self.away_from_the_field():
+        elif away:
             self.query_one("#question", Input).focus()
+        elif not edited:
+            self.show_quit_key()
+
+    def action_cancel(self) -> None:
+        """Run Esc of the normal mode in the field as each other Esc of the chat."""
+        self.action_escape()
+
+    def show_quit_key(self) -> None:
+        """Name the key that quits, once while the notice shows.
+
+        The normal mode of vim quits on ``q``, and the insert mode and
+        ``standard`` on ctrl+q.
+        """
+        now = self._clock()
+        shown = self._quit_key_shown
+        if shown is not None and now - shown < QUIT_KEY_SECONDS:
+            return
+        self._quit_key_shown = now
+        key = "q" if self.modes.normal else "ctrl+q"
+        self.notify(QUIT_KEY.format(key), timeout=QUIT_KEY_SECONDS)
 
     async def on_input_submitted(self, event: Input.Submitted) -> None:
         """Ask the question, or run the command, of the field.
@@ -1392,8 +1417,10 @@ class ChatApp(Framed[None]):
                 said("you", Static(turn.question, classes="question", markup=False))
             )
             await self._turns().mount(
-                said("ish", CitedMarkdown(kept_reply(turn.answer)))
+                said("ish", CitedMarkdown(reply_text(turn.answer)))
             )
+            # yy copies the last reply that the chat shows, a kept one too.
+            self._answer = turn.answer
             cited = [kept_chunk(source) for source in turn.sources]
             self._kept.update(dict.fromkeys(cited))
             self._list_sources(turn.question, cited)
@@ -1480,11 +1507,11 @@ class ChatApp(Framed[None]):
         self.action_open_source()
 
     def action_copy(self) -> None:
-        """Copy the last answer, as Markdown."""
+        """Copy the last reply, new or kept, as ``reply_text()`` gives it."""
         if not self._answer:
             self.notify("There is no answer yet. Ask a question first.")
             return
-        self.copy(self._answer, "the answer")
+        self.copy(reply_text(self._answer), "the answer")
 
     def action_open_source(self) -> None:
         """Open the marked source as ``editor.launch`` says, at its line.

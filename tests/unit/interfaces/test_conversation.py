@@ -45,6 +45,7 @@ from ish.interfaces.conversation import (
     picked,
     pin,
     read_kept,
+    reply_text,
     retried_question,
     standing,
     steer,
@@ -58,6 +59,7 @@ from ish.interfaces.conversation import (
 from ish.interfaces.copies import Opening
 from ish.interfaces.python.session import Reach, Reread
 from ish.settings import Settings
+from tests.unit.interfaces import copy_rule
 
 WATCHDOG = Chunk(Path("docs/boot.md"), "", "section", "markdown", "Watchdog", 1, 3)
 
@@ -855,3 +857,39 @@ class TestAKeptAnswerWithoutItsSources:
     def test_the_closest_sources_go_too(self) -> None:
         text = "Not covered.\n\n## Closest sources\n\n1. boot.md:1-3\n"
         assert without_sources(text) == "Not covered."
+
+    def test_the_sentence_that_leads_into_the_closest_sources_goes_too(self) -> None:
+        """Issue #375: a kept reply not covered ended on "The closest sources:"."""
+        from ish.interfaces.format import format_answer
+
+        near = Chunk(Path("/t/b.md"), "x", "section", "markdown", "Near", 1, 3)
+        answer = Answer(parts=(), covered=False, sources=(near,))
+        kept = format_answer(answer, "why?", lambda c: "")
+        assert "> The documents do not answer this. The closest sources:" in kept
+        assert without_sources(kept) == (
+            "# why?\n\n> The documents do not answer this."
+        )
+
+
+class TestReplyText:
+    """Issue #375: Copy gives a reply, new or kept, by one rule."""
+
+    @pytest.mark.parametrize("name", copy_rule.NAMES)
+    def test_a_new_and_a_kept_reply_keep_the_rule(self, name: str) -> None:
+        from ish.interfaces.format import format_answer, format_chat
+
+        first = Chunk(Path("/t/a.md"), "x", "section", "markdown", "First", 1, 3)
+        second = Chunk(Path("/t/b.md"), "x", "section", "markdown", "Second", 1, 3)
+        answer, brief = copy_rule.replies(first, second)[name]
+        new, _ = format_chat(answer, "why?", lambda c: "", brief=brief, sources=False)
+        kept = format_answer(answer, "why?", lambda c: "")
+        copy_rule.follows_the_rule(name, reply_text(new))
+        copy_rule.follows_the_rule(name, reply_text(kept))
+
+    def test_the_footnote_of_a_kept_answer_keeps_one_space(self) -> None:
+        kept = "# why?\n\nIt resets. [^1] [^2]\n\n## Sources\n\n[^1]: a.md:1-3\n"
+        assert reply_text(kept) == "# why?\n\nIt resets. [1] [2]"
+
+    def test_a_citation_in_code_stays(self) -> None:
+        kept = "Read `x [^1]` and this. [^1]\n"
+        assert reply_text(kept) == "Read `x [^1]` and this. [1]"

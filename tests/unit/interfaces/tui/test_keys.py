@@ -7,7 +7,7 @@ to the end of the field.
 """
 
 import asyncio
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
@@ -18,7 +18,7 @@ from textual.widgets import Input, OptionList, SelectionList, Static
 
 from ish.domain.chunk import Chunk
 from ish.interfaces.tui.app import IshApp, ResultList
-from ish.interfaces.tui.chat import ChatApp
+from ish.interfaces.tui.chat import QUIT_KEY_SECONDS, ChatApp
 from ish.interfaces.tui.source import Source
 from ish.settings import Settings
 from tests.unit.interfaces.tui.fakes import (
@@ -442,6 +442,10 @@ def sources_mark(app: ChatApp) -> int | None:
     return app.query_one("#sources", OptionList).highlighted
 
 
+def notices(app: IshApp | ChatApp) -> list[str]:
+    return [str(n.message) for n in app._notifications]
+
+
 async def chat_normal(app: ChatApp, pilot) -> None:
     """Leave the question for the normal mode."""
     await pilot.press("escape")
@@ -551,8 +555,9 @@ class TestTheVimKeysOfTheChat:
 
         before, after = run(body())
         assert "There is no answer yet. Ask a question first." in before
-        # A full reply: the question as its heading, then the answer.
-        assert copied == ["# why?\n\nThe watchdog resets the board. [1]\n"]
+        # A full reply: the question as its heading, then the answer, with
+        # no whitespace at its end.
+        assert copied == ["# why?\n\nThe watchdog resets the board. [1]"]
         assert "Copied the answer" in after
 
     @pytest.mark.parametrize("key", ["i", "a", "/"])
@@ -567,13 +572,12 @@ class TestTheVimKeysOfTheChat:
 
         assert run(body()) == (False, "w")
 
-    @pytest.mark.parametrize("key", ["q", "escape"])
-    def test_q_and_esc_of_the_normal_mode_quit(self, key: str) -> None:
+    def test_q_of_the_normal_mode_quits(self) -> None:
         async def body():
             app = ChatApp(vim_session())
             async with app.run_test(size=(80, 30)) as pilot:
                 await chat_normal(app, pilot)
-                await pilot.press(key)
+                await pilot.press("q")
                 await pilot.pause()
                 return app._exit
 
@@ -606,9 +610,9 @@ class TestTheVimKeysOfTheChat:
                 marked = sources_mark(app)
                 await pilot.press("escape")
                 await pilot.pause()
-                return marked, field.value, app._exit
+                return marked, field.value, app._exit, notices(app)[-1]
 
-        assert run(body()) == (1, "", True)
+        assert run(body()) == (1, "", False, "Press q to quit.")
 
     def test_esc_of_an_edit_cancels_it_and_goes_to_the_normal_mode(self) -> None:
         async def body():
@@ -715,6 +719,104 @@ class TestTheStandardKeysOfTheChat:
         first, second = run(body())
         assert first.startswith("ish chat  what resets the board?")
         assert second.startswith("ish chat  what resets the board?")
+
+
+class TestEscNeverQuitsTheChat:
+    """Issue #374: a second Esc after the insert mode quit the chat and lost it.
+
+    Esc is the key a person of Vim presses most. In the chat it never
+    quits: with nothing to cancel, a notice names the key that quits.
+    The picker still quits on Esc, as fzf does.
+    """
+
+    def clock(self) -> tuple[list[float], Callable[[], float]]:
+        """Return a time that the test moves, and a clock that reads it."""
+        now = [100.0]
+        return now, lambda: now[0]
+
+    def test_esc_esc_under_vim_names_q_and_q_quits(self) -> None:
+        _now, clock = self.clock()
+
+        async def body():
+            app = ChatApp(vim_session(), clock=clock)
+            async with app.run_test(size=(80, 30)) as pilot:
+                await pilot.press("escape", "escape")
+                await pilot.pause()
+                assert (app.modes.normal, app._exit) == (True, False)
+                assert notices(app) == ["Press q to quit."]
+                await pilot.press("q")
+                await pilot.pause()
+                return app._exit
+
+        assert run(body()) is True
+
+    def test_esc_under_standard_names_ctrl_q_and_ctrl_q_quits(self) -> None:
+        _now, clock = self.clock()
+
+        async def body():
+            app = ChatApp(Session(), clock=clock)
+            async with app.run_test(size=(80, 30)) as pilot:
+                await pilot.press("escape", "escape")
+                await pilot.pause()
+                assert (app.modes.normal, app._exit) == (False, False)
+                assert notices(app) == ["Press ctrl+q to quit."]
+                await pilot.press("ctrl+q")
+                await pilot.pause()
+                return app._exit
+
+        assert run(body()) is True
+
+    @pytest.mark.parametrize("settings", [Settings(), VIM])
+    def test_the_notice_shows_once_while_it_shows(self, settings) -> None:
+        now, clock = self.clock()
+
+        async def body():
+            session = Session()
+            session.settings = settings
+            app = ChatApp(session, clock=clock)
+            async with app.run_test(size=(80, 30)) as pilot:
+                await pilot.press("escape", "escape", "escape", "escape")
+                await pilot.pause()
+                first = len(notices(app))
+                now[0] += QUIT_KEY_SECONDS
+                await pilot.press("escape")
+                await pilot.pause()
+                return first, len(notices(app)), app._exit
+
+        assert run(body()) == (1, 2, False)
+
+    def test_esc_still_cancels_a_chord_and_closes_a_screen(self) -> None:
+        async def body():
+            app = ChatApp(vim_session())
+            async with app.run_test(size=(80, 30)) as pilot:
+                await chat_normal(app, pilot)
+                await pilot.press("g", "escape", "f1")
+                await pilot.pause()
+                assert type(app.screen).__name__ == "KeysScreen"
+                await pilot.press("escape", "f2")
+                await pilot.pause()
+                assert type(app.screen).__name__ == "SettingsScreen"
+                await pilot.press("escape")
+                await pilot.pause()
+                return type(app.screen).__name__, notices(app), app._exit
+
+        assert run(body()) == ("Screen", [], False)
+
+    @pytest.mark.parametrize(
+        ("settings", "keys"), [(Settings(), ("escape",)), (VIM, ("escape", "escape"))]
+    )
+    def test_the_picker_still_quits_on_esc(self, settings, keys) -> None:
+        app = IshApp(FakeSession(settings=settings), Path("."))
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                await pilot.press(*keys)
+                await pilot.pause()
+
+        run(body())
+        assert app._exit
+        assert app.return_value is None
 
 
 class TestTheNormalModeEditsNothing:
