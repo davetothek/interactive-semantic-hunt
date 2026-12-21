@@ -77,6 +77,7 @@ PICKER_VIM_KEYS = (
     ("]f, [f", "the next or the previous file"),
     ("o", "open the highlighted result"),
     ("yy", "copy path:line"),
+    ("esc", "quit, in the normal mode"),
 )
 
 

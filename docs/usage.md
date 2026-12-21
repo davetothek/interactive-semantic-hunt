@@ -501,7 +501,7 @@ them, for a new reply and for a reply of a kept chat.
 | key | what it does |
 |---|---|
 | Enter | ask the question of the field, or run `/more`, a command of [Steer a question](#steer-a-question), `/new`, `/chats`, `/resume N`, or `/quit` (also `:q`) |
-| Esc | cancel `/edit`, and keep the last question |
+| Esc | cancel `/edit`, and keep the last question. Esc never ends the chat. With nothing to cancel, a notice names the key that quits: `q` in the normal mode under `tui_keymap = "vim"`, and ctrl+q otherwise |
 | Tab | move between the question field and the list of sources |
 | ctrl+j, ctrl+k | mark the next or the previous source |
 | ctrl+o | open the marked source as `/open N` does: the `editor` setting, or `$VISUAL` or `$EDITOR` at its first line, in this terminal. A PDF, Word, PowerPoint, or Excel file opens in its own program |
@@ -1140,8 +1140,11 @@ tui_keymap = "vim"
 Under `vim`, the field is the insert mode. Esc goes to the normal mode,
 where a letter is a command and types nothing. The prompt changes from
 `❯` to `❮`, and the status line shows `-- NORMAL --` or `-- INSERT --`.
-Esc of the insert mode never quits. Esc on a list or the filters goes
-to the normal mode in the field. Esc after the first key of a chord,
+Esc of the insert mode never quits. In the chat, Esc of the normal mode
+never quits either. A notice names `q`, the key that quits, so a second
+Esc from habit does not lose the chat. In the picker, Esc of the normal
+mode quits, as in fzf. Esc on a list or the filters goes to the normal
+mode in the field. Esc after the first key of a chord,
 such as `g`, cancels the chord. Up, down, Enter, Tab, a function key,
 and the keys of the window with ctrl or alt do what they do in
 `standard`. Every other key does nothing, so the normal mode never
@@ -1164,7 +1167,8 @@ ticks a filter.
 | `o` | open the highlighted result | open the marked source |
 | `yy` | copy `path:line` of the highlighted result | copy the last answer, as Markdown |
 | `i`, `a`, `/` | back to the query | back to the question |
-| `q`, Esc | quit | quit |
+| `q` | quit | quit |
+| Esc | quit | show a notice that names `q` |
 | `?` | list the keys | list the keys |
 
 `yy` copies through the terminal, with OSC 52. A terminal that does not

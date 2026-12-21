@@ -47,6 +47,14 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   opener for a file, and the browser for a tree published at
   `link_base`. `:edit` and curl showed the bytes of the file.
 
+- Esc never ends `ish chat` on a terminal. Under `tui_keymap = "vim"`,
+  the first Esc goes to the normal mode, and a second Esc, often pressed
+  from habit, ended the chat. With nothing to cancel, Esc now shows a
+  notice that names the key that quits: `q` in the normal mode, else
+  ctrl+q. Esc still closes the list of the commands, a screen of F1,
+  F2, or ctrl+l, and the first key of a chord. The picker still ends on
+  Esc, as fzf does.
+
 ## 0.22.1 - 2026-12-20
 
 ### Fixed

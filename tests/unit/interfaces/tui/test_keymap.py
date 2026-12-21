@@ -39,7 +39,7 @@ class TestTheNormalMode:
             (("a",), "insert"),
             (("/",), "insert"),
             (("q",), "quit"),
-            (("escape",), "quit"),
+            (("escape",), "cancel"),
             (("?",), "keys"),
         ],
     )
@@ -62,7 +62,16 @@ class TestTheNormalMode:
 
     def test_esc_cancels_a_chord_and_quits_nothing(self) -> None:
         modes = Modes(VIM)
-        assert pressed(modes, "g", "escape", "escape") == [None, None, "quit"]
+        assert pressed(modes, "g", "escape", "escape") == [None, None, "cancel"]
+
+    def test_esc_is_an_action_apart_from_quit(self) -> None:
+        """Issue #374: the chat gives Esc of the normal mode a meaning of its own.
+
+        q quits both windows. Esc ran quit too, so the chat could not keep
+        Esc from ending it without taking q away.
+        """
+        assert NORMAL["q"] == "quit"
+        assert NORMAL["escape"] not in {"quit", "interrupt"}
 
     def test_a_letter_of_no_chord_waits_for_nothing(self) -> None:
         """A letter that starts the name of a key, such as e, starts no chord."""
