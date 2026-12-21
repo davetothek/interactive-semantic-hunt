@@ -100,21 +100,19 @@ from ish.interfaces.conversation import (
     picked,
     read_kept,
     refresh_failed,
+    reply_text,
     retried_question,
     standing,
     steering_words,
     suggestions,
     taken,
-    without_sources,
 )
 from ish.interfaces.editor import EditorError, launch, start
 from ish.interfaces.format import (
     citations,
     display_path,
     lexer_of,
-    mark_citations,
     preview_title,
-    spaced,
     symbol_of,
 )
 from ish.interfaces.python.session import Session
@@ -301,16 +299,6 @@ class CitedMarkdown(Markdown):
     """The Markdown of a reply, whose citations stand out from the text."""
 
     BLOCKS = {**Markdown.BLOCKS, "paragraph_open": CitedParagraph}
-
-
-def kept_reply(answer: str) -> str:
-    """Return the Markdown a reply of a kept chat shows: *answer* as a new reply.
-
-    The panel lists the sources, so leave the list of sources out. A
-    kept answer marks a citation as a footnote, ``[^n]``, whose
-    definition goes with the list, so mark it ``[n]``.
-    """
-    return mark_citations(without_sources(answer), spaced)
 
 
 def said(who: str, widget: Widget) -> Horizontal:
@@ -519,8 +507,9 @@ class ChatApp(Framed[None]):
         self.grown = False
         # Whether the terminal is wide enough for the panes side by side.
         self._wide = False
-        # The first question of the chat, which names it, and the text of
-        # the last answer, which yy copies.
+        # The first question of the chat, which names it, and the Markdown
+        # of the last reply, new or kept, which yy copies through
+        # reply_text().
         self._title = ""
         self._answer = ""
         # The lines of the list of the commands, the values each list of
@@ -1428,8 +1417,10 @@ class ChatApp(Framed[None]):
                 said("you", Static(turn.question, classes="question", markup=False))
             )
             await self._turns().mount(
-                said("ish", CitedMarkdown(kept_reply(turn.answer)))
+                said("ish", CitedMarkdown(reply_text(turn.answer)))
             )
+            # yy copies the last reply that the chat shows, a kept one too.
+            self._answer = turn.answer
             cited = [kept_chunk(source) for source in turn.sources]
             self._kept.update(dict.fromkeys(cited))
             self._list_sources(turn.question, cited)
@@ -1516,11 +1507,11 @@ class ChatApp(Framed[None]):
         self.action_open_source()
 
     def action_copy(self) -> None:
-        """Copy the last answer, as Markdown."""
+        """Copy the last reply, new or kept, as ``reply_text()`` gives it."""
         if not self._answer:
             self.notify("There is no answer yet. Ask a question first.")
             return
-        self.copy(self._answer, "the answer")
+        self.copy(reply_text(self._answer), "the answer")
 
     def action_open_source(self) -> None:
         """Open the marked source as ``editor.launch`` says, at its line.

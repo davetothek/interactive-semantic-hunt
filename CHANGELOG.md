@@ -55,6 +55,19 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   F2, or ctrl+l, and the first key of a chord. The picker still ends on
   Esc, as fzf does.
 
+- `yy` in a reopened `ish chat` on a terminal copies the last reply.
+  A chat that `--continue`, `/resume`, `/fork`, or the list of ctrl+l
+  opened showed its kept replies, but `yy` said "There is no answer
+  yet". Only a reply of this run set the text that `yy` copies.
+  `yy` and Copy in `ish gui` now copy a reply, new or kept, by one
+  rule: no list of sources, each citation as `[n]`, and no whitespace
+  at the end. Copy in `ish gui` gave each citation of a kept reply as
+  `[^n]`, a footnote with no definition. A kept reply showed two spaces
+  before each citation in the terminal, and now shows one. A kept reply
+  that the documents do not cover ended on "The closest sources:" with
+  no list after it, in both windows. That sentence now goes with the
+  list.
+
 ## 0.22.1 - 2026-12-20
 
 ### Fixed

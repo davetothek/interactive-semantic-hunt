@@ -32,10 +32,13 @@ from ish.interfaces.conversation import (
     MAY_HAVE_CHANGED,
     NOT_READ_AGAIN,
     READ_AGAIN,
+    Conversation,
 )
+from ish.interfaces.format import CLOSEST_LEAD
 from ish.interfaces.gui import app, chat, home, theme
 from ish.interfaces.python.session import Reread
 from ish.settings import Settings
+from tests.unit.interfaces import copy_rule
 from tests.unit.interfaces.gui.test_app import (
     FakeRemote,
     FakeSession,
@@ -1044,6 +1047,11 @@ class TestReopenedChat:
     async def _reopen(user: User, window: app.Window) -> None:
         """Ask once, start a new chat, and open the kept chat again from the list."""
         await sent(window, "first?")
+        await TestReopenedChat._reopen_from_the_list(user, window)
+
+    @staticmethod
+    async def _reopen_from_the_list(user: User, window: app.Window) -> None:
+        """Start a new chat, and open the kept chat of "first?" from the list."""
         with user:
             window.chat_view.new_chat()
         user.find(marker="kept-chat").click()
@@ -1092,6 +1100,49 @@ class TestReopenedChat:
             assert [t.question for t in kept.turns] == ["first?", "changed?"]
 
         simulate(session, test, tmp_path)
+
+
+class TestCopyOfAKeptReply:
+    """Issue #375: Copy of a kept reply gave the footnote marks of the store.
+
+    A kept answer marks a citation ``[^1]``, and its definition goes with
+    the list of sources that the window leaves out. Copy gives a reply,
+    new or kept, by one rule: ``reply_text()``.
+    """
+
+    @pytest.mark.parametrize("name", copy_rule.NAMES)
+    def test_a_new_and_a_kept_reply_copy_by_one_rule(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+    ) -> None:
+        answer, brief = copy_rule.replies(chunk("alpha"), chunk("beta"))[name]
+        session = FakeSession()
+        session.answer = lambda _question, **_kwargs: answer
+        store = ChatFolder(tmp_path / "chats")
+        session.chat_store = lambda: store
+        copied: list[str] = []
+        shown: list[str] = []
+        monkeypatch.setattr(ui.clipboard, "write", copied.append)
+        if brief:
+            # The window asks no brief question. The chat of a terminal
+            # keeps one.
+            Conversation(session, brief=True).reply("first?")
+
+        async def test(user: User, window: app.Window) -> None:
+            if not brief:
+                await sent(window, "first?")
+                user.find(marker="copy").click()
+            with user:
+                await window.chat_view.show_chats()
+            await TestReopenedChat._reopen_from_the_list(user, window)
+            shown.extend(replies(user))
+            user.find(marker="copy").click()
+
+        simulate(session, test, tmp_path)
+        assert len(copied) == (1 if brief else 2)
+        for text in copied:
+            copy_rule.follows_the_rule(name, text)
+        # The kept reply shows no sentence that leads into nothing.
+        assert CLOSEST_LEAD not in shown[0]
 
 
 class TestTheCommandsThatKeepAChat:

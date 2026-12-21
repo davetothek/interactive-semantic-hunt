@@ -53,12 +53,16 @@ from ish.domain.chunk import Chunk
 from ish.interfaces import chat_log
 from ish.interfaces.copies import Opening
 from ish.interfaces.format import (
+    CLOSEST_LEAD,
+    NOT_COVERED_TEXT,
     SOURCES_HEADINGS,
     answer_footer,
     answer_usage,
+    bracket,
     display_path,
     format_chat,
     format_usage,
+    mark_citations,
     symbol_of,
 )
 from ish.interfaces.python.session import Session
@@ -515,7 +519,8 @@ def without_sources(text: str) -> str:
     A window that lists the sources of an answer in a panel shows the
     answer this way: the GUI, and the chat of the terminal while the
     sources stand beside it. A section after the list, such as the
-    follow-up searches, stays.
+    follow-up searches, stays. The sentence that leads into the closest
+    sources goes with their list, so the text does not end on it.
     """
     kept: list[str] = []
     listing = False
@@ -523,8 +528,24 @@ def without_sources(text: str) -> str:
         if line.startswith("## "):
             listing = line in SOURCES_HEADINGS
         if not listing:
+            if line.endswith(NOT_COVERED_TEXT):
+                line = line.removesuffix(f" {CLOSEST_LEAD}")
             kept.append(line)
     return "\n".join(kept).rstrip()
+
+
+def reply_text(reply: str) -> str:
+    """Return the Markdown of *reply* as a chat shows it, which Copy gives.
+
+    One rule for a new reply and a kept one: no list of sources, as
+    ``without_sources()`` leaves it out, each citation as ``[n]``, and no
+    whitespace at the end. A kept answer marks a citation as a footnote,
+    `` [^n]``, whose definition goes with the list. The space before the
+    footnote stays, so a citation has one space before it. Copy in the
+    chat of the terminal and in the GUI gives this text. The chat of the
+    terminal also shows a kept reply as this text.
+    """
+    return mark_citations(without_sources(reply), bracket)
 
 
 def read_kept(session: Session, chunk: Chunk, since: float) -> KeptText:
