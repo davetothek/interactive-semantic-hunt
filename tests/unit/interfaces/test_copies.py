@@ -4,10 +4,12 @@ from pathlib import Path
 
 import pytest
 
+from ish.adapters.parser import PARSERS, documents
 from ish.domain.chunk import Chunk
 from ish.domain.location import SlideRange
 from ish.interfaces.copies import NO_TEXT, Opening, copy_of, opening
 
+DOCUMENTS = documents(PARSERS)
 DECK = Chunk(
     Path("talks/plan.pptx"), "", "slide", "pptx", "Plan", 1, 1, place=SlideRange(3, 3)
 )
@@ -52,19 +54,23 @@ def test_only_this_user_reads_a_copy() -> None:
 
 class TestOpening:
     def test_a_source_of_this_machine_opens_its_file_at_its_line(self) -> None:
-        assert opening(CODE, remote=False) == Opening(Path("src/boot.c"), 12)
+        assert opening(CODE, documents=DOCUMENTS, remote=False) == Opening(
+            Path("src/boot.c"), 12
+        )
 
     def test_an_office_file_of_this_machine_opens_in_its_own_program(self) -> None:
-        assert opening(DECK, remote=False) == Opening(DECK.path, own_program=True)
+        assert opening(DECK, documents=DOCUMENTS, remote=False) == Opening(
+            DECK.path, own_program=True
+        )
 
     def test_a_source_of_a_server_opens_a_copy_of_the_text_it_sent(self) -> None:
-        found = opening(CODE, remote=True, text="int arm(void);")
+        found = opening(CODE, documents=DOCUMENTS, remote=True, text="int arm(void);")
         assert found.file is not None
         assert found.file.read_text() == "int arm(void);"
         assert (found.line, found.own_program, found.missing) == (1, False, "")
 
     def test_an_office_file_of_a_server_opens_as_text(self) -> None:
-        found = opening(DECK, remote=True, text="slide three")
+        found = opening(DECK, documents=DOCUMENTS, remote=True, text="slide three")
         assert found.file is not None
         assert found.file.suffix == ".txt"
 
@@ -73,4 +79,6 @@ class TestOpening:
         self, text: str | None
     ) -> None:
         """The page of the server asked a browser for a token, and gave 401."""
-        assert opening(CODE, remote=True, text=text) == Opening(missing=NO_TEXT)
+        assert opening(CODE, documents=DOCUMENTS, remote=True, text=text) == Opening(
+            missing=NO_TEXT
+        )

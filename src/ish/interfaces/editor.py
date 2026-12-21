@@ -54,8 +54,10 @@ def launch(
 ) -> Launch:
     """Return how the source that *found* names opens.
 
-    Try in this order. A Word, PowerPoint, or Excel file opens in its
-    own program, because an editor cannot read it. The *editor* setting
+    Try in this order. A document that is not text, such as a PDF,
+    Word, PowerPoint, or Excel file, opens in its own program, because
+    an editor cannot read it. ``copies.opening()`` finds it by the
+    language of its chunk. The *editor* setting
     comes next, because the person set it for ish. On a *terminal*,
     ``$VISUAL`` or ``$EDITOR`` of *environ* follow, by default of the
     process, at the line of the source. With

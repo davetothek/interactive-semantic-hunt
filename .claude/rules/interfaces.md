@@ -49,6 +49,26 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   picker list, an answer, and a chat. Pass `openable=False` there. The
   grep shape, a selection, and every MCP reply keep the path an editor
   opens, and a JSON entry adds its `name`.
+- A source opens by one rule, which `copies.opening()` and
+  `editor.launch()` decide for every front end but the VS Code
+  extension. A text file opens whole in the editor, at the line of the
+  source: the `editor` setting first, then `$VISUAL` or `$EDITOR` in the
+  foreground on a terminal. A document that is not text opens with the
+  system opener in every mode. The language of the chunk decides, with
+  its `place`, never its suffix: `Chunk.is_document()` against
+  `bootstrap.build_documents()`, the languages whose parser reads the
+  bytes of a file, such as a PDF, Word, PowerPoint, or Excel file. A
+  document that `max_chunks` reads as one chunk has no place, and opens
+  the same way. A file of this machine never opens as a copy of its
+  chunk. A source of a tree on a server opens from a private copy of
+  its chunk. A front end calls the two functions, and decides nothing
+  again. The link adapters give a document its place, or the marker
+  `#document` when it has none, never `L` and lines. The Neovim client
+  reads the fragment of a file or an http or https link alike: `L` and
+  a line, or no fragment, is a text, which opens in a buffer, and any
+  other fragment is a document, which goes to `vim.ui.open`. It keeps
+  no list of extensions. Its fzf-lua picker still opens a document with
+  `:edit`: #372.
 - `Ish.index()` refreshes no tree on a server. Only `refresh_all()` and
   `ish-serve` ask a server.
 - A read builds no index and writes no file for a tree with no index.

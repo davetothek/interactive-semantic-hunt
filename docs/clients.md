@@ -59,15 +59,24 @@ built-in command, on a line that holds a link as well. `open()` opens the
 link and has no such fallback, and `link()` returns the link the cursor
 points at, or nil.
 
-The opener takes the link under the cursor, or the first link on the line. On a
-marker such as `[^1]` in the prose it takes the source that the marker
-names, and on a line of details below a source it takes that source. A file
-URI opens the file. An http or
-https link, which a server gives when it sets `link_base`, is read with curl
-into a buffer named after the link, at the first line of its `#L` range, and
-`:w` keeps a copy. curl reads `~/.netrc`, so a tree behind basic
-authentication needs one line there. The fetch runs in the background, and
-only a failure shows a message.
+The opener takes the link under the cursor, or the first link on the
+line. On a marker such as `[^1]` in the prose it takes the source that
+the marker names, and on a line of details below a source it takes that
+source. The fragment of a file or an http or https link decides, as in
+each interface of ish. A link with `#L` and a line, or with no fragment,
+is a text. A file URI then opens the whole file at that line. An http
+or https link, which a server gives when it sets `link_base`, is read
+with curl into a buffer named after the link, at that line, and `:w`
+keeps a copy. A link with any other fragment is a document that is not
+text, and goes to `vim.ui.open`: the system opener gets the file of a
+file URI, and the browser gets an http or https link with its
+fragment. ish writes the place of a document, such as `#page=4` of a
+PDF or `#slide=2` of a deck, or `#document` for a document that it
+reads as one chunk, which has no place. A browser and the opener of the
+system ignore `#document`. A bare link that you wrote with no fragment
+opens as before. curl reads `~/.netrc`, so a tree behind basic
+authentication needs one line there. The fetch runs in the background,
+and only a failure shows a message.
 
 A tree behind the bearer token of the server gets `ISH_MCP_TOKEN` in an
 Authorization header. The module sends the token only to the origin of

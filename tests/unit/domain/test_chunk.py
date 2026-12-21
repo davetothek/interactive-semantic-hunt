@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from ish.domain.chunk import Chunk
+from ish.domain.location import PageRange
 
 
 @pytest.fixture()
@@ -113,3 +114,14 @@ class TestChunkSlots:
     def test_cannot_add_attribute(self, sample_chunk: Chunk) -> None:
         with pytest.raises((AttributeError, TypeError)):
             sample_chunk.extra = "nope"  # type: ignore[attr-defined]
+
+
+class TestADocumentByItsLanguage:
+    def test_a_language_of_the_documents_is_a_document(self) -> None:
+        chunk = Chunk(Path("big.pdf"), "", "file", "pdf", "big.pdf", 1, 900)
+        assert chunk.is_document({"pdf", "docx"})
+        assert not chunk.is_document({"docx"})
+
+    def test_a_chunk_with_a_place_is_a_document(self) -> None:
+        chunk = Chunk(Path("a.pdf"), "", "page", "pdf", "p", 1, 2, PageRange(3, 3))
+        assert chunk.is_document(set())

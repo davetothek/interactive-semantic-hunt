@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from ish.adapters.parser import PARSERS, documents
 from ish.application.answer import SEARCHING, Answer, AnswerPart, AnswerStep, Reason
 from ish.application.files import Files
 from ish.application.ports.language_model import LanguageModelError
@@ -98,7 +99,10 @@ class Session:
     remote = True
 
     def opening(self, chunk: Chunk, sent: str | None = None) -> Opening:
-        return opening(chunk, remote=self.remote, text=self.text_of(chunk))
+        found = documents(PARSERS)
+        return opening(
+            chunk, remote=self.remote, documents=found, text=self.text_of(chunk)
+        )
 
 
 def _lines(*typed: str | BaseException):

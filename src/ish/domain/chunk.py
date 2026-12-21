@@ -1,5 +1,6 @@
 """Define the Chunk value object — the sole domain model."""
 
+from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -49,3 +50,13 @@ class Chunk:
         if self.place is not None:
             return self.place
         return LineRange(self.start_line, self.end_line)
+
+    def is_document(self, documents: Collection[str]) -> bool:
+        """Return True for a chunk of a document that is not text, such as a PDF.
+
+        *documents* names each language whose parser reads such a file.
+        Decide by the language, because a document of more chunks than
+        ``max_chunks`` is one chunk with lines and no place. A chunk with
+        a place, such as a page, has no lines either.
+        """
+        return self.language in documents or self.place is not None

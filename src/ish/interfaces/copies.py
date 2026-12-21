@@ -1,9 +1,14 @@
 """Where a source opens: its file, its own program, or a copy of its text.
 
-A chunk of this machine opens from its file, at its first line. A
-Word, PowerPoint, or Excel file opens in its own program, because an
-editor cannot read it. A chunk of a server has no file here. It opens
-from a copy of the text the server sent, which only this user can read.
+A text file of this machine, such as source code, opens whole, at the
+first line of the chunk. It never opens as a copy of the chunk. A
+document that is not text, such as a PDF, Word, PowerPoint, or Excel
+file, opens in its own program, because an editor cannot read it. The
+language of the chunk decides: a language whose parser reads the bytes
+of a document, as ``bootstrap.build_documents()`` lists them. A chunk
+with a place, such as a page, is of a document too. A chunk of a
+server has no file here. It opens from a copy of the text the
+server sent, which only this user can read.
 The page that the server links to asks for the token of the user, and a
 browser does not hold it, so no interface opens that page for a source.
 
@@ -13,6 +18,7 @@ the CLI, the TUI, the window, and the MCP server agree.
 
 import hashlib
 import os
+from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -38,20 +44,28 @@ class Opening:
     missing: str = ""
 
 
-def opening(chunk: Chunk, *, remote: bool, text: str | None = None) -> Opening:
+def opening(
+    chunk: Chunk,
+    *,
+    remote: bool,
+    documents: Collection[str],
+    text: str | None = None,
+) -> Opening:
     """Return where *chunk* opens.
 
     *remote* says that the chunk is of a server, and *text* is the text
-    the server sent of it.
+    the server sent of it. *documents* names each language whose parser
+    reads a document that is not text.
     """
+    document = chunk.is_document(documents)
     if not remote:
-        if chunk.place is not None:
+        if document:
             return Opening(chunk.path, own_program=True)
         return Opening(chunk.path, chunk.start_line)
     if not text:
         return Opening(missing=NO_TEXT)
-    # The text of an Office file is plain text, under any name.
-    suffix = ".txt" if chunk.place is not None else ""
+    # The text of a document is plain text, under any name.
+    suffix = ".txt" if document else ""
     return Opening(copy_of(chunk, text, suffix))
 
 

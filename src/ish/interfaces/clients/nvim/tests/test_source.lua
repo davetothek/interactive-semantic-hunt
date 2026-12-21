@@ -333,5 +333,61 @@ check('the note of the server names ish remote ask',
 vim.system, vim.schedule, vim.fn.executable = saved.system, saved.schedule, saved.executable
 server.choose, vim.notify = saved.choose, saved.notify
 
+-- A link of a text file opens the whole file at its line. A link of a
+-- document, with a place such as a page of a PDF or with the marker
+-- `document`, goes to the system opener or the browser: `:edit` and
+-- curl showed the bytes of the PDF.
+local links = require('utils.ish_link')
+local opened = {}
+local saved_open = vim.ui.open
+vim.ui.open = function(path) table.insert(opened, path) end
+local text = vim.fn.tempname() .. '.c'
+vim.fn.writefile({ 'int a;', 'int b;', 'int c;' }, text)
+links.open('file://' .. text .. '#L2-3')
+check('a link of a text file opens the whole file',
+  { vim.api.nvim_buf_get_name(0), vim.api.nvim_buf_line_count(0) }, { text, 3 })
+check('a link of a text file opens at its first line', vim.api.nvim_win_get_cursor(0)[1], 2)
+local before = vim.api.nvim_get_current_buf()
+for _, link in ipairs({
+  'file:///specs/fips%20197.pdf#page=4',
+  'file:///talks/plan.pptx#slide=2',
+  "file:///data/regs.xlsx#'Sheet1'!A1:C9",
+  'file:///specs/plan.docx#section=2',
+  'file:///specs/big.pdf#document',
+  'https://docs.example.com/spec.pdf#page=4',
+  'https://docs.example.com/big.pdf#document',
+}) do
+  links.open(link)
+end
+check('a link with a place goes to the system opener', { unpack(opened, 1, 4) }, {
+  '/specs/fips 197.pdf', '/talks/plan.pptx', '/data/regs.xlsx', '/specs/plan.docx',
+})
+-- A document of more than max_chunks chunks is one chunk with no place,
+-- and its link carries the marker `document`.
+check('a document read as one chunk goes to the system opener', opened[5], '/specs/big.pdf')
+check('an https link of a document goes to the browser at its place', { unpack(opened, 6) }, {
+  'https://docs.example.com/spec.pdf#page=4', 'https://docs.example.com/big.pdf#document',
+})
+check('a link with a place opens no buffer', vim.api.nvim_get_current_buf(), before)
+
+-- A bare file link that a person wrote, with no fragment, opens with
+-- `:edit`, through `gf` too. A bare https link is read with curl.
+local notes = vim.fn.tempname() .. '.md'
+vim.fn.writefile({ '# Notes' }, notes)
+local scratch = vim.api.nvim_create_buf(true, false)
+vim.api.nvim_set_current_buf(scratch)
+vim.api.nvim_buf_set_lines(scratch, 0, -1, false, { 'see file://' .. notes })
+vim.api.nvim_win_set_cursor(0, { 1, 6 })
+links.follow()
+check('gf on a bare file link edits the file', vim.api.nvim_buf_get_name(0), notes)
+local fetched = {}
+local saved_system = vim.system
+vim.system = function(command) table.insert(fetched, command[#command]) end
+links.open('https://docs.example.com/notes.md')
+vim.system = saved_system
+check('a bare https link is read with curl', fetched, { 'https://docs.example.com/notes.md' })
+check('a bare link goes to no opener', #opened, 7)
+vim.ui.open = saved_open
+
 print(failures == 0 and 'ALL PASSED' or (failures .. ' FAILED'))
 if failures > 0 then vim.cmd('cq') end
