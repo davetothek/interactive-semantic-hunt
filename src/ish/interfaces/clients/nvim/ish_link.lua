@@ -6,11 +6,17 @@
 -- prose cites a source with a marker such as `[^1]`, and the opener
 -- follows a marker to its source.
 --
--- A file URI opens the file. An http or https link is read with curl into
--- a buffer named after the link, so the filetype and the jump work as
--- for a file on disk, and `:w` keeps a copy. curl reads ~/.netrc, so a
--- tree behind basic authentication needs one line there. Any other
--- scheme goes to the system opener.
+-- The fragment of a file or an http or https link decides, as in every
+-- interface of ish. `L` and a line, or no fragment, is a text: a file
+-- URI opens the whole file at that line, and an http or https link is
+-- read with curl into a buffer named after the link, so the filetype
+-- and the jump work as for a file on disk, and `:w` keeps a copy. Any
+-- other fragment is a document that is not text: a place, such as
+-- `page=4` of a PDF or `slide=2` of a deck, or `document`, which ish
+-- writes for a document read as one chunk. Neovim cannot read such a
+-- file, so the system opener or the browser gets it. curl reads
+-- ~/.netrc, so a tree behind basic authentication needs one line there.
+-- Any other scheme goes to the system opener.
 --
 -- A tree behind the bearer token of the server gets `ISH_MCP_TOKEN` in an
 -- Authorization header. The token goes only to the origin of `ISH_REMOTE`
@@ -115,11 +121,13 @@ local function decode(text)
   end))
 end
 
--- Return the link without its fragment, and the first line the fragment
--- names, or nil when it names no line.
+-- Return the link without its fragment, the first line the fragment
+-- names, or nil when it names no line, and whether the fragment names a
+-- document: a fragment that is there and names no line.
 local function split(link)
   local base, fragment = link:match("^([^#]*)#?(.*)$")
-  return base, tonumber(fragment:match("^L(%d+)"))
+  local line = tonumber(fragment:match("^L(%d+)"))
+  return base, line, fragment ~= "" and not line
 end
 
 local function origin(link)
@@ -203,9 +211,17 @@ function M.open(link)
     vim.notify("ish: no link under the cursor", vim.log.levels.WARN)
     return
   end
-  local base, line = split(link)
-  if base:match("^file://") then
-    vim.cmd.edit(vim.fn.fnameescape(decode(base:gsub("^file://", ""))))
+  local base, line, document = split(link)
+  local file = base:match("^file://")
+  local path = file and decode((base:gsub("^file://", "")))
+  if document then
+    -- The opener of the system reads a path. A browser reads the place,
+    -- such as `#page=4` of a PDF.
+    vim.ui.open(path or link)
+    return
+  end
+  if file then
+    vim.cmd.edit(vim.fn.fnameescape(path))
     jump(line)
     return
   end

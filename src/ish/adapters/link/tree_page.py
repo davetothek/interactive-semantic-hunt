@@ -10,9 +10,10 @@ first and last line of the chunk.
 
 import re
 import urllib.parse
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from pathlib import Path
 
+from ish.adapters.link.file_uri import DOCUMENT
 from ish.application.ports.link import LinkResolver
 from ish.domain.chunk import Chunk
 
@@ -69,31 +70,42 @@ def page_template(url: str, kind: str, revision: str = "") -> str:
 class TreePage:
     """Link a chunk under the root of a tree to its page, and others as before."""
 
-    def __init__(self, templates: Mapping[Path, str], other: LinkResolver) -> None:
+    def __init__(
+        self,
+        templates: Mapping[Path, str],
+        other: LinkResolver,
+        documents: Collection[str] = frozenset(),
+    ) -> None:
         """Link a chunk under each root to the page its template gives.
 
         A root with an empty template has no page, and its chunks get no
-        link. Link every other chunk through *other*.
+        link. Link every other chunk through *other*. *documents* names
+        each language whose parser reads a document that is not text.
         """
         self._templates = dict(templates)
         self._other = other
+        self._documents = documents
 
     def link(self, chunk: Chunk) -> str:
         for root, template in self._templates.items():
             if root in chunk.path.parents:
-                return _filled(template, chunk.path.relative_to(root), chunk)
+                relative = chunk.path.relative_to(root)
+                return _filled(template, relative, chunk, self._documents)
         return self._other.link(chunk)
 
 
-def _filled(template: str, relative: Path, chunk: Chunk) -> str:
+def _filled(
+    template: str, relative: Path, chunk: Chunk, documents: Collection[str]
+) -> str:
     """Return *template* with the path and the lines of *chunk*.
 
-    A chunk that is not a range of lines, such as a slide, links to the
-    page alone, because a line anchor would point at the wrong place.
+    A chunk of a document, such as a slide or a PDF read as one chunk,
+    links to the page and ``DOCUMENT``, because a line anchor would
+    point at the wrong place.
     """
     place = chunk.location.to_dict()
-    if place.get("kind") != "lines":
-        template = template.partition("#")[0]
+    if chunk.is_document(documents):
+        template = f"{template.partition('#')[0]}#{DOCUMENT}"
     return (
         template.replace("{path}", urllib.parse.quote(relative.as_posix()))
         .replace("{start}", str(place.get("start", "")))

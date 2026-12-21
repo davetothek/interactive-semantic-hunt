@@ -9,6 +9,7 @@ from ish.adapters.parser import (
     PARSERS,
     Language,
     categories,
+    documents,
     spellings,
 )
 from ish.application.categories import TYPES
@@ -119,3 +120,18 @@ class TestCategories:
         assert holds["python"] == "code"
         assert holds["cpp"] == "code"
         assert holds["systemverilog"] == "code"
+
+
+class TestDocuments:
+    """A language whose parser reads the bytes of a file names a document."""
+
+    def test_a_pdf_and_each_office_file_are_documents(self) -> None:
+        assert documents(PARSERS) == {"pdf", "docx", "pptx", "xlsx"}
+
+    def test_a_parser_of_a_user_that_reads_bytes_names_a_document(self) -> None:
+        class Scans:
+            language = "scan"
+            suffixes = frozenset({".scan"})
+            binary = True
+
+        assert documents({"scan": Language(Scans)}) == {"scan"}

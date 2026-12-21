@@ -30,6 +30,7 @@ from ish.adapters.parser import (
     Language,
     available_parsers,
     categories,
+    documents,
     spellings,
 )
 from ish.adapters.vector_store._catalog import IndexCatalog
@@ -653,6 +654,15 @@ def build_login(settings: Settings) -> "Login":
     return HttpLogin(settings.remote, TokenFile(token_file()))
 
 
+def build_documents(settings: Settings) -> frozenset[str]:
+    """Return each language whose parser reads a document that is not text.
+
+    A chunk of such a language opens in its own program, and its link
+    names no lines.
+    """
+    return documents(all_parsers(settings))
+
+
 def build_link_resolver(settings: Settings, root: Path) -> LinkResolver:
     """Link chunks under *root* to ``link_base``, or to their files on disk.
 
@@ -660,8 +670,11 @@ def build_link_resolver(settings: Settings, root: Path) -> LinkResolver:
     ``link`` of its entry, or the page of a host that ``page_template()``
     knows. A tree with neither gives its chunks no link.
     """
+    found = build_documents(settings)
     links: LinkResolver = (
-        BaseUrl(settings.link_base, root) if settings.link_base else FileUri()
+        BaseUrl(settings.link_base, root, documents=found)
+        if settings.link_base
+        else FileUri(documents=found)
     )
     trees = source_roots(settings)
     if not trees:
@@ -670,7 +683,7 @@ def build_link_resolver(settings: Settings, root: Path) -> LinkResolver:
         place: tree.link or page_template(tree.address, tree.kind, tree.revision)
         for place, tree in trees.items()
     }
-    return TreePage(templates, links)
+    return TreePage(templates, links, found)
 
 
 def model_id(settings: Settings, embedder: Embedder) -> str:

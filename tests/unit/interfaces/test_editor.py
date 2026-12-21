@@ -5,9 +5,13 @@ from pathlib import Path
 
 import pytest
 
+from ish.adapters.parser import PARSERS, documents
+from ish.domain.chunk import Chunk
+from ish.domain.location import PageRange, Section
 from ish.interfaces import editor
-from ish.interfaces.copies import Opening
+from ish.interfaces.copies import Opening, opening
 
+DOCUMENTS = documents(PARSERS)
 FILE = Path("/src/fw/main.c")
 
 
@@ -167,3 +171,85 @@ class TestStart:
         monkeypatch.setattr(os, "startfile", seen.append, raising=False)
         editor.start(None, FILE)
         assert seen == [FILE]
+
+
+class TestTheRuleOfOpen:
+    """Each class of source opens by one rule, on a terminal and in a window.
+
+    ``copies.opening()`` says where a source opens, and ``launch()`` says
+    which program opens it there. A text file of this machine opens whole
+    in the editor at its line. A PDF and an Office file go to the system
+    opener, by their language, also as one chunk with no place. A text
+    of a server opens from a copy of its chunk.
+    """
+
+    CODE = Chunk(FILE, "", "function", "cpp", "arm", 12, 27)
+    PDF = Chunk(
+        Path("/specs/fips.pdf"), "", "section", "pdf", "AES", 1, 9, PageRange(4, 5)
+    )
+    DOCX = Chunk(
+        Path("/specs/plan.docx"), "", "section", "docx", "Plan", 1, 3, Section("2", "")
+    )
+    # A document of more than max_chunks chunks is one chunk with lines
+    # and no place. Its language still says that it is no text.
+    BIG_PDF = Chunk(Path("/specs/big.pdf"), "", "file", "pdf", "big.pdf", 1, 900)
+    BIG_DECK = Chunk(Path("/talks/big.pptx"), "", "file", "pptx", "big", 1, 80)
+
+    @staticmethod
+    def open(found: Opening, *, terminal: bool, setting: str = "") -> editor.Launch:
+        return editor.launch(
+            found,
+            editor=setting,
+            terminal=terminal,
+            environ={"VISUAL": "nvim"},
+            platform="linux",
+        )
+
+    def test_a_text_file_opens_whole_at_its_line_in_the_terminal(self) -> None:
+        plan = self.open(
+            opening(self.CODE, documents=DOCUMENTS, remote=False), terminal=True
+        )
+        assert plan == editor.Launch(["nvim", "+12", str(FILE)], FILE, foreground=True)
+
+    def test_the_editor_setting_opens_a_text_file_whole_at_its_line(self) -> None:
+        found = opening(self.CODE, documents=DOCUMENTS, remote=False)
+        setting = "code -g {file}:{line}"
+        on_a_terminal = self.open(found, terminal=True, setting=setting)
+        in_a_window = self.open(found, terminal=False, setting=setting)
+        assert on_a_terminal.words == ["code", "-g", f"{FILE}:12"]
+        assert in_a_window.words == on_a_terminal.words
+        assert (on_a_terminal.foreground, in_a_window.foreground) == (True, False)
+
+    def test_a_window_with_no_editor_setting_gives_a_text_file_to_the_system(
+        self,
+    ) -> None:
+        plan = self.open(
+            opening(self.CODE, documents=DOCUMENTS, remote=False), terminal=False
+        )
+        assert plan == editor.Launch(["xdg-open", str(FILE)], FILE)
+
+    @pytest.mark.parametrize("terminal", [True, False])
+    @pytest.mark.parametrize("setting", ["", "code -g {file}:{line}"])
+    @pytest.mark.parametrize("name", ["PDF", "DOCX", "BIG_PDF", "BIG_DECK"])
+    def test_a_document_goes_to_the_system_opener(
+        self, name: str, setting: str, terminal: bool
+    ) -> None:
+        document = getattr(self, name)
+        found = opening(document, documents=DOCUMENTS, remote=False)
+        plan = self.open(found, terminal=terminal, setting=setting)
+        assert plan == editor.Launch(["xdg-open", str(document.path)], document.path)
+
+    def test_a_text_of_a_server_opens_a_copy_of_its_chunk(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+        found = opening(
+            self.CODE, documents=DOCUMENTS, remote=True, text="int arm(void);"
+        )
+        plan = self.open(found, terminal=True)
+        assert plan.words is not None
+        assert plan.words[:2] == ["nvim", "+1"]
+        copy = Path(plan.words[2])
+        assert copy.read_text() == "int arm(void);"
+        assert copy != FILE
+        assert plan.foreground is True

@@ -340,7 +340,10 @@ class RemoteIsh:
         """Return where *chunk* opens: a private copy of the text the server sent."""
         from ish.interfaces.copies import opening
 
-        return opening(chunk, remote=True, text=self._sent(chunk, sent))
+        documents = bootstrap.build_documents(self.settings)
+        return opening(
+            chunk, remote=True, documents=documents, text=self._sent(chunk, sent)
+        )
 
     def _sent(self, chunk: Chunk, sent: str | None) -> str:
         """Return the text the server sent of *chunk*, or an empty text."""

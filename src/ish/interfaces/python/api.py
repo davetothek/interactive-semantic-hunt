@@ -1077,9 +1077,12 @@ class Ish:
         """
         from ish.interfaces.copies import opening
 
+        documents = bootstrap.build_documents(self.settings)
         if self.files.mount_of(chunk.path) is None:
-            return opening(chunk, remote=False)
-        return opening(chunk, remote=True, text=sent or self.text_of(chunk))
+            return opening(chunk, remote=False, documents=documents)
+        return opening(
+            chunk, remote=True, documents=documents, text=sent or self.text_of(chunk)
+        )
 
     def excerpt(self, chunk: Chunk, query: str = "") -> tuple[str | None, bool]:
         """Return the text of a result, and whether it is the part that matched.

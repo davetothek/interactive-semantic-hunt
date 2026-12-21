@@ -425,12 +425,22 @@ key after the answer:
 - Enter, or any other key, ends the wait. Ctrl-Z ends it too, as any
   other key does. Ctrl-C ends it with exit 130.
 
-A source opens as in each interface of ish. A Word, PowerPoint, or Excel
-file opens in its own program. Otherwise the `editor` setting opens it,
-when it is set. On a terminal, the command of the `editor` setting runs
-in the terminal. With no `editor` setting, `$VISUAL` or `$EDITOR` opens
-it at its line. With none of them, ish shows the link of the source. A
-source of a server opens from a private copy of its text.
+A source opens by one rule in each interface of ish: the chat, `o N`,
+`/open N`, the window, and the links of an answer in Neovim. A text
+file, such as source code, opens whole in the editor, at the line of the
+source. The `editor` setting opens it first. On a terminal, the command
+runs in that terminal, and ish waits until it ends. With no `editor`
+setting, `$VISUAL` or `$EDITOR` opens it on a terminal. A document that
+is not text, such as a PDF, Word, PowerPoint, or Excel file, opens in
+the program that the system gives it, in every interface: `xdg-open` on
+Linux, `open` on macOS. The language of the source decides, so a large
+document that ish reads as one chunk opens there too. On a terminal with
+no editor, ish names the setting to set, and shows the link of the
+source after an answer. A source of a server has no file on this
+machine, so it opens from a private copy of the text of the source, at
+its first line. The window has no terminal for `$EDITOR`, so set
+`editor` there, such as `code -g {file}:{line}`. See [the
+window](#open-the-window).
 
 After `o` and `y`, the line waits again. The line of the keys stands for
 the `Follow up:` line, because `c` goes on at once. When the wait ends
@@ -494,7 +504,7 @@ them, for a new reply and for a reply of a kept chat.
 | Esc | cancel `/edit`, and keep the last question |
 | Tab | move between the question field and the list of sources |
 | ctrl+j, ctrl+k | mark the next or the previous source |
-| ctrl+o | open the marked source as `/open N` does: the `editor` setting, or `$VISUAL` or `$EDITOR` at its first line. A Word, PowerPoint, or Excel file opens in its own program |
+| ctrl+o | open the marked source as `/open N` does: the `editor` setting, or `$VISUAL` or `$EDITOR` at its first line, in this terminal. A PDF, Word, PowerPoint, or Excel file opens in its own program |
 | ctrl+s | make the list of sources taller and show the marked source, or short again |
 | ctrl+f | show the Type and Label filters, or hide them |
 | ctrl+l | list the chats kept of this tree, the pinned ones first. In the list, Enter opens the marked chat, `p` pins a chat or unpins it, and `d` deletes it after `y` confirms. The arrows, or `j` and `k`, mark a chat, and Esc closes the list. With no chat kept, the chat says so, as `/chats` does |
@@ -1136,6 +1146,13 @@ such as `g`, cancels the chord. Up, down, Enter, Tab, a function key,
 and the keys of the window with ctrl or alt do what they do in
 `standard`. Every other key does nothing, so the normal mode never
 edits the field.
+
+A click or Tab that gives the focus to a list, to the replies, or to
+the filters starts the normal mode, as Vim leaves the insert mode when
+you leave the text. The keys of the normal mode act there too. `i`,
+`a`, and `/` give the focus back to the field, in the insert mode. On a
+list, a key that is no command goes on to the list. Space, for example,
+ticks a filter.
 
 | key | the picker | the chat |
 |---|---|---|

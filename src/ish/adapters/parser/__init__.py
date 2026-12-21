@@ -55,7 +55,7 @@ from ish.adapters.parser.python import PythonParser
 from ish.adapters.parser.systemverilog import systemverilog_parser
 from ish.adapters.parser.xlsx import XlsxParser
 from ish.adapters.parser.yaml import yaml_parser
-from ish.application.ports.parser import Parser
+from ish.application.ports.parser import Parser, is_binary
 
 CODE = "code"
 DOC = "doc"
@@ -143,3 +143,14 @@ def spellings(parsers: Mapping[str, Language]) -> dict[str, str]:
 def categories(parsers: Mapping[str, Language]) -> dict[str, str]:
     """Map each language to what it holds."""
     return {name: language.category for name, language in parsers.items()}
+
+
+def documents(parsers: Mapping[str, Language]) -> frozenset[str]:
+    """Return each language whose parser reads a document that is not text.
+
+    Such a parser reads the bytes of a file, such as a PDF or a Word
+    file. An editor cannot read that file, so it opens in its own program.
+    """
+    return frozenset(
+        name for name, language in parsers.items() if is_binary(language.build())
+    )

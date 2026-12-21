@@ -14,6 +14,7 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
+from ish import bootstrap
 from ish.application.ports.chunk_source import ChunkSourceError
 from ish.domain.chunk import Chunk
 from ish.interfaces.copies import opening
@@ -166,7 +167,9 @@ class RemoteTools:
         This server runs on the machine of the person, so a client opens
         the copy as a file. Return nothing when the server sent no text.
         """
-        found = opening(chunk, remote=True, text=self._remote.text_of(chunk))
+        documents = bootstrap.build_documents(self._remote.settings)
+        text = self._remote.text_of(chunk)
+        found = opening(chunk, remote=True, documents=documents, text=text)
         return "" if found.file is None else str(found.file)
 
     def list_chunks(self, arguments: Mapping[str, Any]) -> str:

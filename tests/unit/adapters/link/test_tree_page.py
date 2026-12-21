@@ -129,9 +129,16 @@ class TestTreePage:
             "file:///srv/a.c#L3"
         )
 
-    def test_a_slide_links_to_the_page_alone(self) -> None:
+    def test_a_slide_links_to_the_page_and_the_marker(self) -> None:
         chunk = Chunk(
             ROOT / "deck.pptx", "t", "slide", "pptx", "s", 1, 1, SlideRange(4, 4)
         )
         links = TreePage({ROOT: "https://web/{path}#L{start}"}, FileUri())
-        assert links.link(chunk) == "https://web/deck.pptx"
+        assert links.link(chunk) == "https://web/deck.pptx#document"
+
+    def test_a_document_read_as_one_chunk_links_no_lines(self) -> None:
+        """A PDF of more than max_chunks chunks kept the line anchor #L1."""
+        chunk = Chunk(ROOT / "big.pdf", "t", "file", "pdf", "big.pdf", 1, 900)
+        template = "https://web/{path}#L{start}-L{end}"
+        links = TreePage({ROOT: template}, FileUri(), frozenset({"pdf"}))
+        assert links.link(chunk) == "https://web/big.pdf#document"

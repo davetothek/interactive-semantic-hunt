@@ -4,8 +4,9 @@ A fake session answers each question from one chunk, so no model runs.
 """
 
 import asyncio
+import subprocess
 import threading
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -35,7 +36,7 @@ from ish.application.filters import Filters
 from ish.application.ports.chat_store import StoredChat
 from ish.application.progress import DISCOVER, EMBED, Progress
 from ish.domain.chunk import Chunk
-from ish.domain.location import SlideRange
+from ish.domain.location import PageRange, SlideRange
 from ish.interfaces.conversation import DELETE_WHILE_REPLYING
 from ish.interfaces.copies import NO_TEXT
 from ish.interfaces.editor import EditorError
@@ -735,6 +736,63 @@ class TestOpen:
                 app.action_open_source()
 
         run(body)
+
+
+class TestTheEditorTakesTheTerminal:
+    """A text source opens in the editor in the terminal of the chat."""
+
+    def test_the_chat_waits_while_the_editor_runs(self) -> None:
+        seen: list[str] = []
+
+        @contextmanager
+        def leave():
+            seen.append("suspend")
+            yield
+            seen.append("resume")
+
+        def editor(words, **_kw) -> subprocess.CompletedProcess:
+            seen.append(" ".join(words))
+            return subprocess.CompletedProcess(words, 0)
+
+        async def body() -> None:
+            app = ChatApp(
+                Session(), environ={"VISUAL": "nvim"}, run=editor, leave=leave
+            )
+            async with app.run_test() as pilot:
+                await ask(app, pilot, "why?", 1)
+                app.query_one("#sources", OptionList).highlighted = 1
+                app.action_open_source()
+
+        run(body)
+        assert seen == ["suspend", "nvim +1 docs/boot.md", "resume"]
+
+    def test_a_pdf_goes_to_the_system_opener_and_not_the_editor(self, tmp_path) -> None:
+        pdf = replace(WATCHDOG, path=tmp_path / "fips.pdf", place=PageRange(4, 5))
+        session = Session(pdf)
+        session.settings = Settings(editor="nvim +{line} {file}")
+        editor = Editor()
+        opened: list[tuple] = []
+
+        async def body() -> None:
+            app = ChatApp(
+                session,
+                environ={"VISUAL": "nvim"},
+                run=editor,
+                leave=nullcontext,
+                open_default=lambda words, file: opened.append((words, file)),
+            )
+            async with app.run_test() as pilot:
+                await ask(app, pilot, "why?", 1)
+                app.query_one("#sources", OptionList).highlighted = 1
+                app.action_open_source()
+
+        run(body)
+        assert editor.calls == []
+        assert opened == [(["xdg-open", str(pdf.path)], pdf.path)]
+
+    def test_the_chat_gives_the_terminal_away_by_suspending(self) -> None:
+        app = ChatApp(Session())
+        assert app._leave == app.suspend
 
 
 def test_the_conversation_reads_the_session(monkeypatch) -> None:

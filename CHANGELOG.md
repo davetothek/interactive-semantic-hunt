@@ -8,6 +8,45 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Fixed
+
+- Under `tui_keymap = "vim"`, the keys of the normal mode act when a
+  click or Tab gives the focus to the replies, the sources, or the
+  filters of `ish chat`, or to the list of the picker. Only the field
+  read them, so `j`, `k`, `J`, `K`, and `o` did nothing there. `i`,
+  `a`, and `/` turned the insert mode on and left the focus on the
+  list, so the next letters typed nothing. They now give the focus to
+  the field. A key that is no command, such as Space on a filter, goes
+  on to the list. A click or Tab out of the field now starts the normal
+  mode, as Vim does, so the next letter is a command. Esc on a list
+  cancels the first key of a chord, as Esc in the field does, so `g`,
+  Esc, `g` no longer runs `gg`.
+
+- The docs state the one rule of where a source opens, in `ish chat`,
+  after `ish ask`, in the line chat, and in `ish gui`. A text file,
+  such as source code, opens whole in the editor at the line of the
+  source: the `editor` setting first, then `$VISUAL` or `$EDITOR` in the
+  terminal, while ish waits. A PDF, Word, PowerPoint, or Excel file
+  opens in the program that the system gives it. The docs and the help
+  of ctrl+o named only Word, PowerPoint, and Excel, so a PDF that
+  opened outside the terminal looked like a fault. A source of a server
+  opens from a private copy of its text.
+
+- A document of more chunks than `max_chunks`, such as a PDF of more
+  than about 1,000 pages, opens in its own program too. ish reads such
+  a file as one chunk with lines and no place, so it opened in the
+  editor, and its link named lines. The language of the chunk now
+  decides, and the link of such a chunk ends in `#document` in place
+  of lines.
+
+- The Neovim client opens a link of an answer by the same rule, for a
+  file link and an http or https link alike. A link with lines, such as
+  `#L12-27`, or with no fragment, opens in a buffer as before. A link
+  of a document, with a place such as `#page=4` of a PDF or `#slide=2`
+  of a deck, or with `#document`, goes to `vim.ui.open`: the system
+  opener for a file, and the browser for a tree published at
+  `link_base`. `:edit` and curl showed the bytes of the file.
+
 ## 0.22.1 - 2026-12-20
 
 ### Fixed
