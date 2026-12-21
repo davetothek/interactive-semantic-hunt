@@ -124,7 +124,34 @@ class StatusLine(Widget):
         return spread(self.left, self.right, self.size.width)
 
 
-class ResultList(ReadableList):
+def in_normal_mode(app: App) -> "Framed | None":
+    """Return *app* while it is a window in the normal mode, or None."""
+    return app if isinstance(app, Framed) and app.modes.normal else None
+
+
+class NormalKeys:
+    """Make a widget of a window read the normal mode of Vim, as the field does.
+
+    A click or Tab gives the focus to a list or to the replies, and the
+    normal mode stays on. The widget then runs the action of each key of
+    ``NORMAL``, so ``j`` and ``i`` act there as in the field. Each other
+    key goes on to the widget, and Esc goes on to the window, which
+    gives the focus back to the field.
+
+    A plain class, because a subclass of Widget takes ``can_focus`` of
+    Widget and would make the widget unable to take the focus.
+    """
+
+    # The window of the widget, which Widget gives.
+    app: App
+
+    async def _on_key(self, event: events.Key) -> None:
+        app = in_normal_mode(self.app)
+        if app is not None and event.key != "escape":
+            await app.read_normal(event, field=False)
+
+
+class ResultList(NormalKeys, ReadableList):
     """A list with a bar at the left of the highlighted row.
 
     Each row starts with one blank cell for the bar. The bar marks the
@@ -210,20 +237,12 @@ class ModalInput(Input):
 
     def _normal(self) -> "Framed | None":
         """Return the window while it is in the normal mode, or None."""
-        app = self.app
-        return app if isinstance(app, Framed) and app.modes.normal else None
+        return in_normal_mode(self.app)
 
     async def _on_key(self, event: events.Key) -> None:
         app = self._normal()
-        if app is None:
-            return
-        action = app.modes.press(event.key, event.character)
-        if action is None and not app.modes.pending and passes(event.key):
-            return
-        event.stop()
-        event.prevent_default()
-        if action is not None:
-            await app.run_action(action)
+        if app is not None:
+            await app.read_normal(event, field=True)
 
     def _on_paste(self, event: events.Paste) -> None:
         # Textual calls the handler of Input after this one, unless the
@@ -451,19 +470,60 @@ class Framed[R](App[R]):
         self.modes.pending = ""
         self.push_screen(KeysScreen(self.key_help()))
 
+    async def read_normal(self, event: events.Key, *, field: bool) -> None:
+        """Run the action of a key of the normal mode, and keep it from the widget.
+
+        The *field* drops each other key except those of ``PASSING``, so
+        the normal mode never edits it. Another widget gets each key that
+        is no command, such as Space of a filter.
+        """
+        action = self.modes.press(event.key, event.character)
+        if action is None and not self.modes.pending:
+            if not field or passes(event.key):
+                return
+        event.stop()
+        event.prevent_default()
+        if action is not None:
+            await self.run_action(action)
+
     def action_insert(self) -> None:
-        """Go back to the field, in the insert mode."""
+        """Go back to the field, in the insert mode, from any widget."""
         self.modes.normal = False
+        self.query_one(self.FIELD, Input).focus()
         self.show_mode()
 
     def action_normal(self) -> None:
         """Go to the normal mode of Vim, in the field, from any widget.
 
-        The field reads the keys of the normal mode, so it takes the
-        focus from a list or the filters.
+        The field takes the focus from a list or the filters. Esc there
+        also cancels the first key of a chord, as Esc in the field does.
         """
         self.modes.normal = True
+        self.modes.pending = ""
         self.query_one(self.FIELD, Input).focus()
+        self.show_mode()
+
+    def on_descendant_blur(self, event: events.DescendantBlur) -> None:
+        """Start the normal mode of vim when the field gives the focus away.
+
+        Vim leaves the insert mode when the person leaves the text. A
+        list or the replies take no text, so Tab or a click there starts
+        the normal mode, and each letter is a command. Decide after the
+        focus moved, so a screen of F1 or F2 keeps the mode of the window.
+        """
+        if self.modes.vim and isinstance(event.widget, ModalInput):
+            self.call_after_refresh(self._left_the_field)
+
+    def _left_the_field(self) -> None:
+        """Start the normal mode when a widget of the window took the focus.
+
+        Keep the insert mode when the field has the focus again.
+        """
+        if self.modes.normal or isinstance(self.screen, ModalScreen):
+            return
+        if not self.away_from_the_field():
+            return
+        self.modes.normal = True
         self.show_mode()
 
     def away_from_the_field(self) -> bool:

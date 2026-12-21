@@ -1137,6 +1137,13 @@ and the keys of the window with ctrl or alt do what they do in
 `standard`. Every other key does nothing, so the normal mode never
 edits the field.
 
+A click or Tab that gives the focus to a list, to the replies, or to
+the filters starts the normal mode, as Vim leaves the insert mode when
+you leave the text. The keys of the normal mode act there too. `i`,
+`a`, and `/` give the focus back to the field, in the insert mode. On a
+list, a key that is no command goes on to the list. Space, for example,
+ticks a filter.
+
 | key | the picker | the chat |
 |---|---|---|
 | `j`, `k` | move the highlight | scroll the chat a line |

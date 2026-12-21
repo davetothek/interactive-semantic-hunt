@@ -8,6 +8,20 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Fixed
+
+- Under `tui_keymap = "vim"`, the keys of the normal mode act when a
+  click or Tab gives the focus to the replies, the sources, or the
+  filters of `ish chat`, or to the list of the picker. Only the field
+  read them, so `j`, `k`, `J`, `K`, and `o` did nothing there. `i`,
+  `a`, and `/` turned the insert mode on and left the focus on the
+  list, so the next letters typed nothing. They now give the focus to
+  the field. A key that is no command, such as Space on a filter, goes
+  on to the list. A click or Tab out of the field now starts the normal
+  mode, as Vim does, so the next letter is a command. Esc on a list
+  cancels the first key of a chord, as Esc in the field does, so `g`,
+  Esc, `g` no longer runs `gg`.
+
 ## 0.22.1 - 2026-12-20
 
 ### Fixed

@@ -123,6 +123,7 @@ from ish.interfaces.tui.frame import (
     WIDE,
     Framed,
     ModalInput,
+    NormalKeys,
     ResultList,
     StatusLine,
     mode_part,
@@ -243,7 +244,7 @@ def failed_text(exc: Exception) -> str:
     return text
 
 
-class TickList(SelectionList[str]):
+class TickList(NormalKeys, SelectionList[str]):
     """A selection list whose box reads ``[X]`` when ticked and ``[ ]`` when not.
 
     The list of Textual draws the same mark either way and tells the two
@@ -260,6 +261,10 @@ class TickList(SelectionList[str]):
         mark = "[X]" if option.value in self.selected else "[ ]"
         # The three cells of the box keep the style that makes a click tick.
         return Strip([Segment(mark, segments[1].style), *segments[3:]])
+
+
+class Replies(NormalKeys, VerticalScroll):
+    """The box of the questions and the replies, which a click or Tab focuses."""
 
 
 # The paragraph of Textual, which its package does not export by name.
@@ -526,7 +531,7 @@ class ChatApp(Framed[None]):
     def compose(self) -> ComposeResult:
         yield StatusLine(id="status")
         with Container(id="main"):
-            with VerticalScroll(id="messages", classes="box"):
+            with Replies(id="messages", classes="box"):
                 # At least as tall as the box, so a short chat starts at
                 # the top. The anchor of the box puts its end at the bottom.
                 yield Vertical(id="turns")

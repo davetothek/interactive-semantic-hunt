@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 from textual.containers import VerticalScroll
-from textual.widgets import Input, OptionList, Static
+from textual.widgets import Input, OptionList, SelectionList, Static
 
 from ish.domain.chunk import Chunk
 from ish.interfaces.tui.app import IshApp, ResultList
@@ -823,6 +823,256 @@ class TestEscAwayFromTheQuery:
                 return app.query_one("#question", Input).has_focus, app._exit
 
         assert run(body()) == (True, False)
+
+
+async def away(app: IshApp | ChatApp, pilot, how: str) -> None:
+    """Give the focus to a widget other than the field, as a person does."""
+    if how == "tab":
+        await pilot.press("tab")
+    elif how == "tab tab":
+        await pilot.press("tab", "tab")
+    else:
+        await pilot.click(how)
+    await pilot.pause()
+
+
+class TestTheNormalModeActsAwayFromTheField:
+    """The normal mode ignored j, k, J, K, and i once the field lost the focus.
+
+    Only the field read the keys of the normal mode. Tab or a click gave
+    the focus to the replies or a list, the normal mode stayed on, and
+    each letter did nothing there. ``i`` turned the insert mode on and
+    left the focus where it was, so the next letters typed nothing.
+    """
+
+    @pytest.mark.parametrize("width", [100, 140])
+    @pytest.mark.parametrize(
+        ("how", "focused"),
+        [
+            ("tab", "messages"),
+            ("tab tab", "sources"),
+            ("#messages", "messages"),
+            ("#sources", "sources"),
+        ],
+    )
+    def test_each_key_of_the_chat_acts(self, width: int, how: str, focused) -> None:
+        async def body():
+            app = ChatApp(vim_session())
+            async with app.run_test(size=(width, 20)) as pilot:
+                for n in range(4):
+                    await ask(app, pilot, f"question {n}?", n + 1)
+                await pilot.pause()
+                messages = app.query_one("#messages", VerticalScroll)
+                await chat_normal(app, pilot)
+                await away(app, pilot, how)
+                assert app.focused is not None
+                assert (app.focused.id, app.modes.normal) == (focused, True)
+                bottom = messages.scroll_y
+                scrolled = []
+                for key in ("k", "k", "j"):
+                    await pilot.press(key)
+                    await pilot.pause()
+                    scrolled.append(bottom - messages.scroll_y)
+                # A click on the list marks the source under it.
+                first = sources_mark(app)
+                marked = []
+                for key in ("K", "K", "J"):
+                    await pilot.press(key)
+                    await pilot.pause()
+                    marked.append(sources_mark(app))
+                return scrolled, first, marked
+
+        scrolled, first, marked = run(body())
+        assert scrolled == [1, 2, 1]
+        # The rows of the list: each question, then its one source.
+        assert first in (5, 7)
+        assert marked == [first - 2, first - 4, first - 2]
+
+    @pytest.mark.parametrize("key", ["i", "a", "/"])
+    @pytest.mark.parametrize("how", ["#messages", "#sources", "#types"])
+    def test_a_key_of_the_chat_gives_back_the_question(self, key: str, how) -> None:
+        async def body():
+            app = ChatApp(vim_session())
+            async with app.run_test(size=(100, 30)) as pilot:
+                await ask(app, pilot, "why?", 1)
+                await chat_normal(app, pilot)
+                if how == "#types":
+                    await pilot.press("ctrl+f")
+                    await pilot.pause()
+                else:
+                    await away(app, pilot, how)
+                assert app.focused is not None
+                assert app.focused.id == how[1:]
+                await pilot.press(key, "w")
+                await pilot.pause()
+                field = app.query_one("#question", Input)
+                return field.has_focus, app.modes.normal, field.value
+
+        assert run(body()) == (True, False, "w")
+
+    def test_o_of_the_chat_opens_from_the_sources(self) -> None:
+        editor = Editor()
+
+        async def body():
+            app = ChatApp(
+                vim_session(), environ={"EDITOR": "vi"}, run=editor, leave=nullcontext
+            )
+            async with app.run_test(size=(100, 30)) as pilot:
+                await ask(app, pilot, "why?", 1)
+                await chat_normal(app, pilot)
+                await away(app, pilot, "#sources")
+                await pilot.press("o")
+                await pilot.pause()
+
+        run(body())
+        assert editor.calls == [["vi", "+1", "docs/boot.md"]]
+
+    def test_a_key_that_is_no_command_goes_on_to_the_filters(self) -> None:
+        """Space ticks a filter in the normal mode too."""
+
+        async def body():
+            app = ChatApp(vim_session())
+            async with app.run_test(size=(100, 30)) as pilot:
+                types = app.query_one("#types", SelectionList)
+                await _until(lambda: types.option_count == 2)
+                await chat_normal(app, pilot)
+                await pilot.press("ctrl+f")
+                await pilot.pause()
+                assert types.has_focus
+                await pilot.press("down", "space")
+                await pilot.pause()
+                return list(types.selected), app.modes.normal
+
+        assert run(body()) == (["code"], True)
+
+    @pytest.mark.parametrize("width", [100, 140])
+    def test_each_key_of_the_picker_acts_on_the_list(self, width: int) -> None:
+        flat = Settings(tui_keymap="vim", tui_group="flat")
+        app = IshApp(FakeSession(numbered(6), settings=flat), Path("."))
+
+        async def body():
+            async with app.run_test(size=(width, 24)) as pilot:
+                await normal(app, pilot)
+                app.query_one(ResultList).focus()
+                await pilot.pause()
+                seen = []
+                for keys in (("j", "j"), ("k",), ("G",), ("g", "g")):
+                    await pilot.press(*keys)
+                    await pilot.pause()
+                    seen.append(highlighted(app))
+                await pilot.press("i", "b")
+                await pilot.pause()
+                field = app.query_one(Input)
+                return seen, field.has_focus, app.modes.normal, field.value
+
+        assert run(body()) == ([2, 1, 5, 0], True, False, "b")
+
+    def test_esc_on_a_list_cancels_a_chord(self) -> None:
+        """g, then Esc on the sources, then g ran gg."""
+
+        async def body():
+            app = ChatApp(vim_session())
+            async with app.run_test(size=(100, 20)) as pilot:
+                for n in range(4):
+                    await ask(app, pilot, f"question {n}?", n + 1)
+                await pilot.pause()
+                messages = app.query_one("#messages", VerticalScroll)
+                await chat_normal(app, pilot)
+                await away(app, pilot, "#sources")
+                bottom = messages.scroll_y
+                await pilot.press("g", "escape", "g")
+                await pilot.pause()
+                field = app.query_one("#question", Input)
+                return bottom - messages.scroll_y, app.modes.pending, field.has_focus
+
+        assert run(body()) == (0, "g", True)
+
+
+class TestTheFocusOutOfTheFieldStartsTheNormalMode:
+    """Tab or a click out of the field left the window in the insert mode.
+
+    The focus was on a list or the replies, where no key types, and the
+    insert mode read no command, so each letter did nothing. Vim leaves
+    the insert mode when the person leaves the text.
+    """
+
+    @pytest.mark.parametrize("how", ["tab", "tab tab", "#messages", "#sources"])
+    def test_the_chat(self, how: str) -> None:
+        async def body():
+            app = ChatApp(vim_session())
+            async with app.run_test(size=(100, 20)) as pilot:
+                for n in range(4):
+                    await ask(app, pilot, f"question {n}?", n + 1)
+                await pilot.pause()
+                messages = app.query_one("#messages", VerticalScroll)
+                assert not app.modes.normal
+                await away(app, pilot, how)
+                seen = [app.modes.normal, prompt_of(app)]
+                bottom = messages.scroll_y
+                await pilot.press("k")
+                await pilot.pause()
+                seen.append(bottom - messages.scroll_y)
+                await pilot.press("i", "x")
+                await pilot.pause()
+                field = app.query_one("#question", Input)
+                return [*seen, app.modes.normal, field.has_focus, field.value]
+
+        assert run(body()) == [True, "❮", 1, False, True, "x"]
+
+    def test_the_picker(self) -> None:
+        app = vim_picker(numbered(6))
+
+        async def body():
+            async with app.run_test(size=(100, 24)) as pilot:
+                await _ready(app, pilot)
+                assert not app.modes.normal
+                await pilot.click(ResultList)
+                await pilot.pause()
+                seen = [
+                    app.modes.normal,
+                    prompt_of(app),
+                    "-- NORMAL --" in status_text(app),
+                ]
+                await pilot.press("a", "b")
+                await pilot.pause()
+                field = app.query_one(Input)
+                return [*seen, app.modes.normal, field.value]
+
+        assert run(body()) == [True, "❮", True, False, "b"]
+
+    def test_the_standard_keymap_keeps_its_one_mode(self) -> None:
+        async def body():
+            app = ChatApp(Session())
+            async with app.run_test(size=(100, 30)) as pilot:
+                await ask(app, pilot, "why?", 1)
+                await away(app, pilot, "#sources")
+                return app.modes.normal
+
+        assert run(body()) is False
+
+    def test_a_focus_back_on_the_field_keeps_the_insert_mode(self) -> None:
+        """The field can take the focus back before the window decides."""
+
+        async def body():
+            app = ChatApp(vim_session())
+            async with app.run_test(size=(100, 30)) as pilot:
+                await pilot.pause()
+                app._left_the_field()
+                return app.modes.normal
+
+        assert run(body()) is False
+
+    def test_a_screen_of_f1_keeps_the_insert_mode(self) -> None:
+        async def body():
+            app = ChatApp(vim_session())
+            async with app.run_test(size=(100, 30)) as pilot:
+                await pilot.press("f1")
+                await pilot.pause()
+                await pilot.press("escape")
+                await pilot.pause()
+                return app.modes.normal, app.query_one("#question", Input).has_focus
+
+        assert run(body()) == (False, True)
 
 
 class TestTheViewOfThePreview:
