@@ -2,7 +2,7 @@
 
 import logging
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from ish.application.index import Index, window_digests
@@ -30,18 +30,25 @@ class Search:
         index: Index | None = None,
         hybrid: bool = True,
         keep: ResultFilter = None,
+        scope: Callable[[Path], bool] | None = None,
     ) -> None:
         """Search what *reader* holds, refreshed by *index* when there is one.
 
         A search over several indexes at once has no index of its own to
         refresh: choosing one to write to would be wrong, so it reads
         what is stored.
+
+        *keep* is the filter of a call that gives none. *scope* tells
+        each path that a read may give, such as the paths under the tree
+        when the index of a tree above it holds more. The scope holds
+        for every read, whatever filter a call gives.
         """
         self._embedder = embedder
         self._reader = reader
         self._index = index
         self._hybrid = hybrid
         self._keep = keep
+        self._scope = scope
 
     def close(self) -> None:
         """Release the store."""
@@ -71,7 +78,11 @@ class Search:
         return held
 
     def held(self) -> int:
-        """Return how many chunks the reader holds now, without refreshing."""
+        """Return how many chunks the reader holds now, without refreshing.
+
+        Count what the store holds, the scope aside. A count is cheap,
+        and a client asks for one on each poll.
+        """
         return self._reader.count()
 
     def warm(self) -> None:
@@ -89,8 +100,10 @@ class Search:
             log.info("Cannot warm the backend: %s", exc)
 
     def indexed_paths(self) -> Sequence[Path]:
-        """Return every file the store has read, chunks or none."""
-        return self._reader.indexed_paths()
+        """Return every file in the scope that the store has read, chunks or none."""
+        paths = self._reader.indexed_paths()
+        scope = self._scope
+        return paths if scope is None else [path for path in paths if scope(path)]
 
     def all_chunks(self, keep: ResultFilter = None) -> list[Chunk]:
         """Return the chunks the store holds, for a plain listing.
@@ -98,7 +111,7 @@ class Search:
         Apply the same result filter a search would, so the listing and
         the search agree on what is in view.
         """
-        chosen = keep or self._keep
+        chosen = self._narrowed(keep)
         chunks = self._reader.chunks()
         if chosen is None:
             return list(chunks)
@@ -149,8 +162,23 @@ class Search:
             query_vector,
             query if use_hybrid else "",
             limit=limit,
-            keep=keep or self._keep,
+            keep=self._narrowed(keep),
         )
+
+    def _narrowed(self, keep: ResultFilter) -> ResultFilter:
+        """Return the filter of one read: *keep*, or the default, inside the scope.
+
+        A filter of a call takes the place of the default filter, which
+        holds the filters of the configuration. It never takes the place
+        of the scope.
+        """
+        chosen = keep or self._keep
+        scope = self._scope
+        if scope is None:
+            return chosen
+        if chosen is None:
+            return lambda chunk: scope(chunk.path)
+        return lambda chunk: scope(chunk.path) and chosen(chunk)
 
 
 def _cosine(a: Sequence[float], b: Sequence[float]) -> float:

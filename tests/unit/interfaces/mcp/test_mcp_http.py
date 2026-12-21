@@ -2,6 +2,7 @@
 
 import json
 import logging
+import os
 import threading
 import urllib.error
 import urllib.request
@@ -416,8 +417,8 @@ class TestSourcesOverHttp:
             git=False,
             cache_dir=str(tmp_path_factory.mktemp("idx")),
         )
-        tools = server_module.IshTools(settings, tmp_path)
-        made = Running(tools.tools(over_http=True))
+        tools = server_module.IshTools(settings, tmp_path, over_http=True)
+        made = Running(tools.tools())
         yield made
         made.close()
         tools.close()
@@ -464,8 +465,8 @@ class TestNoAskOverHttp:
         monkeypatch.setattr(bootstrap, "build_language_model", refuse)
         monkeypatch.setattr(bootstrap, "build_reranker", refuse)
         settings = replace(Settings(), no_cache=True, git=False)
-        tools = server_module.IshTools(settings, tmp_path)
-        made = Running(tools.tools(over_http=True))
+        tools = server_module.IshTools(settings, tmp_path, over_http=True)
+        made = Running(tools.tools())
         message = {
             "jsonrpc": "2.0",
             "id": 1,
@@ -481,6 +482,485 @@ class TestNoAskOverHttp:
         assert reply is not None
         assert reply["result"]["isError"] is True
         assert reply["result"]["content"][0]["text"] == "Unknown tool: ask"
+
+
+def call_tool(running: Running, name: str, arguments: dict) -> tuple[bool, str]:
+    """Call tool *name* over HTTP, and return whether it failed and its text."""
+    status, reply = running.post(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": name, "arguments": arguments},
+        }
+    )
+    assert status == 200
+    assert reply is not None
+    return reply["result"]["isError"], reply["result"]["content"][0]["text"]
+
+
+class TestAPathOutsideTheServedTreesIsRefused:
+    """A server over HTTP read any directory of its disk that a call named.
+
+    A signed-in client gave a ``path`` out of the tree. ``refresh_index``
+    built an index of it, and ``sources`` gave the text of its chunks.
+    Each tool over HTTP now reads only the tree of the server and the
+    places and trees of its ``sources`` option. The server on stdio is
+    local to its user, and takes any path.
+    """
+
+    # One call of each tool over HTTP that takes a path, without the path.
+    CALLS = {
+        "search_code": {"query": "watchdog"},
+        "list_chunks": {},
+        "list": {"kind": "sources"},
+        "index_status": {},
+        "refresh_index": {},
+        "complete_filter": {"query": "ty"},
+        "about": {},
+        "sources": {"query": "watchdog"},
+    }
+
+    @pytest.fixture()
+    def world(self, tmp_path, monkeypatch):
+        from tests.unit.interfaces.tree_world import make_folders
+
+        made = make_folders(tmp_path, monkeypatch, place=True)
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        (outside / "secret.md").write_text("# Secret\n\nThe watchdog key.\n")
+        (made.project / "linked").symlink_to(outside)
+        (made.project / "alias").symlink_to(made.project / "a")
+        # A server runs in the tree it serves.
+        monkeypatch.chdir(made.project)
+        return made
+
+    @pytest.fixture()
+    def tools(self, world) -> Iterator[server_module.IshTools]:
+        made = server_module.IshTools(world.settings, world.project, over_http=True)
+        yield made
+        made.close()
+
+    @pytest.fixture()
+    def served(self, tools) -> Iterator[Running]:
+        made = Running(tools.tools())
+        yield made
+        made.close()
+
+    @staticmethod
+    def outside_paths(world) -> list[str]:
+        """Return paths out of the served trees: links, dots, and whole paths."""
+        from ish import bootstrap
+
+        top = world.project.parent.resolve()
+        mount = world.base / "hwe" / "fw"
+        # A path under a tree on a server, with dots up to the outside.
+        ups = "/".join([".."] * len(mount.relative_to(top).parts))
+        return [
+            str(top / "outside"),
+            str(top / "outside" / "secret.md"),
+            str(top / "nowhere"),
+            "../outside",
+            str(world.project / ".." / "outside"),
+            "a/../../outside",
+            "linked",
+            "linked/secret.md",
+            str(world.project / "linked"),
+            "hwe/local/../outside",
+            f"hwe/fw/{ups}/outside",
+            str(mount / ups / "outside"),
+            str(bootstrap.index_dir(world.settings)),
+            "~",
+            "/",
+        ]
+
+    def test_each_tool_that_takes_a_path_is_checked(self, tools) -> None:
+        offered = tools.tools()
+        taking = {t.name for t in offered if "path" in t.schema["properties"]}
+        assert taking == set(self.CALLS)
+
+    @pytest.mark.parametrize("name", list(CALLS))
+    def test_a_path_out_of_the_trees_is_refused(self, served, world, name) -> None:
+        for path in self.outside_paths(world):
+            arguments = {**self.CALLS[name], "path": path}
+            failed, text = call_tool(served, name, arguments)
+            assert failed, (name, path, text)
+            assert text == server_module.not_served(path)
+
+    @pytest.mark.skipif(
+        getattr(os, "geteuid", lambda: 1)() == 0,
+        reason="root reads a directory of mode 000",
+    )
+    def test_a_path_the_disk_cannot_read_gets_the_same_text(
+        self, served, world
+    ) -> None:
+        """The disk gave its own error text, which named what it found.
+
+        Below a directory nobody may read, ``exists()`` raises on Python
+        3.12 and 3.13. A NUL, a name that is too long, and a loop of
+        links give errors of their own.
+        """
+        locked = world.project / "locked"
+        (locked / "inner").mkdir(parents=True)
+        (world.project / "loop").symlink_to(world.project / "loop")
+        outside = world.project.parent / "outside"
+        (outside / "shut" / "inner").mkdir(parents=True)
+        paths = [
+            "locked/inner",
+            "locked/nothere",
+            str(outside / "shut" / "inner"),
+            "a\0b",
+            "x" * 5000,
+            "loop",
+            "loop/a",
+        ]
+        locked.chmod(0o000)
+        (outside / "shut").chmod(0o000)
+        try:
+            for path in paths:
+                failed, text = call_tool(served, "index_status", {"path": path})
+                assert failed, path
+                assert text == server_module.not_served(path)
+        finally:
+            locked.chmod(0o755)
+            (outside / "shut").chmod(0o755)
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            PermissionError(13, "Permission denied", "/srv/hidden"),
+            ValueError("embedded null byte"),
+            RuntimeError("Symlink loop from '/srv/loop'"),
+        ],
+    )
+    def test_an_error_of_the_disk_gets_the_same_text(
+        self, served, monkeypatch, error
+    ) -> None:
+        """Each Python names its own errors. None of their text reaches a client."""
+        from ish import bootstrap
+
+        def fails(*_args, **_kwargs):
+            raise error
+
+        monkeypatch.setattr(bootstrap, "locate", fails)
+        failed, text = call_tool(served, "index_status", {"path": "a"})
+        assert failed
+        assert text == server_module.not_served("a")
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            OSError("Cannot read /srv/private/index.sqlite"),
+            KeyError("/srv/private"),
+        ],
+    )
+    def test_an_error_of_the_server_names_nothing_of_it(
+        self, served, world, monkeypatch, caplog, error
+    ) -> None:
+        """The text of an error named a file or a host of the server.
+
+        A client over HTTP reads the text of a refusal, a ValueError, and
+        one text for any other error. The log holds the error.
+        """
+
+        def fails(self):
+            raise error
+
+        monkeypatch.setattr(server_module.Ish, "status", fails)
+        with caplog.at_level(logging.ERROR, logger="ish.mcp"):
+            failed, text = call_tool(served, "index_status", {})
+        assert failed
+        assert text == server_module.NOT_ANSWERED
+        assert "/srv/private" in caplog.text
+
+    def test_the_server_on_stdio_gives_the_text_of_an_error(
+        self, world, monkeypatch
+    ) -> None:
+        def fails(self):
+            raise OSError("Cannot read /srv/private/index.sqlite")
+
+        monkeypatch.setattr(server_module.Ish, "status", fails)
+        tools = server_module.IshTools(world.settings, world.project)
+        status = next(t for t in tools.tools() if t.name == "index_status")
+        try:
+            with pytest.raises(OSError, match="/srv/private"):
+                status.handler({})
+        finally:
+            tools.close()
+
+    def test_a_refused_refresh_creates_no_index(self, served, world) -> None:
+        from ish import bootstrap
+
+        data = bootstrap.index_dir(world.settings)
+        before = sorted(data.rglob("*"))
+        for path in self.outside_paths(world):
+            failed, _text = call_tool(served, "refresh_index", {"path": path})
+            assert failed, path
+        assert sorted(data.rglob("*")) == before
+        outside = world.project.parent.resolve() / "outside"
+        trees = [entry.tree for entry in bootstrap.catalog(world.settings).entries()]
+        assert not [tree for tree in trees if tree.is_relative_to(outside)]
+
+    @pytest.mark.parametrize(
+        ("path", "found"),
+        [
+            (None, "one.py"),
+            ("a", "one.py"),
+            ("alias", "one.py"),
+            ("hwe/fw", "fw.py"),
+            ("hwe", "hwe_spec.md"),
+            ("hwe/local", "local.py"),
+            ("sys/specs", "sys_spec.md"),
+        ],
+    )
+    def test_a_path_in_the_tree_or_a_source_is_read(
+        self, served, world, path, found
+    ) -> None:
+        arguments = {"query": "watchdog", "limit": 50}
+        if path is not None:
+            arguments["path"] = path
+        failed, text = call_tool(served, "search_code", arguments)
+        assert not failed, text
+        assert found in text
+        failed, text = call_tool(served, "sources", arguments)
+        assert not failed, text
+        assert "secret.md" not in text
+
+    def test_a_place_by_its_whole_path_is_read(self, served, world) -> None:
+        arguments = {"query": "watchdog", "path": str(world.place)}
+        failed, text = call_tool(served, "search_code", arguments)
+        assert not failed, text
+        assert "local.py" in text
+
+    def test_a_refresh_of_a_path_in_the_tree_runs(self, served, world) -> None:
+        failed, text = call_tool(served, "refresh_index", {"path": "a"})
+        assert not failed, text
+        assert "in the background" in text
+
+    def test_the_server_on_stdio_takes_any_path(self, world) -> None:
+        tools = server_module.IshTools(world.settings, world.project)
+        try:
+            offered = {t.name: t.handler for t in tools.tools()}
+            outside = world.project.parent / "outside"
+            assert "secret.md" in offered["list_chunks"]({"path": str(outside)})
+            status = offered["index_status"]({"path": "linked"})
+        finally:
+            tools.close()
+        assert f"Index for {outside.resolve()}" in status
+
+
+class TestAnIndexAboveTheServedTreeStaysOutOfAReply:
+    """A filter of a call gave the chunks of the tree above the served tree.
+
+    The catalog held an index of a parent of the tree. A search of the
+    tree reads that index, narrowed to the tree. A call with a filter,
+    or a server with ``hidden_types``, took the narrowing away. The scope
+    of the search now holds under every filter, and the gate of the
+    server drops each chunk out of the served trees.
+    """
+
+    # A word that only the file out of the served tree holds.
+    MARK = "PARENT_MARK"
+
+    @pytest.fixture()
+    def tree(self, tmp_path, monkeypatch):
+        from ish import bootstrap
+        from ish.settings import Settings
+
+        monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+        embedder = TestSourcesOverHttp.Embedder()
+        monkeypatch.setattr(bootstrap, "build_embedder", lambda settings: embedder)
+        parent = tmp_path / "parent"
+        (parent / "proj" / "a").mkdir(parents=True)
+        (parent / "proj" / "a" / "one.py").write_text("def watchdog():\n    pass\n")
+        (parent / "private").mkdir()
+        (parent / "private" / "secret.md").write_text(
+            f"# Secret\n\nThe watchdog {self.MARK}.\n"
+        )
+        bootstrap.refresh_indexes(Settings(git=False), parent, create=True)
+        monkeypatch.chdir(parent / "proj")
+        return (parent / "proj").resolve()
+
+    @staticmethod
+    def serve(tree, **options):
+        from ish.settings import Settings
+
+        settings = Settings(git=False, path_labels=("notes=**",), **options)
+        tools = server_module.IshTools(settings, tree, over_http=True)
+        return tools, Running(tools.tools())
+
+    @pytest.mark.parametrize("hidden", [(), ("test",)])
+    @pytest.mark.parametrize(
+        ("name", "arguments"),
+        [
+            ("sources", {"query": "watchdog"}),
+            ("sources", {"query": "watchdog", "under": "."}),
+            ("sources", {"query": "watchdog", "lang": ["markdown"]}),
+            ("sources", {"query": "watchdog", "type": ["doc"]}),
+            ("sources", {"query": "watchdog", "label": ["notes"]}),
+            ("search_code", {"query": "watchdog", "format": "text"}),
+            ("search_code", {"query": "watchdog", "lang": ["markdown"]}),
+            ("list", {"kind": "types", "under": "."}),
+            ("list", {"kind": "labels", "label": ["notes"]}),
+            ("about", {}),
+            ("index_status", {}),
+        ],
+    )
+    def test_no_reply_holds_the_tree_above(self, tree, hidden, name, arguments) -> None:
+        tools, running = self.serve(tree, hidden_types=hidden)
+        try:
+            failed, text = call_tool(running, name, arguments)
+        finally:
+            running.close()
+            tools.close()
+        assert not failed, text
+        assert self.MARK not in text
+        assert "secret.md" not in text
+        assert "private" not in text
+
+    def test_each_count_is_of_the_tree_alone(self, tree) -> None:
+        tools, running = self.serve(tree)
+        try:
+            about = json.loads(call_tool(running, "about", {})[1])
+            listed = json.loads(call_tool(running, "list", {"kind": "types"})[1])
+            status = call_tool(running, "index_status", {})[1]
+        finally:
+            running.close()
+            tools.close()
+        assert about["chunks"] == 1
+        assert about["types"] == {"code": 1}
+        assert {e["name"]: e["chunks"] for e in listed["entries"]}["doc"] == 0
+        assert "  chunks   : 1\n" in status
+        assert "  files    : 1 with chunks, 0 with none\n" in status
+
+    def test_an_ish_serve_of_the_tree_above_is_not_named(self, tree) -> None:
+        import time
+
+        from ish import bootstrap
+        from ish.interfaces import heartbeat
+
+        tools, running = self.serve(tree)
+        parent = tree.parent
+        status = heartbeat.Status(
+            tree=parent,
+            pid=4242,
+            updated=time.time(),
+            refreshing="Refreshing 1 of 2: parent, Reading 3 of 9 files",
+            last_finished=100.0,
+            index=bootstrap.index_dir(tools._settings).resolve(),
+            step_tree=parent,
+        )
+        heartbeat.write(heartbeat.status_for(parent), status)
+        try:
+            shown = call_tool(running, "index_status", {})[1]
+            asked = call_tool(running, "refresh_index", {})[1]
+        finally:
+            running.close()
+            tools.close()
+        assert "  kept by  : ish-serve 4242 for its tree\n" in shown
+        assert (
+            "  refreshing: Refreshing 1 of 2: its tree, Reading 3 of 9 files\n" in shown
+        )
+        assert asked == "Asked ish-serve to refresh its tree in the background."
+
+
+class TestALinkOutOfTheServedTreeStaysOutOfAReply:
+    """A link to a file outside the tree gave that file over HTTP.
+
+    The scan of a tree follows a link to a file, so the index of the
+    tree holds the text of the file it points to. A server over HTTP
+    gave that text through its tree. The gate now drops each chunk whose
+    path resolves out of the served trees, and each directory of a link
+    that points out. The index stays as the scan made it.
+    """
+
+    # A word that only the file out of the served tree holds.
+    MARK = "OUTSIDE_MARK"
+
+    @pytest.fixture()
+    def world(self, tmp_path, monkeypatch):
+        from ish import bootstrap
+        from tests.unit.interfaces.tree_world import make_folders
+
+        made = make_folders(tmp_path, monkeypatch, place=True)
+        outside = tmp_path / "outside"
+        (outside / "deeper").mkdir(parents=True)
+        (outside / "secret.md").write_text(f"# Secret\n\nThe watchdog {self.MARK}.\n")
+        (made.project / "filelink.md").symlink_to(outside / "secret.md")
+        (made.project / "dirlink").symlink_to(outside)
+        bootstrap.refresh_indexes(made.settings, made.project, create=True)
+        monkeypatch.chdir(made.project)
+        return made
+
+    @pytest.fixture()
+    def served(self, world) -> Iterator[Running]:
+        tools = server_module.IshTools(world.settings, world.project, over_http=True)
+        made = Running(tools.tools())
+        yield made
+        made.close()
+        tools.close()
+
+    @pytest.fixture()
+    def local(self, world) -> Iterator[server_module.IshTools]:
+        made = server_module.IshTools(world.settings, world.project)
+        yield made
+        made.close()
+
+    def test_the_index_holds_the_file_of_the_link(self, local) -> None:
+        """The scan stays as it is: a local search reads the link."""
+        found = local.search({"query": "watchdog", "format": "text", "limit": 50})
+        assert self.MARK in found
+
+    @pytest.mark.parametrize(
+        ("name", "arguments"),
+        [
+            ("search_code", {"query": "watchdog", "format": "text", "limit": 50}),
+            ("sources", {"query": "watchdog", "limit": 50}),
+            ("list_chunks", {"format": "text"}),
+            ("list", {"kind": "types"}),
+            ("list", {"kind": "sources"}),
+            ("about", {}),
+            ("index_status", {}),
+        ],
+    )
+    def test_no_reply_holds_the_file_of_the_link(self, served, name, arguments) -> None:
+        failed, text = call_tool(served, name, arguments)
+        assert not failed, text
+        assert self.MARK not in text
+        assert "filelink" not in text
+
+    def test_each_count_leaves_the_link_out(self, served, local) -> None:
+        held = json.loads(local.about({}))["here"]["chunks"]
+        about = json.loads(call_tool(served, "about", {})[1])
+        assert about["chunks"] == held - 1
+        status = call_tool(served, "index_status", {})[1]
+        assert f"  chunks   : {held - 1}\n" in status
+
+    def test_a_directory_of_a_link_out_is_not_offered(self, served, local) -> None:
+        asked = {"query": "under:/"}
+        here = json.loads(local.complete_filter(asked))["candidates"]
+        assert {"/dirlink/", "/dirlink/deeper/"} <= set(here)
+        failed, text = call_tool(served, "complete_filter", asked)
+        assert not failed, text
+        assert "dirlink" not in text
+
+    def test_about_names_no_place_of_a_source(self, served, local, world) -> None:
+        """about over HTTP sent where each source is, as list did before."""
+        here = json.loads(local.about({}))["here"]["sources"]
+        assert all("where" in source for source in here)
+        failed, text = call_tool(served, "about", {})
+        assert not failed, text
+        sources = json.loads(text)["sources"]
+        assert {source["name"] for source in sources} == {s["name"] for s in here}
+        assert all("where" not in source for source in sources)
+        assert "svn.example.invalid" not in text
+        assert str(world.place) not in text
+
+    def test_the_status_names_no_file_of_the_server(self, served, local) -> None:
+        assert "  file     :" in local.index_status({})
+        status = call_tool(served, "index_status", {})[1]
+        assert "  file     :" not in status
+        assert "  index    :" not in status
 
 
 PASSWORD = "hunter2-EXAMPLE"

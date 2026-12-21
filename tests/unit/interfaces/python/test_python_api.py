@@ -1493,6 +1493,53 @@ class TestLabels:
             assert {c.path.name for c, _score in hits} == {"sys_spec.md"}
 
 
+class TestAFilterOfACallReadsInsideTheTree:
+    """A filter of a call read the whole tree of an index above the tree.
+
+    A search of a tree that the index of a tree above it holds reads that
+    index, narrowed to the tree. A call with ``lang``, ``under``,
+    ``type``, or ``label``, or a session with ``hidden_types``, took the
+    narrowing away, and gave the chunks of the whole tree above.
+    """
+
+    @pytest.fixture()
+    def tree(self, tmp_path: Path, monkeypatch, offline) -> Path:
+        monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+        parent = tmp_path / "parent"
+        (parent / "proj" / "a").mkdir(parents=True)
+        (parent / "proj" / "a" / "one.py").write_text("def watchdog():\n    pass\n")
+        (parent / "private").mkdir()
+        (parent / "private" / "secret.md").write_text("# Secret\n\nThe watchdog.\n")
+        bootstrap.refresh_indexes(Settings(git=False), parent, create=True)
+        return (parent / "proj").resolve()
+
+    @pytest.mark.parametrize(
+        "filters",
+        [
+            {},
+            {"lang": ["markdown"]},
+            {"under": "."},
+            {"type": ["doc"]},
+            {"label": ["notes"]},
+        ],
+    )
+    def test_a_filter_reads_the_tree_alone(self, tree, filters) -> None:
+        settings = Settings(git=False, path_labels=("notes=**",))
+        with Ish(tree, settings=settings) as session:
+            found = session.search("watchdog", limit=20, **filters)
+            listed = session.chunks(**filters)
+        paths = {c.path for c, _ in found} | {c.path for c in listed}
+        assert all(tree in path.parents for path in paths)
+
+    def test_hidden_types_read_the_tree_alone(self, tree) -> None:
+        settings = Settings(git=False, hidden_types=("test",))
+        with Ish(tree, settings=settings) as session:
+            found = session.search("watchdog", limit=20)
+            status = session.status()
+        assert [c.path for c, _ in found] == [tree / "a" / "one.py"]
+        assert (status["chunks"], status["files"], status["empty_files"]) == (1, 1, 0)
+
+
 class TestASourceIndexedAfterTheFirstSearch:
     """Verify a session reads an index another process made after it opened.
 

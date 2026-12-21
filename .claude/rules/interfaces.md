@@ -357,6 +357,37 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   text, and the server builds no language model. A transport in
   `interfaces/mcp/transport.py` frames messages and nothing else, so a new
   one changes no tool. A REST API stays out.
+- `IshTools` takes its transport when it is built, as `over_http`, so
+  each tool it offers follows the rules of that transport.
+- Over HTTP, a tool reads a `path` only in what the server serves: the
+  tree it runs in, and each place and tree of its `sources` option.
+  `served()` of `application/files.py` decides, after it resolves each
+  `..` and each link. `IshTools._resolve()` asks it through
+  `bootstrap.locate()` with `within`, which calls `find_served()`. It
+  asks `served()` before the disk, so a refused path costs the same
+  work whether it exists or not. It refuses every other path with one
+  text, whatever error the disk gives, and expands no `~`. A refused
+  path opens no session and builds no index.
+- Over HTTP, `Served` of `application/files.py` is the one gate of what
+  a reply holds. `bootstrap.build_served()` builds it, and each session
+  of the server reads through it: the scope of its search, its scan,
+  and the directories that `complete_filter` offers. The path of each
+  chunk in a reply passes the gate, and each count counts only such
+  chunks. A reply names the index file, or the tree of an `ish-serve`
+  in its kept line and its step, only when the gate passes it. `about`
+  and `list` leave out where each source is.
+- The gate gives the answer of `served()`, and decides a path in a
+  served tree from its parts and the links of each directory. A
+  junction of Windows is a link to the gate. It resolves a path with a
+  link or a `..` on the way, and a path outside every tree. It keeps an
+  answer from call to call while the stamp of each directory stays:
+  device, inode, mtime, and ctime. It reads a directory again in each
+  call for 2 s after its ctime. Any user can set an mtime back, and no
+  user can set a ctime back.
+- Over HTTP, a failed call gives the client the text of a `ValueError`,
+  which is how a tool refuses a call. Any other error gives
+  `NOT_ANSWERED`, and the log of the server holds the error.
+- The server on stdio takes any path, and reads through no gate.
 
 - `chat` is one turn of the `Chat` use case in a call, on a server on
   stdio alone. `interfaces/mcp/chats.py` holds the chats of a host by

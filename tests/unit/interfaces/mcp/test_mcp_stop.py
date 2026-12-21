@@ -48,10 +48,10 @@ def answer(_arguments):
 
 
 class Tools:
-    def __init__(self, settings, root):
+    def __init__(self, settings, root, over_http=False):
         pass
 
-    def tools(self, over_http=False):
+    def tools(self):
         return [Tool("answer", "Run a model.", {}, answer)]
 
     def warm_reader(self):
