@@ -76,6 +76,45 @@ class TestAProgramInTheWorkingDirectory:
         assert programs.started(["git", "status"]) == [str(wanted), "status"]
 
 
+class TestAProgramOfTheSystemDirectory:
+    """Windows looks there with no help from ``PATH``.
+
+    A ``PATH`` can name that directory with a variable that nothing
+    expanded, and ``clip`` and ``schtasks`` live there.
+    """
+
+    UNEXPANDED = r"%SystemRoot%\system32"
+
+    def test_windows_starts_it_after_the_programs_of_path(
+        self, monkeypatch, windows_tree: Path, tmp_path: Path, marker
+    ) -> None:
+        program(windows_tree, "clip.exe", marker)
+        root = tmp_path / "Windows"
+        root.mkdir()
+        wanted = program(root / "System32", "clip.exe", marker)
+        monkeypatch.setenv("SYSTEMROOT", str(root))
+        monkeypatch.setenv("PATH", self.UNEXPANDED)
+        assert programs.find("clip") == str(wanted)
+        assert programs.started(["clip"]) == [str(wanted)]
+
+        first = program(tmp_path / "programs", "clip.exe", marker)
+        monkeypatch.setenv(
+            "PATH", os.pathsep.join([self.UNEXPANDED, str(first.parent)])
+        )
+        assert programs.find("clip") == str(first)
+
+    @pytest.mark.parametrize("root", [None, "", "."])
+    def test_windows_takes_no_such_directory_of_the_tree(
+        self, monkeypatch, windows_tree: Path, marker, root: str | None
+    ) -> None:
+        program(windows_tree / "System32", "clip.exe", marker)
+        if root is None:
+            monkeypatch.delenv("SYSTEMROOT", raising=False)
+        else:
+            monkeypatch.setenv("SYSTEMROOT", root)
+        assert programs.find("clip") is None
+
+
 class TestAProgramOfPath:
     def test_windows_starts_no_command_file_for_a_name(
         self, monkeypatch, windows_tree: Path, tmp_path: Path, marker
