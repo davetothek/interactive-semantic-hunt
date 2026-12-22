@@ -14,6 +14,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   the system opener, as the links of an answer do. It opened the file in
   a buffer, as text. A text file still opens at its line, and the
   splits, tabs, quickfix, and multi-select of fzf-lua still work.
+- One file that ish cannot read or decode no longer makes each refresh
+  read and write the whole index again after a release that changes how
+  ish divides files. The refresh asks about that file alone.
 
 ## 0.23.0 - 2026-12-22
 

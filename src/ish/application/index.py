@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ish.application.ports.embedder import Embedder
-from ish.application.ports.vector_store import STALE, VectorStore
+from ish.application.ports.vector_store import VectorStore
 from ish.application.progress import (
     DISCOVER,
     EMBED,
@@ -195,8 +195,10 @@ class Index:
         A rebuild, or a new chunking stamp, reads every file again. Each
         file keeps its rows until its new rows are ready, so a search
         during the pass finds every file, in the old division or the
-        new. Record the stamp only when every file was read, so a pass
-        that stops starts again on the next refresh.
+        new. Record the stamp when the pass reaches its end, so a pass
+        that stops starts again on the next refresh. A file that nobody
+        could read, decode, or parse here does not stop the pass. It
+        stays stale on its own, and the next refresh asks about it alone.
 
         Drop the files that are gone only after the new rows are written.
         A moved file then stays at its old place until its new place is
@@ -223,16 +225,18 @@ class Index:
 
         parsed, embedded = self._reindex(stale, found)
         removed = self._prune(found, stored, root)
-        # A file whose parser cannot run here now stays stale on its own
-        # and is read on a later refresh. It must not hold the stamp
-        # back, or every refresh reads every file again.
-        waiting = [path for path in stale if self._scanner.deferred(path)]
-        # A waiting file that an earlier pass stored keeps its chunks, but
-        # not its stamp: under the new stamp it would never be stale again,
-        # and its chunks would stay those of the old division.
-        held = [p for p in waiting if p in stored and stored[p] != STALE]
+        # A file with no parse result stays stale on its own and is read
+        # on a later refresh. It must not hold the stamp back, or every
+        # refresh reads every file again.
+        waiting = [path for path in stale if path not in parsed]
+        # A waiting file whose stored stamp equals the stamp the scan found
+        # keeps its chunks but not its stamp: under the new stamp it would
+        # never be stale again, and its chunks would stay those of the old
+        # division. Any other waiting file is stale already. Leave it, so
+        # a file of a server keeps the version its chunks were read at.
+        held = [p for p in waiting if stored.get(p) == found[p]]
         self._store.forget_stamps(held)
-        self._finish_pass(every and len(parsed) + len(waiting) == len(stale))
+        self._finish_pass(every)
         return self._told(
             root,
             IndexStats(
@@ -283,7 +287,7 @@ class Index:
         return True
 
     def _finish_pass(self, done: bool) -> None:
-        """Record that every file was read again, when *done*."""
+        """Record that a pass over every file reached its end, when *done*."""
         if not done:
             return
         self._rebuild = False
