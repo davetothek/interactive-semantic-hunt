@@ -1434,7 +1434,7 @@ requires-dist = [
     { name = "pywebview", extras = ["qt"], marker = "extra == 'gui-qt'", specifier = ">=5.0" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "rich", specifier = ">=13.3.3" },
-    { name = "sentence-transformers", marker = "extra == 'st'" },
+    { name = "sentence-transformers", marker = "extra == 'st'", specifier = ">=6.0" },
     { name = "textual", specifier = ">=0.70.0" },
     { name = "tomlkit", specifier = ">=0.13" },
     { name = "torch", marker = "extra == 'pdf'", index = "https://download.pytorch.org/whl/cpu", conflict = { package = "interactive-semantic-hunt", extra = "pdf" } },

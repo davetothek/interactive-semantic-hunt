@@ -71,6 +71,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   add` copied the list to your config file. ish now ignores `serve_trees`,
   `ollama_pull`, `check_updates`, and `plugins` in a file of a tree. When
   a repository of yours sets one, move it to `~/.config/ish/config.toml`.
+- A config file in a tree could name a folder of the tree as the model of
+  the `st` backend, and sentence-transformers before 6.0 ran the code in
+  that folder. The `st` extra now asks for 6.0 or newer.
 - A config file in a tree could give the links of an answer any scheme,
   through `link_base`. ish now takes only an `http` or `https` address
   from a file of a tree, and ignores any other with a warning.
