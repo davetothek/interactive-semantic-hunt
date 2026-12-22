@@ -11,6 +11,7 @@ from ish.domain.text import (
     fenced_lines,
     fences,
     split_lines,
+    storable,
 )
 
 
@@ -100,6 +101,20 @@ class TestCheckEncodings:
     def test_names_an_unknown_encoding(self) -> None:
         with pytest.raises(ValueError, match="'shift-jiss'"):
             check_encodings(["cp1252", "shift-jiss"])
+
+
+class TestStorable:
+    """Verify each text that ish keeps is one that UTF-8 can hold."""
+
+    def test_a_text_of_whole_characters_is_the_same_object(self) -> None:
+        text = "caf\xe9 \N{ROCKET}"
+        assert storable(text) is text
+
+    def test_the_two_halves_of_a_character_join(self) -> None:
+        assert storable("go \ud83d\ude80 now") == "go \N{ROCKET} now"
+
+    def test_a_half_with_no_partner_is_marked(self) -> None:
+        assert storable("go \ud83d now") == "go \N{REPLACEMENT CHARACTER} now"
 
 
 class TestSplitLines:

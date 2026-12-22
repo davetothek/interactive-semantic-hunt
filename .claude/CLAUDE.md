@@ -416,6 +416,12 @@ something broke. This is that record, so a rule is never argued from taste.
   run with 0 chunks, and each later query of the tree failed. With each
   error counted as one file that does not parse: 6 chunks of the 6 good
   files, one warning with the count of 9, and the next refresh parses 0.
+- `json.dumps` writes an emoji as the two escapes `\ud83d\ude80`, and
+  PyYAML reads them as two halves of a character. A title with one ended
+  the run of its tree with a UnicodeEncodeError in the hash of the chunk.
+  A file name that is not UTF-8 did the same. A tree of three files, one
+  with such a title, gave 0 chunks, and now gives 5, with the emoji in the
+  name. Hence `storable()`.
 - Opening an index used to write to it. A refresh of four indexes wrote to
   all four with no file changed, that write was the second writer in a stall
   that ran for minutes, and it moved `PRAGMA data_version`, which cost every

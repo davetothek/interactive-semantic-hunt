@@ -2,6 +2,7 @@
 
 import zlib
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -346,6 +347,44 @@ class TestAParserThatFailsInAnyWay:
         scanner = Scan(parsers=[self.Failing(KeyboardInterrupt())])
         with pytest.raises(KeyboardInterrupt):
             scanner.run(tree)
+
+
+class TestHalvesOfACharacter:
+    """A title with an emoji ended the index run of its whole tree.
+
+    ``json.dumps`` writes an emoji as two escapes, and PyYAML reads them as
+    two halves that UTF-8 cannot hold. The hash of the chunk then raised
+    ``UnicodeEncodeError``.
+    """
+
+    class Halves(FakeParser):
+        """Name each chunk by a symbol with an emoji in two halves."""
+
+        def parse(self, path: Path, source: str) -> Sequence[Chunk]:
+            (chunk,) = super().parse(path, source)
+            named = replace(chunk, symbol="go \ud83d\ude80", text="half \ud83d")
+            return [chunk, named]
+
+    def test_each_chunk_can_be_stored(self, tmp_path: Path) -> None:
+        file = tmp_path / "a.py"
+        file.write_text("x = 1\n")
+        chunks = Scan(parsers=[self.Halves()]).parse_file(file)
+        assert chunks is not None
+        assert [(c.symbol, c.text) for c in chunks] == [
+            (None, "x = 1\n"),
+            ("go \N{ROCKET}", "half \N{REPLACEMENT CHARACTER}"),
+        ]
+
+    def test_a_file_whose_name_is_not_utf8_is_skipped(
+        self, tmp_path: Path, caplog
+    ) -> None:
+        """The path is the key of a file in the index."""
+        name = tmp_path / "caf\udce9.py"
+        parser = FakeParser()
+        with caplog.at_level("INFO", logger="ish"):
+            assert Scan(parsers=[parser]).parse_file(name) is None
+        assert parser.calls == []
+        assert "its name is not valid UTF-8" in caplog.text
 
 
 class TestParserRouting:

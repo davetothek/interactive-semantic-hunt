@@ -86,6 +86,10 @@ paths:
   the same error. An `OSError` of a parser says nothing about the file, so
   the file counts as one that nobody could read. An error of the store or
   of the embedder still stops the run, and so does an interrupt.
+- `parse_file()` passes the text and the symbol of each chunk through
+  `storable()` of `domain/text.py`, because a parser can give half of a
+  character, which UTF-8 cannot hold. A file whose name UTF-8 cannot hold
+  counts as one that nobody could read.
 - Vectors are keyed by `(content_hash, model_id)`, not by path.
 - The store records the chunking stamp its files were read under.
   `bootstrap.chunking_stamp()` composes it from `CHUNKING_VERSION` and the

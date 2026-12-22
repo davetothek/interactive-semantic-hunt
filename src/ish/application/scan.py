@@ -3,6 +3,7 @@
 import logging
 import re
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import cast
 
@@ -18,7 +19,7 @@ from ish.application.ports.parser import (
 )
 from ish.domain.chunk import Chunk
 from ish.domain.stamp import FileStamp
-from ish.domain.text import check_encodings, decode
+from ish.domain.text import check_encodings, decode, storable
 
 log = logging.getLogger(__name__)
 
@@ -39,6 +40,15 @@ def _compile(patterns: Sequence[str], option: str) -> list[re.Pattern[str]]:
 
 # Directories to skip when the caller names none.
 DEFAULT_IGNORED_DIRS = frozenset({".git", ".venv", "venv", "__pycache__"})
+
+
+def _storable_chunk(chunk: Chunk) -> Chunk:
+    """Return *chunk* with a text and a symbol that UTF-8 can hold."""
+    text = storable(chunk.text)
+    symbol = None if chunk.symbol is None else storable(chunk.symbol)
+    if text is chunk.text and symbol is chunk.symbol:
+        return chunk
+    return replace(chunk, text=text, symbol=symbol)
 
 
 class Scan:
@@ -304,6 +314,12 @@ class Scan:
         binary = is_binary(parser)
         if self._includes is not None:
             self._includes.left = False
+        name = str(path)
+        if storable(name) != name:
+            # The path is the key of the file in the index.
+            self._unreadable.append(path)
+            log.info("Cannot index %s: its name is not valid UTF-8", ascii(name))
+            return None
         try:
             raw, self._stamp = self._files.read_stamped(
                 path, self._walked or path.parent
@@ -316,8 +332,10 @@ class Scan:
 
         try:
             if binary:
-                return cast(BinaryParser, parser).parse_bytes(path, raw)
-            return parser.parse(path, source)
+                chunks = cast(BinaryParser, parser).parse_bytes(path, raw)
+            else:
+                chunks = parser.parse(path, source)
+            return [_storable_chunk(chunk) for chunk in chunks]
         except ParseError as exc:
             self._unparsed.append(path)
             log.info("Cannot parse %s: %s", path, exc)

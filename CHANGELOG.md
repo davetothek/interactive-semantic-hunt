@@ -263,6 +263,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   YAML date such as `2024-13-45`, or source that nests very deep did so.
   ish now counts such a file among the files that do not parse, and an
   index run warns with the count. `-v` names each file with its error.
+- A JSON or YAML file with an emoji written as an escape in a title no
+  longer stops an index run. `json.dumps` of Python writes such an escape
+  by default. The name of the chunk now shows the emoji. A file whose name
+  is not valid UTF-8 no longer stops a run either. ish skips it, and `-v`
+  names it.
 
 ## 0.23.0 - 2026-12-22
 

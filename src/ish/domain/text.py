@@ -70,6 +70,23 @@ def _decode(raw: bytes, encodings: Sequence[str]) -> str:
     raise error
 
 
+def storable(text: str) -> str:
+    """Return *text* with each half of a character joined, or marked.
+
+    A JSON or a YAML text writes a character past U+FFFF as two escapes,
+    and PyYAML reads each one as a character of its own. The name of a
+    file that is not UTF-8 holds such halves too. UTF-8 holds no half, so
+    a hash, a database, and a request refuse the text. Join two halves
+    into their character, and put U+FFFD for one alone. Return *text*
+    itself when UTF-8 holds it.
+    """
+    try:
+        text.encode()
+    except UnicodeEncodeError:
+        return text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+    return text
+
+
 def split_lines(text: str) -> list[str]:
     """Return the lines of *text*, each with its newline, split on LF alone.
 
