@@ -389,5 +389,49 @@ check('a bare https link is read with curl', fetched, { 'https://docs.example.co
 check('a bare link goes to no opener', #opened, 7)
 vim.ui.open = saved_open
 
+-- The picker opens a result by the rule of a link: a text file goes to
+-- the file actions of fzf-lua, and a document that is not text goes to
+-- the system opener, for every action, with a selection of both too.
+local picker_opened = {}
+local picker_saved_open = vim.ui.open
+vim.ui.open = function(target) table.insert(picker_opened, target) end
+-- Read an entry as fzf-lua does: `path:line:col:text` under a directory.
+package.loaded['fzf-lua.path'] = {
+  entry_to_file = function(entry, o)
+    local path, line = entry:match('^(.-):(%d+):%d+:')
+    return { path = (o.cwd or '') .. '/' .. path, line = tonumber(line) }
+  end,
+}
+local picker_text = {}
+local picker_actions = ish._internal.results_only({
+  enter = function(selected) vim.list_extend(picker_text, selected) end,
+  ['ctrl-v'] = { fn = function(selected) vim.list_extend(picker_text, selected) end },
+})
+picker_actions.enter.fn({ 'spec/fips.pdf:1:1:[0.9] section  AES' }, { cwd = '/tree' })
+check('a PDF result goes to the system opener', picker_opened, { '/tree/spec/fips.pdf' })
+check('a PDF result reaches no file action', picker_text, {})
+picker_actions['ctrl-v'].fn({ 'a/Notes.DOCX:3:1:section  Intro' }, { cwd = '/tree' })
+check('a Word result goes to the system opener from a split too', picker_opened[2], '/tree/a/Notes.DOCX')
+check('a Word result opens no split', picker_text, {})
+picker_actions.enter.fn({
+  'src/a.py:10:1:[0.8] function  f',
+  'deck.pptx:2:1:[0.7] slide  Intro',
+  'sheet.xlsx:5:1:[0.6] block  Rows',
+  'src/b.py:4:1:[0.5] function  g',
+}, { cwd = '/tree' })
+check('a mixed selection sends the documents to the system opener', { unpack(picker_opened, 3) }, {
+  '/tree/deck.pptx', '/tree/sheet.xlsx',
+})
+check('a mixed selection keeps the text files for the file action', picker_text, {
+  'src/a.py:10:1:[0.8] function  f', 'src/b.py:4:1:[0.5] function  g',
+})
+check('a note opens no document', #picker_opened, 4)
+local rule = require('utils.ish_link')
+check('a name with no suffix and a dotted directory are text', {
+  rule.is_document('/tree/v1.2/Makefile'), rule.is_document('/tree/x.pdf.txt'), rule.is_document('x.PDF'),
+}, { false, false, true })
+vim.ui.open = picker_saved_open
+package.loaded['fzf-lua.path'] = nil
+
 print(failures == 0 and 'ALL PASSED' or (failures .. ' FAILED'))
 if failures > 0 then vim.cmd('cq') end

@@ -204,6 +204,35 @@ function M.follow()
   end
 end
 
+-- The suffixes of the files that the parsers of ish read as documents
+-- that are not text: PDF, Word, PowerPoint, and Excel.
+local DOCUMENT_SUFFIXES = {
+  pdf = true,
+  docx = true, docm = true, dotx = true, dotm = true,
+  pptx = true, pptm = true, potx = true, potm = true, ppsx = true, ppsm = true,
+  xlsx = true, xlsm = true, xltx = true, xltm = true,
+}
+
+--- Return true when *path* names a document that is not text.
+function M.is_document(path)
+  local suffix = path:match("%.([^./\\]+)$")
+  return suffix ~= nil and DOCUMENT_SUFFIXES[suffix:lower()] == true
+end
+
+--- Open the file at *path*. This is the one rule of every opener of the
+--- client. A text file opens whole in the editor, at *line*. A document
+--- that is not text goes to the system opener, because Neovim cannot
+--- read it. *document* is true when the caller knows that the file is
+--- one, as a link with a place does. Without it, the suffix decides.
+function M.open_file(path, line, document)
+  if document or M.is_document(path) then
+    vim.ui.open(path)
+    return
+  end
+  vim.cmd.edit(vim.fn.fnameescape(path))
+  jump(line)
+end
+
 -- Open *link*, or the link under the cursor when none is given.
 function M.open(link)
   link = link or link_at_cursor()
@@ -214,15 +243,13 @@ function M.open(link)
   local base, line, document = split(link)
   local file = base:match("^file://")
   local path = file and decode((base:gsub("^file://", "")))
-  if document then
-    -- The opener of the system reads a path. A browser reads the place,
-    -- such as `#page=4` of a PDF.
-    vim.ui.open(path or link)
+  if file then
+    M.open_file(path, line, document)
     return
   end
-  if file then
-    vim.cmd.edit(vim.fn.fnameescape(path))
-    jump(line)
+  if document then
+    -- A browser reads the place, such as `#page=4` of a PDF.
+    vim.ui.open(link)
     return
   end
   if not base:match("^https?://") then

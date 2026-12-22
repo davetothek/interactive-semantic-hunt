@@ -438,7 +438,7 @@ key after the answer:
   other key does. Ctrl-C ends it with exit 130.
 
 A source opens by one rule in each interface of ish: the chat, `o N`,
-`/open N`, the window, and the links of an answer in Neovim. A text
+`/open N`, the window, and the picker and the links of an answer in Neovim. A text
 file, such as source code, opens whole in the editor, at the line of the
 source. The `editor` setting opens it first. On a terminal, the command
 runs in that terminal, and ish waits until it ends. With no `editor`

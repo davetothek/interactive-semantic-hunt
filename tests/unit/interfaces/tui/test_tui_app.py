@@ -887,10 +887,12 @@ class TestStaleWorkIsDropped:
     """
 
     class Slow:
-        """A use case with a search slow enough to overlap keystrokes."""
+        """A use case whose search waits for the test to release it."""
 
-        def __init__(self, delay: float = 0.25) -> None:
-            self.delay = delay
+        def __init__(self, held: bool = False) -> None:
+            self.release = threading.Event()
+            if not held:
+                self.release.set()
             self.settings = Settings()
             self.files = Files()
             self.begun: list[str] = []
@@ -913,7 +915,7 @@ class TestStaleWorkIsDropped:
 
         def search(self, query, limit=5, stored=False):
             self.begun.append(query)
-            time.sleep(self.delay)
+            self.release.wait(10.0)
             return [Match(c, 0.5) for c in self._chunks[:limit]]
 
         def warm(self) -> None:
@@ -921,23 +923,6 @@ class TestStaleWorkIsDropped:
 
         def close(self) -> None:
             return None
-
-    def _type(
-        self, text: str, gap: float, debounce_ms: int = 60, settle: float = 1.5
-    ) -> "TestStaleWorkIsDropped.Slow":
-        slow = self.Slow()
-        app = IshApp(slow, Path("."), limit=5, debounce_ms=debounce_ms)
-
-        async def body() -> None:
-            async with app.run_test() as pilot:
-                await _ready(app, pilot)
-                for character in text:
-                    await pilot.press(character)
-                    await asyncio.sleep(gap)
-                await asyncio.sleep(settle)
-
-        run(body())
-        return slow
 
     def test_typing_faster_than_the_debounce_searches_once(
         self, monkeypatch: pytest.MonkeyPatch
@@ -964,12 +949,43 @@ class TestStaleWorkIsDropped:
         run(body())
         assert slow.begun == ["abcdefgh"]
 
-    def test_most_overlapping_work_is_dropped(self) -> None:
-        """Only what is still wanted when a thread is free gets done."""
-        slow = self._type("abcdefghij", gap=0.08)
-        assert len(slow.begun) < 10
-        # Whatever ran, the last one is the whole query.
-        assert slow.begun[-1] == "abcdefghij"
+    def test_most_overlapping_work_is_dropped(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Only what is still wanted when a thread is free gets done.
+
+        The first search holds the one search thread until the test opens
+        the gate. Each later key queues its work behind it. The gate opens
+        after the last key has queued, so the number of searches that
+        begin depends on the order of events, not on the clock.
+        """
+        slow = self.Slow(held=True)
+        app = IshApp(slow, Path("."), limit=5, debounce_ms=0)
+        queued: list[str] = []
+        off_loop = app._off_loop
+
+        def recording(function, generation, query):
+            queued.append(query)
+            return off_loop(function, generation, query)
+
+        monkeypatch.setattr(app, "_off_loop", recording)
+        text = "abcdefghij"
+
+        async def body() -> None:
+            async with app.run_test() as pilot:
+                await _ready(app, pilot)
+                await pilot.press(text[0])
+                await _until(lambda: slow.begun == [text[0]])
+                await pilot.press(*text[1:])
+                await _until(lambda: queued[-1:] == [text])
+                slow.release.set()
+                await asyncio.wait_for(app.workers.wait_for_complete(), 5.0)
+
+        run(body())
+        # The first search was already running. Of the queued work, only
+        # the last query is still wanted when the thread is free.
+        assert len(slow.begun) < len(text)
+        assert slow.begun[-1] == text
 
     def test_the_search_runs_on_one_daemon_thread(self) -> None:
         """One thread, because the backend serves one request at a time.
@@ -987,7 +1003,7 @@ class TestStaleWorkIsDropped:
         assert app._listing_if_current(6, "") is None
 
     def test_current_work_is_done(self) -> None:
-        app = IshApp(self.Slow(delay=0.0), Path("."), limit=5)
+        app = IshApp(self.Slow(), Path("."), limit=5)
         app._generation = 7
         assert app._search_if_current(7, "now") is not None
         assert app._listing_if_current(7, "") is not None
