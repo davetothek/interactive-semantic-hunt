@@ -452,6 +452,15 @@ source after an answer. The window has no terminal for `$EDITOR`, so set
 `editor` there, such as `code -g {file}:{line}`. See [the
 window](#open-the-window).
 
+A program that ends with an error in its first 1.5 seconds is a failed
+start. The window, the chat, and `o N` then show the reason, the last
+lines of what the program wrote to its standard error, and name the
+`editor` setting. A default program that needs a terminal can fail this
+way where no terminal opens. Set `editor` to a command that opens one,
+such as `foot nvim +{line} {file}`. After a program starts, the window
+says "Opened NAME with PROGRAM." An editor that stays open is not a
+failure, and ish does not wait for it.
+
 A file of a tree of a git or Subversion repository, or of the tree of
 an ish server, has no file on this machine. It opens whole from a
 private copy, at the line of the source. Only you can read the copy,
@@ -1195,7 +1204,7 @@ ticks a filter.
 | `J`, `K` | move the preview half its height | mark the next or the previous source |
 | `]f`, `[f` | the first result of the next or the previous file | the sources of the next or the previous reply |
 | `o` | open the highlighted result | open the marked source |
-| `yy` | copy `path:line` of the highlighted result | copy the last reply, new or kept, as Markdown: no list of sources, and each citation as `[n]` |
+| `yy` | copy `path:line` of the highlighted result | copy the last reply, new or kept, as Markdown, as `--copy` gives it: the answer, each citation as `[^n]`, and below it the list of its sources |
 | `i`, `a`, `/` | back to the query | back to the question |
 | `q` | quit | quit |
 | Esc | quit | show a notice that names `q` |
@@ -1332,7 +1341,9 @@ light. `gui_theme` keeps the choice. `gui_scheme` chooses the colors:
 Pygments style for the code, such as `monokai`. Empty takes the code
 colors of the scheme. Settings changes all three at once.
 `gui_chat_list` and `gui_chat_sources` show or hide the two side panels
-of Chat.
+of Chat. `gui_chat_list_width` and `gui_chat_sources_width` keep their
+widths in pixels, from 180 to 520 and from 240 to 720. ish cuts a value
+outside that range to it.
 
 The switch "This machine | server" beside the query of Search changes
 between this machine and the server that `remote` names. The button at
@@ -1479,8 +1490,10 @@ opens each cited file once, Copy copies the answer as Markdown, and a
 line says how long the answer took, the model, the chunks it read, and
 what it cost. Select a part of an answer, and Ask about this puts it in
 the question field, in quotes. Copy gives an answer, new or of a kept
-chat, by one rule, as `yy` of the chat of the terminal does: no list of
-sources, and each citation as `[n]`.
+chat, by one rule, as `yy` of the chat of the terminal does. It gives
+the answer and the list of its sources, as `ish ask --copy` does. The
+number of a citation is the number of its source. The panel shows the
+sources, so the text of the answer on screen holds no list.
 
 The panel at the right lists the sources of one answer: the cited ones
 first, with their numbers, then the ones the model read and did not
@@ -1494,12 +1507,26 @@ kept chats and the sources, so the chat alone can take the width.
 the question field too, or `cmd+b` and `cmd+alt+b` on macOS. The
 command palette offers both. `gui_chat_list` and `gui_chat_sources` keep
 the choice in the config file, and Settings changes them too. A click on
-a citation chip shows the sources while they are hidden. `?` outside the
-question shows the keys of Chat.
+a citation chip shows the sources while they are hidden.
+
+Each side panel has a separator on its inner edge. Drag it to change the
+width of the panel. Focus it with the Tab key, and press the left or right
+arrow key to move it by 16 pixels, Shift with an arrow key to move it by
+64, Home for the least width, and End for the most. A double click sets
+the default width. The chat in the middle keeps at least 280 pixels. In a
+window too narrow for that, each panel shrinks below its least width, and
+its separator reports the width it has. A hidden panel keeps its width.
+ish writes `gui_chat_list_width` or `gui_chat_sources_width` once, at the
+end of a drag.
+
+`?` outside the question shows the keys of Chat.
 
 A kept chat keeps where each source is, not its text. When you open a
-kept chat, a click on a source reads its lines again: from the file for
-a tree of this machine, and from the server for a tree of a server. A
+kept chat, ish reads the lines of its sources again in the background,
+the newest answer first and one at a time: from the file for a tree of
+this machine, and from the server for a tree of a server. A click on a
+source that is not read yet reads it first. When the server does not
+answer, the reads stop, and a click tries again. A
 line above the text says so. When the file changed after the chat
 began, the line says that the text may have changed since the answer.
 A fork began when the chat it comes from began. A tree on a server

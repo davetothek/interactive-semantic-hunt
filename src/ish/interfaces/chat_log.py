@@ -276,11 +276,26 @@ def keep_answer(
     return chat_id in saved
 
 
+def _markdown(turn: Turn, base: Path | None, files: Any) -> str:
+    """Return the Markdown that the store keeps for *turn*."""
+    return format_answer(turn.answer, turn.question, _no_link, base=base, files=files)
+
+
+def markdown_of(session: Session, turn: Turn) -> str:
+    """Return the Markdown of *turn* as the store of *session* keeps it.
+
+    It is the form of ``ish ask --copy``: the answer, a footnote for each
+    citation, and the list of its sources. A window gives it to ``copy_text()``
+    for a new reply, so a new reply and a kept one copy the same text.
+    """
+    return _markdown(turn, _base(session.place), session.files)
+
+
 def _turn(turn: Turn, base: Path | None, files: Any) -> StoredTurn:
     answer = turn.answer
     return StoredTurn(
         turn.question,
-        format_answer(answer, turn.question, _no_link, base=base, files=files),
+        _markdown(turn, base, files),
         said(answer),
         tuple(
             StoredSource(str(c.path), c.start_line, c.end_line, c.symbol or "")

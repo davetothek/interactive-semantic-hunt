@@ -746,6 +746,28 @@ class Settings:
             action="boolean_optional",
         ),
     )
+    gui_chat_list_width: int = field(
+        default=240,
+        metadata=_opt(
+            WINDOW,
+            "Width in pixels of the kept chats at the left of the Chat view "
+            "of the GUI, from 180 to 520. The GUI keeps the width that a "
+            "drag of the edge of the panel gives, and a value outside that "
+            "range is cut to it.",
+            type=int,
+        ),
+    )
+    gui_chat_sources_width: int = field(
+        default=340,
+        metadata=_opt(
+            WINDOW,
+            "Width in pixels of the sources of an answer at the right of "
+            "the Chat view of the GUI, from 240 to 720. The GUI keeps the "
+            "width that a drag of the edge of the panel gives, and a value "
+            "outside that range is cut to it.",
+            type=int,
+        ),
+    )
     gui_code_style: str = field(
         default="",
         metadata=_opt(

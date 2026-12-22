@@ -283,7 +283,11 @@ def open_source(session: Session, settings: Settings, chunk: Chunk) -> None:
         if plan.foreground and plan.words:
             subprocess.run(plan.words, check=False)
         else:
-            editor.start(plan.words, plan.file)
+            started = editor.start(plan.words, plan.file)
+            if started is not None:
+                # The terminal has nothing else to do, so it waits for the
+                # program to fail or to settle.
+                sys.stderr.write(f"{started.failure() or started.said}\n")
     except (OSError, editor.EditorError) as exc:
         sys.stderr.write(f"Cannot open {plan.file}: {exc}\n")
 

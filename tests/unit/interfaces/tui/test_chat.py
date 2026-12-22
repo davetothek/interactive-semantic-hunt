@@ -1348,6 +1348,52 @@ class TestOfficeFiles:
 
         run(body)
 
+    def test_a_program_that_fails_soon_after_its_start_says_why(self, tmp_path) -> None:
+        """The window said nothing when xdg-open ended with an error."""
+        deck = self.deck(tmp_path)
+        session = Session(deck)
+        session.texts[deck] = "slide three"
+
+        class Ran:
+            said = "Started xdg-open."
+
+            def failure(self, timeout: float = 0.0) -> str:
+                return "xdg-open ended with code 4. Reason: no display."
+
+        async def body() -> None:
+            app = ChatApp(session, environ={}, open_default=lambda w, f: Ran())
+            async with app.run_test() as pilot:
+                await ask(app, pilot, "why?", 1)
+                app.query_one("#sources", OptionList).highlighted = 1
+                await open_marked(app)
+                await app.workers.wait_for_complete()
+                said = [n.message for n in app._notifications]
+                assert "xdg-open ended with code 4. Reason: no display." in said
+
+        run(body)
+
+    def test_a_program_that_starts_is_named(self, tmp_path) -> None:
+        deck = self.deck(tmp_path)
+        session = Session(deck)
+        session.texts[deck] = "slide three"
+
+        class Ran:
+            said = "Started xdg-open."
+
+            def failure(self, timeout: float = 0.0) -> str:
+                return ""
+
+        async def body() -> None:
+            app = ChatApp(session, environ={}, open_default=lambda w, f: Ran())
+            async with app.run_test() as pilot:
+                await ask(app, pilot, "why?", 1)
+                app.query_one("#sources", OptionList).highlighted = 1
+                await open_marked(app)
+                await app.workers.wait_for_complete()
+                assert "Started xdg-open." in [n.message for n in app._notifications]
+
+        run(body)
+
     def test_a_deck_that_cannot_open_says_why(self, tmp_path) -> None:
         deck = self.deck(tmp_path)
         session = Session(deck)
@@ -1712,7 +1758,8 @@ class TestCopyOfAReopenedChat:
 
     The chat showed its kept replies, but only a reply of this run set
     the text that yy copies. yy copies the last reply that the chat
-    shows, new or kept, by one rule: ``reply_text()``.
+    shows, new or kept, by one rule: ``copy_text()`` of issue #395. It gives
+    the answer and the list of its sources.
     """
 
     NOTHING = "There is no answer yet. Ask a question first."
@@ -1765,7 +1812,10 @@ class TestCopyOfAReopenedChat:
                 assert "Copied the answer" in notices
 
         run(body)
-        assert copied == ["# and then?\n\nThe watchdog resets the board. [1]"]
+        assert copied == [
+            "# and then?\n\nThe watchdog resets the board. [^1]\n\n"
+            "## Sources\n\n[^1]: boot.md:1-3\n    Watchdog\n    docs/"
+        ]
 
     @pytest.mark.parametrize("name", copy_rule.NAMES)
     def test_a_new_and_a_kept_reply_copy_by_one_rule(self, tmp_path, name) -> None:
@@ -1794,7 +1844,9 @@ class TestCopyOfAReopenedChat:
         run(body)
         assert len(copied) == 2
         for text in copied:
-            copy_rule.follows_the_rule(name, text)
+            copy_rule.follows_the_copy_rule(name, text)
+        if not brief:
+            assert copied[0] == copied[1]
         # The kept reply shows no sentence that leads into nothing.
         assert CLOSEST_LEAD not in shown[0]
 
@@ -2347,6 +2399,42 @@ class TestAKeptSourceIsReadOffTheLoopOnce:
                 shown = preview.content
                 assert isinstance(shown, Source)
                 assert "Cannot read the source: the store is gone" in shown.plain(80)[0]
+
+        run(body)
+
+    def test_marking_the_source_whose_read_failed_reads_it_again(self) -> None:
+        """A failed read stayed stored, so no mark read the source again."""
+        from types import SimpleNamespace
+
+        session = Session()
+        answers = [
+            Reread(None, "The server did not answer: x", down=True),
+            Reread("# Watchdog\n", changed=50.0),
+        ]
+        reads: list[int] = []
+
+        def reread(chunk: Chunk) -> Reread:
+            reads.append(1)
+            return answers[min(len(reads), 2) - 1]
+
+        session.reread = reread  # type: ignore[method-assign]
+
+        async def body() -> None:
+            app = ChatApp(session, resumed=self.KEPT)
+            async with app.run_test(size=(120, 40)) as pilot:
+                await kept_read(app, pilot)
+                (chunk,) = app._kept
+                assert app._kept[chunk] is not None and app._kept[chunk].retry
+                # A redraw of the preview alone starts no read.
+                app.redraw_preview()
+                await pilot.pause()
+                assert len(reads) == 1
+                # Marking the source again reads it again.
+                app.on_option_list_option_highlighted(
+                    SimpleNamespace(option_index=app._sources.index(chunk))  # type: ignore[arg-type]
+                )
+                await _until(lambda: len(reads) == 2 and app._kept[chunk] is not None)
+                assert app._kept[chunk].read  # type: ignore[union-attr]
 
         run(body)
 

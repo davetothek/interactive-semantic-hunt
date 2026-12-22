@@ -1066,10 +1066,13 @@ body .q-card.ish-palette {{
 
 /* Chat: the kept chats on the page, the chat on the pane, and the
    sources of an answer on the page. */
+.ish-chat-view {{ position: relative; }}
+.ish-chat-view.ish-resizing {{ cursor: col-resize; user-select: none; }}
 .ish-chats {{
-  width: 240px; flex: 0 1 240px; min-width: 180px; padding: 14px 10px;
+  width: var(--ish-chats-w, 240px); flex: 0 1 var(--ish-chats-w, 240px);
+  min-width: 0; padding: 14px 10px;
   gap: 4px; background: var(--ish-background);
-  border-right: 1px solid var(--ish-border); overflow-y: auto;
+  border-right: 1px solid var(--ish-border); overflow-y: auto; overflow-x: hidden;
 }}
 .q-btn.ish-new-chat {{
   width: 100%; min-height: 40px; margin-bottom: 12px; font-weight: 600;
@@ -1096,7 +1099,22 @@ body .q-card.ish-palette {{
 body .q-btn.bg-primary.ish-danger {{ --q-primary: var(--ish-negative); }}
 .ish-chat-name {{ font-size: 13px; font-weight: 500; }}
 .ish-chat-row.ish-on .ish-chat-name {{ font-weight: 600; }}
-.ish-chat-main {{ flex: 1 1 0; min-width: 0; background: var(--ish-panel); }}
+.ish-chat-main {{ flex: 1 1 0; min-width: 280px; background: var(--ish-panel); }}
+/* The separator of a side panel: a wide target on the edge of the panel,
+   and one line of the border color that the pointer and the focus color. */
+.ish-resizer {{
+  position: relative; flex: none; align-self: stretch; width: 9px;
+  margin: 0 -4px; z-index: 2;
+  cursor: col-resize; touch-action: none; outline: none;
+}}
+.ish-resizer::after {{
+  content: ""; position: absolute; top: 0; bottom: 0; left: 4px; width: 1px;
+  background: var(--ish-border);
+}}
+.ish-resizer:hover::after, .ish-resizer.ish-dragging::after,
+.ish-resizer:focus-visible::after {{
+  left: 3px; width: 3px; background: var(--ish-primary);
+}}
 .ish-chat-head {{
   padding: 12px 28px; gap: 10px; border-bottom: 1px solid var(--ish-divider);
   min-height: 56px;
@@ -1217,7 +1235,8 @@ button.ish-cite:hover, .ish-cite.ish-on {{
 .q-btn.ish-quote-ask.ish-shown {{ display: inline-flex; }}
 /* The sources of one answer: a card for each, cited first. */
 .ish-sources {{
-  width: 340px; flex: 0 1 340px; min-width: 240px;
+  width: var(--ish-sources-w, 340px); flex: 0 1 var(--ish-sources-w, 340px);
+  min-width: 0;
   background: var(--ish-background); border-left: 1px solid var(--ish-border);
 }}
 .ish-sources-head {{

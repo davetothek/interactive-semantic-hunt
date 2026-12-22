@@ -91,6 +91,7 @@ from ish.interfaces.conversation import (
     changes_the_index,
     chat_commands,
     command_of,
+    copy_text,
     filters_line,
     first_mark,
     forked_line,
@@ -108,7 +109,7 @@ from ish.interfaces.conversation import (
     taken,
 )
 from ish.interfaces.copies import OPENING, Opening
-from ish.interfaces.editor import EditorError, launch, start
+from ish.interfaces.editor import EditorError, Started, launch, start
 from ish.interfaces.format import (
     citations,
     display_path,
@@ -131,7 +132,7 @@ from ish.interfaces.tui.frame import (
 )
 from ish.interfaces.tui.rows import Row, command_line, question_heading, source_line
 from ish.interfaces.tui.screens import ChatsScreen
-from ish.interfaces.worker import DaemonWorker
+from ish.interfaces.worker import DaemonWorker, in_thread
 
 if TYPE_CHECKING:
     from ish.interfaces.python.session import Reach
@@ -423,7 +424,7 @@ class ChatApp(Framed[None]):
         environ: Mapping[str, str] | None = None,
         run: Run = subprocess.run,
         leave: Callable[[], AbstractContextManager[Any]] | None = None,
-        open_default: Callable[[list[str] | None, Path], None] = start,
+        open_default: Callable[[list[str] | None, Path], Started | None] = start,
         resumed: StoredChat | None = None,
         notice: str = "",
         saved: set[str] | None = None,
@@ -512,7 +513,7 @@ class ChatApp(Framed[None]):
         self._wide = False
         # The first question of the chat, which names it, and the Markdown
         # of the last reply, new or kept, which yy copies through
-        # reply_text().
+        # copy_text().
         self._title = ""
         self._answer = ""
         # The lines of the list of the commands, the values each list of
@@ -1200,7 +1201,7 @@ class ChatApp(Framed[None]):
             await self._turns().mount(searched)
             parts.append(searched)
         await reply.update(answered.shown)
-        self._answer = answered.text
+        self._answer = answered.markdown
         # The store keeps the title the rerank model wrote after the first
         # answer, which names the chat in place of its first question.
         self._title = self.conversation.title() or self._title
@@ -1266,6 +1267,11 @@ class ChatApp(Framed[None]):
         """Show the text of the marked source below the list."""
         chunk = self._marked(event.option_index)
         if chunk is not None:
+            # Marking a source whose read failed reads it again. A redraw
+            # of the preview alone starts no read, so no failure loops.
+            failed = self._kept.get(chunk)
+            if failed is not None and failed.retry and chunk not in self._reading:
+                self._kept[chunk] = None
             self.show_source(chunk)
 
     def _marked(self, index: int | None) -> Chunk | None:
@@ -1329,7 +1335,11 @@ class ChatApp(Framed[None]):
             )
         except Exception as exc:
             found = KeptText(
-                f"Cannot read the source: {exc}", NOT_READ_AGAIN, False, chunk
+                f"Cannot read the source: {exc}",
+                NOT_READ_AGAIN,
+                False,
+                chunk,
+                retry=True,
             )
         if round_ != self._kept_round or chunk not in self._kept:
             return
@@ -1510,11 +1520,11 @@ class ChatApp(Framed[None]):
         self.action_open_source()
 
     def action_copy(self) -> None:
-        """Copy the last reply, new or kept, as ``reply_text()`` gives it."""
+        """Copy the last reply, new or kept, as ``copy_text()`` gives it."""
         if not self._answer:
             self.notify("There is no answer yet. Ask a question first.")
             return
-        self.copy(reply_text(self._answer), "the answer")
+        self.copy(copy_text(self._answer), "the answer")
 
     def action_open_source(self) -> None:
         """Open the marked source as ``editor.launch`` says, at its line.
@@ -1548,6 +1558,16 @@ class ChatApp(Framed[None]):
         self.notify(OPENING, markup=False)
         self.run_worker(self._open_source(chunk, where), group="open")
 
+    async def _watch_start(self, started: Started) -> None:
+        """Say which program started, or why it failed, off the loop of the window."""
+        reason = await in_thread(
+            asyncio.get_running_loop(), started.failure, name="ish-chat-open-wait"
+        )
+        if reason:
+            self.notify(reason, severity="error", markup=False, timeout=15)
+        else:
+            self.notify(started.said, markup=False)
+
     async def _open_source(self, chunk: Chunk, where: Callable[[], Opening]) -> None:
         """Open the source of *chunk*, and allow its next Open when this one ends."""
         try:
@@ -1578,9 +1598,12 @@ class ChatApp(Framed[None]):
             return
         if not (plan.foreground and plan.words):
             try:
-                self._open_default(plan.words, plan.file)
+                started = self._open_default(plan.words, plan.file)
             except EditorError as exc:
                 self.notify(str(exc), severity="error", markup=False)
+                return
+            if started is not None:
+                self.run_worker(self._watch_start(started), group="open-watch")
             return
         try:
             with self._leave():

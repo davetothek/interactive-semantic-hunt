@@ -15,6 +15,7 @@ import time
 from dataclasses import replace
 from html.parser import HTMLParser
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -637,7 +638,7 @@ class TestAKeptSourceIsReadOffTheLoopOnce:
 
         simulate(session, opened, tmp_path)
 
-    def test_the_read_runs_on_the_thread_of_the_lists_and_once(
+    def test_the_read_runs_on_a_thread_of_its_own_and_once(
         self, tmp_path: Path
     ) -> None:
         session = FakeSession()
@@ -646,11 +647,11 @@ class TestAKeptSourceIsReadOffTheLoopOnce:
         async def test(user: User, window: app.Window) -> None:
             view = window.chat_view
             await user.should_see(READ_AGAIN, marker="kept-note")
-            assert threads == ["ish-gui-filters"]
+            assert threads == ["ish-gui-kept"]
             with user:
                 view._show_sources()
             await user.should_see(READ_AGAIN, marker="kept-note")
-            assert threads == ["ish-gui-filters"]
+            assert threads == ["ish-gui-kept"]
             # A new chat reads each source again.
             with user:
                 view.new_chat()
@@ -747,9 +748,269 @@ class TestAReadInProgressIsNotStartedAgain:
             go.set()
             # The thread runs one job at a time, so a job after the read
             # ends after it, and the read hands its result to the loop.
-            await window.lister.submit(asyncio.get_running_loop(), lambda: None)
+            await view._reader.submit(asyncio.get_running_loop(), lambda: None)
             await asyncio.sleep(0)
             assert view._kept_texts == {} and view._kept_reading == set()
+
+        simulate(session, test, tmp_path)
+
+
+class TestTheSourcesOfAKeptChatReadInTheBackground:
+    """A click on a source of a kept chat waited for its read.
+
+    A kept chat opens, and its sources read again at once, the newest turn
+    first and one at a time, because a server embeds a query for each read.
+    """
+
+    @staticmethod
+    def _turn(question: str, *names: str) -> StoredTurn:
+        return StoredTurn(
+            question,
+            f"# {question}\n\nIt is [^1].\n",
+            "It is.",
+            tuple(StoredSource(f"/tree/{n}.py", 1, 2, n) for n in names),
+        )
+
+    def _chat(self) -> StoredChat:
+        return StoredChat(
+            "c1",
+            "/tree",
+            100.0,
+            200.0,
+            (
+                self._turn("old?", "old1", "old2", "shared"),
+                self._turn("new?", "new1", "shared", "new2"),
+            ),
+        )
+
+    @staticmethod
+    def _recorded(
+        session: FakeSession,
+        *,
+        hold: threading.Event | None = None,
+        again: Reread | None = None,
+    ) -> list[str]:
+        """Record the name of each source the session reads, in order."""
+        order: list[str] = []
+        inside = [0]
+        widest = [0]
+
+        def reread(chunk: Chunk) -> Reread:
+            inside[0] += 1
+            widest[0] = max(widest[0], inside[0])
+            order.append(chunk.path.stem)
+            if hold is not None and len(order) == 1:
+                hold.wait(5)
+            inside[0] -= 1
+            return again or Reread("def x():\n", changed=50.0)
+
+        session.reread = reread  # type: ignore[method-assign]
+        session.widest = widest  # type: ignore[attr-defined]
+        return order
+
+    @staticmethod
+    async def _until(done: Any) -> None:
+        for _ in range(250):
+            if done():
+                return
+            await asyncio.sleep(0.02)
+        raise AssertionError("the reads did not finish")
+
+    def test_each_source_reads_once_the_newest_turn_first_one_at_a_time(
+        self, tmp_path: Path
+    ) -> None:
+        session = FakeSession()
+        order = self._recorded(session)
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            with user:
+                view.resume(self._chat())
+            await self._until(lambda: len(view._kept_texts) == 5)
+            assert order == ["new1", "shared", "new2", "old1", "old2"]
+            assert session.widest == [1]  # type: ignore[attr-defined]
+
+        simulate(session, test, tmp_path)
+
+    def test_the_reads_never_hold_the_thread_of_the_lists(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        hold = threading.Event()
+        self._recorded(session, hold=hold)
+
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                window.chat_view.resume(self._chat())
+            # A read waits on its thread, and an Open still gets through.
+            done = await window.lister.submit(asyncio.get_running_loop(), lambda: 7)
+            assert done == 7
+            hold.set()
+
+        simulate(session, test, tmp_path)
+
+    def test_a_click_on_a_source_not_read_yet_goes_ahead(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        hold = threading.Event()
+        order = self._recorded(session, hold=hold)
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            with user:
+                view.resume(self._chat())
+            await self._until(lambda: order == ["new1"])
+            # The oldest source of the chat, while the first read runs.
+            with user:
+                view.select_source(view.turns[0].number, 1)
+            hold.set()
+            await self._until(lambda: len(view._kept_texts) == 5)
+            assert order[:3] == ["new1", "old2", "shared"]
+
+        simulate(session, test, tmp_path)
+
+    def test_a_new_chat_stops_the_reads_that_wait(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        hold = threading.Event()
+        order = self._recorded(session, hold=hold)
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            with user:
+                view.resume(self._chat())
+            await self._until(lambda: order == ["new1"])
+            with user:
+                view.new_chat()
+            hold.set()
+            await view._reader.submit(asyncio.get_running_loop(), lambda: None)
+            await asyncio.sleep(0.05)
+            assert order == ["new1"]
+            assert view._kept_texts == {} and view._kept_reading == set()
+
+        simulate(session, test, tmp_path)
+
+    def test_a_chat_opened_before_the_first_read_starts_reads_for_itself_alone(
+        self, tmp_path: Path
+    ) -> None:
+        session = FakeSession()
+        order = self._recorded(session)
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            with user:
+                view.resume(self._chat())
+                view.resume(
+                    StoredChat(
+                        "c2", "/tree", 100.0, 200.0, (self._turn("other?", "only"),)
+                    )
+                )
+            await self._until(lambda: len(view._kept_texts) == 1)
+            await asyncio.sleep(0.1)
+            # The read ahead of the first chat starts after the second chat
+            # opened, and reads nothing for the first.
+            assert order == ["only"]
+
+        simulate(session, test, tmp_path)
+
+    def test_a_server_that_does_not_answer_stops_the_reads_and_a_click_tries_again(
+        self, tmp_path: Path
+    ) -> None:
+        session = FakeSession()
+        order = self._recorded(
+            session, again=Reread(None, "The server did not answer: x", down=True)
+        )
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            with user:
+                view.resume(self._chat())
+            await self._until(lambda: len(view._kept_texts) == 1)
+            await asyncio.sleep(0.1)
+            assert order == ["new1"]
+            with user:
+                view.select_source(view.turns[1].number, 2)
+            await self._until(lambda: len(order) == 2)
+            assert order == ["new1", "new2"]
+
+        simulate(session, test, tmp_path)
+
+    def test_a_click_on_the_source_whose_read_failed_reads_it_again(
+        self, tmp_path: Path
+    ) -> None:
+        """A failed read stayed stored, so no click read the source again."""
+        session = FakeSession()
+        down = Reread(None, "The server did not answer: x", down=True)
+        answers = [down, Reread("def x():\n", changed=50.0)]
+        order: list[str] = []
+
+        def reread(chunk: Chunk) -> Reread:
+            order.append(chunk.path.stem)
+            return answers[min(len(order), 2) - 1]
+
+        session.reread = reread  # type: ignore[method-assign]
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            with user:
+                view.resume(self._chat())
+            await self._until(lambda: len(view._kept_texts) == 1)
+            # A redraw of the panel alone starts no read.
+            with user:
+                view._show_sources()
+            await asyncio.sleep(0.1)
+            assert order == ["new1"]
+            # A click on the same source reads it again, and it shows.
+            with user:
+                view.select_source(view.turns[1].number, 0)
+            await user.should_see(READ_AGAIN, marker="kept-note")
+            assert order == ["new1", "new1"]
+            # Another click on a source that read keeps what it read.
+            with user:
+                view.select_source(view.turns[1].number, 0)
+            await asyncio.sleep(0.1)
+            assert order == ["new1", "new1"]
+
+        simulate(session, test, tmp_path)
+
+    def test_a_source_that_fails_again_shows_the_failure_again(
+        self, tmp_path: Path
+    ) -> None:
+        session = FakeSession()
+        order = self._recorded(
+            session, again=Reread(None, "The server did not answer: y", down=True)
+        )
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            with user:
+                view.resume(self._chat())
+            await self._until(lambda: len(view._kept_texts) == 1)
+            with user:
+                view.select_source(view.turns[1].number, 0)
+            await self._until(lambda: len(order) == 2)
+            await user.should_see("The server did not answer: y", marker="kept-gone")
+            # The card is the selected one, and a click on it tries again.
+            with user:
+                view.select_source(view.turns[1].number, 0)
+            await self._until(lambda: len(order) == 3)
+            await user.should_see("The server did not answer: y", marker="kept-gone")
+
+        simulate(session, test, tmp_path)
+
+    def test_the_panel_draws_again_only_for_the_selected_card(
+        self, tmp_path: Path
+    ) -> None:
+        session = FakeSession()
+        order = self._recorded(session)
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            drawn: list[int] = []
+            draw = view._show_sources
+            view._show_sources = lambda: (drawn.append(1), draw())[1]  # type: ignore[method-assign]
+            with user:
+                view.resume(self._chat())
+            first = len(drawn)
+            await self._until(lambda: len(view._kept_texts) == 5)
+            assert len(order) == 5
+            assert len(drawn) == first
 
         simulate(session, test, tmp_path)
 
@@ -871,7 +1132,9 @@ class TestActions:
             ui.clipboard.write = copied.append  # type: ignore[method-assign]
             user.find(marker="copy").click()
             await user.should_see("Copied the answer.")
-            assert "Claim alpha. [1]" in copied[0]
+            # The answer, then the list of its sources: issue #395.
+            assert "Claim alpha. [^1]" in copied[0]
+            assert "[^1]: alpha.py" in copied[0]
 
         simulate(session, test, tmp_path)
 
@@ -890,7 +1153,8 @@ class TestActions:
             await sent(window, "what resets?")
             user.find(marker="copy").click()
             await user.should_see("Copied the answer.")
-            assert "Claim alpha. [1]" in system[0]
+            assert "Claim alpha. [^1]" in system[0]
+            assert "[^1]: alpha.py" in system[0]
             assert page == []
 
         simulate(session, test, tmp_path, native=True)
@@ -1108,11 +1372,11 @@ class TestReopenedChat:
 
 
 class TestCopyOfAKeptReply:
-    """Issue #375: Copy of a kept reply gave the footnote marks of the store.
+    """Issue #395: Copy gave the answer alone, and the sources stayed in the panel.
 
-    A kept answer marks a citation ``[^1]``, and its definition goes with
-    the list of sources that the window leaves out. Copy gives a reply,
-    new or kept, by one rule: ``reply_text()``.
+    Copy gives a reply, new or kept, by one rule: ``copy_text()``. It is
+    the answer and the list of its sources, as ``ish ask --copy`` gives
+    them. A new reply and a kept one copy the same text.
     """
 
     @pytest.mark.parametrize("name", copy_rule.NAMES)
@@ -1145,9 +1409,13 @@ class TestCopyOfAKeptReply:
         simulate(session, test, tmp_path)
         assert len(copied) == (1 if brief else 2)
         for text in copied:
-            copy_rule.follows_the_rule(name, text)
-        # The kept reply shows no sentence that leads into nothing.
+            copy_rule.follows_the_copy_rule(name, text)
+        if not brief:
+            assert copied[0] == copied[1]
+        # The window shows no list of sources, and no sentence that leads
+        # into nothing.
         assert CLOSEST_LEAD not in shown[0]
+        assert "## Sources" not in shown[0]
 
 
 class TestTheCommandsThatKeepAChat:
@@ -1463,6 +1731,133 @@ class TestTheSidePanels:
         plain = home.key_script("ctrl+b", "x")
         assert 'event.key.toLowerCase() !== "b"' in plain
         assert "querySelector" not in plain
+
+
+class TestThePanelsResize:
+    """The list of chats and the panel of sources had a fixed width.
+
+    Each panel has a separator on its inner edge. The page moves it, so no
+    call to Python runs for each pixel, and one event keeps the width.
+    """
+
+    @staticmethod
+    def _resized(view: chat.ChatView, **args: Any) -> None:
+        view._resized(SimpleNamespace(args=args))  # type: ignore[arg-type]
+
+    @staticmethod
+    def _panel(user: User, name: str) -> Any:
+        (element,) = user.find(marker=f"{name}-resizer").elements
+        return element
+
+    def test_each_separator_is_a_focusable_labeled_separator(
+        self, tmp_path: Path
+    ) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            for name, label, now, least, most in (
+                (chat.CHATS, "Resize the list of chats", 240, 180, 520),
+                (chat.SOURCES, "Resize the sources", 340, 240, 720),
+            ):
+                props = self._panel(user, name)._props
+                assert props["role"] == "separator"
+                assert props["aria-orientation"] == "vertical"
+                assert str(props["tabindex"]) == "0"
+                assert props["aria-label"] == label
+                assert (
+                    int(props["aria-valuenow"]),
+                    int(props["aria-valuemin"]),
+                    int(props["aria-valuemax"]),
+                ) == (now, least, most)
+                box = window.chat_view._boxes[name]
+                assert props["aria-controls"] == box.html_id
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_the_panels_take_the_widths_of_the_config_cut_to_range(
+        self, tmp_path: Path
+    ) -> None:
+        settings = Settings(gui_chat_list_width=300, gui_chat_sources_width=99999)
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            props = self._panel(user, chat.SOURCES)._props
+            assert int(props["aria-valuenow"]) == 720
+            assert int(self._panel(user, chat.CHATS)._props["aria-valuenow"]) == 300
+            (row,) = (
+                e
+                for e in user.find(kind=ui.row).elements
+                if "ish-chat-view" in e.classes
+            )
+            assert row._style["--ish-chats-w"] == "300px"
+            assert row._style["--ish-sources-w"] == "720px"
+
+        simulate(FakeSession(settings=settings), test, tmp_path)
+
+    @pytest.mark.parametrize("value", [True, "wide", 12.5, None, -5, 0, 10**12])
+    def test_a_value_of_the_config_that_cannot_be_trusted_is_cut(
+        self, value: object
+    ) -> None:
+        width = chat.panel_width(chat.CHATS, value)
+        assert 180 <= width <= 520
+        if not isinstance(value, int) or isinstance(value, bool):
+            assert width == 240
+
+    def test_the_end_of_a_drag_keeps_the_width_once(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            with user:
+                self._resized(view, name=chat.CHATS, width=312)
+                self._resized(view, name=chat.SOURCES, width=450.0)
+            text = (tmp_path / "config.toml").read_text()
+            assert "gui_chat_list_width = 312" in text
+            assert "gui_chat_sources_width = 450" in text
+            assert window.settings_view._widgets["gui_chat_list_width"].value == 312
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_a_width_from_the_page_is_cut_and_a_bad_event_is_dropped(
+        self, tmp_path: Path
+    ) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            with user:
+                self._resized(view, name=chat.CHATS, width=99999)
+                self._resized(view, name="gui_theme", width=300)
+                self._resized(view, name=chat.SOURCES, width="wide")
+                view._resized(SimpleNamespace(args="no"))  # type: ignore[arg-type]
+            text = (tmp_path / "config.toml").read_text()
+            assert "gui_chat_list_width = 520" in text
+            assert "gui_theme" not in text
+            assert "gui_chat_sources_width = 340" in text
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_hiding_and_showing_a_panel_keeps_its_width(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            with user:
+                self._resized(view, name=chat.CHATS, width=300)
+                view.show_panel(chat.CHATS, False)
+            separator = view._resizers[chat.CHATS]
+            assert not separator.visible
+            with user:
+                view.show_panel(chat.CHATS, True)
+            assert separator.visible
+            assert view._widths[chat.CHATS] == 300
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_the_script_keeps_the_least_of_each_panel_and_of_the_chat(self) -> None:
+        script = chat.RESIZE_SCRIPT
+        assert f"- {chat.CENTRE_MIN}" in script
+        for key in ("ArrowLeft", "ArrowRight", "Home", "End", "dblclick"):
+            assert key in script
+        assert f'emitEvent("{chat.RESIZE_EVENT}"' in script
+        # Each pixel of a drag stays in the page.
+        assert "emitEvent" not in script.split("pointermove")[1].split("const stop")[0]
 
 
 def composer_key(user: User, **key: Any) -> None:

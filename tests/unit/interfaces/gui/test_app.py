@@ -42,6 +42,7 @@ from ish.interfaces import clipboard, doctor, editor, heartbeat, launcher, updat
 from ish.interfaces import install as installs
 from ish.interfaces import service as services
 from ish.interfaces import setup as setups
+from ish.interfaces.copies import Opening
 from ish.interfaces.gui import app, chat, home, search, theme
 from ish.interfaces.gui import state as gui_state
 from ish.interfaces.python.api import Ish, Reach
@@ -315,6 +316,18 @@ class Opened:
     ) -> None:
         self.commands.append((words, file))
         self.folders.append(cwd)
+
+
+class Ran:
+    """Stand in for a program that ``editor.start`` ran: it ends as *reason* says."""
+
+    def __init__(self, program: str = "xdg-open", reason: str = "") -> None:
+        self.program = program
+        self.reason = reason
+        self.said = f"Opened with {program}."
+
+    def failure(self, timeout: float = 0.0) -> str:
+        return self.reason
 
 
 class FakeTarget:
@@ -838,6 +851,131 @@ class TestEditor:
             assert opened.commands == []
 
         simulate(session, test, tmp_path, start=opened)
+
+    def test_a_program_that_fails_soon_after_its_start_says_why(
+        self, tmp_path: Path
+    ) -> None:
+        """Only "Reading the source to open it..." showed when xdg-open ended with 4."""
+        reason = "xdg-open ended with code 4. Reason: no display. " + editor.EDITOR_HINT
+
+        def start(_words, _file, _cwd=None) -> Ran:
+            return Ran(reason=reason)
+
+        async def test(user: User, window: app.Window) -> None:
+            await every_chunk(window)
+            with user:
+                window.open_in_editor(chunk("beta"))
+            await opened_all()
+            await user.should_see("xdg-open ended with code 4. Reason: no display.")
+            await user.should_see("foot nvim +{line} {file}")
+
+        simulate(FakeSession(), test, tmp_path, start=start)
+
+    def test_an_open_that_works_says_what_opened_and_with_what(
+        self, tmp_path: Path
+    ) -> None:
+        """The program exited 0 for an editor no terminal showed, and the last
+        words of the window were "Reading the source to open it..."."""
+
+        async def test(user: User, window: app.Window) -> None:
+            await every_chunk(window)
+            with user:
+                window.open_in_editor(chunk("beta"))
+            await opened_all()
+            await user.should_see("Opened beta.py with xdg-open.")
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_an_open_names_the_program_of_the_editor_setting(
+        self, tmp_path: Path
+    ) -> None:
+        def start(_words, _file, _cwd=None) -> Ran:
+            return Ran()
+
+        async def test(user: User, window: app.Window) -> None:
+            await every_chunk(window)
+            with user:
+                window.open_in_editor(chunk("beta"))
+            await opened_all()
+            await user.should_see("Opened beta.py with hx.")
+
+        settings = replace(Settings(), editor="hx {file}:{line}")
+        simulate(FakeSession(settings=settings), test, tmp_path, start=start)
+
+    def test_the_wait_for_a_program_runs_on_a_daemon_thread_of_its_own(
+        self, tmp_path: Path
+    ) -> None:
+        """A pool thread made a quit wait for the program to settle."""
+        threads: list[threading.Thread] = []
+        go = threading.Event()
+
+        class Slow(Ran):
+            def failure(self, timeout: float = 0.0) -> str:
+                threads.append(threading.current_thread())
+                go.wait(5)
+                return ""
+
+        def start(_words, _file, _cwd=None) -> Ran:
+            return Slow()
+
+        async def test(user: User, window: app.Window) -> None:
+            await every_chunk(window)
+            with user:
+                window.open_in_editor(chunk("beta"))
+                window.open_in_editor(chunk("alpha"))
+            for _ in range(100):
+                if len(threads) == 2:
+                    break
+                await asyncio.sleep(0.02)
+            # Both waits run at once: neither waits for the other.
+            assert len(threads) == 2
+            assert all(t.daemon for t in threads)
+            assert all(t.name == "ish-gui-open-wait" for t in threads)
+            go.set()
+            await opened_all()
+
+        simulate(FakeSession(), test, tmp_path, start=start)
+
+    def test_a_start_that_raises_anything_says_so(self, tmp_path: Path) -> None:
+        """An error that is no EditorError ended the task, and nobody read it."""
+
+        def start(_words, _file, _cwd=None) -> None:
+            raise ValueError("embedded null byte")
+
+        async def test(user: User, window: app.Window) -> None:
+            await every_chunk(window)
+            with user:
+                window.open_in_editor(chunk("beta"))
+            await opened_all()
+            await user.should_see("Cannot open the source: embedded null byte")
+
+        simulate(FakeSession(), test, tmp_path, start=start)
+
+    def test_a_card_the_panel_drew_again_still_opens_its_source(
+        self, tmp_path: Path
+    ) -> None:
+        """The slot of a deleted card still shows the notices of its Open."""
+        opened, go = Opened(), threading.Event()
+        found = Opening(Path("/tree/src/beta.py"), 3)
+
+        def where() -> Opening:
+            go.wait(5)
+            return found
+
+        async def test(user: User, window: app.Window) -> None:
+            await every_chunk(window)
+            with user:
+                with ui.column() as card:
+                    window.open_from(chunk("beta"), where)
+                card.clear()
+                card.delete()
+            go.set()
+            await opened_all()
+            assert opened.commands == [
+                (["xdg-open", "/tree/src/beta.py"], Path("/tree/src/beta.py"))
+            ]
+
+        simulate(FakeSession(), test, tmp_path, start=opened)
 
     def test_enter_opens_the_marked_result_at_its_line(self, tmp_path: Path) -> None:
         opened = Opened()

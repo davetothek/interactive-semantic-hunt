@@ -75,7 +75,8 @@ class Reread:
     changed, or None when the session cannot tell. *language* is the
     language of the file, which colors the text. *path* is the path that
     the session read, and so the path that opens. It is None when the
-    session read no text.
+    session read no text. *down* says the server did not answer, so the
+    next read of another source would wait for the same failure.
     """
 
     text: str | None
@@ -83,6 +84,7 @@ class Reread:
     changed: float | None = None
     language: str = ""
     path: Path | None = None
+    down: bool = False
 
 
 @runtime_checkable

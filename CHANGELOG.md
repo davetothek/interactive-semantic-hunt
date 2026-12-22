@@ -8,6 +8,23 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+
+- The list of chats and the panel of sources in Chat resize. Drag the
+  separator on the inner edge of a panel, press the arrow keys on it, or
+  double-click it for the default width. The chat in the middle keeps at
+  least 280 pixels, and a panel shrinks below its least width in a window too
+  narrow for all three. `gui_chat_list_width` and `gui_chat_sources_width` keep
+  the widths in the config file.
+
+### Changed
+
+- Chat reads the sources of a kept chat again in the background when the
+  chat opens, the newest answer first and one at a time, so a click on a
+  source shows its lines at once. A click on a source that is not read yet
+  goes first. A new chat or another chat stops the reads that wait. When
+  the server does not answer, the reads stop, and a click tries again.
+
 ### Fixed
 
 - The Neovim picker opens a PDF, Word, PowerPoint, or Excel result with
@@ -17,6 +34,18 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - One file that ish cannot read or decode no longer makes each refresh
   read and write the whole index again after a release that changes how
   ish divides files. The refresh asks about that file alone.
+- Copy in the chat of the window, and `yy` in the chat of the terminal,
+  now give the answer with the list of its sources, as `ish ask --copy`
+  does. Before, they gave the answer alone, and a citation such as `[1]`
+  named nothing. A new reply and a kept reply give the same text. The
+  window still shows no list of sources in the answer.
+- A source that does not open now says why. When the program that opens
+  it ends with an error in its first 1.5 seconds, the window, the chat,
+  and `o N` show its last error lines and name the `editor` setting, with
+  an example such as `foot nvim +{line} {file}`. Before, the window only
+  showed "Reading the source to open it..." and then nothing. The window
+  now keeps that line, with a spinner, until the program has started, and
+  then says "Opened NAME with PROGRAM."
 
 ## 0.23.0 - 2026-12-22
 

@@ -57,7 +57,7 @@ from ish.interfaces.gui.trees import TICK_SECONDS, UNREAD, Fresh, TreesView, lis
 from ish.interfaces.icons import ICON
 from ish.interfaces.python.session import Session
 from ish.interfaces.results import hit_lines
-from ish.interfaces.worker import DaemonWorker
+from ish.interfaces.worker import DaemonWorker, in_thread
 from ish.settings import ConfigError
 
 if TYPE_CHECKING:
@@ -139,7 +139,7 @@ class Window:
         session: Any,
         *,
         config_path: Path,
-        start: Callable[..., None] = editor.start,
+        start: Callable[..., editor.Started | None] = editor.start,
         copy_text: Callable[[str], None] | None = None,
         connect: Callable[[], Any] | None = None,
         state_path: Path | None = None,
@@ -577,19 +577,22 @@ class Window:
         if chunk in self._opening:
             return
         self._opening.add(chunk)
-        ui.notify(OPENING)
+        # The line stays, with a spinner, until the program has started or
+        # has failed, so a slow read never looks like a window that did nothing.
+        note = ui.notification(OPENING, spinner=True, timeout=None)
         background_tasks.create(
-            self._open_from(ui.context.slot, chunk, where), name=OPEN_TASK
+            self._open_from(ui.context.slot, chunk, where, note), name=OPEN_TASK
         )
 
     async def _open_from(
-        self, slot: Any, chunk: Chunk, where: Callable[[], Opening]
+        self, slot: Any, chunk: Chunk, where: Callable[[], Opening], note: Any
     ) -> None:
         """Open the source of *chunk* in *slot*, then allow its next Open."""
         try:
             await self._open_found(slot, where)
         finally:
             self._opening.discard(chunk)
+            note.dismiss()
 
     async def _open_found(self, slot: Any, where: Callable[[], Opening]) -> None:
         """Ask *where* on the thread of the lists, and open its source in *slot*."""
@@ -603,19 +606,43 @@ class Window:
                     f"Cannot open the source: {exc}", type="negative", multi_line=True
                 )
             return
+        try:
+            with slot:
+                opened = self.open_at(found)
+        except Exception as exc:
+            log.warning("Cannot open the source: %s", exc)
+            with slot:
+                ui.notify(
+                    f"Cannot open the source: {exc}", type="negative", multi_line=True
+                )
+            return
+        if opened is None:
+            return
+        started, said = opened
+        # The program ends soon with an error, or it stays: wait off the loop.
+        reason = (
+            await in_thread(loop, started.failure, name="ish-gui-open-wait")
+            if started
+            else ""
+        )
         with slot:
-            self.open_at(found)
+            if reason:
+                ui.notify(reason, type="negative", multi_line=True, timeout=15000)
+            else:
+                ui.notify(said)
 
-    def open_at(self, found: Opening) -> None:
+    def open_at(self, found: Opening) -> tuple[editor.Started | None, str] | None:
         """Open the source where *found* says it opens, or say why it cannot.
 
         Show the note of *found*, such as why a copy holds the lines of
-        the source alone.
+        the source alone. Return the program that started, which the
+        caller asks whether it failed, and the line that says what opened
+        with what. Return None when nothing started.
         """
         plan = editor.launch(found, editor=self.editor, terminal=False)
         if plan.file is None:
             ui.notify(plan.reason, type="warning", multi_line=True)
-            return
+            return None
         if found.note:
             ui.notify(found.note, multi_line=True)
         file = plan.file
@@ -631,9 +658,11 @@ class Window:
         else:
             folder = self.session.path
         try:
-            self._start(plan.words, file, folder)
+            started = self._start(plan.words, file, folder)
         except editor.EditorError as exc:
             ui.notify(str(exc), type="negative", multi_line=True)
+            return None
+        return started, editor.opened_line(file, plan.words)
 
     def copy(self, text: str, done: str) -> None:
         """Put *text* on the clipboard and show *done*, or say why it could not.

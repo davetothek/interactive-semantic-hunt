@@ -200,7 +200,7 @@ class Home(Protocol):
         """Ask *where* off the loop, then open the source of *chunk* it gives."""
         ...
 
-    def open_at(self, found: Opening) -> None:
+    def open_at(self, found: Opening) -> Any:
         """Open the source where *found* says it opens, or say why it cannot."""
         ...
 

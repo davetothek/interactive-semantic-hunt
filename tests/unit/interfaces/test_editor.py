@@ -1,6 +1,8 @@
 """Test how an interface opens a result in an editor, at its line."""
 
 import os
+import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -150,9 +152,16 @@ class TestStart:
         self, monkeypatch
     ) -> None:
         seen: list[tuple] = []
-        monkeypatch.setattr(
-            editor.subprocess, "Popen", lambda words, **kw: seen.append((words, kw))
-        )
+
+        class Process:
+            def wait(self) -> int:
+                return 0
+
+        def popen(words, **kw) -> Process:
+            seen.append((words, kw))
+            return Process()
+
+        monkeypatch.setattr(editor.subprocess, "Popen", popen)
         editor.start(["code", "x"], FILE, Path("/src/fw"))
         assert seen[0][0] == ["code", "x"]
         assert seen[0][1]["start_new_session"] is True
@@ -171,6 +180,86 @@ class TestStart:
         monkeypatch.setattr(os, "startfile", seen.append, raising=False)
         editor.start(None, FILE)
         assert seen == [FILE]
+
+
+def program(code: int, error: str = "", out: str = "") -> list[str]:
+    """Return a command of a real program that writes *error*, then ends with *code*."""
+    script = (
+        "import sys;"
+        f"sys.stdout.write({out!r});sys.stderr.write({error!r});sys.exit({code})"
+    )
+    return [sys.executable, "-c", script]
+
+
+class TestStartedFailure:
+    """A program that ends with an error soon after its start tells why."""
+
+    def test_an_error_exit_gives_its_code_its_last_lines_and_the_setting(
+        self,
+    ) -> None:
+        error = "one\ntwo\nthree\nfour\nterminal: cannot open display\n"
+        started = editor.start(program(4, error), FILE)
+        assert started is not None
+        said = started.failure(10)
+        assert "ended with code 4." in said
+        assert "Reason: three four terminal: cannot open display." in said
+        assert "one" not in said.replace("Set the editor", "")
+        assert "editor setting" in said
+        assert "foot nvim +{line} {file}" in said
+
+    def test_the_reason_is_short(self) -> None:
+        started = editor.start(program(1, "x" * 5000), FILE)
+        assert started is not None
+        said = started.failure(10)
+        assert len(said) < editor.STDERR_CHARS + 200
+
+    def test_a_clean_exit_is_no_failure(self) -> None:
+        started = editor.start(program(0, "warning"), FILE)
+        assert started is not None
+        assert started.failure(10) == ""
+        assert started.said == f"Opened {FILE.name} with {Path(sys.executable).name}."
+
+    def test_a_program_that_stays_open_is_no_failure_and_is_not_waited_for(
+        self,
+    ) -> None:
+        sleeper = [sys.executable, "-c", "import time;time.sleep(30)"]
+        started = editor.start(sleeper, FILE)
+        assert started is not None
+        began = time.monotonic()
+        assert started.failure(0.2) == ""
+        assert time.monotonic() - began < 5
+        started._process.kill()
+        assert started._ended.wait(10)
+
+    def test_a_program_that_writes_much_never_blocks_on_its_error_output(
+        self,
+    ) -> None:
+        """A full pipe held the program for ever, so it never ended."""
+        loud = "import sys;sys.stderr.write('e' * 1_000_000);sys.exit(2)"
+        started = editor.start([sys.executable, "-c", loud], FILE)
+        assert started is not None
+        assert "ended with code 2." in started.failure(30)
+
+    def test_the_system_opener_of_windows_is_named(self) -> None:
+        assert editor.opened_line(FILE, None) == (
+            f"Opened {FILE.name} with the system opener."
+        )
+
+    def test_an_ended_program_leaves_no_zombie(self) -> None:
+        started = editor.start(program(0), FILE)
+        assert started is not None
+        assert started._ended.wait(10)
+        assert started._process.returncode == 0
+
+    def test_a_file_that_cannot_be_read_back_gives_no_reason(self) -> None:
+        class Closed:
+            def seek(self, *_a):
+                raise ValueError("closed")
+
+            def close(self) -> None:
+                pass
+
+        assert editor._last_lines(Closed()) == ""  # type: ignore[arg-type]
 
 
 class TestTheRuleOfOpen:

@@ -32,6 +32,7 @@ from ish.interfaces.conversation import (
     Suggestion,
     chat_commands,
     command_of,
+    copy_text,
     export,
     export_form,
     exports,
@@ -555,6 +556,11 @@ class TestASourceOfAKeptChat:
         found = read_kept(session, kept_chunk(StoredSource("a.md", 1, 1)), since=0.0)
         assert not found.changed
 
+    def test_a_server_that_did_not_answer_is_down(self) -> None:
+        session = Rereading(Reread(None, "The server did not answer: x", down=True))
+        found = read_kept(session, kept_chunk(StoredSource("a.py", 1, 1)), since=0.0)
+        assert found.down
+
     def test_lines_that_cannot_be_read_say_why(self) -> None:
         session = Rereading(Reread(None, "a.py is gone from the tree."))
         chunk = kept_chunk(StoredSource("a.py", 1, 1))
@@ -885,6 +891,41 @@ class TestReplyText:
         kept = format_answer(answer, "why?", lambda c: "")
         copy_rule.follows_the_rule(name, reply_text(new))
         copy_rule.follows_the_rule(name, reply_text(kept))
+
+    @pytest.mark.parametrize("name", copy_rule.NAMES)
+    def test_copy_gives_the_same_text_for_a_new_and_a_kept_reply(
+        self, name: str
+    ) -> None:
+        """Issue #395: Copy gave the answer without the list of its sources."""
+        from ish.interfaces.format import format_answer
+
+        first = Chunk(Path("/t/a.md"), "x", "section", "markdown", "First", 1, 3)
+        second = Chunk(Path("/t/b.md"), "x", "section", "markdown", "Second", 1, 3)
+        answer, _brief = copy_rule.replies(first, second)[name]
+        stored = format_answer(answer, "why?", lambda c: "")
+        copy_rule.follows_the_copy_rule(name, copy_text(stored))
+
+    def test_a_list_with_no_source_leaves_its_heading_out(self) -> None:
+        text = "# why?\n\nIt resets.\n\n## Sources\n\n"
+        assert copy_text(text) == "# why?\n\nIt resets."
+        listed = "# why?\n\nIt resets. [^1]\n\n## Sources\n\n[^1]: a.md:1-3\n"
+        assert copy_text(listed) == listed.rstrip()
+        assert copy_text("# why?\n\nNo list.\n") == "# why?\n\nNo list."
+
+    def test_a_server_source_copies_with_its_place_and_no_private_copy(self) -> None:
+        """A source of a server lists as the CLI does, never as a private copy."""
+        from ish.interfaces.format import format_answer
+
+        remote = Chunk(
+            Path("specs/clock.adoc"), "x", "section", "asciidoc", "Clock", 4, 9
+        )
+        answer = Answer(
+            parts=(AnswerPart("It ticks.", (remote,)),), covered=True, sources=(remote,)
+        )
+        text = copy_text(format_answer(answer, "why?", lambda c: ""))
+        assert "[^1]: clock.adoc:4-9" in text
+        assert "specs/" in text
+        assert "/run/" not in text and "/open/" not in text
 
     def test_the_footnote_of_a_kept_answer_keeps_one_space(self) -> None:
         kept = "# why?\n\nIt resets. [^1] [^2]\n\n## Sources\n\n[^1]: a.md:1-3\n"

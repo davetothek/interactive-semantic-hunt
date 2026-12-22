@@ -14,14 +14,30 @@ import os
 import shlex
 import subprocess
 import sys
+import tempfile
+import threading
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import IO
 
 from ish.interfaces.copies import Opening
 
 NO_EDITOR = "Set $EDITOR, or the editor setting, to open a source."
 """What a terminal says when no program can open a source in it."""
+
+
+SETTLE_SECONDS = 1.5
+"""How long a program has to fail before the window calls it started."""
+
+STDERR_LINES = 3
+STDERR_CHARS = 300
+
+EDITOR_HINT = (
+    "Set the editor setting to choose another program, "
+    "for example: foot nvim +{line} {file}"
+)
+"""What a failed start tells the person to do."""
 
 
 class EditorError(Exception):
@@ -135,25 +151,100 @@ def system_default(file: Path | str, platform: str = sys.platform) -> list[str] 
     return ["open" if platform == "darwin" else "xdg-open", str(file)]
 
 
-def start(words: list[str] | None, file: Path | str, cwd: Path | None = None) -> None:
+class Started:
+    """A program that ``start`` ran, and what it did in its first seconds.
+
+    A thread waits for the program, so it never stays a zombie. The
+    program writes its errors to an unnamed temporary file, so a program
+    that writes much never blocks on a full pipe.
+    """
+
+    def __init__(
+        self,
+        words: list[str],
+        file: Path | str,
+        process: subprocess.Popen,
+        errors: IO[bytes],
+    ) -> None:
+        self.program = Path(words[0]).name
+        self.said = opened_line(file, words)
+        self._process = process
+        self._errors = errors
+        self._ended = threading.Event()
+        self._code = 0
+        self._tail = ""
+        threading.Thread(target=self._reap, name="ish-editor-reap", daemon=True).start()
+
+    def _reap(self) -> None:
+        """Wait for the program to end, then keep the end of what it wrote."""
+        self._code = self._process.wait()
+        self._tail = _last_lines(self._errors)
+        self._ended.set()
+
+    def failure(self, timeout: float = SETTLE_SECONDS) -> str:
+        """Return why the program failed, or "" when it did not fail.
+
+        Wait up to *timeout* seconds for it to end. A program that is
+        still running then is an editor that stays open, which is no
+        failure. Call this on a thread, never on the loop of a window.
+        """
+        if not self._ended.wait(timeout) or self._code == 0:
+            return ""
+        reason = f" Reason: {self._tail.rstrip('.')}." if self._tail else ""
+        return f"{self.program} ended with code {self._code}.{reason} {EDITOR_HINT}"
+
+
+def opened_line(file: Path | str, words: list[str] | None) -> str:
+    """Return the line that names *file* and the program of *words* that opens it.
+
+    Name the system opener where *words* is None, which is the case where
+    ``os.startfile`` opens the file.
+    """
+    program = Path(words[0]).name if words else "the system opener"
+    return f"Opened {Path(file).name} with {program}."
+
+
+def _last_lines(errors: IO[bytes]) -> str:
+    """Return the last lines of *errors*, short, and close it."""
+    try:
+        size = errors.seek(0, os.SEEK_END)
+        errors.seek(max(0, size - 4096))
+        text = errors.read().decode("utf-8", "replace")
+    except (OSError, ValueError):
+        return ""
+    finally:
+        errors.close()
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    tail = " ".join(lines[-STDERR_LINES:])
+    return tail if len(tail) <= STDERR_CHARS else "..." + tail[-STDERR_CHARS:]
+
+
+def start(
+    words: list[str] | None, file: Path | str, cwd: Path | None = None
+) -> Started | None:
     """Run *words* apart from the interface, or open *file* with ``os.startfile``.
 
     Run in *cwd*, the folder of the tree, so an editor the command
-    starts opens in that tree. Raise ``EditorError`` with the command
-    that failed.
+    starts opens in that tree. Return at once with a ``Started``, whose
+    ``failure()`` says whether the program ended with an error soon
+    after. Return None where ``os.startfile`` opened the file. Raise
+    ``EditorError`` with the command that failed to run.
     """
     if words is None:
         # Only Windows defines it.
         getattr(os, "startfile")(file)  # noqa: B009
-        return
+        return None
+    errors = tempfile.TemporaryFile()
     try:
-        subprocess.Popen(
+        process = subprocess.Popen(
             words,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            stderr=errors,
             start_new_session=True,
             cwd=cwd,
         )
     except OSError as exc:
+        errors.close()
         raise EditorError(f"Cannot run {shlex.join(words)}: {exc}") from exc
+    return Started(words, file, process, errors)

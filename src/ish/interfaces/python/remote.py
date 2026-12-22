@@ -328,7 +328,7 @@ class RemoteIsh:
         try:
             found = self._source.sources(query, REREAD_CHUNKS, under=whole)
         except (ChunkSourceError, OSError) as exc:
-            return Reread(None, f"The server did not answer: {exc}")
+            return Reread(None, f"The server did not answer: {exc}", down=True)
         for entry in found.chunks:
             held = entry.chunk
             if (held.path, held.start_line, held.end_line) == (

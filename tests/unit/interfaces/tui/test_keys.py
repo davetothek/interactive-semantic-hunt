@@ -555,9 +555,12 @@ class TestTheVimKeysOfTheChat:
 
         before, after = run(body())
         assert "There is no answer yet. Ask a question first." in before
-        # A full reply: the question as its heading, then the answer, with
-        # no whitespace at its end.
-        assert copied == ["# why?\n\nThe watchdog resets the board. [1]"]
+        # A full reply: the question as its heading, the answer, and the
+        # list of its sources, with no whitespace at its end.
+        assert len(copied) == 1
+        assert copied[0].startswith("# why?\n\nThe watchdog resets the board. [^1]")
+        assert "## Sources\n\n[^1]: boot.md:1-3" in copied[0]
+        assert copied[0] == copied[0].rstrip()
         assert "Copied the answer" in after
 
     @pytest.mark.parametrize("key", ["i", "a", "/"])
