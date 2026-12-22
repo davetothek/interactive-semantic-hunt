@@ -101,7 +101,10 @@ gh pr merge N --merge
 git fetch origin main && git merge --ff-only origin/main   # on main only
 ```
 
-Never merge over a red check. When `main` moved, rebase the next branch
+Before the merge, read `gh pr checks N | cut -f2 | sort | uniq -c`.
+Merge only when each check reads `pass` or `skipping`, because the
+watch can end at zero while a check is cancelled. Never merge over a
+red check. Rerun a job that GitHub cancelled with no step run. When `main` moved, rebase the next branch
 and push it with `--force-with-lease`. Then wait for CI again.
 
 ## 8. Report to the user

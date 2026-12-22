@@ -104,7 +104,18 @@ the token of the account that owns the repository, as `/release` says.
 gh pr checks <N> --watch --fail-fast
 ```
 
-A check fails: stop. Report the check and its log. Do not merge.
+Then read the state of each check. Do not trust the exit code of the
+watch: it can end at zero while a check is cancelled.
+
+```
+gh pr checks <N> | cut -f2 | sort | uniq -c
+```
+
+Merge only when each check reads `pass` or `skipping`. A check that
+reads `fail` or `cancel`: stop. Read its job. A job that GitHub
+cancelled with no step run had no runner. Run it again with
+`gh run rerun <run-id> --failed`, and wait for it. Report a check that
+ran and failed, with its log. Do not merge.
 
 ## 7. Merge with a merge commit
 
