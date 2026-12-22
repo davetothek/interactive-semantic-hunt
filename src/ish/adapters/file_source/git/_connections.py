@@ -24,8 +24,8 @@ from urllib.parse import urlsplit
 from ish.adapters import _http
 
 # Open a request with a timeout, and read at most a number of bytes of
-# the answer, or all of it for None.
-Fallback = Callable[[urllib.request.Request, float, int | None], bytes]
+# the answer.
+Fallback = Callable[[urllib.request.Request, float, int], bytes]
 # Make a connection that is not open yet, from a scheme, a host, a port,
 # and a timeout.
 Connect = Callable[[str, str, int, float], http.client.HTTPConnection]
@@ -43,6 +43,20 @@ MOST_IDLE = 4
 # closes its connection.
 ERROR_BYTES = 1 << 20
 _PORTS = {"http": 80, "https": 443}
+
+
+def body_of(response: Any, limit: int) -> bytes:
+    """Return the body of *response*, at most *limit* bytes.
+
+    Raise ``http.client.IncompleteRead`` for a body that ends before the
+    length its header gives. A read of a number of bytes returns such a
+    body with no error.
+    """
+    data = response.read(limit)
+    missing = getattr(response, "length", None)
+    if missing and len(data) < limit:
+        raise http.client.IncompleteRead(data, missing)
+    return data
 
 
 class _Plain(http.client.HTTPConnection):
@@ -116,7 +130,7 @@ class Connections:
         self._lock = threading.Lock()
 
     def __call__(
-        self, request: urllib.request.Request, timeout: float, limit: int | None = None
+        self, request: urllib.request.Request, timeout: float, limit: int
     ) -> bytes:
         """Return the body of the answer to *request*, at most *limit* bytes.
 
@@ -174,12 +188,12 @@ class Connections:
         connection: http.client.HTTPConnection,
         response: http.client.HTTPResponse,
         request: urllib.request.Request,
-        limit: int | None,
+        limit: int,
     ) -> bytes:
         """Read the body of *response*, and keep *connection* when it is free again."""
         ok = 200 <= response.status < 300
         try:
-            data = response.read(limit if ok else ERROR_BYTES)
+            data = body_of(response, limit) if ok else response.read(ERROR_BYTES)
         except BaseException:
             connection.close()
             raise

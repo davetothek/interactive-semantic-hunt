@@ -28,7 +28,8 @@ from urllib.parse import urljoin, urlsplit
 
 from ish import programs
 from ish.adapters._http import REDIRECTS, open_without_redirects
-from ish.adapters.file_source.git._connections import Connections
+from ish.adapters.file_source.git import _limits as limits
+from ish.adapters.file_source.git._connections import Connections, body_of
 from ish.application.ports.file_source import FileSourceError
 
 # How long one request may take. A pack of every tree of a large
@@ -38,19 +39,17 @@ AGENT = "git/ish"
 
 Credentials = Callable[[str], tuple[str, str] | None]
 # Open a request with a timeout, and read at most a number of bytes of
-# the answer, or all of it for None.
-Opener = Callable[[urllib.request.Request, float, int | None], bytes]
+# the answer.
+Opener = Callable[[urllib.request.Request, float, int], bytes]
 _PORTS = {"http": 80, "https": 443}
 # The most redirects one download follows. A longer chain is most likely
 # a loop.
 MOST_REDIRECTS = 5
 
 
-def _open(
-    request: urllib.request.Request, timeout: float, limit: int | None = None
-) -> bytes:
+def _open(request: urllib.request.Request, timeout: float, limit: int) -> bytes:
     with open_without_redirects(request, timeout) as answer:
-        return answer.read() if limit is None else answer.read(limit)
+        return body_of(answer, limit)
 
 
 # The connections that every repository of this process shares, by origin.
@@ -109,32 +108,44 @@ class HttpGit:
         self._opener = opener
         self._authorization: str | None = None
 
-    def __call__(self, path: str, body: bytes | None = None) -> bytes:
-        """Return the answer to a GET of *path*, or to a POST of *body* to it."""
+    def __call__(
+        self, path: str, body: bytes | None = None, limit: int = limits.PACK_BYTES
+    ) -> bytes:
+        """Return the answer to a GET of *path*, or to a POST of *body* to it.
+
+        Raise ``TooLarge`` for an answer of more than *limit* bytes.
+        """
         headers = {"Git-Protocol": "version=2"}
         if body is not None:
             headers["Content-Type"] = "application/x-git-upload-pack-request"
             headers["Accept"] = "application/x-git-upload-pack-result"
         try:
-            return self._exchange(f"{self._url}/{path}", body, headers)
+            # Read one byte past the limit, to find an answer that is too long
+            # without reading all of it.
+            answer = self._exchange(f"{self._url}/{path}", body, headers, limit + 1)
         except urllib.error.HTTPError as exc:
             exc.close()
             raise self._failure(path, exc) from exc
+        if len(answer) > limit:
+            raise limits.TooLarge(
+                f"{self._url} sent an answer of more than {limits.megabytes(limit)}, "
+                f"the most that ish reads of it"
+            )
+        return answer
 
     def send(
         self,
         url: str,
         body: bytes | None,
         headers: Mapping[str, str],
-        limit: int | None = None,
+        limit: int,
     ) -> bytes:
         """Return the answer to a request of the full *url*, with *headers*.
 
-        Read at most *limit* bytes of the answer, or all of it for None.
-        Add the credential only when *url* has the scheme, host, and port
-        of the repository, and *headers* hold no ``Authorization``. A
-        message names *url* with no query, because a query can hold a
-        token.
+        Read at most *limit* bytes of the answer. Add the credential only
+        when *url* has the scheme, host, and port of the repository, and
+        *headers* hold no ``Authorization``. A message names *url* with no
+        query, because a query can hold a token.
 
         A GET follows up to ``MOST_REDIRECTS`` redirects. A POST follows
         none, because a redirect can change its method or send its body
@@ -165,7 +176,7 @@ class HttpGit:
         url: str,
         body: bytes | None,
         headers: Mapping[str, str],
-        limit: int | None = None,
+        limit: int,
     ) -> bytes:
         """Send one request, and send it again with the credential after a 401."""
         origin = _origin(url)
@@ -197,7 +208,7 @@ class HttpGit:
         body: bytes | None,
         headers: Mapping[str, str],
         signed: bool,
-        limit: int | None,
+        limit: int,
     ) -> bytes:
         sent = {"User-Agent": AGENT, **headers}
         if signed and self._authorization is not None:

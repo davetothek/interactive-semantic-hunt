@@ -174,6 +174,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   show it. The window now opens a text source with Notepad on Windows and
   with the default text editor on macOS. A PDF or an Office file still
   opens in its own program.
+- A git server decided how much memory a refresh takes. A small answer
+  could expand to gigabytes, and an answer could be as long as the server
+  liked. ish now stops at a limit for each answer, each file, and each
+  list of files, and the error names the limit. The limits hold a
+  repository of 5 million files. A file of more than 512 MB does not read,
+  as with Git LFS.
 
 ### Fixed
 

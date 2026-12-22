@@ -2,11 +2,13 @@
 
 import hashlib
 import subprocess
+import tracemalloc
 import zlib
 from pathlib import Path
 
 import pytest
 
+from ish.adapters.file_source.git import _limits as limits
 from ish.adapters.file_source.git._pack import (
     BLOB,
     COMMIT,
@@ -212,3 +214,96 @@ class TestBrokenPacks:
     def test_the_delta_fails(self, base, change, words) -> None:
         with pytest.raises(FileSourceError, match=words):
             apply_delta(base, change)
+
+
+def peak_of(run) -> int:
+    """Return the most memory that *run* holds, which must fail as the source."""
+    tracemalloc.start()
+    try:
+        with pytest.raises(FileSourceError):
+            run()
+        return tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+
+
+class TestAPackThatExpands:
+    """A small pack could expand to gigabytes, and a chain of deltas to more.
+
+    The header of each object declares its size, so the reader checks the
+    size against the limits before it makes a byte, and stops at the
+    first byte past the size.
+    """
+
+    def test_an_object_larger_than_it_declares_stops_early(self) -> None:
+        raw = zlib.compress(bytes(64 * 2**20))
+        pack = pack_of_entries([header(BLOB, 10) + raw])
+        with pytest.raises(FileSourceError, match="larger than the 10 bytes"):
+            read_pack(pack)
+        assert peak_of(lambda: read_pack(pack)) < 2**20
+
+    def test_an_object_smaller_than_it_declares_fails(self) -> None:
+        pack = pack_of_entries([header(BLOB, 10) + zlib.compress(b"short")])
+        with pytest.raises(FileSourceError, match="smaller than the 10 bytes"):
+            read_pack(pack)
+
+    def test_an_object_past_the_limit_fails_before_it_is_made(self) -> None:
+        size = limits.OBJECT_BYTES + 1
+        pack = pack_of_entries([header(BLOB, size) + zlib.compress(b"x")])
+        with pytest.raises(limits.TooLarge) as caught:
+            read_pack(pack)
+        assert str(caught.value) == (
+            f"The git pack holds an object of {size} bytes, more than the 512 MB "
+            f"that ish reads of one object"
+        )
+
+    def test_the_objects_of_one_pack_share_a_limit(self, monkeypatch) -> None:
+        monkeypatch.setattr(limits, "PACK_BYTES", 2**20)
+        half = bytes(2**19)
+        assert len(read_pack(pack_of_objects([(BLOB, half), (BLOB, half)]))) == 1
+        with pytest.raises(limits.TooLarge, match="hold more than 1 MB, the most"):
+            read_pack(pack_of_objects([(BLOB, half), (BLOB, half), (BLOB, b"x")]))
+
+    def test_a_chain_of_deltas_shares_the_limit(self, monkeypatch) -> None:
+        """Each delta of this chain makes an object twice as large as its base."""
+        monkeypatch.setattr(limits, "PACK_BYTES", 2**20)
+        size, entries = 1000, [entry(BLOB, bytes(1000))]
+        for _ in range(12):
+            whole = bytes([0xB0, size & 0xFF, size >> 8])
+            change = size_field(size) + size_field(2 * size) + 2 * whole
+            distance = len(entries[-1])
+            entries.append(entry(OFS_DELTA, change, distance_field(distance)))
+            size *= 2
+            if size >= 2**16:
+                break
+        assert len(read_pack(pack_of_entries(entries))) == len(entries)
+        monkeypatch.setattr(limits, "PACK_BYTES", 2**16)
+        with pytest.raises(limits.TooLarge, match="the most that ish reads in one"):
+            read_pack(pack_of_entries(entries))
+
+    def test_a_delta_that_makes_more_than_it_declares_stops_early(self) -> None:
+        base = bytes(0x10000)
+        change = delta(base, 10, bytes([0x80]) * 1000)
+        with pytest.raises(FileSourceError, match="another size"):
+            apply_delta(base, change)
+        assert peak_of(lambda: apply_delta(base, change)) < 2**20
+
+    def test_a_pack_of_too_many_objects_fails_before_it_is_read(self) -> None:
+        count = limits.PACK_OBJECTS + 1
+        pack = b"PACK" + (2).to_bytes(4, "big") + count.to_bytes(4, "big")
+        with pytest.raises(limits.TooLarge, match=f"holds {count} objects, more than"):
+            read_pack(pack)
+
+    def test_a_size_that_never_ends_fails(self) -> None:
+        with pytest.raises(FileSourceError, match="a size of more than 63 bits"):
+            read_pack(raw_entry(bytes([0xB0]) + bytes([0xFF]) * 100))
+        with pytest.raises(FileSourceError, match="a size of more than 63 bits"):
+            apply_delta(b"", bytes([0xFF]) * 100)
+
+    def test_a_base_before_the_pack_fails(self) -> None:
+        far = bytes([(OFS_DELTA << 4) | 1]) + bytes([0xFF]) * 100
+        with pytest.raises(FileSourceError, match="names a base before the pack"):
+            read_pack(raw_entry(far))
+        near = entry(OFS_DELTA, delta(b"", 0, b""), distance_field(100))
+        with pytest.raises(FileSourceError, match="whose base it lacks"):
+            read_pack(pack_of_entries([near]))

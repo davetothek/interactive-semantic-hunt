@@ -5,6 +5,7 @@ import json
 
 import pytest
 
+from ish.adapters.file_source.git import _limits as limits
 from ish.adapters.file_source.git._lfs import Pointer, download, pointer_of
 from ish.application.ports.file_source import FileSourceError
 
@@ -80,7 +81,19 @@ class TestDownload:
         )
         assert download(URL, [POINTER], send) == ({OID: CONTENT}, {})
         assert send.sent[1] == (href, None, {"X-Ticket": "t"})
-        assert send.limits == [None, len(CONTENT) + 1]
+        assert send.limits == [limits.BATCH_BYTES + 1, len(CONTENT) + 1]
+
+    def test_a_batch_answer_past_its_limit_fails(self, monkeypatch) -> None:
+        """The answer had no limit, so a server filled the memory with it."""
+        monkeypatch.setattr(limits, "BATCH_BYTES", 2**20)
+        send = Answers(b" " * (2**20 + 1))
+        assert download(URL, [POINTER], send) == (
+            {},
+            {
+                OID: f"{URL} sent a batch answer of more than 1 MB, the most that ish "
+                f"reads of it"
+            },
+        )
 
     def test_the_batch_api_sits_under_the_dot_git_address(self) -> None:
         send = Answers(batch(entry(href="https://media.example.com/o")), CONTENT)

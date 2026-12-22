@@ -12,6 +12,7 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from typing import NamedTuple
 
+from ish.adapters.file_source.git import _limits as limits
 from ish.application.ports.file_source import FileSourceError
 
 # The specification of Git LFS keeps a pointer under 1024 bytes.
@@ -22,8 +23,8 @@ _OID = re.compile(rb"sha256:([0-9a-f]{64})")
 _SIZE = re.compile(rb"[0-9]+")
 
 # Send a request to an address with headers, and read at most a number
-# of bytes of the answer, or all of it for None.
-Send = Callable[[str, bytes | None, Mapping[str, str], int | None], bytes]
+# of bytes of the answer.
+Send = Callable[[str, bytes | None, Mapping[str, str], int], bytes]
 
 
 class Pointer(NamedTuple):
@@ -67,7 +68,15 @@ def download(
     headers = {"Accept": MEDIA_TYPE, "Content-Type": MEDIA_TYPE}
     batch = f"{url if url.endswith('.git') else url + '.git'}/info/lfs/objects/batch"
     try:
-        answer = json.loads(send(batch, json.dumps(body).encode(), headers, None))
+        # Read one byte past the limit, to find an answer that is too long
+        # without reading all of it.
+        text = send(batch, json.dumps(body).encode(), headers, limits.BATCH_BYTES + 1)
+        if len(text) > limits.BATCH_BYTES:
+            raise limits.TooLarge(
+                f"{url} sent a batch answer of more than "
+                f"{limits.megabytes(limits.BATCH_BYTES)}, the most that ish reads of it"
+            )
+        answer = json.loads(text)
     except FileSourceError as exc:
         return {}, {oid: str(exc) for oid, _size in pointers}
     except (ValueError, RecursionError):

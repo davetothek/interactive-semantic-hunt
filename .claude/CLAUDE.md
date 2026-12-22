@@ -185,7 +185,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Adapter | `src/ish/adapters/vector_store/_catalog.py` | Which index file describes which tree |
 | Adapter | `src/ish/adapters/file_source/__init__.py` | `FILE_SOURCES` — every server a tree is read from, and the recipe for adding one |
 | Adapter | `src/ish/adapters/file_source/svn.py` | A tree of a Subversion repository, through `svn list` and `svn cat` |
-| Adapter | `src/ish/adapters/file_source/git/` | A tree of a git repository over HTTP, as a partial clone in memory: `source.py`, the protocol in `_protocol.py`, packs in `_pack.py`, requests and credentials in `_transport.py`, the kept connections in `_connections.py` |
+| Adapter | `src/ish/adapters/file_source/git/` | A tree of a git repository over HTTP, as a partial clone in memory: `source.py`, the protocol in `_protocol.py`, packs in `_pack.py`, trees in `_tree.py`, the limits on what a server sends in `_limits.py`, requests and credentials in `_transport.py`, the kept connections in `_connections.py` |
 | Adapter | `src/ish/adapters/vcs/git.py` | Ask git what it ignores |
 | Interface | `src/ish/interfaces/python/api.py` | `Ish`, the session every interface shares |
 | Interface | `src/ish/interfaces/python/remote.py` | `RemoteIsh`, the session for the tree of a server |
@@ -541,6 +541,12 @@ something broke. This is that record, so a rule is never argued from taste.
   listing and 20 reads of one file each, median of 5: 23 connections
   and 5.97 s with urllib, 1 connection and 4.02 s with the connections
   kept. Hence `_connections.py`.
+- Nothing bounded an answer of a git server, what a pack expands to, or
+  the files of a listing. With a limit on each, the 352 files and 175 reads of the asciidoctor
+  tree, replayed with no network, median of 5: a listing takes 0.72 ms
+  against 0.66, and the reads 8.9 ms against 10.9. The largest public
+  tree tried, chromium, lists 526,157 files in 4.4 s with a peak of
+  280 MB, a tenth of the limit of entries. Hence `_limits.py`.
 
 ### Answering
 

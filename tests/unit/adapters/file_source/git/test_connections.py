@@ -32,6 +32,7 @@ class FakeResponse:
         stays_open: bool = True,
         headers: Message | None = None,
         broken: Exception | None = None,
+        missing: int | None = None,
     ) -> None:
         self.status = status
         self.reason = "Reason"
@@ -39,6 +40,9 @@ class FakeResponse:
         self._body = io.BytesIO(body)
         self._stays_open = stays_open
         self._broken = broken
+        # The bytes of the declared length that did not come, as http.client
+        # counts them.
+        self.length = missing
         self.closed = False
 
     def read(self, amount: int | None = None) -> bytes:
@@ -112,10 +116,10 @@ class Scheduled:
 
 class Fallback:
     def __init__(self) -> None:
-        self.requests: list[tuple[str, float, int | None]] = []
+        self.requests: list[tuple[str, float, int]] = []
 
     def __call__(
-        self, request: urllib.request.Request, timeout: float, limit: int | None
+        self, request: urllib.request.Request, timeout: float, limit: int
     ) -> bytes:
         self.requests.append((request.full_url, timeout, limit))
         return b"through urllib"
@@ -160,8 +164,8 @@ class TestAConnectionIsKept:
     def test_two_requests_share_one_connection(self) -> None:
         first = FakeConnection("first", FakeResponse(b"one"), FakeResponse(b"two"))
         connections, asked, _ = made(first)
-        assert connections(get(), 5) == b"one"
-        assert connections(get(URL + "?service=x"), 7) == b"two"
+        assert connections(get(), 5, 100) == b"one"
+        assert connections(get(URL + "?service=x"), 7, 100) == b"two"
         assert asked == [("https", "git.example.invalid", 443, 5)]
         assert [selector for _, selector, _, _ in first.sent] == [
             "/hw/specs.git/info/refs",
@@ -178,7 +182,7 @@ class TestAConnectionIsKept:
             data=b"body",
             headers={"User-Agent": transport.AGENT, "Git-Protocol": "version=2"},
         )
-        connections(request, 5)
+        connections(request, 5, 100)
         assert first.sent == [
             (
                 "POST",
@@ -192,8 +196,8 @@ class TestAConnectionIsKept:
         first = FakeConnection("first", FakeResponse())
         second = FakeConnection("second", FakeResponse())
         connections, asked, _ = made(first, second)
-        connections(get(), 5)
-        connections(get("https://media.example.invalid:8443/o"), 5)
+        connections(get(), 5, 100)
+        connections(get("https://media.example.invalid:8443/o"), 5, 100)
         assert [port for _, _, port, _ in asked] == [443, 8443]
 
     def test_an_answer_read_in_part_closes_its_connection(self) -> None:
@@ -202,15 +206,15 @@ class TestAConnectionIsKept:
         connections, asked, _ = made(first, second)
         assert connections(get(), 5, 3) == b"con"
         assert first.closed
-        assert connections(get(), 5) == b"more"
+        assert connections(get(), 5, 100) == b"more"
         assert len(asked) == 2
 
     def test_a_connection_the_server_closes_is_not_kept(self) -> None:
         first = FakeConnection("first", FakeResponse(stays_open=False))
         second = FakeConnection("second", FakeResponse())
         connections, asked, _ = made(first, second)
-        connections(get(), 5)
-        connections(get(), 5)
+        connections(get(), 5, 100)
+        connections(get(), 5, 100)
         assert len(asked) == 2
 
     def test_a_body_that_breaks_off_closes_its_connection(self) -> None:
@@ -218,7 +222,15 @@ class TestAConnectionIsKept:
         first = FakeConnection("first", FakeResponse(broken=broken))
         connections, _, _ = made(first)
         with pytest.raises(http.client.IncompleteRead):
-            connections(get(), 5)
+            connections(get(), 5, 100)
+        assert first.closed
+
+    def test_a_body_shorter_than_its_length_closes_its_connection(self) -> None:
+        """A read of a number of bytes gives such a body with no error."""
+        first = FakeConnection("first", FakeResponse(b"half", missing=4))
+        connections, _, _ = made(first)
+        with pytest.raises(http.client.IncompleteRead):
+            connections(get(), 5, 100)
         assert first.closed
 
     def test_at_most_a_few_idle_connections_stay_for_one_origin(self) -> None:
@@ -240,7 +252,7 @@ class TestAnErrorStatus:
         first = FakeConnection("first", FakeResponse(b"moved", 302, headers=headers))
         connections, _, _ = made(first)
         with pytest.raises(urllib.error.HTTPError) as caught:
-            connections(get(), 5)
+            connections(get(), 5, 100)
         error = caught.value
         assert error.code == 302
         assert error.reason == "Reason"
@@ -253,8 +265,8 @@ class TestAnErrorStatus:
         first = FakeConnection("first", FakeResponse(b"", 401), FakeResponse(b"ok"))
         connections, asked, _ = made(first)
         with pytest.raises(urllib.error.HTTPError):
-            connections(get(), 5)
-        assert connections(get(), 5) == b"ok"
+            connections(get(), 5, 100)
+        assert connections(get(), 5, 100) == b"ok"
         assert len(asked) == 1
 
     def test_a_long_error_body_closes_its_connection(self) -> None:
@@ -262,7 +274,7 @@ class TestAnErrorStatus:
         first = FakeConnection("first", FakeResponse(body, 500))
         connections, _, _ = made(first)
         with pytest.raises(urllib.error.HTTPError) as caught:
-            connections(get(), 5)
+            connections(get(), 5, 100)
         assert len(caught.value.read()) == pool.ERROR_BYTES
         assert first.closed
 
@@ -282,8 +294,8 @@ class TestAClosedConnectionIsSentAgainOnce:
         first = FakeConnection("first", FakeResponse(b"one"), lost)
         second = FakeConnection("second", FakeResponse(b"two"))
         connections, asked, _ = made(first, second)
-        connections(get(), 5)
-        assert connections(get(), 5) == b"two"
+        connections(get(), 5, 100)
+        assert connections(get(), 5, 100) == b"two"
         assert first.closed
         assert len(asked) == 2
         assert len(second.sent) == 1
@@ -292,7 +304,7 @@ class TestAClosedConnectionIsSentAgainOnce:
         first = FakeConnection("first", http.client.RemoteDisconnected("closed"))
         connections, asked, _ = made(first)
         with pytest.raises(http.client.RemoteDisconnected):
-            connections(get(), 5)
+            connections(get(), 5, 100)
         assert first.closed
         assert len(asked) == 1
 
@@ -300,17 +312,17 @@ class TestAClosedConnectionIsSentAgainOnce:
         first = FakeConnection("first", FakeResponse(), ConnectionResetError())
         second = FakeConnection("second", ConnectionResetError())
         connections, asked, _ = made(first, second)
-        connections(get(), 5)
+        connections(get(), 5, 100)
         with pytest.raises(ConnectionResetError):
-            connections(get(), 5)
+            connections(get(), 5, 100)
         assert len(asked) == 2
 
     def test_another_failure_is_not_sent_again(self) -> None:
         first = FakeConnection("first", FakeResponse(), TimeoutError("slow"))
         connections, asked, _ = made(first)
-        connections(get(), 5)
+        connections(get(), 5, 100)
         with pytest.raises(TimeoutError):
-            connections(get(), 5)
+            connections(get(), 5, 100)
         assert first.closed
         assert len(asked) == 1
 
@@ -332,7 +344,7 @@ class TestTwoThreads:
         answers: list[bytes] = []
 
         def ask() -> None:
-            answers.append(connections(get(), 5))
+            answers.append(connections(get(), 5, 100))
 
         threads = [threading.Thread(target=ask) for _ in range(2)]
         for thread in threads:
@@ -359,9 +371,9 @@ class TestIdleConnectionsExpire:
         first = FakeConnection("first", FakeResponse())
         second = FakeConnection("second", FakeResponse())
         connections, asked, _ = made(first, second, clock=clock)
-        connections(get(), 5)
+        connections(get(), 5, 100)
         clock.now += pool.IDLE_SECONDS
-        connections(get(), 5)
+        connections(get(), 5, 100)
         assert first.closed
         assert len(asked) == 2
 
@@ -369,9 +381,9 @@ class TestIdleConnectionsExpire:
         clock = Clock()
         first = FakeConnection("first", FakeResponse(), FakeResponse())
         connections, asked, _ = made(first, clock=clock)
-        connections(get(), 5)
+        connections(get(), 5, 100)
         clock.now += pool.IDLE_SECONDS - 1
-        connections(get(), 5)
+        connections(get(), 5, 100)
         assert len(asked) == 1
 
     def test_a_sweep_closes_idle_connections_with_no_request(self) -> None:
@@ -380,9 +392,9 @@ class TestIdleConnectionsExpire:
         first = FakeConnection("first", FakeResponse())
         second = FakeConnection("second", FakeResponse())
         connections, _, _ = made(first, second, clock=clock, schedule=schedule)
-        connections(get(), 5)
+        connections(get(), 5, 100)
         clock.now += 10
-        connections(get("https://media.example.invalid/o"), 5)
+        connections(get("https://media.example.invalid/o"), 5, 100)
         assert [seconds for seconds, _ in schedule.actions] == [pool.IDLE_SECONDS]
         clock.now += pool.IDLE_SECONDS - 10
         schedule.actions.pop(0)[1]()
@@ -399,11 +411,11 @@ class TestIdleConnectionsExpire:
         first = FakeConnection("first", FakeResponse())
         second = FakeConnection("second", FakeResponse())
         connections, _, _ = made(first, second, clock=clock, schedule=schedule)
-        connections(get(), 5)
+        connections(get(), 5, 100)
         clock.now += pool.IDLE_SECONDS
         schedule.actions.pop(0)[1]()
         assert schedule.actions == []
-        connections(get(), 5)
+        connections(get(), 5, 100)
         assert len(schedule.actions) == 1
 
     def test_the_default_schedule_runs_the_action_on_a_daemon_thread(self) -> None:
@@ -439,7 +451,7 @@ class TestUrllibStillServes:
     )
     def test_an_address_the_pool_does_not_serve_goes_through_urllib(self, url) -> None:
         connections, asked, fallback = made()
-        assert connections(get(url), 5) == b"through urllib"
+        assert connections(get(url), 5, 100) == b"through urllib"
         assert asked == []
 
     def test_https_uses_the_proxy_of_the_environment(self, monkeypatch) -> None:
@@ -532,6 +544,19 @@ def unsized(body: bytes) -> Answer:
     return answer
 
 
+def short(body: bytes, declared: int) -> Answer:
+    """Answer with fewer bytes than the header declares, then close."""
+
+    def answer(handler: BaseHTTPRequestHandler) -> None:
+        handler.send_response(200)
+        handler.send_header("Content-Length", str(declared))
+        handler.end_headers()
+        handler.wfile.write(body)
+        handler.close_connection = True
+
+    return answer
+
+
 class LocalServer:
     """An HTTP/1.1 server on this machine that counts the connections it accepts."""
 
@@ -567,7 +592,7 @@ class LocalServer:
             transport._open, schedule=lambda seconds, action: None
         )
 
-    def ask(self, path: str, limit: int | None = None, body: bytes | None = None):
+    def ask(self, path: str, limit: int = 1 << 20, body: bytes | None = None):
         port = self.http.server_address[1]
         request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", body)
         return self.connections(request, 5, limit)
@@ -631,6 +656,19 @@ class TestARealServer:
         assert server.ask("/long", 10) == b"x" * 10
         assert server.ask("/next") == b"next"
         assert len(server.accepted) == 2
+
+    def test_a_body_that_ends_early_fails(self, local) -> None:
+        server = local({"/s": short(b"half", 8), "/next": sized(b"next")})
+        with pytest.raises(http.client.IncompleteRead):
+            server.ask("/s")
+        assert server.ask("/next") == b"next"
+
+    def test_a_body_that_ends_early_fails_through_urllib_too(self, local) -> None:
+        server = local({"/s": short(b"half", 8)})
+        port = server.http.server_address[1]
+        request = urllib.request.Request(f"http://127.0.0.1:{port}/s")
+        with pytest.raises(http.client.IncompleteRead):
+            transport._open(request, 5, 100)
 
     def test_a_connection_the_server_closed_is_sent_again(self, local) -> None:
         server = local({"/one": sized(b"one", then_close=True), "/two": sized(b"two")})

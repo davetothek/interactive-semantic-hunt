@@ -23,38 +23,41 @@ from collections.abc import Callable, Mapping, Sequence
 from threading import Event, Lock
 
 from ish.adapters.file_source.git import _lfs as lfs
+from ish.adapters.file_source.git import _limits as limits
 from ish.adapters.file_source.git import _protocol as protocol
 from ish.adapters.file_source.git._pack import (
     BLOB,
     COMMIT,
     TAG,
-    TREE,
     GitObject,
     read_pack,
 )
 from ish.adapters.file_source.git._transport import HttpGit
+from ish.adapters.file_source.git._tree import read_tree
 from ish.application.ports.file_source import FileSourceError
 from ish.domain.stamp import FileStamp
 
 log = logging.getLogger(__name__)
 
-# How many files one request fetches. A first index reads every file,
+# The most files one request fetches. A first index reads every file,
 # and one request each would cost a round trip each.
 BATCH = 64
 # How many bytes of fetched files a source keeps. A reader of a large
 # tree reads one file again for each file that includes it, and a
 # server can take seconds for each fetch. The size keeps a refresh of
-# a large tree from holding the tree in memory.
-CACHE_BYTES = 512 * 1024 * 1024
+# a large tree from holding the tree in memory. It holds the largest
+# object that a fetch reads.
+CACHE_BYTES = limits.OBJECT_BYTES
 # How long a session that never lists keeps a commit before it asks the
 # server again, so a server that answers previews follows the branch.
 SETTLE_SECONDS = 300
 
 # The id of a git object, such as a commit or a blob.
 _OBJECT_ID = re.compile(r"[0-9a-f]{40}")
-_FILE_MODES = (b"100644", b"100755", b"100664")
 
-Request = Callable[[str, bytes | None], bytes]
+# Send a GET of a path, or a POST of a body to it, and raise ``TooLarge``
+# for an answer of more than a number of bytes.
+Request = Callable[[str, bytes | None, int], bytes]
 
 
 def stamp_of(oid: str) -> FileStamp:
@@ -119,6 +122,9 @@ class GitSource:
         # The commit, its files by path to blob id, and when it was settled.
         self._settled: tuple[str, dict[str, str], float] | None = None
         self._listed = False
+        # How many files one request fetches. A batch that is too large for
+        # one fetch makes it smaller, so the next batches do not fail too.
+        self._batch = BATCH
         self._queue: list[str] = []
         self._place: dict[str, int] = {}
         # The blob id of each queued path, for a read of the indexed version.
@@ -267,8 +273,9 @@ class GitSource:
                 if oid is not None:
                     wanted[oid] = None
             order = list(wanted)
-            for start in range(0, len(order), BATCH):
-                self._fetch_named(order[start : start + BATCH])
+            while order:
+                batch, order = order[: self._batch], order[self._batch :]
+                self._fetch_named(batch)
         except OSError as exc:
             log.debug("Cannot prefetch %d files of %s: %s", len(paths), self._url, exc)
 
@@ -354,7 +361,7 @@ class GitSource:
                     and later_id not in self._pending
                 ):
                     wanted.append(later_id)
-            if len(wanted) >= BATCH:
+            if len(wanted) >= self._batch:
                 break
         waits.update((wanted_id, _Wait()) for wanted_id in wanted)
         self._pending.update(waits)
@@ -370,8 +377,7 @@ class GitSource:
         # The blobs this fetch adds, which the reads after it are about to use.
         added: set[str] = set()
         try:
-            wanted = [f"want {oid}" for oid in waits]
-            objects = read_pack(self._fetch(wanted))
+            objects = self._objects_of(list(waits))
             with self._lock:
                 chosen, lost = self._take(objects, waits, added)
             if chosen:
@@ -400,6 +406,23 @@ class GitSource:
                 if not wait.done.is_set():
                     wait.error = exc
             raise
+
+    def _objects_of(self, ids: Sequence[str]) -> dict[str, GitObject]:
+        """Fetch the blobs *ids*, or the first of them when all are too large.
+
+        A batch of large files can pass a limit that each file is under,
+        so ask again for a quarter of it. The read of a blob that this
+        fetch leaves out asks for it again.
+        """
+        while True:
+            try:
+                return read_pack(self._fetch([f"want {oid}" for oid in ids]))
+            except limits.TooLarge as exc:
+                if len(ids) == 1:
+                    raise
+                ids = ids[: (len(ids) + 3) // 4]
+                self._batch = len(ids)
+                log.debug("Fetch %d files of %s: %s", len(ids), self._url, exc)
 
     def _take(
         self,
@@ -486,7 +509,9 @@ class GitSource:
     def _offers(self) -> dict[str, str]:
         """Return what the server can do, asked once."""
         if self._offered is None:
-            answer = self._request("info/refs?service=git-upload-pack", None)
+            answer = self._request(
+                "info/refs?service=git-upload-pack", None, limits.REFS_BYTES
+            )
             self._offered = protocol.capabilities(answer)
             features = self._offered.get("fetch", "").split()
             if "fetch" not in self._offered or "filter" not in features:
@@ -512,7 +537,9 @@ class GitSource:
             candidates = ["HEAD"]
         arguments += [f"ref-prefix {name}" for name in candidates]
         answer = self._request(
-            "git-upload-pack", protocol.command("ls-refs", arguments)
+            "git-upload-pack",
+            protocol.command("ls-refs", arguments),
+            limits.REFS_BYTES,
         )
         found = protocol.refs(answer)
         for name in candidates:
@@ -523,12 +550,7 @@ class GitSource:
         raise FileSourceError(f"{self._url} has no branch or tag {named!r}")
 
     def _files_of(self, commit: str) -> dict[str, str]:
-        """Return each file of *commit* by path, with its blob id.
-
-        Leave out a symbolic link and a submodule. A link is indexed
-        through its target when that is in the tree, and a submodule is
-        another repository.
-        """
+        """Return each file of *commit* by path, with its blob id."""
         objects = read_pack(
             self._fetch([f"want {commit}", "deepen 1", "filter blob:none"])
         )
@@ -539,43 +561,12 @@ class GitSource:
         if head is None or head.kind != COMMIT:
             raise FileSourceError(f"{self._url} sent no commit {commit}")
         tree = head.data.split(b"\n", 1)[0].removeprefix(b"tree ").decode()
-        files: dict[str, str] = {}
-        self._walk(objects, tree, "", files)
-        return files
-
-    def _walk(
-        self,
-        objects: Mapping[str, GitObject],
-        tree: str,
-        prefix: str,
-        files: dict[str, str],
-    ) -> None:
-        """Add each file under *tree* to *files*, by its path from the top.
-
-        A damaged tree fails as the server, so a refresh of the other
-        trees goes on.
-        """
-        found = objects.get(tree)
-        if found is None or found.kind != TREE:
-            raise FileSourceError(f"{self._url} sent no tree {tree}")
-        data, offset = found.data, 0
-        while offset < len(data):
-            space = data.find(b" ", offset)
-            nul = data.find(b"\0", space + 1)
-            if space < 0 or nul < 0 or nul + 21 > len(data):
-                raise FileSourceError(f"{self._url} sent a damaged tree {tree}")
-            mode = data[offset:space]
-            name = data[space + 1 : nul].decode("utf-8", "surrogateescape")
-            oid = data[nul + 1 : nul + 21].hex()
-            offset = nul + 21
-            if mode == b"40000":
-                self._walk(objects, oid, f"{prefix}{name}/", files)
-            elif mode in _FILE_MODES:
-                files[prefix + name] = oid
+        return read_tree(self._url, objects, tree)
 
     def _fetch(self, arguments: Sequence[str]) -> bytes:
         """Return the pack a ``fetch`` of *arguments* gets."""
         body = protocol.command(
             "fetch", ["no-progress", "ofs-delta", *arguments, "done"]
         )
-        return protocol.pack_of(self._request("git-upload-pack", body))
+        answer = self._request("git-upload-pack", body, limits.PACK_BYTES)
+        return protocol.pack_of(answer)
