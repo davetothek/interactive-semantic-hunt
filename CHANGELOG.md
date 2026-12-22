@@ -282,6 +282,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   the memory of the machine. ish reports it as a file that does not parse.
 - A file with thousands of definitions on one long line no longer takes
   the memory of the machine. ish indexes it as one chunk and says so.
+- A small Office file whose table has a very long first row no longer takes
+  the memory of the machine. ish reports it as a file that does not parse.
 
 ## 0.23.0 - 2026-12-22
 

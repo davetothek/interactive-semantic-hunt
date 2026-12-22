@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from ish.adapters.parser import _ooxml
 from ish.adapters.parser import xlsx as xlsx_module
 from ish.adapters.parser.xlsx import XlsxParser
 from ish.application.ports.parser import BinaryParser, ParseError
@@ -184,6 +185,18 @@ class TestAmplification:
         data = xlsx([("S", rows)], ["<t>" + "x" * 30_000 + "</t>"])
         with pytest.raises(ParseError, match="more text than one part may hold"):
             parser.parse_bytes(BOOK, data)
+
+    def test_a_long_head_above_many_blocks_fails(self, parser, monkeypatch) -> None:
+        """Each block repeats the head, so 40 blocks hold it 40 times."""
+        monkeypatch.setattr(_ooxml, "MAX_TEXT_CHARS", 100_000)
+        parser.limit = 1_000
+        rows = "".join(
+            f'<row r="{n}"><c r="A{n}" t="s"><v>{0 if n == 1 else 1}</v></c></row>'
+            for n in range(1, 42)
+        )
+        shared = ["<t>" + "h" * 5_000 + "</t>", "<t>" + "r" * 900 + "</t>"]
+        with pytest.raises(ParseError, match="more than 100000 characters"):
+            parser.parse_bytes(BOOK, xlsx([("S", rows)], shared))
 
 
 class TestFiles:

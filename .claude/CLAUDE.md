@@ -346,6 +346,12 @@ something broke. This is that record, so a rule is never argued from taste.
   parsed in 81 MB, and the index run took more than 4 GB, because it
   keeps the text under each name. Hence the bound of `Lines` in
   `CountLimited` too.
+- A docx file of 61 KB with a first row of 1 MB above 6,000 long rows, and
+  a workbook of 99 KB of the same shape, each took more than 4 GB, because
+  each piece of a table repeats the first row. With a bound, each stops
+  in 0.35 s at 258 and 303 MB. The Office file of the Apache POI test data
+  with the most text gives 2.3 million characters. Hence a bound of
+  128 Mi characters in `Rendering`.
 
 - One fence pattern served Markdown and AsciiDoc, so a `----` thematic
   break or a `====` heading underline opened a code block in Markdown

@@ -29,6 +29,15 @@ from ish.domain.location import Location
 MAX_PART_BYTES = 64 * 1024 * 1024
 """The most bytes read from one part. A larger part fails the file."""
 
+MAX_TEXT_CHARS = 2 * MAX_PART_BYTES
+"""The most characters the chunks of one file may hold together.
+
+Each piece of a long table repeats its head, so a head of 1 MB above
+thousands of rows stands for gigabytes. A workbook may show as much text as
+one part holds, and its lines add a mark between the cells. The Office file
+with the most text in the test data of Apache POI holds 2.3 million.
+"""
+
 _DOCTYPE_WINDOW = 4096
 
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
@@ -196,19 +205,32 @@ def row_pieces(head: str, rows: Sequence[str], limit: int) -> list[range]:
 
 
 class Rendering:
-    """Give each chunk of a file the next lines of the text a parser writes."""
+    """Give each chunk of a file the next lines of the text a parser writes.
+
+    Fail a file whose chunks hold more than ``MAX_TEXT_CHARS`` together.
+    """
 
     def __init__(self, path: Path, language: str) -> None:
         self._path = path
         self._language = language
         self._next = 1
+        self._left = MAX_TEXT_CHARS
         self.chunks: list[Chunk] = []
 
     def add(self, text: str, kind: str, symbol: str | None, place: Location) -> None:
-        """Add a chunk of *text* at *place*. Leave out a text of white space."""
+        """Add a chunk of *text* at *place*. Leave out a text of white space.
+
+        Raise ``ParseError`` when the file then holds too much text.
+        """
         if not text.strip():
             return
         text = text if text.endswith("\n") else text + "\n"
+        self._left -= len(text)
+        if self._left < 0:
+            raise ParseError(
+                f"The chunks of the file hold more than {MAX_TEXT_CHARS} characters. "
+                "A long table head repeats in each piece of its table."
+            )
         lines = text.count("\n")
         self.chunks.append(
             Chunk(

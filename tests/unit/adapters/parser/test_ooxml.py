@@ -165,3 +165,17 @@ class TestRendering:
         assert (first.start_line, first.end_line, first.text) == (1, 2, "one\ntwo\n")
         assert (second.start_line, second.end_line) == (3, 3)
         assert (second.language, second.location) == ("docx", Section("3", "C"))
+
+    def test_chunks_past_the_limit_of_text_fail(self, monkeypatch) -> None:
+        """Each chunk counts, with the line break that ends it."""
+        monkeypatch.setattr(_ooxml, "MAX_TEXT_CHARS", 8)
+        rendering = Rendering(Path("a.docx"), "docx")
+        rendering.add("one", "section", "A", Section("1", "A"))
+        rendering.add("two", "section", "B", Section("2", "B"))
+        with pytest.raises(ParseError, match="more than 8 characters"):
+            rendering.add("x", "section", "C", Section("3", "C"))
+        assert len(rendering.chunks) == 2
+
+    def test_the_limit_is_far_above_a_part(self) -> None:
+        """A workbook may show as much text as one part holds, and its lines more."""
+        assert _ooxml.MAX_TEXT_CHARS >= 2 * _ooxml.MAX_PART_BYTES

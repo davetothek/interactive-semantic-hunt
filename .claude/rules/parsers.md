@@ -49,6 +49,9 @@ The `add-language` skill walks through it.
   divides a text once and gives each definition the same pieces.
   `CountLimited` reads a file whose own chunks pass the same bound as one
   chunk, because an index run copies the text under each name.
+- Each piece of a long table repeats its head. `Rendering` stops a file
+  of Office or PDF whose chunks hold more than `MAX_TEXT_CHARS` together.
+  An AsciiDoc table repeats only a head of at most a quarter of `limit`.
 - Import a grammar or a library inside the method that needs it. Listing the
   registry must cost nothing.
 - Raise `ParseError` when nothing parses. A parser that recognizes part of a

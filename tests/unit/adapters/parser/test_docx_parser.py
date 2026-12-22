@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from ish.adapters.parser import _ooxml
 from ish.adapters.parser.docx import TABLE_CHARS, DocxParser
 from ish.application.ports.parser import BinaryParser, ParseError, is_binary
 from ish.domain.location import Section
@@ -236,6 +237,29 @@ class TestTables:
 
     def test_a_table_with_no_row_gives_nothing(self, parser) -> None:
         assert parser.parse_bytes(DOC, docx("<w:tbl/>")) == []
+
+
+class TestAHeadThatEachPieceRepeats:
+    """Verify a long first row above many rows stops at a limit of text.
+
+    Each piece of a table repeats the first row. A first row of 1 MB above
+    6,000 rows that each fill a piece stands for 6 GB.
+    """
+
+    def test_a_long_first_row_above_many_rows_fails(self, parser, monkeypatch) -> None:
+        monkeypatch.setattr(_ooxml, "MAX_TEXT_CHARS", 100_000)
+        parser.limit = 1_000
+        body = table(("h" * 5_000,), *(("r" * 900,) for _ in range(40)))
+        with pytest.raises(ParseError, match="more than 100000 characters"):
+            parser.parse_bytes(Path("a.docx"), docx(body))
+
+    def test_each_piece_within_the_limit_repeats_the_first_row(self, parser) -> None:
+        parser.limit = 1_000
+        body = table(("h" * 5_000,), *(("r" * 900,) for _ in range(40)))
+        chunks = parser.parse_bytes(Path("a.docx"), docx(body))
+        tables = [chunk for chunk in chunks if chunk.kind == "table"]
+        assert len(tables) == 40
+        assert all("h" * 5_000 in chunk.text for chunk in tables)
 
 
 class TestFiles:
