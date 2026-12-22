@@ -8,6 +8,13 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Fixed
+
+- The Neovim picker opens a PDF, Word, PowerPoint, or Excel result with
+  the system opener, as the links of an answer do. It opened the file in
+  a buffer, as text. A text file still opens at its line, and the
+  splits, tabs, quickfix, and multi-select of fzf-lua still work.
+
 ## 0.23.0 - 2026-12-22
 
 ### Changed

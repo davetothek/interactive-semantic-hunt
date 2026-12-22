@@ -24,9 +24,10 @@ map('n', '<leader>fi', function() require('utils.ish').search() end,
 ```
 
 It reads `--format grep`, so the built-in previewer opens each result at its
-line, and prints the rank in the leftmost column. `search_lang({'cpp'})`,
-`search_type({'doc'})`, and `search_here()` narrow it, as does a `lang:`,
-`type:`, or `under:` word typed into the query.
+line, and prints the rank in the leftmost column. A result that is a PDF,
+Word, PowerPoint, or Excel file opens in the system opener, not in a buffer.
+`search_lang({'cpp'})`, `search_type({'doc'})`, and `search_here()` narrow it,
+as does a `lang:`, `type:`, or `under:` word typed into the query.
 
 While the index refreshes, `require('utils.ish').statusline()` renders a bar
 for a statusline — `ish ███░░░░░ 38%` — and an empty string when idle. It reads `vim.g.ish_index_status`, which the picker keeps up to date, and

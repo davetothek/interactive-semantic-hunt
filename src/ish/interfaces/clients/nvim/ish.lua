@@ -171,6 +171,30 @@ local function action_name(action)
   end
 end
 
+-- Open each document that is not text in *entries* with the system
+-- opener, and return the entries of the text files. Neovim cannot read
+-- a PDF, so no file action of fzf-lua may open one. The path comes out
+-- of the entry as fzf-lua reads it, relative to the directory of the
+-- picker, and `ish_link` holds the rule of what a document is. An entry
+-- that fzf-lua cannot read stays with the text files.
+local function open_documents(entries, o)
+  local ok, fzf_path = pcall(require, 'fzf-lua.path')
+  if not ok or type(fzf_path) ~= 'table' or not fzf_path.entry_to_file then
+    return entries
+  end
+  local links = require('utils.ish_link')
+  local text = {}
+  for _, entry in ipairs(entries) do
+    local file = fzf_path.entry_to_file(entry, o)
+    if file and file.path and links.is_document(file.path) then
+      links.open_file(file.path, file.line, true)
+    else
+      table.insert(text, entry)
+    end
+  end
+  return text
+end
+
 -- Wrap each action of *actions* so that it gets only the results of a
 -- selection, and does nothing when the selection holds none. Every
 -- action of the picker goes through here, so a selected note opens no
@@ -178,6 +202,8 @@ end
 -- that looks like a place opens nothing either. fzf-lua gives an action
 -- as a function or as a table with `fn`. An action with `reuse`, such
 -- as the toggle of hidden files, reads no selection, so it stays as it is.
+-- A document that is not text opens in the system opener, whatever the
+-- action is, and the action gets the text files of the selection alone.
 local function results_only(actions, prose)
   prose = prose or {}
   local function kept_entry(entry)
@@ -193,6 +219,7 @@ local function results_only(actions, prose)
       guarded[key] = vim.tbl_extend('force', spec, {
         fn = function(selected, o)
           local kept = vim.tbl_filter(kept_entry, selected or {})
+          kept = open_documents(kept, o)
           if #kept > 0 then
             return fn(kept, o)
           end
@@ -507,6 +534,7 @@ _internal.mark_remote = mark_remote
 _internal.search_all = search_all
 _internal.noter = noter
 _internal.results_only = results_only
+_internal.open_documents = open_documents
 M._internal = _internal
 
 return M
