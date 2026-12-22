@@ -492,6 +492,9 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   every user has the address of the proxy.
 - A login token admits its user only while `auth` names the method that
   gave it.
+- A POST of `/login` needs `Content-Type: application/json`. A browser
+  sends that type to another site only after that site agrees, and the
+  server never agrees.
 - `/auth` answers 204 or 401 for the bearer token of a GET, through the
   same `admit` as `/mcp`, and runs nothing.
 - Each tool call over HTTP writes one line to the `ish.audit` logger: the

@@ -411,9 +411,18 @@ class HttpTransport:
                 return self.rfile.read(length)
 
             def _sign_in(self, desk: Desk) -> None:
-                """Sign a user in, and reply with the login token or the reason."""
+                """Sign a user in, and reply with the login token or the reason.
+
+                Reply 415 for a body that does not say it is JSON. A browser
+                sends a form or a plain text to another site and asks that
+                site nothing first. It asks before it sends JSON, and this
+                server never agrees, so no page of another site signs in.
+                """
                 body = self._body()
                 if body is None:
+                    return
+                if self.headers.get_content_type() != "application/json":
+                    self._json(415, {"error": SIGN_IN_TYPE})
                     return
                 try:
                     asked = json.loads(body)
@@ -499,6 +508,9 @@ def printable(text: str) -> str:
     """
     return "".join(c if c.isprintable() else f"\\x{ord(c):02x}" for c in text)
 
+
+# How a POST to the sign-in path must name the type of its body.
+SIGN_IN_TYPE = "Send the sign-in with Content-Type: application/json."
 
 # What a POST to the sign-in path must hold.
 SIGN_IN_BODY = (

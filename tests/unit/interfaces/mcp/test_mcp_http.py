@@ -1392,9 +1392,14 @@ class TestSignInPath:
         transport.stop()
         thread.join(5)
 
-    def _send(self, url: str, body: bytes | None = None) -> tuple[int, dict]:
+    def _send(
+        self, url: str, body: bytes | None = None, kind: str = "application/json"
+    ) -> tuple[int, dict]:
         request = urllib.request.Request(
-            f"{url}/login", data=body, method="GET" if body is None else "POST"
+            f"{url}/login",
+            data=body,
+            method="GET" if body is None else "POST",
+            headers={"Content-Type": kind},
         )
         try:
             with urllib.request.urlopen(request, timeout=10) as response:
@@ -1458,6 +1463,39 @@ class TestSignInPath:
         assert status == 400
         assert reply["error"].startswith("Send a JSON object with the method")
         assert made.asked == []
+
+    @pytest.mark.parametrize(
+        "kind",
+        [
+            "text/plain",
+            "text/plain; application/json",
+            "application/x-www-form-urlencoded",
+            "multipart/form-data; boundary=x",
+            "",
+        ],
+    )
+    def test_a_type_that_a_page_of_another_site_can_send_is_415(
+        self, kind: str, desk
+    ) -> None:
+        """A browser sends these types to another site and asks it nothing first."""
+        url, made = desk
+        asked = {"method": "directory", "user": "reader", "password": PASSWORD}
+        assert self._send(url, json.dumps(asked).encode(), kind) == (
+            415,
+            {"error": "Send the sign-in with Content-Type: application/json."},
+        )
+        assert made.asked == []
+
+    @pytest.mark.parametrize(
+        "kind", ["application/json; charset=utf-8", "Application/JSON"]
+    )
+    def test_the_json_type_takes_a_parameter_and_any_case(
+        self, kind: str, desk
+    ) -> None:
+        url, made = desk
+        asked = {"method": "directory", "user": "reader", "password": PASSWORD}
+        assert self._send(url, json.dumps(asked).encode(), kind)[0] == 200
+        assert made.asked == [("directory", "reader")]
 
     def test_a_body_too_large_is_413(self, desk) -> None:
         url, made = desk
@@ -1533,6 +1571,7 @@ class TestNoTracebackHoldsAPassword:
 
     def _post(self, url: str, path: str, body: bytes, token: str = "") -> int:
         request = urllib.request.Request(f"{url}{path}", data=body, method="POST")
+        request.add_header("Content-Type", "application/json")
         if token:
             request.add_header("Authorization", f"Bearer {token}")
         try:

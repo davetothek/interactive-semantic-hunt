@@ -654,7 +654,9 @@ says why. The directory has 10 s to answer.
 The server lists the methods at `/login`, beside `/mcp`, with no token.
 `ish remote login` posts a user name and a password there, and the server
 sends back a login token that lasts `login_days`. Forward `/login` with
-`/mcp` in the reverse proxy.
+`/mcp` in the reverse proxy. A client of your own sends the sign-in as
+`Content-Type: application/json`. The server answers 415 for any other
+type, so no web page of another site can post a sign-in.
 
 `/auth` answers a GET with 204 for a token the server admits, the static
 token or a login token, and with 401 for any other. It runs nothing. A
