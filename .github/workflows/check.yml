@@ -47,7 +47,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        # A fixed image of macOS. It draws on its own pool of runners, and
+        # it moves to a new version of macOS only with a change here.
+        os: [macos-15, windows-latest]
     steps:
       - uses: actions/checkout@v7
 
