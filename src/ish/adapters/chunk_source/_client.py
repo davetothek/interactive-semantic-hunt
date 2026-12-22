@@ -14,7 +14,15 @@ from importlib.metadata import version
 from typing import Any
 from urllib.parse import urlsplit
 
-from ish.adapters._http import REDIRECTS, open_without_redirects
+from ish.adapters._http import (
+    MAX_REPLY_BYTES,
+    REDIRECTS,
+    NotJson,
+    TooLarge,
+    decoded,
+    open_without_redirects,
+    read_within,
+)
 from ish.application.ports.chunk_source import ChunkSourceError
 
 PROTOCOL_VERSION = "2025-06-18"
@@ -22,6 +30,10 @@ PROTOCOL_VERSION = "2025-06-18"
 # A search answers in well under a second. A server that opens a large
 # index for its first call takes longer, so give it a minute.
 TIMEOUT_SECONDS = 60.0
+
+# How long the body of one reply may take to arrive. A file of 4 MiB that
+# takes 28 MiB as JSON then needs about 400 kbit/s.
+REPLY_SECONDS = 600.0
 
 
 class RemoteClient:
@@ -170,7 +182,9 @@ class RemoteClient:
         )
         try:
             with open_without_redirects(request, self._timeout) as response:
-                body = response.read()
+                body = read_within(response, MAX_REPLY_BYTES, REPLY_SECONDS)
+        except TooLarge as exc:
+            raise ChunkSourceError(f"{self._url}: {exc}") from exc
         except urllib.error.HTTPError as exc:
             if exc.code in REDIRECTS:
                 raise ChunkSourceError(
@@ -193,6 +207,6 @@ class RemoteClient:
         if not body:
             return None
         try:
-            return json.loads(body)
-        except ValueError as exc:
+            return decoded(body)
+        except NotJson as exc:
             raise ChunkSourceError(f"{self._url} did not answer with JSON.") from exc

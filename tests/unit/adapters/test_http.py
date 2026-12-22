@@ -1,27 +1,52 @@
 """Test the one JSON request every HTTP adapter sends."""
 
+import http.client
 import io
 import json
+import socket
 import urllib.error
 import urllib.request
+from typing import cast
 
 import pytest
 
 from ish.adapters import _http
 
 
-class _Reply:
+class _Reply(io.BytesIO):
+    """A fake response of urllib."""
+
+
+class _Slow(io.BytesIO):
+    """A body that arrives one byte a read, 10 s after the one before."""
+
     def __init__(self, body: bytes) -> None:
-        self._body = body
+        super().__init__(body)
+        self.now = 0.0
 
-    def __enter__(self) -> "_Reply":
-        return self
+    def clock(self) -> float:
+        return self.now
 
-    def __exit__(self, *exc: object) -> None:
-        return None
+    def read1(self, size: int | None = -1) -> bytes:
+        self.now += 10
+        return super().read(1)
 
-    def read(self) -> bytes:
-        return self._body
+
+class _Socket:
+    """The end of a connection that holds *raw*, the reply of a server."""
+
+    def __init__(self, raw: bytes) -> None:
+        self._raw = raw
+
+    def makefile(self, mode: str) -> io.BytesIO:
+        return io.BytesIO(self._raw)
+
+
+def _response(headers: bytes, body: bytes) -> http.client.HTTPResponse:
+    raw = b"HTTP/1.1 200 OK\r\n" + headers + b"\r\n\r\n" + body
+    response = http.client.HTTPResponse(cast(socket.socket, _Socket(raw)))
+    response.begin()
+    return response
 
 
 def _serve(monkeypatch: pytest.MonkeyPatch, outcome: object) -> list:
@@ -79,6 +104,79 @@ class TestPostJson:
     def test_every_failure_is_an_http_failure(self) -> None:
         for kind in (_http.Timeout, _http.Refused, _http.Unreachable, _http.NotJson):
             assert issubclass(kind, _http.HttpFailure)
+
+    def test_a_reply_that_nests_too_deep(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        _serve(monkeypatch, b"[" * 200_000)
+        with pytest.raises(_http.NotJson):
+            _http.post_json("http://x", {}, timeout=1)
+
+    def test_a_reply_that_never_ends(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(_http, "MAX_REPLY_BYTES", 20)
+        _serve(monkeypatch, json.dumps("a" * 100).encode())
+        with pytest.raises(_http.TooLarge):
+            _http.post_json("http://x", {}, timeout=1)
+
+    def test_a_connection_that_ends_in_the_reply(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        response = _response(b"Content-Length: 90", b'{"ok"')
+        monkeypatch.setattr(urllib.request, "urlopen", lambda *_, **__: response)
+        with pytest.raises(_http.Unreachable, match="ended in the reply"):
+            _http.post_json("http://x", {}, timeout=1)
+
+    def test_a_long_refusal_keeps_its_status(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        page = io.BytesIO(b"x" * (_http.MAX_ERROR_BYTES + 1))
+        _serve(monkeypatch, urllib.error.HTTPError("u", 502, "bad", None, page))
+        with pytest.raises(_http.Refused) as caught:
+            _http.post_json("http://x", {}, timeout=1)
+        assert (caught.value.code, caught.value.detail) == (502, "")
+
+
+class TestReadWithin:
+    """The body of a reply has a most in bytes and an end in time."""
+
+    def test_a_body_at_the_bound_is_whole(self) -> None:
+        assert _http.read_within(_Reply(b"hello"), 5, 1) == b"hello"
+
+    def test_a_body_over_the_bound(self) -> None:
+        body = _Reply(b"x" * 1_000_000)
+        with pytest.raises(_http.TooLarge, match="longer than 5 bytes"):
+            _http.read_within(body, 5, 1)
+        assert body.tell() == 6
+
+    def test_a_body_that_drips_past_the_deadline(self) -> None:
+        body = _Slow(b"x" * 1_000)
+        with pytest.raises(TimeoutError, match="did not arrive within 60 s"):
+            _http.read_within(body, 5_000, 60, body.clock)
+        assert body.tell() == 7
+
+    def test_a_slow_body_that_meets_the_deadline(self) -> None:
+        body = _Slow(b"hello")
+        assert _http.read_within(body, 5_000, 60, body.clock) == b"hello"
+
+    @pytest.mark.parametrize(
+        ("headers", "body"),
+        [
+            (b"Content-Length: 5", b"hello"),
+            (b"Transfer-Encoding: chunked", b"2\r\nhe\r\n3\r\nllo\r\n0\r\n\r\n"),
+            (b"Connection: close", b"hello"),
+        ],
+    )
+    def test_each_way_a_body_ends(self, headers: bytes, body: bytes) -> None:
+        assert _http.read_within(_response(headers, body), 9, 1) == b"hello"
+
+    @pytest.mark.parametrize(
+        ("headers", "body"),
+        [
+            (b"Content-Length: 9", b"hello"),
+            (b"Transfer-Encoding: chunked", b"9\r\nhello"),
+        ],
+    )
+    def test_a_body_that_breaks_off(self, headers: bytes, body: bytes) -> None:
+        with pytest.raises(ConnectionError, match="ended in the reply"):
+            _http.read_within(_response(headers, body), 9, 1)
 
 
 class TestNoRedirect:

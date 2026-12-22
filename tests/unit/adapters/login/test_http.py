@@ -1,11 +1,16 @@
 """Test the sign-in of this machine to a server, over a real sign-in path."""
 
+import io
+import itertools
 import json
 import threading
+import urllib.error
 from collections.abc import Iterator
+from functools import partial
 
 import pytest
 
+from ish.adapters import _http
 from ish.adapters._logins import Saved, TokenFile
 from ish.adapters.login import HttpLogin
 from ish.adapters.login import http as login_http
@@ -177,20 +182,12 @@ class TestFailures:
             _login("http://127.0.0.1:9/mcp", tmp_path)[0].methods()
 
 
-class _Reply:
+# JSON that nests too deep for the parser, in a reply under the bound.
+DEEP = b"[" * 60_000
+
+
+class _Reply(io.BytesIO):
     """A fake response of urllib."""
-
-    def __init__(self, body: bytes) -> None:
-        self.body = body
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_exc) -> None:
-        return None
-
-    def read(self) -> bytes:
-        return self.body
 
 
 class TestReplies:
@@ -203,7 +200,9 @@ class TestReplies:
             login_http, "open_without_redirects", lambda request, timeout: _Reply(body)
         )
 
-    @pytest.mark.parametrize("body", [b"not json", b"[1]"])
+    @pytest.mark.parametrize(
+        "body", [b"not json", b"[1]", DEEP], ids=["text", "list", "deep"]
+    )
     def test_a_reply_that_is_not_json(self, body: bytes, monkeypatch, tmp_path) -> None:
         self._replying(monkeypatch, body)
         with pytest.raises(LoginError, match="did not answer with JSON"):
@@ -222,9 +221,6 @@ class TestReplies:
     def test_a_refusal_with_no_reason_names_the_status(
         self, monkeypatch, tmp_path
     ) -> None:
-        import io
-        import urllib.error
-
         def refuse(request, timeout):
             raise urllib.error.HTTPError(
                 request.full_url, 502, "Bad Gateway", {}, io.BytesIO(b"<html>")
@@ -234,6 +230,40 @@ class TestReplies:
         with pytest.raises(LoginError) as refused:
             _login(self.URL, tmp_path)[0].sign_in("directory", "reader", PASSWORD)
         assert str(refused.value) == "docs.example.invalid answered HTTP 502."
+
+    @pytest.mark.parametrize(
+        "body",
+        [DEEP, b" " * (_http.MAX_ERROR_BYTES + 1)],
+        ids=["deep", "long"],
+    )
+    def test_a_refusal_with_a_body_ish_cannot_read_names_the_status(
+        self, body: bytes, monkeypatch, tmp_path
+    ) -> None:
+        def refuse(request, timeout):
+            raise urllib.error.HTTPError(
+                request.full_url, 502, "Bad Gateway", {}, io.BytesIO(body)
+            )
+
+        monkeypatch.setattr(login_http, "open_without_redirects", refuse)
+        with pytest.raises(LoginError) as refused:
+            _login(self.URL, tmp_path)[0].sign_in("directory", "reader", PASSWORD)
+        assert str(refused.value) == "docs.example.invalid answered HTTP 502."
+
+    def test_a_reply_over_the_bound(self, monkeypatch, tmp_path) -> None:
+        self._replying(monkeypatch, b" " * (login_http.MAX_REPLY_BYTES + 1))
+        with pytest.raises(LoginError, match="invalid: The reply is longer than"):
+            _login(self.URL, tmp_path)[0].methods()
+
+    def test_a_reply_that_drips_past_the_deadline(self, monkeypatch, tmp_path) -> None:
+        self._replying(monkeypatch, b" " * 100)
+        ticks = itertools.count(step=11)
+        monkeypatch.setattr(
+            login_http,
+            "read_within",
+            partial(_http.read_within, clock=lambda: next(ticks)),
+        )
+        with pytest.raises(LoginError, match="did not arrive within 10 s"):
+            _login(self.URL, tmp_path)[0].methods()
 
     def test_the_password_goes_in_the_body_and_never_in_the_url(
         self, monkeypatch, tmp_path
@@ -286,9 +316,6 @@ class TestTheUrlOfTheServer:
         )
 
     def test_a_redirect_sends_the_password_nowhere(self, monkeypatch, tmp_path) -> None:
-        import io
-        import urllib.error
-
         def moved(request, timeout):
             raise urllib.error.HTTPError(
                 request.full_url, 302, "Found", {}, io.BytesIO(b"")

@@ -141,7 +141,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Application | `src/ish/application/stored.py` | Which stored indexes a search reads: below, covering, of one checkout, of the sources beside. The tree that the includes of a text stay in. Forget an index, and sweep the vectors no index references |
 | Application | `src/ish/application/select_stores.py` | `select_stores()`: open the stored indexes a search reads and the one a refresh writes, from one listing of the catalog |
 | Application | `src/ish/application/refresh.py` | Refresh use case: which stored trees a refresh visits, in what order, and the visit of each |
-| Adapter | `src/ish/adapters/_http.py` | One JSON request over HTTP, and the four ways it fails |
+| Adapter | `src/ish/adapters/_http.py` | One JSON request over HTTP, and the four ways it fails. `read_within()` and `decoded()`: the body of a reply within a bound of bytes and of time, for each client of a server |
 | Adapter | `src/ish/adapters/_ollama.py` | The daemon host the Ollama embedder and language model share |
 | Adapter | `src/ish/adapters/parser/__init__.py` | `PARSERS` — every language, and the recipe for adding one |
 | Adapter | `src/ish/adapters/parser/python.py` | Python AST parser |
@@ -1006,6 +1006,14 @@ Profiled against a real 7,834-chunk index across three federated indexes:
   directories, a server held 811 descriptors, 202 threads, and 680 MB,
   and a usual limit is 1,024 descriptors. With at most 16 sessions: 70,
   17, and 105 MB, and the same time for a call. Hence `MAX_SESSIONS`.
+- A client read a reply of 600 MB whole, for a peak of 1,230 MB, and then
+  said that it is not JSON. A legitimate reply is large too. A file of
+  4 MiB takes 12.6 MB when each character is a quote and 29.4 MB when
+  each is a control character, because the text is JSON inside JSON. 200
+  sources of this repository take 0.5 MB, and at most about 38 MB with
+  the longest chunks. The `text` listing takes 497 bytes a chunk. With a
+  bound of 128 MiB, the same reply stops at a peak of 157 MB. Hence
+  `MAX_REPLY_BYTES`.
 - Each `ish-mcp` started 24 OpenBLAS threads, one for each core. A warm
   search of the 70k chunks, median of 25 in 5 processes: 38 ms and
   859 ms of CPU with no cap, 19 ms and 18 ms at 1 thread, 16 ms and

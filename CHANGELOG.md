@@ -145,6 +145,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - A login token of a server worked until it expired, also after the
   operator took its method out of `auth`. The server now admits a login
   only while `auth` names its method.
+- `ish remote` read a reply of a server with no bound, so a server could
+  fill the memory of the machine that asks. It now reads at most 128 MiB,
+  and waits at most 10 minutes for the whole reply. A reply that breaks
+  off, or that nests too deep to read, gives an error of one line.
 
 ### Fixed
 

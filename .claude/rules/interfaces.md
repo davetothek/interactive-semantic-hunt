@@ -472,6 +472,9 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 - `ish remote login` asks for the password with no echo, only after
   `password_problem()` allows it, and keeps no password. A command of
   `ish remote` sends `ISH_MCP_TOKEN`, or else the login token of the URL.
+- A client of a server reads each reply through `read_within()` and
+  `decoded()` of `adapters/_http.py`, with a bound in bytes and an end in
+  time. A tool whose largest reply grows needs room in `MAX_REPLY_BYTES`.
 - A server with a sign-in method listens on a loopback address only.
   `server.main` refuses another before it serves, unless
   `trusted_proxy` names the networks of the proxy. The transport then

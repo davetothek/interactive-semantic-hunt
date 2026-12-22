@@ -732,7 +732,11 @@ class TestASourceOfAServerOpensItsWholeFile:
         assert found.note.endswith(refusal)
         assert found.file is not None and found.file.read_text() == "## Stage\n"
 
-    @pytest.mark.parametrize("reply", ["no json", "{}", "[]", '{"text": null}'])
+    @pytest.mark.parametrize(
+        "reply",
+        ["no json", "{}", "[]", '{"text": null}', "[" * 200_000],
+        ids=["text", "object", "list", "null", "deep"],
+    )
     def test_a_reply_in_another_shape_opens_the_chunk(
         self, server: Server, reply: str
     ) -> None:

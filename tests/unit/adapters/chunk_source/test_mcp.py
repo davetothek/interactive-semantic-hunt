@@ -265,6 +265,16 @@ class TestSources:
             running.close()
 
 
+class TestAReplyThatNestsTooDeep:
+    def test_the_error_is_the_one_of_a_shape_ish_cannot_read(self) -> None:
+        running = _serving("sources", lambda arguments: "[" * 200_000)
+        try:
+            with pytest.raises(ChunkSourceError, match="in a shape this ish cannot"):
+                _source(running).sources("key", 5)
+        finally:
+            running.close()
+
+
 class TestTheNoteOfAPartialAnswer:
     """A server whose tree has no index sends the text of a partial answer."""
 

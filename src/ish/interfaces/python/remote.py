@@ -371,7 +371,7 @@ class RemoteIsh:
             return Whole(None, str(exc))
         try:
             text = json.loads(reply)["text"]
-        except (ValueError, KeyError, TypeError):
+        except (ValueError, KeyError, TypeError, RecursionError):
             text = None
         if not isinstance(text, str):
             return Whole(
