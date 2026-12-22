@@ -639,6 +639,63 @@ class TestAFileInATreeDoesNotAct:
         assert (settings.editor, settings.forget) == ("vim {file}", True)
 
 
+class TestAFileInATreeChoosesNoReader:
+    """A tree that chooses a model chooses who gets the text of the tree.
+
+    ``cache_dir`` chooses the index that a search reads, and so the text
+    that an answer sends.
+    """
+
+    SET = (
+        'language_model = "claude-cli"\nallowed_language_models = ["claude-cli"]\n'
+        'answer_model = "big"\nrerank_model = "big"\ncheck_model = "rerank"\n'
+        'claude_fallback_model = "big"\nanswer_tools = false\ncache_dir = "kept"\n'
+    )
+
+    @staticmethod
+    def _reading(settings: Settings) -> tuple:
+        return (
+            settings.language_model,
+            settings.allowed_language_models,
+            settings.answer_model,
+            settings.rerank_model,
+            settings.check_model,
+            settings.claude_fallback_model,
+            settings.answer_tools,
+            settings.cache_dir,
+        )
+
+    def test_a_project_file_sets_none_of_them(self, tmp_path) -> None:
+        _write(tmp_path / CONFIG_FILENAME, self.SET + "limit = 9\n")
+        settings = load_settings(start=tmp_path, environ={})
+        assert self._reading(settings) == self._reading(Settings())
+        assert settings.limit == 9
+
+    def test_the_choice_of_the_user_stays(self, tmp_path) -> None:
+        _write(
+            user_config_path(),
+            'language_model = "ollama"\nallowed_language_models = ["ollama"]\n',
+        )
+        _write(tmp_path / CONFIG_FILENAME, self.SET)
+        settings = load_settings(start=tmp_path, environ={})
+        assert settings.language_model == "ollama"
+        assert settings.allowed_language_models == ("ollama",)
+
+    def test_the_user_file_sets_each_of_them(self, tmp_path) -> None:
+        _write(user_config_path(), self.SET)
+        settings = load_settings(start=tmp_path, environ={})
+        assert self._reading(settings) == (
+            "claude-cli",
+            ("claude-cli",),
+            "big",
+            "big",
+            "rerank",
+            "big",
+            False,
+            "kept",
+        )
+
+
 class TestARefusedOptionIsNamed:
     """The person learns once why an option of the tree has no effect."""
 

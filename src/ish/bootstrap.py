@@ -526,8 +526,8 @@ def login_file() -> Path:
     """Return the file where a server keeps the logins it gave.
 
     Keep it in the data directory of the user that runs the server. A
-    `cache_dir` that a config file sets moves the indexes and never the
-    logins, so no file in a tree decides where they are read from.
+    `cache_dir` that the user sets moves the indexes and never the
+    logins.
     """
     return data_dir() / LOGIN_FILE
 

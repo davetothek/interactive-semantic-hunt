@@ -54,6 +54,9 @@ stored, or chooses where a text or a secret of yours goes:
 | `forget`, `sweep`, `refresh`, `reindex` | to delete an index, or to embed it again, on a plain query |
 | `remote`, `sources`, `source_include`, `source_exclude`, `source_about` | the server that gets your token or your credentials, and what ish reads from it |
 | `prompt_dir`, `answer_notes`, `rerank_notes` | what the model is told |
+| `language_model`, `allowed_language_models`, `answer_model`, `rerank_model`, `check_model`, `claude_fallback_model` | the model that gets the text of the tree |
+| `answer_tools` | to let the model read the files of the tree |
+| `cache_dir` | the stored index that a search and an answer read |
 | `ask_trace` | the file that gets the text of each prompt |
 | `auth`, `login_days`, `trusted_proxy`, each `ldap_*` option | how a server signs its users in |
 
@@ -532,7 +535,8 @@ defaults
   the new directory does not exist. An earlier release kept its files
   there, so you lose no config and no index. Move the folder to start
   using the new place.
-- `cache_dir` moves the indexes and never the logins.
+- `cache_dir` moves the indexes and never the logins. A config file in
+  a tree cannot set it.
 - On Windows, ish cannot check who may read the file of login tokens.
   It sits in your profile, which only you can read.
 
@@ -694,8 +698,8 @@ or off reads every file again, and embeds only the windows.
 ## Answer questions
 
 `ish ask` and the `ask` MCP tool send the text of the chunks a search
-finds to a language model. Nothing is sent until the configuration names a
-backend and allows it:
+finds to a language model. Nothing is sent until your user config file
+names a backend and allows it:
 
 ```toml
 language_model = "anthropic"
@@ -707,11 +711,17 @@ allowed_language_models = ["anthropic"]
 never built, even when `language_model` names it. There is no default
 backend and no fallback: when the backend fails, the answer fails.
 
+The gate is yours alone. A config file in a tree cannot set
+`language_model`, `allowed_language_models`, or an option that names a
+model that answers, reranks, or checks. So no tree that you cloned
+chooses who gets the text. Set them in `~/.config/ish/config.toml`.
+
 The `anthropic` and `ollama` backends need `answer_model`. The `claude-cli`
 backend runs `sonnet` when `answer_model` is empty. claude resolves that
 alias to its newest Sonnet, so the model changes when a new one is
-released. Set a full ID, such as `claude-sonnet-5-5`, to keep one model. No call can change
-these three options, because they decide where the text of a document goes.
+released. Set a full ID, such as `claude-sonnet-5-5`, to keep one model.
+No call can change these three options either, because they decide where
+the text of a document goes.
 
 | Backend | Where the text goes | Citations | Use it for |
 |---|---|---|---|

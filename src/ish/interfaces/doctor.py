@@ -189,7 +189,8 @@ def check_language_model(
                 "Language model",
                 INFO,
                 "None is set, so ish answers no question.",
-                "Set language_model and allowed_language_models.",
+                "Set language_model and allowed_language_models "
+                "in the config file of the user.",
             )
         ]
     try:

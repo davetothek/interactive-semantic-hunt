@@ -50,6 +50,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   now ignores these options in a file of a tree. One warning names the
   file and each option that it may not set. Put them in
   `~/.config/ish/config.toml`.
+- A config file in a tree could name the language model that gets the text
+  of the tree, and allow it. It could also set the index that a search
+  reads. ish now ignores `language_model`, `allowed_language_models`,
+  `answer_model`, `rerank_model`, `check_model`, `claude_fallback_model`,
+  `answer_tools`, and `cache_dir` in a file of a tree. When a repository
+  of yours sets one, move it to `~/.config/ish/config.toml`.
 - An `include::` of an AsciiDoc file could bring the text of any file that
   ish can read into the index, and into the replies of a server over HTTP.
   An include now reads only a file in the tree of the index, in a

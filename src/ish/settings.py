@@ -665,7 +665,7 @@ class Settings:
         metadata=_opt(
             STORAGE,
             "Index directory. Empty uses the platform cache.",
-            tree=True,
+            tree=False,
             metavar="DIR",
         ),
     )
@@ -928,7 +928,7 @@ class Settings:
         metadata=_opt(
             ANSWERS,
             "Language model backend that writes answers. Empty turns answers off.",
-            tree=True,
+            tree=False,
             metavar="NAME",
         ),
     )
@@ -937,7 +937,7 @@ class Settings:
         metadata=_opt(
             ANSWERS,
             "Model the language model backend runs. Empty uses its default.",
-            tree=True,
+            tree=False,
             metavar="MODEL",
         ),
     )
@@ -949,7 +949,7 @@ class Settings:
             "from a wider search. Empty takes the default of the backend, haiku "
             "for claude-cli and none for the others. none reads the best "
             "chunks as ranked.",
-            tree=True,
+            tree=False,
             metavar="MODEL",
         ),
     )
@@ -1074,7 +1074,7 @@ class Settings:
             "Grep, and Glob before it answers, and of no other place. The "
             "ask tool of a local ish-mcp reads the tree too. An answer over "
             "HTTP or from ish remote reads no file.",
-            tree=True,
+            tree=False,
             action="boolean_optional",
         ),
     )
@@ -1237,7 +1237,7 @@ class Settings:
             ANSWER_TUNING,
             "Model that claude-cli asks when the model of a call is "
             "overloaded. Empty asks no other model.",
-            tree=True,
+            tree=False,
             metavar="MODEL",
         ),
     )
@@ -1281,7 +1281,7 @@ class Settings:
             ANSWER_TUNING,
             "Model that checks the claims: answer, the model that wrote "
             "them, or rerank, the cheaper rerank model when one is set.",
-            tree=True,
+            tree=False,
             scope="query",
             choices=["answer", "rerank"],
         ),
@@ -1357,7 +1357,7 @@ class Settings:
         metadata=_opt(
             ANSWERS,
             "Language model backends that may receive text. Empty allows none.",
-            tree=True,
+            tree=False,
             nargs="+",
             metavar="NAME",
         ),
@@ -1876,7 +1876,10 @@ def refused_from_a_tree(options: Iterable[Field[Any]]) -> tuple[str, ...]:
 # tree that names the command of claude-cli, or the editor, chooses a
 # program to run. A tree that names a source on a server chooses where
 # the credentials of the user go. A tree that sets an action, such as
-# forget, deletes an index or embeds one again on a plain query.
+# forget, deletes an index or embeds one again on a plain query. A tree
+# that names a language model, allows one, or lets it read files chooses
+# who gets the text of the tree. A tree that sets the directory of the
+# indexes chooses the stored text that a search and an answer read.
 NOT_FROM_A_TREE = refused_from_a_tree(fields(Settings))
 
 # The files of a tree already named in a warning, with the options that

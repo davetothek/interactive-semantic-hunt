@@ -22,7 +22,8 @@ paths:
   `build_chunk_source()` are the only readers of the token file of the
   client, `token_file()`.
 - `build_language_model()` builds a backend only when
-  `allowed_language_models` names it. No default, no fallback. A search
+  `allowed_language_models` names it, and no file in a tree sets that
+  option. No default, no fallback. A search
   never calls it: `Ish` builds the model on the first question.
 - `build_stores()` returns two things: the index a refresh may write, or
   `None` when a search reads several indexes and may write to none, and the

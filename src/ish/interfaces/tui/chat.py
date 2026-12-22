@@ -243,7 +243,7 @@ def failed_text(exc: Exception) -> str:
     if isinstance(exc, LanguageModelError):
         return (
             f"{exc}\n\nName a language model: `language_model` and "
-            "`allowed_language_models` in the config file."
+            "`allowed_language_models` in the config file of the user."
         )
     if isinstance(exc, LookupError):
         return str(exc)
