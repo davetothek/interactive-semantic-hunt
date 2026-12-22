@@ -103,6 +103,18 @@ class TestLlamaCppEmbedder:
             "run ish once with \"--embedder llama.cpp --model 'org/repo/a b.gguf'\"."
         )
 
+    @pytest.mark.parametrize("name", ["x.gguf", "a/b/c/x.gguf"])
+    def test_a_name_that_is_no_repository_gives_that_error_too(
+        self, mock_llama_cpp: tuple[MagicMock, MagicMock], name: str
+    ) -> None:
+        """huggingface_hub raises an HFValidationError, which is a ValueError."""
+        mock_hf, _ = mock_llama_cpp
+        mock_hf.hf_hub_download.side_effect = ValueError("Repo id must be ...")
+        with pytest.raises(RuntimeError) as failure:
+            LlamaCppEmbedder.from_option(name, local_only=True)
+        assert f"backend cannot load '{name}' from" in str(failure.value)
+        assert f"--model {name}'" in str(failure.value)
+
     def test_a_failure_of_a_model_of_the_user_stays(
         self, mock_llama_cpp: tuple[MagicMock, MagicMock]
     ) -> None:

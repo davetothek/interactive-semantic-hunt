@@ -41,8 +41,11 @@ class LlamaCppEmbedder(PrefixingEmbedder):
                 model_path = hf_hub_download(
                     repo_id=repo_id, filename=filename, local_files_only=True
                 )
-            except OSError as exc:
-                raise not_on_this_machine("llama.cpp", self.model_name) from exc
+            except (OSError, ValueError) as exc:
+                # A name that is no repository gives a ValueError. A name with
+                # no slash has an empty repository, which leaves a slash here.
+                name = self.model_name.removeprefix("/")
+                raise not_on_this_machine("llama.cpp", name) from exc
         else:
             model_path = hf_hub_download(repo_id=repo_id, filename=filename)
         # The window is set when the model loads, so it is taken here.
