@@ -62,6 +62,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   `~/.config/ish/config.toml`, in `ISH_MODEL`, or with `--model`. For a
   model that only the tree names, the error gives the `ollama pull`
   command. `ish setup` pulls no model when `ollama_pull` is off.
+- A config file in a tree could give the links of an answer any scheme,
+  through `link_base`. ish now takes only an `http` or `https` address
+  from a file of a tree, and ignores any other with a warning.
 - An `include::` of an AsciiDoc file could bring the text of any file that
   ish can read into the index, and into the replies of a server over HTTP.
   An include now reads only a file in the tree of the index, in a

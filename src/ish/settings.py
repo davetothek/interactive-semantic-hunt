@@ -1883,30 +1883,55 @@ def refused_from_a_tree(options: Iterable[Field[Any]]) -> tuple[str, ...]:
 # indexes chooses the stored text that a search and an answer read.
 NOT_FROM_A_TREE = refused_from_a_tree(fields(Settings))
 
-# The files of a tree already named in a warning, with the options that
-# each may not set. A refresh reads the file beside each tree again, so
-# a warning names a file once, and again only when it sets another one.
-_WARNED: dict[Path, tuple[str, ...]] = {}
+# The start of a `link_base` that a file in a tree may set. A person opens
+# a link of an answer, and the scheme decides which program gets it.
+WEB_SCHEMES = ("http://", "https://")
+
+
+def _refused_base(options: Mapping[str, Any]) -> bool:
+    """Return whether a file in a tree may not set the ``link_base`` it holds."""
+    base = options.get("link_base")
+    return bool(base) and not str(base).lower().startswith(WEB_SCHEMES)
+
+
+# The files of a tree already named in a warning, each with what the
+# warning said of it. A refresh reads the file beside each tree again, so
+# a warning names a file once, and again only when it says something new.
+_WARNED: set[tuple[Path, str]] = set()
+
+
+def _warn_once(path: Path, about: str, message: str) -> None:
+    """Log *message* about the file *path*, unless *about* it is logged."""
+    if (path, about) not in _WARNED:
+        _WARNED.add((path, about))
+        log.warning(message, about, path, user_config_path())
 
 
 def _from_a_tree(path: Path) -> dict[str, Any]:
     """Read the project config file *path*, without what a tree may not set.
 
     Name the options that it drops in one warning, so a person learns why
-    each has no effect.
+    each has no effect. Drop a ``link_base`` that is no web address, with
+    a warning of its own.
     """
     options = _read_toml(path)
     dropped = tuple(name for name in NOT_FROM_A_TREE if name in options)
     for name in dropped:
         del options[name]
-    if dropped and _WARNED.get(path) != dropped:
-        _WARNED[path] = dropped
-        log.warning(
+    if dropped:
+        _warn_once(
+            path,
+            ", ".join(dropped),
             "Ignore %s in %s. A file in a tree may not set such an option. "
             "Put it in the config file of the user, %s.",
-            ", ".join(dropped),
+        )
+    if _refused_base(options):
+        del options["link_base"]
+        _warn_once(
             path,
-            user_config_path(),
+            "link_base",
+            "Ignore %s in %s. In a file of a tree it must start with http:// "
+            "or https://. Put another base in the config file of the user, %s.",
         )
     return options
 
@@ -2113,8 +2138,9 @@ def set_above_the_user(
     wins over every file. A named file, *named* or else ``ISH_CONFIG``,
     stands in the place of the files of the tree. Otherwise the nearest
     file of the tree at *start* that sets *name* wins, unless the option
-    is one that a tree may not set. Return the name of the variable, or
-    the path of the file. A value written to the user file then has no
+    is one that a tree may not set. Pass over a ``link_base`` that a tree
+    may not set too. Return the name of the variable, or the path of the
+    file. A value written to the user file then has no
     effect, so a front end writes nothing and names this source.
 
     Skip a file that cannot be read. ``load_settings`` reports it.
@@ -2132,8 +2158,10 @@ def set_above_the_user(
         files = list(reversed(project_configs(start)))
     for path in files:
         try:
-            if name in _file_options(path):
-                return str(path)
+            options = _file_options(path)
         except ConfigError:
             continue
+        refused = name == "link_base" and not named and _refused_base(options)
+        if name in options and not refused:
+            return str(path)
     return None

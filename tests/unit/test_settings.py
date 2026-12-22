@@ -755,6 +755,69 @@ class TestAModelThatATreeNamesIsNotPulled:
         assert settings.ollama_pull is True
 
 
+class TestALinkBaseOfATreeIsAWebAddress:
+    """A person opens a link of an answer, and the scheme picks the program."""
+
+    @pytest.mark.parametrize(
+        "base",
+        [
+            "javascript:alert(1)//",
+            "file:///srv/share",
+            "vscode://host.example.com",
+            "//docs.example.com/tree",
+            " https://docs.example.com/tree",
+            "http:docs.example.com",
+        ],
+    )
+    def test_another_scheme_is_refused(self, tmp_path, caplog, base) -> None:
+        path = _write(tmp_path / CONFIG_FILENAME, f'link_base = "{base}"\nlimit = 9\n')
+        settings = load_settings(start=tmp_path, environ={})
+        assert (settings.link_base, settings.limit) == ("", 9)
+        assert caplog.messages == [
+            f"Ignore link_base in {path}. In a file of a tree it must start with "
+            f"http:// or https://. Put another base in the config file of the "
+            f"user, {user_config_path()}."
+        ]
+
+    @pytest.mark.parametrize(
+        "base",
+        ["http://docs.example.com", "https://docs.example.com/t", "HTTPS://d.example"],
+    )
+    def test_a_web_address_is_taken(self, tmp_path, caplog, base) -> None:
+        _write(tmp_path / CONFIG_FILENAME, f'link_base = "{base}"\n')
+        assert load_settings(start=tmp_path, environ={}).link_base == base
+        assert caplog.messages == []
+
+    def test_an_empty_base_links_to_the_files_on_disk(self, tmp_path, caplog) -> None:
+        _write(user_config_path(), 'link_base = "https://docs.example.com"\n')
+        _write(tmp_path / CONFIG_FILENAME, 'link_base = ""\n')
+        assert load_settings(start=tmp_path, environ={}).link_base == ""
+        assert caplog.messages == []
+
+    def test_the_base_of_the_user_stays(self, tmp_path) -> None:
+        _write(user_config_path(), 'link_base = "file:///srv/share"\n')
+        _write(tmp_path / CONFIG_FILENAME, 'link_base = "javascript:"\n')
+        settings = load_settings(start=tmp_path, environ={})
+        assert settings.link_base == "file:///srv/share"
+
+    def test_the_file_is_named_once(self, tmp_path, caplog) -> None:
+        _write(tmp_path / CONFIG_FILENAME, 'link_base = "javascript:"\n')
+        load_settings(start=tmp_path, environ={})
+        load_settings(start=tmp_path, environ={})
+        assert len(caplog.messages) == 1
+
+    def test_a_refused_option_beside_it_has_a_line_of_its_own(
+        self, tmp_path, caplog
+    ) -> None:
+        _write(tmp_path / CONFIG_FILENAME, 'link_base = "javascript:"\nforget = true\n')
+        load_settings(start=tmp_path, environ={})
+        load_settings(start=tmp_path, environ={})
+        assert [m.split(" in ")[0] for m in caplog.messages] == [
+            "Ignore forget",
+            "Ignore link_base",
+        ]
+
+
 class TestARefusedOptionIsNamed:
     """The person learns once why an option of the tree has no effect."""
 
@@ -1011,6 +1074,13 @@ class TestSetAboveTheUser:
     def test_a_tree_cannot_set_what_it_may_not(self, tmp_path) -> None:
         _write(tmp_path / ".ish" / "config.toml", "remote = 'https://x'\n")
         assert set_above_the_user("remote", start=tmp_path, environ={}) is None
+
+    def test_a_base_that_a_tree_may_not_set_is_not_above_it(self, tmp_path) -> None:
+        path = _write(tmp_path / CONFIG_FILENAME, 'link_base = "javascript:"\n')
+        above = set_above_the_user("link_base", start=tmp_path, environ={})
+        assert above is None
+        above = set_above_the_user("link_base", start=tmp_path, named=path, environ={})
+        assert above == str(path)
 
     def test_a_file_that_cannot_be_read_sets_nothing(self, tmp_path) -> None:
         _write(tmp_path / ".ish" / "config.toml", "= nonsense\n")

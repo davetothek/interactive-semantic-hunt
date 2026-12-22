@@ -65,6 +65,10 @@ the options. Set them in the user config file, `~/.config/ish/config.toml`,
 in a file you name with `--config`, in an `ISH_*` variable, or on the
 command line.
 
+A tree may set `link_base` only to an `http` or `https` address, because
+you open the links of an answer. ish ignores any other scheme with a
+warning.
+
 ## Keep generated code out
 
 Generated code is the one thing worth excluding by hand. It is large, it is
@@ -993,7 +997,8 @@ uv run python scripts/replay_call.py trace/q07/005-check.json \
 `link_base = "https://docs.example.com/tree"`, a chunk at lines 120 to 164
 of `spec/a.adoc` under the tree links to
 `https://docs.example.com/tree/spec/a.adoc#L120-164`. Without it, a link is
-a `file://` URI.
+a `file://` URI. In a config file of a tree, the base must start with
+`http://` or `https://`. Your user config file takes any scheme.
 
 ## Name one config file
 
