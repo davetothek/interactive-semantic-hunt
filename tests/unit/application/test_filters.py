@@ -14,6 +14,7 @@ from ish.application.filters import (
     parse_under,
     under_path,
 )
+from ish.application.ports.vector_store import file_test
 from ish.domain.chunk import Chunk
 
 # What the registered languages hold, as bootstrap reads it off them.
@@ -425,3 +426,32 @@ class TestHiddenTypes:
         keep = build_result_filter(Filters(type=("code",)), HOLDS, hidden=("doc",))
         assert keep is not None
         assert [c.path.name for c in self._chunks() if keep(c)] == ["a.py"]
+
+
+class TestTheTestOfAFile:
+    """A filter that reads the path alone judges a whole file."""
+
+    @pytest.mark.parametrize(
+        "filters",
+        [
+            Filters(under="src/"),
+            Filters(label=("ours",)),
+            Filters(under="src/", label=("ours",), lang=("cpp",), type=("doc",)),
+        ],
+    )
+    def test_under_and_label_judge_the_path(self, filters: Filters) -> None:
+        keep = build_result_filter(
+            filters,
+            labels_of=lambda path: frozenset({"ours"} if "src" in path.parts else ()),
+        )
+        in_view = file_test(keep)
+        assert in_view is not None
+        assert in_view(Path("src/a.py"))
+        assert not in_view(Path("docs/a.md"))
+
+    @pytest.mark.parametrize(
+        "filters", [Filters(lang=("cpp",)), Filters(type=("doc",)), Filters()]
+    )
+    def test_no_other_filter_judges_a_file(self, filters: Filters) -> None:
+        """A type and a language belong to a chunk, so a store must walk."""
+        assert file_test(build_result_filter(filters, hidden=("test",))) is None

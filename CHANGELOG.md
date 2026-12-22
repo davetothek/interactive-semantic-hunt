@@ -33,6 +33,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   source shows its lines at once. A click on a source that is not read yet
   goes first. A new chat or another chat stops the reads that wait. When
   the server does not answer, the reads stop, and a click tries again.
+- A search with a narrow `under:` or `label:` filter answers faster on a
+  large index, also when no file passes the filter. The results and their
+  order stay the same.
 
 ### Security
 

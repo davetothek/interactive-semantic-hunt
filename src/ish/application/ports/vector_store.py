@@ -8,6 +8,7 @@ over it needs no special case.
 """
 
 from collections.abc import Callable, Collection, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
@@ -17,6 +18,37 @@ from ish.domain.stamp import FileStamp
 
 ResultFilter = Callable[[Chunk], bool] | None
 """Say which chunks a search may return. None keeps everything."""
+
+FileTest = Callable[[Path], bool]
+"""Say whether a file can hold a chunk that a search may return."""
+
+
+@dataclass(frozen=True)
+class FileFilter:
+    """A result filter that also judges a whole file by its path.
+
+    ``under``, ``label``, and the scope of a search read the path alone.
+    A store asks *file* once for each file, and reads no chunk of a file
+    that fails.
+
+    *file* gives False only for a file with no chunk that passes. True
+    promises nothing, so a store still asks the filter itself for each
+    chunk that it returns. *file* can hold the gate of a server, and the
+    answer of a gate can change. A store keeps no answer after a search.
+    """
+
+    chunk: Callable[[Chunk], bool]
+    file: FileTest
+
+    def __call__(self, chunk: Chunk) -> bool:
+        """Return whether a search may return *chunk*."""
+        return self.chunk(chunk)
+
+
+def file_test(keep: ResultFilter) -> FileTest | None:
+    """Return the test of a file that *keep* holds, or None without one."""
+    return keep.file if isinstance(keep, FileFilter) else None
+
 
 Semantic = Callable[[Sequence[float], int, ResultFilter], list[Match]]
 """Return the *top* chunks the filter allows, most similar first."""

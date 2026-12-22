@@ -11,6 +11,10 @@ paths:
   about ranking.
 - The result filter runs inside the primitives, before the top slice. A
   filter applied after the slice starves a narrow filter.
+- A filter that reads the path alone is a `FileFilter`. A store asks its
+  `file` test once for each file, and still asks the filter for each chunk
+  that it returns. It keeps no answer after a search, because the test can
+  hold the gate of a server.
 - Keep the `is_code_like` gate. The lexical half runs only for a query that
   names something: an underscore, an all-capital word, or mixed case.
   Fusing a lexical order into a plain description cost 10 points of top-1

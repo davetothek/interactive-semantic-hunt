@@ -11,7 +11,12 @@ from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 
 from ish.adapters.vector_store._words import split_identifier
-from ish.application.ports.vector_store import STALE, Ranker, ResultFilter
+from ish.application.ports.vector_store import (
+    STALE,
+    Ranker,
+    ResultFilter,
+    file_test,
+)
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 from ish.domain.stamp import FileStamp
@@ -168,8 +173,11 @@ class PurePythonVectorStore:
 
         Score a chunk with windows by the best of its own vector and theirs.
         """
+        in_view = file_test(keep)
         scored: list[Match] = []
         for path, entries in self._chunks.items():
+            if in_view is not None and not in_view(path):
+                continue
             windows = self._windows.get(path, {})
             for chunk, digest in entries:
                 if keep is not None and not keep(chunk):
@@ -193,8 +201,11 @@ class PurePythonVectorStore:
         if not wanted:
             return []
 
+        in_view = file_test(keep)
         scored: list[tuple[int, Chunk]] = []
-        for entries in self._chunks.values():
+        for path, entries in self._chunks.items():
+            if in_view is not None and not in_view(path):
+                continue
             for chunk, _digest in entries:
                 if keep is not None and not keep(chunk):
                     continue

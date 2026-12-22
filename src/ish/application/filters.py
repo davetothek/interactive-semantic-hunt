@@ -14,7 +14,7 @@ from pathlib import Path
 
 from ish.application.categories import Categorizer, category_of
 from ish.application.languages import LanguageResolver, as_typed, unique
-from ish.application.ports.vector_store import ResultFilter
+from ish.application.ports.vector_store import FileFilter, ResultFilter
 from ish.domain.chunk import Chunk
 
 # The keys of a filter written inside the query itself, as `lang:cpp`
@@ -256,6 +256,9 @@ def build_result_filter(
     Ask *labels_of* for the labels of the file of a chunk. A label
     filter narrows the results alone, so a change of a label needs no
     new index. Without *labels_of*, no file has a label.
+
+    ``under`` and ``label`` read the path alone. With one of them, return
+    a ``FileFilter``, so a store can ask once for each file.
     """
     languages = frozenset((resolve or as_typed)(name) for name in filters.lang)
     types = frozenset(filters.type)
@@ -268,6 +271,13 @@ def build_result_filter(
     if not languages and not types and inside is None and not groups and not hide:
         return None
 
+    def in_view(path: Path) -> bool:
+        if groups:
+            held = labels_of(path) if labels_of is not None else frozenset()
+            if not all(group & held for group in groups):
+                return False
+        return inside is None or inside(path_of(path))
+
     def keep(chunk: Chunk) -> bool:
         if languages and chunk.language not in languages:
             return False
@@ -275,10 +285,8 @@ def build_result_filter(
             return False
         if hide and sort_into(chunk) in hide:
             return False
-        if groups:
-            held = labels_of(chunk.path) if labels_of is not None else frozenset()
-            if not all(group & held for group in groups):
-                return False
-        return inside is None or inside(path_of(chunk.path))
+        return in_view(chunk.path)
 
-    return keep
+    if inside is None and not groups:
+        return keep
+    return FileFilter(keep, in_view)

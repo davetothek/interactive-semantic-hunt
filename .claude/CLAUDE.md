@@ -107,7 +107,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Composition | `src/ish/runtime.py` | The directory where the processes of one user share files while they run |
 | Port | `src/ish/application/ports/parser.py` | `Parser` Protocol, `ParseError`, and `ParserUnavailable` |
 | Port | `src/ish/application/ports/embedder.py` | `Embedder` Protocol |
-| Port | `src/ish/application/ports/vector_store.py` | `VectorReader`, `VectorStore`, and `Stores` Protocols, `ResultFilter`, and `Ranker`, the policy a store runs |
+| Port | `src/ish/application/ports/vector_store.py` | `VectorReader`, `VectorStore`, and `Stores` Protocols, `ResultFilter`, `FileFilter`, a filter that also judges a whole file by its path, and `Ranker`, the policy a store runs |
 | Port | `src/ish/application/ports/language_model.py` | `LanguageModel` Protocol, `Source`, `Reply`, and `Title`, the short name a model writes for a chat |
 | Port | `src/ish/application/ports/link.py` | `LinkResolver` Protocol |
 | Port | `src/ish/application/ports/file_source.py` | `FileSource` Protocol and `FileSourceError`: the files of a tree on a server |
@@ -818,6 +818,19 @@ Profiled against a real 7,834-chunk index across three federated indexes:
   language kept, 465 ms for code, 338 for test, and 299 for doc, the same
   results in all 15 searches. Reading the rows in larger slices saved
   nothing more, 465 against 468 ms, because the cost is in each row.
+- A search filtered by `under` or `label` walked the same order, though
+  both read the path alone. On 70,490 synthetic chunks of 7,000 files in
+  7 federated indexes, a fake embedder, 10 results, warm, median of 6
+  processes: an `under` of one folder took 265 ms, one that no file
+  passes 302, and a label of one folder 674, against 6 with no filter.
+  With each file asked once and only the chunks of the files that pass
+  walked: 23, 20, and 71 ms, with the same results. A cold CLI process
+  took 268 ms against 514 for the folder. A wide `under` fills its page
+  from the first rows, 11.9 ms against 11.7, so the store asks the files
+  only when the rows it expects to read outnumber them. The cost: on
+  10,070 chunks a folder took 4.2 ms against 3.7, and an `under` of all
+  7 trees, with a language that no chunk has, 281 ms against 268. Hence
+  `FileFilter`.
 - Rich takes 61 ms to import, median of 7, against about 380 ms for a
   whole CLI query. Hence its import inside `rendered()`, which only an
   answer with `--render` on a terminal reaches.
