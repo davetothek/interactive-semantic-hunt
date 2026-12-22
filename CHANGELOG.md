@@ -75,8 +75,13 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   `ollama_pull`, `check_updates`, and `plugins` in a file of a tree. When
   a repository of yours sets one, move it to `~/.config/ish/config.toml`.
 - A config file in a tree could name a folder of the tree as the model of
-  the `st` backend, and sentence-transformers before 6.0 ran the code in
-  that folder. The `st` extra now asks for 6.0 or newer.
+  the `st` backend, and loading a model folder can run code that it holds.
+  The backend also took a folder of the working directory in place of the
+  Hugging Face model of that name, the default model included. ish now
+  loads a folder only when you name it and write it as a path, such as
+  `./NAME`, `~/NAME`, or a full path. If your own config names a folder as
+  `NAME`, write `./NAME`. The `st` extra now asks for sentence-transformers
+  6.0 or newer, because an earlier version runs the Python code in a folder.
 - A config file in a tree could give the links of an answer any scheme,
   through `link_base`. ish now takes only an `http` or `https` address
   from a file of a tree, and ignores any other with a warning.

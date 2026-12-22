@@ -708,6 +708,12 @@ model that only a config file in a tree names. They load it when it is on
 this machine already. If it is not, the error gives the command that
 downloads it.
 
+The `st` backend can also load a model from a folder. Loading it can run
+code that the folder holds, so ish loads one only when you name it, and
+write it as a path: `./NAME`, `../NAME`, `~/NAME`, or a full path. When
+the working directory holds a folder with the name of a Hugging Face
+model, ish stops with an error, because the folder can come from the tree.
+
 ## Find one sentence of a long section
 
 One vector stands for one chunk, and an embedding model averages what the

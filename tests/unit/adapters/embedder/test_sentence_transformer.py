@@ -1,5 +1,7 @@
 """Test the SentenceTransformers embedder adapter."""
 
+import sys
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -25,8 +27,6 @@ def mock_st(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     attribute on it, so the test says what the adapter does without
     needing a package that installs a whole tensor library.
     """
-    import sys
-
     mock_class = MagicMock()
     mock_class.return_value = MagicMock()
 
@@ -107,6 +107,103 @@ class TestSentenceTransformerEmbedder:
 
         # Verify the output was cleanly converted to lists of floats
         assert result == [[0.1, 0.2], [0.3, 0.4]]
+
+
+class TestAFolderOfTheWorkingDirectory:
+    """The library loads a folder of that name before a model of the hub.
+
+    The working directory is often a tree that a person did not write, and
+    a model folder can hold a file that runs code as torch loads it.
+    """
+
+    @pytest.fixture()
+    def tree(self, monkeypatch, tmp_path: Path) -> Path:
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        monkeypatch.chdir(tree)
+        monkeypatch.setenv("HOME", str(tmp_path / "home"))
+        return tree
+
+    def test_a_name_of_the_user_is_not_that_folder(
+        self, mock_st: MagicMock, tree: Path
+    ) -> None:
+        (tree / "org" / "name").mkdir(parents=True)
+        with pytest.raises(RuntimeError) as failure:
+            SentenceTransformerEmbedder.from_option("org/name")
+        assert str(failure.value) == (
+            "The working directory holds 'org/name', and the st backend loads a "
+            "folder before a model of Hugging Face. To load the folder, give the "
+            "model as './org/name'. To load the model of Hugging Face, run ish in "
+            "another directory."
+        )
+        mock_st.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "folder", ["all-MiniLM-L6-v2", "sentence-transformers/all-MiniLM-L6-v2"]
+    )
+    def test_the_default_name_is_not_that_folder(
+        self, mock_st: MagicMock, tree: Path, folder: str
+    ) -> None:
+        """The library puts its organization before a name that has none."""
+        (tree / folder).mkdir(parents=True)
+        with pytest.raises(RuntimeError, match=f"give the model as './{folder}'"):
+            SentenceTransformerEmbedder.from_option("")
+        mock_st.assert_not_called()
+
+    @pytest.mark.parametrize("name", ["./model", "../tree/model", "."])
+    def test_a_path_of_the_user_is_the_folder(
+        self, mock_st: MagicMock, tree: Path, name: str
+    ) -> None:
+        (tree / "model").mkdir()
+        SentenceTransformerEmbedder.from_option(name)
+        mock_st.assert_called_once_with(name)
+
+    def test_a_full_path_of_the_user_is_the_folder(
+        self, mock_st: MagicMock, tree: Path
+    ) -> None:
+        SentenceTransformerEmbedder.from_option(str(tree / "model"))
+        mock_st.assert_called_once_with(str(tree / "model"))
+
+    def test_a_tilde_is_the_home_directory(
+        self, mock_st: MagicMock, tree: Path, tmp_path: Path
+    ) -> None:
+        """The library reads it as a folder with that name in the tree."""
+        (tree / "~" / "model").mkdir(parents=True)
+        embedder = SentenceTransformerEmbedder.from_option("~/model")
+        mock_st.assert_called_once_with(str(tmp_path / "home" / "model"))
+        assert embedder.model_name == "~/model"
+
+    def test_a_path_with_the_separator_of_windows(
+        self, monkeypatch, mock_st: MagicMock, tree: Path
+    ) -> None:
+        (tree / ".\\model").mkdir()
+        with pytest.raises(RuntimeError, match="The working directory holds"):
+            SentenceTransformerEmbedder.from_option(".\\model")
+        monkeypatch.setattr(sys, "platform", "win32")
+        SentenceTransformerEmbedder.from_option(".\\model")
+        mock_st.assert_called_once_with(".\\model")
+
+    @pytest.mark.parametrize(
+        ("name", "written"),
+        [
+            ("org/name", "./org/name"),
+            ("name", "./sentence-transformers/name"),
+            ("./model", "./model"),
+            ("../tree/model", "../tree/model"),
+            ("/srv/model", "/srv/model"),
+            ("~/model", "'~/model'"),
+        ],
+    )
+    def test_a_model_of_a_tree_is_no_folder(
+        self, mock_st: MagicMock, tree: Path, name: str, written: str
+    ) -> None:
+        for folder in ("org/name", "sentence-transformers/name", "model"):
+            (tree / folder).mkdir(parents=True)
+        with pytest.raises(RuntimeError) as failure:
+            SentenceTransformerEmbedder.from_option(name, local_only=True)
+        assert "does not load the folder" in str(failure.value)
+        assert f"--model {written}" in str(failure.value)
+        mock_st.assert_not_called()
 
 
 class TestContextWindow:
