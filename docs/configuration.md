@@ -396,7 +396,9 @@ that does not allow one gives an error that says so.
   for the credential git keeps for the URL. A credential helper, a
   store, or a keychain that `git` already uses serves ish too. ish runs
   it with no prompt, so a missing credential fails at once. Save one
-  with `git` first, such as with a clone over HTTP.
+  with `git` first, such as with a clone over HTTP. git then reads the
+  config of the user and of the system, and never the config of the
+  repository that ish runs in.
 - ish reads a file that the repository keeps in Git LFS through the LFS
   batch API of the server, with the same credential. It does not read
   an object larger than 512 MB, the size of the cache of fetched files.

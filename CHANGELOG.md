@@ -39,6 +39,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Security
 
+- The config of a git repository can name a program that git starts. ish
+  asks git which files a tree ignores, and git then started such a program
+  of the tree. ish now asks with these programs turned off. The credential
+  of a tree on a server comes from the config of the user, and no longer
+  from the config of the repository that ish runs in.
 - An `include::` of an AsciiDoc file could bring the text of any file that
   ish can read into the index, and into the replies of a server over HTTP.
   An include now reads only a file in the tree of the index, in a

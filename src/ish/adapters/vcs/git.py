@@ -20,6 +20,40 @@ log = logging.getLogger(__name__)
 
 TIMEOUT_SECONDS = 10
 
+# A repository config can name a program, and a tree brings its config
+# along. These two settings keep git from starting one for the commands
+# below. git asks the program of core.fsmonitor what changed.
+_OPTIONS = ("-c", "core.fsmonitor=false")
+# A partial clone fetches an object that is absent, through the ssh
+# command, the upload pack, or the credential helper of its config. No
+# protocol is allowed, so no fetch starts any of them. A git from 2.45
+# on starts no fetch at all.
+_ENVIRONMENT = {"GIT_ALLOW_PROTOCOL": "", "GIT_NO_LAZY_FETCH": "1"}
+
+
+def _ask(root: Path, *arguments: str) -> str | None:
+    """Return what git prints for *arguments* in *root*, or None when it fails.
+
+    Every question about a tree goes through here, so no program that
+    the config of the repository names starts.
+    """
+    try:
+        result = subprocess.run(
+            ["git", *_OPTIONS, "-C", str(root), *arguments],
+            capture_output=True,
+            text=True,
+            timeout=TIMEOUT_SECONDS,
+            check=False,
+            env={**os.environ, **_ENVIRONMENT},
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        log.debug("git is unavailable: %s", exc)
+        return None
+    if result.returncode != 0:
+        log.debug("git %s failed: %s", arguments[0], result.stderr.strip())
+        return None
+    return result.stdout
+
 
 @dataclass(frozen=True, slots=True)
 class Repository:
@@ -40,28 +74,10 @@ def repository_of(root: Path) -> Repository | None:
     None means the path is in no repository, or git cannot run. A
     caller then treats the tree as a repository of its own.
     """
-    try:
-        result = subprocess.run(
-            [
-                "git",
-                "-C",
-                str(root),
-                "rev-parse",
-                "--git-common-dir",
-                "--show-toplevel",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=TIMEOUT_SECONDS,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError) as exc:
-        log.debug("git is unavailable: %s", exc)
+    printed = _ask(root, "rev-parse", "--git-common-dir", "--show-toplevel")
+    if printed is None:
         return None
-    if result.returncode != 0:
-        log.debug("git rev-parse failed: %s", result.stderr.strip())
-        return None
-    lines = result.stdout.splitlines()
+    lines = printed.splitlines()
     if len(lines) < 2:
         return None
     # The main checkout reports its common directory as a relative
@@ -117,7 +133,7 @@ class GitVisibleFiles:
         self._asked = True
 
         if self._repo is None:
-            top = self._run(["rev-parse", "--show-toplevel"])
+            top = _ask(self._root, "rev-parse", "--show-toplevel")
             if top is None:
                 return None
             self._repo = Path(top.strip()).resolve()
@@ -130,15 +146,14 @@ class GitVisibleFiles:
         # Tracked files plus untracked files that no ignore rule covers.
         # --full-name reports every path from the repository root, so a
         # scan of a subdirectory still resolves against the same base.
-        listing = self._run(
-            [
-                "ls-files",
-                "--cached",
-                "--others",
-                "--exclude-standard",
-                "--full-name",
-                "-z",
-            ]
+        listing = _ask(
+            self._root,
+            "ls-files",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "--full-name",
+            "-z",
         )
         if listing is None:
             return None
@@ -148,22 +163,3 @@ class GitVisibleFiles:
         }
         log.debug("git reports %d visible files in %s", len(self._visible), self._repo)
         return self._visible
-
-    def _run(self, arguments: list[str]) -> str | None:
-        """Run one git command, returning None when it cannot be used."""
-        try:
-            result = subprocess.run(
-                ["git", "-C", str(self._root), *arguments],
-                capture_output=True,
-                text=True,
-                timeout=TIMEOUT_SECONDS,
-                check=False,
-            )
-        except (OSError, subprocess.SubprocessError) as exc:
-            log.debug("git is unavailable: %s", exc)
-            return None
-
-        if result.returncode != 0:
-            log.debug("git %s failed: %s", arguments[0], result.stderr.strip())
-            return None
-        return result.stdout
