@@ -105,6 +105,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Composition | `src/ish/settings.py` | Option set — one source of truth for CLI flags and TOML keys |
 | Composition | `src/ish/paths.py` | The config and data directories of the user: XDG on Linux and macOS, `%APPDATA%` and `%LOCALAPPDATA%` on Windows |
 | Composition | `src/ish/runtime.py` | The directory where the processes of one user share files while they run |
+| Composition | `src/ish/programs.py` | Start another program, never one that the working directory holds, and name the directory outside every tree for a program that reads the one it starts in |
 | Port | `src/ish/application/ports/parser.py` | `Parser` Protocol, `ParseError`, and `ParserUnavailable` |
 | Port | `src/ish/application/ports/embedder.py` | `Embedder` Protocol |
 | Port | `src/ish/application/ports/vector_store.py` | `VectorReader`, `VectorStore`, and `Stores` Protocols, `ResultFilter`, `FileFilter`, a filter that also judges a whole file by its path, and `Ranker`, the policy a store runs |
