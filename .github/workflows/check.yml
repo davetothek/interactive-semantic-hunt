@@ -1,8 +1,11 @@
 name: check
 
 on:
+  # A pull request runs the checks on its merge with main, and a push to
+  # main runs them on the result. A push to a branch with a pull request
+  # ran them a second time, and the two macOS jobs queued for one runner.
   push:
-    branches: ["**"]
+    branches: [main]
   pull_request:
 
 concurrency:
