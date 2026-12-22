@@ -8,6 +8,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.23.0 - 2026-12-22
+
 ### Changed
 
 - `under` takes a directory path, or several joined by commas, in
