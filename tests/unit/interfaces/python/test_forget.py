@@ -52,13 +52,16 @@ class TestForgetIndex:
         indexes.mkdir()
         shared = shared or indexes / "vectors-shared.db"
         stores = {}
+        catalog = bootstrap.catalog(replace(Settings(), cache_dir=str(indexes)))
         (tmp_path / "repo").mkdir()
         subprocess.run(["git", "-C", str(tmp_path / "repo"), "init", "-q"], check=True)
         for name, hashes in layout:
             tree = tmp_path / "repo" / name
-            tree.mkdir(parents=True)
+            tree.mkdir(parents=True, exist_ok=True)
+            # The file that the catalog names for the tree, as a run writes it.
+            where = catalog.path_for(tree)
             store = SqliteVectorStore(
-                indexes / f"{name}.db",
+                where,
                 model_id="stub:",
                 root=tree,
                 repository=tmp_path / "repo" / ".git",
@@ -87,7 +90,7 @@ class TestForgetIndex:
                 ],
             )
             store.close()
-            stores[name] = indexes / f"{name}.db"
+            stores[name] = where
         settings = replace(Settings(), cache_dir=str(indexes))
         return settings, stores, shared
 
@@ -231,6 +234,88 @@ class TestForgetIndex:
         with pytest.raises(LookupError, match="or a tree under it"):
             Ish(tmp_path / "repo" / "o", settings=settings).forget()
         assert stores["one"].exists()
+
+    def test_the_index_of_one_tree_goes_and_the_index_of_a_child_stays(
+        self, tmp_path
+    ) -> None:
+        """A home directory with an index of its own holds the trees below it."""
+        settings, stores, _shared = self._repo_with_two_trees(
+            tmp_path, layout=(("", ["top"]), ("one", ["common"]))
+        )
+        top = Ish(tmp_path / "repo", settings=settings)
+        child = Ish(tmp_path / "repo" / "one", settings=settings)
+        assert top.has_own_index()
+        assert child.has_own_index()
+        removed = top.forget_own()
+        assert list(removed) == [tmp_path / "repo"]
+        assert not stores[""].exists()
+        assert stores["one"].exists()
+        assert not top.has_own_index()
+        assert child.has_own_index()
+
+    def test_a_tree_with_an_index_only_below_it_has_none_of_its_own(
+        self, tmp_path
+    ) -> None:
+        settings, stores, _shared = self._repo_with_two_trees(tmp_path)
+        top = Ish(tmp_path / "repo", settings=settings)
+        assert top.stored()
+        assert not top.has_own_index()
+        with pytest.raises(LookupError, match="itself"):
+            top.forget_own()
+        assert stores["one"].exists()
+        assert stores["two"].exists()
+
+    def test_a_run_with_no_cache_has_no_index_of_its_own(self, tmp_path) -> None:
+        session = Ish(tmp_path, settings=replace(Settings(), no_cache=True))
+        assert not session.has_own_index()
+
+    LAYERS = (("", ["t1", "t2", "t3"]), ("mid", ["m1"]), ("mid/bottom", ["b1", "b2"]))
+
+    def test_an_index_counts_its_own_chunks_and_no_other(self, tmp_path) -> None:
+        settings, _stores, _shared = self._repo_with_two_trees(
+            tmp_path, layout=self.LAYERS
+        )
+        repo = tmp_path / "repo"
+        assert Ish(repo, settings=settings).own_chunks() == 3
+        assert Ish(repo / "mid", settings=settings).own_chunks() == 1
+        assert Ish(repo / "mid" / "bottom", settings=settings).own_chunks() == 2
+        # A tree that only the indexes around it reach has none of its own.
+        (repo / "mid" / "bottom" / "deep").mkdir()
+        assert (
+            Ish(repo / "mid" / "bottom" / "deep", settings=settings).own_chunks() == 0
+        )
+
+    def test_the_index_between_two_others_goes_and_nothing_builds_it_again(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        """The index above and the index below keep their files. A read adds none."""
+        monkeypatch.setitem(bootstrap.EMBEDDERS, "ollama", _StubBackend)
+        settings, stores, _shared = self._repo_with_two_trees(
+            tmp_path, layout=self.LAYERS
+        )
+        repo = tmp_path / "repo"
+        middle = Ish(repo / "mid", settings=settings)
+        # A read opens the stores, and may leave a file of its own beside them.
+        middle.status()
+        middle.release()
+        files = {p.name for p in stores[""].parent.glob("*.db")}
+        kept = {name: stores[name].stat().st_mtime_ns for name in ("", "mid/bottom")}
+        assert list(middle.forget_own()) == [repo / "mid"]
+        assert not stores["mid"].exists()
+        assert stores[""].exists()
+        assert stores["mid/bottom"].exists()
+        # The index above still covers the tree, so a read finds a stored index.
+        assert middle.stored()
+        assert not middle.has_own_index()
+        assert middle.own_chunks() == 0
+        middle.refresh()
+        middle.status()
+        middle.close()
+        assert not stores["mid"].exists()
+        assert {p.name for p in stores[""].parent.glob("*.db")} == files - {
+            stores["mid"].name
+        }
+        assert {name: stores[name].stat().st_mtime_ns for name in kept} == kept
 
     def test_an_unknown_tree_is_an_error(self, tmp_path) -> None:
 

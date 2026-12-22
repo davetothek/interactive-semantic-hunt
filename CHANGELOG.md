@@ -16,6 +16,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   least 280 pixels, and a panel shrinks below its least width in a window too
   narrow for all three. `gui_chat_list_width` and `gui_chat_sources_width` keep
   the widths in the config file.
+- The menu of each row of Trees offers Remove from the list, the open
+  tree included. A tree with an index of its own also offers Delete the
+  index. The window asks first, names the tree and its chunks, and
+  removes the index of that tree alone. It refuses while `ish serve`
+  keeps the tree.
 
 ### Changed
 
@@ -80,6 +85,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   earlier run read through a junction. To drop them, run
   `ish --forget PATH`, then `ish index PATH`. In a git repository, the
   vectors stay.
+- `ish gui` started in a folder with no index of its own, such as a home
+  directory that holds indexed trees, no longer writes the folder to the
+  state of the window. The row of such a tree says that its chunks come
+  from other trees. The window offers no launcher for it.
 
 ## 0.23.0 - 2026-12-22
 

@@ -11,7 +11,7 @@ from ish.adapters.vector_store.sqlite._schema import (
     SHARED_PREFIX,
     shared_name,
 )
-from ish.adapters.vector_store.sqlite.store import SqliteVectorStore
+from ish.adapters.vector_store.sqlite.store import SqliteVectorStore, count_chunks
 
 __all__ = [
     "MATRIX_HEADER_BYTES",
@@ -20,5 +20,6 @@ __all__ = [
     "SCHEMA_VERSION",
     "SHARED_PREFIX",
     "SqliteVectorStore",
+    "count_chunks",
     "shared_name",
 ]

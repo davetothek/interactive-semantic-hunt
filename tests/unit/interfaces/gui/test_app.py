@@ -7,6 +7,7 @@ tests free of a model and a daemon.
 
 import ast
 import asyncio
+import contextlib
 import json
 import os
 import sys
@@ -48,7 +49,7 @@ from ish.interfaces.gui import state as gui_state
 from ish.interfaces.python.api import Ish, Reach
 from ish.interfaces.python.remote import RemoteIsh
 from ish.interfaces.python.session import Reread
-from ish.settings import WINDOW, Settings
+from ish.settings import WINDOW, ConfigError, Settings
 
 HOLDS = by_language({"markdown": "doc", "python": "code"})
 
@@ -74,6 +75,7 @@ class FakeSession:
         chunks: Sequence[Chunk] | None = None,
         *,
         stored: bool = True,
+        own: bool | None = None,
         beside: bool = False,
         fail_index: str = "",
         fail_search: str = "",
@@ -91,6 +93,16 @@ class FakeSession:
             ]
         )
         self._stored = stored
+        # Whether an index describes the tree itself, not one below it.
+        self.own = stored if own is None else own
+        self.forgotten = 0
+        # The chunks of the index of another tree, which has one of its own.
+        self.owns: dict[Path, int] = {}
+        self.count_fails = False
+        # Chunks of indexes below the tree, which a search reads with its own.
+        self.below_chunks = 0
+        # The server that keeps this tree, as kept_by() gives it.
+        self.kept: heartbeat.Status | None = None
         # An indexed source beside a tree with no index, which a search reads.
         self._beside = beside
         self._fail_index = fail_index
@@ -117,6 +129,33 @@ class FakeSession:
         self.fail_refresh = ""
         self._pending = 0
         self.wrote_closed = False
+
+    def stored(self) -> bool:
+        return self._stored
+
+    def has_own_index(self) -> bool:
+        return self.own
+
+    def own_chunks(self) -> int:
+        return len(self._chunks) if self.own else 0
+
+    def index_exists(self, path: Path) -> bool:
+        return self.own if path == self.path else path in self.owns
+
+    def index_chunks(self, path: Path) -> int:
+        if self.count_fails:
+            raise OSError("unable to open database file")
+        return len(self._chunks) if path == self.path else self.owns.get(path, 0)
+
+    def kept_by(self) -> heartbeat.Status | None:
+        return self.kept
+
+    def forget_own(self) -> dict[Path, list[Path]]:
+        if not self.own:
+            raise LookupError(f"No stored index describes {self.path} itself.")
+        self.forgotten += 1
+        self.own = self._stored = False
+        return {self.path: []}
 
     def refresh_pending(self) -> ExitStack:
         self._pending += 1
@@ -188,7 +227,7 @@ class FakeSession:
                 "missing": no_index(self.path),
             }
         return {
-            "chunks": len(self._chunks),
+            "chunks": len(self._chunks) + self.below_chunks,
             "files": 2,
             "languages": {"python": len(self._chunks)},
             "missing": None,
@@ -198,7 +237,7 @@ class FakeSession:
         return heartbeat.Keepers(self.servers)
 
     def held(self) -> int:
-        return len(self._chunks) if self._stored else 0
+        return len(self._chunks) + self.below_chunks if self._stored else 0
 
     def close(self) -> None:
         self.closed = True
@@ -4871,8 +4910,10 @@ class TestTreeRows:
             # The open tree has its switch, and the gone folder none.
             assert len(user.find(marker="keep").elements) == 1
             assert made == []
-            user.find(marker="tree-forget").click()
-            assert str(gone) not in window.trees
+            # Each row offers to remove its tree, the open one too.
+            assert len(user.find(marker="tree-forget").elements) == 2
+            with user:
+                await view.remove_tree(gone)
             assert (
                 str(gone) not in gui_state.load(tmp_path / "state" / "gui.json").trees
             )
@@ -5368,3 +5409,685 @@ class TestTheWindowRefreshesBehindItsViews:
             simulate(first, test, tmp_path, open_session=open_session)
         finally:
             first.refresh_hold.set()
+
+
+class TestRemoveATree:
+    """Trees removes a tree from its list, and deletes the index of one tree alone."""
+
+    HOME = Path("/tree")
+
+    def state_of(self, tmp_path: Path) -> gui_state.State:
+        return gui_state.load(tmp_path / "state" / "gui.json")
+
+    def below(self) -> FakeSession:
+        """A folder with no index of its own and an indexed tree below it."""
+        return FakeSession(stored=True, own=False)
+
+    def test_a_folder_with_no_index_of_its_own_is_not_remembered(
+        self, tmp_path: Path
+    ) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            window.tabs.set_value("trees")
+            await window.trees_view.show_trees()
+            # The row shows while the tree is open, and the state omits it.
+            await user.should_see("open", marker="tree-row")
+            assert window.trees == []
+            window.toggle_sidebar()
+            assert self.state_of(tmp_path).trees == []
+            await user.should_see("chunks of other trees", marker="fresh")
+            # The open tree has no index of its own to delete.
+            await user.should_not_see(marker="tree-delete")
+
+        simulate(self.below(), test, tmp_path)
+
+    def test_an_entry_of_an_earlier_version_is_removed_for_good(
+        self, tmp_path: Path
+    ) -> None:
+        """An earlier window wrote the folder, and a restart wrote it again."""
+        session = self.below()
+        gui_state.save(
+            tmp_path / "state" / "gui.json", gui_state.State(trees=[str(self.HOME)])
+        )
+
+        async def first(user: User, window: app.Window) -> None:
+            await ready(window)
+            window.tabs.set_value("trees")
+            await window.trees_view.show_trees()
+            assert window.trees == [str(self.HOME)]
+            user.find(marker="tree-forget").click()
+            await until(lambda: window.trees == [], "the tree stayed in the list")
+            await user.should_see("stays open until you open another tree", retries=50)
+            assert self.state_of(tmp_path).trees == []
+            # The row stays, marked open, and no tree opened behind the person.
+            await user.should_see("open", marker="tree-row")
+            assert window.session is session
+
+        simulate(session, first, tmp_path)
+        assert session.forgotten == 0
+
+        async def restart(user: User, window: app.Window) -> None:
+            await ready(window)
+            window.toggle_sidebar()
+            assert window.trees == []
+            assert self.state_of(tmp_path).trees == []
+
+        simulate(self.below(), restart, tmp_path)
+
+    def test_the_notice_of_a_remove_stands_outside_the_row(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """A tick draws the row again, and its menu goes before the click acts."""
+        from nicegui import ui
+
+        session = self.below()
+        gui_state.save(
+            tmp_path / "state" / "gui.json", gui_state.State(trees=[str(self.HOME)])
+        )
+        seen: list[object] = []
+        real = ui.notify
+
+        def spy(*arguments, **options):
+            seen.append(ui.context.slot.parent)
+            return real(*arguments, **options)
+
+        monkeypatch.setattr(ui, "notify", spy)
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            window.tabs.set_value("trees")
+            view = window.trees_view
+            await view.show_trees()
+            item = user.find(marker="tree-forget").elements.pop()
+            with item:
+                await view.remove_tree(self.HOME)
+            assert window.trees == []
+            assert seen == [view._dialogs]
+
+        simulate(session, test, tmp_path)
+
+    def test_the_index_below_stays_when_the_parent_is_removed(
+        self, tmp_path: Path
+    ) -> None:
+        session = self.below()
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            with user:
+                await window.trees_view.remove_tree(self.HOME)
+            # Nothing may delete an index, whatever a person removes.
+            assert session.forgotten == 0
+            assert session.stored()
+
+        simulate(session, test, tmp_path)
+
+    def test_a_tree_with_an_index_of_its_own_is_remembered(
+        self, tmp_path: Path
+    ) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            assert window.trees == [str(self.HOME)]
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_building_an_index_remembers_the_tree(self, tmp_path: Path) -> None:
+        session = FakeSession(stored=False)
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            window.tabs.set_value("trees")
+            await window.trees_view.show_trees()
+            assert window.trees == []
+            user.find(marker="build-index").click()
+            await until(lambda: window.trees == [str(self.HOME)], "never remembered")
+            assert self.state_of(tmp_path).trees == [str(self.HOME)]
+            # A second build of a remembered tree changes nothing.
+            with user:
+                await window.trees_view.refresh()
+            assert window.trees == [str(self.HOME)]
+
+        simulate(session, test, tmp_path)
+
+    def test_a_tree_built_in_the_list_is_remembered(self, tmp_path: Path) -> None:
+        other = tmp_path / "other"
+        other.mkdir()
+        made: list[FakeSession] = []
+
+        def open_session(tree: Path) -> FakeSession:
+            session = FakeSession(stored=False)
+            session.path = tree
+            made.append(session)
+            return session
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            with user:
+                await window.trees_view.build_index(other)
+            assert str(other) in window.trees
+            assert sum(s.indexed for s in made) == 1
+
+        simulate(FakeSession(), test, tmp_path, open_session=open_session)
+
+    def test_a_tree_with_no_chunk_is_not_remembered_by_a_build(
+        self, tmp_path: Path
+    ) -> None:
+        session = FakeSession([], stored=False)
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            with user:
+                await window.trees_view.refresh()
+            assert window.trees == []
+
+        simulate(session, test, tmp_path)
+
+    def test_no_launcher_is_offered_for_a_folder_with_no_index_of_its_own(
+        self, tmp_path: Path
+    ) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            with user:
+                window.offer_launcher()
+            await user.should_not_see(marker="launcher-add")
+            assert not window._launcher_offered
+
+        simulate(self.below(), test, tmp_path, launcher_at=lambda _t: tmp_path / "none")
+
+    def test_the_index_of_the_open_tree_goes_after_the_person_confirms(
+        self, tmp_path: Path
+    ) -> None:
+        session = FakeSession()
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            window.tabs.set_value("trees")
+            await window.trees_view.show_trees()
+            user.find(marker="tree-delete").click()
+            await user.should_see("Delete the index of tree?")
+            await user.should_see("2 chunks")
+            user.find(marker="index-cancel").click()
+            assert session.forgotten == 0
+            user.find(marker="tree-delete").click()
+            user.find(marker="index-confirm").click()
+            await until(lambda: session.forgotten == 1, "the index never went")
+            await user.should_see("No index yet", marker="fresh")
+            # The tree stays open, and nothing builds the index again.
+            assert window.session is session
+            assert session.indexed == 0
+            assert not window.trees_view._own[Path("/tree")]
+
+        simulate(session, test, tmp_path)
+
+    def test_the_refresh_of_the_open_tree_stops_before_the_index_goes(
+        self, tmp_path: Path
+    ) -> None:
+        session = FakeSession()
+        order: list[str] = []
+        real_forget = session.forget_own
+        session.forget_own = lambda: order.append("forget") or real_forget()
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            view = window.trees_view
+            real = view.stop_refresh
+
+            async def stop() -> None:
+                order.append("stop")
+                await real()
+
+            view.stop_refresh = stop
+            with user:
+                await view.delete_index(Path("/tree"))
+            assert order == ["stop", "forget"]
+
+        simulate(session, test, tmp_path)
+
+    def test_a_server_that_keeps_the_tree_refuses_the_delete(
+        self, tmp_path: Path
+    ) -> None:
+        session = FakeSession()
+        session.kept = server(Path("/tree"))
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            with user:
+                await window.trees_view.delete_index(Path("/tree"))
+            await user.should_see("Stop that server first.")
+            await user.should_not_see("Turn off Keep current")
+            assert session.forgotten == 0
+
+        simulate(session, test, tmp_path)
+
+    def test_a_server_that_keeps_a_parent_refuses_the_delete(
+        self, tmp_path: Path
+    ) -> None:
+        session = FakeSession()
+        session.kept = server(Path("/"))
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            with user:
+                await window.trees_view.delete_index(Path("/tree"))
+            await user.should_see("Stop that server first.")
+            await user.should_not_see("would build its index again")
+            assert session.forgotten == 0
+
+        simulate(session, test, tmp_path)
+
+    def test_a_tree_that_serve_trees_names_refuses_the_delete(
+        self, tmp_path: Path
+    ) -> None:
+        session = FakeSession()
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            window.trees_view.service.served = [Path("/tree")]
+            with user:
+                await window.trees_view.delete_index(Path("/tree"))
+            await user.should_see("Turn off Keep current for it first.")
+            assert session.forgotten == 0
+
+        simulate(session, test, tmp_path)
+
+    def test_a_failed_delete_says_why(self, tmp_path: Path) -> None:
+        session = FakeSession(stored=True, own=False)
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            with user:
+                await window.trees_view.delete_index(Path("/tree"))
+            await user.should_see("No stored index describes /tree itself.")
+
+        simulate(session, test, tmp_path)
+
+    def test_the_index_of_another_tree_goes_through_a_session_of_its_own(
+        self, tmp_path: Path
+    ) -> None:
+        other = tmp_path / "other"
+        other.mkdir()
+        made: list[FakeSession] = []
+
+        def open_session(tree: Path) -> FakeSession:
+            session = FakeSession()
+            session.path = tree
+            made.append(session)
+            return session
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            with user:
+                await window.trees_view.delete_index(other)
+            assert sum(s.forgotten for s in made if s.path == other) == 1
+            assert all(s.closed for s in made)
+            assert window.session.forgotten == 0
+
+        simulate(FakeSession(), test, tmp_path, open_session=open_session)
+
+    def test_a_tree_that_serve_trees_names_stops_being_kept_when_removed(
+        self, tmp_path: Path
+    ) -> None:
+        other = tmp_path / "other"
+        other.mkdir()
+
+        def open_session(tree: Path) -> FakeSession:
+            session = FakeSession()
+            session.path = tree
+            return session
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            window.tabs.set_value("trees")
+            with user:
+                await window.trees_view.keep(other, True)
+            assert services.served() == [other]
+            with user:
+                await window.trees_view.remove_tree(other)
+            assert services.served() == []
+            assert str(other) not in window.trees
+
+        simulate(FakeSession(), test, tmp_path, open_session=open_session)
+
+    def test_the_dialog_of_another_tree_names_its_chunks(self, tmp_path: Path) -> None:
+        other = tmp_path / "other"
+        other.mkdir()
+        gui_state.save(
+            tmp_path / "state" / "gui.json", gui_state.State(trees=[str(other)])
+        )
+
+        def open_session(tree: Path) -> FakeSession:
+            session = FakeSession()
+            session.path = tree
+            return session
+
+        first = FakeSession()
+        first.owns[other] = 2
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            window.tabs.set_value("trees")
+            await window.trees_view.show_trees()
+            view = window.trees_view
+            with user:
+                await view.ask_delete(other)
+            await user.should_see("Delete the index of other?")
+            await user.should_see("2 chunks")
+
+        simulate(first, test, tmp_path, open_session=open_session)
+
+    def test_the_dialog_names_the_chunks_of_the_index_that_goes(
+        self, tmp_path: Path
+    ) -> None:
+        """A search reads the trees below too, and their chunks do not go."""
+        session = FakeSession()
+        session.below_chunks = 5
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            with user:
+                await window.trees_view.ask_delete(Path("/tree"))
+            await user.should_see("2 chunks", marker="index-dialog")
+            dialog = user.find(marker="index-dialog").elements.pop()
+            texts = [getattr(e, "text", "") for e in dialog.descendants()]
+            assert "7 chunks" not in texts
+
+        simulate(session, test, tmp_path)
+
+    def test_a_switch_during_the_delete_of_the_open_tree_waits_for_it(
+        self, tmp_path: Path
+    ) -> None:
+        """The delete of the open tree used to run on the session of the next tree."""
+        other = tmp_path / "other"
+        other.mkdir()
+        made: list[FakeSession] = []
+        first = FakeSession()
+
+        def open_session(tree: Path) -> FakeSession:
+            session = FakeSession()
+            session.path = tree
+            made.append(session)
+            opened.set()
+            return session
+
+        opened = threading.Event()
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            view = window.trees_view
+            loop = asyncio.get_running_loop()
+            reached, release = asyncio.Event(), asyncio.Event()
+            real, calls = view.stop_refresh, []
+
+            async def stop() -> None:
+                calls.append(1)
+                if len(calls) == 1:
+                    reached.set()
+                    await release.wait()
+                await real()
+
+            view.stop_refresh = stop
+
+            async def delete() -> None:
+                with user:
+                    await view.delete_index(Path("/tree"))
+
+            async def switch() -> None:
+                with user:
+                    await window.open_tree(other)
+
+            deleting = asyncio.ensure_future(delete())
+            await reached.wait()
+            switching = asyncio.ensure_future(switch())
+            # A switch that nothing holds opens the session of the next tree.
+            await loop.run_in_executor(None, opened.wait, 0.5)
+            release.set()
+            await asyncio.gather(deleting, switching)
+            assert first.forgotten == 1
+            assert [s.forgotten for s in made] == [0]
+            assert window.session.path == other
+
+        simulate(first, test, tmp_path, open_session=open_session)
+
+    def test_a_delete_during_the_switch_to_its_tree_uses_the_session_that_opens(
+        self, tmp_path: Path
+    ) -> None:
+        """The tree was not open when the delete began, and is open when it ends."""
+        other = tmp_path / "other"
+        other.mkdir()
+        made: list[FakeSession] = []
+        started, gate = threading.Event(), threading.Event()
+
+        def open_session(tree: Path) -> FakeSession:
+            session = FakeSession()
+            session.path = tree
+            made.append(session)
+            if len(made) == 1:
+                started.set()
+                gate.wait(THREAD_SECONDS)
+            return session
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            loop = asyncio.get_running_loop()
+            asked = asyncio.Event()
+            real = window.indexer.submit
+
+            def submit(running_loop, function, *arguments):
+                if function.__name__ == "kept":
+                    asked.set()
+                return real(running_loop, function, *arguments)
+
+            window.indexer.submit = submit
+
+            async def switch() -> None:
+                with user:
+                    await window.open_tree(other)
+
+            async def delete() -> None:
+                with user:
+                    await window.trees_view.delete_index(other)
+
+            switching = asyncio.ensure_future(switch())
+            await loop.run_in_executor(None, started.wait, THREAD_SECONDS)
+            deleting = asyncio.ensure_future(delete())
+            # A delete that nothing holds asks about the tree at once.
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(asked.wait(), 0.5)
+            gate.set()
+            await asyncio.gather(switching, deleting)
+            assert window.session is made[0]
+            assert [s.forgotten for s in made] == [1]
+            assert not made[0].closed
+
+        simulate(FakeSession(), test, tmp_path, open_session=open_session)
+
+    def test_a_dialog_that_cannot_read_its_index_says_why(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        session.count_fails = True
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            with user:
+                await window.trees_view.ask_delete(Path("/tree"))
+            await user.should_see("Cannot count the chunks of this index")
+            # The index can still go.
+            user.find(marker="index-confirm").click()
+            await until(lambda: session.forgotten == 1, "the index never went")
+
+        simulate(session, test, tmp_path)
+
+    def test_a_folder_that_is_gone_still_offers_to_delete_its_index(
+        self, tmp_path: Path
+    ) -> None:
+        """The index file is there, so the window can reach it."""
+        gone = tmp_path / "gone"
+        gui_state.save(
+            tmp_path / "state" / "gui.json", gui_state.State(trees=[str(gone)])
+        )
+        session = FakeSession()
+        session.owns[gone] = 4
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            window.tabs.set_value("trees")
+            await window.trees_view.show_trees()
+            await user.should_see("Folder is gone", marker="fresh")
+            # The open tree has an index, and so does the folder that is gone.
+            assert len(user.find(marker="tree-delete").elements) == 2
+            await user.should_not_see(marker="open-button", retries=1)
+
+        simulate(session, test, tmp_path)
+
+    def test_the_dialog_and_the_delete_name_one_folder(self, tmp_path: Path) -> None:
+        """A link that leads elsewhere at the click deletes nothing."""
+        first, second = tmp_path / "first", tmp_path / "second"
+        first.mkdir()
+        second.mkdir()
+        link = tmp_path / "link"
+        link.symlink_to(first)
+        made: list[FakeSession] = []
+
+        def open_session(tree: Path) -> FakeSession:
+            session = FakeSession()
+            session.path = tree.resolve()
+            made.append(session)
+            return session
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            with user:
+                await window.trees_view.ask_delete(link)
+            await user.should_see(str(first), marker="index-dialog")
+            link.unlink()
+            link.symlink_to(second)
+            user.find(marker="index-confirm").click()
+            await user.should_see("leads to another folder now")
+            assert [s.forgotten for s in made] == []
+
+        simulate(FakeSession(), test, tmp_path, open_session=open_session)
+
+    def test_a_remove_that_cannot_stop_the_server_says_why_and_keeps_the_row(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        other = tmp_path / "other"
+        other.mkdir()
+
+        def refuse(add, remove):
+            raise ConfigError("The config directory is read-only.")
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            window.tabs.set_value("trees")
+            with user:
+                await window.trees_view.keep(other, True)
+            assert services.served() == [other]
+            monkeypatch.setattr(services, "change_trees", refuse)
+            with user:
+                await window.trees_view.remove_tree(other)
+            await user.should_see("The config directory is read-only.")
+            await user.should_see(f"{other.name} stays in the list")
+            await user.should_not_see(f"Removed {other.name} from the list.")
+            assert services.served() == [other]
+
+        simulate(FakeSession(), test, tmp_path, open_session=lambda _t: FakeSession())
+
+    def test_a_server_from_a_shell_keeps_the_row_in_the_list(
+        self, tmp_path: Path
+    ) -> None:
+        other = tmp_path / "other"
+        other.mkdir()
+        gui_state.save(
+            tmp_path / "state" / "gui.json", gui_state.State(trees=[str(other)])
+        )
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            window.tabs.set_value("trees")
+            serve(other, last_finished=time.time())
+            view = window.trees_view
+            await view.show_trees()
+            with user:
+                await view.remove_tree(other)
+            await user.should_see("stays in the list while ish serve keeps it")
+            assert str(other) not in window.trees
+            assert other in view._listed
+
+        simulate(FakeSession(), test, tmp_path, open_session=lambda _t: FakeSession())
+
+    def test_each_failure_of_a_delete_shows(self, tmp_path: Path) -> None:
+        import sqlite3
+
+        session = FakeSession()
+
+        def broken() -> dict:
+            raise sqlite3.DatabaseError("file is not a database")
+
+        session.forget_own = broken
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            with user:
+                await window.trees_view.delete_index(Path("/tree"))
+            await user.should_see("Cannot delete the index of tree: file is not")
+            # The window reads the tree again, and the refresh runs again.
+            assert not window.trees_view._behind[0].stopped
+
+        simulate(session, test, tmp_path)
+
+    def test_a_second_click_on_delete_deletes_once(self, tmp_path: Path) -> None:
+        session = FakeSession()
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            with user:
+                await window.trees_view.ask_delete(Path("/tree"))
+            confirm = user.find(marker="index-confirm")
+            confirm.click()
+            confirm.click()
+            await until(lambda: session.forgotten == 1, "the index never went")
+            await asyncio.sleep(0.2)
+            assert session.forgotten == 1
+            await user.should_not_see("Cannot delete")
+
+        simulate(session, test, tmp_path)
+
+    def test_a_delete_behind_a_busy_indexer_says_so(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        hold = threading.Event()
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            loop = asyncio.get_running_loop()
+            seen: list[str] = []
+
+            async def watch() -> None:
+                while not hold.is_set():
+                    seen.append(window.status.text)
+                    await asyncio.sleep(0.01)
+
+            watching = asyncio.ensure_future(watch())
+            busy = asyncio.ensure_future(
+                window.indexer.submit(loop, hold.wait, THREAD_SECONDS)
+            )
+            threading.Timer(0.3, hold.set).start()
+            with user:
+                await window.trees_view.delete_index(Path("/tree"))
+            await busy
+            await watching
+            assert "Deleting the index of tree..." in seen
+            assert session.forgotten == 1
+
+        simulate(session, test, tmp_path)
+
+    def test_a_delete_refuses_a_session_of_another_tree(self, tmp_path: Path) -> None:
+        """A session that reads another tree than the one the person confirmed."""
+        other = FakeSession()
+        other.path = tmp_path / "elsewhere"
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            with user:
+                await window.trees_view.delete_index(tmp_path)
+            await user.should_see(f"The window no longer reads {tmp_path}.")
+            assert other.forgotten == 0
+
+        simulate(FakeSession(), test, tmp_path, open_session=lambda _tree: other)

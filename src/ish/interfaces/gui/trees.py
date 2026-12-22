@@ -43,6 +43,12 @@ TICK_SECONDS = 2.0
 # What Refresh says while the refresh that the window started runs.
 REFRESHING_NOW = "The index of this tree refreshes now."
 
+# What the window says when a server would build a deleted index again.
+KEPT = (
+    "ish serve keeps {name} current and would build its index again. "
+    "Turn off Keep current for it first."
+)
+
 # The cells of a path in a row: the end of the path, with its tree name.
 PATH_CELLS = 64
 
@@ -153,6 +159,7 @@ def freshness(
     *,
     missing: str | None = None,
     served: bool = False,
+    own: bool = True,
 ) -> Fresh:
     """Return how fresh the index of *tree* with *chunks* is, and who keeps it.
 
@@ -167,7 +174,7 @@ def freshness(
             return serving(tree, status)
     if not chunks:
         return Fresh(doctor.INFO, "No index yet", missing or "", missing=True)
-    held = f"{chunks:,} chunks"
+    held = f"{chunks:,} chunks" if own else f"{chunks:,} chunks of other trees"
     servers = [s for s in keepers.servers.values() if s is not None]
     if servers and not keepers.unkept:
         finished = [s.last_finished for s in servers if s.last_finished]
@@ -216,15 +223,18 @@ def pill(fresh: Fresh) -> None:
 class Read:
     """What a read of one tree found: its freshness, its count, and its servers.
 
-    *keepers* pairs each index that ``keepers()`` names for the tree with
-    the tree of the server that keeps it, or None, which a tick looks for
-    among the status files. *seen* is the signature of those servers.
+    *own* marks a tree with an index of its own, which a row offers to
+    delete. *keepers* pairs each index that ``keepers()`` names for the
+    tree with the tree of the server that keeps it, or None, which a tick
+    looks for among the status files. *seen* is the signature of those
+    servers.
     """
 
     fresh: Fresh
     chunks: int = 0
     keepers: tuple[tuple[Path, Path | None], ...] = ()
     seen: tuple = ()
+    own: bool = False
 
 
 class TreesView:
@@ -264,6 +274,8 @@ class TreesView:
         self._building: dict[Path, Fresh] = {}
         # What the last read of each other tree found.
         self._reads: dict[Path, Read] = {}
+        # Which trees have an index of their own.
+        self._own: dict[Path, bool] = {}
         # The trees the rows show, in their order, and the box of each row.
         self._listed: list[Path] = []
         self._boxes: dict[Path, Any] = {}
@@ -317,6 +329,9 @@ class TreesView:
                         "no-caps outline"
                     ).mark("server-sign-out")
         self._build_add_dialog()
+        # The dialog that asks before an index goes stands here, outside
+        # the rows, because a row is drawn again while the dialog runs.
+        self._dialogs = ui.element()
         self.render_rows()
 
     def _build_add_dialog(self) -> None:
@@ -387,7 +402,9 @@ class TreesView:
             if seen_of(tree, kept) != read.seen and not moving(tree, kept):
                 again.append(tree)
                 continue
-            fresh = freshness(tree, read.chunks, kept, now, served=tree in served)
+            fresh = freshness(
+                tree, read.chunks, kept, now, served=tree in served, own=read.own
+            )
             self._set_fresh(tree, fresh)
         for tree in list(self._building):
             self._redraw(tree)
@@ -449,6 +466,7 @@ class TreesView:
         read = await self._reader.submit(loop, self._read_trees, trees, served)
         self._reads.update(read)
         for tree, found in read.items():
+            self._own[tree] = found.own
             self._set_fresh(tree, found.fresh)
 
     # ------------------------------------------------------------------
@@ -481,13 +499,16 @@ class TreesView:
         """Return how fresh the index of each of *trees* is, read and closed again.
 
         Open no session for a tree whose folder is gone. A session of
-        such a path reads as a tree with no index.
+        such a path reads as a tree with no index. Ask the catalog for
+        each tree whether its index file is there, so a row offers to
+        delete an index whose folder is gone or whose file is damaged.
         """
         now = time.time()
         found: dict[Path, Read] = {}
         for tree in trees:
+            own = self.home.session.index_exists(tree)
             if not tree.is_dir():
-                found[tree] = Read(GONE)
+                found[tree] = Read(GONE, own=own)
                 continue
             try:
                 session = self._open_session(tree)
@@ -496,14 +517,16 @@ class TreesView:
                 finally:
                     session.close()
             except Exception as exc:
-                found[tree] = Read(Fresh(doctor.FAIL, "Cannot read", str(exc)))
+                found[tree] = Read(Fresh(doctor.FAIL, "Cannot read", str(exc)), own=own)
                 continue
-            fresh = freshness(tree, chunks, keepers, now, served=tree in served)
+            fresh = freshness(
+                tree, chunks, keepers, now, served=tree in served, own=own
+            )
             pairs = tuple(
                 (key, None if server is None else server.tree)
                 for key, server in keepers.servers.items()
             )
-            found[tree] = Read(fresh, chunks, pairs, seen_of(tree, keepers))
+            found[tree] = Read(fresh, chunks, pairs, seen_of(tree, keepers), own)
         return found
 
     def _set_fresh(self, tree: Path, fresh: Fresh) -> None:
@@ -548,11 +571,11 @@ class TreesView:
                 fresh,
                 kept=tree in set(self.service.served),
                 open_now=tree == path,
-                recent=str(tree) in self.home.trees,
+                own=self._own.get(tree, False),
             )
 
     def _row(
-        self, tree: Path, fresh: Fresh, *, kept: bool, open_now: bool, recent: bool
+        self, tree: Path, fresh: Fresh, *, kept: bool, open_now: bool, own: bool
     ) -> None:
         name = tree.name or str(tree)
         with (
@@ -593,6 +616,7 @@ class TreesView:
                 elif fresh.detail:
                     ui.label(fresh.detail).classes("ish-muted text-sm ish-wrap")
             # A folder that is gone has nothing to keep current.
+            # A folder that is gone has nothing to keep current.
             if not fresh.gone:
                 ui.switch(
                     "Keep current",
@@ -616,18 +640,219 @@ class TreesView:
                         ui.menu_item(
                             "Refresh", on_click=lambda t=tree: self.build_index(t)
                         ).mark("tree-refresh")
-                    if recent and not open_now:
+                    ui.menu_item(
+                        "Remove from the list",
+                        on_click=lambda t=tree: self.remove_tree(t),
+                    ).mark("tree-forget")
+                    if own:
                         ui.menu_item(
-                            "Forget", on_click=lambda t=tree: self.forget_tree(t)
-                        ).mark("tree-forget")
+                            "Delete the index...",
+                            on_click=lambda t=tree: self.ask_delete(t),
+                        ).mark("tree-delete")
 
-    def forget_tree(self, tree: Path) -> None:
-        """Drop *tree* from the trees opened last, and from the rows."""
+    def _say(self, text: str, **options: Any) -> None:
+        """Show *text* as a notice that no redraw of a row can cancel.
+
+        The click that starts a remove or a delete comes from an element
+        of a row, a menu, or a dialog, and a tick draws the row again, or
+        a dialog closes, before the handler runs. A notice made in the
+        slot of a deleted element raises, so make it in an element that
+        stays.
+        """
+        with self._dialogs:
+            ui.notify(text, **options)
+
+    async def remove_tree(self, tree: Path) -> None:
+        """Take *tree* from the list of trees, and leave its index and its folder.
+
+        The tree that is open stays in the rows, marked open, until the
+        person opens another tree: the window never switches trees
+        unasked. A tree that ``serve_trees`` names would come back at
+        the next read, so it stops being kept current first. When that
+        fails, say so and leave the row. A server that a shell started
+        keeps the row in the list for as long as it runs.
+        """
+        name = tree.name or str(tree)
+        if tree in set(self.service.served):
+            if not await self.service.change_served(remove=[str(tree)]):
+                self._say(
+                    f"{name} stays in the list: ish could not stop keeping it current.",
+                    type="warning",
+                    multi_line=True,
+                )
+                return
         self.home.forget_tree(tree)
-        self._listed = [t for t in self._listed if t != tree]
-        self._reads.pop(tree, None)
-        self._fresh.pop(tree, None)
+        shown = any(k.tree == tree and k.status is not None for k in self.service.kept)
+        if not shown:
+            self._listed = [t for t in self._listed if t != tree]
+            self._reads.pop(tree, None)
+            self._fresh.pop(tree, None)
         self.render_rows()
+        if shown:
+            self._say(
+                f"{name} stays in the list while ish serve keeps it. "
+                "Stop that server to remove the row."
+            )
+        elif tree == self.home.session.path:
+            self._say(f"{name} stays open until you open another tree.")
+        else:
+            self._say(f"Removed {name} from the list.")
+
+    async def ask_delete(self, tree: Path) -> None:
+        """Ask whether to delete the index of *tree*, in a dialog.
+
+        The dialog names the tree and the chunks of its own index, and
+        says that the index of a tree below it stays. It names the folder
+        that *tree* leads to now, and the delete refuses when the path
+        leads elsewhere at the click. An index that cannot be counted
+        can still go.
+        """
+        shown = tree.resolve()
+        loop = asyncio.get_running_loop()
+        try:
+            chunks = await self.home.indexer.submit(
+                loop, self.home.session.index_chunks, tree
+            )
+            counted = f"{chunks:,} chunks"
+        except Exception as exc:
+            counted = f"Cannot count the chunks of this index: {exc}"
+        name = tree.name or str(tree)
+        taken = False
+        with (
+            self._dialogs,
+            ui.dialog()
+            .props('aria-label="Delete an index"')
+            .mark("index-dialog") as dialog,
+            ui.card().classes("w-96"),
+        ):
+            ui.label(f"Delete the index of {name}?").classes("text-lg")
+            ui.label(str(shown)).classes("font-mono text-sm ish-muted ish-wrap")
+            ui.label(counted).classes("text-sm ish-wrap")
+            ui.label(
+                "The files of the tree stay. The index of a tree below it stays. "
+                "Build the index again to search it."
+            ).classes("ish-muted text-sm ish-wrap")
+            with ui.row().classes("w-full justify-end"):
+                ui.button("Cancel", on_click=dialog.close).props(
+                    "flat no-caps autofocus"
+                ).mark("index-cancel")
+
+                async def chosen() -> None:
+                    # One click deletes once. A second click finds no index.
+                    nonlocal taken
+                    if taken:
+                        return
+                    taken = True
+                    dialog.close()
+                    await self.delete_index(tree, shown=shown)
+
+                ui.button("Delete", on_click=chosen).props("no-caps").classes(
+                    "ish-danger"
+                ).mark("index-confirm")
+        dialog.on("hide", dialog.delete)
+        dialog.open()
+
+    def _kept_text(self, tree: Path, session: Any) -> str | None:
+        """Return why a server keeps the index of *tree* from going, or None."""
+        name = tree.name or str(tree)
+        if tree in set(self.service.served):
+            return KEPT.format(name=name)
+        server = session.kept_by()
+        if server is None:
+            return None
+        if server.tree == tree:
+            return (
+                f"ish serve keeps {name} current and would build its index again. "
+                "Stop that server first."
+            )
+        return (
+            f"ish serve keeps {server.tree} current, which holds {name}. "
+            "Stop that server first."
+        )
+
+    async def delete_index(self, tree: Path, *, shown: Path | None = None) -> None:
+        """Delete the index of *tree* alone, and show the tree as having none.
+
+        *shown* is the folder the dialog named. Refuse when *tree* leads
+        elsewhere now. Hold the lock of a switch for the whole delete, so
+        no switch replaces the open session between the checks and the
+        delete. Decide inside the lock whether the tree is open, and use
+        that one session. Refuse while a server keeps the tree, because
+        it would build the index again. For the open tree, stop its
+        refresh first, then close the stores, so nothing builds the
+        index again on its own. Say each failure.
+        """
+        home = self.home
+        loop = asyncio.get_running_loop()
+        name = tree.name or str(tree)
+        expected = shown if shown is not None else tree.resolve()
+        before = home.status.text
+        working = f"Deleting the index of {name}..."
+        home.status.set_text(working)
+        try:
+            async with home.switching:
+                await self._delete_locked(tree, expected, loop)
+        except Exception as exc:
+            self._say(
+                f"Cannot delete the index of {name}: {exc}",
+                type="negative",
+                multi_line=True,
+            )
+        finally:
+            if home.status.text == working:
+                home.status.set_text(before)
+
+    async def _delete_locked(
+        self, tree: Path, expected: Path, loop: asyncio.AbstractEventLoop
+    ) -> None:
+        """Delete the index of *tree* while the lock of a switch is held."""
+        home = self.home
+        name = tree.name or str(tree)
+        if tree.resolve() != expected:
+            raise LookupError(f"{tree} leads to another folder now. Nothing went.")
+        is_open = tree == home.session.path
+        held = home.session if is_open else None
+
+        def kept() -> str | None:
+            session = held or self._open_session(tree)
+            try:
+                return self._kept_text(tree, session)
+            finally:
+                if held is None:
+                    session.close()
+
+        def forget() -> None:
+            session = held or self._open_session(tree)
+            try:
+                # Never delete the index of a tree the person did not confirm.
+                if session.path.resolve() != expected:
+                    raise LookupError(f"The window no longer reads {tree}.")
+                session.forget_own()
+            finally:
+                if held is None:
+                    session.close()
+
+        try:
+            why = await home.indexer.submit(loop, kept)
+            if why is None:
+                if is_open:
+                    await self.stop_refresh()
+                await home.indexer.submit(loop, forget)
+                self._say(f"Deleted the index of {name}.")
+            else:
+                self._say(why, type="warning", multi_line=True)
+        except Exception as exc:
+            self._say(
+                f"Cannot delete the index of {name}: {exc}",
+                type="negative",
+                multi_line=True,
+            )
+        # Show what the tree holds now, and start the refresh again when
+        # the delete stopped it.
+        if is_open:
+            await home.show_tree_again()
+        else:
+            await self._read_again([tree])
 
     def _open_status(self) -> None:
         """Add what the index of the open tree holds, and who keeps it current."""
@@ -635,9 +860,10 @@ class TreesView:
         if not status or keepers is None:
             return
         with ui.column().classes("gap-0 pt-1 min-w-0").mark("tree"):
-            ui.label(f"{status['chunks']} chunks in {status['files']} files").classes(
-                "text-sm"
-            )
+            held = f"{status['chunks']} chunks in {status['files']} files"
+            if not self._own.get(self.home.session.path, True):
+                held += ", from the indexes of other trees"
+            ui.label(held).classes("text-sm")
             languages = status.get("languages") or {}
             if languages:
                 ui.label(
@@ -699,19 +925,21 @@ class TreesView:
         loop = asyncio.get_running_loop()
         report = self._progress(loop, tree)
 
-        def run() -> None:
+        def run() -> int:
             session = self._open_session(tree)
             try:
-                session.index(report)
+                return session.index(report)
             finally:
                 session.close()
 
         try:
-            await home.indexer.submit(loop, run)
+            chunks = await home.indexer.submit(loop, run)
         except Exception as exc:
             home.status.set_text(f"Error building the index of {tree.name}: {exc}")
         else:
             home.status.set_text("Ready")
+            if chunks:
+                home.remember_tree(tree)
         finally:
             self._building.pop(tree, None)
             self._redraw(tree)
@@ -817,7 +1045,7 @@ class TreesView:
             loop = asyncio.get_running_loop()
             path = home.session.path
             try:
-                await home.indexer.submit(
+                chunks = await home.indexer.submit(
                     loop, home.session.index, self._progress(loop, path)
                 )
             except Exception as exc:
@@ -826,6 +1054,8 @@ class TreesView:
             finally:
                 self._building.pop(path, None)
                 self._redraw(path)
+            if chunks:
+                home.remember_tree(path)
             home.note = None
             home.status.set_text("Ready")
             await home.search_again()
@@ -853,6 +1083,9 @@ class TreesView:
         status = await home.indexer.submit(loop, home.session.status)
         keepers = await home.indexer.submit(loop, home.session.keepers)
         self._status = status
+        self._own[home.session.path] = await home.indexer.submit(
+            loop, home.session.has_own_index
+        )
         self._show_open(keepers)
         self._draw_row(home.session.path)
 
@@ -869,6 +1102,7 @@ class TreesView:
             time.time(),
             missing=None if missing is None else str(missing),
             served=path in set(self.service.served),
+            own=self._own.get(path, True),
         )
         self._set_fresh(path, fresh)
         home.show_fresh(self._building.get(path, fresh))

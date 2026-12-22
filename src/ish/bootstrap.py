@@ -744,6 +744,13 @@ def index_dir(settings: Settings) -> Path:
     return data_dir()
 
 
+def count_index(path: Path) -> int:
+    """Return how many chunks the one index file at *path* holds."""
+    from ish.adapters.vector_store.sqlite import count_chunks
+
+    return count_chunks(path)
+
+
 def catalog(settings: Settings) -> IndexCatalog:
     """Return the catalog of stored indexes the settings point at."""
     return IndexCatalog(index_dir(settings))

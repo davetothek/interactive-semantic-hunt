@@ -244,8 +244,10 @@ class ServiceCard:
 
     async def change_served(
         self, add: Sequence[str] = (), remove: Sequence[str] = ()
-    ) -> None:
+    ) -> bool:
         """Add or remove trees of serve_trees, and start an installed service again.
+
+        Return False when the change failed, after a notice that says why.
 
         The service reads serve_trees once, as it starts, so a new list
         takes a restart. Settings then shows the list the file holds, so
@@ -263,10 +265,13 @@ class ServiceCard:
             trees = await self.home.lister.submit(loop, change)
         except (ConfigError, services.ServiceError) as exc:
             ui.notify(str(exc), type="negative", multi_line=True)
+            changed = False
         else:
             self.home.show_option("serve_trees", tuple(str(t) for t in trees))
+            changed = True
         self.serve_path.set_value("")
         await self.show_service()
+        return changed
 
     async def _serve_typed(self) -> None:
         """Keep the folder the person typed current."""

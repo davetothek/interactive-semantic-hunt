@@ -569,6 +569,55 @@ class Ish:
         """
         return stored.forget_index(bootstrap.catalog(self.settings), self.path)
 
+    def has_own_index(self) -> bool:
+        """Return True when a stored index describes this tree itself.
+
+        An index below the tree or above it does not count. Only the
+        index of the tree itself is the one ``forget_own()`` removes.
+        """
+        return self.index_exists(self.path)
+
+    def index_exists(self, path: Path) -> bool:
+        """Return True when the index file of the tree at *path* is stored.
+
+        Read the catalog alone, so it holds for a folder that is gone and
+        for an index that cannot be read.
+        """
+        if self.settings.no_cache:
+            return False
+        return bootstrap.catalog(self.settings).path_for(path).exists()
+
+    def index_chunks(self, path: Path) -> int:
+        """Return how many chunks the index of the tree at *path* holds.
+
+        Count that one index file and no index beside it. Return 0 for a
+        tree with no index file. Raise an error for a file that cannot
+        be read.
+        """
+        if not self.index_exists(path):
+            return 0
+        return bootstrap.count_index(bootstrap.catalog(self.settings).path_for(path))
+
+    def own_chunks(self) -> int:
+        """Return how many chunks the index of this tree itself holds.
+
+        Count that one index file. The chunks of an index below the tree
+        or above it are not part of it. Return 0 for a tree with no
+        index of its own.
+        """
+        return self.index_chunks(self.path)
+
+    def forget_own(self) -> dict[Path, list[Path]]:
+        """Remove the stored index of this tree alone, and no index below it.
+
+        Close the searches first, so no store stays open on the files
+        that go. Return the files removed, by tree. Raise
+        ``LookupError`` when no index describes the tree itself. The
+        vectors stay: see ``sweep()``.
+        """
+        self.release()
+        return stored.forget_own_index(bootstrap.catalog(self.settings), self.path)
+
     def sweep(self) -> int:
         """Delete the vectors no index of the repository of the path references.
 
@@ -650,8 +699,7 @@ class Ish:
         """
         if self.settings.no_cache:
             return False
-        indexes = bootstrap.catalog(self.settings)
-        if indexes.path_for(self.path).exists():
+        if self.has_own_index():
             return True
         entries = self._entries()
         _repository, checkout = self.identity

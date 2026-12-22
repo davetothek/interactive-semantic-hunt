@@ -142,6 +142,20 @@ def _referenced_by(index_path: Path) -> set[str] | None:
     return {str(row[0]) for row in rows}
 
 
+def count_chunks(index_path: Path) -> int:
+    """Return how many chunks the index at *index_path* holds, and open it read-only.
+
+    Count the one file and no index beside it. Open no store and
+    write nothing, so an index run that holds the file does not wait
+    for this call. Raise ``sqlite3.Error`` for a file that cannot be read.
+    """
+    db = sqlite3.connect(f"file:{index_path}?mode=ro", uri=True)
+    try:
+        return int(db.execute("SELECT COUNT(*) FROM chunks").fetchone()[0])
+    finally:
+        db.close()
+
+
 def _window_hashes(db: sqlite3.Connection) -> list[tuple[str]]:
     """Return the hashes of every window of an index, and none for an older index."""
     made = db.execute(
