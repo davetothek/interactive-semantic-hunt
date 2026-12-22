@@ -541,6 +541,10 @@ defaults
   using the new place.
 - `cache_dir` moves the indexes and never the logins. A config file in
   a tree cannot set it.
+- On Linux and macOS, only you can read an index. ish makes its files
+  with mode 0600, and a new directory with mode 0700. The next run that
+  writes to an index of an earlier release sets the mode of its files.
+  ish never changes the mode of a directory that is there.
 - On Windows, ish cannot check who may read the file of login tokens.
   It sits in your profile, which only you can read.
 

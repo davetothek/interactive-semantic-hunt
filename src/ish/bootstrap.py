@@ -1294,6 +1294,9 @@ def refresh_indexes(
         )
         if files.mount_of(tree) is None:
             return build_search(per_tree, tree, identity=identity, create=create)
+        from ish.adapters.vector_store.sqlite import make_directory
+
+        make_directory(index_dir(per_tree))
         tree.mkdir(parents=True, exist_ok=True)
         return build_search(per_tree, tree, files=files, create=create)
 

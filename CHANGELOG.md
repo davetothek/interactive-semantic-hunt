@@ -71,6 +71,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   module of the working directory. The installer also reads no `uv.toml`
   of the tree. Run `ish install service` or `ish install launcher` again
   to renew a service or a Windows shortcut from an earlier version.
+- Every user of a machine could read an index, which names the files and
+  the symbols of a tree. On Linux and macOS, only you can now read the
+  files of an index. The next run that writes to an index you have sets
+  the mode of its files.
 - An `include::` of an AsciiDoc file could bring the text of any file that
   ish can read into the index, and into the replies of a server over HTTP.
   An include now reads only a file in the tree of the index, in a

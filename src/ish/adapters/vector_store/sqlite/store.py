@@ -30,12 +30,14 @@ single connection safe to share.
 """
 
 import array
+import contextlib
 import json
 import logging
 import math
 import os
 import re
 import sqlite3
+import stat
 import threading
 import time
 from collections.abc import Collection, Mapping, Sequence
@@ -44,6 +46,7 @@ from typing import Any
 
 from ish.adapters.vector_store._words import split_identifier
 from ish.adapters.vector_store.sqlite._matrix import (
+    FILE_MODE,
     MATRIX_SUFFIX,
     MatrixFile,
     joined,
@@ -89,6 +92,11 @@ FILE_BATCH = 500
 # and a 100 MB file behind each commit would slow the picker searching
 # beside it. A store that wrote writes the file when it closes instead.
 SETTLE_SECONDS = 10.0
+
+# Who may read an index: the user alone. Windows keeps no mode bits.
+MODE_BITS = os.name == "posix"
+DIRECTORY_MODE = 0o700
+OTHERS = stat.S_IRWXG | stat.S_IRWXO
 
 _WORD_RE = re.compile(r"[A-Za-z0-9_]+")
 
@@ -220,6 +228,27 @@ def _busy(path: Path, exc: sqlite3.OperationalError) -> Exception:
     )
 
 
+def make_directory(path: Path) -> None:
+    """Make a directory of indexes for the user alone, unless it is there."""
+    mode = DIRECTORY_MODE if MODE_BITS else 0o777
+    path.mkdir(mode=mode, parents=True, exist_ok=True)
+
+
+def _make_private(path: Path) -> None:
+    """Make the database file *path* for the user alone, unless it is there.
+
+    SQLite gives the WAL files of a database the mode of its file. SQLite
+    also reports a file that nobody can make, so pass over that error.
+    Never open a file that is there. To close it drops the locks that
+    another connection of this process holds on it.
+    """
+    make_directory(path.parent)
+    if not MODE_BITS:
+        return
+    with contextlib.suppress(OSError):
+        os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, FILE_MODE))
+
+
 class SqliteVectorStore:
     """Persist chunks and embeddings in a single SQLite file."""
 
@@ -261,7 +290,9 @@ class SqliteVectorStore:
         self._siblings = list(siblings)
         # Where the vectors are, as SQL names the table.
         self._vectors = "main.vectors"
-        db_path.parent.mkdir(parents=True, exist_ok=True)
+        # Whether a write of this store has set the modes of the files.
+        self._tightened = False
+        _make_private(db_path)
 
         # The TUI reaches the store from a worker thread, so the connection
         # may not stay bound to the thread that opened it.
@@ -453,7 +484,7 @@ class SqliteVectorStore:
         if self._shared is None:
             self._vectors = "main.vectors"
             return
-        self._shared.parent.mkdir(parents=True, exist_ok=True)
+        _make_private(self._shared)
         self._db.execute("ATTACH DATABASE ? AS shared", (str(self._shared),))
         self._db.execute("PRAGMA shared.journal_mode=WAL")
         self._db.execute("PRAGMA shared.synchronous=NORMAL")
@@ -849,6 +880,27 @@ class SqliteVectorStore:
             "INSERT INTO meta (key, value) VALUES ('generation', '1') "
             "ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1"
         )
+        self._tighten()
+
+    def _tighten(self) -> None:
+        """Let the user alone read the files of this index, once for a store.
+
+        Opening an index changes nothing, so the first write does this.
+        Leave the directory, because a ``cache_dir`` can hold other files.
+        """
+        if self._tightened or not MODE_BITS:
+            return
+        self._tightened = True
+        for database in filter(None, (self._path, self._shared)):
+            for suffix in ("", "-wal", "-shm", MATRIX_SUFFIX):
+                path = database.with_name(database.name + suffix)
+                try:
+                    if path.stat().st_mode & OTHERS:
+                        path.chmod(FILE_MODE)
+                except FileNotFoundError:
+                    continue
+                except OSError as exc:
+                    log.debug("Cannot set the mode of %s: %s", path, exc)
 
     # ------------------------------------------------------------------
     # Query

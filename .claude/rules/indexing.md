@@ -129,6 +129,9 @@ paths:
   file holds ids and vectors only. Write it under a temporary name and
   rename it into place, and never on a miss within `SETTLE_SECONDS` of a
   write by this store.
+- The user alone reads a file of an index: mode 0600, and 0700 for a
+  directory that ish makes. The first write of a store sets the mode of
+  an index that is there. Opening one changes no mode.
 - Every interface calls `Search.close()`.
 
 ## Federation
