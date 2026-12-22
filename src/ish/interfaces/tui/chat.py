@@ -91,6 +91,7 @@ from ish.interfaces.conversation import (
     changes_the_index,
     chat_commands,
     command_of,
+    copy_text,
     filters_line,
     first_mark,
     forked_line,
@@ -512,7 +513,7 @@ class ChatApp(Framed[None]):
         self._wide = False
         # The first question of the chat, which names it, and the Markdown
         # of the last reply, new or kept, which yy copies through
-        # reply_text().
+        # copy_text().
         self._title = ""
         self._answer = ""
         # The lines of the list of the commands, the values each list of
@@ -1200,7 +1201,7 @@ class ChatApp(Framed[None]):
             await self._turns().mount(searched)
             parts.append(searched)
         await reply.update(answered.shown)
-        self._answer = answered.text
+        self._answer = answered.markdown
         # The store keeps the title the rerank model wrote after the first
         # answer, which names the chat in place of its first question.
         self._title = self.conversation.title() or self._title
@@ -1519,11 +1520,11 @@ class ChatApp(Framed[None]):
         self.action_open_source()
 
     def action_copy(self) -> None:
-        """Copy the last reply, new or kept, as ``reply_text()`` gives it."""
+        """Copy the last reply, new or kept, as ``copy_text()`` gives it."""
         if not self._answer:
             self.notify("There is no answer yet. Ask a question first.")
             return
-        self.copy(reply_text(self._answer), "the answer")
+        self.copy(copy_text(self._answer), "the answer")
 
     def action_open_source(self) -> None:
         """Open the marked source as ``editor.launch`` says, at its line.

@@ -77,6 +77,7 @@ from ish.interfaces.conversation import (
     Suggestion,
     chat_commands,
     command_of,
+    copy_text,
     filters_line,
     first_mark,
     forked_line,
@@ -84,7 +85,6 @@ from ish.interfaces.conversation import (
     kept_opening,
     picked,
     read_kept,
-    reply_text,
     retried_question,
     standing,
     suggestions,
@@ -1695,7 +1695,7 @@ class ChatView:
         shown_turn = self._add_turn(question, sources, reply, [asked, answer])
         reply.set_content(reply_html(answered.shown, self._chips_of(shown_turn)))
         with answer:
-            self._actions(answered.text, answered.cited, answered.usage)
+            self._actions(answered.markdown, answered.cited, answered.usage)
         self.follow()
         # The store keeps the title the rerank model wrote after the first
         # answer, which names the chat in place of its first question.
@@ -1769,7 +1769,10 @@ class ChatView:
         return chips
 
     def _actions(self, text: str, cited: Sequence[Chunk], usage: str) -> None:
-        """Add the buttons and the line of what it took below an answer."""
+        """Add the buttons and the line of what it took below an answer.
+
+        *text* is the reply as the store keeps it, which Copy gives.
+        """
         with ui.row().classes("items-center no-wrap ish-actions"):
             if cited:
                 count = len(cited)
@@ -1797,11 +1800,11 @@ class ChatView:
             self.home.open_in_editor(chunk)
 
     def copy(self, text: str) -> None:
-        """Copy a reply, new or kept, as ``reply_text()`` gives it.
+        """Copy a reply, new or kept, as ``copy_text()`` gives it.
 
         The chat of the terminal copies a reply by the same rule.
         """
-        self.home.copy(reply_text(text), "Copied the answer.")
+        self.home.copy(copy_text(text), "Copied the answer.")
 
     def follow(self, always: bool = False) -> None:
         """Keep the end of the chat in view as a reply grows.
@@ -2116,7 +2119,7 @@ class ChatView:
             answered = without_sources(turn.answer)
             reply.set_content(reply_html(answered, self._chips_of(shown)))
             with answer:
-                self._actions(answered, (), "")
+                self._actions(turn.answer, (), "")
         self._title = kept.name
         self._show_sources()
         self._show_head()

@@ -1758,7 +1758,8 @@ class TestCopyOfAReopenedChat:
 
     The chat showed its kept replies, but only a reply of this run set
     the text that yy copies. yy copies the last reply that the chat
-    shows, new or kept, by one rule: ``reply_text()``.
+    shows, new or kept, by one rule: ``copy_text()`` of issue #395. It gives
+    the answer and the list of its sources.
     """
 
     NOTHING = "There is no answer yet. Ask a question first."
@@ -1811,7 +1812,10 @@ class TestCopyOfAReopenedChat:
                 assert "Copied the answer" in notices
 
         run(body)
-        assert copied == ["# and then?\n\nThe watchdog resets the board. [1]"]
+        assert copied == [
+            "# and then?\n\nThe watchdog resets the board. [^1]\n\n"
+            "## Sources\n\n[^1]: boot.md:1-3\n    Watchdog\n    docs/"
+        ]
 
     @pytest.mark.parametrize("name", copy_rule.NAMES)
     def test_a_new_and_a_kept_reply_copy_by_one_rule(self, tmp_path, name) -> None:
@@ -1840,7 +1844,9 @@ class TestCopyOfAReopenedChat:
         run(body)
         assert len(copied) == 2
         for text in copied:
-            copy_rule.follows_the_rule(name, text)
+            copy_rule.follows_the_copy_rule(name, text)
+        if not brief:
+            assert copied[0] == copied[1]
         # The kept reply shows no sentence that leads into nothing.
         assert CLOSEST_LEAD not in shown[0]
 

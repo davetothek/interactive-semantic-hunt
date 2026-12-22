@@ -1204,7 +1204,7 @@ ticks a filter.
 | `J`, `K` | move the preview half its height | mark the next or the previous source |
 | `]f`, `[f` | the first result of the next or the previous file | the sources of the next or the previous reply |
 | `o` | open the highlighted result | open the marked source |
-| `yy` | copy `path:line` of the highlighted result | copy the last reply, new or kept, as Markdown: no list of sources, and each citation as `[n]` |
+| `yy` | copy `path:line` of the highlighted result | copy the last reply, new or kept, as Markdown, as `--copy` gives it: the answer, each citation as `[^n]`, and below it the list of its sources |
 | `i`, `a`, `/` | back to the query | back to the question |
 | `q` | quit | quit |
 | Esc | quit | show a notice that names `q` |
@@ -1490,8 +1490,10 @@ opens each cited file once, Copy copies the answer as Markdown, and a
 line says how long the answer took, the model, the chunks it read, and
 what it cost. Select a part of an answer, and Ask about this puts it in
 the question field, in quotes. Copy gives an answer, new or of a kept
-chat, by one rule, as `yy` of the chat of the terminal does: no list of
-sources, and each citation as `[n]`.
+chat, by one rule, as `yy` of the chat of the terminal does. It gives
+the answer and the list of its sources, as `ish ask --copy` does. The
+number of a citation is the number of its source. The panel shows the
+sources, so the text of the answer on screen holds no list.
 
 The panel at the right lists the sources of one answer: the cited ones
 first, with their numbers, then the ones the model read and did not

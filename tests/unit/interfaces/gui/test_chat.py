@@ -1132,7 +1132,9 @@ class TestActions:
             ui.clipboard.write = copied.append  # type: ignore[method-assign]
             user.find(marker="copy").click()
             await user.should_see("Copied the answer.")
-            assert "Claim alpha. [1]" in copied[0]
+            # The answer, then the list of its sources: issue #395.
+            assert "Claim alpha. [^1]" in copied[0]
+            assert "[^1]: alpha.py" in copied[0]
 
         simulate(session, test, tmp_path)
 
@@ -1151,7 +1153,8 @@ class TestActions:
             await sent(window, "what resets?")
             user.find(marker="copy").click()
             await user.should_see("Copied the answer.")
-            assert "Claim alpha. [1]" in system[0]
+            assert "Claim alpha. [^1]" in system[0]
+            assert "[^1]: alpha.py" in system[0]
             assert page == []
 
         simulate(session, test, tmp_path, native=True)
@@ -1369,11 +1372,11 @@ class TestReopenedChat:
 
 
 class TestCopyOfAKeptReply:
-    """Issue #375: Copy of a kept reply gave the footnote marks of the store.
+    """Issue #395: Copy gave the answer alone, and the sources stayed in the panel.
 
-    A kept answer marks a citation ``[^1]``, and its definition goes with
-    the list of sources that the window leaves out. Copy gives a reply,
-    new or kept, by one rule: ``reply_text()``.
+    Copy gives a reply, new or kept, by one rule: ``copy_text()``. It is
+    the answer and the list of its sources, as ``ish ask --copy`` gives
+    them. A new reply and a kept one copy the same text.
     """
 
     @pytest.mark.parametrize("name", copy_rule.NAMES)
@@ -1406,9 +1409,13 @@ class TestCopyOfAKeptReply:
         simulate(session, test, tmp_path)
         assert len(copied) == (1 if brief else 2)
         for text in copied:
-            copy_rule.follows_the_rule(name, text)
-        # The kept reply shows no sentence that leads into nothing.
+            copy_rule.follows_the_copy_rule(name, text)
+        if not brief:
+            assert copied[0] == copied[1]
+        # The window shows no list of sources, and no sentence that leads
+        # into nothing.
         assert CLOSEST_LEAD not in shown[0]
+        assert "## Sources" not in shown[0]
 
 
 class TestTheCommandsThatKeepAChat:

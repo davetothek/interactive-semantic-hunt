@@ -34,6 +34,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - One file that ish cannot read or decode no longer makes each refresh
   read and write the whole index again after a release that changes how
   ish divides files. The refresh asks about that file alone.
+- Copy in the chat of the window, and `yy` in the chat of the terminal,
+  now give the answer with the list of its sources, as `ish ask --copy`
+  does. Before, they gave the answer alone, and a citation such as `[1]`
+  named nothing. A new reply and a kept reply give the same text. The
+  window still shows no list of sources in the answer.
 - A source that does not open now says why. When the program that opens
   it ends with an error in its first 1.5 seconds, the window, the chat,
   and `o N` show its last error lines and name the `editor` setting, with

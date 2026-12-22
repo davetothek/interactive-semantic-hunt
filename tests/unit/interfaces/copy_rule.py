@@ -1,10 +1,11 @@
 """The replies that pin the one rule of Copy, and the check of that rule.
 
 The chat of the terminal and the GUI copy a reply, new or kept, through
-``conversation.reply_text()``. A kept chat writes each reply below in a
-form of its own: a line that wraps before a citation, a brief chat, a
-question that the documents do not cover, and follow-up searches after
-the list of sources.
+``conversation.copy_text()``. It gives the answer and the list of its
+sources, in the form of ``ish ask --copy``. A kept chat writes each reply
+below in a form of its own: a line that wraps before a citation, a brief
+chat, a question that the documents do not cover, and follow-up searches
+after the list of sources.
 """
 
 import re
@@ -56,6 +57,42 @@ def replies(first: Chunk, second: Chunk) -> dict[str, tuple[Answer, bool]]:
             False,
         ),
     }
+
+
+# A footnote mark of a citation, and the definition of a source.
+_MARK = re.compile(r"\[\^(\d+)\](?!:)")
+_DEFINITION = re.compile(r"^\[\^(\d+)\]: ", re.MULTILINE)
+
+
+def follows_the_copy_rule(name: str, copied: str) -> None:
+    """Assert that *copied*, the copy of the reply *name*, keeps the rule of Copy.
+
+    The answer, then the list of its sources as ``ish ask --copy`` writes
+    it. Each citation in the text names a source of the list by its
+    number, and no source stands twice. A list with no source has no
+    heading. A reply that the documents do not cover lists its closest
+    sources.
+    """
+    assert copied == copied.rstrip()
+    assert copied.startswith("# ")
+    numbers = _DEFINITION.findall(copied)
+    assert len(numbers) == len(set(numbers))
+    if name == "not covered":
+        assert "## Closest sources" in copied
+        assert "## Sources" not in copied
+        assert numbers == []
+        assert _MARK.findall(copied) == []
+        return
+    assert "## Sources" in copied
+    cited = sorted(set(_MARK.findall(copied)))
+    assert cited == (["1", "2"] if name == "wrap" else ["1"])
+    assert sorted(numbers) == cited
+    if name == "searches":
+        assert copied.endswith("## Follow-up searches\n\n- watchdog kick")
+    for heading in ("## Sources", "## Closest sources"):
+        if heading in copied:
+            after = copied.split(heading, 1)[1]
+            assert after.strip(), "an empty list has no heading"
 
 
 def follows_the_rule(name: str, copied: str) -> None:

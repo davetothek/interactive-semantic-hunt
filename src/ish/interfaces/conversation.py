@@ -541,17 +541,45 @@ def without_sources(text: str) -> str:
 
 
 def reply_text(reply: str) -> str:
-    """Return the Markdown of *reply* as a chat shows it, which Copy gives.
+    """Return the Markdown of *reply* as a chat shows it.
 
     One rule for a new reply and a kept one: no list of sources, as
     ``without_sources()`` leaves it out, each citation as ``[n]``, and no
     whitespace at the end. A kept answer marks a citation as a footnote,
     `` [^n]``, whose definition goes with the list. The space before the
-    footnote stays, so a citation has one space before it. Copy in the
-    chat of the terminal and in the GUI gives this text. The chat of the
-    terminal also shows a kept reply as this text.
+    footnote stays, so a citation has one space before it. The chat of the
+    terminal shows a kept reply as this text. Copy does not give it: see
+    ``copy_text()``.
     """
     return mark_citations(without_sources(reply), bracket)
+
+
+def copy_text(markdown: str) -> str:
+    """Return the Markdown that Copy gives for a stored reply, *markdown*.
+
+    The chat of the terminal and the GUI both copy through this function,
+    for a new reply and for a kept one. A new reply gives the Markdown of
+    ``chat_log.markdown_of()``, and a kept reply gives the Markdown it
+    holds, so both are the form of ``ish ask --copy``: the answer, each
+    citation as a footnote, and below it the list of its sources, with
+    the number of each source as its citation. A list that holds no
+    source leaves its heading out, and so does a reply with no list.
+    """
+    kept: list[str] = []
+    lines = markdown.split("\n")
+    at = 0
+    while at < len(lines):
+        line = lines[at]
+        if line in SOURCES_HEADINGS:
+            end = at + 1
+            while end < len(lines) and not lines[end].startswith("## "):
+                end += 1
+            if not any(item.strip() for item in lines[at + 1 : end]):
+                at = end
+                continue
+        kept.append(line)
+        at += 1
+    return "\n".join(kept).rstrip()
 
 
 def read_kept(session: Session, chunk: Chunk, since: float) -> KeptText:
@@ -879,7 +907,8 @@ class Reply:
     *note* is the text of a partial answer, which a window shows beside it.
     *usage* says what the turn took, from ``turn_usage()``. *read* is each
     chunk the model read, best first, so a window can list the sources it
-    read and did not cite.
+    read and did not cite. *markdown* is the reply as the store keeps it,
+    which ``copy_text()`` turns into what Copy gives.
     """
 
     text: str
@@ -888,6 +917,7 @@ class Reply:
     note: str | None = None
     usage: str = ""
     read: tuple[Chunk, ...] = ()
+    markdown: str = ""
 
     @property
     def shown(self) -> str:
@@ -1141,7 +1171,8 @@ class Conversation:
             turn.answer, timing=session.settings.timing, unread=turn.unread
         )
         read = turn.answer.sources
-        return Reply(text, cited, turn.searched, turn.note, usage, read)
+        markdown = chat_log.markdown_of(session, turn)
+        return Reply(text, cited, turn.searched, turn.note, usage, read, markdown)
 
     def _answer(self, asked: str, reading: Reading, short: bool) -> Answer:
         """Ask the session, with each block of a full answer to the stream."""
