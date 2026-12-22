@@ -9,12 +9,27 @@ disable-model-invocation: true
 argument-hint: "[X.Y.Z]"
 ---
 
-# Release `$ARGUMENTS`
+# Release
 
 A version bump is its own pull request, merged with a merge commit. It is
 never bundled with other work. The tag push is the publish. The user starts
 this skill, and the skill then runs to the end without a hand-over. It
 stops at the first step that fails, and it reports what failed.
+
+## 0. Name the version
+
+`X.Y.Z` below is the version of this release. When the user named one,
+it is `$ARGUMENTS`. When not, the changelog names it:
+
+```
+uv run poe release --next
+```
+
+An entry under `### Added`, `### Changed`, `### Removed`, or
+`### Deprecated` raises the minor number, and a fix alone raises the
+patch. The major number stays at 0 until the user says that ish is out
+of beta. Never cut 1.0.0 or later without that word.
+
 
 ## 1. Refuse a dirty tree
 
@@ -38,7 +53,7 @@ git log --oneline "$(git describe --tags --abbrev=0)"..HEAD
 
 ```
 git fetch origin main
-git switch -c release/$ARGUMENTS origin/main
+git switch -c release/X.Y.Z origin/main
 ```
 
 For a fix that cannot wait for `main`, the branch is `hotfix/X.Y.Z` from the
@@ -52,8 +67,11 @@ git cherry-pick <sha>
 ## 4. Cut
 
 ```
-uv run poe release $ARGUMENTS
+uv run poe release X.Y.Z
 ```
+
+Run it with the `XDG_CONFIG_HOME` of the user. git reads its identity
+there, and the commit of the release fails without it.
 
 The script sets `version` in `pyproject.toml`, renames `## Unreleased` to the
 version and today's date, relocks, runs `poe check`, commits `Release X.Y.Z`,
@@ -66,8 +84,8 @@ The tag goes out in step 8, after the merge.
 ## 5. Push the branch, and open the pull request
 
 ```
-git push -u origin release/$ARGUMENTS
-gh pr create --base main --title "Release $ARGUMENTS" --body-file <file>
+git push -u origin release/X.Y.Z
+gh pr create --base main --title "Release X.Y.Z" --body-file <file>
 ```
 
 The body has the four sections of `/pr`. Why: what the release ships, in
@@ -102,7 +120,7 @@ or rebase a release. Never pass `--admin`.
 
 ```
 git fetch origin main
-git push origin v$ARGUMENTS
+git push origin vX.Y.Z
 ```
 
 Run the two as separate commands. `guard_git` judges a whole command line
@@ -122,11 +140,11 @@ gh run watch <run-id> --exit-status
 curl -s https://pypi.org/pypi/interactive-semantic-hunt/json
 ```
 
-The run must pass, and `info.version` on PyPI must read `$ARGUMENTS`. PyPI
+The run must pass, and `info.version` on PyPI must read `X.Y.Z`. PyPI
 can lag the run by a minute. A failed run after the tag is out: stop and
 report the log. Do not retry by moving the tag.
 
-## 10. Say whether the extension needs a release
+## 10. Release the extension when it owes one
 
 The VS Code extension ships apart, with `/release-vscode`, and talks to
 the `ish` that is installed. It calls eight tools of `ish mcp`:
@@ -139,16 +157,24 @@ chat. When the Chat view reads a server, `ish remote mcp` answers
 `ish remote ask`. Read what this release changed in the tools:
 
 ```
-git diff "$(git describe --tags --match 'v[0-9]*' --abbrev=0 v$ARGUMENTS^)" v$ARGUMENTS -- src/ish/interfaces/mcp/server.py src/ish/interfaces/mcp/chats.py src/ish/interfaces/mcp/remote.py
+git diff "$(git describe --tags --match 'v[0-9]*' --abbrev=0 vX.Y.Z^)" vX.Y.Z -- src/ish/interfaces/mcp/server.py src/ish/interfaces/mcp/chats.py src/ish/interfaces/mcp/remote.py
 ```
 
-When the name, an argument, or the reply of one of them changed, say
-that the extension needs a release of its own. Say it also when
-`contrib/vscode/CHANGELOG.md` holds an entry under `## Unreleased`,
-which is a release of the extension still owed. Do not start
-`/release-vscode` from here. It runs when the user asks for it.
+Then ask the extension what it owes:
+
+```
+uv run poe release-vscode --next
+```
+
+It prints a version when `contrib/vscode/CHANGELOG.md` holds an entry
+under `## Unreleased`. Then run steps 1 to 10 of `/release-vscode` now,
+with that version, and no hand-over. It prints nothing when the extension
+owes no release. When it prints nothing but a tool above changed its
+name, an argument, or its reply, stop and say so. The extension then
+needs a change and a changelog entry before its release.
 
 ## 11. Report
 
 The pull request URL, the merge commit, the tag, the release run, the
-version PyPI shows, and what step 10 found.
+version PyPI shows, and what step 10 found. When step 10 released the
+extension, the same for it, with the version the Marketplace shows.

@@ -12,12 +12,13 @@ root. Read `src/` before a substantial change.
 |---|---|
 | know what you must and must not do | `.claude/rules/` — three files load always, the rest when you open a matching file |
 | close an issue | `/work-issue N` |
+| deliver issues through agents, from brief to merge | `/deliver #N` |
 | run every check the way CI does | `/check` |
 | add a language or a backend | `/add-language`, `/add-embedder` |
 | prove a ranking change kept accuracy | `/benchmark` |
 | prove what a parser change did to the chunks | `/chunk-diff` |
 | take the before/after number a commit body needs | `/measure` |
-| open a pull request, cut a release | `/pr`, `/release` — only the user invokes these. `/release-vscode` — when the user asks for it |
+| open a pull request, cut a release | `/pr`, `/release` — only the user invokes these. `/release` deduces the version and runs `/release-vscode` when the extension owes a release |
 | rewrite prose into the house style | `/ste-writing` |
 
 Three hooks run on every matching tool call: `route_model` picks the cheapest
@@ -46,7 +47,8 @@ holds both git hooks and `.claude/hooks/secret_scan.py`. `pre-commit` reads the
 name and the added lines of each staged file. `commit-msg` reads each
 line of the message, except a line that starts with the comment
 character of git. Each stops a commit that adds a secret or a private
-word. The push scan of `guard_git` uses the same scan,
+word. `commit-msg` also stops a subject over 72 characters, a subject
+that ends with a full stop, and a line that credits an assistant. The push scan of `guard_git` uses the same scan,
 `.claude/hooks/secret_scan.py`. `guard_git` judges the hooks only in a
 clone whose top holds `.githooks/pre-commit`, so another repository
 keeps its own hooks.
@@ -273,8 +275,9 @@ types, `pytest-cov` holds the suite at 100 %, and `poethepoet` names the tasks.
 | `poe typecheck` | ty over `src` and `scripts` |
 | `poe nvim` | the tests of the Neovim client, in `nvim --headless --clean`. It needs `nvim` on PATH, and the `nvim` job of CI runs it |
 | `poe check` | lint → typecheck → test → hooks |
-| `poe release X.Y.Z` | the version bump on its own branch |
-| `poe release-vscode X.Y.Z` | the version bump of the VS Code extension on its own branch |
+| `poe scan-text FILE` | the secret and private-word scan of a pull request, issue, or comment text |
+| `poe release [X.Y.Z]` | the version bump on its own branch. `--next` prints the version the changelog asks for |
+| `poe release-vscode [X.Y.Z]` | the version bump of the VS Code extension on its own branch |
 
 The CLI prints one line per chunk: `src/foo.py:12-27  function  parse_config`.
 

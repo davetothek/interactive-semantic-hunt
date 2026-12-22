@@ -60,8 +60,10 @@ When a user of the tool would notice the change, add one line under
 
 ## 6. Check
 
-Run `/check`. Everything must be green: lint, types, the suite at 100 %
-coverage, the hook tests. Never skip or weaken a test to get there.
+While you work, run `poe lint`, `poe typecheck`, and the tests of the
+modules you change. Run `/check` once, before the commit. Everything must
+be green: lint, types, the suite at 100 % coverage, the hook tests. Never
+skip or weaken a test to get there.
 
 ## 7. Commit and push
 
@@ -81,7 +83,8 @@ MSG
 git push -u origin <branch>
 ```
 
-Do not open a pull request. The user opens one, or asks for `/pr`.
+Under `/deliver`, commit and do not push. The lead pushes. Do not open a
+pull request. The user opens one, or asks for `/pr`.
 
 ## 8. Report
 

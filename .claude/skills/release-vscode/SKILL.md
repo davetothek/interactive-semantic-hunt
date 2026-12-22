@@ -5,11 +5,12 @@ description: >-
   its version, promote its changelog, prove the build, commit, tag locally,
   open the release pull request, merge it when CI passes, push the tag that
   publishes, and confirm the listing. Start it when the user asks for a
-  release of the extension.
+  release of the extension. `/release` also runs it when the extension
+  owes a release.
 argument-hint: "[X.Y.Z]"
 ---
 
-# Release the VS Code extension `$ARGUMENTS`
+# Release the VS Code extension
 
 The extension in `contrib/vscode` has a version and a changelog of its
 own, and ships apart from the package. Its release has the shape of
@@ -17,6 +18,21 @@ own, and ships apart from the package. Its release has the shape of
 commit, and the tag push is the publish. The user starts this skill, and
 the skill then runs to the end without a hand-over. It stops at the first
 step that fails, and it reports what failed.
+
+## 0. Name the version
+
+`X.Y.Z` below is the version of this release. When the user named one,
+it is `$ARGUMENTS`. When not, the changelog names it:
+
+```
+uv run poe release-vscode --next
+```
+
+An entry under `### Added`, `### Changed`, `### Removed`, or
+`### Deprecated` raises the minor number, and a fix alone raises the
+patch. The major number stays at 0 until the user says that ish is out
+of beta. Never cut 1.0.0 or later without that word.
+
 
 ## 1. Refuse a dirty tree
 
@@ -47,13 +63,13 @@ git log --oneline -- contrib/vscode
 
 ```
 git fetch origin main
-git switch -c release/vscode-$ARGUMENTS origin/main
+git switch -c release/vscode-X.Y.Z origin/main
 ```
 
 ## 4. Cut
 
 ```
-uv run poe release-vscode $ARGUMENTS
+uv run poe release-vscode X.Y.Z
 ```
 
 The script sets the version in `package.json` and `package-lock.json`,
@@ -69,8 +85,8 @@ it. The tag goes out in step 8, after the merge.
 ## 5. Push the branch, and open the pull request
 
 ```
-git push -u origin release/vscode-$ARGUMENTS
-gh pr create --base main --title "Release the VS Code extension $ARGUMENTS" --body-file <file>
+git push -u origin release/vscode-X.Y.Z
+gh pr create --base main --title "Release the VS Code extension X.Y.Z" --body-file <file>
 ```
 
 The body has the four sections of `/pr`. Why: what the release ships, in
@@ -103,7 +119,7 @@ or rebase a release. Never pass `--admin`.
 
 ```
 git fetch origin main
-git push origin vscode-v$ARGUMENTS
+git push origin vscode-vX.Y.Z
 ```
 
 Run the two as separate commands, because `guard_git` judges a whole
@@ -123,7 +139,7 @@ npx --yes @vscode/vsce@4.1.1 show davetothek.ish --json
 ```
 
 The run must pass, and `versions[0].version` of the last command must
-read `$ARGUMENTS`. The Marketplace checks a new version before it lists
+read `X.Y.Z`. The Marketplace checks a new version before it lists
 it, so the listing can lag the run by some minutes. `undefined` means the
 Marketplace lists no version yet.
 
