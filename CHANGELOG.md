@@ -25,6 +25,31 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   goes first. A new chat or another chat stops the reads that wait. When
   the server does not answer, the reads stop, and a click tries again.
 
+### Security
+
+- An `include::` of an AsciiDoc file could bring the text of any file that
+  ish can read into the index, and into the replies of a server over HTTP.
+  An include now reads only a file in the tree of the index, in a
+  directory that `sources` names, or in a tree of git or Subversion that
+  it names. Any other include stays as its `include::` line, and the run
+  warns with a count. When a specification includes a directory outside
+  its tree, add that directory to `sources`. The next refresh reads the
+  files that include it again, and no other file. A server over HTTP
+  keeps the includes to what it serves. The first run reads every file
+  again. It embeds only a chunk whose text changed.
+- A server over HTTP judged the path of a file, then read the file by
+  that path. When a link replaced the file, or a directory above it,
+  between the two, a reply could hold the text of a file that the server
+  does not serve. The server now reads the file that it judged. On
+  Windows a short gap remains, which `docs/clients.md` describes.
+- A server over HTTP could show the name of a file or a directory that
+  it does not serve, or the heading of such a file. A refresh could miss
+  that a file replaced a link, so the heading stayed in the index. An
+  index run, and a completion of `under:`, followed a link that replaced
+  a directory while they ran. A refresh now finds that the link is gone,
+  and neither an index run nor a completion follows such a link. A
+  refresh with no change still parses no file.
+
 ### Fixed
 
 - The Neovim picker opens a PDF, Word, PowerPoint, or Excel result with
@@ -46,6 +71,15 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   showed "Reading the source to open it..." and then nothing. The window
   now keeps that line, with a spinner, until the program has started, and
   then says "Opened NAME with PROGRAM."
+- An `include::` that names a pipe or a device no longer stops an index
+  run. The run waited for it with no end. The include now stays as its
+  line, as an include of a file that ish cannot read does.
+- On Windows, an index run no longer reads the files behind a junction.
+  A junction to a directory is a link, and the run skips it as it skips
+  a symbolic link to a directory. An index keeps the files that an
+  earlier run read through a junction. To drop them, run
+  `ish --forget PATH`, then `ish index PATH`. In a git repository, the
+  vectors stay.
 
 ## 0.23.0 - 2026-12-22
 

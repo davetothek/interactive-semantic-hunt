@@ -18,7 +18,10 @@ between ``tag::name[]`` and ``end::name[]``, a range such as
 relative to the file that holds the include. An included file shows its text but
 not its attribute definitions or comments, so a file of 64,000
 definitions adds attributes and no lines. Conditional directives stay as
-text. A file that cannot be read leaves its include as written.
+text. A file that cannot be read leaves its include as written. So does a
+file that the reader refuses, because it lies outside the tree and the
+sources. The reader decides that, and an expander with no reader reads
+no file at all.
 
 A tree on a server can take a second for each request. Before the
 expander first reads a file that it does not keep from the includes of
@@ -55,17 +58,36 @@ _TAG = re.compile(r"(?:tag|end)::([^\[]+)\[\]")
 _OPTION = re.compile(r'\s*([\w-]+)\s*=\s*("[^"]*"|[^,]*)')
 
 
-class _Disk:
-    """Read a file from the disk, for an expander that is given no reader."""
+class NoFiles:
+    """Refuse each file, for an expander that is given no reader.
+
+    An include can name any file of the machine. So whoever wants the
+    text of one says from where, and no expander reads the disk because
+    a caller left the reader out.
+    """
 
     def read_bytes(self, path: Path) -> bytes:
-        return path.read_bytes()
+        """Raise ``PermissionError``."""
+        raise PermissionError("No reader was given for the includes")
 
     def version(self, path: Path) -> object:
-        return path.stat().st_mtime_ns
+        """Raise ``PermissionError``."""
+        raise PermissionError("No reader was given for the includes")
 
     def prefetch(self, paths: Sequence[Path]) -> None:
-        """Do nothing. A file on the disk reads at once."""
+        """Do nothing."""
+
+
+def _resolved(path: Path) -> Path | None:
+    """Return *path* resolved, or None when it cannot be resolved.
+
+    The target of an include is any text, such as one with a NUL, or the
+    name of a link that leads to itself.
+    """
+    try:
+        return path.resolve()
+    except (OSError, ValueError, RuntimeError):
+        return None
 
 
 @dataclass(frozen=True)
@@ -112,8 +134,10 @@ class Expander:
         # The parser sets them, so an include reads as the scan reads.
         self.encodings: tuple[str, ...] = ()
         # Where an included file is read from. The parser sets it, so a
-        # tree from a source reads its includes from the source.
-        self.reader: FileReader = _Disk()
+        # tree from a source reads its includes from the source. Each use
+        # of a file asks it for the version first, so a file it refuses
+        # never comes from the lines kept here.
+        self.reader: FileReader = NoFiles()
         self._files: dict[Path, tuple[object, list[str]]] = {}
         # A file of definitions alone, and the attributes it reads that it
         # does not define itself. None for a file that shows text.
@@ -192,8 +216,8 @@ class Expander:
         options = self._substitute(include.group(2), context)
         if "{" in target:
             return line
-        file = (path.parent / target).resolve()
-        if depth >= MAX_DEPTH or file in context.reading:
+        file = _resolved(path.parent / target)
+        if file is None or depth >= MAX_DEPTH or file in context.reading:
             return line
         # Scan each file once. A target whose attribute an included file
         # sets stays unresolved in that scan. A scan for each such target
@@ -293,8 +317,10 @@ class Expander:
             target = _REFERENCE.sub(value, include.group(1).strip())
             if "{" in target:
                 continue
-            file = (path.parent / target).resolve()
-            if file not in self._files and file not in context.hinted:
+            file = _resolved(path.parent / target)
+            if file is None or file in self._files:
+                continue
+            if file not in context.hinted:
                 context.hinted.add(file)
                 wanted.append(file)
         self.reader.prefetch(wanted)

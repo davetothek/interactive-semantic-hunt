@@ -36,7 +36,14 @@ from ish.adapters.parser import (
 from ish.adapters.vector_store._catalog import IndexCatalog
 from ish.application import stored
 from ish.application.categories import DOC, Categorizer, compile_categories
-from ish.application.files import Files, Served, find_served
+from ish.application.files import (
+    Confined,
+    Files,
+    Served,
+    Within,
+    find_served,
+    includes_within,
+)
 from ish.application.filters import Filters
 from ish.application.filters import build_result_filter as make_result_filter
 from ish.application.globs import SourceGlobs, glob_rules, path_labels
@@ -49,7 +56,7 @@ from ish.application.ports.embedder import Embedder
 from ish.application.ports.index_catalog import IndexEntry, RepositoryCheckout
 from ish.application.ports.language_model import LanguageModel, LanguageModelError
 from ish.application.ports.link import LinkResolver
-from ish.application.ports.parser import Parser
+from ish.application.ports.parser import FileReader, Parser
 from ish.application.ports.vector_store import (
     STALE,
     ResultFilter,
@@ -130,15 +137,16 @@ def build_vocabulary(settings: Settings) -> Vocabulary:
 
 
 def build_parsers(
-    settings: Settings, files: Files | None = None, *, answering: bool = False
+    settings: Settings, files: FileReader | None = None, *, answering: bool = False
 ) -> list[Parser]:
     """Return the enabled source parsers.
 
     Build every registered parser when the ``languages`` option is empty.
     Otherwise build only the languages it names, in that order. A parser
     that reads other files reads them through *files*, so a tree from a
-    source reads its includes from there. A parser *answering* a
-    question converts no PDF.
+    source reads its includes from there. Pass a ``Confined``, because an
+    include can name any file of the machine. With no *files*, a parser
+    reads no other file. A parser *answering* a question converts no PDF.
     """
     available = all_parsers(settings)
     # Accept the same spellings the query line accepts, so `--languages c`
@@ -201,7 +209,11 @@ def kept_documents(settings: Settings) -> Any:
     return KeptDocuments(index_dir(settings) / "docling")
 
 
-def build_reader(settings: Settings, files: Files | None = None) -> Reader:
+def build_reader(
+    settings: Settings,
+    files: Files | None = None,
+    within: Callable[[Path], Within] | None = None,
+) -> Reader:
     """Return the reader of the text of a chunk as it was indexed.
 
     A parser may give a chunk text that the file does not hold line for
@@ -219,6 +231,12 @@ def build_reader(settings: Settings, files: Files | None = None) -> Reader:
     cache, and a question reads before the warm-up. Read through *files*,
     so a tree from a source reads from there.
 
+    *within* gives what the includes of a file may read. It gives the
+    same ``Within`` for each file of one tree. Without it, an include
+    reads from the sources alone. The parsers and the chunks kept for one
+    ``Within`` are never used for another, because each file that a
+    parser read stays in it.
+
     The ``prefetch`` of the reader gets the files of a question from a
     tree on a server: the files of its chunks that no parse holds, in
     one request, then their includes, one level a request.
@@ -229,20 +247,33 @@ def build_reader(settings: Settings, files: Files | None = None) -> Reader:
     from ish.domain.text import decode
 
     reader = files or Files()
-    parsers = {
-        parser.language: parser
-        for parser in build_parsers(settings, files=reader, answering=True)
-    }
-    parsed: OrderedDict[tuple[Path, object], dict[tuple[int, int], str]] = OrderedDict()
+    sources = includes_within((), reader)
+    built: dict[Within, dict[str, Parser]] = {}
+    parsed: OrderedDict[tuple[Path, object, Within], dict[tuple[int, int], str]] = (
+        OrderedDict()
+    )
     keep = max(1, settings.ask_files)
 
+    def bounds_of(path: Path) -> Within:
+        return sources if within is None else within(path)
+
+    def parsers_in(bounds: Within) -> dict[str, Parser]:
+        if bounds not in built:
+            confined = Confined(reader, bounds)
+            built[bounds] = {
+                parser.language: parser
+                for parser in build_parsers(settings, files=confined, answering=True)
+            }
+        return built[bounds]
+
     def read(chunk: Chunk) -> str | None:
-        parser = parsers.get(chunk.language)
+        bounds = bounds_of(chunk.path)
+        parser = parsers_in(bounds).get(chunk.language)
         try:
             stamp = reader.version(chunk.path)
         except OSError:
             return None
-        key = (chunk.path, stamp)
+        key = (chunk.path, stamp, bounds)
         texts = parsed.get(key)
         if texts is None and parser is not None:
             try:
@@ -275,19 +306,20 @@ def build_reader(settings: Settings, files: Files | None = None) -> Reader:
         # Get the files of a tree on a server that no parse holds, then
         # what their includes read, so a question waits for a few
         # requests and not for one a file.
-        by_language: dict[str, list[Path]] = {}
+        by_parser: dict[tuple[Within, str], list[Path]] = {}
         for path, language in {c.path: c.language for c in chunks}.items():
             if reader.mount_of(path) is None:
                 continue
+            bounds = bounds_of(path)
             try:
-                if (path, reader.version(path)) in parsed:
+                if (path, reader.version(path), bounds) in parsed:
                     continue
             except OSError:
                 continue
-            by_language.setdefault(language, []).append(path)
-        reader.prefetch([path for paths in by_language.values() for path in paths])
-        for language, paths in by_language.items():
-            ahead = getattr(parsers.get(language), "prefetch", None)
+            by_parser.setdefault((bounds, language), []).append(path)
+        reader.prefetch([path for paths in by_parser.values() for path in paths])
+        for (bounds, language), paths in by_parser.items():
+            ahead = getattr(parsers_in(bounds).get(language), "prefetch", None)
             if ahead is None:
                 continue
             # A prefetch is a hint. A file its parser cannot read fails
@@ -866,7 +898,8 @@ def build_files(settings: Settings, *, indexed: bool = False) -> Files:
         root = next(root for root in indexes if root in path.parents)
         stamp = SqliteVectorStore.read_stamp(indexes[root], path)
         # A file that waits to be read again holds no version to ask for.
-        return None if stamp == STALE else stamp
+        # The mark of a scan is no part of the version a server knows.
+        return None if stamp is None or stamp == STALE else stamp.unmarked()
 
     return Files(sources, stamp_in_index, base=base, places=places, labels=labels)
 
@@ -1017,6 +1050,7 @@ def build_scan(
     root: Path,
     identity: RepositoryCheckout | None = None,
     files: Files | None = None,
+    within: Within | None = None,
 ) -> Scan:
     """Wire the scan use case.
 
@@ -1032,8 +1066,12 @@ def build_scan(
 
     An include pattern is matched from the folder of the config file
     that set it, so a tree inside that folder reads the same files.
+
+    *within* says what the include of a file may read. Without it, an
+    include stays in *root* and the sources.
     """
     files = files if files is not None else build_files(settings)
+    includes = Confined(files, within or includes_within([root], files))
     mount = files.mount_of(root.resolve())
     if mount is not None:
         identity = (None, mount)
@@ -1041,7 +1079,7 @@ def build_scan(
         identity = repository_identity(root)
     _repository, checkout = identity
     return Scan(
-        parsers=build_parsers(settings, files=files),
+        parsers=build_parsers(settings, files=includes),
         ignored_dirs=settings.ignore,
         include=settings.include,
         exclude=settings.exclude,
@@ -1053,6 +1091,7 @@ def build_scan(
         encodings=settings.encodings,
         files=files,
         sources=source_globs(settings),
+        includes=includes,
     )
 
 
@@ -1082,6 +1121,11 @@ def build_search(
     narrowed to the path. A search of a folder of names reads each
     source and place in it. With *served*, the gate of a server over
     HTTP, a read gives only a chunk of a path that the gate passes.
+
+    The includes of an index run stay in the tree of the index that it
+    writes, and in the sources. That index can belong to a tree above
+    *root*. One file then gives the same chunks to each run that writes
+    the index, whatever path the run was asked for.
     """
     embedder = build_embedder(settings)
     resolved = root.resolve()
@@ -1102,6 +1146,7 @@ def build_search(
     # asked for, so keep the answers inside the path, or in a source
     # the search reads beside it.
     inside = None
+    cover = None
     if not settings.no_cache:
         if entries is None:
             entries = catalog(settings).entries()
@@ -1111,6 +1156,7 @@ def build_search(
                 known, resolved, files, federate=settings.federate
             )
             inside = _inside(resolved, list(beside))
+        cover = stored.covered_by(known, resolved, identity, federate=settings.federate)
 
     primary, reader = build_stores(
         settings,
@@ -1125,7 +1171,13 @@ def build_search(
     index = None
     if primary is not None:
         index = Index(
-            scan=build_scan(settings, root, identity=identity, files=files),
+            scan=build_scan(
+                settings,
+                root,
+                identity=identity,
+                files=files,
+                within=includes_within([cover.tree if cover else resolved], files),
+            ),
             embedder=embedder,
             vector_store=primary,
             rebuild=settings.reindex,

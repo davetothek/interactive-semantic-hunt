@@ -291,7 +291,7 @@ def result_summaries(
         spans.setdefault(chunk.path, {}).setdefault(head, []).append(index)
     summaries = [""] * len(chunks)
     for path, by_head in spans.items():
-        texts_read = read_heads(path, list(by_head), encodings)
+        texts_read = read_heads(path, list(by_head), encodings, files)
         for indexes, text in zip(by_head.values(), texts_read, strict=True):
             # One summary for each head: the chunks of a file share a language.
             summary = summary_of(chunks[indexes[0]], text)

@@ -15,6 +15,8 @@ read for a search, and not for a refresh, read each file of a source at
 the version the index holds, so a chunk and the text read for it agree.
 """
 
+import copy
+import hashlib
 import logging
 import os
 import stat
@@ -22,7 +24,15 @@ import time
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import BinaryIO
 
+from ish.application.beneath import (
+    directories_beneath,
+    open_beneath,
+    open_found,
+    open_regular,
+    real_path,
+)
 from ish.application.ports.file_source import FileSource
 from ish.domain.stamp import FileStamp
 
@@ -142,6 +152,27 @@ class Files:
         # The last listing of each source, by its root. A run lists a
         # source once and stamps every file from that listing.
         self._listings: dict[Path, dict[Path, FileStamp]] = {}
+        # What a read of the disk stays in, or None to follow each link.
+        self._within: Within | None = None
+
+    def guarded(self, within: "Within") -> "Files":
+        """Return the same files, with each read of the disk kept in *within*.
+
+        A server over HTTP judges the path of a chunk and reads its text
+        later. A link can replace the file, or a directory above it, in
+        between. So each read judges the path again and opens the file
+        that it judged, as ``Within.open()`` does. A file that lies
+        outside raises ``PermissionError``. The two share each source and
+        its listing.
+        """
+        files = copy.copy(self)
+        files._within = within
+        return files
+
+    @property
+    def is_guarded(self) -> bool:
+        """Return True when ``guarded()`` made these files."""
+        return self._within is not None
 
     @property
     def roots(self) -> tuple[Path, ...]:
@@ -263,6 +294,12 @@ class Files:
         self._listings[root] = found
         return found
 
+    def open(self, path: Path) -> BinaryIO:
+        """Open the file of the disk at *path* for a read, or raise ``OSError``."""
+        if self._within is None:
+            return open_regular(path)
+        return self._within.open(path)[0]
+
     def read_bytes(self, path: Path) -> bytes:
         """Return the content of *path*.
 
@@ -274,7 +311,8 @@ class Files:
         """
         root = self.mount_of(path)
         if root is None:
-            return path.read_bytes()
+            with self.open(path) as handle:
+                return handle.read()
         if path == root:
             raise IsADirectoryError(f"{path} is the root of a source, not a file")
         source = self._mounts[root]
@@ -295,6 +333,25 @@ class Files:
             )
             return source.read(name)
 
+    def read_stamped(self, path: Path, top: Path) -> tuple[bytes, FileStamp]:
+        """Return the content of *path* for an index run of *top*, and its stamp.
+
+        The stamp is the stamp of the file that was read. A link that
+        comes while the run reads, and goes again, then never leaves the
+        text of its file under the stamp of the file of the tree. Raise
+        ``OSError`` as ``read_bytes()`` does, and for a file with a link
+        to a directory on the way, because a run enters no such link.
+        """
+        if self.mount_of(path) is not None:
+            return self.read_bytes(path), self.stamp(path)
+        if self._within is None:
+            handle, real = open_found(top, path)
+        else:
+            handle, real = self._within.open(path)
+        with handle:
+            stamp = _stamp(os.fstat(handle.fileno()), path, real)
+            return handle.read(), stamp
+
     def stamp(self, path: Path) -> FileStamp:
         """Return the stamp of *path*, which changes when its content changes.
 
@@ -304,8 +361,7 @@ class Files:
         """
         root = self.mount_of(path)
         if root is None:
-            info = path.stat()
-            return FileStamp(mtime_ns=info.st_mtime_ns, size=info.st_size)
+            return self._on_disk(path)
         listed = self._listings.get(root)
         if listed is None:
             listed = self.listing(root)
@@ -313,6 +369,21 @@ class Files:
         if stamp is None:
             raise FileNotFoundError(f"{path} is not in the source {self.url_of(root)}")
         return stamp
+
+    def _on_disk(self, path: Path) -> FileStamp:
+        """Return the stamp of the file of the disk at *path*.
+
+        The size of a file outside is no answer either, so guarded files
+        ask the file that they opened.
+        """
+        if self._within is not None:
+            handle, real = self._within.open(path)
+            with handle:
+                return _stamp(os.fstat(handle.fileno()), path, real)
+        info = path.stat(follow_symlinks=False)
+        if not stat.S_ISLNK(info.st_mode):
+            return _stamp(info, path, path)
+        return _stamp(path.stat(), path, real_path(path))
 
     def version(self, path: Path) -> FileStamp | None:
         """Return the stamp of *path* for a cache, or None when it costs a listing.
@@ -404,27 +475,163 @@ class Files:
         return self._mounts[root].url
 
 
+class Within:
+    """Tell whether a path, resolved, lies in one of some trees or in a source.
+
+    This is the one rule of what a server over HTTP serves, and of what an
+    include may read: each of the trees, each place of the ``sources``
+    option, and each tree on a server of that option. A folder of names
+    holds sources alone, so it passes too. Resolve the trees once.
+    """
+
+    def __init__(self, trees: Sequence[Path], files: Files) -> None:
+        """Pass a path in *trees* or in a source or a place of *files*."""
+        self._virtual = files.virtual
+        self._trees = _all_real(trees)
+        self.roots = self._trees | _all_real(files.places)
+        # Names what an include may read, and gives no path away. The name
+        # of a directory can be any bytes but NUL, a line end included.
+        named = sorted(os.fsencode(root) for root in (*self.roots, *files.roots))
+        self.mark = hashlib.sha256(b"\0".join(named)).hexdigest()[:16]
+
+    def __call__(self, path: Path) -> Path | None:
+        """Return *path* resolved when it lies inside, or None.
+
+        Resolve each ``..`` and each link first, because a link in a tree
+        can point out of it. A path that cannot be resolved, such as one
+        with a NUL or a loop of links, is not inside.
+        """
+        real = _real(path)
+        return real if real is not None and self.holds(real) else None
+
+    def holds(self, real: Path) -> bool:
+        """Return True when *real*, a path with no link in it, lies inside."""
+        return self._virtual(real) or any(
+            real.is_relative_to(root) for root in self.roots
+        )
+
+    def in_a_tree(self, real: Path) -> bool:
+        """Return True when *real* lies in one of the trees, whatever the sources."""
+        return any(real.is_relative_to(tree) for tree in self._trees)
+
+    def open(self, path: Path) -> tuple[BinaryIO, Path]:
+        """Open the file of the disk at *path* for a read, when it lies inside.
+
+        Judge the real path, then open that path with no link on the way,
+        so the open file is the file that this judged. Return that path
+        with it. Raise ``PermissionError`` for a file outside, and
+        ``OSError`` for a file that cannot be read.
+        """
+        top, real = self._judged(path)
+        return open_beneath(top, real), real
+
+    def directories(self, path: Path) -> list[str]:
+        """Return the name of each directory in *path*, when *path* lies inside.
+
+        Give the name of a link to a directory too, wherever it leads.
+        Raise ``PermissionError`` for a directory outside, and
+        ``OSError`` for a directory that cannot be listed.
+        """
+        return directories_beneath(*self._judged(path))
+
+    def _judged(self, path: Path) -> tuple[Path, Path]:
+        """Return the root to start from for *path*, and *path* resolved.
+
+        Start from the outermost root that holds it, because a link can
+        replace the root of a tree inside another tree. Raise
+        ``PermissionError`` for a path outside, and do not name the path.
+        """
+        real = _real(path)
+        tops = [
+            root
+            for root in self.roots
+            if real is not None and real.is_relative_to(root)
+        ]
+        if real is None or not tops:
+            raise PermissionError("The file lies outside what may be read")
+        return min(tops, key=lambda root: len(root.parts)), real
+
+
+def includes_within(trees: Sequence[Path], files: Files) -> Within:
+    """Return what the includes of the files of *trees* may read.
+
+    A tree can be one file, which someone indexed alone. Its includes
+    then read from the directory that holds it.
+    """
+    return Within([tree.parent if tree.is_file() else tree for tree in trees], files)
+
+
+class Confined:
+    """Read the files that a parser asks for, and only inside *within*.
+
+    An AsciiDoc file includes any path its writer names, and the text
+    enters the index and the replies under the path of the including
+    file. So each read judges the real path of the included file first.
+    A refused file reads as one that cannot be read, whether it exists or
+    not, and the error names no path.
+
+    Keep each refused path in ``refused``, so a run counts them once. Set
+    ``left`` when a path leads out of the trees, so that the ``sources``
+    option decides whether it reads. A run clears it before each parse,
+    and stores ``mark`` with a file whose includes left the trees.
+    """
+
+    def __init__(self, files: Files, within: Within) -> None:
+        """Read through *files* each path that *within* passes."""
+        self._files = files
+        # The files of a server keep to what it serves already.
+        self._opened = files if files.is_guarded else files.guarded(within)
+        self._within = within
+        self.refused: set[Path] = set()
+        self.left = False
+
+    @property
+    def mark(self) -> str:
+        """Return the name of what an include may read."""
+        return self._within.mark
+
+    def read_bytes(self, path: Path) -> bytes:
+        """Return the content of *path*, or raise ``OSError``.
+
+        A link can replace the file between the judgment and the read, so
+        the read opens the file that it judged.
+        """
+        return self._opened.read_bytes(self._inside(path))
+
+    def version(self, path: Path) -> object:
+        """Return the stamp of *path* for a cache, or raise ``OSError``."""
+        return self._files.version(self._inside(path))
+
+    def prefetch(self, paths: Sequence[Path]) -> None:
+        """Let each source get its files of *paths*, without a refused one.
+
+        Only a source gets a file ahead, so judge nothing without one.
+        """
+        if self._files.roots:
+            self._files.prefetch([path for path in paths if self._within(path)])
+
+    def _inside(self, path: Path) -> Path:
+        """Return *path* resolved, or raise ``PermissionError`` when it is outside."""
+        real = self._within(path)
+        if real is None or not self._within.in_a_tree(real):
+            self.left = True
+        if real is None:
+            if path not in self.refused:
+                self.refused.add(path)
+                log.debug("Leave out %s, which lies outside what may be read", path)
+            raise PermissionError("The file lies outside what an include may read")
+        return real
+
+
 def served(path: Path, *, trees: Sequence[Path], files: Files) -> Path | None:
     """Return *path* resolved when a server over HTTP serves it, or None.
 
     A client on another machine names a path of the server, so the server
-    reads only what it serves: each of *trees*, each place of the
-    ``sources`` option, and each tree on a server of that option. A
-    folder of names holds sources alone, so it is served too. Resolve
-    *path* first, each ``..`` and each link, because a link in a tree
-    can point out of it. Return the resolved path, so the caller reads
-    the path that this function checked. A path that cannot be resolved,
-    such as one with a NUL or a loop of links, is not served.
+    reads only what it serves: *trees* and the sources of *files*, as
+    ``Within`` decides. Return the resolved path, so the caller reads the
+    path that this function checked.
     """
-    real = _real(path)
-    if real is None:
-        return None
-    if files.virtual(real):
-        return real
-    for tree in (*trees, *files.places):
-        if real.is_relative_to(Path(tree).resolve()):
-            return real
-    return None
+    return Within(trees, files)(path)
 
 
 def find_served(path: Path, *, trees: Sequence[Path], files: Files) -> Path | None:
@@ -487,10 +694,10 @@ class Served:
         clock: Callable[[], int] = time.time_ns,
     ) -> None:
         """Serve *trees* and the sources of *files*, and read the time from *clock*."""
-        self._files = files
+        # The rule itself, which the includes of a served file obey too.
+        self.within = Within(trees, files)
         self._clock = clock
-        roots = (_real(Path(tree)) for tree in (*trees, *files.places))
-        self._roots = frozenset(root for root in roots if root is not None)
+        self._roots = self.within.roots
         self._mounts = frozenset(files.roots)
         # Kept from call to call: each answer with the directory that it
         # read and the call that made it, and the links of each directory.
@@ -636,12 +843,27 @@ class Served:
 
     def _resolved(self, path: Path) -> bool:
         """Return True when *path*, resolved, is in a served tree or a source."""
-        real = _real(path)
-        if real is None:
-            return False
-        if self._files.virtual(real):
-            return True
-        return any(real.is_relative_to(root) for root in self._roots)
+        return self.within(path) is not None
+
+
+def _stamp(info: os.stat_result, path: Path, real: Path) -> FileStamp:
+    """Return the stamp of the file at *real*, which *path* names.
+
+    A link and a file that replaces it can have one mtime and one size.
+    So the version of a link names the file that it leads to. Give no
+    path away, because the version enters the index. A path that is no
+    link has no version.
+    """
+    version = ""
+    if real != path:
+        version = hashlib.sha256(os.fsencode(real)).hexdigest()[:16]
+    return FileStamp(info.st_mtime_ns, info.st_size, version)
+
+
+def _all_real(paths: Sequence[Path]) -> frozenset[Path]:
+    """Return each of *paths* resolved, without one that cannot be resolved."""
+    found = (_real(Path(path)) for path in paths)
+    return frozenset(real for real in found if real is not None)
 
 
 def _real(path: Path) -> Path | None:
@@ -652,6 +874,15 @@ def _real(path: Path) -> Path | None:
         return None
 
 
+def is_link(entry: Path | os.DirEntry[str]) -> bool:
+    """Return True for a symbolic link and for a junction of Windows.
+
+    A junction is a directory that leads to another place, and
+    ``is_symlink()`` is False for one.
+    """
+    return entry.is_symlink() or entry.is_junction()
+
+
 def _links_in(directory: Path) -> frozenset[str] | None:
     """Return the name of each link and junction in *directory*.
 
@@ -659,10 +890,6 @@ def _links_in(directory: Path) -> frozenset[str] | None:
     """
     try:
         with os.scandir(directory) as entries:
-            return frozenset(
-                entry.name
-                for entry in entries
-                if entry.is_symlink() or entry.is_junction()
-            )
+            return frozenset(entry.name for entry in entries if is_link(entry))
     except OSError:
         return None

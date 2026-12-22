@@ -64,6 +64,9 @@ The `add-language` skill walks through it.
 - `asciidoc/` overrides three hooks of the walk: `_expand`, `_blocks`, and
   `_pieces`. It resolves includes through `asciidoc/_includes.py`: attributes,
   attribute paths, and tagged regions, read relative to the including file.
+  It reads an included file through the `FileReader` that `build_parsers()`
+  sets, and reads no file without one. `bootstrap` passes a `Confined`, so
+  a file outside the tree and the sources stays as its directive line.
   Sections still divide at the headings of the file, so line numbers stay
   true, and the parser divides a long section itself, between lines of the
   file, under the `limit` that `build_parsers()` sets. `asciidoc/_tables.py`
@@ -74,7 +77,8 @@ The `add-language` skill walks through it.
   its table with it, and the section keeps its prose, with the directive
   left in place, as another.
 - `ask` reads a chunk through `build_reader()`, which parses the file again,
-  so a model reads the text the index embedded, includes resolved.
+  so a model reads the text the index embedded, includes resolved. It keeps
+  the parsers and the parsed files of one `Within` apart from each other.
 - `_tree_sitter.py` walks a Tree-sitter grammar. `cpp.py` configures it for C
   and C++ as one parser, `cpp`, which owns `.h`. A `.c` file the C++ grammar
   leaves an error in is read again with the C grammar, which reads a K&R

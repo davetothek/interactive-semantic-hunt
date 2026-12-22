@@ -117,7 +117,8 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Port | `src/ish/application/ports/login.py` | `Login` Protocol, `SignedIn`, and `LoginError`: sign this machine in to a server |
 | Port | `src/ish/application/ports/chat_store.py` | `ChatStore` Protocol and `StoredChat`: the chats a user keeps |
 | Port | `src/ish/application/ports/index_catalog.py` | `IndexCatalog` Protocol, `IndexEntry`, and `RepositoryCheckout`: which stored index describes which tree |
-| Application | `src/ish/application/files.py` | `Files`: read a file from the disk, or from the source whose root holds it, and name each source, place, and folder. `readable()`: whether a path that a kept chat names may be read. `served()` and `find_served()`: whether a server over HTTP serves a path that a call names. `Served`: the one gate of what a reply over HTTP holds |
+| Application | `src/ish/application/files.py` | `Files`: read a file from the disk, or from the source whose root holds it, and name each source, place, and folder. `readable()`: whether a path that a kept chat names may be read. `served()` and `find_served()`: whether a server over HTTP serves a path that a call names. `Served`: the one gate of what a reply over HTTP holds. `Within`, the rule of what a server serves and what an include may read, and `Confined`, the reader that keeps an include to it |
+| Application | `src/ish/application/beneath.py` | Open a file of the disk for a read, and refuse a pipe or a device. `open_beneath()` and `directories_beneath()`: follow no link on the way, for each read and each name that a reply over HTTP shows. `open_found()`: the file that a walk found, for an index run |
 | Application | `src/ish/application/named_sources.py` | `NamedSource`, `parse_sources()`: the places of the `sources` option |
 | Application | `src/ish/application/scan.py` | Scan use case: discover, accept, parse |
 | Application | `src/ish/application/index.py` | Index use case: staleness, orphans, embedding |
@@ -136,7 +137,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Application | `src/ish/application/access.py` | Access use case: admit a request, sign a user in, give a login token |
 | Application | `src/ish/application/sources.py` | Sources use case: the chunks a search found, with their text and terms |
 | Application | `src/ish/application/chat.py` | Chat use case: the history, the searches of a follow-up, and `/more` |
-| Application | `src/ish/application/stored.py` | Which stored indexes a search reads: below, covering, of one checkout, of the sources beside. Forget an index, and sweep the vectors no index references |
+| Application | `src/ish/application/stored.py` | Which stored indexes a search reads: below, covering, of one checkout, of the sources beside. The tree that the includes of a text stay in. Forget an index, and sweep the vectors no index references |
 | Application | `src/ish/application/select_stores.py` | `select_stores()`: open the stored indexes a search reads and the one a refresh writes, from one listing of the catalog |
 | Application | `src/ish/application/refresh.py` | Refresh use case: which stored trees a refresh visits, in what order, and the visit of each |
 | Adapter | `src/ish/adapters/_http.py` | One JSON request over HTTP, and the four ways it fails |
@@ -600,6 +601,20 @@ something broke. This is that record, so a rule is never argued from taste.
   scored 21 of 21 cited, 21 of 21 answered, 4 of 4 refused, the register
   question still found its 13 rows in the first search, and an answer read
   9,388 input tokens and wrote 3,254, 0.45 cents. Hence `INLINE_CHARS`.
+- An include named any file that the process could read, and its text
+  entered the index and the replies of a server over HTTP under the path
+  of the including file. With each include kept in the tree of the index
+  and the sources, five public trees of 2,557 AsciiDoc files gave the
+  same 35,980 chunks before and after. A subtree whose includes leave it
+  changed only in the chunks that such an include reaches: 2 of 106, 1 of
+  726, and 2 of 35. A parse of 303 files that resolve most of their
+  includes took 0.85 s against 0.72 s, median of 5, because each read
+  resolves the path again. Hence `Within` and `Confined`.
+- A server on a directory of a tree reads the index of the whole tree. A
+  chunk of that index can count, rank, or divide by an include outside
+  the served directory. Its symbol, its heading, and its terms come only
+  from the lines of its own file, so no text of the include reaches a
+  reply once the server reads the text again under its own gate.
 - `refresh_indexes()` reads the configuration beside each tree again, and
   only *overrides* survive it, so a `cache_dir` set on the settings it is
   given is lost and the run writes to the default index. A test run that
@@ -854,6 +869,25 @@ Profiled against a real 7,834-chunk index across three federated indexes:
   an mtime back, and tar, `rsync -a`, and `cp -a` do. Over HTTP, a
   search then gave the text of the file outside. No user can set a ctime
   back. Hence the ctime in the stamp, and as the time of change.
+- The gate judged a path once a call, and the read followed the path
+  after that. A link that replaced the file, or a directory above it,
+  between the two put the text of a file outside in a reply over HTTP.
+  With each read opening the file that it judged, on 3,000 files in 30
+  directories, warm, median of 5 rounds of 41 calls run in turn: a
+  `type:test` search took 4.01 ms against 3.45, and a `sources` call of
+  10 chunks 4.61 against 3.31. Hence `Files.guarded()`.
+- A link to a file outside joins the index, and the gate drops its
+  chunks. A plain file of the same time and size that replaced the link
+  had an equal stamp, so the refresh kept the heading of the file
+  outside, and the gate passed it. An index run also listed and read by
+  path, so a directory that became a link during the run put the names
+  and headings of the files outside in the index. With the path that a
+  link leads to in its stamp, and each file opened as the walk found it,
+  neither enters the index. A tree of 1,095 AsciiDoc files, a fake
+  embedder, median of 3: the first run took 1.51 s against 1.44, a
+  refresh with no change 40 ms either way, and it parsed 0 files. A tree
+  of 303 files: 1.01 s against 0.94, and 17 ms against 15. Hence
+  `Files.read_stamped()`.
 - shlex reads a command in about 2 µs a character. On `echo` with a
   single-quoted argument of 200 KB, the guard took 395 ms in `judge()`,
   median of 5. A segment that starts with no command the guard judges

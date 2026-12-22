@@ -26,6 +26,24 @@ paths:
 - The walk tests `exclude` against each directory it meets, written with a
   trailing slash, and never enters one that matches. `ignore` prunes by
   name, `exclude` by path. Both prune.
+- The walk enters no link to a directory. `is_link()` of
+  `application/files.py` decides, for the walk and for the gate of a
+  server over HTTP alike, and a junction of Windows is a link.
+- The includes of a file stay in the tree of the index that a run writes,
+  the places of `sources`, and the trees on a server. `includes_within()`
+  of `application/files.py` decides, on the real path. The index alone
+  decides, never the path a run was asked for. Otherwise two runs give one
+  file two texts, and each embeds it again. `Scan` warns once in a run,
+  with a count.
+- A file whose include leads out of the tree gets the mark of its
+  `Within` in the version of its stamp, through `Scan.parsed_stamp()`.
+  Another set of sources gives another mark, so `Scan.fresh()` finds that
+  file stale, and no other. Take the mark away with `unmarked()` before a
+  source on a server reads by the version. Never put `sources` in the
+  chunking stamp, which reads every file again.
+- A session that reads a text again confines it to the outermost tree
+  that it searches and that holds the file, through `text_tree()` of
+  `application/stored.py`. Over HTTP, the gate decides.
 - Ask git what it ignores through the `vcs` adapter. Do not reimplement
   ignore rules. Outside a repository, or without git, ignore nothing.
   `unignore` lets a path git ignores in anyway, anchored like `include`.
@@ -50,6 +68,15 @@ paths:
 
 - Compare `(mtime_ns, size)` first. Read and hash only what differs. Never
   hash every file on every query.
+- The stamp of a link on the disk also stands for the path that the link
+  leads to, as a hash in `version`. A file that replaces the link then has
+  another stamp, also with the same time and size. A link that stays
+  keeps its stamp.
+- An index run reads each file through `Files.read_stamped()`, and stores
+  the stamp of the file that it opened, never the stamp that the walk
+  found. The read follows a link at the name of the file, as the walk
+  does. It enters no link to a directory, because a link can replace a
+  directory after the walk.
 - A file that yields no chunks is stamped. A file nobody could read is not.
   `parse_file()` returns an empty sequence for the first and `None` for the
   second.
@@ -65,7 +92,7 @@ paths:
   so a pass that stops through an exception runs again. A file with no
   parse result, because nobody could read or decode it or its parser
   cannot run now, does not hold the stamp back. Such a file whose stored
-  stamp equals the stamp the scan found would stay fresh, so
+  stamp passes `Scan.fresh()` would stay fresh, so
   `forget_stamps()` stores `STALE` as its stamp and keeps its chunks. It
   then stays stale on its own and a search still finds it. A waiting file
   that changed is stale already, so it keeps its stamp and its version. A

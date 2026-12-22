@@ -1388,9 +1388,9 @@ class TestResultSummaries:
         asked: list[list[tuple[int, int]]] = []
         read = module.read_heads
 
-        def counted(target, heads, encodings=()):
+        def counted(target, heads, encodings=(), files=None):
             asked.append(list(heads))
-            return read(target, heads, encodings)
+            return read(target, heads, encodings, files)
 
         monkeypatch.setattr(module, "read_heads", counted)
         chunks = [Chunk(path, "", "entry", "json", f"R{n}", 1, 1) for n in range(50)]

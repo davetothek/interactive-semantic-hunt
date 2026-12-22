@@ -1,6 +1,7 @@
 """Test the composition root."""
 
 import subprocess
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
@@ -9,6 +10,7 @@ import pytest
 from ish import bootstrap
 from ish.adapters.parser import PARSERS
 from ish.application import stored
+from ish.application.files import Confined, Files, Within, includes_within
 from ish.application.filters import Filters
 from ish.application.globs import SourceGlobs
 from ish.application.ports.parser import Parser
@@ -25,6 +27,12 @@ from ish.settings import (
     load_settings,
 )
 from tests.index_files import below_of, covering_of, listing
+
+
+def bounds_of(tree: Path) -> Callable[[Path], Within]:
+    """Return what says that the includes of each file stay in *tree*."""
+    bounds = includes_within([tree], Files())
+    return lambda path: bounds
 
 
 def test_default_embedder_is_registered() -> None:
@@ -49,8 +57,6 @@ def test_build_scan_reads_the_configured_encodings(tmp_path) -> None:
 
 
 def test_build_parsers_gives_asciidoc_the_files_of_the_session() -> None:
-    from ish.application.files import Files
-
     files = Files()
     built = bootstrap.build_parsers(Settings(), files=files)
     asciidoc = next(p for p in built if p.language == "asciidoc")
@@ -1776,8 +1782,15 @@ class TestReader:
 
     def test_an_asciidoc_chunk_reads_with_its_includes(self, tmp_path: Path) -> None:
         doc = self._doc(tmp_path)
-        read = bootstrap.build_reader(Settings())
+        read = bootstrap.build_reader(Settings(), within=bounds_of(tmp_path))
         assert read(self._chunk(doc, 3, 4)) == "== Regs\n|REG |0x1\n"
+
+    def test_with_no_bounds_an_include_reads_no_file_of_the_disk(
+        self, tmp_path: Path
+    ) -> None:
+        doc = self._doc(tmp_path)
+        read = bootstrap.build_reader(Settings())
+        assert read(self._chunk(doc, 3, 4)) == "== Regs\ninclude::part.adoc[]\n"
 
     def test_lines_no_chunk_holds_read_from_the_file(self, tmp_path: Path) -> None:
         doc = self._doc(tmp_path)
@@ -1794,7 +1807,9 @@ class TestReader:
         (tmp_path / "part.adoc").write_bytes("|RÉG |0x1\n".encode("cp1252"))
         doc = tmp_path / "spec.adoc"
         doc.write_bytes("= Spéc\n\n== Regs\ninclude::part.adoc[]\n".encode("cp1252"))
-        read = bootstrap.build_reader(Settings(encodings=("cp1252",)))
+        read = bootstrap.build_reader(
+            Settings(encodings=("cp1252",)), within=bounds_of(tmp_path)
+        )
         assert read(self._chunk(doc, 3, 4)) == "== Regs\n|RÉG |0x1\n"
         assert read(self._chunk(doc, 1, 1, "text")) == "= Spéc\n"
 
@@ -1869,10 +1884,32 @@ class TestReader:
 
         monkeypatch.setattr(bootstrap, "build_parsers", counting)
         doc = self._doc(tmp_path)
-        read = bootstrap.build_reader(Settings())
+        read = bootstrap.build_reader(Settings(), within=bounds_of(tmp_path))
         assert read.idle(self._chunk(doc, 3, 4)) == "== Regs\n|REG |0x1\n"
         assert read(self._chunk(doc, 3, 4)) == "== Regs\n|REG |0x1\n"
         assert parsed == ["spec.adoc"]
+
+    def test_a_file_parsed_for_wide_bounds_is_not_read_for_narrow_ones(
+        self, tmp_path: Path
+    ) -> None:
+        """One cache of files and one of parses serve every tree of a session."""
+        (tmp_path / "wide" / "narrow").mkdir(parents=True)
+        (tmp_path / "wide" / "part.adoc").write_text("|REG |0x1\n")
+        doc = tmp_path / "wide" / "narrow" / "spec.adoc"
+        doc.write_text("= Spec\n\n== Regs\ninclude::../part.adoc[]\n")
+        wide, narrow = (
+            includes_within([tree], Files())
+            for tree in (tmp_path / "wide", tmp_path / "wide" / "narrow")
+        )
+        turn = [wide]
+        read = bootstrap.build_reader(Settings(), within=lambda path: turn[0])
+        chunk = self._chunk(doc, 3, 4)
+        written = "== Regs\ninclude::../part.adoc[]\n"
+        assert read(chunk) == "== Regs\n|REG |0x1\n"
+        turn[0] = narrow
+        assert read(chunk) == written
+        turn[0] = wide
+        assert read(chunk) == "== Regs\n|REG |0x1\n"
 
 
 # Two specifications whose includes nest two levels deep. An attribute
@@ -1915,7 +1952,6 @@ class TestAQuestionFetchesOneLevelOfIncludesARequest:
     @pytest.fixture()
     def question(self, tmp_path: Path):
         from ish.adapters.file_source.git import GitSource
-        from ish.application.files import Files
         from tests.unit.adapters.file_source.git.local_server import (
             LocalServer,
             Repository,
@@ -1935,7 +1971,10 @@ class TestAQuestionFetchesOneLevelOfIncludesARequest:
         return repository.path, root, files, server
 
     def _sections(self, top: Path, names: tuple[str, ...]) -> list[Chunk]:
-        (parser,) = bootstrap.build_parsers(Settings(languages=("asciidoc",)))
+        includes = Confined(Files(), includes_within([top], Files()))
+        (parser,) = bootstrap.build_parsers(
+            Settings(languages=("asciidoc",)), files=includes
+        )
         found = []
         for name in names:
             text = (top / name).read_text()
@@ -1948,7 +1987,8 @@ class TestAQuestionFetchesOneLevelOfIncludesARequest:
         checkout, root, files, server = question
         names = ("a.adoc", "b.adoc")
         on_disk = self._sections(checkout, names)
-        expected = [bootstrap.build_reader(Settings())(c) for c in on_disk]
+        from_disk = bootstrap.build_reader(Settings(), within=bounds_of(checkout))
+        expected = [from_disk(c) for c in on_disk]
         assert "deep one" in expected[0] and "| R2 | 0x2" in expected[1]
 
         chunks = [replace(c, path=root / c.path.relative_to(checkout)) for c in on_disk]
@@ -1972,8 +2012,7 @@ class TestAQuestionFetchesOneLevelOfIncludesARequest:
             read(chunk)
         assert server.requests == ["fetch"] * 7
 
-    def test_a_parser_that_fails_in_a_prefetch_fails_no_question(self) -> None:
-        from ish.application.files import Files
+    def test_an_include_with_no_valid_path_fails_no_question(self) -> None:
         from tests.unit.application.fake_source import FakeSource
 
         root = Path("/data/ish/sources/specs")
@@ -1985,6 +2024,28 @@ class TestAQuestionFetchesOneLevelOfIncludesARequest:
         read.prefetch([chunk])
         assert source.prefetched == [["t.adoc"]]
         assert read(chunk) == "== S\ninclude::x\0y.adoc[]\n"
+
+    def test_a_parser_that_fails_in_a_prefetch_fails_no_question(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from ish.adapters.parser.asciidoc import AsciiDocParser
+        from tests.unit.application.fake_source import FakeSource
+
+        asked: list[Path] = []
+
+        def fail(parser: AsciiDocParser, paths: list[Path]) -> None:
+            asked.extend(paths)
+            raise RuntimeError("no hint")
+
+        monkeypatch.setattr(AsciiDocParser, "prefetch", fail)
+        root = Path("/data/ish/sources/specs")
+        files = Files({root: FakeSource({"t.adoc": b"= T\n\n== S\ntext\n"})})
+        files.listing(root)
+        chunk = Chunk(root / "t.adoc", "", "section", "asciidoc", "S", 3, 4)
+        read = bootstrap.build_reader(Settings(), files)
+        read.prefetch([chunk])
+        assert asked == [root / "t.adoc"]
+        assert read(chunk) == "== S\ntext\n"
 
     def test_a_file_that_needs_no_parse_or_fetch_is_left_out(
         self, question, tmp_path: Path

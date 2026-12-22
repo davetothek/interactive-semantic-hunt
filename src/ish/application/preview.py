@@ -184,14 +184,15 @@ def read_whole(
     reason as *shown*, or else by the name that *files* gives it.
 
     Refuse a large file by its stamp before the read, so it never fills
-    the memory. A stamp that names a version, as a git blob does, holds
-    no count of bytes, so the read measures that file.
+    the memory. A stamp that names a version of a server, as a git blob
+    does, holds no count of bytes, so the read measures that file.
     """
     files = files or Files()
     shown = shown or files.name_of(path) or str(path)
     try:
         stamp = files.version(path)
-        if stamp is not None and not stamp.version and stamp.size > MAX_WHOLE_BYTES:
+        blob = files.mount_of(path) is not None and stamp and stamp.version
+        if stamp and not blob and stamp.size > MAX_WHOLE_BYTES:
             return _too_large(shown, stamp.size)
         raw = files.read_bytes(path)
     except OSError as exc:
@@ -214,7 +215,10 @@ def _too_large(shown: str, size: int) -> Whole:
 
 
 def read_heads(
-    path: Path, heads: Sequence[tuple[int, int]], encodings: Sequence[str] = ()
+    path: Path,
+    heads: Sequence[tuple[int, int]],
+    encodings: Sequence[str] = (),
+    files: Files | None = None,
 ) -> list[str | None]:
     """Return the text of each head of *path*, or None where it cannot be read.
 
@@ -227,14 +231,16 @@ def read_heads(
     and not a decode of all of it. A file with a
     UTF-16 or UTF-32 byte order mark, or with a lone CR as a line end,
     has no lines in bytes as the parser counts them, so decode it whole.
+    Open the file through *files*, which can refuse a file outside a tree.
     """
     if not heads:
         return []
     try:
-        with path.open("rb") as handle:
+        with (files or Files()).open(path) as handle:
             start = handle.read(LINE_END_PROBE_BYTES)
             if start.startswith(WIDE_MARKS) or _lone_cr(start):
-                return _heads_of_text(decode(path.read_bytes(), encodings), heads)
+                whole = start + handle.read()
+                return _heads_of_text(decode(whole, encodings), heads)
             handle.seek(0)
             raw = _raw_heads(handle, heads)
     except (OSError, UnicodeDecodeError):

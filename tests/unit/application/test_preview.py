@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from ish.application import preview
-from ish.application.files import Files
+from ish.application.files import Files, Within
 from ish.application.preview import (
     Reader,
     Whole,
@@ -209,6 +209,32 @@ class TestReadHeads:
         target.write_bytes(b"# T\n" + b"a" * (HEAD_LINE_BYTES - 2) + "€ more".encode())
         (head,) = read_heads(target, [(1, 2)])
         assert head == "# T\n" + "a" * (HEAD_LINE_BYTES - 2)
+
+    def test_a_wide_file_longer_than_the_probe_reads_whole(
+        self, tmp_path: Path
+    ) -> None:
+        from ish.application.preview import LINE_END_PROBE_BYTES
+
+        target = tmp_path / "a.md"
+        lines = [f"line {n}\n" for n in range(1, LINE_END_PROBE_BYTES)]
+        target.write_bytes("".join(lines).encode("utf-16"))
+        assert read_heads(target, [(len(lines), 1)]) == [lines[-1]]
+
+    @pytest.mark.parametrize("encoding", ["utf-8", "utf-16"])
+    def test_a_head_comes_from_the_file_that_the_files_open(
+        self, tmp_path: Path, encoding: str
+    ) -> None:
+        """A summary read each file by its path, and followed a link out."""
+        tree = tmp_path.resolve() / "tree"
+        tree.mkdir()
+        outside = tmp_path / "outside.md"
+        for target in (outside, tree / "a.md"):
+            target.write_bytes("one\ntwo\n".encode(encoding))
+        (tree / "link.md").symlink_to(outside)
+        files = Files().guarded(Within([tree], Files()))
+        assert read_heads(tree / "a.md", [(2, 1)], files=files) == ["two\n"]
+        assert read_heads(tree / "link.md", [(2, 1)]) == ["two\n"]
+        assert read_heads(tree / "link.md", [(2, 1)], files=files) == [None]
 
     def test_line_endings_read_as_one_newline(self, tmp_path: Path) -> None:
         target = tmp_path / "a.py"
@@ -656,8 +682,9 @@ class TestReadWhole:
             None, "gen/map.json holds 10 bytes, more than the 8 that open whole."
         )
 
+    @pytest.mark.parametrize("name", ["map.json", "link.json"])
     def test_a_large_file_of_the_disk_is_refused_before_a_read(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
     ) -> None:
         """A file of a gigabyte filled the memory before its size was checked."""
         monkeypatch.setattr(preview, "MAX_WHOLE_BYTES", 8)
@@ -666,9 +693,9 @@ class TestReadWhole:
             raise AssertionError("a file over the limit was read")
 
         monkeypatch.setattr(Files, "read_bytes", never)
-        path = tmp_path / "map.json"
-        path.write_bytes(b"0123456789")
-        found = read_whole(path, shown="gen/map.json")
+        (tmp_path / "map.json").write_bytes(b"0123456789")
+        (tmp_path / "link.json").symlink_to(tmp_path / "map.json")
+        found = read_whole(tmp_path / name, shown="gen/map.json")
         assert found.reason == (
             "gen/map.json holds 10 bytes, more than the 8 that open whole."
         )

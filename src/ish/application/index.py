@@ -211,7 +211,9 @@ class Index:
         stored = self._store.file_stamps()
 
         stale = [
-            path for path, stamp in found.items() if every or stored.get(path) != stamp
+            path
+            for path, stamp in found.items()
+            if every or not self._scanner.fresh(stored.get(path), stamp)
         ]
 
         log.info("Index: %d files found, %d stale", len(found), len(stale))
@@ -229,12 +231,12 @@ class Index:
         # on a later refresh. It must not hold the stamp back, or every
         # refresh reads every file again.
         waiting = [path for path in stale if path not in parsed]
-        # A waiting file whose stored stamp equals the stamp the scan found
+        # A waiting file whose stored stamp describes the file as it is now
         # keeps its chunks but not its stamp: under the new stamp it would
         # never be stale again, and its chunks would stay those of the old
         # division. Any other waiting file is stale already. Leave it, so
         # a file of a server keeps the version its chunks were read at.
-        held = [p for p in waiting if stored.get(p) == found[p]]
+        held = [p for p in waiting if self._scanner.fresh(stored.get(p), found[p])]
         self._store.forget_stamps(held)
         self._finish_pass(every)
         return self._told(
@@ -365,9 +367,11 @@ class Index:
             chunks = self._scanner.parse_file(path)
             if chunks is not None:
                 parsed[path] = batch[path] = self._entries(chunks, texts)
+                found[path] = self._scanner.parsed_stamp()
 
         if batch:
             self._embed_and_write(batch, texts, found)
+        self._scanner.report_refused()
         return parsed, self._embedded
 
     def _entries(

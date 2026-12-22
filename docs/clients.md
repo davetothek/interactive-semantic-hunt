@@ -550,14 +550,51 @@ same error as a path that is not there. `refresh_index` builds no index
 for it.
 
 The path of each chunk that a tool sends over HTTP resolves inside a
-served place, links and junctions included. The server drops each other chunk before
-it replies, and counts only the chunks that it keeps. A reply names no
-other path of the server: no index file, no place of a source, and no
-tree of an `ish-serve` outside the served places. An index can hold
-chunks of other paths. The index of a tree above the served tree holds
-that whole tree. The scan follows a link to a file, so an index holds a
-chunk of the file that a link in the tree points to. Such a chunk stays
-in the index, and the server drops it from each reply.
+served place, links and junctions included. The server drops each other
+chunk before it replies, and counts only the chunks that it keeps. A
+reply names no other path of the server: no index file, no place of a
+source, and no tree of an `ish-serve` outside the served places. An
+index can hold chunks of other paths. The index of a tree above the
+served tree holds that whole tree. The scan follows a link to a file, so
+an index holds a chunk of the file that a link in the tree points to.
+Such a chunk stays in the index, and the server drops it from each
+reply.
+
+An AsciiDoc file can include a file by any path. The text of a reply
+holds an included file only when the server serves that file. Any other
+include stays as its `include::` line, and the reply says nothing about
+it. A server that starts on one file serves that file alone, so each of
+its includes stays as a line. Start the server on the directory of the
+file to show them. The index of a tree above the served tree can hold
+more. A chunk of it can have a rank, or lines of its own, because of an
+include that the server does not show.
+
+The server judges a file when it reads it, not only when the call
+starts. It reads the file that it judged, and follows no link on the way
+to it. So a file or a directory that a link replaces during a call gives
+no text. The rule covers an included file, and each directory that
+`complete_filter` lists, too. An index run enters no directory that
+becomes a link while it runs, so the index gets no name from behind that
+link. These limits remain:
+
+- Windows cannot open a path one directory at a time. There the server
+  opens the file, then checks that the path still leads to it. A short
+  gap remains between the two, for a text and for a name. On Windows,
+  serve no tree in which a user that you do not trust can write.
+- A hard link has no target to judge. It is a file of the tree.
+- The index keeps the heading, or the name of the symbol, of each chunk
+  of a file that a link in the tree points to. The server drops such a
+  chunk while the link is there. After a plain file replaces the link, a
+  reply can show the heading until the next refresh that reads the file.
+  It shows no other text of the file outside.
+- Without `O_PATH`, as on macOS, the server gives no text of a file below
+  a directory that it can enter but not list. There, an index run also
+  reads no file through a link that leads below such a directory.
+- When a stored tree moves and leaves a link at its old path, each refresh
+  of a parent tries the old files again. It reads none of them, keeps
+  their old chunks, and says so only with `-v`. To repair this, remove the
+  link, run `ish --forget` with the old path, and make the link again.
+  With the link in place, `ish --forget` removes the index of the new path.
 
 A call that the server refuses gets the text of the refusal. Any other
 failure gets one text that names nothing of the server, and the log of

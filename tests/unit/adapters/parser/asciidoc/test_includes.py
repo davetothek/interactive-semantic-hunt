@@ -9,10 +9,25 @@ import pytest
 from ish.adapters.parser.asciidoc import AsciiDocParser
 from ish.adapters.parser.asciidoc._includes import MAX_DEPTH, Expander
 from ish.adapters.parser.markdown import markdown_parser
+from ish.application.files import Files
+
+
+def _expander() -> Expander:
+    """Return an expander that reads every file of the disk."""
+    expander = Expander()
+    expander.reader = Files()
+    return expander
+
+
+def _parser() -> AsciiDocParser:
+    """Return a parser whose includes read every file of the disk."""
+    parser = AsciiDocParser()
+    parser.files = Files()
+    return parser
 
 
 def _expand(path: Path) -> list[str]:
-    return Expander().expand(path, path.read_text().splitlines(keepends=True))
+    return _expander().expand(path, path.read_text().splitlines(keepends=True))
 
 
 @pytest.fixture()
@@ -230,7 +245,7 @@ class TestLinesSelectTheRows:
             f"{picks}= Doc\n\n== Regs\n\nThe block has three registers.\n\n"
             f"|===\n|Name |Reset |Text\n\n{includes}|===\n"
         )
-        chunks = list(AsciiDocParser().parse(doc, doc.read_text()))
+        chunks = list(_parser().parse(doc, doc.read_text()))
         (section,) = [c for c in chunks if "Regs" in c.symbol]
         assert section.kind == "section"
         assert "include::" not in section.text
@@ -242,7 +257,7 @@ class TestCache:
     """A file of definitions is read once, and its effect follows its inputs."""
 
     def test_the_cached_effect_matches_a_fresh_one(self, spec: Path) -> None:
-        expander = Expander()
+        expander = _expander()
         lines = spec.read_text().splitlines(keepends=True)
         assert expander.expand(spec, lines) == expander.expand(spec, lines)
 
@@ -252,7 +267,7 @@ class TestCache:
         (tmp_path / "two").mkdir()
         (tmp_path / "one" / "x.adoc").write_text("from one\n")
         (tmp_path / "two" / "x.adoc").write_text("from two\n")
-        expander = Expander()
+        expander = _expander()
         for base in ("one", "two"):
             doc = tmp_path / f"{base}.adoc"
             doc.write_text(
@@ -263,7 +278,7 @@ class TestCache:
 
     def test_a_cached_effect_can_unset(self, tmp_path: Path) -> None:
         (tmp_path / "unset.adoc").write_text(":x!:\n")
-        expander = Expander()
+        expander = _expander()
         doc = tmp_path / "d.adoc"
         doc.write_text(":x: a.adoc\ninclude::unset.adoc[]\ninclude::{x}[]\n")
         lines = doc.read_text().splitlines(keepends=True)
@@ -277,7 +292,7 @@ class TestCache:
         part.write_text("old\n")
         doc = tmp_path / "d.adoc"
         doc.write_text("include::p.adoc[]\n")
-        expander = Expander()
+        expander = _expander()
         lines = doc.read_text().splitlines(keepends=True)
         assert expander.expand(doc, lines) == ["old\n"]
         part.write_text("new\n")
@@ -334,6 +349,23 @@ class TestAReader:
         reader.files[part] = b"new\n"
         assert expander.expand(doc, ["include::p.adoc[]\n"]) == ["old\n"]
         assert reader.reads == [part]
+
+    def test_with_no_reader_an_include_stays_as_written(self, spec: Path) -> None:
+        lines = spec.read_text().splitlines(keepends=True)
+        expander = Expander()
+        expander.prefetch([spec])
+        assert expander.expand(spec, lines) == lines
+        with pytest.raises(PermissionError):
+            expander.reader.read_bytes(spec)
+
+    @pytest.mark.parametrize("target", ["x\0y.adoc", "loop.adoc"])
+    def test_a_target_that_cannot_be_resolved_leaves_the_include(
+        self, tmp_path: Path, target: str
+    ) -> None:
+        (tmp_path / "loop.adoc").symlink_to(tmp_path / "loop.adoc")
+        doc = tmp_path / "d.adoc"
+        line = f"include::{target}[]\n"
+        assert _expander().expand(doc, [line]) == [line]
 
     def test_a_file_the_reader_lacks_leaves_the_include(self) -> None:
         expander = Expander()
@@ -404,6 +436,14 @@ class TestAnExpansionAsksForWhatItReadsNext:
             [ROOT / "common/attrs.adoc", ROOT / "parts/p1.adoc"],
             [ROOT / "parts/deep.adoc"],
         ]
+
+    def test_a_hint_leaves_out_a_target_that_cannot_be_resolved(self) -> None:
+        reader = MemoryReader({ROOT / "p.adoc": b"part\n"})
+        expander = Expander()
+        expander.reader = reader
+        lines = ["include::p.adoc[]\n", "include::x\0y.adoc[]\n"]
+        assert expander.expand(ROOT / "d.adoc", lines) == ["part\n", lines[1]]
+        assert reader.prefetched == [[ROOT / "p.adoc"]]
 
     def test_a_kept_file_asks_for_nothing(self) -> None:
         reader = MemoryReader(tree())
@@ -502,18 +542,18 @@ class TestParser:
         (tmp_path / "part.adoc").write_bytes("|RÉG |0x1\n".encode("cp1252"))
         doc = tmp_path / "spec.adoc"
         doc.write_text("= Spec\n\n== Regs\ninclude::part.adoc[]\n")
-        parser = AsciiDocParser()
+        parser = _parser()
         assert parser.encodings == ()
         unread = parser.parse(doc, doc.read_text())
         assert "include::part.adoc[]" in unread[-1].text
 
-        parser = AsciiDocParser()
+        parser = _parser()
         parser.encodings = ("cp1252",)
         chunks = parser.parse(doc, doc.read_text())
         assert "|RÉG |0x1\n" in chunks[-1].text
 
     def test_a_section_holds_the_rows_it_includes(self, spec: Path) -> None:
-        chunks = AsciiDocParser().parse(spec, spec.read_text())
+        chunks = _parser().parse(spec, spec.read_text())
         registers = next(c for c in chunks if c.symbol == "Spec > Registers")
         assert "|REG_A\n|0x00C350\n" in registers.text
         assert "|Name |Reset" in registers.text
@@ -526,7 +566,7 @@ class TestParser:
         lines = ["= Doc\n"] + ["include::big.adoc[]\n" for _ in range(10)]
         doc = tmp_path / "d.adoc"
         doc.write_text("".join(lines))
-        parser = AsciiDocParser()
+        parser = _parser()
         parser.limit = 1000
         chunks = parser.parse(doc, doc.read_text())
         assert len(chunks) > 1
@@ -541,7 +581,7 @@ class TestParser:
         (tmp_path / "huge.adoc").write_text("y" * 5000 + "\n")
         doc = tmp_path / "d.adoc"
         doc.write_text("= Doc\ninclude::huge.adoc[]\n")
-        parser = AsciiDocParser()
+        parser = _parser()
         parser.limit = 1000
         with caplog.at_level(
             logging.INFO, logger="ish.adapters.parser.asciidoc.parser"
@@ -556,7 +596,7 @@ class TestParser:
         (tmp_path / "part.adoc").write_text("Included prose sentence.\n")
         doc = tmp_path / "d.adoc"
         doc.write_text("Some prose here.\ninclude::part.adoc[]\n")
-        (chunk,) = AsciiDocParser().parse(doc, doc.read_text())
+        (chunk,) = _parser().parse(doc, doc.read_text())
         assert chunk.text == "Some prose here.\nIncluded prose sentence.\n"
 
     def test_markdown_divides_nothing_itself(self) -> None:
@@ -582,7 +622,7 @@ class TestTables:
     def _parse(tmp_path: Path, body: str, limit: int):
         doc = tmp_path / "d.adoc"
         doc.write_text(body)
-        parser = AsciiDocParser()
+        parser = _parser()
         parser.limit = limit
         return parser.parse(doc, doc.read_text())
 
@@ -679,13 +719,13 @@ class TestFigures:
     def test_a_figure_reads_as_a_line_of_text(self, tmp_path: Path, line, text) -> None:
         doc = tmp_path / "d.adoc"
         doc.write_text(f"= Doc\n.Timing of the window\n{line}\n")
-        (chunk,) = AsciiDocParser().parse(doc, doc.read_text())
+        (chunk,) = _parser().parse(doc, doc.read_text())
         assert chunk.text == f"= Doc\nTiming of the window\n{text}\n"
 
     def test_a_literal_block_fence_is_not_a_title(self, tmp_path: Path) -> None:
         doc = tmp_path / "d.adoc"
         doc.write_text("= Doc\n....\nliteral\n....\n")
-        (chunk,) = AsciiDocParser().parse(doc, doc.read_text())
+        (chunk,) = _parser().parse(doc, doc.read_text())
         assert chunk.text.count("....") == 2
 
     def test_markdown_keeps_its_text(self, tmp_path: Path) -> None:
@@ -707,7 +747,7 @@ class TestLargeIncludesStandApart:
     def _parse(tmp_path: Path, body: str) -> list:
         doc = tmp_path / "d.adoc"
         doc.write_text(body)
-        return list(AsciiDocParser().parse(doc, doc.read_text()))
+        return list(_parser().parse(doc, doc.read_text()))
 
     @staticmethod
     def _rows(tmp_path: Path, count: int) -> None:

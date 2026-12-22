@@ -36,12 +36,12 @@ SHOWN = 20
 
 def snapshot(trees: list[Path]) -> Iterator[dict]:
     """Yield one record for each chunk, or each error, in *trees*, in a fixed order."""
-    from ish.bootstrap import build_parsers
-    from ish.settings import Settings
-
-    parsers = build_parsers(Settings(plugins=False))
-    by_suffix = {suffix: parser for parser in parsers for suffix in parser.suffixes}
     for tree in trees:
+        by_suffix = {
+            suffix: parser
+            for parser in _parsers_for(tree)
+            for suffix in parser.suffixes
+        }
         for directory, names, files in os.walk(tree):
             names[:] = sorted(
                 n for n in names if n not in SKIP and not n.startswith(".venv")
@@ -69,6 +69,19 @@ def snapshot(trees: list[Path]) -> Iterator[dict]:
                         "lines": [chunk.start_line, chunk.end_line],
                         "text": hashlib.sha256(chunk.text.encode()).hexdigest()[:16],
                     }
+
+
+def _parsers_for(tree: Path) -> list:
+    """Return the parsers of an index run of *tree*, whose includes stay in it."""
+    from ish.application import files
+    from ish.bootstrap import build_parsers
+    from ish.settings import Settings
+
+    disk = files.Files()
+    # The package that --source names can be one that confines no include.
+    if hasattr(files, "Confined"):
+        disk = files.Confined(disk, files.includes_within([tree], disk))
+    return build_parsers(Settings(plugins=False), files=disk)
 
 
 def compare(before: list[dict], after: list[dict]) -> list[str]:

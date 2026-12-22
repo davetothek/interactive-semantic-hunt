@@ -70,6 +70,29 @@ class TestSnapshot:
         summary = snap._summary(list(snap.snapshot([tree])))
         assert summary == "4 files, 3 chunks, 1 errors, 1 empty"
 
+    def test_an_include_reads_as_an_index_run_of_the_tree_reads_it(
+        self, tree: Path, tmp_path: Path
+    ) -> None:
+        (tmp_path / "out.adoc").write_text("row\n" * 500)
+        (tree / "in.adoc").write_text("row\n" * 500)
+        (tree / "a.adoc").write_text("= A\n\nProse.\n\ninclude::../out.adoc[]\n")
+        (tree / "b.adoc").write_text("= B\n\nProse.\n\ninclude::in.adoc[]\n")
+        found = [r["path"] for r in snap.snapshot([tree])]
+        assert found.count("a.adoc") == 1
+        assert found.count("b.adoc") == 2
+
+    def test_a_package_that_confines_no_include_reads_every_file(
+        self, tree: Path, tmp_path: Path, monkeypatch
+    ) -> None:
+        """--source can name a package with no ``Confined``."""
+        from ish.application import files
+
+        (tmp_path / "out.adoc").write_text("row\n" * 500)
+        (tree / "a.adoc").write_text("= A\n\nProse.\n\ninclude::../out.adoc[]\n")
+        monkeypatch.delattr(files, "Confined")
+        found = [r["path"] for r in snap.snapshot([tree])]
+        assert found.count("a.adoc") == 2
+
     def test_two_runs_agree(self, tree: Path) -> None:
         assert list(snap.snapshot([tree])) == list(snap.snapshot([tree]))
 

@@ -6,7 +6,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import cast
 
-from ish.application.files import Files
+from ish.application.files import Confined, Files, is_link
 from ish.application.globs import SourceGlobs, glob_pattern
 from ish.application.ports.parser import (
     BinaryParser,
@@ -64,10 +64,14 @@ class Scan:
         encodings: Sequence[str] = (),
         files: Files | None = None,
         sources: Sequence[SourceGlobs] = (),
+        includes: Confined | None = None,
     ) -> None:
         # Where each file is read from: the disk, or the source a tree
         # comes from.
         self._files = files or Files()
+        # What the parsers read an included file through. It keeps each
+        # file it refused, which a run counts at its end.
+        self._includes = includes
         # The encodings to try for a file that is not UTF-8. Check the
         # names here, so a misspelled one stops the run before the walk.
         check_encodings(encodings)
@@ -106,6 +110,10 @@ class Scan:
         # an ignored name or an exclude pattern also covers.
         self._grepable = _compile(grepable, "grepable")
         self._hidden: dict[str, tuple[str, str]] = {}
+        # The tree that ``discover()`` walked last, and the stamp of the
+        # file that ``parse_file()`` read last.
+        self._walked: Path | None = None
+        self._stamp = FileStamp(0, 0)
         # A predicate supplied by the caller, so the application never
         # learns how a version control system is asked.
         self._ignored_by = ignored_by
@@ -140,6 +148,7 @@ class Scan:
                 chunks.extend(parsed)
 
         self._report_skipped()
+        self.report_refused()
         log.info("Scan complete: extracted %d chunks", len(chunks))
         return chunks
 
@@ -161,6 +170,26 @@ class Scan:
                 len(paths),
                 label,
             )
+
+    def report_refused(self) -> None:
+        """Say how many includes lead out of the tree, and name the setting.
+
+        Call it once at the end of a run, because each document of a tree
+        can include one shared file. Name the files at INFO, and start
+        the count again.
+        """
+        if self._includes is None or not self._includes.refused:
+            return
+        refused = sorted(self._includes.refused)
+        self._includes.refused.clear()
+        for path in refused:
+            log.info("The include of %s stays as written", path)
+        log.warning(
+            "%d included path(s) lead out of the tree, so each include stays "
+            "as written. If the file exists, add its folder to the 'sources' "
+            "option, and the next refresh reads it. Run with -v to name them.",
+            len(refused),
+        )
 
     def accepts(self, path: Path) -> bool:
         """Return True when this scan would index *path*.
@@ -260,8 +289,12 @@ class Scan:
         log.debug("Parsing %s", path)
         parser = self._by_suffix[path.suffix]
         binary = is_binary(parser)
+        if self._includes is not None:
+            self._includes.left = False
         try:
-            raw = self._files.read_bytes(path)
+            raw, self._stamp = self._files.read_stamped(
+                path, self._walked or path.parent
+            )
             source = "" if binary else decode(raw, self._encodings)
         except (OSError, UnicodeDecodeError) as exc:
             self._unreadable.append(path)
@@ -281,6 +314,32 @@ class Scan:
             log.info("Cannot parse %s now: %s", path, exc)
             return None
 
+    def parsed_stamp(self) -> FileStamp:
+        """Return the stamp to store for the file parsed last.
+
+        It is the stamp of the file that the parse read, because a link
+        can replace a file after ``stamps()`` asked about it. The text of
+        a file whose include leads out of the tree depends on the
+        ``sources`` option. Add the mark of what the include could read,
+        so a change of that option makes this file stale and no other
+        file.
+        """
+        if self._includes is None or not self._includes.left:
+            return self._stamp
+        return self._stamp.marked(self._includes.mark)
+
+    def fresh(self, stored: FileStamp | None, stamp: FileStamp) -> bool:
+        """Return True when *stored* describes a file whose stamp is *stamp* now.
+
+        A stored stamp with a mark is fresh while the mark is the mark of
+        this run.
+        """
+        if stored == stamp:
+            return True
+        return self._includes is not None and stored == stamp.marked(
+            self._includes.mark
+        )
+
     def slow(self, path: Path) -> bool:
         """Return True when a parse of *path* can take many seconds.
 
@@ -294,6 +353,7 @@ class Scan:
         Return the discovered paths sorted, so results stay stable. List
         a tree that comes from a source, and walk any other tree.
         """
+        self._walked = root
         mount = self._files.mount_of(root)
         if mount is not None:
             listed = self._files.listing(mount)
@@ -337,7 +397,8 @@ class Scan:
     def _walk(self, directory: Path, result: list[Path]) -> None:
         """Depth-first walk, pruning ignored and excluded directories.
 
-        Skip directory symlinks to prevent cycles and duplicate files.
+        Skip a link to a directory, a junction of Windows included, to
+        prevent cycles and duplicate files.
         """
         try:
             entries = sorted(directory.iterdir())
@@ -345,8 +406,8 @@ class Scan:
             return
         for entry in entries:
             if entry.is_dir():
-                if entry.is_symlink():
-                    log.debug("Skip directory symlink %s", entry)
+                if is_link(entry):
+                    log.debug("Skip linked directory %s", entry)
                 elif entry.name in self._ignored_dirs:
                     self._note_hidden(entry, "ignore", entry.name)
                 elif pattern := self._excluding(entry):
