@@ -106,6 +106,9 @@ The `add-language` skill walks through it.
   keeps, because an answer expands the file again and finds a chunk by
   its lines. Past the budget the rest of the file stays as written, with
   one warning, because the document can be good and its include bad.
+- The work for a section grows with the section, not with the file. Do not
+  copy or search the lines, the tables, or the headings of the whole file
+  for each one.
 - `ask` reads a chunk through `build_reader()`, which parses the file again,
   so a model reads the text the index embedded, includes resolved. It keeps
   the parsers and the parsed files of one `Within` apart from each other.

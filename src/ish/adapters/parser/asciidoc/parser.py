@@ -87,11 +87,16 @@ class AsciiDocParser(SectionParser):
             return []
         tables, _ = _tables(expanded, start, end, MAX_CHUNK_CHARS)
         spans: list[tuple[int, int]] = []
+        # The includes and the tables both come in the order of the file,
+        # so one pass over the tables finds the table of each include.
+        rest = iter(tables.values())
+        table = next(rest, None)
         for number in large:
-            table = next(
-                (t for t in tables.values() if t.opens <= number <= t.closes), None
-            )
-            first, last = (table.opens, table.closes) if table else (number, number)
+            while table and table.closes < number:
+                table = next(rest, None)
+            first, last = number, number
+            if table and table.opens <= number:
+                first, last = table.opens, table.closes
             if spans and first <= spans[-1][1] + 1:
                 spans[-1] = (spans[-1][0], max(spans[-1][1], last))
             else:

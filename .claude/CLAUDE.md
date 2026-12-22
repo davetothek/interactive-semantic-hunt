@@ -401,6 +401,10 @@ something broke. This is that record, so a rule is never argued from taste.
   1,779 public files spends about 121,000 of the 16.8 million steps, and
   3.1 of the 67 million characters. The slowest file built to spend the
   budget took 12.6 s. Hence `_Budget`.
+- An AsciiDoc section with a large include copied the lines of the whole
+  file. 10,000 such sections in 390 KB took 19.57 s, and take 1.33 s
+  with no copy. One section of 20,000 tables tested each table for each
+  include, 7.69 s, and takes 2.60 s in one pass over both.
 
 - One fence pattern served Markdown and AsciiDoc, so a `----` thematic
   break or a `====` heading underline opened a code block in Markdown

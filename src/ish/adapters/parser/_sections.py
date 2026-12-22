@@ -117,22 +117,10 @@ class SectionParser:
             return self._pieces(
                 path, lines, expanded, start, end, kind=kind, symbol=symbol
             )
-        held = {n for first, last in blocks for n in range(first, last + 1)}
-        own = [
-            lines[n - 1] if n in held else expanded[n - 1]
-            for n in range(1, len(lines) + 1)
-        ]
-        prose = any(
-            _is_prose(lines[n - 1]) for n in range(start + 1, end + 1) if n not in held
-        )
-        chunks = (
-            self._pieces(path, lines, own, start, end, kind=kind, symbol=symbol)
-            if prose
-            else []
-        )
         name = f"{symbol} (table)"
+        tables: list[Chunk] = []
         for first, last in blocks:
-            chunks += self._pieces(
+            tables += self._pieces(
                 path,
                 lines,
                 expanded,
@@ -141,7 +129,18 @@ class SectionParser:
                 kind=INCLUDED_KIND,
                 symbol=name,
             )
-        return chunks
+        held = {n for first, last in blocks for n in range(first, last + 1)}
+        prose = any(
+            _is_prose(lines[n - 1]) for n in range(start + 1, end + 1) if n not in held
+        )
+        if not prose:
+            return tables
+        # No other section reads these lines, so write the directives in
+        # place. A copy of the file for each section costs the square of it.
+        for n in held:
+            expanded[n - 1] = lines[n - 1]
+        own = self._pieces(path, lines, expanded, start, end, kind=kind, symbol=symbol)
+        return [*own, *tables]
 
     def _blocks(
         self, lines: list[str], expanded: list[str], start: int, end: int
@@ -153,7 +152,11 @@ class SectionParser:
         return []
 
     def _expand(self, path: Path, lines: list[str]) -> list[str]:
-        """Return the text each line stands for. A plain line stands for itself."""
+        """Return the text each line stands for. A plain line stands for itself.
+
+        A parser that overrides ``_blocks`` returns a list of its own,
+        because ``_section`` writes to it.
+        """
         return lines
 
     def _pieces(

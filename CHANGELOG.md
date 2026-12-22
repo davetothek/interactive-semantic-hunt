@@ -304,6 +304,7 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   through attributes that double or includes that fan out. Past a bound
   far above any real document, the rest of the file keeps its includes as
   written, and a warning names the file.
+- An AsciiDoc file with thousands of large includes parses in seconds.
 
 ## 0.23.0 - 2026-12-22
 

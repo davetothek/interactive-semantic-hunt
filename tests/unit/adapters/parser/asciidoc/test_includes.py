@@ -8,6 +8,7 @@ import pytest
 
 from ish.adapters.parser.asciidoc import AsciiDocParser, _includes
 from ish.adapters.parser.asciidoc._includes import MAX_DEPTH, Expander
+from ish.adapters.parser.asciidoc._tables import _tables
 from ish.adapters.parser.markdown import markdown_parser
 from ish.application.files import Files
 
@@ -1071,3 +1072,92 @@ class TestLargeIncludesStandApart:
         assert [c.kind for c in markdown_parser().parse(doc, doc.read_text())] == [
             "document"
         ]
+
+
+class CountedLines(list):
+    """Count each line that a caller takes, by its number or in a slice."""
+
+    taken = 0
+
+    def __getitem__(self, key):
+        found = super().__getitem__(key)
+        self.taken += len(found) if isinstance(key, slice) else 1
+        return found
+
+
+class CountedTables(dict):
+    """Count each table that a caller looks at."""
+
+    seen = 0
+
+    def values(self):
+        for table in super().values():
+            self.seen += 1
+            yield table
+
+
+class TestALargeIncludeCostsItsOwnSection:
+    """Verify the time to divide a file grows with the file, not with its square.
+
+    A file of 390 KB with 10,000 sections took 19.6 s, because each
+    section with a large include copied the lines of the whole file. One
+    section with 20,000 tables looked at each table for each include.
+    """
+
+    COUNT = 60
+
+    @staticmethod
+    def _parser(source: str) -> tuple[AsciiDocParser, Path]:
+        parser = AsciiDocParser()
+        rows = "|a row of the table\n" * 40
+        doc = ROOT / "d.adoc"
+        parser.files = MemoryReader(
+            {doc: source.encode(), ROOT / "rows.adoc": rows.encode()}
+        )
+        return parser, doc
+
+    def test_a_section_reads_its_own_lines_alone(self, monkeypatch) -> None:
+        part = "== Part\n\nProse.\n\ninclude::rows.adoc[]\n"
+        source = "= Doc\n\nProse.\n\n" + part * self.COUNT
+        parser, doc = self._parser(source)
+        made: list[CountedLines] = []
+        expand = parser._expand
+
+        def counted(path: Path, lines: list[str]) -> list[str]:
+            made.append(CountedLines(expand(path, lines)))
+            return made[0]
+
+        monkeypatch.setattr(parser, "_expand", counted)
+        chunks = parser.parse(doc, source)
+        kinds = [c.kind for c in chunks]
+        assert kinds == ["document", *["section", "table"] * self.COUNT]
+        assert made[0].taken <= 8 * len(made[0])
+
+    def test_a_section_looks_at_each_table_once(self, monkeypatch) -> None:
+        table = "|===\ninclude::rows.adoc[]\n|===\n\n"
+        source = "= Doc\n\nProse.\n\n" + table * self.COUNT
+        parser, doc = self._parser(source)
+        made: list[CountedTables] = []
+
+        def counted(*args):
+            tables, open_at = _tables(*args)
+            made.append(CountedTables(tables))
+            return made[-1], open_at
+
+        monkeypatch.setattr("ish.adapters.parser.asciidoc.parser._tables", counted)
+        chunks = parser.parse(doc, source)
+        spans = [(c.start_line, c.end_line) for c in chunks if c.kind == "table"]
+        assert spans == [(n, n + 2) for n in range(5, 5 + 4 * self.COUNT, 4)]
+        assert sum(tables.seen for tables in made) <= 2 * self.COUNT
+
+    def test_an_include_between_two_tables_stands_alone(self) -> None:
+        include = "include::rows.adoc[]\n"
+        source = (
+            f"= Doc\n\nProse.\n\n{include}\n|===\n|a |b\n|===\n\n{include}\n"
+            f"|===\n{include}|===\n\n{include}"
+        )
+        parser, doc = self._parser(source)
+        chunks = parser.parse(doc, source)
+        spans = [(c.start_line, c.end_line) for c in chunks if c.kind == "table"]
+        assert spans == [(5, 5), (11, 11), (13, 15), (17, 17)]
+        assert "|a |b" in chunks[0].text and "a row of the table" not in chunks[0].text
