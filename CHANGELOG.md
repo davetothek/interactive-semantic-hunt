@@ -17,6 +17,13 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - One file that ish cannot read or decode no longer makes each refresh
   read and write the whole index again after a release that changes how
   ish divides files. The refresh asks about that file alone.
+- A source that does not open now says why. When the program that opens
+  it ends with an error in its first 1.5 seconds, the window, the chat,
+  and `o N` show its last error lines and name the `editor` setting, with
+  an example such as `foot nvim +{line} {file}`. Before, the window only
+  showed "Reading the source to open it..." and then nothing. The window
+  now keeps that line, with a spinner, until the program has started, and
+  then says "Opened NAME with PROGRAM."
 
 ## 0.23.0 - 2026-12-22
 

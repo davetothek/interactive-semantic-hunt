@@ -108,7 +108,7 @@ from ish.interfaces.conversation import (
     taken,
 )
 from ish.interfaces.copies import OPENING, Opening
-from ish.interfaces.editor import EditorError, launch, start
+from ish.interfaces.editor import EditorError, Started, launch, start
 from ish.interfaces.format import (
     citations,
     display_path,
@@ -131,7 +131,7 @@ from ish.interfaces.tui.frame import (
 )
 from ish.interfaces.tui.rows import Row, command_line, question_heading, source_line
 from ish.interfaces.tui.screens import ChatsScreen
-from ish.interfaces.worker import DaemonWorker
+from ish.interfaces.worker import DaemonWorker, in_thread
 
 if TYPE_CHECKING:
     from ish.interfaces.python.session import Reach
@@ -423,7 +423,7 @@ class ChatApp(Framed[None]):
         environ: Mapping[str, str] | None = None,
         run: Run = subprocess.run,
         leave: Callable[[], AbstractContextManager[Any]] | None = None,
-        open_default: Callable[[list[str] | None, Path], None] = start,
+        open_default: Callable[[list[str] | None, Path], Started | None] = start,
         resumed: StoredChat | None = None,
         notice: str = "",
         saved: set[str] | None = None,
@@ -1548,6 +1548,16 @@ class ChatApp(Framed[None]):
         self.notify(OPENING, markup=False)
         self.run_worker(self._open_source(chunk, where), group="open")
 
+    async def _watch_start(self, started: Started) -> None:
+        """Say which program started, or why it failed, off the loop of the window."""
+        reason = await in_thread(
+            asyncio.get_running_loop(), started.failure, name="ish-chat-open-wait"
+        )
+        if reason:
+            self.notify(reason, severity="error", markup=False, timeout=15)
+        else:
+            self.notify(started.said, markup=False)
+
     async def _open_source(self, chunk: Chunk, where: Callable[[], Opening]) -> None:
         """Open the source of *chunk*, and allow its next Open when this one ends."""
         try:
@@ -1578,9 +1588,12 @@ class ChatApp(Framed[None]):
             return
         if not (plan.foreground and plan.words):
             try:
-                self._open_default(plan.words, plan.file)
+                started = self._open_default(plan.words, plan.file)
             except EditorError as exc:
                 self.notify(str(exc), severity="error", markup=False)
+                return
+            if started is not None:
+                self.run_worker(self._watch_start(started), group="open-watch")
             return
         try:
             with self._leave():

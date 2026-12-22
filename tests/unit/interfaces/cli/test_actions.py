@@ -663,6 +663,38 @@ class TestOpenSource:
         assert started and started[0][1] == file
         assert runs == []
 
+    def test_a_program_that_fails_soon_after_its_start_says_why(
+        self, runs, monkeypatch, capsys
+    ) -> None:
+        from ish.interfaces import editor
+
+        class Ran:
+            said = "Started xdg-open."
+
+            def failure(self, timeout: float = 0.0) -> str:
+                return "xdg-open ended with code 4. Reason: no display."
+
+        monkeypatch.setattr(editor, "start", lambda words, file, cwd=None: Ran())
+        session = FakeSession(Opening(Path("/tree/docs/plan.docx"), own_program=True))
+        actions.open_source(session, Settings(), _chunk(1))
+        assert capsys.readouterr().err == (
+            "xdg-open ended with code 4. Reason: no display.\n"
+        )
+
+    def test_a_program_that_starts_is_named(self, runs, monkeypatch, capsys) -> None:
+        from ish.interfaces import editor
+
+        class Ran:
+            said = "Started xdg-open."
+
+            def failure(self, timeout: float = 0.0) -> str:
+                return ""
+
+        monkeypatch.setattr(editor, "start", lambda words, file, cwd=None: Ran())
+        session = FakeSession(Opening(Path("/tree/docs/plan.docx"), own_program=True))
+        actions.open_source(session, Settings(), _chunk(1))
+        assert capsys.readouterr().err == "Started xdg-open.\n"
+
     def test_with_no_editor_the_link_shows(self, runs, started, capsys) -> None:
         from ish.interfaces.editor import NO_EDITOR
 

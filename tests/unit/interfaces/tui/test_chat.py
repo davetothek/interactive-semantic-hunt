@@ -1348,6 +1348,52 @@ class TestOfficeFiles:
 
         run(body)
 
+    def test_a_program_that_fails_soon_after_its_start_says_why(self, tmp_path) -> None:
+        """The window said nothing when xdg-open ended with an error."""
+        deck = self.deck(tmp_path)
+        session = Session(deck)
+        session.texts[deck] = "slide three"
+
+        class Ran:
+            said = "Started xdg-open."
+
+            def failure(self, timeout: float = 0.0) -> str:
+                return "xdg-open ended with code 4. Reason: no display."
+
+        async def body() -> None:
+            app = ChatApp(session, environ={}, open_default=lambda w, f: Ran())
+            async with app.run_test() as pilot:
+                await ask(app, pilot, "why?", 1)
+                app.query_one("#sources", OptionList).highlighted = 1
+                await open_marked(app)
+                await app.workers.wait_for_complete()
+                said = [n.message for n in app._notifications]
+                assert "xdg-open ended with code 4. Reason: no display." in said
+
+        run(body)
+
+    def test_a_program_that_starts_is_named(self, tmp_path) -> None:
+        deck = self.deck(tmp_path)
+        session = Session(deck)
+        session.texts[deck] = "slide three"
+
+        class Ran:
+            said = "Started xdg-open."
+
+            def failure(self, timeout: float = 0.0) -> str:
+                return ""
+
+        async def body() -> None:
+            app = ChatApp(session, environ={}, open_default=lambda w, f: Ran())
+            async with app.run_test() as pilot:
+                await ask(app, pilot, "why?", 1)
+                app.query_one("#sources", OptionList).highlighted = 1
+                await open_marked(app)
+                await app.workers.wait_for_complete()
+                assert "Started xdg-open." in [n.message for n in app._notifications]
+
+        run(body)
+
     def test_a_deck_that_cannot_open_says_why(self, tmp_path) -> None:
         deck = self.deck(tmp_path)
         session = Session(deck)

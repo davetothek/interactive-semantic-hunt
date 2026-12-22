@@ -46,6 +46,27 @@ class DaemonWorker:
                 _hand_back(loop, future.set_result, result)
 
 
+def in_thread(loop, function, *arguments, name: str = "ish-wait"):
+    """Return a future for *function*, run on a new daemon thread of its own.
+
+    Use it for a wait that must not hold the lists, and that exit never
+    waits for. Each call starts its own thread, so two waits never wait for
+    each other. A thread pool would join its threads at exit.
+    """
+    future = loop.create_future()
+
+    def run() -> None:
+        try:
+            result = function(*arguments)
+        except BaseException as exc:  # noqa: BLE001 - carried to the caller
+            _hand_back(loop, future.set_exception, exc)
+        else:
+            _hand_back(loop, future.set_result, result)
+
+    threading.Thread(target=run, name=name, daemon=True).start()
+    return future
+
+
 def _hand_back(loop, setter, value) -> None:
     """Give *value* to the loop that waits for it, or drop it when the loop closed.
 

@@ -452,6 +452,15 @@ source after an answer. The window has no terminal for `$EDITOR`, so set
 `editor` there, such as `code -g {file}:{line}`. See [the
 window](#open-the-window).
 
+A program that ends with an error in its first 1.5 seconds is a failed
+start. The window, the chat, and `o N` then show the reason, the last
+lines of what the program wrote to its standard error, and name the
+`editor` setting. A default program that needs a terminal can fail this
+way where no terminal opens. Set `editor` to a command that opens one,
+such as `foot nvim +{line} {file}`. After a program starts, the window
+says "Opened NAME with PROGRAM." An editor that stays open is not a
+failure, and ish does not wait for it.
+
 A file of a tree of a git or Subversion repository, or of the tree of
 an ish server, has no file on this machine. It opens whole from a
 private copy, at the line of the source. Only you can read the copy,

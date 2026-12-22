@@ -1,8 +1,11 @@
 """Test the one thread that runs the calls of the TUI and the GUI in turn."""
 
 import asyncio
+import threading
 
-from ish.interfaces.worker import DaemonWorker
+import pytest
+
+from ish.interfaces.worker import DaemonWorker, in_thread
 
 
 class TestALoopThatClosed:
@@ -42,3 +45,48 @@ class TestALoopThatClosed:
             assert asyncio.run(go()) == 3
         finally:
             worker.stop()
+
+
+class TestInThread:
+    """A wait for a program ran on the default pool, which exit joins."""
+
+    def test_a_call_runs_on_a_daemon_thread_of_its_own(self) -> None:
+        seen: list[threading.Thread] = []
+
+        async def go() -> int:
+            loop = asyncio.get_running_loop()
+
+            def call() -> int:
+                seen.append(threading.current_thread())
+                return 5
+
+            return await in_thread(loop, call, name="ish-test-wait")
+
+        assert asyncio.run(go()) == 5
+        assert seen[0].daemon
+        assert seen[0].name == "ish-test-wait"
+        assert seen[0] is not threading.main_thread()
+
+    def test_two_waits_never_wait_for_each_other(self) -> None:
+        go_first = threading.Event()
+
+        async def go() -> str:
+            loop = asyncio.get_running_loop()
+            first = in_thread(loop, lambda: go_first.wait(5))
+            second = await in_thread(loop, lambda: "second")
+            assert not first.done()
+            go_first.set()
+            await first
+            return second
+
+        assert asyncio.run(go()) == "second"
+
+    def test_an_error_goes_to_the_caller(self) -> None:
+        def fail() -> None:
+            raise ValueError("no")
+
+        async def go() -> None:
+            await in_thread(asyncio.get_running_loop(), fail)
+
+        with pytest.raises(ValueError, match="no"):
+            asyncio.run(go())
