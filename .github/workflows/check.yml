@@ -1,8 +1,11 @@
 name: check
 
 on:
+  # A pull request runs the checks on its merge with main, and a push to
+  # main runs them on the result. A push to a branch with a pull request
+  # ran them a second time, and the two macOS jobs queued for one runner.
   push:
-    branches: ["**"]
+    branches: [main]
   pull_request:
 
 concurrency:
@@ -44,7 +47,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        # A fixed image of macOS. It draws on its own pool of runners, and
+        # it moves to a new version of macOS only with a change here.
+        os: [macos-15, windows-latest]
     steps:
       - uses: actions/checkout@v7
 
