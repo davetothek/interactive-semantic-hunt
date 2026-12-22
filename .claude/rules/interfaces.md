@@ -59,7 +59,9 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   `editor.launch()` decide for every front end but the VS Code
   extension. A text file opens whole in the editor, at the line of the
   source: the `editor` setting first, then `$VISUAL` or `$EDITOR` in the
-  foreground on a terminal. A document that is not text opens with the
+  foreground on a terminal. With neither, a window shows the text with
+  `editor.text_default()`. Never give a text file to `os.startfile`,
+  which can run it. A document that is not text opens with the
   system opener in every mode. The language of the chunk decides, with
   its `place`, never its suffix: `Chunk.is_document()` against
   `bootstrap.build_documents()`, the languages whose parser reads the

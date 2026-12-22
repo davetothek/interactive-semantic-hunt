@@ -153,6 +153,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   browser of a user reaches. A POST of `/login` now needs
   `Content-Type: application/json`, which `ish remote login` sends in
   every release. The server answers 415 for any other type.
+- With no `editor` setting, the window gave a text source to the default
+  application of its suffix. On Windows, that can run a script instead of
+  show it. The window now opens a text source with Notepad on Windows and
+  with the default text editor on macOS. A PDF or an Office file still
+  opens in its own program.
 
 ### Fixed
 

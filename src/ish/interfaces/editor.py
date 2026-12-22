@@ -78,8 +78,8 @@ def launch(
     ``$VISUAL`` or ``$EDITOR`` of *environ* follow, by default of the
     process, at the line of the source. With
     none of them, a terminal gives the reason, and the caller shows the
-    link. A window, with no *terminal*, opens the file in the default
-    application of the system.
+    link. A window, with no *terminal*, opens the file in the program
+    that ``text_default()`` names.
 
     On a terminal, the *editor* command runs in the terminal, so a
     command such as ``nvim +{line} {file}`` works there too.
@@ -96,7 +96,7 @@ def launch(
             return Launch(reason=f"The editor setting does not parse: {exc}.")
         return Launch(words, file, foreground=terminal)
     if not terminal:
-        return Launch(system_default(file, platform), file)
+        return Launch(text_default(file, platform), file)
     environ = os.environ if environ is None else environ
     name = "VISUAL" if environ.get("VISUAL") else "EDITOR"
     shell = environ.get(name)
@@ -149,6 +149,21 @@ def system_default(file: Path | str, platform: str = sys.platform) -> list[str] 
     if platform == "win32":
         return None
     return ["open" if platform == "darwin" else "xdg-open", str(file)]
+
+
+def text_default(file: Path | str, platform: str = sys.platform) -> list[str]:
+    """Return the command that shows the text *file* with no editor set.
+
+    On Windows and macOS, the default application of a script can be the
+    program that runs it. A source comes from any tree or server, so a
+    program that only shows text opens it there. ``xdg-open`` goes by the
+    type of the file on Linux.
+    """
+    if platform == "win32":
+        return ["notepad.exe", str(file)]
+    if platform == "darwin":
+        return ["open", "-t", str(file)]
+    return ["xdg-open", str(file)]
 
 
 class Started:

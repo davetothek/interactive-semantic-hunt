@@ -450,8 +450,9 @@ Linux, `open` on macOS. The language of the source decides, so a large
 document that ish reads as one chunk opens there too. On a terminal with
 no editor, ish names the setting to set, and shows the link of the
 source after an answer. The window has no terminal for `$EDITOR`, so set
-`editor` there, such as `code -g {file}:{line}`. See [the
-window](#open-the-window).
+`editor` there, such as `code -g {file}:{line}`. With no `editor`
+setting, the window opens a text file with Notepad on Windows, `open -t`
+on macOS, and `xdg-open` on Linux. See [the window](#open-the-window).
 
 A program that ends with an error in its first 1.5 seconds is a failed
 start. The window, the chat, and `o N` then show the reason, the last
@@ -1324,10 +1325,13 @@ or a path to type.
 field. On macOS, `cmd+k` opens it, and `ctrl+k` keeps its own work in
 a text field. See [the command palette](#the-command-palette).
 
-The window opens a result in the default application of the system, at
-no line. Set `editor` in the user config file to open it with a command
-of your own. A config file in a tree cannot set it. ish fills
-in `{file}` and `{line}`. The chat, `/open N`, and `o N` after an answer
+With no `editor` setting, the window opens a text file at no line: in
+Notepad on Windows, in the default text editor on macOS, and in the
+default application on Linux. On Windows and macOS, a script such as a
+`.py` or `.bat` file then opens as text and does not run. Set `editor` in
+the user config file to open a text file with a command of your own. A
+config file in a tree cannot set it. ish fills in `{file}` and
+`{line}`. The chat, `/open N`, and `o N` after an answer
 use the same setting, and run its command in the terminal:
 
 ```toml
