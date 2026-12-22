@@ -94,7 +94,7 @@ def plan(
         return Plan(["pipx", "inject", PACKAGE, *wanted], lasting=True)
     if which("uv") is not None:
         return Plan(in_place, lasting=True)
-    return Plan([executable, "-m", "pip", "install", *wanted], lasting=True)
+    return Plan([executable, "-P", "-m", "pip", "install", *wanted], lasting=True)
 
 
 def _with_extra(requirement: Mapping[str, object], extra: str) -> str:
@@ -105,8 +105,13 @@ def _with_extra(requirement: Mapping[str, object], extra: str) -> str:
 
 
 def install(chosen: Plan, run: Run = subprocess.run) -> bool:
-    """Run the command of *chosen*, and show its output. Return True when it worked."""
+    """Run the command of *chosen*, and show its output. Return True when it worked.
+
+    Run it at the root of the disk. ``uv pip`` reads the package index
+    from a config file of the working directory, which can be a tree.
+    """
+    root = Path(sys.prefix).anchor
     try:
-        return run(chosen.words, check=False).returncode == 0
+        return run(chosen.words, check=False, cwd=root).returncode == 0
     except OSError:
         return False

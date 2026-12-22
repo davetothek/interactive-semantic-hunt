@@ -123,7 +123,8 @@ def install_windows(
 
     Copy the icon to *data*, so the shortcut keeps it after ish moves.
     PowerShell makes the shortcut, as Windows has no file format for one
-    that a program writes with ease.
+    that a program writes with ease. The shortcut starts Python in the
+    tree, and ``-P`` runs no module of it.
     """
     data.mkdir(parents=True, exist_ok=True)
     icon = data / "ish.ico"
@@ -134,7 +135,7 @@ def install_windows(
     def quoted(text: object) -> str:
         return "'" + str(text).replace("'", "''") + "'"
 
-    arguments = f'-m {MODULE} "{tree}"'
+    arguments = f'-P -m {MODULE} "{tree}"'
     script = "; ".join(
         [
             "$s = (New-Object -ComObject WScript.Shell).CreateShortcut("

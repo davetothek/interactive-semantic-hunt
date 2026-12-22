@@ -102,7 +102,7 @@ class TestWindows:
         script = words[4]
         assert r"$s.TargetPath = 'C:\py\pythonw.exe'" in script
         assert (
-            f"$s.Arguments = '-m ish.interfaces.cli.gui \"{tree}\"'".replace(
+            f"$s.Arguments = '-P -m ish.interfaces.cli.gui \"{tree}\"'".replace(
                 "it's", "it''s"
             )
             in script

@@ -37,7 +37,7 @@ class TestCommand:
     def test_the_service_runs_the_module_of_the_server(self) -> None:
         assert services.command(
             "linux",
-        )[1:] == ["-m", "ish.interfaces.daemon", "--service"]
+        )[1:] == ["-P", "-m", "ish.interfaces.daemon", "--service"]
 
     def test_windows_runs_pythonw_when_it_is_there(self, tmp_path: Path) -> None:
         python = tmp_path / "python.exe"
@@ -82,7 +82,7 @@ class TestSystemd:
         assert (
             manager.unit == home / "config" / "systemd" / "user" / "ish-serve.service"
         )
-        assert '"-m" "ish.interfaces.daemon" "--service"' in text
+        assert '"-P" "-m" "ish.interfaces.daemon" "--service"' in text
         assert 'Environment="PATH=/opt/mise/bin:/usr/bin"' in text
         assert "Restart=on-failure" in text
         assert system.calls[-1] == [
@@ -128,6 +128,7 @@ class TestLaunchd:
         manager.install("/usr/bin")
         agent = plistlib.loads(manager.plist.read_bytes())
         assert agent["ProgramArguments"][1:] == [
+            "-P",
             "-m",
             "ish.interfaces.daemon",
             "--service",

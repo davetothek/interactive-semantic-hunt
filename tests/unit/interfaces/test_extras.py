@@ -122,6 +122,7 @@ class TestPlan:
         )
         assert made.words == [
             "/py",
+            "-P",
             "-m",
             "pip",
             "install",
@@ -141,7 +142,7 @@ class TestInstall:
     def test_it_runs_the_command_and_says_whether_it_worked(self) -> None:
         ran: list[list[str]] = []
 
-        def run(words, check):
+        def run(words, check, cwd):
             ran.append(words)
             return subprocess.CompletedProcess(words, 0 if len(ran) == 1 else 1)
 
@@ -151,7 +152,7 @@ class TestInstall:
         assert ran[0] == chosen.words
 
     def test_a_tool_that_is_not_there_fails(self) -> None:
-        def missing(words, check):
+        def missing(words, check, cwd):
             raise FileNotFoundError("pipx")
 
         assert install(Plan(["pipx"], lasting=True), missing) is False

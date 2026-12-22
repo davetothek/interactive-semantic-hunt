@@ -80,10 +80,13 @@ Run = Callable[..., subprocess.CompletedProcess]
 
 
 def repair(words: Sequence[str], run: Run | None = None) -> bool:
-    """Run ``ish`` with *words*, with no input. Return True when it worked."""
+    """Run ``ish`` with *words*, with no input. Return True when it worked.
+
+    ``-P`` runs no module of the working directory, which can be a tree.
+    """
     try:
         done = (run or subprocess.run)(
-            [sys.executable, "-c", _ISH, *words],
+            [sys.executable, "-P", "-c", _ISH, *words],
             stdin=subprocess.DEVNULL,
             check=False,
         )

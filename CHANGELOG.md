@@ -65,6 +65,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - A config file in a tree could give the links of an answer any scheme,
   through `link_base`. ish now takes only an `http` or `https` address
   from a file of a tree, and ignores any other with a warning.
+- `ish gui` in a tree with a file such as `multiprocessing.py` ran that
+  file. So did a repair of the Health card, the Windows shortcut, and the
+  installer of an extra. The Python processes that ish starts now load no
+  module of the working directory. The installer also reads no `uv.toml`
+  of the tree. Run `ish install service` or `ish install launcher` again
+  to renew a service or a Windows shortcut from an earlier version.
 - An `include::` of an AsciiDoc file could bring the text of any file that
   ish can read into the index, and into the replies of a server over HTTP.
   An include now reads only a file in the tree of the index, in a

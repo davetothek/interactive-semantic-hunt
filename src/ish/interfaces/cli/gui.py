@@ -202,8 +202,12 @@ def main(
 
 
 def _start_again(again: Callable[[str, list[str]], None], words: list[str]) -> int:
-    """Start ``ish gui`` again in an interpreter that imports what was installed."""
-    again(sys.executable, [sys.executable, "-m", MODULE, *words])
+    """Start ``ish gui`` again in an interpreter that imports what was installed.
+
+    ``-P`` keeps the working directory, often the tree itself, out of the
+    path of the interpreter, so no module of the tree runs.
+    """
+    again(sys.executable, [sys.executable, "-P", "-m", MODULE, *words])
     return 0
 
 
