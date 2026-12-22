@@ -405,6 +405,12 @@ something broke. This is that record, so a rule is never argued from taste.
   file. 10,000 such sections in 390 KB took 19.57 s, and take 1.33 s
   with no copy. One section of 20,000 tables tested each table for each
   include, 7.69 s, and takes 2.60 s in one pass over both.
+- A C initializer of 1,500 terms raised RecursionError in the walk of the
+  tree, because each term nests one level. Tree-sitter finds the sibling
+  before a node from the root, so 80,000 lines of comments above one
+  function took 13.82 s in C++ and 12.53 s in SystemVerilog. With loops
+  that keep the open nodes: 0.09 s and 0.10 s, and 11 public trees gave
+  the same chunks.
 
 - One fence pattern served Markdown and AsciiDoc, so a `----` thematic
   break or a `====` heading underline opened a code block in Markdown

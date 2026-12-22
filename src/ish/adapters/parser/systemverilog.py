@@ -132,14 +132,17 @@ def _name(node: Any, data: bytes) -> str:
 
 
 def _label(node: Any, data: bytes) -> str:
-    """Return the label of the first block of a procedure, or an empty string."""
-    for child in node.children:
-        if child.type in _BLOCKS:
-            labels = [part for part in child.children if part.type in _IDENTIFIERS]
-            return _text(labels[0], data) if labels else ""
-        if child.type in _WRAPPERS:
-            return _label(child, data)
-    return ""
+    """Return the label of the first block of a procedure, or an empty string.
+
+    Each `@(a)` before the block nests it one level, so go down in a loop.
+    """
+    below = _WRAPPERS | _BLOCKS
+    while node is not None and node.type not in _BLOCKS:
+        node = next((child for child in node.children if child.type in below), None)
+    if node is None:
+        return ""
+    labels = [part for part in node.children if part.type in _IDENTIFIERS]
+    return _text(labels[0], data) if labels else ""
 
 
 def _text(node: Any, data: bytes) -> str:

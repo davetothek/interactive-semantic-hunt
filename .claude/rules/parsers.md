@@ -109,6 +109,10 @@ The `add-language` skill walks through it.
 - The work for a section grows with the section, not with the file. Do not
   copy or search the lines, the tables, or the headings of the whole file
   for each one.
+- Walk a tree with a loop and a list of the open nodes. A long sum nests
+  one level for each term, and the call stack holds about 1,000. In a
+  Tree-sitter tree only look down: `parent` and `prev_sibling` search
+  from the root.
 - `ask` reads a chunk through `build_reader()`, which parses the file again,
   so a model reads the text the index embedded, includes resolved. It keeps
   the parsers and the parsed files of one `Within` apart from each other.
