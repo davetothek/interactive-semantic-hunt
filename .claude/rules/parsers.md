@@ -123,7 +123,9 @@ The `add-language` skill walks through it.
   the file and match its text.
 - `docx.py` divides at each heading, by the outline level of the style or
   of the paragraph, and numbers each section by its place in the outline.
-  It reads a text box once and leaves out deleted text. A table larger
+  It walks runs, controls, boxes, and the chain of the styles with a loop,
+  so a file of any depth is read. It reads a text box once and leaves out
+  deleted text. A table larger
   than `TABLE_CHARS` is a `table` chunk of its own, and each piece of it
   repeats the first row.
 - `pptx.py` makes one chunk for each slide: the title, the shapes, the

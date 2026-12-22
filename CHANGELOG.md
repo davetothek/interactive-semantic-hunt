@@ -291,6 +291,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   the file as one that does not parse.
 - A PowerPoint file whose groups or paragraphs nest very deep is read, each
   text once.
+- A Word file whose runs, content controls, or styles nest very deep is
+  read. A paragraph inside a paragraph of a table cell is read once.
 
 ## 0.23.0 - 2026-12-22
 

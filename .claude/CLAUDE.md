@@ -375,6 +375,11 @@ something broke. This is that record, so a rule is never argued from taste.
   inside it: 10.0 s, then a MemoryError at 4 GB. With each text read
   once: 0.06 s and 1 chunk. A deck of 1,200 nested groups raised a
   RecursionError. Hence `descend()`.
+- A Word file of 489 bytes with 1,200 nested runs, and one of 18 KB with
+  a chain of 3,000 styles, raised a RecursionError. 400 paragraphs, each
+  inside the one before it, in one table cell above a text of 10 MB gave
+  that text 400 times: a MemoryError at 4 GB from 10.8 KB. With loops and
+  each text read once: 1 chunk each, at most 0.1 s and 61 MB.
 
 - One fence pattern served Markdown and AsciiDoc, so a `----` thematic
   break or a `====` heading underline opened a code block in Markdown
