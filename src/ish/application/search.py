@@ -7,7 +7,12 @@ from pathlib import Path
 
 from ish.application.index import Index, window_digests
 from ish.application.ports.embedder import Embedder
-from ish.application.ports.vector_store import ResultFilter, VectorReader
+from ish.application.ports.vector_store import (
+    FileFilter,
+    ResultFilter,
+    VectorReader,
+    file_test,
+)
 from ish.application.progress import ProgressCallback
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
@@ -175,14 +180,22 @@ class Search:
         A filter of a call takes the place of the default filter, which
         holds the filters of the configuration. It never takes the place
         of the scope.
+
+        The scope judges a path, so it is a test of a file too, joined to
+        the one of the filter. The test of a chunk asks the scope again,
+        so each chunk of a result passes it.
         """
         chosen = keep or self._keep
         scope = self._scope
         if scope is None:
             return chosen
         if chosen is None:
-            return lambda chunk: scope(chunk.path)
-        return lambda chunk: scope(chunk.path) and chosen(chunk)
+            return FileFilter(lambda chunk: scope(chunk.path), scope)
+        in_view = file_test(chosen)
+        return FileFilter(
+            lambda chunk: scope(chunk.path) and chosen(chunk),
+            scope if in_view is None else lambda path: in_view(path) and scope(path),
+        )
 
 
 def _cosine(a: Sequence[float], b: Sequence[float]) -> float:

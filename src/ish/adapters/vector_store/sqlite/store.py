@@ -62,9 +62,11 @@ from ish.adapters.vector_store.sqlite._schema import (
 )
 from ish.application.ports.vector_store import (
     STALE,
+    FileTest,
     Ranker,
     ResultFilter,
     StoreBusy,
+    file_test,
 )
 from ish.domain.chunk import Chunk
 from ish.domain.location import location_from_dict
@@ -77,6 +79,10 @@ log = logging.getLogger(__name__)
 # vector order. Reading a detail costs far more than scoring a vector,
 # so the slice grows only as far as the filter makes it.
 DETAIL_BATCH = 64
+
+# Name this many files in one statement that reads the chunks of files.
+# SQLite limits the variables of a statement.
+FILE_BATCH = 500
 
 # How long after its last write a store waits before it writes the
 # matrix file on a cache miss. An index run commits every few seconds,
@@ -884,12 +890,8 @@ class SqliteVectorStore:
         that needs it reads the file.
         """
         path, kind, language, symbol, start, end, place = row[:7]
-        name = str(path)
-        found = self._paths.get(name)
-        if found is None:
-            found = self._paths.setdefault(name, Path(name))
         return Chunk(
-            path=found,
+            path=self._path_of(str(path)),
             text="",
             kind=str(kind),
             language=str(language),
@@ -898,6 +900,13 @@ class SqliteVectorStore:
             end_line=int(end),
             place=None if place is None else location_from_dict(json.loads(place)),
         )
+
+    def _path_of(self, name: str) -> Path:
+        """Return the one ``Path`` of the file stored as *name*."""
+        found = self._paths.get(name)
+        if found is None:
+            found = self._paths.setdefault(name, Path(name))
+        return found
 
     def search(
         self,
@@ -924,6 +933,8 @@ class SqliteVectorStore:
         if not match:
             return []
 
+        in_view = file_test(keep)
+        answers: dict[str, bool] = {}
         kept: list[Chunk] = []
         try:
             with self._lock:
@@ -942,6 +953,12 @@ class SqliteVectorStore:
                     if not rows:
                         break
                     for row in rows:
+                        if in_view is not None:
+                            name = str(row[0])
+                            if name not in answers:
+                                answers[name] = in_view(self._path_of(name))
+                            if not answers[name]:
+                                continue
                         chunk = self._to_chunk(row)
                         if keep is None or keep(chunk):
                             kept.append(chunk)
@@ -987,16 +1004,72 @@ class SqliteVectorStore:
         # Walk the whole order a slice at a time and stop once the filter
         # has let *top* through, so a narrow filter still fills its page.
         order = numpy.argsort(-scores, kind="stable")
+        step = max(top, DETAIL_BATCH)
+        in_view = file_test(keep)
+        files: int | None = None
         kept: list[Match] = []
-        for start in range(0, len(order), max(top, DETAIL_BATCH)):
+        start = 0
+        while start < len(order):
             for match in self._details(
-                identifiers, scores, order[start : start + max(top, DETAIL_BATCH)]
+                identifiers, scores, order[start : start + step]
             ):
                 if keep(match.chunk):
                     kept.append(match)
                     if len(kept) == top:
                         return kept
+            start += step
+            if in_view is None:
+                continue
+            # The share that passed tells how many rows fill the page. To
+            # ask about one file costs less than to read one row, so ask
+            # about each file once those rows outnumber the files.
+            if files is None:
+                files = self._count_files()
+            missing = (top - len(kept)) * start // (len(kept) + 1)
+            if min(missing, len(order) - start) > files:
+                order = self._in_view(identifiers, order[start:], in_view)
+                start, in_view = 0, None
         return kept
+
+    def _count_files(self) -> int:
+        """Return how many files the store has read."""
+        with self._lock:
+            row = self._db.execute("SELECT COUNT(*) FROM files").fetchone()
+        return int(row[0])
+
+    def _in_view(
+        self, identifiers: Sequence[int], order: Any, in_view: FileTest
+    ) -> Any:
+        """Return the positions of *order* that belong to a file in view.
+
+        Ask *in_view* once for each file, and keep the order. Read the ids
+        of the files that pass or of the files that fail, whichever are
+        fewer, so a filter that most files pass reads few rows.
+        """
+        import numpy
+
+        with self._lock:
+            rows = self._db.execute("SELECT path FROM files").fetchall()
+        passed: list[str] = []
+        failed: list[str] = []
+        for (path,) in rows:
+            name = str(path)
+            (passed if in_view(self._path_of(name)) else failed).append(name)
+        most_pass = len(failed) < len(passed)
+        fewer = failed if most_pass else passed
+
+        held: list[int] = []
+        for first in range(0, len(fewer), FILE_BATCH):
+            batch = fewer[first : first + FILE_BATCH]
+            marks = ",".join("?" * len(batch))
+            with self._lock:
+                rows = self._db.execute(
+                    f"SELECT id FROM chunks WHERE path IN ({marks})",  # noqa: S608
+                    batch,
+                ).fetchall()
+            held.extend(int(row[0]) for row in rows)
+        ids = numpy.asarray(identifiers)[order]
+        return order[numpy.isin(ids, held, invert=most_pass)]
 
     def _scored_matrix(self, width: int):
         """Return the chunk ids and their vectors as one matrix.
