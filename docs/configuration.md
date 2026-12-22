@@ -703,7 +703,10 @@ ish may pull the model.
 
 ish pulls on the daemon that `OLLAMA_HOST` names, which can be another
 machine. The `llama.cpp` and `st` backends download their models
-themselves, so the option does not apply to them.
+themselves, so the option does not apply to them. They too download no
+model that only a config file in a tree names. They load it when it is on
+this machine already. If it is not, the error gives the command that
+downloads it.
 
 ## Find one sentence of a long section
 

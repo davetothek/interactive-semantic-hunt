@@ -11,7 +11,7 @@ import os
 from collections.abc import Sequence
 from pathlib import Path
 
-from ish.adapters.embedder._hub import quiet_hub
+from ish.adapters.embedder._hub import not_on_this_machine, quiet_hub
 from ish.adapters.embedder._prefixes import PrefixingEmbedder
 
 log = logging.getLogger(__name__)
@@ -22,10 +22,13 @@ DEFAULT_MODEL = "all-MiniLM-L6-v2"
 class SentenceTransformerEmbedder(PrefixingEmbedder):
     """Generate embeddings with the sentence-transformers library.
 
-    Fetch the model from the Hugging Face hub on the first run.
+    Fetch the model from the Hugging Face hub on the first run. With
+    *local_only*, read it from this machine alone.
     """
 
-    def __init__(self, model_name: str = DEFAULT_MODEL) -> None:
+    def __init__(
+        self, model_name: str = DEFAULT_MODEL, *, local_only: bool = False
+    ) -> None:
         super().__init__(model_name)
         quiet_hub()
         # A forked tokenizer warns about parallelism on every run.
@@ -35,7 +38,13 @@ class SentenceTransformerEmbedder(PrefixingEmbedder):
         with open(os.devnull, "w") as null_file, contextlib.redirect_stderr(null_file):
             from sentence_transformers import SentenceTransformer
 
-            self._model = SentenceTransformer(model_name)
+            if local_only:
+                try:
+                    self._model = SentenceTransformer(model_name, local_files_only=True)
+                except OSError as exc:
+                    raise not_on_this_machine("st", model_name) from exc
+            else:
+                self._model = SentenceTransformer(model_name)
 
     @classmethod
     def from_option(
@@ -45,6 +54,7 @@ class SentenceTransformerEmbedder(PrefixingEmbedder):
         *,
         pull: bool = False,  # The library downloads the model itself.
         runtime: Path | None = None,  # The model runs in this process.
+        local_only: bool = False,
     ) -> "SentenceTransformerEmbedder":
         """Build the backend the ``model`` option names. Empty means the default.
 
@@ -58,7 +68,7 @@ class SentenceTransformerEmbedder(PrefixingEmbedder):
                 "context_tokens=%d sets only the chunk cap.",
                 context_tokens,
             )
-        return cls(model) if model else cls()
+        return cls(model or DEFAULT_MODEL, local_only=local_only)
 
     def _embed(self, texts: Sequence[str]) -> Sequence[Sequence[float]]:
         """Encode texts into vectors and return them as plain floats."""

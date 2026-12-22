@@ -8,7 +8,7 @@ missing module into a line that names the extra to install.
 from collections.abc import Sequence
 from pathlib import Path
 
-from ish.adapters.embedder._hub import quiet_hub
+from ish.adapters.embedder._hub import not_on_this_machine, quiet_hub
 from ish.adapters.embedder._prefixes import PrefixingEmbedder
 
 DEFAULT_REPO = "nomic-ai/nomic-embed-text-v1.5-GGUF"
@@ -19,6 +19,7 @@ class LlamaCppEmbedder(PrefixingEmbedder):
     """Generate embeddings with a local GGUF model through llama.cpp.
 
     Fetch the model from the Hugging Face hub when it is not on disk.
+    With *local_only*, read it from this machine alone.
     """
 
     def __init__(
@@ -26,6 +27,8 @@ class LlamaCppEmbedder(PrefixingEmbedder):
         repo_id: str = DEFAULT_REPO,
         filename: str = DEFAULT_FILE,
         context_tokens: int | None = None,
+        *,
+        local_only: bool = False,
     ) -> None:
         super().__init__(f"{repo_id}/{filename}")
         quiet_hub()
@@ -33,7 +36,15 @@ class LlamaCppEmbedder(PrefixingEmbedder):
         from huggingface_hub import hf_hub_download
         from llama_cpp import Llama
 
-        model_path = hf_hub_download(repo_id=repo_id, filename=filename)
+        if local_only:
+            try:
+                model_path = hf_hub_download(
+                    repo_id=repo_id, filename=filename, local_files_only=True
+                )
+            except OSError as exc:
+                raise not_on_this_machine("llama.cpp", self.model_name) from exc
+        else:
+            model_path = hf_hub_download(repo_id=repo_id, filename=filename)
         # The window is set when the model loads, so it is taken here.
         # None leaves the engine's own default.
         window = {} if context_tokens is None else {"n_ctx": context_tokens}
@@ -50,6 +61,7 @@ class LlamaCppEmbedder(PrefixingEmbedder):
         *,
         pull: bool = False,  # llama.cpp downloads the model itself.
         runtime: Path | None = None,  # The model runs in this process.
+        local_only: bool = False,
     ) -> "LlamaCppEmbedder":
         """Build the backend the ``model`` option names.
 
@@ -60,7 +72,12 @@ class LlamaCppEmbedder(PrefixingEmbedder):
         if not model:
             return cls(context_tokens=context_tokens)
         repo_id, _, filename = model.rpartition("/")
-        return cls(repo_id=repo_id, filename=filename, context_tokens=context_tokens)
+        return cls(
+            repo_id=repo_id,
+            filename=filename,
+            context_tokens=context_tokens,
+            local_only=local_only,
+        )
 
     def _embed(self, texts: Sequence[str]) -> Sequence[Sequence[float]]:
         """Encode texts into vectors."""

@@ -78,6 +78,39 @@ class TestLlamaCppEmbedder:
             filename="nomic-embed-text-v1.5.Q4_K_M.gguf",
         )
 
+    def test_a_model_of_a_tree_is_not_downloaded(
+        self, mock_llama_cpp: tuple[MagicMock, MagicMock]
+    ) -> None:
+        """A tree then chose what the machine downloads and loads."""
+        mock_hf, _ = mock_llama_cpp
+        LlamaCppEmbedder.from_option("org/repo/w.gguf", local_only=True)
+        mock_hf.hf_hub_download.assert_called_once_with(
+            repo_id="org/repo", filename="w.gguf", local_files_only=True
+        )
+
+    def test_the_error_says_how_to_get_that_model(
+        self, mock_llama_cpp: tuple[MagicMock, MagicMock]
+    ) -> None:
+        """huggingface_hub raises a FileNotFoundError for an absent file."""
+        mock_hf, _ = mock_llama_cpp
+        mock_hf.hf_hub_download.side_effect = FileNotFoundError("not cached")
+        with pytest.raises(RuntimeError) as failure:
+            LlamaCppEmbedder.from_option("org/repo/a b.gguf", local_only=True)
+        assert str(failure.value) == (
+            "The llama.cpp backend cannot load 'org/repo/a b.gguf' from the "
+            "files on this machine. ish does not download a model that only a "
+            "config file in the tree names. To download it, run ish once with "
+            "\"--model 'org/repo/a b.gguf'\"."
+        )
+
+    def test_a_failure_of_a_model_of_the_user_stays(
+        self, mock_llama_cpp: tuple[MagicMock, MagicMock]
+    ) -> None:
+        mock_hf, _ = mock_llama_cpp
+        mock_hf.hf_hub_download.side_effect = OSError("no space left on the disk")
+        with pytest.raises(OSError, match="no space left"):
+            LlamaCppEmbedder.from_option("org/repo/w.gguf")
+
     def test_embed_empty(self, mock_llama_cpp: tuple[MagicMock, MagicMock]) -> None:
         """Confirm empty input returns empty output without calling the engine."""
         _, mock_instance = mock_llama_cpp

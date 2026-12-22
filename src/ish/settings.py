@@ -75,6 +75,17 @@ class ConfigError(Exception):
     """Raise when a configuration file cannot be read or understood."""
 
 
+class ModelOfATree(str):
+    """The name of an embedding model that only a config file of a tree gives.
+
+    A backend that downloads its model by itself has to know this. The
+    type of the value carries it, so it is no option, and another model
+    that a caller sets later does not have it.
+    """
+
+    __slots__ = ()
+
+
 # The sections of the help, in the order a reader looks for them. Each
 # option names its section where it is declared, so a new option takes
 # one line and no edit to the command line interface.
@@ -2098,8 +2109,9 @@ def load_settings(
     flag wins over the environment everywhere else.
 
     Turn ``ollama_pull`` off, whatever sets it, when a file of the tree
-    alone names the model. The name of a model holds the host that a
-    pull reads, so a tree would choose what the daemon downloads.
+    alone names the model, and give that model as a ``ModelOfATree``.
+    The name of a model holds the host that a pull reads, so a tree
+    would choose what the daemon or a backend downloads.
     """
     settings = Settings()
     start = start or Path.cwd()
@@ -2124,7 +2136,9 @@ def load_settings(
     settings = replace(settings, **given)
 
     if "model" not in given and settings.model not in trusted:
-        settings = replace(settings, ollama_pull=False)
+        settings = replace(
+            settings, ollama_pull=False, model=ModelOfATree(settings.model)
+        )
     return settings
 
 

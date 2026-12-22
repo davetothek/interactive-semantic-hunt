@@ -101,6 +101,7 @@ class OllamaEmbedder(PrefixingEmbedder):
         *,
         pull: bool = False,
         runtime: Path | None = None,
+        local_only: bool = False,  # *pull* alone lets the daemon download.
     ) -> "OllamaEmbedder":
         """Build the backend the ``model`` option names. Empty means the default.
 

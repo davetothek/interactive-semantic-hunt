@@ -1,6 +1,6 @@
 """Test settings resolution and the CLI/TOML option parity guarantee."""
 
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 
 import pytest
@@ -17,6 +17,7 @@ from ish.settings import (
     NOT_FROM_A_TREE,
     SEARCH,
     ConfigError,
+    ModelOfATree,
     Settings,
     _opt,
     find_project_config,
@@ -791,6 +792,46 @@ class TestAModelThatATreeNamesIsNotPulled:
         settings = load_settings({"config": str(named)}, start=tmp_path, environ={})
         assert settings.model == "host.example.com/name"
         assert settings.ollama_pull is True
+
+
+class TestAModelThatATreeNamesIsMarked:
+    """A backend that downloads a model itself has to know who named it.
+
+    The mark is on the value, so it is no option, and a change of the
+    model drops it.
+    """
+
+    MODEL = 'model = "host.example.com/name"\n'
+
+    def test_the_model_of_a_project_file_is_marked(self, tmp_path) -> None:
+        _write(tmp_path / CONFIG_FILENAME, self.MODEL)
+        settings = load_settings(start=tmp_path, environ={})
+        assert isinstance(settings.model, ModelOfATree)
+        assert settings.model == "host.example.com/name"
+        assert isinstance(replace(settings, limit=3).model, ModelOfATree)
+        assert not isinstance(replace(settings, model="mine").model, ModelOfATree)
+
+    @pytest.mark.parametrize("source", ["user file", "variable", "flag", "named file"])
+    def test_a_model_that_the_user_names_is_not(self, tmp_path, source) -> None:
+        _write(tmp_path / CONFIG_FILENAME, self.MODEL)
+        environ: dict[str, str] = {}
+        overrides: dict[str, str] = {}
+        if source == "user file":
+            _write(user_config_path(), self.MODEL)
+        elif source == "variable":
+            environ["ISH_MODEL"] = "host.example.com/name"
+        elif source == "flag":
+            overrides["model"] = "host.example.com/name"
+        else:
+            overrides["config"] = str(_write(tmp_path / "mine.toml", self.MODEL))
+        settings = load_settings(overrides, start=tmp_path, environ=environ)
+        assert settings.model == "host.example.com/name"
+        assert not isinstance(settings.model, ModelOfATree)
+
+    def test_the_default_model_is_not(self, tmp_path) -> None:
+        _write(tmp_path / CONFIG_FILENAME, "limit = 9\n")
+        settings = load_settings(start=tmp_path, environ={})
+        assert not isinstance(settings.model, ModelOfATree)
 
 
 class TestALinkBaseOfATreeIsAWebAddress:

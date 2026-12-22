@@ -2,11 +2,13 @@
 
 import io
 import subprocess
+import sys
 import urllib.error
 import urllib.request
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import MagicMock, call
 
 import pytest
 
@@ -743,6 +745,21 @@ class TestAModelThatATreeNames:
         with pytest.raises(RuntimeError, match="'ollama pull host.example.com/name'"):
             bootstrap.build_embedder(settings).embed_query("where")
         assert asked == ["embed"]
+
+    def test_a_backend_that_downloads_reads_the_disk_alone(
+        self, monkeypatch, tmp_path: Path
+    ) -> None:
+        """The st backend gets its model by itself, so no pull holds it back."""
+        library = MagicMock()
+        monkeypatch.setitem(sys.modules, "sentence_transformers", library)
+        (tmp_path / "ish.toml").write_text('embedder = "st"\nmodel = "org/name"\n')
+        for named in ({}, {"model": "org/name"}):
+            settings = load_settings(named, start=tmp_path, environ={})
+            bootstrap.build_embedder(settings)
+        assert library.SentenceTransformer.call_args_list == [
+            call("org/name", local_files_only=True),
+            call("org/name"),
+        ]
 
 
 class TestChunkingStamp:

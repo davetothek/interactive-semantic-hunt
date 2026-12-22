@@ -57,6 +57,28 @@ class TestSentenceTransformerEmbedder:
         SentenceTransformerEmbedder.from_option("")
         mock_st.assert_called_once_with("all-MiniLM-L6-v2")
 
+    def test_a_model_of_a_tree_is_not_downloaded(self, mock_st: MagicMock) -> None:
+        """A tree then chose what the machine downloads and loads."""
+        SentenceTransformerEmbedder.from_option("org/name", local_only=True)
+        mock_st.assert_called_once_with("org/name", local_files_only=True)
+
+    def test_the_error_says_how_to_get_that_model(self, mock_st: MagicMock) -> None:
+        """transformers raises OSError for a model that is not on the disk."""
+        mock_st.side_effect = OSError("not in the cached files")
+        with pytest.raises(RuntimeError) as failure:
+            SentenceTransformerEmbedder.from_option("org/name", local_only=True)
+        assert str(failure.value) == (
+            "The st backend cannot load 'org/name' from the files on this "
+            "machine. ish does not download a model that only a config file in "
+            "the tree names. To download it, run ish once with "
+            "'--model org/name'."
+        )
+
+    def test_a_failure_of_a_model_of_the_user_stays(self, mock_st: MagicMock) -> None:
+        mock_st.side_effect = OSError("no space left on the disk")
+        with pytest.raises(OSError, match="no space left"):
+            SentenceTransformerEmbedder.from_option("org/name")
+
     def test_embed_empty(self, mock_st: MagicMock) -> None:
         """Confirm empty input returns empty output without calling the model."""
         embedder = SentenceTransformerEmbedder()
