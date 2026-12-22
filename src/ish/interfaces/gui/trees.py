@@ -17,6 +17,7 @@ holds.
 """
 
 import asyncio
+import functools
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -235,6 +236,22 @@ class Read:
     keepers: tuple[tuple[Path, Path | None], ...] = ()
     seen: tuple = ()
     own: bool = False
+
+
+def anchored(method):
+    """Run the async handler *method* in the slot of the anchor of the window.
+
+    A click comes from an element that the handler can delete, such as a
+    row or a dialog, and the handler draws after an await. A slot of a
+    deleted element raises there. The anchor stays for as long as the page.
+    """
+
+    @functools.wraps(method)
+    async def run(self, *arguments, **options):
+        with self.home.anchor:
+            return await method(self, *arguments, **options)
+
+    return run
 
 
 class TreesView:
@@ -580,10 +597,10 @@ class TreesView:
         name = tree.name or str(tree)
         with (
             ui.row()
-            .classes("w-full items-center no-wrap gap-4 px-5 py-4")
+            .classes("w-full items-center gap-x-4 gap-y-2 px-5 py-4")
             .mark("tree-row")
         ):
-            with ui.column().classes("grow gap-0 min-w-0"):
+            with ui.column().classes("grow gap-0 min-w-0 ish-tree-main"):
                 with ui.row().classes("items-center no-wrap gap-2 min-w-0"):
                     if open_now:
                         ui.label(name).classes("ish-tree-name ish-line")
@@ -615,40 +632,47 @@ class TreesView:
                     )
                 elif fresh.detail:
                     ui.label(fresh.detail).classes("ish-muted text-sm ish-wrap")
-            # A folder that is gone has nothing to keep current.
-            # A folder that is gone has nothing to keep current.
-            if not fresh.gone:
-                ui.switch(
-                    "Keep current",
-                    value=kept,
-                    on_change=lambda e, t=tree: self.keep(t, e.value),
-                ).props(f'aria-label="Keep {name} current"').classes("shrink-0").mark(
-                    "keep"
-                )
-            with (
-                ui.button(icon="more_horiz")
-                .props(f'flat dense round aria-label="More for {name}"')
-                .tooltip("More")
-                .mark("tree-menu")
-            ):
-                with ui.menu():
-                    if not open_now and not fresh.gone:
+            # The actions stay together, so a narrow row wraps them as one.
+            with ui.row().classes("items-center no-wrap gap-2 shrink-0"):
+                # A folder that is gone has nothing to keep current.
+                if not fresh.gone:
+                    ui.switch(
+                        "Keep current",
+                        value=kept,
+                        on_change=lambda e, t=tree: self.keep(t, e.value),
+                    ).props(f'aria-label="Keep {name} current"').classes(
+                        "shrink-0"
+                    ).mark("keep")
+                if not open_now and not fresh.gone:
+                    ui.button(
+                        "Open", on_click=lambda t=tree: self.home.open_tree(t)
+                    ).props(
+                        f'no-caps outline dense aria-label="Open the tree {name}"'
+                    ).classes("shrink-0 ish-local").mark("open-button")
+                with (
+                    ui.button(icon="more_horiz")
+                    .props(f'flat dense round aria-label="More for {name}"')
+                    .tooltip("More")
+                    .mark("tree-menu")
+                ):
+                    with ui.menu():
+                        if not open_now and not fresh.gone:
+                            ui.menu_item(
+                                "Open", on_click=lambda t=tree: self.home.open_tree(t)
+                            ).mark("tree-open")
+                        if not fresh.gone:
+                            ui.menu_item(
+                                "Refresh", on_click=lambda t=tree: self.build_index(t)
+                            ).mark("tree-refresh")
                         ui.menu_item(
-                            "Open", on_click=lambda t=tree: self.home.open_tree(t)
-                        ).mark("tree-open")
-                    if not fresh.gone:
-                        ui.menu_item(
-                            "Refresh", on_click=lambda t=tree: self.build_index(t)
-                        ).mark("tree-refresh")
-                    ui.menu_item(
-                        "Remove from the list",
-                        on_click=lambda t=tree: self.remove_tree(t),
-                    ).mark("tree-forget")
-                    if own:
-                        ui.menu_item(
-                            "Delete the index...",
-                            on_click=lambda t=tree: self.ask_delete(t),
-                        ).mark("tree-delete")
+                            "Remove from the list",
+                            on_click=lambda t=tree: self.remove_tree(t),
+                        ).mark("tree-forget")
+                        if own:
+                            ui.menu_item(
+                                "Delete the index...",
+                                on_click=lambda t=tree: self.ask_delete(t),
+                            ).mark("tree-delete")
 
     def _say(self, text: str, **options: Any) -> None:
         """Show *text* as a notice that no redraw of a row can cancel.
@@ -662,6 +686,7 @@ class TreesView:
         with self._dialogs:
             ui.notify(text, **options)
 
+    @anchored
     async def remove_tree(self, tree: Path) -> None:
         """Take *tree* from the list of trees, and leave its index and its folder.
 
@@ -698,6 +723,7 @@ class TreesView:
         else:
             self._say(f"Removed {name} from the list.")
 
+    @anchored
     async def ask_delete(self, tree: Path) -> None:
         """Ask whether to delete the index of *tree*, in a dialog.
 
@@ -770,6 +796,7 @@ class TreesView:
             "Stop that server first."
         )
 
+    @anchored
     async def delete_index(self, tree: Path, *, shown: Path | None = None) -> None:
         """Delete the index of *tree* alone, and show the tree as having none.
 
@@ -881,6 +908,7 @@ class TreesView:
             if status.get("missing"):
                 ui.label(str(status["missing"])).classes("ish-muted text-sm ish-wrap")
 
+    @anchored
     async def keep(self, tree: Path, on: bool) -> None:
         """Keep *tree* current with ish serve, or stop keeping it."""
         if on:
@@ -912,6 +940,7 @@ class TreesView:
 
         return report
 
+    @anchored
     async def build_index(self, tree: Path) -> None:
         """Build or refresh the index of *tree*, as the Refresh of the window does.
 
@@ -1029,6 +1058,7 @@ class TreesView:
         if self._behind is behind:
             self._behind = None
 
+    @anchored
     async def refresh(self) -> None:
         """Bring the index of the open tree up to date again, and show what it holds.
 
@@ -1271,6 +1301,7 @@ class TreesView:
             self._status, self._keepers = {}, None
             self.render_rows()
 
+    @anchored
     async def _open_typed(self) -> None:
         """Open the tree whose path the person typed."""
         typed = (self.tree_path.value or "").strip()
@@ -1278,6 +1309,7 @@ class TreesView:
             self.add_dialog.close()
             await self.home.open_tree(Path(typed).expanduser())
 
+    @anchored
     async def browse(self) -> None:
         """Choose a tree with the folder picker of the system, and open it."""
         chosen = await self._choose_folder(self.home.session.path)

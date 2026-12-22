@@ -88,6 +88,10 @@ class Home(Protocol):
     # The text of a partial answer, which each local search shows.
     note: str | None
     indexer: DaemonWorker
+    # An element that stays for as long as the page. A handler that
+    # awaits, then draws, runs `with home.anchor:`, so the slot it draws
+    # in survives the redraw of the element that took the click.
+    anchor: Any
     # The lock of a switch of trees. Hold it while a call depends on which
     # tree is open, such as the delete of an index.
     switching: asyncio.Lock

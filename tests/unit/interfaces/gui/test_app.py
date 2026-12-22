@@ -6091,3 +6091,224 @@ class TestRemoveATree:
             assert other.forgotten == 0
 
         simulate(FakeSession(), test, tmp_path, open_session=lambda _tree: other)
+
+
+def watching(window: app.Window) -> list[object]:
+    """Record the element whose slot holds each start of a refresh behind the window."""
+    where: list[object] = []
+    real = window.trees_view.refresh_behind
+
+    def spy():
+        where.append(ui.context.slot.parent)
+        return real()
+
+    window.trees_view.refresh_behind = spy
+    return where
+
+
+class TestAnOpenButtonOnEachRow:
+    """A row of a tree that is not open offers Open, and the click answers."""
+
+    def opener(self, made: list[Path]):
+        def open_session(tree: Path) -> FakeSession:
+            if tree.name == "broken":
+                raise RuntimeError("locked")
+            made.append(tree)
+            session = FakeSession([chunk("other")])
+            session.path = tree
+            return session
+
+        return open_session
+
+    def other(self, tmp_path: Path, name: str = "other") -> Path:
+        tree = tmp_path / name
+        tree.mkdir()
+        gui_state.save(
+            tmp_path / "state" / "gui.json", gui_state.State(trees=[str(tree)])
+        )
+        return tree
+
+    def clicking(self, tmp_path: Path, marker: str, label: str) -> None:
+        """Click the real control *marker*, and check that the window is whole after.
+
+        The window must say it is ready, show what the new tree holds, and
+        search the new tree. A switch that stops at "Opening the index..."
+        passes a check of the path of the session alone.
+        """
+        other = self.other(tmp_path)
+        made: list[Path] = []
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            window.tabs.set_value("trees")
+            await window.trees_view.show_trees()
+            if label:
+                labels_ = [
+                    e.props["aria-label"] for e in user.find(marker=marker).elements
+                ]
+                assert labels_ == [label]
+            where = watching(window)
+            user.find(marker=marker).click()
+            await until(lambda: window.session.path == other, "never opened")
+            await until(lambda: window._ready and window.listed, "never listed")
+            assert window._ready
+            assert not window.status.text.startswith("Opening")
+            # The switch draws in the slot of the anchor, which no redraw of
+            # the row deletes. A slot of the row itself can go with the row.
+            assert where == [window.anchor]
+            await typed(window, "oth", "other")
+            # The pill moves to the new tree, which has no button now.
+            await window.trees_view.show_trees()
+            await user.should_not_see(marker="open-button", retries=1)
+
+        simulate(FakeSession(), test, tmp_path, open_session=self.opener(made))
+
+    def test_the_button_opens_the_tree(self, tmp_path: Path) -> None:
+        self.clicking(tmp_path, "open-button", "Open the tree other")
+
+    def test_the_name_opens_the_tree(self, tmp_path: Path) -> None:
+        self.clicking(tmp_path, "recent-tree", "Open other")
+
+    def test_the_menu_opens_the_tree(self, tmp_path: Path) -> None:
+        self.clicking(tmp_path, "tree-open", "")
+
+    def test_the_delete_of_the_open_tree_during_its_refresh_leaves_a_whole_window(
+        self, tmp_path: Path
+    ) -> None:
+        session = FakeSession()
+        hold = session.refresh_hold = threading.Event()
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            window.tabs.set_value("trees")
+            await window.trees_view.show_trees()
+            assert session.refreshing
+            user.find(marker="tree-delete").click()
+            await user.should_see("Delete the index of tree?")
+            where = watching(window)
+            user.find(marker="index-confirm").click()
+            threading.Timer(0.3, hold.set).start()
+            await until(lambda: session.forgotten == 1, "the index never went")
+            await until(lambda: window._ready and window.listed, "never listed")
+            assert not window.status.text.startswith("Opening")
+            await user.should_see("No index yet", marker="fresh")
+            assert window.session is session
+            assert where == [window.anchor]
+
+        simulate(session, test, tmp_path)
+
+    def test_the_open_row_has_no_button(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            window.tabs.set_value("trees")
+            await window.trees_view.show_trees()
+            await user.should_see("open", marker="tree-row")
+            await user.should_not_see(marker="open-button", retries=1)
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_a_folder_that_is_gone_has_no_button(self, tmp_path: Path) -> None:
+        gui_state.save(
+            tmp_path / "state" / "gui.json",
+            gui_state.State(trees=[str(tmp_path / "gone")]),
+        )
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            window.tabs.set_value("trees")
+            await window.trees_view.show_trees()
+            await user.should_see("Folder is gone", marker="fresh")
+            await user.should_not_see(marker="open-button", retries=1)
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_the_status_line_says_opening_while_the_indexer_is_busy(
+        self, tmp_path: Path
+    ) -> None:
+        other = self.other(tmp_path)
+        made: list[Path] = []
+        hold = threading.Event()
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            loop = asyncio.get_running_loop()
+            seen: list[str] = []
+
+            async def watch() -> None:
+                while not hold.is_set():
+                    seen.append(window.status.text)
+                    await asyncio.sleep(0.01)
+
+            watching = asyncio.ensure_future(watch())
+            busy = asyncio.ensure_future(
+                window.indexer.submit(loop, hold.wait, THREAD_SECONDS)
+            )
+            # The thread of the indexer stays busy for a moment.
+            threading.Timer(0.3, hold.set).start()
+            with user:
+                await window.open_tree(other)
+            await busy
+            await watching
+            # The session of the new tree waited behind the busy thread.
+            assert "Opening other..." in seen
+            assert made == [other]
+            assert window.session.path == other
+            assert window.status.text != "Opening other..."
+
+        simulate(FakeSession(), test, tmp_path, open_session=self.opener(made))
+
+    def test_a_switch_that_fails_shows_the_text_from_before(
+        self, tmp_path: Path
+    ) -> None:
+        broken = tmp_path / "broken"
+        broken.mkdir()
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            before = window.status.text
+            with user:
+                await window.open_tree(broken)
+            assert window.status.text == before
+            assert window.session.path == Path("/tree")
+
+        simulate(FakeSession(), test, tmp_path, open_session=self.opener([]))
+
+    def test_a_later_switch_replaces_the_text_of_an_earlier_one(
+        self, tmp_path: Path
+    ) -> None:
+        first = tmp_path / "first"
+        second = tmp_path / "second"
+        first.mkdir()
+        second.mkdir()
+        made: list[Path] = []
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            async with window.switching:
+                one = asyncio.ensure_future(window.open_tree(first))
+                await asyncio.sleep(0.02)
+                two = asyncio.ensure_future(window.open_tree(second))
+                await asyncio.sleep(0.02)
+                assert window.status.text == "Opening second..."
+            # The earlier switch gives way, and leaves the later text.
+            await one
+            two.cancel()
+            assert window.status.text == "Opening second..."
+            assert first not in made
+
+        simulate(FakeSession(), test, tmp_path, open_session=self.opener(made))
+
+    def test_the_tree_that_is_open_already_says_nothing_new(
+        self, tmp_path: Path
+    ) -> None:
+        session = FakeSession()
+        session.path = tmp_path
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            before = window.status.text
+            with user:
+                await window.open_tree(tmp_path)
+            assert window.status.text == before
+
+        simulate(session, test, tmp_path)

@@ -701,7 +701,8 @@ body .q-field__native::placeholder, body .q-field__input::placeholder {{
 .ish-card.ish-list {{ padding: 0; }}
 .ish-tree-row {{ border-top: 1px solid var(--ish-divider); }}
 .ish-tree-row .q-toggle__inner--truthy {{ color: var(--ish-text); }}
-.ish-fresh {{ width: 260px; flex: 0 0 auto; }}
+.ish-fresh {{ width: 260px; max-width: 100%; flex: 0 1 auto; }}
+.ish-tree-main {{ flex: 1 1 14rem; }}
 /* The name of a tree: a button the keyboard reaches, in the size of a title. */
 .q-btn.ish-tree-name, .ish-tree-name {{
   font-size: 1.125rem; font-weight: 600; padding: 0; min-height: 0;
