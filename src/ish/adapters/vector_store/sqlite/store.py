@@ -33,6 +33,7 @@ import array
 import json
 import logging
 import math
+import os
 import re
 import sqlite3
 import threading
@@ -120,6 +121,17 @@ gave up with nothing to act on.
 """
 
 
+def read_only(index_path: Path) -> sqlite3.Connection:
+    """Open the index file at *index_path* read-only, whatever its name holds.
+
+    The file name carries the name of the tree. A ``#``, ``?``, or ``%``
+    in it ends or changes a URI that is written by hand, so quote the
+    path as a URI. Write nothing, and create no file.
+    """
+    uri = Path(os.path.abspath(index_path)).as_uri()
+    return sqlite3.connect(f"{uri}?mode=ro", uri=True)
+
+
 def _referenced_by(index_path: Path) -> set[str] | None:
     """Return the content hashes the index at *index_path* references.
 
@@ -129,7 +141,7 @@ def _referenced_by(index_path: Path) -> set[str] | None:
     if not index_path.exists():
         return set()
     try:
-        db = sqlite3.connect(f"file:{index_path}?mode=ro", uri=True)
+        db = read_only(index_path)
     except sqlite3.Error:
         return None
     try:
@@ -149,7 +161,7 @@ def count_chunks(index_path: Path) -> int:
     write nothing, so an index run that holds the file does not wait
     for this call. Raise ``sqlite3.Error`` for a file that cannot be read.
     """
-    db = sqlite3.connect(f"file:{index_path}?mode=ro", uri=True)
+    db = read_only(index_path)
     try:
         return int(db.execute("SELECT COUNT(*) FROM chunks").fetchone()[0])
     finally:
@@ -541,7 +553,7 @@ class SqliteVectorStore:
         tree, and a file that is not an index names nothing.
         """
         try:
-            db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+            db = read_only(db_path)
         except sqlite3.Error:
             return {}
         try:
@@ -565,7 +577,7 @@ class SqliteVectorStore:
         if not db_path.exists():
             return None
         try:
-            db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+            db = read_only(db_path)
         except sqlite3.Error:
             return None
         try:

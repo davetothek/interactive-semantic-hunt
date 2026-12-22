@@ -98,6 +98,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   a search that finds nothing. A delete of the index of the open tree
   during its refresh ended the same way. A switch that fails puts back
   the text of the status line before it says why.
+- The Trees view and `ish --forget` work for a folder whose name holds
+  `#`, `?`, or `%`. They failed with "no such table: chunks", and could
+  leave an empty file in the index directory.
 
 ## 0.23.0 - 2026-12-22
 

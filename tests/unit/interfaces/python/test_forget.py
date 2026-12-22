@@ -317,6 +317,18 @@ class TestForgetIndex:
         }
         assert {name: stores[name].stat().st_mtime_ns for name in kept} == kept
 
+    def test_a_tree_named_with_uri_characters_counts_and_forgets(
+        self, tmp_path
+    ) -> None:
+        """The file name of the index carries the name of the tree."""
+        layers = (("odd#name?x%20y", ["c1", "c2"]),)
+        settings, stores, _shared = self._repo_with_two_trees(tmp_path, layout=layers)
+        odd = Ish(tmp_path / "repo" / "odd#name?x%20y", settings=settings)
+        assert odd.index_exists(odd.path)
+        assert odd.own_chunks() == 2
+        assert list(odd.forget_own()) == [odd.path]
+        assert not stores["odd#name?x%20y"].exists()
+
     def test_an_unknown_tree_is_an_error(self, tmp_path) -> None:
 
         settings = replace(Settings(), cache_dir=str(tmp_path / "idx"))

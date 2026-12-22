@@ -1396,3 +1396,37 @@ class TestForgetStamps:
     def test_nothing_to_forget_writes_nothing(self, store) -> None:
         store.forget_stamps([])
         assert store.file_stamps() == {}
+
+
+class TestAReadOnlyOpenQuotesTheName:
+    """A tree named with #, ?, or % gave an index file whose URI broke."""
+
+    NAME = "odd#name?x%20y.db"
+
+    def built(self, tmp_path: Path) -> Path:
+        path = tmp_path / "index" / self.NAME
+        store = SqliteVectorStore(
+            path, model_id="model-a", root=tmp_path / "odd#tree", ranker=rank
+        )
+        store.add_vectors({"h1": [1.0, 0.0]})
+        store.set_file(Path("a.py"), STAMP, [(make_chunk("alpha"), "h1")])
+        store.close()
+        return path
+
+    def test_each_read_finds_the_index(self, tmp_path: Path) -> None:
+        from ish.adapters.vector_store.sqlite import count_chunks
+
+        path = self.built(tmp_path)
+        assert count_chunks(path) == 1
+        assert SqliteVectorStore.read_root(path) == tmp_path / "odd#tree"
+        assert SqliteVectorStore.read_identity(path)["root"] == tmp_path / "odd#tree"
+        assert SqliteVectorStore.read_stamp(path, Path("a.py")) == STAMP
+
+    def test_a_read_creates_no_file(self, tmp_path: Path) -> None:
+        from ish.adapters.vector_store.sqlite import count_chunks
+
+        index = tmp_path / "index"
+        index.mkdir()
+        with pytest.raises(sqlite3.Error):
+            count_chunks(index / self.NAME)
+        assert list(index.iterdir()) == []
