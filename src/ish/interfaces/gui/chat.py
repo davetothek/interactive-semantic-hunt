@@ -668,6 +668,10 @@ class ChatView:
         # starts no second one, and the chat each read is for.
         self._kept_reading: set[tuple[str, int, int]] = set()
         self._kept_round = 0
+        # One thread reads the sources of a kept chat in turn, because a
+        # server embeds a query for each read. It is not the thread of the
+        # lists, so an Open and the filter lists never wait behind a read.
+        self._reader = DaemonWorker("ish-gui-kept")
         # The loop of the window, which a title from its thread goes to.
         self._loop: asyncio.AbstractEventLoop | None = None
         # Whether each side panel shows, by the option that keeps it, with
@@ -1628,7 +1632,16 @@ class ChatView:
             # The config file keeps the choice: a look at one source
             # changes no choice.
             self.show_panel(SOURCES, True)
+        # A click on a source whose read failed reads it again. A redraw
+        # of the panel alone starts no read, so no failure loops.
+        key = shown.sources[index].key
+        failed = self._kept_texts.get(key)
+        retried = failed is not None and failed.retry
+        if retried:
+            del self._kept_texts[key]
         if (self.panel_turn, self.selected) == (number, index):
+            if retried:
+                self._show_sources()
             return
         self.panel_turn, self.selected = number, index
         self._show_sources()
@@ -1717,6 +1730,8 @@ class ChatView:
                     "kept-note"
                 )
                 if listed.key not in self._kept_reading:
+                    # A click goes ahead of the reads that wait: the reads
+                    # ahead queue one at a time behind the one that runs.
                     self._kept_reading.add(listed.key)
                     background_tasks.create(self._read_kept(listed, shown))
                 return
@@ -1749,34 +1764,58 @@ class ChatView:
             "outline no-caps dense"
         ).classes("self-start").mark("open-source")
 
-    async def _read_kept(self, listed: Listed, shown: Shown) -> None:
-        """Read a source of a kept chat on the thread of the lists, once a chat.
+    async def _read_kept(self, listed: Listed, shown: Shown) -> KeptText | None:
+        """Read a source of a kept chat on the reader thread, once a chat.
 
         The read is a file of a tree, or a call to a server, so it runs
         off the loop of the window, once for each source while it runs.
+        The caller marks the source in ``_kept_reading`` before it calls.
         Keep what it gave while the chat shows, and draw the panel again
-        while a card of that source is selected. A read for a chat that
-        is gone keeps nothing.
+        only while the card of that source is selected. A read for a chat
+        that is gone keeps nothing, and gives None.
         """
         loop = asyncio.get_running_loop()
         round_ = self._kept_round
         try:
-            found = await self.home.lister.submit(
+            found = await self._reader.submit(
                 loop, read_kept, self.home.source, listed.chunk, shown.since
             )
         except Exception as exc:
             log.warning("Cannot read %s again: %s", listed.place, exc)
             found = KeptText(
-                f"Cannot read the source: {exc}", NOT_READ_AGAIN, False, listed.chunk
+                f"Cannot read the source: {exc}",
+                NOT_READ_AGAIN,
+                False,
+                listed.chunk,
+                retry=True,
             )
         if round_ != self._kept_round:
-            return
+            return None
         self._kept_reading.discard(listed.key)
         self._kept_texts[listed.key] = found
         current, index = self._turn(self.panel_turn), self.selected
         marked = None if current is None or index is None else current.sources[index]
         if marked is not None and marked.key == listed.key:
             self._show_sources()
+        return found
+
+    async def _read_ahead(self, round_: int) -> None:
+        """Read each source of the kept chat that shows, the newest turn first.
+
+        Read one source at a time, each source once. Stop when the chat
+        changes, or when the server did not answer: a click on a source
+        tries again.
+        """
+        for shown in reversed(self.turns):
+            for listed in shown.sources:
+                if round_ != self._kept_round:
+                    return
+                if listed.key in self._kept_texts or listed.key in self._kept_reading:
+                    continue
+                self._kept_reading.add(listed.key)
+                found = await self._read_kept(listed, shown)
+                if found is None or found.down:
+                    return
 
     # ------------------------------------------------------------------
     # A quote of an answer
@@ -1869,6 +1908,7 @@ class ChatView:
         self._show_head()
         self._draw_chats()
         self.follow(always=True)
+        background_tasks.create(self._read_ahead(self._kept_round))
 
     def new_chat(self) -> None:
         """Forget the chat so far, and clear its messages and its sources."""

@@ -2396,6 +2396,42 @@ class TestAKeptSourceIsReadOffTheLoopOnce:
 
         run(body)
 
+    def test_marking_the_source_whose_read_failed_reads_it_again(self) -> None:
+        """A failed read stayed stored, so no mark read the source again."""
+        from types import SimpleNamespace
+
+        session = Session()
+        answers = [
+            Reread(None, "The server did not answer: x", down=True),
+            Reread("# Watchdog\n", changed=50.0),
+        ]
+        reads: list[int] = []
+
+        def reread(chunk: Chunk) -> Reread:
+            reads.append(1)
+            return answers[min(len(reads), 2) - 1]
+
+        session.reread = reread  # type: ignore[method-assign]
+
+        async def body() -> None:
+            app = ChatApp(session, resumed=self.KEPT)
+            async with app.run_test(size=(120, 40)) as pilot:
+                await kept_read(app, pilot)
+                (chunk,) = app._kept
+                assert app._kept[chunk] is not None and app._kept[chunk].retry
+                # A redraw of the preview alone starts no read.
+                app.redraw_preview()
+                await pilot.pause()
+                assert len(reads) == 1
+                # Marking the source again reads it again.
+                app.on_option_list_option_highlighted(
+                    SimpleNamespace(option_index=app._sources.index(chunk))  # type: ignore[arg-type]
+                )
+                await _until(lambda: len(reads) == 2 and app._kept[chunk] is not None)
+                assert app._kept[chunk].read  # type: ignore[union-attr]
+
+        run(body)
+
     def test_a_read_after_a_new_chat_is_dropped(self) -> None:
         session = Session()
         self._counted(session, Reread("# Watchdog\n"))

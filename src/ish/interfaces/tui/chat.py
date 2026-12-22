@@ -1266,6 +1266,11 @@ class ChatApp(Framed[None]):
         """Show the text of the marked source below the list."""
         chunk = self._marked(event.option_index)
         if chunk is not None:
+            # Marking a source whose read failed reads it again. A redraw
+            # of the preview alone starts no read, so no failure loops.
+            failed = self._kept.get(chunk)
+            if failed is not None and failed.retry and chunk not in self._reading:
+                self._kept[chunk] = None
             self.show_source(chunk)
 
     def _marked(self, index: int | None) -> Chunk | None:
@@ -1329,7 +1334,11 @@ class ChatApp(Framed[None]):
             )
         except Exception as exc:
             found = KeptText(
-                f"Cannot read the source: {exc}", NOT_READ_AGAIN, False, chunk
+                f"Cannot read the source: {exc}",
+                NOT_READ_AGAIN,
+                False,
+                chunk,
+                retry=True,
             )
         if round_ != self._kept_round or chunk not in self._kept:
             return

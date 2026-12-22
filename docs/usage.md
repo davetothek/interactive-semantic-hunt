@@ -1507,8 +1507,11 @@ a citation chip shows the sources while they are hidden. `?` outside the
 question shows the keys of Chat.
 
 A kept chat keeps where each source is, not its text. When you open a
-kept chat, a click on a source reads its lines again: from the file for
-a tree of this machine, and from the server for a tree of a server. A
+kept chat, ish reads the lines of its sources again in the background,
+the newest answer first and one at a time: from the file for a tree of
+this machine, and from the server for a tree of a server. A click on a
+source that is not read yet reads it first. When the server does not
+answer, the reads stop, and a click tries again. A
 line above the text says so. When the file changed after the chat
 began, the line says that the text may have changed since the answer.
 A fork began when the chat it comes from began. A tree on a server

@@ -555,6 +555,11 @@ class TestASourceOfAKeptChat:
         found = read_kept(session, kept_chunk(StoredSource("a.md", 1, 1)), since=0.0)
         assert not found.changed
 
+    def test_a_server_that_did_not_answer_is_down(self) -> None:
+        session = Rereading(Reread(None, "The server did not answer: x", down=True))
+        found = read_kept(session, kept_chunk(StoredSource("a.py", 1, 1)), since=0.0)
+        assert found.down
+
     def test_lines_that_cannot_be_read_say_why(self) -> None:
         session = Rereading(Reread(None, "a.py is gone from the tree."))
         chunk = kept_chunk(StoredSource("a.py", 1, 1))

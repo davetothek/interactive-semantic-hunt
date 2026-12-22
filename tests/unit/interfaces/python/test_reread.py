@@ -125,6 +125,8 @@ class TestRemoteIshAsksTheServer:
         assert again.reason == (
             "The server holds no lines 4-9 of specs/docs/clock.adoc now."
         )
+        # The server answered, so the next read waits for no failure.
+        assert not again.down
 
     def test_a_server_that_fails_says_why(
         self, monkeypatch: pytest.MonkeyPatch
@@ -134,6 +136,8 @@ class TestRemoteIshAsksTheServer:
         again = session.reread(_named(SECTION.path, 4, 9))
         assert again.text is None
         assert again.reason == "The server did not answer: 401: run ish remote login"
+        # The window stops its reads ahead on this failure.
+        assert again.down
         # The name of the file is the query when the source has no name.
         assert server.calls[0][0] == "clock.adoc"
 

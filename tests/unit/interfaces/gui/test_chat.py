@@ -637,7 +637,7 @@ class TestAKeptSourceIsReadOffTheLoopOnce:
 
         simulate(session, opened, tmp_path)
 
-    def test_the_read_runs_on_the_thread_of_the_lists_and_once(
+    def test_the_read_runs_on_a_thread_of_its_own_and_once(
         self, tmp_path: Path
     ) -> None:
         session = FakeSession()
@@ -646,11 +646,11 @@ class TestAKeptSourceIsReadOffTheLoopOnce:
         async def test(user: User, window: app.Window) -> None:
             view = window.chat_view
             await user.should_see(READ_AGAIN, marker="kept-note")
-            assert threads == ["ish-gui-filters"]
+            assert threads == ["ish-gui-kept"]
             with user:
                 view._show_sources()
             await user.should_see(READ_AGAIN, marker="kept-note")
-            assert threads == ["ish-gui-filters"]
+            assert threads == ["ish-gui-kept"]
             # A new chat reads each source again.
             with user:
                 view.new_chat()
@@ -747,9 +747,269 @@ class TestAReadInProgressIsNotStartedAgain:
             go.set()
             # The thread runs one job at a time, so a job after the read
             # ends after it, and the read hands its result to the loop.
-            await window.lister.submit(asyncio.get_running_loop(), lambda: None)
+            await view._reader.submit(asyncio.get_running_loop(), lambda: None)
             await asyncio.sleep(0)
             assert view._kept_texts == {} and view._kept_reading == set()
+
+        simulate(session, test, tmp_path)
+
+
+class TestTheSourcesOfAKeptChatReadInTheBackground:
+    """A click on a source of a kept chat waited for its read.
+
+    A kept chat opens, and its sources read again at once, the newest turn
+    first and one at a time, because a server embeds a query for each read.
+    """
+
+    @staticmethod
+    def _turn(question: str, *names: str) -> StoredTurn:
+        return StoredTurn(
+            question,
+            f"# {question}\n\nIt is [^1].\n",
+            "It is.",
+            tuple(StoredSource(f"/tree/{n}.py", 1, 2, n) for n in names),
+        )
+
+    def _chat(self) -> StoredChat:
+        return StoredChat(
+            "c1",
+            "/tree",
+            100.0,
+            200.0,
+            (
+                self._turn("old?", "old1", "old2", "shared"),
+                self._turn("new?", "new1", "shared", "new2"),
+            ),
+        )
+
+    @staticmethod
+    def _recorded(
+        session: FakeSession,
+        *,
+        hold: threading.Event | None = None,
+        again: Reread | None = None,
+    ) -> list[str]:
+        """Record the name of each source the session reads, in order."""
+        order: list[str] = []
+        inside = [0]
+        widest = [0]
+
+        def reread(chunk: Chunk) -> Reread:
+            inside[0] += 1
+            widest[0] = max(widest[0], inside[0])
+            order.append(chunk.path.stem)
+            if hold is not None and len(order) == 1:
+                hold.wait(5)
+            inside[0] -= 1
+            return again or Reread("def x():\n", changed=50.0)
+
+        session.reread = reread  # type: ignore[method-assign]
+        session.widest = widest  # type: ignore[attr-defined]
+        return order
+
+    @staticmethod
+    async def _until(done: Any) -> None:
+        for _ in range(250):
+            if done():
+                return
+            await asyncio.sleep(0.02)
+        raise AssertionError("the reads did not finish")
+
+    def test_each_source_reads_once_the_newest_turn_first_one_at_a_time(
+        self, tmp_path: Path
+    ) -> None:
+        session = FakeSession()
+        order = self._recorded(session)
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            with user:
+                view.resume(self._chat())
+            await self._until(lambda: len(view._kept_texts) == 5)
+            assert order == ["new1", "shared", "new2", "old1", "old2"]
+            assert session.widest == [1]  # type: ignore[attr-defined]
+
+        simulate(session, test, tmp_path)
+
+    def test_the_reads_never_hold_the_thread_of_the_lists(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        hold = threading.Event()
+        self._recorded(session, hold=hold)
+
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                window.chat_view.resume(self._chat())
+            # A read waits on its thread, and an Open still gets through.
+            done = await window.lister.submit(asyncio.get_running_loop(), lambda: 7)
+            assert done == 7
+            hold.set()
+
+        simulate(session, test, tmp_path)
+
+    def test_a_click_on_a_source_not_read_yet_goes_ahead(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        hold = threading.Event()
+        order = self._recorded(session, hold=hold)
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            with user:
+                view.resume(self._chat())
+            await self._until(lambda: order == ["new1"])
+            # The oldest source of the chat, while the first read runs.
+            with user:
+                view.select_source(view.turns[0].number, 1)
+            hold.set()
+            await self._until(lambda: len(view._kept_texts) == 5)
+            assert order[:3] == ["new1", "old2", "shared"]
+
+        simulate(session, test, tmp_path)
+
+    def test_a_new_chat_stops_the_reads_that_wait(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        hold = threading.Event()
+        order = self._recorded(session, hold=hold)
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            with user:
+                view.resume(self._chat())
+            await self._until(lambda: order == ["new1"])
+            with user:
+                view.new_chat()
+            hold.set()
+            await view._reader.submit(asyncio.get_running_loop(), lambda: None)
+            await asyncio.sleep(0.05)
+            assert order == ["new1"]
+            assert view._kept_texts == {} and view._kept_reading == set()
+
+        simulate(session, test, tmp_path)
+
+    def test_a_chat_opened_before_the_first_read_starts_reads_for_itself_alone(
+        self, tmp_path: Path
+    ) -> None:
+        session = FakeSession()
+        order = self._recorded(session)
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            with user:
+                view.resume(self._chat())
+                view.resume(
+                    StoredChat(
+                        "c2", "/tree", 100.0, 200.0, (self._turn("other?", "only"),)
+                    )
+                )
+            await self._until(lambda: len(view._kept_texts) == 1)
+            await asyncio.sleep(0.1)
+            # The read ahead of the first chat starts after the second chat
+            # opened, and reads nothing for the first.
+            assert order == ["only"]
+
+        simulate(session, test, tmp_path)
+
+    def test_a_server_that_does_not_answer_stops_the_reads_and_a_click_tries_again(
+        self, tmp_path: Path
+    ) -> None:
+        session = FakeSession()
+        order = self._recorded(
+            session, again=Reread(None, "The server did not answer: x", down=True)
+        )
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            with user:
+                view.resume(self._chat())
+            await self._until(lambda: len(view._kept_texts) == 1)
+            await asyncio.sleep(0.1)
+            assert order == ["new1"]
+            with user:
+                view.select_source(view.turns[1].number, 2)
+            await self._until(lambda: len(order) == 2)
+            assert order == ["new1", "new2"]
+
+        simulate(session, test, tmp_path)
+
+    def test_a_click_on_the_source_whose_read_failed_reads_it_again(
+        self, tmp_path: Path
+    ) -> None:
+        """A failed read stayed stored, so no click read the source again."""
+        session = FakeSession()
+        down = Reread(None, "The server did not answer: x", down=True)
+        answers = [down, Reread("def x():\n", changed=50.0)]
+        order: list[str] = []
+
+        def reread(chunk: Chunk) -> Reread:
+            order.append(chunk.path.stem)
+            return answers[min(len(order), 2) - 1]
+
+        session.reread = reread  # type: ignore[method-assign]
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            with user:
+                view.resume(self._chat())
+            await self._until(lambda: len(view._kept_texts) == 1)
+            # A redraw of the panel alone starts no read.
+            with user:
+                view._show_sources()
+            await asyncio.sleep(0.1)
+            assert order == ["new1"]
+            # A click on the same source reads it again, and it shows.
+            with user:
+                view.select_source(view.turns[1].number, 0)
+            await user.should_see(READ_AGAIN, marker="kept-note")
+            assert order == ["new1", "new1"]
+            # Another click on a source that read keeps what it read.
+            with user:
+                view.select_source(view.turns[1].number, 0)
+            await asyncio.sleep(0.1)
+            assert order == ["new1", "new1"]
+
+        simulate(session, test, tmp_path)
+
+    def test_a_source_that_fails_again_shows_the_failure_again(
+        self, tmp_path: Path
+    ) -> None:
+        session = FakeSession()
+        order = self._recorded(
+            session, again=Reread(None, "The server did not answer: y", down=True)
+        )
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            with user:
+                view.resume(self._chat())
+            await self._until(lambda: len(view._kept_texts) == 1)
+            with user:
+                view.select_source(view.turns[1].number, 0)
+            await self._until(lambda: len(order) == 2)
+            await user.should_see("The server did not answer: y", marker="kept-gone")
+            # The card is the selected one, and a click on it tries again.
+            with user:
+                view.select_source(view.turns[1].number, 0)
+            await self._until(lambda: len(order) == 3)
+            await user.should_see("The server did not answer: y", marker="kept-gone")
+
+        simulate(session, test, tmp_path)
+
+    def test_the_panel_draws_again_only_for_the_selected_card(
+        self, tmp_path: Path
+    ) -> None:
+        session = FakeSession()
+        order = self._recorded(session)
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            drawn: list[int] = []
+            draw = view._show_sources
+            view._show_sources = lambda: (drawn.append(1), draw())[1]  # type: ignore[method-assign]
+            with user:
+                view.resume(self._chat())
+            first = len(drawn)
+            await self._until(lambda: len(view._kept_texts) == 5)
+            assert len(order) == 5
+            assert len(drawn) == first
 
         simulate(session, test, tmp_path)
 

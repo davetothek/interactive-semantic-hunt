@@ -8,6 +8,14 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Changed
+
+- Chat reads the sources of a kept chat again in the background when the
+  chat opens, the newest answer first and one at a time, so a click on a
+  source shows its lines at once. A click on a source that is not read yet
+  goes first. A new chat or another chat stops the reads that wait. When
+  the server does not answer, the reads stop, and a click tries again.
+
 ### Fixed
 
 - The Neovim picker opens a PDF, Word, PowerPoint, or Excel result with

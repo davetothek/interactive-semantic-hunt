@@ -491,7 +491,9 @@ class KeptText:
     *text* is the lines read again, or why they cannot be read when not
     *read*. *changed* says the file changed after the chat began. *chunk*
     is the source with the path that the session read, which opens, and
-    the language of its file, which colors the text.
+    the language of its file, which colors the text. *down* says the
+    server did not answer. *retry* says the read failed in a way that a new
+    try can fix, so a window reads the source again when the person marks it.
     """
 
     text: str
@@ -499,6 +501,8 @@ class KeptText:
     read: bool
     chunk: Chunk
     changed: bool = False
+    down: bool = False
+    retry: bool = False
 
 
 def kept_chunk(source: StoredSource) -> Chunk:
@@ -561,7 +565,14 @@ def read_kept(session: Session, chunk: Chunk, since: float) -> KeptText:
     """
     again = session.reread(chunk)
     if again.text is None:
-        return KeptText(again.reason, NOT_READ_AGAIN, False, chunk)
+        return KeptText(
+            again.reason,
+            NOT_READ_AGAIN,
+            False,
+            chunk,
+            down=again.down,
+            retry=again.down,
+        )
     named = replace(
         chunk,
         path=again.path or chunk.path,
