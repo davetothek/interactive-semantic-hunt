@@ -32,11 +32,18 @@ linear in its lines. ``prefetch()`` gets the files
 that the includes of several files read, one level of includes a
 request. A wrong guess costs a file that nothing reads, never a wrong
 text.
+
+A few short lines can name more text than a machine holds: attributes
+that each repeat the one before it, or files that each include the next
+one twice. So each expansion has a budget of steps and of characters. An
+expansion that spends it keeps the text it has, and leaves the rest of
+the file as written.
 """
 
 import logging
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -48,6 +55,27 @@ log = logging.getLogger(__name__)
 # Includes nest: a document includes an attribute file that includes
 # another. Stop at this depth, which also ends a file that includes itself.
 MAX_DEPTH = 8
+
+# What one expansion may cost. A step is a line that an include brings in,
+# about a microsecond. An include costs INCLUDE_STEPS more, because the
+# system resolves its path. The characters are those of the lines that the
+# includes bring in, and of the values that the attributes repeat.
+#
+# The bounds protect the time and the memory of an index run. Of 1,779
+# public AsciiDoc files, the largest expands to 76,954 lines and 3.1 million
+# characters, through 443 includes.
+MAX_STEPS = 16 * 1024 * 1024
+INCLUDE_STEPS = 100
+MAX_TEXT_CHARS = 64 * 1024 * 1024
+
+# What the expander keeps of the effects of definition files, in characters.
+# A name costs KEPT_NAME_CHARS, for its place in memory. The bound protects
+# the memory of a run over documents that each give a file other values.
+MAX_KEPT_CHARS = 256 * 1024 * 1024
+KEPT_NAME_CHARS = 128
+
+# No system opens a longer path.
+_MAX_PATH_CHARS = 4096
 
 # A line may hold a megabyte. So each pattern reads a line in one pass:
 # no part of it can start again at each character of a long run.
@@ -85,14 +113,47 @@ class NoFiles:
         """Do nothing."""
 
 
-def _resolved(path: Path) -> Path | None:
-    """Return *path* resolved, or None when it cannot be resolved.
+class _PastBudget(Exception):
+    """Say that an expansion spent its budget."""
+
+
+class _Budget:
+    """Hold the steps and the characters that one expansion may still spend.
+
+    What a text costs depends on the text alone, never on what the
+    expander keeps. An answer expands a file again and finds a chunk by
+    its lines, so both expansions stop at the same line.
+    """
+
+    def __init__(self) -> None:
+        self.steps = MAX_STEPS
+        self.chars = MAX_TEXT_CHARS
+
+    def spend(self, steps: int = 0, chars: int = 0) -> None:
+        """Take *steps* and *chars*, or raise ``_PastBudget`` when too few are left.
+
+        Call it before the work, so a text past the budget is never made.
+        """
+        self.steps -= steps
+        self.chars -= chars
+        if self.steps < 0 or self.chars < 0:
+            raise _PastBudget
+
+
+def _resolved(folder: Path, target: str, budget: _Budget) -> Path | None:
+    """Return *target* in *folder* resolved, or None when it cannot be resolved.
 
     The target of an include is any text, such as one with a NUL, or the
-    name of a link that leads to itself.
+    name of a link that leads to itself. The system looks up each step of
+    a path from the root, so a deep path costs the square of its depth.
     """
+    budget.spend(steps=INCLUDE_STEPS + len(target))
+    if len(target) > _MAX_PATH_CHARS:
+        return None
+    wanted = folder / target
+    budget.spend(steps=len(wanted.parts) ** 2 // 16)
     try:
-        return path.resolve()
+        return wanted.resolve()
     except (OSError, ValueError, RuntimeError):
         return None
 
@@ -111,22 +172,42 @@ class _Selection:
 
 @dataclass(frozen=True)
 class _Definitions:
-    """Hold what a file of definitions reads from outside, and what it defines."""
+    """Hold what a file of definitions reads from outside, and what it defines.
+
+    *steps* is what it costs to read each definition once.
+    """
 
     reads: tuple[str, ...]
     names: tuple[str, ...]
+    steps: int
+
+
+@dataclass(frozen=True)
+class _Effect:
+    """Hold the value that a file of definitions gives each name it defines.
+
+    None unsets a name. *chars* is what the values repeat of others.
+    """
+
+    values: dict[str, str | None]
+    chars: int
 
 
 @dataclass(frozen=True)
 class _File:
     """Hold what the expander keeps of one version of an included file.
 
-    A file that shows text has no *definitions*.
+    A file that shows text has no *definitions*. *markers* holds the
+    number of each line that opens or closes a tag, and *tags* the ranges
+    of lines of each tag. Hundreds of includes can each take one tag of a
+    large file, so find the tags once.
     """
 
     stamp: object
     lines: list[str]
     definitions: _Definitions | None
+    markers: set[int]
+    tags: dict[str, list[tuple[int, int]]]
 
 
 @dataclass
@@ -146,6 +227,11 @@ class _Context:
     scanned: set[Path] = field(default_factory=set)
     noted: dict[Path, None] | None = None
     fetched: set[Path] = field(default_factory=set)
+    # The effects this expansion has paid for.
+    applied: dict[tuple, _Effect] = field(default_factory=dict)
+    budget: _Budget = field(default_factory=_Budget)
+    # A hint spends a budget of its own, because it changes no text.
+    ahead: _Budget = field(default_factory=_Budget)
 
 
 class Expander:
@@ -167,12 +253,32 @@ class Expander:
         self.reader: FileReader = NoFiles()
         self._files: dict[Path, _File] = {}
         # What including a file of definitions sets, for the values it reads.
-        self._effects: dict[tuple, dict[str, str | None]] = {}
+        self._effects: dict[tuple, _Effect] = {}
+        self._kept_chars = 0
 
     def expand(self, path: Path, lines: list[str]) -> list[str]:
-        """Return the text each line of *path* stands for, one entry a line."""
+        """Return the text each line of *path* stands for, one entry a line.
+
+        Leave the lines past the budget as written. The document itself
+        may be good, and one file that it includes is not, so a reader
+        still finds the prose of the document.
+        """
         context = _Context(reading=[path.resolve()])
-        expanded = self._each(path, lines, context, depth=0)
+        expanded: list[str] = []
+        try:
+            for n in range(len(lines)):
+                expanded.append(self._line(path, lines, n, context, depth=0))
+        except _PastBudget:
+            rest = lines[len(expanded) :]
+            expanded += rest
+            log.warning(
+                "%s: the includes bring in more than %d lines or %d characters. "
+                "%d of its includes stay as written",
+                path,
+                MAX_STEPS,
+                MAX_TEXT_CHARS,
+                sum(line.startswith("include::") for line in rest),
+            )
         if context.missing:
             log.debug(
                 "%s: %d included files could not be read",
@@ -189,25 +295,31 @@ class Expander:
         for the noted files of all *paths* at once, then expand again,
         because a file got in one round can set the attribute that names
         the file of the next. Stop when a round notes no new file. Skip
-        a file of *paths* that cannot be read.
+        a file of *paths* that cannot be read. All rounds of a file share
+        one budget, and a file that spends it notes no more.
         """
-        tops: list[tuple[Path, list[str]]] = []
+        tops: list[tuple[Path, list[str], _Budget]] = []
         for path in paths:
             try:
                 raw = self.reader.read_bytes(path)
-                tops.append((path, split_lines(decode(raw, self.encodings))))
+                lines = split_lines(decode(raw, self.encodings))
             except (OSError, UnicodeDecodeError):
                 continue
+            tops.append((path, lines, _Budget()))
         fetched: set[Path] = set()
         # Each round reads one level of includes deeper, and MAX_DEPTH
         # ends the expansion in any case.
         for _ in range(MAX_DEPTH + 1):
             noted: dict[Path, None] = {}
-            for path, lines in tops:
+            for path, lines, budget in tops:
                 context = _Context(
-                    reading=[path.resolve()], noted=noted, fetched=fetched
+                    reading=[path.resolve()],
+                    noted=noted,
+                    fetched=fetched,
+                    budget=budget,
                 )
-                self._each(path, lines, context, depth=0)
+                with suppress(_PastBudget):
+                    self._each(path, lines, context, depth=0)
             fresh = [file for file in noted if file not in fetched]
             if not fresh:
                 return
@@ -236,11 +348,13 @@ class Expander:
         include = _INCLUDE.match(line.rstrip("\n"))
         if include is None:
             return line
-        target = self._substitute(include.group(1).strip(), context)
-        options = self._substitute(include.group(2), context)
+        known, budget = context.attributes.get, context.budget
+        target = _substitute(include.group(1).strip(), known, budget)
+        options = _substitute(include.group(2), known, budget)
         if "{" in target:
             return line
-        file = _resolved(path.parent / target)
+        budget.spend(steps=len(options))
+        file = _resolved(path.parent, target, budget)
         if file is None or depth >= MAX_DEPTH or file in context.reading:
             return line
         # Scan each file once. A target whose attribute an included file
@@ -264,7 +378,7 @@ class Expander:
             return ""
         context.reading.append(file)
         try:
-            chosen = _select(found.lines, selection)
+            chosen = _select(found, selection, budget)
             text = "".join(self._each(file, chosen, context, depth + 1))
         finally:
             context.reading.pop()
@@ -283,24 +397,53 @@ class Expander:
         Keep the value of each name that the file defines, also of one
         that the document had set to that value, because the next document
         may not have it.
+
+        To set the names again costs an eighth of reading the file. The
+        first use in an expansion costs four times the reading, for the
+        time and for the memory of the effect, also when another document
+        has paid for it.
         """
+        budget = context.budget
+        budget.spend(steps=definitions.steps // 8)
         read = tuple(context.attributes.get(name) for name in definitions.reads)
         key = (file, kept.stamp, read)
-        effect = self._effects.get(key)
+        effect = context.applied.get(key)
         if effect is None:
-            for raw in kept.lines:
-                definition = _definition(raw)
-                if definition:
-                    self._define(*definition, context)
-            self._effects[key] = {
-                name: context.attributes.get(name) for name in definitions.names
-            }
-            return
-        for name, value in effect.items():
+            budget.spend(steps=4 * definitions.steps)
+            effect = self._effects.get(key)
+            if effect is None:
+                effect = self._effect(kept, definitions, context)
+                self._keep(key, effect)
+            else:
+                budget.spend(chars=effect.chars)
+            context.applied[key] = effect
+        for name, value in effect.values.items():
             if value is None:
                 context.attributes.pop(name, None)
             else:
                 context.attributes[name] = value
+
+    def _effect(
+        self, kept: _File, definitions: _Definitions, context: _Context
+    ) -> _Effect:
+        """Read each definition of *kept*, and return what they set."""
+        before = context.budget.chars
+        for raw in kept.lines:
+            definition = _definition(raw)
+            if definition:
+                self._define(*definition, context)
+        values = {name: context.attributes.get(name) for name in definitions.names}
+        return _Effect(values, before - context.budget.chars)
+
+    def _keep(self, key: tuple, effect: _Effect) -> None:
+        """Keep *effect* for the next document, and drop the others when full."""
+        size = sum(len(value or "") for value in effect.values.values())
+        size += KEPT_NAME_CHARS * len(effect.values)
+        if self._kept_chars + size > MAX_KEPT_CHARS:
+            self._effects.clear()
+            self._kept_chars = 0
+        self._effects[key] = effect
+        self._kept_chars += size
 
     def _hint(self, path: Path, rest: list[str], context: _Context) -> None:
         """Ask the reader for each file that the includes of *rest* name.
@@ -309,49 +452,48 @@ class Expander:
         the expander does not keep. Resolve each target with the
         attributes known now and the definitions of *rest* above it. A
         target that needs a definition of an included file is read on
-        its own. Leave out a file the expander keeps or asked for.
+        its own. Leave out a file the expander keeps or asked for, and
+        each file past the budget of the hints.
         """
+        wanted: list[Path] = []
+        with suppress(_PastBudget):
+            for file in self._named(path, rest, context):
+                if file not in self._files and file not in context.hinted:
+                    context.hinted.add(file)
+                    wanted.append(file)
+        self.reader.prefetch(wanted)
+
+    @staticmethod
+    def _named(path: Path, rest: list[str], context: _Context) -> Iterator[Path]:
+        """Yield each file that an include of *rest* names, as far as it is known."""
         local: dict[str, str | None] = {}
 
-        def value(match: re.Match[str]) -> str:
-            name = match.group(1)
-            found = local[name] if name in local else context.attributes.get(name)
-            return match.group(0) if found is None else found
+        def known(name: str) -> str | None:
+            return local[name] if name in local else context.attributes.get(name)
 
-        wanted: list[Path] = []
         for raw in rest:
             definition = _definition(raw)
             if definition:
                 name, given = definition
-                local[name] = None if given is None else _REFERENCE.sub(value, given)
+                local[name] = given and _substitute(given, known, context.ahead)
                 continue
             include = _INCLUDE.match(raw.rstrip("\n"))
             if include is None:
                 continue
-            target = _REFERENCE.sub(value, include.group(1).strip())
+            target = _substitute(include.group(1).strip(), known, context.ahead)
             if "{" in target:
                 continue
-            file = _resolved(path.parent / target)
-            if file is None or file in self._files:
-                continue
-            if file not in context.hinted:
-                context.hinted.add(file)
-                wanted.append(file)
-        self.reader.prefetch(wanted)
+            file = _resolved(path.parent, target, context.ahead)
+            if file is not None:
+                yield file
 
     def _define(self, name: str, value: str | None, context: _Context) -> None:
         """Set the attribute *name*, or unset it when *value* is None."""
         if value is None:
             context.attributes.pop(name, None)
             return
-        context.attributes[name] = self._substitute(value, context)
-
-    @staticmethod
-    def _substitute(text: str, context: _Context) -> str:
-        """Replace each ``{name}`` the attributes define, and keep the rest."""
-        return _REFERENCE.sub(
-            lambda m: context.attributes.get(m.group(1), m.group(0)), text
-        )
+        known = context.attributes.get
+        context.attributes[name] = _substitute(value, known, context.budget)
 
     def _read(self, file: Path, context: _Context) -> _File | None:
         """Return *file* with its lines, from the cache while it has not changed.
@@ -377,9 +519,22 @@ class Expander:
         except (OSError, UnicodeDecodeError):
             context.missing.add(file)
             return None
-        kept = _File(stamp, lines, _definitions(lines))
+        kept = _File(stamp, lines, _definitions(lines), *_tags(lines))
         self._files[file] = kept
         return kept
+
+
+def _substitute(text: str, known: Callable[[str], str | None], budget: _Budget) -> str:
+    """Replace each ``{name}`` that *known* gives a value, and keep the rest."""
+
+    def value(match: re.Match[str]) -> str:
+        found = known(match.group(1))
+        if found is None:
+            return match.group(0)
+        budget.spend(chars=len(found))
+        return found
+
+    return _REFERENCE.sub(value, text)
 
 
 def _definitions(lines: list[str]) -> _Definitions | None:
@@ -391,6 +546,8 @@ def _definitions(lines: list[str]) -> _Definitions | None:
     """
     defined: dict[str, None] = {}
     reads: dict[str, None] = {}
+    # A long line costs more than a step. Count one for 256 characters.
+    steps = len(lines) + sum(map(len, lines)) // 256
     for line in lines:
         stripped = line.strip()
         if not stripped or stripped.startswith("//"):
@@ -400,9 +557,10 @@ def _definitions(lines: list[str]) -> _Definitions | None:
             return None
         name, value = definition
         found = _REFERENCE.findall(value or "")
+        steps += len(found)
         reads.update((r, None) for r in found if r not in defined)
         defined[name] = None
-    return _Definitions(tuple(reads), tuple(defined))
+    return _Definitions(tuple(reads), tuple(defined), steps)
 
 
 def _definition(line: str) -> tuple[str, str | None] | None:
@@ -433,6 +591,30 @@ def _marker(line: str) -> tuple[bool, str] | None:
         if match:
             return match.group(1) == "tag", match.group(2)
     return None
+
+
+def _tags(lines: list[str]) -> tuple[set[int], dict[str, list[tuple[int, int]]]]:
+    """Return the numbers of the marker lines, and the ranges of each tag.
+
+    A tag runs from its first open marker to its next end marker, or to
+    the end of the file. Lines count from 1.
+    """
+    markers: set[int] = set()
+    ranges: dict[str, list[tuple[int, int]]] = {}
+    opened: dict[str, int] = {}
+    for number, line in enumerate(lines, 1):
+        marker = _marker(line)
+        if marker is None:
+            continue
+        markers.add(number)
+        opens, name = marker
+        if opens:
+            opened.setdefault(name, number)
+        elif name in opened:
+            ranges.setdefault(name, []).append((opened.pop(name), number))
+    for name, number in opened.items():
+        ranges.setdefault(name, []).append((number, len(lines)))
+    return markers, ranges
 
 
 def _selection(options: str) -> _Selection:
@@ -485,31 +667,25 @@ def _number(text: str) -> int:
     return int(text.lstrip("0")[:_MAX_DIGITS] or "0")
 
 
-def _select(lines: list[str], selection: _Selection) -> list[str]:
+def _select(kept: _File, selection: _Selection, budget: _Budget) -> list[str]:
     """Keep the lines the selection names, or every line, and never a tag marker."""
-    if selection.lines:
-        chosen: list[str] = []
-        taken = 0
-        # The ranges can overlap, and the file shows each line once.
-        for first, last in sorted(selection.lines, key=lambda r: r[0]):
-            end = len(lines) if last is None else last
-            chosen += lines[max(first - 1, taken) : end]
-            taken = max(taken, end)
-        return [line for line in chosen if _marker(line) is None]
-    tags = set(selection.tags)
-    if not tags:
-        return [line for line in lines if _marker(line) is None]
-    chosen = []
-    inside: set[str] = set()
-    for line in lines:
-        marker = _marker(line)
-        if marker is None:
-            if inside:
-                chosen.append(line)
+    ranges: list[tuple[int, int | None]] = list(selection.lines)
+    for name in dict.fromkeys(selection.tags):
+        ranges += kept.tags.get(name, ())
+    if not selection.lines and not selection.tags:
+        ranges = [(1, None)]
+    budget.spend(steps=len(ranges))
+    chosen: list[str] = []
+    taken = 0
+    # The ranges can overlap, and the file shows each line once.
+    for first, last in sorted(ranges, key=lambda r: r[0]):
+        start = max(first, taken + 1)
+        end = len(kept.lines) if last is None else min(last, len(kept.lines))
+        if start > end:
             continue
-        opens, name = marker
-        if not opens:
-            inside.discard(name)
-        elif name in tags:
-            inside.add(name)
+        budget.spend(steps=end - start + 1)
+        run = range(start, end + 1)
+        chosen += [kept.lines[n - 1] for n in run if n not in kept.markers]
+        taken = end
+    budget.spend(chars=sum(map(len, chosen)))
     return chosen

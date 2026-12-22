@@ -300,6 +300,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - An AsciiDoc line of a megabyte, or an include with a hundred thousand
   line ranges, no longer holds an index run for hours. A line number that
   is no number, such as `²`, selects nothing.
+- A small AsciiDoc file can no longer take the memory of the machine
+  through attributes that double or includes that fan out. Past a bound
+  far above any real document, the rest of the file keeps its includes as
+  written, and a warning names the file.
 
 ## 0.23.0 - 2026-12-22
 

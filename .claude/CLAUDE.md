@@ -393,6 +393,14 @@ something broke. This is that record, so a rule is never argued from taste.
   that read a line once, and the ranges taken in order: at most 0.05 s.
   On 300,000 random lines, option lists, and markers both readings gave
   the same result.
+- An AsciiDoc file of 715 bytes, whose attributes each repeat the one
+  before twice, took 2,078 MB and stopped the run. Nine files that each
+  include the next one 20 times were stopped at 60 s. So was one tag of
+  a file of 200,000 lines, included 20,000 times. With a budget for each
+  expansion: 0.03 s, 4.1 s, and 2.4 s, at most 94 MB. The largest of
+  1,779 public files spends about 121,000 of the 16.8 million steps, and
+  3.1 of the 67 million characters. The slowest file built to spend the
+  budget took 12.6 s. Hence `_Budget`.
 
 - One fence pattern served Markdown and AsciiDoc, so a `----` thematic
   break or a `====` heading underline opened a code block in Markdown

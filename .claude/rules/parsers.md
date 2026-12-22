@@ -101,6 +101,11 @@ The `add-language` skill walks through it.
 - Test a number in a file with `isdecimal()`, and limit its digits.
   `isdigit()` accepts a superscript, which `int()` refuses. `int()` also
   refuses more than 4,300 digits.
+- An expansion of includes spends a budget, and spends it before the
+  work. The cost depends on the text alone, never on what the expander
+  keeps, because an answer expands the file again and finds a chunk by
+  its lines. Past the budget the rest of the file stays as written, with
+  one warning, because the document can be good and its include bad.
 - `ask` reads a chunk through `build_reader()`, which parses the file again,
   so a model reads the text the index embedded, includes resolved. It keeps
   the parsers and the parsed files of one `Within` apart from each other.

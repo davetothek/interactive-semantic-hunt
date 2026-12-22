@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from ish.adapters.parser.asciidoc import AsciiDocParser
+from ish.adapters.parser.asciidoc import AsciiDocParser, _includes
 from ish.adapters.parser.asciidoc._includes import MAX_DEPTH, Expander
 from ish.adapters.parser.markdown import markdown_parser
 from ish.application.files import Files
@@ -388,9 +388,11 @@ class TestALineThatIsHardToRead:
         part = "one\ntwo\nthree\n"
         assert self._part(tmp_path, f"lines={far};002..{far}", part) == ["two\nthree\n"]
 
-    def test_a_target_longer_than_any_path(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize("step", ["a/../", "a/"])
+    def test_a_target_longer_than_any_path(self, tmp_path: Path, step: str) -> None:
+        """Each step of a path is looked up with the whole path before it."""
         doc = tmp_path / "d.adoc"
-        line = f"include::{'a/../' * self.LONG}part.adoc[]\n"
+        line = f"include::{step * self.LONG}part.adoc[]\n"
         doc.write_text(line)
         assert _expand(doc) == [line]
 
@@ -549,6 +551,171 @@ class TestAnExpansionAsksForWhatItReadsNext:
         asked = len(reader.prefetched)
         assert expander.expand(ROOT / "a.adoc", lines) == first
         assert len(reader.prefetched) == asked
+
+
+class TestAnExpansionHasABudget:
+    """Verify a small file cannot take the memory or the time of the machine.
+
+    Fifteen lines that double an attribute, or nine files that include
+    each other, name more text than a machine holds. The tests lower the
+    bounds, so each hostile file stays small.
+    """
+
+    WARNING = "ish.adapters.parser.asciidoc._includes"
+
+    def _reader(self, **files: str) -> MemoryReader:
+        return MemoryReader({ROOT / f"{n}.adoc": t.encode() for n, t in files.items()})
+
+    def _expander(self, reader: MemoryReader) -> Expander:
+        expander = Expander()
+        expander.reader = reader
+        return expander
+
+    def _expand(self, reader: MemoryReader, name: str = "d") -> list[str]:
+        doc = f"{name}.adoc"
+        return self._expander(reader).expand(ROOT / doc, lines_of(reader, doc))
+
+    @staticmethod
+    def _asked(reader: MemoryReader, monkeypatch) -> list[Path]:
+        """Return the list that gets each file an expansion asks *reader* for."""
+        asked: list[Path] = []
+        version = reader.version
+        monkeypatch.setattr(
+            reader, "version", lambda path: asked.append(path) or version(path)
+        )
+        return asked
+
+    def test_attributes_that_double_stop_the_expansion(self, caplog) -> None:
+        doubles = "".join(f":a{n}: {{a{n - 1}}}{{a{n - 1}}}\n" for n in range(1, 60))
+        reader = self._reader(
+            d=f"include::p.adoc[]\n:a0: xx\n{doubles}include::p.adoc[]\ntext\n",
+            p="part\n",
+        )
+        lines = lines_of(reader, "d.adoc")
+        with caplog.at_level(logging.WARNING, logger=self.WARNING):
+            assert self._expand(reader) == ["part\n", *lines[1:]]
+        assert "d.adoc" in caplog.text
+        assert "1 of its includes stay as written" in caplog.text
+        assert len(caplog.records) == 1
+
+    def test_a_document_past_the_budget_keeps_its_prose(self) -> None:
+        doubles = "".join(f":a{n}: {{a{n - 1}}}{{a{n - 1}}}\n" for n in range(1, 60))
+        reader = self._reader(evil=":a0: xx\n" + doubles)
+        parser = AsciiDocParser()
+        parser.files = reader
+        source = "= Doc\n\ninclude::evil.adoc[]\n\n== Part\n\nProse of the part.\n"
+        chunks = parser.parse(ROOT / "d.adoc", source)
+        assert [c.symbol for c in chunks] == ["Doc", "Doc > Part"]
+        assert "Prose of the part.\n" in chunks[1].text
+
+    def test_includes_that_fan_out_stop(self, monkeypatch) -> None:
+        monkeypatch.setattr(_includes, "MAX_STEPS", 200 * _includes.INCLUDE_STEPS)
+        files = {f"f{n}": f"include::f{n + 1}.adoc[]\n" * 20 for n in range(8)}
+        reader = self._reader(**files, f8="leaf\n")
+        asked = self._asked(reader, monkeypatch)
+        assert self._expand(reader, "f0") == lines_of(reader, "f0.adoc")
+        assert len(asked) <= 200
+
+    def test_a_deep_path_costs_more_than_its_length(self, monkeypatch) -> None:
+        """The system reads each step of a path from the root."""
+        monkeypatch.setattr(_includes, "MAX_STEPS", 200_000)
+        reader = self._reader(d=f"include::{'a/' * 1_000}p.adoc[]\n" * 50)
+        asked = self._asked(reader, monkeypatch)
+        assert self._expand(reader) == lines_of(reader, "d.adoc")
+        assert 1 <= len(asked) <= 4
+
+    def test_the_text_of_the_includes_is_bounded(self, monkeypatch) -> None:
+        monkeypatch.setattr(_includes, "MAX_TEXT_CHARS", 1_000)
+        reader = self._reader(d="include::p.adoc[]\n" * 50, p="x" * 99 + "\n")
+        expanded = self._expand(reader)
+        assert expanded == ["x" * 99 + "\n"] * 10 + ["include::p.adoc[]\n"] * 40
+
+    def test_the_lines_of_the_includes_are_bounded(self, monkeypatch) -> None:
+        # An include also pays for the name of its file, six characters.
+        steps = 4 * (_includes.INCLUDE_STEPS + 520)
+        monkeypatch.setattr(_includes, "MAX_STEPS", steps)
+        rows = "|\n" * 499
+        reader = self._reader(d="include::p.adoc[]\n" * 9, p=rows)
+        assert self._expand(reader) == [rows] * 4 + ["include::p.adoc[]\n"] * 5
+
+    def test_one_tag_of_a_large_file_costs_its_own_lines(self, monkeypatch) -> None:
+        """A specification takes hundreds of tags from one file of registers."""
+        monkeypatch.setattr(_includes, "MAX_STEPS", 100 * 2 * _includes.INCLUDE_STEPS)
+        rows = "".join(f"// tag::r{n}[]\n|R{n}\n// end::r{n}[]\n" for n in range(2_000))
+        document = "".join(f"include::p.adoc[tag=r{n}]\n" for n in range(100))
+        reader = self._reader(d=document, p=rows)
+        assert self._expand(reader) == [f"|R{n}\n" for n in range(100)]
+
+    def test_a_tag_that_nests_or_never_ends(self) -> None:
+        part = (
+            "end::a[]\n1\ntag::a[]\n2\ntag::b[]\n3\ntag::a[]\n4\n"
+            "end::a[]\n5\nend::b[]\n6\ntag::b[]\n7\n"
+        )
+        document = "include::p.adoc[tag=a]\ninclude::p.adoc[tags=b;a;b]\n"
+        reader = self._reader(d=document, p=part)
+        assert self._expand(reader) == ["2\n3\n4\n", "2\n3\n4\n5\n7\n"]
+
+    def test_the_text_does_not_depend_on_what_the_expander_keeps(
+        self, monkeypatch
+    ) -> None:
+        """An answer reads a file again, and names a chunk by its lines."""
+        definitions = "".join(f":n{n}: {{x}}{{x}}\n" for n in range(40))
+        document = "".join(
+            f":x: {n % 3}\ninclude::defs.adoc[]\ninclude::p.adoc[]\n" for n in range(9)
+        )
+        reader = self._reader(d=document, defs=definitions, p="{n3} part\n" * 3)
+        lines = lines_of(reader, "d.adoc")
+        warm = self._expander(reader)
+        whole = warm.expand(ROOT / "d.adoc", lines)
+        seen = set()
+        for bound in range(0, 6_000, 97):
+            monkeypatch.setattr(_includes, "MAX_STEPS", bound)
+            cold = self._expander(reader).expand(ROOT / "d.adoc", lines)
+            assert warm.expand(ROOT / "d.adoc", lines) == cold
+            seen.add(tuple(cold))
+        assert tuple(whole) in seen and tuple(lines) in seen
+        assert len(seen) > 10
+
+    def test_the_kept_effects_are_bounded(self, monkeypatch) -> None:
+        """Each document can give the attributes of one file other values."""
+        monkeypatch.setattr(_includes, "MAX_KEPT_CHARS", 10_000)
+        definitions = "".join(f":n{n}: {{x}}\n" for n in range(20))
+        document = "".join(
+            f":x: v{n}\ninclude::defs.adoc[]\ninclude::{{n7}}.adoc[]\n"
+            for n in range(12)
+        )
+        files = {f"v{n}": f"text {n}\n" for n in range(12)}
+        reader = self._reader(d=document * 2, defs=definitions, **files)
+        expander = self._expander(reader)
+        expanded = expander.expand(ROOT / "d.adoc", lines_of(reader, "d.adoc"))
+        assert expanded[2::3] == [f"text {n}\n" for n in range(12)] * 2
+        assert 1 <= len(expander._effects) <= 4
+
+    def test_a_hint_stops_at_attributes_that_double(self) -> None:
+        doubles = "".join(f":a{n}: {{a{n - 1}}}{{a{n - 1}}}\n" for n in range(1, 60))
+        reader = self._reader(
+            d="include::p.adoc[]\n:a0: xx\n" + doubles + "include::q.adoc[]\n",
+            p="include::r.adoc[]\n",
+            r="deep\n",
+        )
+        assert self._expand(reader)[0] == "deep\n"
+        assert reader.prefetched[0] == [ROOT / "p.adoc"]
+
+    def test_a_prefetch_goes_on_past_a_document_with_no_budget(self) -> None:
+        doubles = "".join(f":a{n}: {{a{n - 1}}}{{a{n - 1}}}\n" for n in range(1, 60))
+        reader = self._reader(
+            evil=f"include::p.adoc[]\n:a0: xx\n{doubles}include::q.adoc[]\n",
+            good="include::r.adoc[]\n",
+            p="part\n",
+            q="never asked for\n",
+            r="include::s.adoc[]\n",
+            s="deep\n",
+        )
+        self._expander(reader).prefetch([ROOT / "evil.adoc", ROOT / "good.adoc"])
+        assert reader.prefetched == [
+            [ROOT / "p.adoc", ROOT / "r.adoc"],
+            [ROOT / "s.adoc"],
+        ]
 
 
 class TestAnExpansionScansEachFileOnce:
