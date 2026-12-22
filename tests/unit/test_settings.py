@@ -696,6 +696,44 @@ class TestAFileInATreeChoosesNoReader:
         )
 
 
+class TestAFileInATreeSetsNothingOfTheMachine:
+    """These options concern the machine of the user, and not one tree.
+
+    ``serve_trees`` names the trees that ``ish serve`` reads, and each can
+    be a folder outside the tree that names it.
+    """
+
+    SET = (
+        'serve_trees = ["/elsewhere"]\nollama_pull = false\n'
+        "check_updates = false\nplugins = false\n"
+    )
+
+    @staticmethod
+    def _of_the_machine(settings: Settings) -> tuple:
+        return (
+            settings.serve_trees,
+            settings.ollama_pull,
+            settings.check_updates,
+            settings.plugins,
+        )
+
+    def test_a_project_file_sets_none_of_them(self, tmp_path) -> None:
+        _write(tmp_path / CONFIG_FILENAME, self.SET + "limit = 9\n")
+        settings = load_settings(start=tmp_path, environ={})
+        assert self._of_the_machine(settings) == ((), True, True, True)
+        assert settings.limit == 9
+
+    def test_a_tree_does_not_undo_a_choice_of_the_user(self, tmp_path) -> None:
+        _write(user_config_path(), self.SET)
+        _write(
+            tmp_path / CONFIG_FILENAME,
+            "serve_trees = []\nollama_pull = true\n"
+            "check_updates = true\nplugins = true\n",
+        )
+        settings = load_settings(start=tmp_path, environ={})
+        assert self._of_the_machine(settings) == (("/elsewhere",), False, False, False)
+
+
 class TestAModelThatATreeNamesIsNotPulled:
     """A pull gets a model from the host that its name holds.
 

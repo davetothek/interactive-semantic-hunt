@@ -46,7 +46,8 @@ unignore = ["vendor_spec/"]   # a checkout of another system, hidden from git
 
 You may run ish in a tree that you cloned and do not trust. So a config
 file in a tree cannot set an option that runs a program, deletes what is
-stored, or chooses where a text or a secret of yours goes:
+stored, or chooses where a text or a secret of yours goes. An option
+that concerns your machine, and not the one tree, is yours too:
 
 | option | what the tree would choose |
 |---|---|
@@ -59,6 +60,8 @@ stored, or chooses where a text or a secret of yours goes:
 | `cache_dir` | the stored index that a search and an answer read |
 | `ask_trace` | the file that gets the text of each prompt |
 | `auth`, `login_days`, `trusted_proxy`, each `ldap_*` option | how a server signs its users in |
+| `serve_trees` | which folders `ish serve` reads and keeps an index of |
+| `ollama_pull`, `check_updates`, `plugins` | whether ish pulls a model, asks PyPI for a newer version, and loads your parsers |
 
 ish ignores such an option, and prints one warning that names the file and
 the options. Set them in the user config file, `~/.config/ish/config.toml`,
@@ -68,6 +71,21 @@ command line.
 A tree may set `link_base` only to an `http` or `https` address, because
 you open the links of an answer. ish ignores any other scheme with a
 warning.
+
+A tree can set every other option. These five do more than describe the
+tree:
+
+- `keep_chats` decides whether ish keeps your chats about the tree on
+  this machine. It can turn on what you turned off.
+- `mcp_source` decides whether a tool of `ish mcp` reads the tree or the
+  server when a call does not say. The server is the one that you name
+  in `remote`.
+- `about` puts a sentence of the tree in what an agent reads.
+- `grepable` puts the `holds` texts of the tree in what an agent and the
+  answering model read. It also keeps the paths out of the index.
+- `pdf_parser` can choose `docling`, which downloads its own models on
+  the first conversion. It does so only when you installed the `pdf`
+  extra.
 
 ## Keep generated code out
 
@@ -658,7 +676,8 @@ does, and embeds only the text it has never seen.
 The Ollama daemon serves only the models that it has pulled. When it does
 not have the embedding model, ish pulls it. The first search or index run
 waits for the pull, and a model of a few hundred MB can take minutes.
-To stop ish and get the command to run instead:
+To stop ish and get the command to run instead, write this in
+`~/.config/ish/config.toml`:
 
 ```toml
 ollama_pull = false

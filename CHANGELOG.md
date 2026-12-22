@@ -62,6 +62,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   `~/.config/ish/config.toml`, in `ISH_MODEL`, or with `--model`. For a
   model that only the tree names, the error gives the `ollama pull`
   command. `ish setup` pulls no model when `ollama_pull` is off.
+- A config file in a tree could name a folder outside the tree in
+  `serve_trees`. `ish serve` then indexed that folder, and `ish service
+  add` copied the list to your config file. ish now ignores `serve_trees`,
+  `ollama_pull`, `check_updates`, and `plugins` in a file of a tree. When
+  a repository of yours sets one, move it to `~/.config/ish/config.toml`.
 - A config file in a tree could give the links of an answer any scheme,
   through `link_base`. ish now takes only an `http` or `https` address
   from a file of a tree, and ignores any other with a warning.
@@ -69,8 +74,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   file. So did a repair of the Health card, the Windows shortcut, the
   installer of an extra, and `ish update`. The Python processes that ish
   starts now load no module of the working directory. The installer also
-  reads no `uv.toml` of the tree. Run `ish install service` or `ish install launcher` again
-  to renew a service or a Windows shortcut from an earlier version.
+  reads no `uv.toml` of the tree. Run `ish install service` or
+  `ish install launcher` again to renew a service or a Windows shortcut
+  from an earlier version.
 - Every user of a machine could read an index, which names the files and
   the symbols of a tree. On Linux and macOS, only you can now read the
   files of an index. The next run that writes to an index you have sets

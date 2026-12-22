@@ -235,7 +235,7 @@ class Settings:
             "Let ish pull the embedding model when the Ollama daemon does not "
             "have it. The first search or index run waits for the pull. ish "
             "does not pull a model that a config file in the tree names.",
-            tree=True,
+            tree=False,
             action="boolean_optional",
         ),
     )
@@ -415,7 +415,7 @@ class Settings:
         metadata=_opt(
             INDEXED,
             "Load parsers from the user configuration directory.",
-            tree=True,
+            tree=False,
             action="boolean_optional",
         ),
     )
@@ -703,7 +703,7 @@ class Settings:
         metadata=_opt(
             STORAGE,
             "Trees that ish serve keeps current when it names none.",
-            tree=True,
+            tree=False,
             nargs="+",
             metavar="TREE",
         ),
@@ -1408,7 +1408,7 @@ class Settings:
             MAINTENANCE,
             "Ask PyPI once a day whether a newer ish is out, and say so in the "
             "window, the picker, ish doctor, and ish --version.",
-            tree=True,
+            tree=False,
             action="boolean_optional",
         ),
     )
@@ -1880,7 +1880,10 @@ def refused_from_a_tree(options: Iterable[Field[Any]]) -> tuple[str, ...]:
 # forget, deletes an index or embeds one again on a plain query. A tree
 # that names a language model, allows one, or lets it read files chooses
 # who gets the text of the tree. A tree that sets the directory of the
-# indexes chooses the stored text that a search and an answer read.
+# indexes chooses the stored text that a search and an answer read. A
+# tree that names the trees of `ish serve` makes it read a folder outside
+# the tree. The pull of a model, the question to PyPI, and the parsers of
+# the user are choices for the machine, and hold for every tree.
 NOT_FROM_A_TREE = refused_from_a_tree(fields(Settings))
 
 # The start of a `link_base` that a file in a tree may set. A person opens

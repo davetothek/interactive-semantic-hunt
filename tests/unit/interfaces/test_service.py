@@ -9,7 +9,7 @@ import pytest
 
 from ish.interfaces import heartbeat
 from ish.interfaces import service as services
-from ish.settings import ConfigError
+from ish.settings import CONFIG_FILENAME, ConfigError
 
 
 class System:
@@ -182,6 +182,20 @@ class TestTrees:
         assert services.change_trees(remove=[str(second)]) == []
         config = home / "config" / "ish" / "config.toml"
         assert "serve_trees" not in config.read_text()
+
+    def test_a_list_of_the_tree_does_not_reach_the_user_file(
+        self, home: Path, monkeypatch
+    ) -> None:
+        """The service reads each folder that the user file names."""
+        tree, other = home / "fw", home / "other"
+        tree.mkdir()
+        other.mkdir()
+        (tree / CONFIG_FILENAME).write_text(f'serve_trees = ["{other.as_posix()}"]\n')
+        monkeypatch.chdir(tree)
+        assert services.served() == []
+        assert services.change_trees(add=[str(tree)]) == [tree]
+        config = home / "config" / "ish" / "config.toml"
+        assert str(other) not in config.read_text()
 
     def test_what_is_no_folder_is_refused(self, home: Path) -> None:
         with pytest.raises(ConfigError, match="no folder"):

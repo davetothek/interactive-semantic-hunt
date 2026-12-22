@@ -1711,7 +1711,7 @@ shows a button with the new version, the picker shows a notice, and
 `ish doctor` and `ish --version` name it. A search and a tool call of
 an agent never wait for the answer. A network with no way to PyPI gives
 no notice and no error. Turn the question off with
-`check_updates = false`.
+`check_updates = false` in `~/.config/ish/config.toml`.
 
 `ish update` asks PyPI at once, and installs the newest ish with the
 tool that installed this one. It shows the command before it runs it:
