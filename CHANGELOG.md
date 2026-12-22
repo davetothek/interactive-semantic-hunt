@@ -8,6 +8,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.23.0 - 2026-12-22
+
 ### Changed
 
 - `under` takes a directory path, or several joined by commas, in
@@ -33,6 +35,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   each chunk, and some expressions take seconds to minutes a path. The
   test of a directory reads each path once, and the server refuses a
   pattern before it searches.
+
+- `ish-mcp --http` accepts a `path` only inside the trees it serves:
+  the tree it runs in, and each place and tree of its `sources` option.
+  A reply holds only chunks whose paths are inside them. A link or a
+  junction that points out of them gives no chunk, also when the mtime
+  of its directory is set back.
 
 ### Fixed
 
@@ -109,14 +117,6 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   that the documents do not cover ended on "The closest sources:" with
   no list after it, in both windows. That sentence now goes with the
   list.
-
-### Security
-
-- `ish-mcp --http` accepts a `path` only inside the trees it serves:
-  the tree it runs in, and each place and tree of its `sources` option.
-  A reply holds only chunks whose paths are inside them. A link or a
-  junction that points out of them gives no chunk, also when the mtime
-  of its directory is set back.
 
 ## 0.22.1 - 2026-12-20
 
