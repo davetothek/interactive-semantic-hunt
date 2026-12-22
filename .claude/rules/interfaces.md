@@ -487,6 +487,8 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   has no such bound.
 - Do not cap the connections of one address. Behind a reverse proxy,
   every user has the address of the proxy.
+- A login token admits its user only while `auth` names the method that
+  gave it.
 - `/auth` answers 204 or 401 for the bearer token of a GET, through the
   same `admit` as `/mcp`, and runs nothing.
 - Each tool call over HTTP writes one line to the `ish.audit` logger: the

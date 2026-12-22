@@ -88,6 +88,23 @@ class TestAdmit:
         clock.now += 1
         assert access.admit(granted.token) is None
 
+    def test_a_login_ends_when_its_method_leaves_auth(self, parts) -> None:
+        """An operator who takes a method out of auth shuts its users out."""
+        granted = _access(parts).sign_in("directory", USER, PASSWORD)
+        _, store, clock = parts
+        without = Access([Static()], {}, store, DAY, clock)
+        assert without.admit(granted.token) is None
+        other = Access([Static()], {"other": Directory()}, store, DAY, clock)
+        assert other.admit(granted.token) is None
+        assert _access(parts).admit(granted.token) == Identity(USER, "directory")
+
+    def test_a_login_carries_the_name_that_auth_gives_its_method(self, parts) -> None:
+        """The name of the option is what a later server compares."""
+        directory, store, clock = parts
+        access = Access([], {"renamed": directory}, store, DAY, clock)
+        granted = access.sign_in("renamed", USER, PASSWORD)
+        assert access.admit(granted.token) == Identity(USER, "renamed")
+
     def test_a_login_the_operator_deleted_is_refused(self, parts) -> None:
         access = _access(parts)
         granted = access.sign_in("directory", USER, PASSWORD)

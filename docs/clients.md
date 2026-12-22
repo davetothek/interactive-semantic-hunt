@@ -698,7 +698,10 @@ through the proxy.
 The server keeps the SHA-256 of each login token, never the token, in
 `~/.local/share/ish/logins.jsonl`, one login a line: the hash, the user,
 the method, and the expiry. A copy of the file opens nothing. To end a
-login, delete its line. The next request with that token gets 401. Each
+login, delete its line. The next request with that token gets 401. To
+end every login of one method, take the method out of `auth` and start
+the server again. The file keeps the logins, so they work again until
+they expire when you put the method back. Each
 tool call writes one line to the log that names the user and the tool,
 never the query.
 

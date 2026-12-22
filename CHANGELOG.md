@@ -142,6 +142,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - A server kept an index open for each directory that a call named, until
   it could open no more files. It now keeps at most 16, and opens a
   closed one again when a call names it.
+- A login token of a server worked until it expired, also after the
+  operator took its method out of `auth`. The server now admits a login
+  only while `auth` names its method.
 
 ### Fixed
 
