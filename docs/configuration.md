@@ -44,9 +44,11 @@ unignore = ["vendor_spec/"]   # a checkout of another system, hidden from git
 
 ish lets git fetch nothing, because the config of a repository can name
 the program that fetches. A sparse partial clone can lack a `.gitignore`,
-and git then cannot list the files. ish warns once for the checkout and
+and git then cannot list the files. A damaged index or a listing that
+takes too long has the same effect. ish warns once for the checkout and
 also indexes the files that git ignores. If you trust the repository, run
-`git status` in it, and git fetches the file.
+`git status` in it. It shows what is wrong, and it fetches what a partial
+clone lacks.
 
 ## What a file in a tree cannot set
 

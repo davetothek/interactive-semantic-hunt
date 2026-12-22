@@ -45,9 +45,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   of a tree on a server comes from the config of the user, and no longer
   from the config of the repository that ish runs in. git also fetches
   nothing for ish. In a sparse partial clone that lacks a `.gitignore`,
-  git then cannot list the files, and ish also indexes the files that git
-  ignores. One warning for each checkout says so. Run `git status` in the
-  checkout to fetch the file.
+  git then cannot list the files. When git cannot list them, for this or
+  another reason, ish also indexes the files that git ignores. One warning
+  for each checkout says so. If you trust the repository, run `git status`
+  in it. It shows what is wrong, and it fetches what a partial clone lacks.
 - A config file in a tree could set `editor`, and so name the program that
   opens a source. It could also set `forget`, `sweep`, `refresh`, or
   `reindex`, so a plain query deleted the index or embedded it again. ish

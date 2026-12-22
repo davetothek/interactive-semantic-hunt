@@ -200,6 +200,30 @@ class TestAListingThatFailsIsReported:
         assert "git status" in warning
         assert "'exclude'" in warning
 
+    def test_the_advice_is_true_for_each_failure(
+        self, tmp_path: Path, monkeypatch, caplog
+    ) -> None:
+        """ish does not read the text of git, whose language can differ."""
+
+        def slow(*args, **kwargs):
+            raise subprocess.TimeoutExpired(cmd="git", timeout=10)
+
+        damaged = committed(tmp_path / "damaged")
+        (damaged / ".git" / "index").write_bytes(b"no index")
+        assert GitVisibleFiles(damaged).ignores(damaged / "app.py") is False
+        whole = committed(tmp_path / "whole")
+        monkeypatch.setattr(subprocess, "run", slow)
+        visible = GitVisibleFiles(whole, checkout=whole)
+        assert visible.ignores(whole / "app.py") is False
+
+        warnings = self._warnings(caplog)
+        assert len(warnings) == 2
+        for warning in warnings:
+            assert (
+                "If you trust this repository, run 'git status' in it. It shows "
+                "what is wrong, and it fetches what a partial clone lacks."
+            ) in warning
+
     def test_the_command_it_names_repairs_the_listing(self, repo: Path) -> None:
         assert GitVisibleFiles(repo).ignores(repo / "notes.log") is False
         git(repo, "status", "--short")

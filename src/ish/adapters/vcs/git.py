@@ -113,9 +113,10 @@ def repository_of(root: Path) -> Repository | None:
 def _report(checkout: Path, failure: _Failed) -> None:
     """Warn once that the files git ignores in *checkout* join the index.
 
-    A partial clone can lack a blob of ignore rules, and the listing then
-    fails, because it fetches nothing. A git command of the user fetches
-    the blob.
+    The index of git can be damaged, or the listing can take too long. A
+    partial clone can lack a blob of ignore rules, and the listing fetches
+    nothing. The language of git differs, so do not read its text to tell
+    one from another. The advice is true for each.
     """
     log.debug("git ls-files failed in %s: %s", checkout, failure)
     if checkout in _reported:
@@ -125,8 +126,8 @@ def _report(checkout: Path, failure: _Failed) -> None:
     log.warning(
         "git cannot list the files of %s: %s. ish now also indexes the files "
         "that git ignores there. If you trust this repository, run "
-        "'git status' in it, so that git fetches what is missing. "
-        "Or name the paths to leave out in 'exclude'.",
+        "'git status' in it. It shows what is wrong, and it fetches what a "
+        "partial clone lacks. Or name the paths to leave out in 'exclude'.",
         checkout,
         reason[0],
     )
