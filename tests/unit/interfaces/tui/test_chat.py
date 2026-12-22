@@ -38,7 +38,7 @@ from ish.application.progress import DISCOVER, EMBED, Progress
 from ish.domain.chunk import Chunk
 from ish.domain.location import PageRange, SlideRange
 from ish.interfaces.conversation import DELETE_WHILE_REPLYING, reply_text
-from ish.interfaces.copies import NO_TEXT
+from ish.interfaces.copies import NO_TEXT, OPENING
 from ish.interfaces.editor import EditorError
 from ish.interfaces.format import CLOSEST_LEAD
 from ish.interfaces.palettes import READABLE, contrast
@@ -59,6 +59,7 @@ from tests.unit.interfaces.tui.fakes import (
     drawn_parts,
     lines,
     listed,
+    open_marked,
     replies,
     unreadable,
 )
@@ -670,10 +671,10 @@ class TestOpen:
                 Session(), environ={"EDITOR": "nvim -R"}, run=editor, leave=nullcontext
             )
             async with app.run_test() as pilot:
-                app.action_open_source()
+                await open_marked(app)
                 await ask(app, pilot, "why?", 1)
                 app.query_one("#sources", OptionList).highlighted = 1
-                app.action_open_source()
+                await open_marked(app)
                 assert editor.calls == [["nvim", "-R", "+1", "docs/boot.md"]]
 
         run(body)
@@ -691,7 +692,7 @@ class TestOpen:
             async with app.run_test() as pilot:
                 await ask(app, pilot, "why?", 1)
                 app.query_one("#sources", OptionList).highlighted = 1
-                app.action_open_source()
+                await open_marked(app)
                 assert editor.calls == [["hx", "docs/boot.md:1"]]
 
         run(body)
@@ -714,12 +715,182 @@ class TestOpen:
             async with app.run_test() as pilot:
                 await ask(app, pilot, "why?", 1)
                 app.query_one("#sources", OptionList).highlighted = 1
-                app.action_open_source()
+                await open_marked(app)
                 (words,) = editor.calls
                 assert words[:2] == ["vi", "+1"]
                 assert Path(words[2]).read_text() == "sent by the server"
 
         run(body)
+
+    def test_a_source_of_a_server_opens_its_whole_file_at_its_line(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        """A source of a server opened as the text of its chunk alone."""
+        monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+        editor = Editor()
+        notices: list[str] = []
+        chunk = replace(WATCHDOG, start_line=4, end_line=6)
+        session = Session(chunk, remote=True)
+        session.texts[chunk] = "## Watchdog\n"
+        session.wholes[chunk.path] = "# Boot\n\nIt starts.\n## Watchdog\n"
+
+        async def body() -> None:
+            app = ChatApp(
+                session, environ={"VISUAL": "vi"}, run=editor, leave=nullcontext
+            )
+            app.notify = lambda message, **_kw: notices.append(message)  # type: ignore[method-assign]
+            async with app.run_test() as pilot:
+                await ask(app, pilot, "why?", 1)
+                app.query_one("#sources", OptionList).highlighted = 1
+                await open_marked(app)
+
+        run(body)
+        ((vi, line, file),) = editor.calls
+        assert (vi, line) == ("vi", "+4")
+        assert Path(file).read_text() == "# Boot\n\nIt starts.\n## Watchdog\n"
+        assert notices == [OPENING]
+
+    def test_a_server_that_gives_no_whole_file_opens_the_chunk_with_a_note(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+        editor = Editor()
+        notices: list[str] = []
+        session = Session(remote=True)
+        session.texts[WATCHDOG] = "sent by the server"
+
+        async def body() -> None:
+            app = ChatApp(
+                session, environ={"VISUAL": "vi"}, run=editor, leave=nullcontext
+            )
+            app.notify = lambda message, **_kw: notices.append(message)  # type: ignore[method-assign]
+            async with app.run_test() as pilot:
+                await ask(app, pilot, "why?", 1)
+                app.query_one("#sources", OptionList).highlighted = 1
+                await open_marked(app)
+
+        run(body)
+        assert [words[:2] for words in editor.calls] == [["vi", "+1"]]
+        assert notices == [
+            OPENING,
+            "Only lines 1-3 of boot.md open. The server runs ish 0.22.1, which "
+            "has no read_file tool.",
+        ]
+
+    def test_a_slow_read_runs_off_the_loop_of_the_window(self) -> None:
+        """Open of a source of a server froze the chat while the server read it.
+
+        The read of a whole file is a call to a server, which can take
+        seconds. The chat reads on the thread of the lists, says so, and
+        takes keys while it waits.
+        """
+        editor = Editor()
+        notices: list[str] = []
+        started, go = threading.Event(), threading.Event()
+        threads: list[str] = []
+        session = Session()
+        here = session.opening
+
+        def opening(chunk: Chunk, sent: str | None = None):
+            threads.append(threading.current_thread().name)
+            started.set()
+            go.wait(5)
+            return here(chunk, sent)
+
+        session.opening = opening  # type: ignore[method-assign]
+
+        async def body() -> None:
+            app = ChatApp(
+                session, environ={"VISUAL": "vi"}, run=editor, leave=nullcontext
+            )
+            app.notify = lambda message, **_kw: notices.append(message)  # type: ignore[method-assign]
+            async with app.run_test() as pilot:
+                await ask(app, pilot, "why?", 1)
+                app.query_one("#sources", OptionList).highlighted = 1
+                app.action_open_source()
+                for _ in range(200):
+                    if started.is_set():
+                        break
+                    await asyncio.sleep(0.01)
+                # The read waits, and the chat still takes a key.
+                await pilot.press("x")
+                assert app.query_one("#question", Input).value == "x"
+                assert editor.calls == []
+                go.set()
+                await app.workers.wait_for_complete(
+                    [w for w in app.workers if w.group == "open"]
+                )
+
+        run(body)
+        assert threads == ["ish-chat-filters"]
+        assert notices == [OPENING]
+        assert editor.calls == [["vi", "+1", "docs/boot.md"]]
+
+    def test_a_second_open_of_a_source_that_still_reads_starts_no_second_editor(
+        self,
+    ) -> None:
+        """Each ctrl+o started an editor while the read of the first still ran."""
+        editor = Editor()
+        started, go = threading.Event(), threading.Event()
+        reads: list[Chunk] = []
+        session = Session()
+        here = session.opening
+
+        def opening(chunk: Chunk, sent: str | None = None):
+            reads.append(chunk)
+            started.set()
+            go.wait(5)
+            return here(chunk, sent)
+
+        session.opening = opening  # type: ignore[method-assign]
+
+        async def body() -> None:
+            app = ChatApp(
+                session, environ={"VISUAL": "vi"}, run=editor, leave=nullcontext
+            )
+            async with app.run_test() as pilot:
+                await ask(app, pilot, "why?", 1)
+                app.query_one("#sources", OptionList).highlighted = 1
+                app.action_open_source()
+                for _ in range(200):
+                    if started.is_set():
+                        break
+                    await asyncio.sleep(0.01)
+                app.action_open_source()
+                app.action_open_source()
+                go.set()
+                await app.workers.wait_for_complete(
+                    [w for w in app.workers if w.group == "open"]
+                )
+                await open_marked(app)
+
+        run(body)
+        assert len(reads) == 2
+        assert [words[:2] for words in editor.calls] == [["vi", "+1"], ["vi", "+1"]]
+
+    def test_a_read_that_fails_says_why_and_opens_nothing(self) -> None:
+        editor = Editor()
+        notices: list[str] = []
+        session = Session()
+
+        def opening(chunk: Chunk, sent: str | None = None):
+            raise OSError("the server went away")
+
+        session.opening = opening  # type: ignore[method-assign]
+
+        async def body() -> None:
+            app = ChatApp(
+                session, environ={"VISUAL": "vi"}, run=editor, leave=nullcontext
+            )
+            app.notify = lambda message, **_kw: notices.append(message)  # type: ignore[method-assign]
+            async with app.run_test() as pilot:
+                await ask(app, pilot, "why?", 1)
+                app.query_one("#sources", OptionList).highlighted = 1
+                await open_marked(app)
+
+        run(body)
+        assert notices == [OPENING, "Cannot open the source: the server went away"]
+        assert editor.calls == []
 
     def test_no_editor_and_an_editor_that_cannot_start_say_so(self) -> None:
         async def body() -> None:
@@ -727,7 +898,7 @@ class TestOpen:
             async with app.run_test() as pilot:
                 await ask(app, pilot, "why?", 1)
                 app.query_one("#sources", OptionList).highlighted = 1
-                app.action_open_source()
+                await open_marked(app)
             broken = Editor(OSError("no such program"))
             app = ChatApp(
                 Session(), environ={"EDITOR": "hx"}, run=broken, leave=nullcontext
@@ -735,7 +906,7 @@ class TestOpen:
             async with app.run_test() as pilot:
                 await ask(app, pilot, "why?", 1)
                 app.query_one("#sources", OptionList).highlighted = 1
-                app.action_open_source()
+                await open_marked(app)
 
         run(body)
 
@@ -763,7 +934,7 @@ class TestTheEditorTakesTheTerminal:
             async with app.run_test() as pilot:
                 await ask(app, pilot, "why?", 1)
                 app.query_one("#sources", OptionList).highlighted = 1
-                app.action_open_source()
+                await open_marked(app)
 
         run(body)
         assert seen == ["suspend", "nvim +1 docs/boot.md", "resume"]
@@ -786,7 +957,7 @@ class TestTheEditorTakesTheTerminal:
             async with app.run_test() as pilot:
                 await ask(app, pilot, "why?", 1)
                 app.query_one("#sources", OptionList).highlighted = 1
-                app.action_open_source()
+                await open_marked(app)
 
         run(body)
         assert editor.calls == []
@@ -820,7 +991,7 @@ def test_a_terminal_that_cannot_be_given_away_says_so() -> None:
         async with app.run_test() as pilot:
             await ask(app, pilot, "why?", 1)
             app.query_one("#sources", OptionList).highlighted = 1
-            app.action_open_source()
+            await open_marked(app)
         assert editor.calls == []
 
     run(body)
@@ -1172,7 +1343,7 @@ class TestOfficeFiles:
             async with app.run_test() as pilot:
                 await ask(app, pilot, "why?", 1)
                 app.query_one("#sources", OptionList).highlighted = 1
-                app.action_open_source()
+                await open_marked(app)
             assert opened == [(["xdg-open", str(deck.path)], deck.path)]
 
         run(body)
@@ -1190,7 +1361,7 @@ class TestOfficeFiles:
             async with app.run_test() as pilot:
                 await ask(app, pilot, "why?", 1)
                 app.query_one("#sources", OptionList).highlighted = 1
-                app.action_open_source()
+                await open_marked(app)
 
         run(body)
 
@@ -1211,7 +1382,7 @@ class TestOfficeFiles:
             async with app.run_test() as pilot:
                 await ask(app, pilot, "why?", 1)
                 app.query_one("#sources", OptionList).highlighted = 1
-                app.action_open_source()
+                await open_marked(app)
             ((_vi, _line, path),) = editor.calls
             assert Path(path).name.startswith("plan-1-3-")
             assert path.endswith(".txt")
@@ -1237,9 +1408,12 @@ class TestOfficeFiles:
                 app.notify = lambda message, **_kw: notices.append(message)  # type: ignore[method-assign]
                 await ask(app, pilot, "why?", 1)
                 app.query_one("#sources", OptionList).highlighted = 1
-                app.action_open_source()
+                await open_marked(app)
             assert editor.calls == []
-            assert notices == [NO_TEXT]
+            assert notices == [
+                OPENING,
+                f"{NO_TEXT} The server runs ish 0.22.1, which has no read_file tool.",
+            ]
 
         run(body)
 
@@ -2204,10 +2378,10 @@ class TestAKeptSourceIsReadOffTheLoopOnce:
             app.notify = lambda message, **_kw: notices.append(message)  # type: ignore[method-assign]
             async with app.run_test(size=(120, 40)) as pilot:
                 await kept_read(app, pilot)
-                app.action_open_source()
+                await open_marked(app)
                 (chunk,) = app._kept
                 app._kept[chunk] = None
-                app.action_open_source()
+                await open_marked(app)
 
         run(body)
         assert "/etc/passwd is outside the tree." in notices
@@ -2243,7 +2417,7 @@ class TestCtrlOOpensTheLinesOfAKeptSourceReadAgain:
             )
             async with app.run_test(size=(120, 40)) as pilot:
                 await kept_read(app, pilot)
-                app.action_open_source()
+                await open_marked(app)
 
         run(body)
         return editor.calls

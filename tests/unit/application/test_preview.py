@@ -6,8 +6,19 @@ from pathlib import Path
 
 import pytest
 
-from ish.application.preview import Reader, load_around, load_text, read_heads
+from ish.application import preview
+from ish.application.files import Files
+from ish.application.preview import (
+    Reader,
+    Whole,
+    load_around,
+    load_text,
+    read_heads,
+    read_whole,
+)
 from ish.domain.chunk import Chunk
+from ish.domain.stamp import FileStamp
+from tests.unit.application.fake_source import FakeSource
 
 
 def chunk(path: Path, start: int, end: int, text: str = "") -> Chunk:
@@ -614,3 +625,101 @@ class TestAQuestionNamesItsChunksFirst:
         asking.join(5)
         warm.join(5)
         assert order == ["prefetch", "w1"]
+
+
+class TestReadWhole:
+    """Read the whole file of a chunk, for a copy that opens at its line."""
+
+    def test_the_whole_text_is_read(self, tmp_path: Path) -> None:
+        path = tmp_path / "boot.c"
+        path.write_bytes(b"int a;\r\nint b;\r\n")
+        assert read_whole(path) == Whole("int a;\nint b;\n")
+
+    def test_a_file_in_another_encoding_is_read_in_it(self, tmp_path: Path) -> None:
+        path = tmp_path / "notes.txt"
+        path.write_bytes("caf\xe9\n".encode("latin-1"))
+        assert read_whole(path, ["latin-1"]) == Whole("caf\xe9\n")
+
+    def test_a_file_that_cannot_be_read_says_why(self, tmp_path: Path) -> None:
+        found = read_whole(tmp_path / "gone.c", shown="src/gone.c")
+        assert found.text is None
+        assert found.reason.startswith("Cannot read src/gone.c: ")
+
+    def test_a_file_over_the_limit_does_not_open_whole(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(preview, "MAX_WHOLE_BYTES", 8)
+        path = tmp_path / "map.json"
+        path.write_bytes(b"0123456789")
+        found = read_whole(path, shown="gen/map.json")
+        assert found == Whole(
+            None, "gen/map.json holds 10 bytes, more than the 8 that open whole."
+        )
+
+    def test_a_large_file_of_the_disk_is_refused_before_a_read(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A file of a gigabyte filled the memory before its size was checked."""
+        monkeypatch.setattr(preview, "MAX_WHOLE_BYTES", 8)
+
+        def never(self: Files, path: Path) -> bytes:
+            raise AssertionError("a file over the limit was read")
+
+        monkeypatch.setattr(Files, "read_bytes", never)
+        path = tmp_path / "map.json"
+        path.write_bytes(b"0123456789")
+        found = read_whole(path, shown="gen/map.json")
+        assert found.reason == (
+            "gen/map.json holds 10 bytes, more than the 8 that open whole."
+        )
+
+    def _held(self, stamp: FileStamp) -> tuple[Files, Path, FakeSource]:
+        """Return Files that read a tree of a server at *stamp*, and a file of it."""
+        root = Path("/data/ish/sources/specs")
+        source = FakeSource({"docs/a.adoc": b"= A\n"})
+        return Files({root: source}, lambda path: stamp), root / "docs/a.adoc", source
+
+    def test_a_stamp_with_a_size_refuses_a_file_of_a_source_before_a_read(
+        self,
+    ) -> None:
+        files, path, source = self._held(FileStamp(1, 10**9))
+        found = read_whole(path, files=files)
+        assert found.reason == (
+            "specs/docs/a.adoc holds 1,000,000,000 bytes, more than the "
+            "4,194,304 that open whole."
+        )
+        assert source.reads == []
+
+    def test_a_stamp_that_names_a_version_holds_no_size(self) -> None:
+        """The stamp of a git blob builds its integers from the id of the blob."""
+        files, path, source = self._held(FileStamp(1, 10**9, "0a1b2c"))
+        assert read_whole(path, files=files) == Whole("= A\n")
+        assert source.reads == ["docs/a.adoc"]
+
+    def test_a_file_whose_stamp_holds_no_size_is_measured_after_the_read(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(preview, "MAX_WHOLE_BYTES", 2)
+        files, path, source = self._held(FileStamp(1, 1, "0a1b2c"))
+        found = read_whole(path, files=files)
+        assert found.reason == (
+            "specs/docs/a.adoc holds 4 bytes, more than the 2 that open whole."
+        )
+        assert source.reads == ["docs/a.adoc"]
+
+    def test_a_file_that_is_no_text_does_not_open_whole(self, tmp_path: Path) -> None:
+        path = tmp_path / "blob.c"
+        path.write_bytes(b"\x80\x81\xff")
+        found = read_whole(path, shown="blob.c")
+        assert found == Whole(None, "blob.c is not text in an encoding that ish reads.")
+
+    def test_a_file_of_a_source_reads_through_it_and_is_named_by_it(self) -> None:
+        root = Path("/data/ish/sources/specs")
+        source = FakeSource({"docs/a.adoc": b"= A\n\nText.\n"})
+        files = Files({root: source})
+        assert read_whole(root / "docs" / "a.adoc", files=files) == Whole(
+            "= A\n\nText.\n"
+        )
+        source.down = True
+        found = read_whole(root / "docs" / "a.adoc", files=files)
+        assert found.reason.startswith("Cannot read specs/docs/a.adoc: ")

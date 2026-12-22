@@ -36,7 +36,7 @@ from ish.interfaces import clipboard, doctor, editor, launcher, updates
 from ish.interfaces import install as installs
 from ish.interfaces import service as services
 from ish.interfaces import setup as setups
-from ish.interfaces.copies import Opening
+from ish.interfaces.copies import OPENING, Opening
 from ish.interfaces.format import LEXERS, cut_left
 from ish.interfaces.gui import config, theme
 from ish.interfaces.gui import state as gui_state
@@ -96,6 +96,9 @@ FILTER_LABELS = {"types": "Type", "labels": "Label"}
 
 # How many trees the Trees view offers to open again.
 RECENT_TREES = 8
+
+# The name of the task that reads a source and opens it.
+OPEN_TASK = "ish-gui-open"
 
 # The title of the command that shows each mode of the theme.
 MODE_TITLES = {
@@ -197,6 +200,8 @@ class Window:
         # The types and labels come on a thread of their own, so they
         # never wait behind an index run.
         self.lister = DaemonWorker("ish-gui-filters")
+        # The sources whose Open still reads, so a second Open of one waits.
+        self._opening: set[Chunk] = set()
         # Whether the stored index is readable, and whether it is up to date.
         self.stored = False
         self._ready = False
@@ -558,14 +563,61 @@ class Window:
 
     def open_in_editor(self, chunk: Chunk) -> None:
         """Open *chunk* where ``opening`` says it opens, or say why it cannot."""
-        self.open_at(self.source.opening(chunk, self.source_texts.get(chunk)))
+        source, sent = self.source, self.source_texts.get(chunk)
+        self.open_from(chunk, lambda: source.opening(chunk, sent))
+
+    def open_from(self, chunk: Chunk, where: Callable[[], Opening]) -> None:
+        """Ask *where* on the thread of the lists, then open the source it gives.
+
+        A source of a server opens its whole file, which the session reads
+        from the server, so the read runs off the loop of the window. Say
+        so while it reads, and open the source from the loop. An Open of
+        *chunk* while its Open still reads does nothing.
+        """
+        if chunk in self._opening:
+            return
+        self._opening.add(chunk)
+        ui.notify(OPENING)
+        background_tasks.create(
+            self._open_from(ui.context.slot, chunk, where), name=OPEN_TASK
+        )
+
+    async def _open_from(
+        self, slot: Any, chunk: Chunk, where: Callable[[], Opening]
+    ) -> None:
+        """Open the source of *chunk* in *slot*, then allow its next Open."""
+        try:
+            await self._open_found(slot, where)
+        finally:
+            self._opening.discard(chunk)
+
+    async def _open_found(self, slot: Any, where: Callable[[], Opening]) -> None:
+        """Ask *where* on the thread of the lists, and open its source in *slot*."""
+        loop = asyncio.get_running_loop()
+        try:
+            found = await self.lister.submit(loop, where)
+        except Exception as exc:
+            log.warning("Cannot open the source: %s", exc)
+            with slot:
+                ui.notify(
+                    f"Cannot open the source: {exc}", type="negative", multi_line=True
+                )
+            return
+        with slot:
+            self.open_at(found)
 
     def open_at(self, found: Opening) -> None:
-        """Open the source where *found* says it opens, or say why it cannot."""
+        """Open the source where *found* says it opens, or say why it cannot.
+
+        Show the note of *found*, such as why a copy holds the lines of
+        the source alone.
+        """
         plan = editor.launch(found, editor=self.editor, terminal=False)
         if plan.file is None:
             ui.notify(plan.reason, type="warning", multi_line=True)
             return
+        if found.note:
+            ui.notify(found.note, multi_line=True)
         file = plan.file
         # Start in the folder of the tree, so an editor started here opens
         # in it. The launcher of a menu runs the window in the home

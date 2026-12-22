@@ -37,7 +37,7 @@ from ish.application.answer import (
     AnswerBlock,
     AnswerCallback,
 )
-from ish.application.files import Files, readable
+from ish.application.files import Files, held_file, readable
 from ish.application.filters import Filters, parse_query
 from ish.application.glossary import Glossary
 from ish.application.grepable import parse_grepable
@@ -47,7 +47,7 @@ from ish.application.ports.chunk_source import Sources
 from ish.application.ports.index_catalog import IndexEntry
 from ish.application.ports.language_model import LanguageModel, LanguageModelError
 from ish.application.ports.link import LinkResolver
-from ish.application.preview import Reader, load_text
+from ish.application.preview import Reader, Whole, load_text, read_whole
 from ish.application.progress import ProgressCallback
 from ish.application.search import Search
 from ish.application.sources import read_sources
@@ -1053,8 +1053,7 @@ class Ish:
         """
         from ish.interfaces.format import display_path
 
-        trees = [self.path] if self.settings.no_cache else [self.path, *self._indexes()]
-        found = readable(chunk.path, trees=trees, sources=self.files.roots)
+        found = readable(chunk.path, trees=self._trees(), sources=self.files.roots)
         path = found.path
         shown = display_path(path, self.path, self.files, openable=False)
         if not found.allowed:
@@ -1077,9 +1076,11 @@ class Ish:
         """Return where *chunk* opens: its file, at its line or in its own program.
 
         A chunk of a tree on a server has no file here, because the root
-        of the tree stays empty. Its text, read from the server, opens
-        from a private copy: *sent*, the text a front end read already,
-        or else the text the reader of answers gives.
+        of the tree stays empty. Its whole file, read from the server at
+        the version the index holds, opens from a private copy. When the
+        whole file cannot be read, the copy holds the text of the chunk:
+        *sent*, the text a front end read already, or else the text the
+        reader of answers gives.
         """
         from ish.interfaces.copies import opening
 
@@ -1087,8 +1088,53 @@ class Ish:
         if self.files.mount_of(chunk.path) is None:
             return opening(chunk, remote=False, documents=documents)
         return opening(
-            chunk, remote=True, documents=documents, text=sent or self.text_of(chunk)
+            chunk,
+            remote=True,
+            documents=documents,
+            text=lambda: sent or self.text_of(chunk),
+            whole=lambda: read_whole(chunk.path, self.settings.encodings, self.files),
         )
+
+    @_one_listing
+    def whole_file(self, name: str) -> Whole:
+        """Return the whole text of the file that *name* gives, if the index holds it.
+
+        *name* is the path of a file as the ``sources`` tool gives it: from
+        the tree, or from the name of a source. Give only a file that holds
+        a chunk of an index a search of the tree reads, and that lies in a
+        tree that the search reads once each link is followed, so a name
+        reaches no other file. Bring a stored index up to date first, as
+        a search does. Refuse a document that is not text, such as a Word
+        file, which opens as the text of its chunk. Read the file as
+        ``read_whole()`` does, and name it as the caller gave it. A session
+        of a server over HTTP also asks the gate of what it serves, so a
+        file out of the served trees, or behind a link out of them, is no
+        file that the index holds.
+        """
+        self._ensure_indexed()
+        held = set(self._use_case.chunk_paths())
+        path = held_file(
+            name, base=self.path, files=self.files, held=held, trees=self._trees()
+        )
+        if path is not None and self._served is not None and not self._served(path):
+            path = None
+        if path is None:
+            return Whole(None, f"The index holds no file {name}.", unheld=True)
+        documents = bootstrap.build_documents(self.settings)
+        whole = Chunk(path, "", "file", self._language_of(path), None, 1, 1)
+        if whole.is_document(documents):
+            return Whole(None, f"{name} is a document that is not text.")
+        return read_whole(path, self.settings.encodings, self.files, shown=name)
+
+    def _trees(self) -> list[Path]:
+        """Return each tree whose files a name from outside may read.
+
+        A kept chat and a client of a server name a file. Each reads the
+        tree of the session, and the tree of each index a search reads.
+        """
+        if self.settings.no_cache:
+            return [self.path]
+        return [self.path, *self._indexes()]
 
     def excerpt(self, chunk: Chunk, query: str = "") -> tuple[str | None, bool]:
         """Return the text of a result, and whether it is the part that matched.

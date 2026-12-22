@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from ish.adapters.parser import PARSERS, documents
+from ish.application.preview import Whole
 from ish.domain.chunk import Chunk
 from ish.domain.location import SlideRange
 from ish.interfaces.copies import NO_TEXT, Opening, copy_of, opening
@@ -81,4 +82,96 @@ class TestOpening:
         """The page of the server asked a browser for a token, and gave 401."""
         assert opening(CODE, documents=DOCUMENTS, remote=True, text=text) == Opening(
             missing=NO_TEXT
+        )
+
+
+class TestAWholeFileOfAServer:
+    """A source of a server opened as its chunk alone, not as its whole file.
+
+    A person who opens a source wants the file around it, at the line.
+    """
+
+    FILE = "int boot(void);\n\nint arm(void)\n{\n    return 1;\n}\n"
+
+    def test_the_whole_file_opens_at_the_line_of_the_chunk(self) -> None:
+        found = opening(
+            CODE,
+            documents=DOCUMENTS,
+            remote=True,
+            text="int arm(void);",
+            whole=lambda: Whole(self.FILE),
+        )
+        assert found.file is not None
+        assert found.file.read_text() == self.FILE
+        assert (found.line, found.own_program, found.note) == (12, False, "")
+
+    def test_a_copy_of_the_whole_file_keeps_its_suffix_and_has_no_lines(self) -> None:
+        whole = copy_of(CODE, self.FILE, whole=True)
+        part = copy_of(CODE, "int arm(void);")
+        assert whole.suffix == part.suffix == ".c"
+        assert whole.name.startswith("boot-")
+        assert "-12-27-" not in whole.name
+        assert "-12-27-" in part.name
+        assert whole != part
+
+    def test_the_chunk_opens_with_a_note_when_the_whole_file_does_not(
+        self,
+    ) -> None:
+        reason = "The server runs ish 0.22.1, which has no read_file tool."
+        found = opening(
+            CODE,
+            documents=DOCUMENTS,
+            remote=True,
+            text="int arm(void);",
+            whole=lambda: Whole(None, reason),
+        )
+        assert found.file is not None
+        assert found.file.read_text() == "int arm(void);"
+        assert found.line == 1
+        assert found.note == f"Only lines 12-27 of boot.c open. {reason}"
+
+    def test_the_text_of_the_chunk_is_read_only_when_the_whole_file_fails(
+        self,
+    ) -> None:
+        read: list[str] = []
+
+        def text() -> str:
+            read.append("chunk")
+            return "int arm(void);"
+
+        opening(
+            CODE, documents=DOCUMENTS, remote=True, text=text, whole=lambda: Whole("x")
+        )
+        assert read == []
+        found = opening(
+            CODE,
+            documents=DOCUMENTS,
+            remote=True,
+            text=text,
+            whole=lambda: Whole(None, "gone"),
+        )
+        assert read == ["chunk"]
+        assert found.file is not None
+
+    def test_a_document_opens_as_the_text_of_its_chunk(self) -> None:
+        def whole() -> Whole:
+            raise AssertionError("a document has no whole text to open")
+
+        found = opening(
+            DECK, documents=DOCUMENTS, remote=True, text="slide three", whole=whole
+        )
+        assert found.file is not None
+        assert found.file.suffix == ".txt"
+        assert found.note == ""
+
+    def test_no_text_at_all_says_why_the_whole_file_did_not_open(self) -> None:
+        found = opening(
+            CODE,
+            documents=DOCUMENTS,
+            remote=True,
+            text=lambda: None,
+            whole=lambda: Whole(None, "The index holds no file src/boot.c."),
+        )
+        assert found == Opening(
+            missing=f"{NO_TEXT} The index holds no file src/boot.c."
         )

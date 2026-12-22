@@ -14,6 +14,7 @@ from ish.application.files import (
     Readable,
     Served,
     find_served,
+    held_file,
     readable,
     served,
 )
@@ -768,3 +769,107 @@ class TestAKeptSourceOutsideTheTreeIsNotRead:
         found = readable(path, trees=[], sources=[root])
         assert found == Readable(path, True, mounted=True)
         assert readable(root, trees=[], sources=[root]).mounted
+
+
+class TestANameGivesOnlyAFileTheIndexHolds:
+    """A client names a file of a server to open it whole.
+
+    The name comes over the network, so it gives a file that the index
+    holds, or nothing: never a path that ``..`` or a whole path reaches.
+    """
+
+    BASE = Path("/srv/tree")
+    HELD = frozenset(
+        {BASE / "docs" / "a.md", ROOT / "docs" / "a.adoc", Path("/srv/beside/b.md")}
+    )
+
+    TREES = (BASE, ROOT, Path("/srv/beside"))
+
+    def _held(self, files: Files, name: str) -> Path | None:
+        return held_file(
+            name, base=self.BASE, files=files, held=self.HELD, trees=self.TREES
+        )
+
+    def test_a_name_from_the_tree_gives_its_file(self, files) -> None:
+        assert self._held(files, "docs/a.md") == self.BASE / "docs" / "a.md"
+
+    def test_a_name_of_a_source_gives_its_file(self, files) -> None:
+        assert self._held(files, "specs/docs/a.adoc") == ROOT / "docs" / "a.adoc"
+
+    def test_a_whole_path_that_the_index_holds_gives_its_file(self, files) -> None:
+        assert self._held(files, "/srv/beside/b.md") == Path("/srv/beside/b.md")
+
+    def test_dots_that_stay_on_a_held_file_are_taken_out(self, files) -> None:
+        assert self._held(files, "docs/../docs/a.md") == self.BASE / "docs" / "a.md"
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "../../etc/passwd",
+            "/etc/passwd",
+            "docs/b.md",
+            "docs",
+            "specs/docs/../../../etc/passwd",
+            "specs/b.md",
+        ],
+    )
+    def test_any_other_name_gives_nothing(self, files, name: str) -> None:
+        assert self._held(files, name) is None
+
+    def test_a_file_of_a_server_outside_the_trees_of_the_session_gives_nothing(
+        self, source: FakeSource
+    ) -> None:
+        """The index of a parent holds files beside the served root."""
+        other = FakeSource({"other/secret.md": b"# Secret\n"})
+        mount = Path("/data/ish/sources/specs")
+        files = Files({mount: other})
+        held = {mount / "other" / "secret.md", mount / "docs" / "a.md"}
+        root = mount / "docs"
+        for name in ("../other/secret.md", "specs/other/secret.md"):
+            assert (
+                held_file(name, base=root, files=files, held=held, trees=(root,))
+                is None
+            )
+        assert held_file("a.md", base=root, files=files, held=held, trees=(root,)) == (
+            root / "a.md"
+        )
+
+    def test_a_held_file_outside_the_trees_gives_nothing(self, files) -> None:
+        assert (
+            held_file(
+                "/srv/beside/b.md",
+                base=self.BASE,
+                files=files,
+                held=self.HELD,
+                trees=(self.BASE,),
+            )
+            is None
+        )
+
+
+class TestALinkGivesOnlyAFileOfTheTrees:
+    """A link in the tree that points out of it was given whole to a client.
+
+    An index of a tree with ``git = false`` follows a link, so it holds
+    the file. Its target is outside every tree a search reads.
+    """
+
+    @pytest.fixture()
+    def tree(self, tmp_path: Path) -> Path:
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        (tree / "a.md").write_text("# A\n")
+        (tmp_path / "out.md").write_text("# Out\n")
+        (tree / "inside.md").symlink_to(tree / "a.md")
+        (tree / "outside.md").symlink_to(tmp_path / "out.md")
+        return tree
+
+    def _held(self, tree: Path, name: str) -> Path | None:
+        held = {tree / "a.md", tree / "inside.md", tree / "outside.md"}
+        return held_file(name, base=tree, files=Files(), held=held, trees=(tree,))
+
+    def test_a_link_to_a_file_of_the_tree_gives_it(self, tree: Path) -> None:
+        assert self._held(tree, "inside.md") == tree / "inside.md"
+
+    def test_a_link_out_of_the_tree_gives_nothing(self, tree: Path) -> None:
+        assert self._held(tree, "outside.md") is None

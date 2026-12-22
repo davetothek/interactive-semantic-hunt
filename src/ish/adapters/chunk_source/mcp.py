@@ -32,6 +32,11 @@ NO_RESULTS = "No results for"
 # What a server answers when it has no tool of the name asked for.
 UNKNOWN_TOOL = "Unknown tool:"
 
+# The tools that a server of an older release lacks, each with the
+# argument that it needs. A call checks the tool list of the server
+# first, so its refusal names the release of the server.
+NEWER_TOOLS = {"read_file": "file"}
+
 
 class McpChunkSource:
     """Search one MCP server, and read the chunks it finds."""
@@ -143,9 +148,16 @@ class McpChunkSource:
         return Sources(chunks, terms, note)
 
     def _call(self, tool: str, arguments: dict[str, Any]) -> str:
-        """Call *tool*, after a check that the server reads a label it gets."""
+        """Call *tool*, after a check that the server reads each argument it gets.
+
+        A server ignores an argument it does not know, and a server of an
+        older release lacks a newer tool. Check a label, and each tool of
+        ``NEWER_TOOLS``, against the tools that the server lists.
+        """
         if arguments.get("label"):
             self._client.require(tool, "label")
+        if tool in NEWER_TOOLS:
+            self._client.require(tool, NEWER_TOOLS[tool])
         return self._client.call(tool, arguments)
 
     def link(self, chunk: Chunk) -> str:

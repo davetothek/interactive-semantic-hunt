@@ -436,11 +436,29 @@ the program that the system gives it, in every interface: `xdg-open` on
 Linux, `open` on macOS. The language of the source decides, so a large
 document that ish reads as one chunk opens there too. On a terminal with
 no editor, ish names the setting to set, and shows the link of the
-source after an answer. A source of a server has no file on this
-machine, so it opens from a private copy of the text of the source, at
-its first line. The window has no terminal for `$EDITOR`, so set
+source after an answer. The window has no terminal for `$EDITOR`, so set
 `editor` there, such as `code -g {file}:{line}`. See [the
 window](#open-the-window).
+
+A file of a tree of a git or Subversion repository, or of the tree of
+an ish server, has no file on this machine. It opens whole from a
+private copy, at the line of the source. Only you can read the copy,
+which sits under the run-time directory. ish reads a file of git or
+Subversion at the version that the index holds, so the lines of the
+source are where the answer read them. A server gives the file through
+its `read_file` tool. A file on the disk of the server comes as it is
+now. The window and the chat of the terminal read the file on a thread,
+say so, and keep working while it reads. The copy holds the lines of
+the source alone, and ish says why in one line, in these cases:
+
+- The file holds more than 4 MiB.
+- The file cannot be read, or it is not text.
+- The server runs an older ish, which has no `read_file` tool.
+- The index of the server holds no chunk of the file, or the file is a
+  link out of the trees that the server reads.
+
+A PDF, Word, PowerPoint, or Excel file of such a tree opens as the text
+of the source, in a `.txt` copy.
 
 After `o` and `y`, the line waits again. The line of the keys stands for
 the `Follow up:` line, because `c` goes on at once. When the wait ends
@@ -557,7 +575,7 @@ its lines, in a terminal that follows links. In the line mode:
 |---|---|
 | `/more` | the full answer of the last question, from the chunks it read, with no new search |
 | `/sources` | the chunks the last answer read |
-| `/open N` | open source N of the last reply as `o N` after an answer of `ish ask` does: the `editor` setting, or `$VISUAL` or `$EDITOR` at its first line, or else show its link. A source of a server opens as a copy of the text the answer read, in a file only you can read under the run-time directory |
+| `/open N` | open source N of the last reply as `o N` after an answer of `ish ask` does: the `editor` setting, or `$VISUAL` or `$EDITOR` at its first line, or else show its link. A source of a server, or of a tree of a git or Subversion repository, opens as a copy of its whole file, in a file only you can read under the run-time directory |
 | `/new` | forget the chat so far, and keep the model and the filters |
 | `/chats` | the chats kept of this tree, the pinned ones first, then the one updated last first, each under its title. A pinned chat says `pinned` before its title |
 | `/resume N` | show chat N of `/chats` again, and go on with it |
@@ -1291,8 +1309,9 @@ The command starts in the folder of the tree. A script of your own can
 do more than one command can, such as send the file to a Neovim that
 already runs.
 
-A source of a server has no file on this machine. The window opens the
-text the server sent from a copy that only you can read.
+A source of a server has no file on this machine. The window opens
+its whole file from a copy that only you can read, at the line of the
+source, as [the other interfaces](#act-on-an-answer) do.
 
 The button above the gear changes the theme from system to dark to
 light. `gui_theme` keeps the choice. `gui_scheme` chooses the colors:
@@ -1476,8 +1495,9 @@ gives no time of a change, so its lines carry no such mark. When the
 file is gone, the card says so. A path outside the trees that the chat
 reads is not read, and the card says so and offers no Open. Open opens
 the file for a tree of this machine. For a tree of a server, it opens a
-private copy of the lines that the card shows. `ctrl+o` in the chat of
-the terminal does the same.
+private copy of the whole file at the lines that the card shows, or of
+those lines alone when the whole file does not open. `ctrl+o` in the
+chat of the terminal does the same.
 
 ### The command palette
 

@@ -1,6 +1,7 @@
 """Test the Python API, which wires the same use cases the CLI wires."""
 
 import time
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -2013,6 +2014,66 @@ class TestATreeBesideAnIndexedPlace:
             assert ish.status()["beside"] == {}
 
 
+class TestTheWholeFileAServerGives:
+    """``read_file`` gave files that no result names, through ``whole_file``.
+
+    A file with no chunk, a document as text, and a link out of the tree
+    each reached a client.
+    """
+
+    @pytest.fixture()
+    def tree(self, tmp_path: Path) -> Path:
+        from tests.unit.adapters.parser.ooxml_files import docx, para
+
+        tree = tmp_path / "tree"
+        (tree / "docs").mkdir(parents=True)
+        (tree / "docs" / "boot.md").write_text("# Boot\n\nThe chip starts.\n")
+        # Module-level code alone: the index reads it and finds no chunk.
+        (tree / "consts.py").write_text("TOKEN = 'ZERO_CHUNK_SECRET'\n")
+        (tree / "spec.docx").write_bytes(docx(para("The watchdog resets the chip.")))
+        (tmp_path / "out.md").write_text("# Out\n\nOUTSIDE_SECRET\n")
+        (tree / "outside.md").symlink_to(tmp_path / "out.md")
+        (tree / "inside.md").symlink_to(tree / "docs" / "boot.md")
+        return tree
+
+    @pytest.fixture()
+    def ish(self, tree: Path, offline) -> Iterator[Ish]:
+        # With git off, the index follows a link, out of the tree too.
+        with Ish(tree, settings=Settings(no_cache=True, git=False)) as made:
+            made.index()
+            yield made
+
+    def test_a_text_file_comes_whole(self, ish: Ish) -> None:
+        whole = ish.whole_file("docs/boot.md")
+        assert whole.text == "# Boot\n\nThe chip starts.\n"
+
+    def test_a_file_with_no_chunk_is_refused(self, ish: Ish, tree: Path) -> None:
+        assert tree / "consts.py" in ish._use_case.indexed_paths()
+        assert tree / "consts.py" not in ish._use_case.chunk_paths()
+        whole = ish.whole_file("consts.py")
+        assert (whole.text, whole.reason) == (
+            None,
+            "The index holds no file consts.py.",
+        )
+
+    def test_a_document_is_refused(self, ish: Ish, tree: Path) -> None:
+        assert tree / "spec.docx" in ish._use_case.chunk_paths()
+        whole = ish.whole_file("spec.docx")
+        assert (whole.text, whole.reason) == (
+            None,
+            "spec.docx is a document that is not text.",
+        )
+
+    def test_a_link_out_of_the_tree_is_refused(self, ish: Ish, tree: Path) -> None:
+        assert tree / "outside.md" in ish._use_case.chunk_paths()
+        whole = ish.whole_file("outside.md")
+        assert whole.text is None
+        assert whole.reason == "The index holds no file outside.md."
+
+    def test_a_link_to_a_file_of_the_tree_comes_whole(self, ish: Ish) -> None:
+        assert ish.whole_file("inside.md").text == "# Boot\n\nThe chip starts.\n"
+
+
 class TestOpening:
     """Verify where a source opens: its file here, or a copy of a server's text."""
 
@@ -2064,10 +2125,71 @@ class TestOpening:
             world.source.history.clear()
             found = ish.opening(chunk)
         assert found.file is None
-        assert found.missing == NO_TEXT
+        # The reason the whole file did not open follows.
+        assert found.missing.startswith(f"{NO_TEXT} Cannot read specs/docs/guide.md: ")
         copies = tmp_path / "run" / "ish" / "open"
         assert not copies.exists() or not any(
             "no text came" in p.read_text() for p in copies.iterdir()
+        )
+
+    BOOT = b"# Boot\n\nThe chip starts.\n\n## Watchdog\n\nThe watchdog resets it.\n"
+
+    def _watchdog(self, world) -> Ish:
+        """Put a file of two sections in the tree, and index it again."""
+        world.source.put("docs/boot.md", self.BOOT)
+        bootstrap.refresh_indexes(world.settings, world.project, create=True)
+        return Ish(world.project, settings=world.settings)
+
+    @staticmethod
+    def watchdog(ish: Ish):
+        return next(
+            c for c in ish.chunks() if c.path.name == "boot.md" and c.start_line > 1
+        )
+
+    def test_a_chunk_of_a_git_or_svn_tree_opens_its_whole_file_at_its_line(
+        self, world, tmp_path: Path
+    ) -> None:
+        """A source of a tree on a server opened as a copy of its chunk alone."""
+        with self._watchdog(world) as ish:
+            chunk = self.watchdog(ish)
+            found = ish.opening(chunk)
+        assert found.file is not None
+        assert found.file.read_bytes() == self.BOOT
+        assert (found.line, found.note) == (chunk.start_line, "")
+        assert chunk.start_line == 5
+        assert found.file.suffix == ".md"
+        assert "-5-" not in found.file.name
+
+    def test_a_kept_source_of_a_git_or_svn_tree_opens_its_whole_file(
+        self, world
+    ) -> None:
+        from ish.domain.chunk import Chunk
+        from ish.interfaces.conversation import kept_opening, read_kept
+
+        with self._watchdog(world) as ish:
+            held = self.watchdog(ish)
+            # A kept chat names a path and lines alone.
+            kept = Chunk(held.path, "", "", "", None, held.start_line, held.end_line)
+            found = kept_opening(ish, read_kept(ish, kept, since=0.0))
+        assert found.file is not None
+        assert found.file.read_bytes() == self.BOOT
+        assert found.line == 5
+
+    def test_a_file_over_the_limit_opens_its_chunk_and_says_so(
+        self, world, monkeypatch
+    ) -> None:
+        from ish.application import preview
+
+        with self._watchdog(world) as ish:
+            chunk = self.watchdog(ish)
+            monkeypatch.setattr(preview, "MAX_WHOLE_BYTES", 10)
+            found = ish.opening(chunk)
+        assert found.file is not None
+        assert found.file.read_text() == "## Watchdog\n\nThe watchdog resets it.\n"
+        assert found.line == 1
+        assert found.note == (
+            "Only lines 5-7 of boot.md open. specs/docs/boot.md holds "
+            f"{len(self.BOOT)} bytes, more than the 10 that open whole."
         )
 
     def test_a_tree_here_with_a_base_url_opens_its_file(

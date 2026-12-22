@@ -140,6 +140,10 @@ class PurePythonVectorStore:
         """Return every file the store has read, chunks or none."""
         return sorted(self._stamps)
 
+    def chunk_paths(self) -> Sequence[Path]:
+        """Return every file that holds at least one chunk."""
+        return sorted(path for path, entries in self._chunks.items() if entries)
+
     def search(
         self,
         query_vector: Sequence[float],

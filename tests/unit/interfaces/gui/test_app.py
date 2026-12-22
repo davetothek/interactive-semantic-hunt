@@ -33,6 +33,7 @@ from ish.application.index import no_index
 from ish.application.ports.chunk_source import ChunkSourceError
 from ish.application.ports.language_model import LanguageModelError
 from ish.application.ports.login import LoginError, SignedIn
+from ish.application.preview import Whole
 from ish.application.progress import EMBED, Progress
 from ish.domain.chunk import Chunk
 from ish.domain.location import SlideRange
@@ -288,6 +289,18 @@ class FakeService:
 
     def restart(self) -> None:
         self._step("restart")
+
+
+async def opened_all() -> None:
+    """Wait until each Open of the window read its source and ran its program.
+
+    The window reads a source on the thread of the lists, then opens it
+    from the loop.
+    """
+    from nicegui import background_tasks
+
+    tasks = [t for t in background_tasks.running_tasks if t.get_name() == app.OPEN_TASK]
+    await asyncio.gather(*tasks)
 
 
 class Opened:
@@ -771,6 +784,61 @@ class TestPreview:
 
 
 class TestEditor:
+    def test_a_slow_read_runs_off_the_loop_of_the_window(self, tmp_path: Path) -> None:
+        """Open of a source of a server held the loop while the server read it.
+
+        The read of a whole file is a call to a server, which can take
+        seconds. The window reads on the thread of the lists, and says so.
+        """
+        from ish.interfaces.copies import OPENING
+
+        opened = Opened()
+        go = threading.Event()
+        threads: list[str] = []
+        session = FakeSession()
+
+        def opening(found: Chunk, sent: str | None = None):
+            threads.append(threading.current_thread().name)
+            go.wait(5)
+            return Ish.opening(session, found, sent)  # type: ignore[arg-type]
+
+        session.opening = opening  # type: ignore[method-assign]
+
+        async def test(user: User, window: app.Window) -> None:
+            await every_chunk(window)
+            with user:
+                window.open_in_editor(chunk("beta"))
+            # The click returned while the read waits, and the window draws.
+            assert opened.commands == []
+            await user.should_see(OPENING)
+            go.set()
+            await opened_all()
+            assert threads == ["ish-gui-filters"]
+            assert opened.commands == [
+                (["xdg-open", "/tree/src/beta.py"], Path("/tree/src/beta.py"))
+            ]
+
+        simulate(session, test, tmp_path, start=opened)
+
+    def test_a_read_that_fails_says_why_and_opens_nothing(self, tmp_path: Path) -> None:
+        opened = Opened()
+        session = FakeSession()
+
+        def opening(found: Chunk, sent: str | None = None):
+            raise OSError("the server went away")
+
+        session.opening = opening  # type: ignore[method-assign]
+
+        async def test(user: User, window: app.Window) -> None:
+            await every_chunk(window)
+            with user:
+                window.open_in_editor(chunk("beta"))
+            await opened_all()
+            await user.should_see("Cannot open the source: the server went away")
+            assert opened.commands == []
+
+        simulate(session, test, tmp_path, start=opened)
+
     def test_enter_opens_the_marked_result_at_its_line(self, tmp_path: Path) -> None:
         opened = Opened()
 
@@ -778,6 +846,7 @@ class TestEditor:
             await every_chunk(window)
             user.find(marker="query").trigger("keydown.down")
             user.find(marker="query").trigger("keydown.enter")
+            await opened_all()
             assert opened.commands == [
                 (["xdg-open", "/tree/src/beta.py"], Path("/tree/src/beta.py"))
             ]
@@ -795,6 +864,7 @@ class TestEditor:
             with user:
                 window.search_view.open_selected()
                 window.open_in_editor(chunk("beta"))
+            await opened_all()
             assert opened.folders == [tmp_path, Path("/tree/src")]
 
         simulate(session, test, tmp_path, start=opened)
@@ -807,11 +877,45 @@ class TestEditor:
             await every_chunk(window)
             user.find(marker="result-1").click()
             assert window.search_view.selected == 1
+            await opened_all()
             assert opened.commands == []
             user.find(marker="result-1").click()
+            await opened_all()
             assert opened.commands[0][0] == ["code", "-g", "/tree/src/beta.py:5"]
 
         simulate(FakeSession(settings=settings), test, tmp_path, start=opened)
+
+    def test_a_second_open_of_a_source_that_still_reads_starts_no_second_editor(
+        self, tmp_path: Path
+    ) -> None:
+        """Each click on the marked result started an editor while the read ran."""
+        opened, go = Opened(), threading.Event()
+        session = FakeSession(
+            settings=replace(Settings(), editor="code -g {file}:{line}")
+        )
+        here = session.opening
+
+        def opening(chunk: Chunk, sent: str | None = None):
+            go.wait(5)
+            return here(chunk, sent)
+
+        session.opening = opening  # type: ignore[method-assign]
+
+        async def test(user: User, window: app.Window) -> None:
+            await every_chunk(window)
+            user.find(marker="result-1").click()
+            user.find(marker="result-1").click()
+            user.find(marker="result-1").click()
+            go.set()
+            await opened_all()
+            assert [words for words, _ in opened.commands] == [
+                ["code", "-g", "/tree/src/beta.py:5"]
+            ]
+            user.find(marker="result-1").click()
+            await opened_all()
+            assert len(opened.commands) == 2
+
+        simulate(session, test, tmp_path, start=opened)
 
     def test_the_button_opens_the_marked_result(self, tmp_path: Path) -> None:
         opened = Opened()
@@ -819,6 +923,7 @@ class TestEditor:
         async def test(user: User, window: app.Window) -> None:
             await every_chunk(window)
             user.find("Open in editor").click()
+            await opened_all()
             assert len(opened.commands) == 1
 
         simulate(FakeSession(), test, tmp_path, start=opened)
@@ -846,9 +951,11 @@ class TestEditor:
             await every_chunk(window)
             with user:
                 window.open_in_editor(deck)
+            await opened_all()
             assert opened.commands == [
                 (["xdg-open", str(tmp_path / "plan.pptx")], tmp_path / "plan.pptx")
             ]
+            await opened_all()
             assert opened.folders == [tmp_path]
 
         settings = replace(Settings(), editor="nvim-at {file}:{line}")
@@ -874,6 +981,7 @@ class TestEditor:
             with user:
                 window.search_view.open_selected()
             window.search_view.copy_path()
+            await opened_all()
             assert opened.commands == []
 
         simulate(
@@ -1142,6 +1250,7 @@ class TestChat:
             user.find(marker="source").click()
             assert ">alpha</span>" in window.chat_view.source_preview.content
             user.find(marker="open-source").click()
+            await opened_all()
             assert opened.commands[0][1] == Path("/tree/src/alpha.py")
 
         simulate(session, test, tmp_path, start=opened)
@@ -1596,6 +1705,13 @@ class FakeRemote:
         self.found: list[tuple[str, int]] = []
         self.asked: list[str] = []
         self.links: dict[Chunk, str] = {}
+        # The whole text of each file, as the read_file tool gives it.
+        self.wholes: dict[Path, str] = {}
+
+    def _whole(self, chunk: Chunk) -> Whole:
+        if chunk.path in self.wholes:
+            return Whole(self.wholes[chunk.path])
+        return Whole(None, "The server runs ish 0.22.1, which has no read_file tool.")
 
     def find(self, query: str, limit: int | None = None) -> list[Match]:
         self.found.append((query, limit or 0))
@@ -1805,6 +1921,7 @@ class TestRemote:
             await typed(window, "rem", "remote")
             with user:
                 window.search_view.open_selected()
+            await opened_all()
             ((words, file),) = opened.commands
             assert words[:2] == ["code", "-g"]
             assert Path(file).read_text() == "server text of remote"
@@ -1812,6 +1929,63 @@ class TestRemote:
 
         simulate(
             FakeSession(settings=settings),
+            test,
+            tmp_path,
+            start=opened,
+            connect=FakeRemote,
+        )
+
+    def test_a_result_of_the_server_opens_its_whole_file_at_its_line(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """A result of the server opened as the text of its chunk alone."""
+        monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+        opened = Opened()
+        settings = replace(
+            Settings(), editor="code -g {file}:{line}", remote="https://x.invalid/mcp"
+        )
+        found = replace(chunk("remote", line=7), path=Path("src/remote.py"))
+        server = FakeRemote([found])
+        server.wholes[found.path] = "import os\n\n\ndef remote():\n    pass\n"
+
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                window.set_remote(not window.remote_on)
+            await typed(window, "rem", "remote")
+            with user:
+                window.search_view.open_selected()
+            await opened_all()
+            ((words, file),) = opened.commands
+            assert Path(file).read_text() == server.wholes[found.path]
+            assert words[2] == f"{file}:7"
+
+        simulate(
+            FakeSession(settings=settings),
+            test,
+            tmp_path,
+            start=opened,
+            connect=lambda: server,
+        )
+
+    def test_a_server_that_gives_no_whole_file_opens_the_chunk_with_a_note(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+        opened = Opened()
+
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                window.set_remote(not window.remote_on)
+            await typed(window, "rem", "remote")
+            with user:
+                window.search_view.open_selected()
+            await opened_all()
+            await user.should_see("Only lines 1-2 of remote.py open.")
+            ((_words, file),) = opened.commands
+            assert Path(file).read_text() == "server text of remote"
+
+        simulate(
+            FakeSession(settings=with_server().settings),
             test,
             tmp_path,
             start=opened,
@@ -1832,6 +2006,7 @@ class TestRemote:
             await typed(window, "rem", "remote")
             with user:
                 window.search_view.open_selected()
+            await opened_all()
             ((words, file),) = opened.commands
             assert Path(file).name.startswith("plan-1-2-")
             assert Path(file).suffix == ".txt"
@@ -1854,6 +2029,7 @@ class TestRemote:
             with user:
                 window.search_view.open_selected()
             await user.should_see("sent no text of this source")
+            await opened_all()
             assert opened.commands == []
 
         simulate(with_server(), test, tmp_path, start=opened, connect=lambda: server)

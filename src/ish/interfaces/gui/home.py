@@ -7,7 +7,7 @@ reaches into another view: what two views do together goes through a
 method of the home.
 """
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -194,6 +194,10 @@ class Home(Protocol):
 
     def open_in_editor(self, chunk: Chunk) -> None:
         """Open *chunk* in the editor, or say why it cannot."""
+        ...
+
+    def open_from(self, chunk: Chunk, where: Callable[[], Opening]) -> None:
+        """Ask *where* off the loop, then open the source of *chunk* it gives."""
         ...
 
     def open_at(self, found: Opening) -> None:

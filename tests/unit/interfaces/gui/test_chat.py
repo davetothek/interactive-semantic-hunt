@@ -47,6 +47,7 @@ from tests.unit.interfaces.gui.test_app import (
     answered_once,
     chunk,
     every_chunk,
+    opened_all,
     replies,
     sent,
     simulate,
@@ -505,6 +506,7 @@ class TestASourceOfAKeptChatIsReadAgain:
             assert theme.CODE_PANE in view.source_preview.classes
             user.find(marker="open-source").click()
             # A source of a tree here opens its file, at its first line.
+            await opened_all()
             ((words, file),) = opened.commands
             assert file == Path("/tree/src/alpha.py")
             assert words == ["code", "-g", "/tree/src/alpha.py:1"]
@@ -526,6 +528,7 @@ class TestASourceOfAKeptChatIsReadAgain:
         async def test(user: User, window: app.Window) -> None:
             await user.should_see(READ_AGAIN, marker="kept-note")
             user.find(marker="open-source").click()
+            await opened_all()
             ((words, file),) = opened.commands
             assert Path(file).read_text() == "def alpha():\n    pass\n"
             assert words == ["code", "-g", f"{file}:1"]
@@ -594,6 +597,7 @@ class TestOpenOfAKeptSourceOpensThePathItRead:
             user.find(marker="messages").trigger("click", token_of(view, 1))
             await user.should_see(READ_AGAIN, marker="kept-note")
             user.find(marker="open-source").click()
+            await opened_all()
             assert opened.commands == [
                 (["code", "-g", "/tree/secret.py:1"], Path("/tree/secret.py"))
             ]
@@ -848,6 +852,7 @@ class TestActions:
         async def test(user: User, window: app.Window) -> None:
             await sent(window, "what resets?")
             user.find(marker="open-cited").click()
+            await opened_all()
             assert [file for _words, file in opened.commands] == [
                 Path("/tree/src/alpha.py"),
                 Path("/tree/src/beta.py"),

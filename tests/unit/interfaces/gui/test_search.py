@@ -25,6 +25,7 @@ from tests.unit.interfaces.gui.test_app import (
     chunk,
     every_chunk,
     labels,
+    opened_all,
     ready,
     simulate,
     typed,
@@ -481,6 +482,7 @@ class TestKeys:
             press(user, "Enter")
             press(user, "j")
             press(user, "o")
+            await opened_all()
             assert [file for _words, file in opened.commands] == [
                 Path("/tree/src/alpha.py"),
                 Path("/tree/src/beta.py"),
@@ -668,6 +670,7 @@ class TestKeys:
             press(user, "j")
             press(user, "Enter")
             assert view.selected == 0
+            await opened_all()
             assert opened.commands == []
 
         simulate(FakeSession(), test, tmp_path, start=opened)

@@ -92,9 +92,17 @@ class TestRequire:
             "filter echo by label. Update ish on the server."
         )
 
-    def test_a_tool_the_server_lacks_is_refused(self, running: Running) -> None:
-        with pytest.raises(ChunkSourceError, match="cannot filter nope by label"):
-            _client(running).require("nope", "label")
+    def test_a_tool_the_server_lacks_is_refused_with_the_release(
+        self, running: Running
+    ) -> None:
+        """A server of an older release lacks a newer tool, such as read_file."""
+        client = _client(running)
+        with pytest.raises(ChunkSourceError) as refused:
+            client.require("nope", "file")
+        assert str(refused.value) == (
+            f"{client.host} runs ish {client.server_version}, which has no nope "
+            "tool. Update ish on the server."
+        )
 
 
 class TestRefusal:

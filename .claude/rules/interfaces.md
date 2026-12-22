@@ -59,9 +59,20 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   `bootstrap.build_documents()`, the languages whose parser reads the
   bytes of a file, such as a PDF, Word, PowerPoint, or Excel file. A
   document that `max_chunks` reads as one chunk has no place, and opens
-  the same way. A file of this machine never opens as a copy of its
-  chunk. A source of a tree on a server opens from a private copy of
-  its chunk. A front end calls the two functions, and decides nothing
+  the same way. A file of this machine never opens as a copy. A text
+  file of a tree on a server opens whole from a private copy, at the
+  line of the source: a tree of git or svn through `read_whole()` and
+  `Files`, and the tree of an ish server through its `read_file` tool.
+  The copy holds the chunk alone, and `Opening.note` says why, for a
+  file over `MAX_WHOLE_BYTES`, a file that does not read, a server of
+  an older release, or a file the index of the server does not hold.
+  Each front end shows the note in one line. The TUI chat and the GUI
+  ask `opening()` of the session on the thread of their lists, show
+  `OPENING`, and launch from the loop. A document of such a tree
+  opens as the text of its chunk. The `copy` of a reply of `ish remote
+  mcp` holds the chunk alone, because an editor client opens it at its
+  first line, and a reply writes a copy of each source before a person
+  opens one. A front end calls the two functions, and decides nothing
   again. The link adapters give a document its place, or the marker
   `#document` when it has none, never `L` and lines. The Neovim client
   reads the fragment of a file or an http or https link alike: `L` and
@@ -243,8 +254,9 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   `application/files.py` decides, and a window opens no source it did
   not read. A window opens a source of a kept chat through
   `conversation.kept_opening()`, with the lines and the path that
-  `reread()` read. A source of a server has no other text to open, and
-  a path as the chat wrote it can follow a link out of the tree.
+  `reread()` read. A source of a server opens its whole file at that
+  path, or those lines when the whole file does not open, and a path as
+  the chat wrote it can follow a link out of the tree.
 - A chat of a server is kept on this machine. A server over HTTP keeps
   no chat of a client, and offers no `chats` tool.
 - `chat_log.pin_chat()`, `unpin_chat()`, and `delete_chat()` alone change
@@ -354,7 +366,13 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   user in. No log line holds its body. Over
   HTTP it offers
   `sources` in place of `ask` and `chat`. It returns chunks with their
-  text, and the server builds no language model. A transport in
+  text, and the server builds no language model. Over HTTP it also
+  offers `read_file`, the whole text of one file, through
+  `Ish.whole_file()`. It reads the tree the server serves and refuses a
+  `path`. It gives only a text file that `held_file()` finds among the
+  `chunk_paths()` of the index and that `readable()` allows, never a
+  path as the call writes it, and never a document.
+  A transport in
   `interfaces/mcp/transport.py` frames messages and nothing else, so a new
   one changes no tool. A REST API stays out.
 - `IshTools` takes its transport when it is built, as `over_http`, so
@@ -419,7 +437,8 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   configuration of this machine is for a tree of this machine.
 - Refuse a filter that the server cannot apply. A server ignores an
   argument it does not know. Check a newer argument with
-  `RemoteClient.require()` before the call that sends it.
+  `RemoteClient.require()` before the call that sends it. Check a newer
+  tool the same way, through `NEWER_TOOLS` of the chunk source.
 - A line without the word `remote` reads no server. `--remote URL` with
   `--ask` or `--brief` is the one exception, and it warns.
 - `ish remote mcp` offers every tool that reads the server, with the
