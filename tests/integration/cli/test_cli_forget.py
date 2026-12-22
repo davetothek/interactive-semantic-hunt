@@ -62,6 +62,20 @@ class TestForget:
         assert list((tmp_path / "idx").glob("*.db")) == [tmp_path / "idx" / "proj.db"]
 
 
+class TestATreeForgetsNothing:
+    """A config file of a tree that removes its index would act on a listing."""
+
+    @pytest.mark.parametrize("option", ["forget", "sweep"])
+    def test_the_index_stays(
+        self, indexed: Path, tmp_path: Path, caplog, option: str
+    ) -> None:
+        (indexed / "ish.toml").write_text(f"{option} = true\n")
+        (indexed / "app.py").write_text("def start():\n    pass\n")
+        assert main(["list", str(indexed)]) == 0
+        assert list((tmp_path / "idx").glob("*.db")) == [tmp_path / "idx" / "proj.db"]
+        assert f"Ignore {option} in {indexed / 'ish.toml'}." in caplog.text
+
+
 class TestSweep:
     def test_the_orphans_go_on_request(
         self, indexed: Path, tmp_path: Path, capsys, monkeypatch

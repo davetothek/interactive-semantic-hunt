@@ -1325,7 +1325,8 @@ field. On macOS, `cmd+k` opens it, and `ctrl+k` keeps its own work in
 a text field. See [the command palette](#the-command-palette).
 
 The window opens a result in the default application of the system, at
-no line. Set `editor` to open it with a command of your own. ish fills
+no line. Set `editor` in the user config file to open it with a command
+of your own. A config file in a tree cannot set it. ish fills
 in `{file}` and `{line}`. The chat, `/open N`, and `o N` after an answer
 use the same setting, and run its command in the terminal:
 

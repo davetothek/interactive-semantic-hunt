@@ -44,6 +44,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   of the tree. ish now asks with these programs turned off. The credential
   of a tree on a server comes from the config of the user, and no longer
   from the config of the repository that ish runs in.
+- A config file in a tree could set `editor`, and so name the program that
+  opens a source. It could also set `forget`, `sweep`, `refresh`, or
+  `reindex`, so a plain query deleted the index or embedded it again. ish
+  now ignores these options in a file of a tree. One warning names the
+  file and each option that it may not set. Put them in
+  `~/.config/ish/config.toml`.
 - An `include::` of an AsciiDoc file could bring the text of any file that
   ish can read into the index, and into the replies of a server over HTTP.
   An include now reads only a file in the tree of the index, in a

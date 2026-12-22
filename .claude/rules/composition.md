@@ -72,11 +72,14 @@ paths:
   upward) < ISH_* env < CLI flags`.
 - A named config file stands in the project file's place. `load_settings()`
   then does not search upward. The user file below it still applies.
-- A project file cannot set an option in `NOT_FROM_A_TREE`. The loader
-  drops it with no word, so a local command prints what it printed
-  before, and `ish remote` names the file through
-  `tree_files_naming_a_server()`. `remote` is one, because a tree would
-  choose where the token of the user goes.
+- Every field says in `tree` of its metadata whether a config file in a
+  tree may set it. Give False to an option that runs a program, deletes
+  what is stored, or chooses who gets a text or a secret of the user. A
+  field that does not say is refused, and a test fails for it.
+- `NOT_FROM_A_TREE` is read from those fields. The loader drops such an
+  option of a project file, and names the file and the options in one
+  WARNING line, once in each process. A named config file and the user
+  file may set each of them.
 - A config file beside a subtree adds to the one above it. Each file settles
   only the keys it names.
 - An unknown key warns and is skipped. A malformed or unreadable file raises

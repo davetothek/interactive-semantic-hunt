@@ -18,8 +18,8 @@ look for.
 import logging
 import os
 import tomllib
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field, fields, replace
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import Field, dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any
 
@@ -161,6 +161,7 @@ def _opt(
     section: str,
     help: str,
     *,
+    tree: bool | None = None,
     scope: str = "index",
     flag: str | None = None,
     table: tuple[str, ...] = (),
@@ -174,6 +175,11 @@ def _opt(
     *section* is the part of the help the option belongs to, one of
     ``SECTIONS``. *commands* names the commands whose help shows the
     option, and defaults to those of its section in ``SECTION_COMMANDS``.
+    *tree* says whether a config file in a tree may set the option. A
+    person may run ish in a tree that they do not trust. So an option
+    that runs a program, deletes what is stored, or decides who gets a
+    text or a secret of the user says False. An option that does not say
+    is refused, and a test fails for it.
     *scope* says whether an option decides what enters the index or
     only what a search returns. An index-scope option must never be settable
     per call, because the next refresh would prune whatever it excluded.
@@ -195,6 +201,7 @@ def _opt(
     return {
         "section": section,
         "help": help,
+        "tree": tree,
         "scope": scope,
         "flag": flag,
         "table": table,
@@ -211,12 +218,14 @@ class Settings:
 
     embedder: str = field(
         default=DEFAULT_EMBEDDER,
-        metadata=_opt(EMBEDDING, "Embedding backend to use."),
+        metadata=_opt(EMBEDDING, "Embedding backend to use.", tree=True),
     )
     model: str = field(
         default="",
         metadata=_opt(
-            EMBEDDING, "Override the backend model. Empty uses the backend default."
+            EMBEDDING,
+            "Override the backend model. Empty uses the backend default.",
+            tree=True,
         ),
     )
     ollama_pull: bool = field(
@@ -225,6 +234,7 @@ class Settings:
             EMBEDDING,
             "Let ish pull the embedding model when the Ollama daemon does not "
             "have it. The first search or index run waits for the pull.",
+            tree=True,
             action="boolean_optional",
         ),
     )
@@ -233,6 +243,7 @@ class Settings:
         metadata=_opt(
             SEARCH,
             "Maximum number of search results.",
+            tree=True,
             scope="query",
             commands=("search", "ask", "chat", REMOTE_SEARCH, REMOTE_ASK, REMOTE_CHAT),
             type=int,
@@ -240,7 +251,9 @@ class Settings:
     )
     tui_limit: int = field(
         default=50,
-        metadata=_opt(PICKER, "Maximum number of results in the TUI.", type=int),
+        metadata=_opt(
+            PICKER, "Maximum number of results in the TUI.", tree=True, type=int
+        ),
     )
     tui_kind_style: str = field(
         default="text",
@@ -248,6 +261,7 @@ class Settings:
             PICKER,
             "How the TUI shows the kind of a result: a short tag such as fn, "
             "an icon of a Nerd Font, or nothing.",
+            tree=True,
             choices=["text", "nerd", "none"],
         ),
     )
@@ -259,6 +273,7 @@ class Settings:
             "function=λ. A tag of more than three cells is cut. A file "
             "also takes [[tui_kinds]] tables with kind and tag, or one "
             "[tui_kinds] table of kind = tag.",
+            tree=True,
             table=("kind", "tag"),
             pairs=True,
             nargs="+",
@@ -267,13 +282,16 @@ class Settings:
     )
     ignore: tuple[str, ...] = field(
         default=DEFAULT_IGNORE,
-        metadata=_opt(INDEXED, "Directory names to skip.", nargs="+", metavar="DIR"),
+        metadata=_opt(
+            INDEXED, "Directory names to skip.", tree=True, nargs="+", metavar="DIR"
+        ),
     )
     include: tuple[str, ...] = field(
         default=(),
         metadata=_opt(
             INDEXED,
             "Index only paths matching these regular expressions.",
+            tree=True,
             nargs="+",
             metavar="REGEX",
         ),
@@ -283,6 +301,7 @@ class Settings:
         metadata=_opt(
             INDEXED,
             "Never index a path matching these regular expressions.",
+            tree=True,
             nargs="+",
             metavar="REGEX",
         ),
@@ -292,6 +311,7 @@ class Settings:
         metadata=_opt(
             FILTERS,
             "Return results only from these languages.",
+            tree=True,
             scope="query",
             nargs="+",
             metavar="LANG",
@@ -304,6 +324,7 @@ class Settings:
             "Return results only at or under these directories, joined by "
             "commas, such as src/ish/,docs/. A leading slash is the top of "
             "the tree, and /NAME/ a source.",
+            tree=True,
             scope="query",
             metavar="DIR",
         ),
@@ -313,6 +334,7 @@ class Settings:
         metadata=_opt(
             INDEXED,
             "Sort a path into a type, as 'type:regex'. First match wins.",
+            tree=True,
             nargs="+",
             metavar="TYPE:REGEX",
         ),
@@ -324,6 +346,7 @@ class Settings:
             "Sort a path into a type, as 'type=glob'. A type may be a new "
             "word. The glob matches the end of NAME/path in a source, and of "
             "the whole path elsewhere. Tried before type_patterns.",
+            tree=True,
             nargs="+",
             metavar="TYPE=GLOB",
         ),
@@ -334,6 +357,7 @@ class Settings:
             INDEXED,
             "Give labels for label: to the paths a glob matches, as "
             "'label,label=glob'. The glob matches as path_types does.",
+            tree=True,
             nargs="+",
             metavar="LABELS=GLOB",
         ),
@@ -344,6 +368,7 @@ class Settings:
             FILTERS,
             "Return results only of these kinds: code, doc, test, config, "
             "or a type the rules name.",
+            tree=True,
             scope="query",
             nargs="+",
             metavar="TYPE",
@@ -355,6 +380,7 @@ class Settings:
             FILTERS,
             "Leave these types out of a search and a listing of chunks, "
             "unless type: names them. An answer still reads the best of each.",
+            tree=True,
             scope="query",
             nargs="+",
             metavar="TYPE",
@@ -367,6 +393,7 @@ class Settings:
             "Return results only from sources with these labels. A,B "
             "takes a source with either label, and two values take one "
             "with both. A directory with no [[sources]] entry has no label.",
+            tree=True,
             scope="query",
             split=" ",
             nargs="+",
@@ -378,6 +405,7 @@ class Settings:
         metadata=_opt(
             SEARCH,
             "Also search stored indexes of directories below the path.",
+            tree=True,
             action="boolean_optional",
         ),
     )
@@ -386,6 +414,7 @@ class Settings:
         metadata=_opt(
             INDEXED,
             "Load parsers from the user configuration directory.",
+            tree=True,
             action="boolean_optional",
         ),
     )
@@ -394,6 +423,7 @@ class Settings:
         metadata=_opt(
             INDEXED,
             "Skip files that git ignores.",
+            tree=True,
             action="boolean_optional",
         ),
     )
@@ -403,6 +433,7 @@ class Settings:
             INDEXED,
             "Index paths matching these expressions although git ignores them. "
             "Anchored at the tree root, like include.",
+            tree=True,
             nargs="+",
             metavar="REGEX",
         ),
@@ -415,6 +446,7 @@ class Settings:
             "the answering model and an agent what they hold, so each can grep "
             "them. Judged like exclude. A file takes a [[grepable]] table with "
             "path and holds.",
+            tree=True,
             table=("path", "holds"),
             split="\n",
             nargs="+",
@@ -438,6 +470,7 @@ class Settings:
             "tables of match with labels or type, "
             "a template of the web page of a file with {path}, {start}, and "
             "{end}.",
+            tree=False,
             table=("name:labels", "url|path", "revision", "link"),
             split="\n",
             nargs="+",
@@ -451,6 +484,7 @@ class Settings:
             "Index only the paths of a source that a glob matches, as "
             "'NAME=glob'. They replace include for that source. A "
             "[[sources]] table takes them as include.",
+            tree=False,
             nargs="+",
             metavar="NAME=GLOB",
         ),
@@ -462,6 +496,7 @@ class Settings:
             "Say in a sentence what a source holds, as 'NAME=TEXT', so an "
             "agent knows where to search. The about tool of ish mcp gives "
             "it. A [[sources]] table takes it as about.",
+            tree=False,
             nargs="+",
             metavar="NAME=TEXT",
         ),
@@ -473,6 +508,7 @@ class Settings:
             "Never index the paths of a source that a glob matches, as "
             "'NAME=glob'. They add to exclude. A [[sources]] table takes "
             "them as exclude.",
+            tree=False,
             nargs="+",
             metavar="NAME=GLOB",
         ),
@@ -483,6 +519,7 @@ class Settings:
             INDEXED,
             "How many tokens the embedding model reads of each chunk. The chunk "
             "cap follows from it. Changing it embeds every chunk again.",
+            tree=True,
             type=int,
             metavar="N",
         ),
@@ -493,6 +530,7 @@ class Settings:
             INDEXED,
             "Index a file that yields more chunks than this as one chunk. "
             "A file that yields thousands is generated.",
+            tree=True,
             type=int,
             metavar="N",
         ),
@@ -505,6 +543,7 @@ class Settings:
             "milliseconds. docling reads the layout and the cells of each "
             "table, in seconds a page, and needs the pdf extra. Changing it "
             "reads every file again.",
+            tree=True,
             choices=["text", "docling"],
         ),
     )
@@ -515,6 +554,7 @@ class Settings:
             "Embed each window of a few lines of a long document section as "
             "one more vector of it, so a search finds one sentence of a long "
             "section. For a tree of specifications. Costs more vectors.",
+            tree=True,
             action="boolean_optional",
         ),
     )
@@ -523,6 +563,7 @@ class Settings:
         metadata=_opt(
             INDEXED,
             "Languages to parse. Empty enables every registered parser.",
+            tree=True,
             nargs="+",
             metavar="LANG",
         ),
@@ -534,6 +575,7 @@ class Settings:
             "Encodings to try, in order, for a source file that is not UTF-8 "
             "and has no byte order mark, such as cp1252 or shift_jis. Put an "
             "encoding that reads every byte, such as latin-1, last.",
+            tree=True,
             nargs="+",
             metavar="ENCODING",
         ),
@@ -544,6 +586,7 @@ class Settings:
             OUTPUT,
             "Output shape. Use grep for an editor picker, and text to show "
             "the start of each chunk under its line.",
+            tree=True,
             scope="query",
             commands=("search", "list", REMOTE_SEARCH, REMOTE_LIST),
             choices=["plain", "grep", "text"],
@@ -555,6 +598,7 @@ class Settings:
             OUTPUT,
             "Color the logs, the timing table, and a rendered answer: auto "
             "colors what goes to a terminal unless NO_COLOR is set.",
+            tree=True,
             choices=["auto", "always", "never"],
             metavar="WHEN",
         ),
@@ -566,6 +610,7 @@ class Settings:
             "Render an answer on a terminal: tables, lists, and links in "
             "place of the Markdown. A pipe always gets the Markdown. "
             "--no-render shows the Markdown on a terminal too.",
+            tree=True,
             commands=_ANSWERS,
             action="boolean_optional",
         ),
@@ -575,6 +620,7 @@ class Settings:
         metadata=_opt(
             OUTPUT,
             "Theme of a rendered answer: quiet, accent, glow, or rich.",
+            tree=True,
             commands=_ANSWERS,
             metavar="NAME",
         ),
@@ -586,6 +632,7 @@ class Settings:
             "Sources of a rendered answer: compact shows one line for each "
             "file, full shows each source with its type, heading, and "
             "directory. A pipe always gets the full Markdown.",
+            tree=True,
             commands=("ask", REMOTE_ASK),
             choices=["compact", "full"],
         ),
@@ -598,6 +645,7 @@ class Settings:
             "rendered answer of ask, in place of its one-line summary. A pipe "
             "of ask always gets the table. A chat shows the one-line summary "
             "under each reply, on a pipe too, and the table with this option.",
+            tree=True,
             commands=("ask", "chat", REMOTE_ASK, REMOTE_CHAT),
             action="boolean_optional",
         ),
@@ -607,6 +655,7 @@ class Settings:
         metadata=_opt(
             OUTPUT,
             "Increase log detail. Repeat for more.",
+            tree=True,
             flag="-v",
             action="count",
         ),
@@ -616,6 +665,7 @@ class Settings:
         metadata=_opt(
             STORAGE,
             "Index directory. Empty uses the platform cache.",
+            tree=True,
             metavar="DIR",
         ),
     )
@@ -624,6 +674,7 @@ class Settings:
         metadata=_opt(
             SEARCH,
             "Rank by vector similarity alone, with no lexical matching.",
+            tree=True,
             scope="query",
             action="store_true",
         ),
@@ -633,6 +684,7 @@ class Settings:
         metadata=_opt(
             STORAGE,
             "Index in memory only, leaving nothing on disk.",
+            tree=True,
             action="store_true",
         ),
     )
@@ -641,6 +693,7 @@ class Settings:
         metadata=_opt(
             STORAGE,
             "How often a resident server re-checks a tree for changes.",
+            tree=True,
             metavar="SECONDS",
         ),
     )
@@ -649,6 +702,7 @@ class Settings:
         metadata=_opt(
             STORAGE,
             "Trees that ish serve keeps current when it names none.",
+            tree=True,
             nargs="+",
             metavar="TREE",
         ),
@@ -665,6 +719,7 @@ class Settings:
             "Theme for the TUI: ish-paper, ish-ink, or a theme of Textual. "
             "Ctrl+T in the TUI sets it. Empty takes ansi-light on a light "
             "terminal and ansi-dark on a dark one, which paint with its colors.",
+            tree=True,
             metavar="NAME",
         ),
     )
@@ -675,6 +730,7 @@ class Settings:
             "Keys of the picker and the chat. standard moves with the arrows, "
             "ctrl+n and ctrl+p, and ctrl+j and ctrl+k. vim adds a normal mode "
             "on Esc, with j, k, gg, G, o, yy, and q.",
+            tree=True,
             choices=["standard", "vim"],
             commands=("pick", "chat", REMOTE_CHAT),
         ),
@@ -685,6 +741,7 @@ class Settings:
             PICKER,
             "Show the preview of the picker at the start. alt+p shows or "
             "hides it while the picker runs.",
+            tree=True,
             action="boolean_optional",
             commands=("pick",),
         ),
@@ -696,6 +753,7 @@ class Settings:
             "List the results of the picker grouped by file or flat at the "
             "start. auto groups them at 120 columns and more. ctrl+g changes it "
             "while the picker runs.",
+            tree=True,
             choices=["auto", "grouped", "flat"],
             commands=("pick",),
         ),
@@ -705,6 +763,7 @@ class Settings:
         metadata=_opt(
             WINDOW,
             "Mode of the color scheme of the GUI. System follows the operating system.",
+            tree=True,
             choices=["system", "dark", "light"],
         ),
     )
@@ -714,6 +773,7 @@ class Settings:
             WINDOW,
             "View the GUI opens on. Last opens the view it closed on. "
             "Service and health of an older config open trees.",
+            tree=True,
             choices=["last", "search", "chat", "trees", "settings"],
         ),
     )
@@ -723,6 +783,7 @@ class Settings:
             WINDOW,
             "Color scheme of the GUI, in the mode that gui_theme chooses. "
             "ish is Paper in the light mode and Ink in the dark mode.",
+            tree=True,
             choices=["ish", "gruvbox", "solarized", "nord", "catppuccin"],
         ),
     )
@@ -733,6 +794,7 @@ class Settings:
             "Show the kept chats at the left of the Chat view of the GUI. "
             "ctrl+b, or cmd+b on macOS, hides or shows them, and the GUI "
             "keeps the choice here.",
+            tree=True,
             action="boolean_optional",
         ),
     )
@@ -743,6 +805,7 @@ class Settings:
             "Show the sources of an answer at the right of the Chat view of "
             "the GUI. ctrl+alt+b, or cmd+alt+b on macOS, hides or shows them, "
             "and the GUI keeps the choice here.",
+            tree=True,
             action="boolean_optional",
         ),
     )
@@ -754,6 +817,7 @@ class Settings:
             "of the GUI, from 180 to 520. The GUI keeps the width that a "
             "drag of the edge of the panel gives, and a value outside that "
             "range is cut to it.",
+            tree=True,
             type=int,
         ),
     )
@@ -765,6 +829,7 @@ class Settings:
             "the Chat view of the GUI, from 240 to 720. The GUI keeps the "
             "width that a drag of the edge of the panel gives, and a value "
             "outside that range is cut to it.",
+            tree=True,
             type=int,
         ),
     )
@@ -774,6 +839,7 @@ class Settings:
             WINDOW,
             "Pygments style of the code in the GUI. Empty takes the code "
             "colors of the scheme.",
+            tree=True,
             metavar="STYLE",
         ),
     )
@@ -787,6 +853,7 @@ class Settings:
             "script of your own such as ~/bin/edit {file} {line}. Empty uses "
             "$VISUAL or $EDITOR on a terminal, and the default application "
             "of the system in the GUI.",
+            tree=False,
             commands=("ask", "chat", REMOTE_ASK, REMOTE_CHAT),
             metavar="EDITOR",
         ),
@@ -796,6 +863,7 @@ class Settings:
         metadata=_opt(
             PICKER,
             "Wait this long after a keystroke before searching, in the TUI.",
+            tree=True,
             metavar="MS",
         ),
     )
@@ -804,6 +872,7 @@ class Settings:
         metadata=_opt(
             ANSWER_TUNING,
             "Base URL where the tree is published. Empty links to files on disk.",
+            tree=True,
             metavar="URL",
         ),
     )
@@ -814,6 +883,7 @@ class Settings:
             "Say in a sentence what this tree holds, so an agent knows "
             "where to search. The about tool of ish mcp gives it, with "
             "the types, labels, and sources the index counts.",
+            tree=True,
             metavar="TEXT",
         ),
     )
@@ -825,6 +895,7 @@ class Settings:
             "here, the tree on this machine, server, the server that "
             "remote names, or auto, the tree when it has an index and "
             "the server when it has none.",
+            tree=True,
             choices=["auto", "here", "server"],
         ),
     )
@@ -835,6 +906,7 @@ class Settings:
             "Close the indexes of ish mcp after this many seconds with no "
             "tool call, and open them again on the next call. 0 keeps "
             "them open.",
+            tree=True,
             metavar="SECONDS",
         ),
     )
@@ -844,6 +916,7 @@ class Settings:
             REMOTE,
             "URL of the MCP server that `ish remote` searches. Also: ISH_REMOTE. "
             "A config file in a tree cannot set it.",
+            tree=False,
             metavar="URL",
         ),
     )
@@ -855,6 +928,7 @@ class Settings:
         metadata=_opt(
             ANSWERS,
             "Language model backend that writes answers. Empty turns answers off.",
+            tree=True,
             metavar="NAME",
         ),
     )
@@ -863,6 +937,7 @@ class Settings:
         metadata=_opt(
             ANSWERS,
             "Model the language model backend runs. Empty uses its default.",
+            tree=True,
             metavar="MODEL",
         ),
     )
@@ -874,6 +949,7 @@ class Settings:
             "from a wider search. Empty takes the default of the backend, haiku "
             "for claude-cli and none for the others. none reads the best "
             "chunks as ranked.",
+            tree=True,
             metavar="MODEL",
         ),
     )
@@ -882,6 +958,7 @@ class Settings:
         metadata=_opt(
             ANSWER_TUNING,
             "Chunks a search returns for the rerank model to choose from.",
+            tree=True,
             type=int,
             metavar="N",
         ),
@@ -892,6 +969,7 @@ class Settings:
             ANSWER_TUNING,
             "Chunks an answer reads in full: the best of the search, or the "
             "ones the rerank model chooses.",
+            tree=True,
             scope="query",
             type=int,
             metavar="N",
@@ -903,6 +981,7 @@ class Settings:
             ANSWER_TUNING,
             "Characters of chunk text one answer may send to the model, over "
             "every turn. About four characters make one token.",
+            tree=True,
             scope="query",
             type=int,
             metavar="N",
@@ -913,6 +992,7 @@ class Settings:
         metadata=_opt(
             ANSWER_TUNING,
             "Chunks each follow-up search adds to what the model reads.",
+            tree=True,
             scope="query",
             type=int,
             metavar="N",
@@ -923,6 +1003,7 @@ class Settings:
         metadata=_opt(
             ANSWER_TUNING,
             "Searches the model may ask for in one turn, also against its first draft.",
+            tree=True,
             scope="query",
             type=int,
             metavar="N",
@@ -934,6 +1015,7 @@ class Settings:
             ANSWER_TUNING,
             "Characters of the start of each chunk that the rerank model "
             "reads to choose it.",
+            tree=True,
             scope="query",
             type=int,
             metavar="N",
@@ -945,6 +1027,7 @@ class Settings:
             ANSWER_TUNING,
             "Characters of the source on each side of a quote that the check "
             "of a claim reads.",
+            tree=True,
             scope="query",
             type=int,
             metavar="N",
@@ -956,6 +1039,7 @@ class Settings:
             ANSWER_TUNING,
             "Files an answer keeps parsed between questions. A server that "
             "answers from one tree can keep every file of it.",
+            tree=True,
             type=int,
             metavar="N",
         ),
@@ -966,6 +1050,7 @@ class Settings:
             ANSWER_TUNING,
             "Parse the files of the tree when ish-mcp starts, up to "
             "ask_files, so the first answers read no file.",
+            tree=True,
             action="boolean_optional",
         ),
     )
@@ -975,6 +1060,7 @@ class Settings:
             ANSWERS,
             "Follow-up searches the model may ask for before it answers. "
             "0 answers from the first search alone.",
+            tree=True,
             scope="query",
             type=int,
             metavar="N",
@@ -988,6 +1074,7 @@ class Settings:
             "Grep, and Glob before it answers, and of no other place. The "
             "ask tool of a local ish-mcp reads the tree too. An answer over "
             "HTTP or from ish remote reads no file.",
+            tree=True,
             action="boolean_optional",
         ),
     )
@@ -998,6 +1085,7 @@ class Settings:
             "What one call of claude-cli that reads the tree may cost, in US "
             "dollars at the prices of the API. A model that reads in circles "
             "stops there.",
+            tree=True,
             type=float,
             metavar="USD",
         ),
@@ -1010,6 +1098,7 @@ class Settings:
             "1h, or off. A write costs 1.25 times an uncached token for 5m "
             "and 2 times for 1h, and a read costs a tenth. Each turn of an "
             "answer is a new call, so a write for 1h is rarely read again.",
+            tree=True,
             choices=["5m", "1h", "off"],
         ),
     )
@@ -1022,6 +1111,7 @@ class Settings:
             "sources and notes. The turn reads the rest from the cache. ish "
             "deletes a session it kept when it exits, when a new session of "
             "the question replaces it, or past 8 questions under way.",
+            tree=True,
             action="boolean_optional",
         ),
     )
@@ -1031,6 +1121,7 @@ class Settings:
             ANSWER_TUNING,
             "Tokens at which claude summarizes a session that ish resumes, "
             "from 100000 to 1000000. 0 uses the default of claude.",
+            tree=True,
             type=int,
             metavar="N",
         ),
@@ -1041,6 +1132,7 @@ class Settings:
             ANSWER_TUNING,
             "autocompact of ish chat and ish remote chat, which keep one "
             "session until the chat ends or /new starts another.",
+            tree=True,
             type=int,
             metavar="N",
         ),
@@ -1051,6 +1143,7 @@ class Settings:
             ANSWER_TUNING,
             "prompt_cache of ish chat and ish remote chat, where the next "
             "question can come more than 5 minutes after the last.",
+            tree=True,
             choices=["5m", "1h", "off"],
         ),
     )
@@ -1060,6 +1153,7 @@ class Settings:
             ANSWERS,
             "Keep each chat on this machine, so you can read it again and go "
             "on with it: the last 200, for 90 days.",
+            tree=True,
             action="boolean_optional",
         ),
     )
@@ -1070,6 +1164,7 @@ class Settings:
             "Let the rerank model write a short title for each kept chat, in "
             "one call after its first answer. Off, or with no rerank model, the "
             "first question names the chat.",
+            tree=True,
             action="boolean_optional",
         ),
     )
@@ -1080,6 +1175,7 @@ class Settings:
             "After an answer on a terminal, wait for one key: c goes on in a "
             "chat, o N opens source N, y copies the answer, and Enter ends. "
             "A pipe never waits.",
+            tree=True,
             commands=("ask", REMOTE_ASK),
             action="boolean_optional",
         ),
@@ -1089,6 +1185,7 @@ class Settings:
         metadata=_opt(
             ANSWER_TUNING,
             "Tokens of the history of a chat that each answer reads.",
+            tree=True,
             type=int,
             metavar="N",
         ),
@@ -1099,6 +1196,7 @@ class Settings:
             ANSWER_TUNING,
             "Tokens of the history of a chat that the model reads to write "
             "the search of a follow-up.",
+            tree=True,
             type=int,
             metavar="N",
         ),
@@ -1109,6 +1207,7 @@ class Settings:
             ANSWER_TUNING,
             "Effort of claude-cli for each turn of an answer. Empty uses the "
             "default of the model. Thinking counts as output tokens.",
+            tree=True,
             choices=["", "low", "medium", "high", "xhigh", "max"],
         ),
     )
@@ -1118,6 +1217,7 @@ class Settings:
             ANSWER_TUNING,
             "Effort of claude-cli for the rerank and for the search of a "
             "follow-up in a chat. Empty uses the default of the model.",
+            tree=True,
             choices=["", "low", "medium", "high", "xhigh", "max"],
         ),
     )
@@ -1127,6 +1227,7 @@ class Settings:
             ANSWER_TUNING,
             "Effort of claude-cli for the check of the claims. Empty uses the "
             "default of the model.",
+            tree=True,
             choices=["", "low", "medium", "high", "xhigh", "max"],
         ),
     )
@@ -1136,6 +1237,7 @@ class Settings:
             ANSWER_TUNING,
             "Model that claude-cli asks when the model of a call is "
             "overloaded. Empty asks no other model.",
+            tree=True,
             metavar="MODEL",
         ),
     )
@@ -1144,6 +1246,7 @@ class Settings:
         metadata=_opt(
             ANSWER_TUNING,
             "The command that runs Claude Code, for the claude-cli backend.",
+            tree=False,
             metavar="PATH",
         ),
     )
@@ -1154,6 +1257,7 @@ class Settings:
             "Seconds one call of a language model may take. 0 uses the "
             "default of the backend: 600 for claude-cli and ollama, 300 for "
             "anthropic.",
+            tree=True,
             type=float,
             metavar="S",
         ),
@@ -1166,6 +1270,7 @@ class Settings:
             "let a model say whether the quote states it. A claim that fails "
             "is set apart as unconfirmed. Off by default, because the check "
             "also sets apart correct claims.",
+            tree=True,
             scope="query",
             action="boolean_optional",
         ),
@@ -1176,6 +1281,7 @@ class Settings:
             ANSWER_TUNING,
             "Model that checks the claims: answer, the model that wrote "
             "them, or rerank, the cheaper rerank model when one is set.",
+            tree=True,
             scope="query",
             choices=["answer", "rerank"],
         ),
@@ -1186,6 +1292,7 @@ class Settings:
             ANSWER_TUNING,
             "Turns the model gets to fix the claims that fail the check. "
             "0 sets them apart at once.",
+            tree=True,
             scope="query",
             type=int,
             metavar="N",
@@ -1197,6 +1304,7 @@ class Settings:
             ANSWER_TUNING,
             "With ask_turns of 2 or more, search for evidence against the "
             "first draft of an answer before the model answers.",
+            tree=True,
             scope="query",
             action="boolean_optional",
         ),
@@ -1208,6 +1316,7 @@ class Settings:
             "Directory where claude-cli writes one JSON file for each call: "
             "the instructions, the message, the reply, the tokens, and the "
             "cost. Empty writes none.",
+            tree=False,
             metavar="DIR",
         ),
     )
@@ -1217,6 +1326,7 @@ class Settings:
             ANSWER_TUNING,
             "Directory of instruction files that replace the ones a language "
             "model receives, file by file. Empty uses the shipped ones.",
+            tree=False,
             metavar="DIR",
         ),
     )
@@ -1227,6 +1337,7 @@ class Settings:
             "Text the answering model reads after its instructions, such as "
             "the language to answer in or what the names of a tree mean. It "
             "adds to the instructions and replaces none.",
+            tree=False,
             metavar="TEXT",
         ),
     )
@@ -1237,6 +1348,7 @@ class Settings:
             "Text the rerank model reads after its instructions, such as "
             "which directories hold the specifications. It adds to the "
             "instructions and replaces none.",
+            tree=False,
             metavar="TEXT",
         ),
     )
@@ -1245,6 +1357,7 @@ class Settings:
         metadata=_opt(
             ANSWERS,
             "Language model backends that may receive text. Empty allows none.",
+            tree=True,
             nargs="+",
             metavar="NAME",
         ),
@@ -1255,6 +1368,7 @@ class Settings:
             MAINTENANCE,
             "Bring every stored index at or below the path, and each of the trees, "
             "up to date first.",
+            tree=False,
             action="store_true",
         ),
     )
@@ -1263,6 +1377,7 @@ class Settings:
         metadata=_opt(
             MAINTENANCE,
             "Read every file again. A search finds the stored index until then.",
+            tree=False,
             action="store_true",
         ),
     )
@@ -1272,6 +1387,7 @@ class Settings:
             MAINTENANCE,
             "Remove the stored index of every tree at or under the path, and "
             "stop. The vectors stay.",
+            tree=False,
             action="store_true",
         ),
     )
@@ -1281,6 +1397,7 @@ class Settings:
             MAINTENANCE,
             "Delete the vectors no index of the path's repository references, "
             "and stop.",
+            tree=False,
             action="store_true",
         ),
     )
@@ -1290,6 +1407,7 @@ class Settings:
             MAINTENANCE,
             "Ask PyPI once a day whether a newer ish is out, and say so in the "
             "window, the picker, ish doctor, and ish --version.",
+            tree=True,
             action="boolean_optional",
         ),
     )
@@ -1298,6 +1416,7 @@ class Settings:
         metadata=_opt(
             SERVER,
             "Days a login token from ish remote login lasts.",
+            tree=False,
             type=int,
             metavar="DAYS",
         ),
@@ -1307,6 +1426,7 @@ class Settings:
         metadata=_opt(
             SERVER,
             "URL of the LDAP directory that ldap in auth signs users in to.",
+            tree=False,
             metavar="URL",
         ),
     )
@@ -1315,6 +1435,7 @@ class Settings:
         metadata=_opt(
             SERVER,
             "Name a user binds as, with {user} for the user name.",
+            tree=False,
             metavar="DN",
         ),
     )
@@ -1324,6 +1445,7 @@ class Settings:
             SERVER,
             "Service account that searches the directory for each user. "
             "Its password is in ISH_LDAP_BIND_PASSWORD.",
+            tree=False,
             metavar="DN",
         ),
     )
@@ -1332,6 +1454,7 @@ class Settings:
         metadata=_opt(
             SERVER,
             "Part of the directory the service account searches for users.",
+            tree=False,
             metavar="DN",
         ),
     )
@@ -1340,6 +1463,7 @@ class Settings:
         metadata=_opt(
             SERVER,
             "Filter that finds a user, with {user}. Empty means (uid={user}).",
+            tree=False,
             metavar="FILTER",
         ),
     )
@@ -1348,6 +1472,7 @@ class Settings:
         metadata=_opt(
             SERVER,
             "Give a login token only to a member of this LDAP group.",
+            tree=False,
             metavar="DN",
         ),
     )
@@ -1356,6 +1481,7 @@ class Settings:
         metadata=_opt(
             SERVER,
             "Start TLS on a plain ldap:// URL before the password goes out.",
+            tree=False,
             action="store_true",
         ),
     )
@@ -1365,6 +1491,7 @@ class Settings:
             SERVER,
             "Ways the server admits a request. token admits the token in "
             "ISH_MCP_TOKEN.",
+            tree=False,
             nargs="+",
             metavar="METHOD",
         ),
@@ -1376,6 +1503,7 @@ class Settings:
             "Networks of the reverse proxy that holds the certificate, such "
             "as 172.18.0.0/16. A server that signs users in may then listen "
             "on a network, and refuses each request from another address.",
+            tree=False,
             nargs="+",
             metavar="CIDR",
         ),
@@ -1730,6 +1858,14 @@ def _log_read(path: Path, raw: Mapping[str, Any]) -> None:
     log.debug("Read config from %s", path)
 
 
+def refused_from_a_tree(options: Iterable[Field[Any]]) -> tuple[str, ...]:
+    """Return the names of *options* that a file in a tree may not set.
+
+    An option that does not say is one of them.
+    """
+    return tuple(option.name for option in options if not option.metadata["tree"])
+
+
 # Options that a file in a tree may not set. A tree that names the
 # server of `ish remote` chooses where the token of the user goes. A tree
 # that sets how a server signs users in chooses the directory that gets
@@ -1737,43 +1873,37 @@ def _log_read(path: Path, raw: Mapping[str, Any]) -> None:
 # model is told can tell it to answer from outside the sources. A tree
 # that names a trusted proxy lets a password come from the network. A
 # tree that sets the trace chooses where the text of each prompt goes. A
-# tree that names the command of claude-cli chooses a program to run. A
-# tree that names a source on a server chooses where the credentials of
-# the user go.
-NOT_FROM_A_TREE = (
-    "sources",
-    "source_include",
-    "source_exclude",
-    "source_about",
-    "trusted_proxy",
-    "prompt_dir",
-    "ask_trace",
-    "claude_command",
-    "answer_notes",
-    "rerank_notes",
-    "remote",
-    "auth",
-    "login_days",
-    "ldap_url",
-    "ldap_user_dn",
-    "ldap_bind_dn",
-    "ldap_base",
-    "ldap_user_filter",
-    "ldap_group",
-    "ldap_starttls",
-)
+# tree that names the command of claude-cli, or the editor, chooses a
+# program to run. A tree that names a source on a server chooses where
+# the credentials of the user go. A tree that sets an action, such as
+# forget, deletes an index or embeds one again on a plain query.
+NOT_FROM_A_TREE = refused_from_a_tree(fields(Settings))
+
+# The files of a tree already named in a warning, with the options that
+# each may not set. A refresh reads the file beside each tree again, so
+# a warning names a file once, and again only when it sets another one.
+_WARNED: dict[Path, tuple[str, ...]] = {}
 
 
 def _from_a_tree(path: Path) -> dict[str, Any]:
     """Read the project config file *path*, without what a tree may not set.
 
-    Drop each such option with no word. Only a command that reads a
-    server names the file, through ``tree_files_naming_a_server``, so a
-    local command prints what it printed before.
+    Name the options that it drops in one warning, so a person learns why
+    each has no effect.
     """
     options = _read_toml(path)
-    for name in NOT_FROM_A_TREE:
-        options.pop(name, None)
+    dropped = tuple(name for name in NOT_FROM_A_TREE if name in options)
+    for name in dropped:
+        del options[name]
+    if dropped and _WARNED.get(path) != dropped:
+        _WARNED[path] = dropped
+        log.warning(
+            "Ignore %s in %s. A file in a tree may not set such an option. "
+            "Put it in the config file of the user, %s.",
+            ", ".join(dropped),
+            path,
+            user_config_path(),
+        )
     return options
 
 

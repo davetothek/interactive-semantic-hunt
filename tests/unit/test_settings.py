@@ -1,6 +1,6 @@
 """Test settings resolution and the CLI/TOML option parity guarantee."""
 
-from dataclasses import fields
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 
 import pytest
@@ -14,12 +14,16 @@ from ish.settings import (
     CONFIG_FILENAME,
     CONFIG_OPTION,
     MCP_TOKEN_ENV_VAR,
+    NOT_FROM_A_TREE,
+    SEARCH,
     ConfigError,
     Settings,
+    _opt,
     find_project_config,
     load_settings,
     option_names,
     project_configs,
+    refused_from_a_tree,
     set_above_the_user,
     tree_files_naming_a_server,
     user_config_path,
@@ -576,6 +580,112 @@ class TestAFileInATreeRunsNoProgram:
         assert load_settings(start=tmp_path / "p", environ={}).claude_command == "c2"
 
 
+class TestEachOptionSaysWhetherATreeSetsIt:
+    """A person may run ish in a tree that they do not trust.
+
+    Each field declares whether a file in a tree may set it. A field that
+    does not say is refused, so a new option is safe until someone
+    decides.
+    """
+
+    def test_every_field_says_it(self) -> None:
+        silent = [f.name for f in fields(Settings) if f.metadata["tree"] is None]
+        assert silent == []
+
+    def test_the_refused_options_are_those_that_say_no(self) -> None:
+        refused = [f.name for f in fields(Settings) if not f.metadata["tree"]]
+        assert list(NOT_FROM_A_TREE) == refused
+
+    def test_a_field_that_does_not_say_is_refused(self) -> None:
+        @dataclass
+        class Made:
+            free: int = field(default=0, metadata=_opt(SEARCH, "Help.", tree=True))
+            kept: int = field(default=0, metadata=_opt(SEARCH, "Help.", tree=False))
+            silent: int = field(default=0, metadata=_opt(SEARCH, "Help."))
+
+        assert refused_from_a_tree(fields(Made)) == ("kept", "silent")
+
+
+class TestAFileInATreeDoesNotAct:
+    """A tree that acts would delete an index, or embed one again, on a query.
+
+    ``editor`` names a program that opens a source, and so runs one.
+    """
+
+    SET = (
+        'editor = "./program"\nrefresh = true\nreindex = true\n'
+        "forget = true\nsweep = true\n"
+    )
+
+    @staticmethod
+    def _acting(settings: Settings) -> tuple:
+        return (
+            settings.editor,
+            settings.refresh,
+            settings.reindex,
+            settings.forget,
+            settings.sweep,
+        )
+
+    def test_a_project_file_sets_none_of_them(self, tmp_path) -> None:
+        _write(tmp_path / CONFIG_FILENAME, self.SET + "limit = 9\n")
+        settings = load_settings(start=tmp_path, environ={})
+        assert self._acting(settings) == self._acting(Settings())
+        assert settings.limit == 9
+
+    def test_the_user_file_and_the_line_set_them(self, tmp_path) -> None:
+        _write(user_config_path(), 'editor = "vim {file}"\n')
+        settings = load_settings({"forget": True}, start=tmp_path, environ={})
+        assert (settings.editor, settings.forget) == ("vim {file}", True)
+
+
+class TestARefusedOptionIsNamed:
+    """The person learns once why an option of the tree has no effect."""
+
+    def test_one_line_names_the_file_and_its_options(self, tmp_path, caplog) -> None:
+        path = _write(
+            tmp_path / CONFIG_FILENAME, 'forget = true\neditor = "x"\nlimit = 2\n'
+        )
+        load_settings(start=tmp_path, environ={})
+        assert caplog.messages == [
+            f"Ignore editor, forget in {path}. A file in a tree may not set such "
+            f"an option. Put it in the config file of the user, {user_config_path()}."
+        ]
+
+    def test_each_file_gets_a_line_of_its_own(self, tmp_path, caplog) -> None:
+        outer = _write(tmp_path / CONFIG_FILENAME, "forget = true\n")
+        inner = _write(tmp_path / "docs" / CONFIG_FILENAME, "sweep = true\n")
+        load_settings(start=tmp_path / "docs", environ={})
+        assert [m.split(". ")[0] for m in caplog.messages] == [
+            f"Ignore forget in {outer}",
+            f"Ignore sweep in {inner}",
+        ]
+
+    def test_a_file_read_again_is_named_once(self, tmp_path, caplog) -> None:
+        # A refresh reads the file beside each tree again.
+        _write(tmp_path / CONFIG_FILENAME, "forget = true\n")
+        load_settings(start=tmp_path, environ={})
+        _write(tmp_path / CONFIG_FILENAME, "forget = true\nlimit = 3\n")
+        load_settings(start=tmp_path, environ={})
+        assert len(caplog.messages) == 1
+
+    def test_a_file_that_sets_another_one_is_named_again(
+        self, tmp_path, caplog
+    ) -> None:
+        _write(tmp_path / CONFIG_FILENAME, "forget = true\n")
+        load_settings(start=tmp_path, environ={})
+        _write(tmp_path / CONFIG_FILENAME, "sweep = true\n")
+        load_settings(start=tmp_path, environ={})
+        assert len(caplog.messages) == 2
+
+    def test_a_named_file_gets_no_line(self, tmp_path, caplog) -> None:
+        _write(tmp_path / CONFIG_FILENAME, "forget = true\n")
+        named = _write(tmp_path / "mine.toml", 'editor = "x"\n')
+        settings = load_settings({"config": str(named)}, start=tmp_path, environ={})
+        assert settings.editor == "x"
+        assert caplog.messages == []
+
+
 class TestAFileInATreeTrustsNoProxy:
     """A tree that names a trusted proxy would let a password come from a network."""
 
@@ -602,9 +712,9 @@ class TestAFileInATreeNamesNoServer:
         assert settings.remote == ""
         # The other options of the file still apply.
         assert settings.limit == 9
-        # A local command prints what it printed before. `ish remote` names
-        # the file, through `tree_files_naming_a_server`.
-        assert caplog.messages == []
+        assert [m.split(". ")[0] for m in caplog.messages] == [
+            f"Ignore remote in {tmp_path / CONFIG_FILENAME}"
+        ]
 
     def test_each_file_that_names_a_server_is_listed(self, tmp_path) -> None:
         outer = _write(tmp_path / CONFIG_FILENAME, f'remote = "{self.URL}"\n')

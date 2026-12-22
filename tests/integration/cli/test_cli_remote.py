@@ -182,8 +182,10 @@ class TestAFileInATreeNamesNoServer:
             r.getMessage() for r in caplog.records if r.levelno == logging.WARNING
         ]
         assert warnings == [
+            f"Ignore remote in {project}. A file in a tree may not set such an "
+            f"option. Put it in the config file of the user, {user_config_path()}.",
             f"Ignore remote in {project}. A file in a tree does not name a server. "
-            f"Give --url, set {REMOTE_ENV_VAR}, or set remote in {user_config_path()}."
+            f"Give --url, set {REMOTE_ENV_VAR}, or set remote in {user_config_path()}.",
         ]
         assert _errors(caplog) == [
             "No server is set. Give --url URL, or set ISH_REMOTE."

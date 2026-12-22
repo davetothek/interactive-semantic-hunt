@@ -2,12 +2,9 @@
 
 Every command-line option is also a key in the config file, under the same
 name. The one exception is `--config` itself: a file cannot name where to
-find itself. A config file in a tree cannot set `remote`, the server of `ish
-remote`, because a tree you cloned would choose where your token goes. It
-also cannot set `prompt_dir`, `answer_notes`, or `rerank_notes`, because
-a tree you cloned would choose what the model is told. Set them in the
-user config file, `~/.config/ish/config.toml`, or in a file you name with
-`--config`. `ish --help-all` lists every option, grouped as the help shows
+find itself. A file in a tree cannot set every option either. See
+[what a file in a tree cannot set](#what-a-file-in-a-tree-cannot-set).
+`ish --help-all` lists every option, grouped as the help shows
 them. Put project settings in `.ish/config.toml` at the root
 of your repository:
 
@@ -44,6 +41,26 @@ that belongs in the index with `unignore`, anchored at the root like
 ```toml
 unignore = ["vendor_spec/"]   # a checkout of another system, hidden from git
 ```
+
+## What a file in a tree cannot set
+
+You may run ish in a tree that you cloned and do not trust. So a config
+file in a tree cannot set an option that runs a program, deletes what is
+stored, or chooses where a text or a secret of yours goes:
+
+| option | what the tree would choose |
+|---|---|
+| `editor`, `claude_command` | the program that ish starts |
+| `forget`, `sweep`, `refresh`, `reindex` | to delete an index, or to embed it again, on a plain query |
+| `remote`, `sources`, `source_include`, `source_exclude`, `source_about` | the server that gets your token or your credentials, and what ish reads from it |
+| `prompt_dir`, `answer_notes`, `rerank_notes` | what the model is told |
+| `ask_trace` | the file that gets the text of each prompt |
+| `auth`, `login_days`, `trusted_proxy`, each `ldap_*` option | how a server signs its users in |
+
+ish ignores such an option, and prints one warning that names the file and
+the options. Set them in the user config file, `~/.config/ish/config.toml`,
+in a file you name with `--config`, in an `ISH_*` variable, or on the
+command line.
 
 ## Keep generated code out
 
