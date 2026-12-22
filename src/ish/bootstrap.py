@@ -408,8 +408,8 @@ def chunking_stamp(settings: Settings) -> str:
 def build_embedder(settings: Settings) -> Embedder:
     """Construct the selected embedding backend.
 
-    A model that only a file of a tree names has to be on the machine
-    already, so a tree does not choose what a backend downloads.
+    A model has to be on the machine already when only a file of a tree
+    names it or its backend, so a tree does not choose what ish downloads.
     """
     try:
         backend = EMBEDDERS[settings.embedder]

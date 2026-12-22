@@ -68,7 +68,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   command. `ish setup` pulls no model when `ollama_pull` is off. The same
   holds for the `st` and `llama.cpp` backends, which download from
   Hugging Face: they load a model that only the tree names when it is on
-  this machine already.
+  this machine already. When the tree chooses another backend with
+  `embedder`, the model you name for your own backend counts as a model of
+  the tree. Name both `embedder` and `model` to download it.
 - A config file in a tree could name a folder outside the tree in
   `serve_trees`. `ish serve` then indexed that folder, and `ish service
   add` copied the list to your config file. ish now ignores `serve_trees`,

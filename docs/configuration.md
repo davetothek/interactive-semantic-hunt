@@ -701,6 +701,11 @@ To let ish pull that model, set `model` in your user config file, in
 `ISH_MODEL`, or with `--model`. `ish setup` offers a pull only when
 ish may pull the model.
 
+One name is another model for another backend. So when only a config file
+in the tree chooses the backend, with `embedder`, ish also treats a model
+that you name as one of the tree. Then set `embedder` in the same way as
+`model`. When you name no model, the backend takes its default model.
+
 ish pulls on the daemon that `OLLAMA_HOST` names, which can be another
 machine. The `llama.cpp` and `st` backends download their models
 themselves, so the option does not apply to them. They too download no

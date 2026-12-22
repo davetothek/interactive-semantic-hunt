@@ -98,9 +98,9 @@ class TestLlamaCppEmbedder:
             LlamaCppEmbedder.from_option("org/repo/a b.gguf", local_only=True)
         assert str(failure.value) == (
             "The llama.cpp backend cannot load 'org/repo/a b.gguf' from the "
-            "files on this machine. ish does not download a model that only a "
-            "config file in the tree names. To download it, run ish once with "
-            "\"--model 'org/repo/a b.gguf'\"."
+            "files on this machine. ish does not download a model when only a "
+            "config file in the tree names it or its backend. To download it, "
+            "run ish once with \"--embedder llama.cpp --model 'org/repo/a b.gguf'\"."
         )
 
     def test_a_failure_of_a_model_of_the_user_stays(

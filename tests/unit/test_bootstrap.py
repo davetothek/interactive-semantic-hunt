@@ -753,13 +753,29 @@ class TestAModelThatATreeNames:
         library = MagicMock()
         monkeypatch.setitem(sys.modules, "sentence_transformers", library)
         (tmp_path / "ish.toml").write_text('embedder = "st"\nmodel = "org/name"\n')
-        for named in ({}, {"model": "org/name"}):
+        for named in ({}, {"embedder": "st", "model": "org/name"}):
             settings = load_settings(named, start=tmp_path, environ={})
             bootstrap.build_embedder(settings)
         assert library.SentenceTransformer.call_args_list == [
             call("org/name", local_files_only=True),
             call("org/name"),
         ]
+
+    def test_a_backend_of_a_tree_downloads_no_model_of_the_user(
+        self, monkeypatch, tmp_path: Path
+    ) -> None:
+        """The user named that model for Ollama, not for Hugging Face."""
+        library = MagicMock()
+        library.SentenceTransformer.side_effect = OSError("not in the cached files")
+        monkeypatch.setitem(sys.modules, "sentence_transformers", library)
+        (tmp_path / "ish.toml").write_text('embedder = "st"\n')
+        settings = load_settings(start=tmp_path, environ={"ISH_MODEL": "user/name"})
+        with pytest.raises(RuntimeError) as failure:
+            bootstrap.build_embedder(settings)
+        assert "'--embedder st --model user/name'" in str(failure.value)
+        library.SentenceTransformer.assert_called_once_with(
+            "user/name", local_files_only=True
+        )
 
 
 class TestChunkingStamp:

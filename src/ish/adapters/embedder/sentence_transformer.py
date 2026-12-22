@@ -56,8 +56,8 @@ def _folder_of_a_tree(path: str) -> RuntimeError:
     """Return the error for the folder *path* that a person did not name."""
     return RuntimeError(
         f"The st backend does not load the folder {path!r}, because only a "
-        "config file in the tree names it. If you trust the folder, run ish "
-        f"with {f'--model {shlex.quote(path)}'!r}."
+        "config file in the tree names it or the backend. If you trust the "
+        f"folder, run ish with {f'--embedder st --model {shlex.quote(path)}'!r}."
     )
 
 

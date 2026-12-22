@@ -20,12 +20,13 @@ def quiet_hub() -> None:
 def not_on_this_machine(backend: str, model: str) -> RuntimeError:
     """Return the error for a *model* of a tree that *backend* cannot load.
 
-    Quote the name in the command, because a person pastes the command
-    into a shell, and the name comes from the tree.
+    The command names the backend too, because the tree can have chosen
+    either one. Quote the name of the model, because a person pastes the
+    command into a shell, and the name can come from the tree.
     """
     return RuntimeError(
         f"The {backend} backend cannot load {model!r} from the files on this "
-        "machine. ish does not download a model that only a config file in "
-        "the tree names. To download it, run ish once with "
-        f"{f'--model {shlex.quote(model)}'!r}."
+        "machine. ish does not download a model when only a config file in "
+        "the tree names it or its backend. To download it, run ish once with "
+        f"{f'--embedder {backend} --model {shlex.quote(model)}'!r}."
     )

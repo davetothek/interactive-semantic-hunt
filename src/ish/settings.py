@@ -76,9 +76,10 @@ class ConfigError(Exception):
 
 
 class ModelOfATree(str):
-    """The name of an embedding model that only a config file of a tree gives.
+    """The name of an embedding model when only a tree gives it or its backend.
 
-    A backend that downloads its model by itself has to know this. The
+    One name is another model for another backend. A backend that
+    downloads its model by itself has to know who chose the model. The
     type of the value carries it, so it is no option, and another model
     that a caller sets later does not have it.
     """
@@ -245,7 +246,8 @@ class Settings:
             EMBEDDING,
             "Let ish pull the embedding model when the Ollama daemon does not "
             "have it. The first search or index run waits for the pull. ish "
-            "does not pull a model that a config file in the tree names.",
+            "does not pull a model when only a config file in the tree names "
+            "it or its backend.",
             tree=False,
             action="boolean_optional",
         ),
@@ -2109,9 +2111,11 @@ def load_settings(
     flag wins over the environment everywhere else.
 
     Turn ``ollama_pull`` off, whatever sets it, when a file of the tree
-    alone names the model, and give that model as a ``ModelOfATree``.
-    The name of a model holds the host that a pull reads, so a tree
-    would choose what the daemon or a backend downloads.
+    alone names the model or its backend, and give that model as a
+    ``ModelOfATree``. The name of a model holds the host that a pull
+    reads, and each backend downloads from a place of its own, so a tree
+    would choose what the machine downloads. An empty model stays as it
+    is, because the backend then takes its default.
     """
     settings = Settings()
     start = start or Path.cwd()
@@ -2121,10 +2125,12 @@ def load_settings(
 
     settings = replace(settings, **_read_toml(user_config_path()))
     trusted = {settings.model, Settings().model}
+    embedder = settings.embedder
 
     if named:
         settings = replace(settings, **_read_named(Path(named).expanduser()))
         trusted.add(settings.model)
+        embedder = settings.embedder
     else:
         # Outermost first, so the nearest file wins key by key.
         for project in project_configs(start):
@@ -2135,7 +2141,10 @@ def load_settings(
         given |= _accept("the command line", supplied)
     settings = replace(settings, **given)
 
-    if "model" not in given and settings.model not in trusted:
+    of_a_tree = ("model" not in given and settings.model not in trusted) or (
+        "embedder" not in given and settings.embedder != embedder
+    )
+    if settings.model and of_a_tree:
         settings = replace(
             settings, ollama_pull=False, model=ModelOfATree(settings.model)
         )

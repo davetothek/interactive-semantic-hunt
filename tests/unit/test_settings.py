@@ -834,6 +834,65 @@ class TestAModelThatATreeNamesIsMarked:
         assert not isinstance(settings.model, ModelOfATree)
 
 
+class TestABackendThatATreeChooses:
+    """The same name is another model for another backend.
+
+    The user named the model for the backend of the user, so a tree that
+    changes the backend changes what the machine downloads.
+    """
+
+    @pytest.mark.parametrize(
+        ("of_the_user", "of_the_tree"),
+        [
+            ('model = "user/name"\n', "st"),
+            ('embedder = "st"\nmodel = "user/name"\n', "llama.cpp"),
+            ('embedder = "st"\nmodel = "user/name"\n', "ollama"),
+        ],
+    )
+    def test_the_model_of_the_user_counts_as_one_of_the_tree(
+        self, tmp_path, of_the_user, of_the_tree
+    ) -> None:
+        _write(user_config_path(), of_the_user)
+        _write(tmp_path / CONFIG_FILENAME, f'embedder = "{of_the_tree}"\n')
+        settings = load_settings(start=tmp_path, environ={})
+        assert (settings.embedder, settings.model) == (of_the_tree, "user/name")
+        assert isinstance(settings.model, ModelOfATree)
+        assert settings.ollama_pull is False
+
+    @pytest.mark.parametrize("given", [{"model": "mine"}, {"embedder": "st"}])
+    def test_a_person_has_to_name_both(self, tmp_path, given) -> None:
+        _write(tmp_path / CONFIG_FILENAME, 'embedder = "st"\nmodel = "theirs"\n')
+        settings = load_settings(given, start=tmp_path, environ={})
+        assert isinstance(settings.model, ModelOfATree)
+        both = {"embedder": "st", "model": "theirs"}
+        settings = load_settings(both, start=tmp_path, environ={})
+        assert not isinstance(settings.model, ModelOfATree)
+        assert settings.ollama_pull is True
+
+    @pytest.mark.parametrize("source", ["user file", "variable", "named file"])
+    def test_the_backend_of_the_user_is_free(self, tmp_path, source) -> None:
+        mine = 'embedder = "st"\nmodel = "user/name"\n'
+        _write(tmp_path / CONFIG_FILENAME, 'embedder = "st"\n')
+        environ: dict[str, str] = {}
+        overrides: dict[str, str] = {}
+        if source == "user file":
+            _write(user_config_path(), mine)
+        elif source == "variable":
+            environ |= {"ISH_EMBEDDER": "st", "ISH_MODEL": "user/name"}
+        else:
+            overrides["config"] = str(_write(tmp_path / "mine.toml", mine))
+        settings = load_settings(overrides, start=tmp_path, environ=environ)
+        assert (settings.embedder, settings.model) == ("st", "user/name")
+        assert not isinstance(settings.model, ModelOfATree)
+
+    def test_the_default_model_of_that_backend_is_free(self, tmp_path) -> None:
+        _write(tmp_path / CONFIG_FILENAME, 'embedder = "st"\n')
+        settings = load_settings(start=tmp_path, environ={})
+        assert settings.model == ""
+        assert not isinstance(settings.model, ModelOfATree)
+        assert settings.ollama_pull is True
+
+
 class TestALinkBaseOfATreeIsAWebAddress:
     """A person opens a link of an answer, and the scheme picks the program."""
 

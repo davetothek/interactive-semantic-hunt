@@ -69,9 +69,9 @@ class TestSentenceTransformerEmbedder:
             SentenceTransformerEmbedder.from_option("org/name", local_only=True)
         assert str(failure.value) == (
             "The st backend cannot load 'org/name' from the files on this "
-            "machine. ish does not download a model that only a config file in "
-            "the tree names. To download it, run ish once with "
-            "'--model org/name'."
+            "machine. ish does not download a model when only a config file in "
+            "the tree names it or its backend. To download it, run ish once with "
+            "'--embedder st --model org/name'."
         )
 
     def test_a_failure_of_a_model_of_the_user_stays(self, mock_st: MagicMock) -> None:
@@ -202,7 +202,8 @@ class TestAFolderOfTheWorkingDirectory:
         with pytest.raises(RuntimeError) as failure:
             SentenceTransformerEmbedder.from_option(name, local_only=True)
         assert "does not load the folder" in str(failure.value)
-        assert f"--model {written}" in str(failure.value)
+        assert "names it or the backend" in str(failure.value)
+        assert f"--embedder st --model {written}" in str(failure.value)
         mock_st.assert_not_called()
 
 

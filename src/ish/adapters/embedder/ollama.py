@@ -245,7 +245,7 @@ class OllamaEmbedder(PrefixingEmbedder):
                 hint = (
                     f"Pull it with 'ollama pull {self.model_name}', or set "
                     f"ollama_pull to let ish pull it. ish does not pull a model "
-                    f"that a config file in the tree names."
+                    f"when only a config file in the tree names it or its backend."
                 )
             else:
                 hint = (

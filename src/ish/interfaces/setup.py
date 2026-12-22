@@ -172,8 +172,9 @@ def _embedding_stand(settings: Settings, check: Callable[[Settings], Any]) -> St
 def _embedding_offer(settings: Settings) -> list[Choice]:
     """Return the choices for the model, with a pull only when it is on.
 
-    A model that a file of the tree names turns ``ollama_pull`` off. A
-    front end takes the recommended choice and asks nothing.
+    A file of the tree that alone names the model or its backend turns
+    ``ollama_pull`` off. A front end takes the recommended choice and asks
+    nothing.
     """
     if settings.embedder != "ollama":
         return [Choice(SKIP, "Leave it", "Start the backend that embedder names.")]
