@@ -44,6 +44,12 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   text comes from the server. Read a path argument through
   `bootstrap.locate()`, so `NAME/path` names a place in a source, and a
   folder of names names every source in it.
+- Pass each text of a file, a file name, a server, or a model through
+  `plain()` or `plain_line()` of `interfaces/plain.py` before it reaches
+  a terminal. Clean the text before ish adds a color, and before Rich or
+  Textual gets it. `plain_line()` is for a text that must stay on one
+  line, such as a path. JSON output keeps the exact text. A log message
+  needs no call, because `interfaces/log.py` cleans each argument.
 - A file of a named directory on the disk shows as `NAME/path` only
   where a person reads it: the line and text shapes of the CLI, the
   picker list, an answer, and a chat. Pass `openable=False` there. The

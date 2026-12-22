@@ -2,9 +2,12 @@
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from ish.application.answer import Answer, AnswerPart
+from ish.application.files import Files
 from ish.interfaces.cli.args import (
     ASK,
     CHAT,
@@ -16,7 +19,7 @@ from ish.interfaces.cli.args import (
     CliArgs,
     build_parser,
 )
-from ish.settings import option_names
+from ish.settings import Settings, option_names
 
 
 class TestSearch:
@@ -253,3 +256,39 @@ class TestTheLineThatGoesOnWithAChat:
         assert continue_line(server=True, url=url, config="c.toml") == (
             f"ish remote chat --continue --url {url} -c c.toml"
         )
+
+
+class TestControlCharacters:
+    """An answer, a path, and a server give a part of each of these texts."""
+
+    @pytest.mark.parametrize("brief", [True, False])
+    def test_an_answer(self, brief: bool) -> None:
+        from ish.interfaces.cli.main import answer_markdown
+
+        part = AnswerPart("It\x1b[2J resets.", ())
+        answer = Answer((part,), covered=True, sources=())
+        session = SimpleNamespace(link=None, kind_of=None, files=Files())
+        text, _ = answer_markdown(session, "why?", answer, brief=brief)
+        assert "It[2J resets." in text
+        assert "\x1b" not in text
+
+    def test_the_line_below_an_answer(self, monkeypatch, capsys) -> None:
+        from ish.interfaces.cli.main import hint
+
+        monkeypatch.setattr("sys.stderr.isatty", lambda: True)
+        hint(Settings(color="never"), "Go on with: ish chat 'a\x1b[2J'")
+        assert capsys.readouterr().err == "Go on with: ish chat 'a[2J'\n"
+
+    def test_the_versions(self) -> None:
+        from ish.interfaces.cli.main import versions
+
+        line = versions("1.2\x1b[2J", "docs\x9b.example.com")
+        assert line.endswith("server 1.2[2J at docs.example.com")
+
+    def test_the_trees_that_a_run_forgets(self, monkeypatch, capsys) -> None:
+        from ish.interfaces.cli import main
+
+        removed = {Path("/srv/a\x1b[2J"): [Path("index.db")]}
+        monkeypatch.setattr(main.Ish, "forget", lambda session: removed)
+        assert main.main(["--forget", "/srv/a"]) == 0
+        assert capsys.readouterr().err == "Removed the index of /srv/a[2J: 1 file(s).\n"

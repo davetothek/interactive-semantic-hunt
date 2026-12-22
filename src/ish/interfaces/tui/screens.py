@@ -26,6 +26,7 @@ from textual.widgets import OptionList, Static
 from textual.widgets.option_list import Option
 
 from ish.application.ports.chat_store import StoredChat
+from ish.interfaces.plain import plain, plain_line
 from ish.interfaces.tui.theme import ReadableList
 
 SCREEN_CSS = """
@@ -231,7 +232,7 @@ class ConfirmScreen(ModalScreen[bool]):
         with Vertical() as box:
             box.border_title = self.title_text
             box.border_subtitle = "y yes · any other key no"
-            yield Static(Content(self.text), id="question-text")
+            yield Static(Content(plain(self.text)), id="question-text")
 
     def on_key(self, event: events.Key) -> None:
         event.stop()
@@ -313,7 +314,9 @@ class ChatsScreen(OverScreen):
             return
         listed = self.query_one(OptionList)
         listed.clear_options()
-        listed.add_options(Option(Content(self._line(c))) for c in self.chats)
+        listed.add_options(
+            Option(Content(plain_line(self._line(c)))) for c in self.chats
+        )
         ids = [c.id for c in self.chats]
         listed.highlighted = ids.index(marked) if marked in ids else 0
 

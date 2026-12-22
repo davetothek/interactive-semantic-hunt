@@ -24,6 +24,7 @@ from ish.domain.match import Match
 from ish.interfaces import updates
 from ish.interfaces.conversation import model_failed
 from ish.interfaces.format import display_path, format_selection, lexer_of, symbol_of
+from ish.interfaces.plain import plain, plain_line
 from ish.interfaces.python.api import Ish
 from ish.interfaces.python.session import Reach
 from ish.interfaces.refresher import Refresher
@@ -374,7 +375,7 @@ class IshApp(Framed[Match | None]):
         say it there too. Once the stored listing is up, the pane shows
         a chunk, and the status line alone says it.
         """
-        self._state = Content.styled(f"{message}…", "$warning")
+        self._state = Content.styled(f"{plain_line(message)}…", "$warning")
         self.show_status()
         if not self._current_results:
             self._say(f"{message}...")
@@ -386,9 +387,10 @@ class IshApp(Framed[Match | None]):
         except NoMatches:
             return
         tree = self.root_path.resolve()
-        left = [("ish", "bold $accent"), "  ", (tree.name or str(tree), "$foreground")]
+        name = plain_line(tree.name or str(tree))
+        left = [("ish", "bold $accent"), "  ", (name, "$foreground")]
         if self._wide:
-            left.append((f"   {_home(tree.parent)}", "$text-muted"))
+            left.append((plain_line(f"   {_home(tree.parent)}"), "$text-muted"))
         # Two cells keep the parts apart when the left one is cut.
         right = Content.assemble(
             "  ",
@@ -431,7 +433,7 @@ class IshApp(Framed[Match | None]):
     def _show_filters(self, described: str) -> None:
         """Show the filters the query sets beside it, or nothing for none."""
         chip = self.query_one("#filters", Static)
-        chip.update(Content(described))
+        chip.update(Content(plain_line(described)))
         chip.display = bool(described)
 
     def _pane(self) -> Static | None:
@@ -453,7 +455,7 @@ class IshApp(Framed[Match | None]):
         if pane is not None:
             pane.border_title = "Preview"
             pane.border_subtitle = None
-            pane.update(message)
+            pane.update(plain(message))
 
     def _on_stored_ready(self, chunks: Sequence[Chunk]) -> None:
         """Show what the index held before this run, and answer from it."""
@@ -889,7 +891,7 @@ class IshApp(Framed[Match | None]):
         looks like nothing happened.
         """
         field = self.query_one(Input)
-        grown = self.session.complete(field.value)
+        grown = plain_line(self.session.complete(field.value))
         if grown != field.value:
             field.value = grown
             field.cursor_position = len(grown)

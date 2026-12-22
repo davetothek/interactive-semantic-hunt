@@ -15,6 +15,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from ish.interfaces import setup
+from ish.interfaces.plain import plain
 from ish.settings import ConfigError, Settings, load_settings, user_config_path
 
 Ask = Callable[[str], str]
@@ -204,7 +205,7 @@ def main(
     try:
         settings = load_settings()
     except ConfigError as exc:
-        sys.stderr.write(f"ish setup: {exc}\n")
+        sys.stderr.write(f"ish setup: {plain(str(exc))}\n")
         return 1
     if args.status:
         report = setup.status(chosen, settings)
@@ -213,7 +214,7 @@ def main(
         else:
             for item in report:
                 mark = "ok" if item["done"] else "--"
-                print(f"{mark}  {item['title']}: {item['detail']}")
+                print(plain(f"{mark}  {item['title']}: {item['detail']}"))
         return 0
     if args.step:
         return 0 if run_step(setup.named(chosen, args.step), settings, ask=ask) else 1

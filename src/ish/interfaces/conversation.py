@@ -65,6 +65,7 @@ from ish.interfaces.format import (
     mark_citations,
     symbol_of,
 )
+from ish.interfaces.plain import plain, plain_line
 from ish.interfaces.python.session import Session
 from ish.interfaces.stream import StreamedAnswer
 
@@ -102,7 +103,7 @@ def changes_the_index(step: Progress) -> bool:
 
 def refresh_failed(error: object) -> str:
     """Return what a front end says when the refresh behind it fails with *error*."""
-    return f"The refresh of the index failed: {error}"
+    return plain_line(f"The refresh of the index failed: {error}")
 
 
 def model_failed(error: object) -> str:
@@ -110,7 +111,7 @@ def model_failed(error: object) -> str:
 
     The refresh ended well before it, so the index is up to date.
     """
-    return f"Could not load the model: {error}"
+    return plain_line(f"Could not load the model: {error}")
 
 
 # The lists of values that a front end offers for the argument of a
@@ -444,7 +445,7 @@ def steer(chat: Chat, word: str, value: str = "") -> str:
 
 def filters_line(filters: Filters, pins: Sequence[Chunk] = ()) -> str:
     """Return one line that names the filters of the next searches, and the pins."""
-    line = f"Filters: {filters.words() or 'none'}"
+    line = plain_line(f"Filters: {filters.words() or 'none'}")
     return f"{line} · {pinned(pins)}" if pins else line
 
 
@@ -458,7 +459,7 @@ def steering_words(filters: Filters, pins: Sequence[Chunk] = ()) -> str:
 
     A prompt or the border of a field shows them, where a line is short.
     """
-    words = filters.words()
+    words = plain_line(filters.words())
     if pins:
         words = f"{words} {pinned(pins)}".strip()
     return words
@@ -467,7 +468,7 @@ def steering_words(filters: Filters, pins: Sequence[Chunk] = ()) -> str:
 def place_of(chunk: Chunk, files: Files | None = None) -> str:
     """Return the path and the lines of *chunk*, as a person reads them."""
     shown = display_path(chunk.path, files=files, openable=False)
-    return f"{shown}{chunk.location.render()}"
+    return plain_line(f"{shown}{chunk.location.render()}")
 
 
 # What a window says above a source of a kept chat. The store keeps the
@@ -551,7 +552,7 @@ def reply_text(reply: str) -> str:
     terminal shows a kept reply as this text. Copy does not give it: see
     ``copy_text()``.
     """
-    return mark_citations(without_sources(reply), bracket)
+    return plain(mark_citations(without_sources(reply), bracket))
 
 
 def copy_text(markdown: str) -> str:
@@ -563,7 +564,8 @@ def copy_text(markdown: str) -> str:
     holds, so both are the form of ``ish ask --copy``: the answer, each
     citation as a footnote, and below it the list of its sources, with
     the number of each source as its citation. A list that holds no
-    source leaves its heading out, and so does a reply with no list.
+    source leaves its heading out, and so does a reply with no list. The
+    copy holds no control character, because a paste can end in a terminal.
     """
     kept: list[str] = []
     lines = markdown.split("\n")
@@ -579,7 +581,7 @@ def copy_text(markdown: str) -> str:
                 continue
         kept.append(line)
         at += 1
-    return "\n".join(kept).rstrip()
+    return plain("\n".join(kept)).rstrip()
 
 
 def read_kept(session: Session, chunk: Chunk, since: float) -> KeptText:
@@ -691,8 +693,10 @@ def why(
         score = "no score" if reason.score is None else f"score {reason.score:.3f}"
         chosen = f"  chosen by {reason.chosen}" if reason.chosen else ""
         lines.append(
-            f"{mark} {place_of(chunk, files)}{kind}  {symbol_of(chunk)}"
-            f"  {score}  slot {reason.slot}{chosen}"
+            plain_line(
+                f"{mark} {place_of(chunk, files)}{kind}  {symbol_of(chunk)}"
+                f"  {score}  slot {reason.slot}{chosen}"
+            )
         )
     if any(reason.chosen for reason in reasons):
         lines.append(NO_REASON)
@@ -717,7 +721,7 @@ def forked_line(kept: StoredChat) -> str:
     """Return what a front end says when it goes on with the fork *kept*."""
     count = len(kept.turns)
     turns = "turn 1" if count == 1 else f"turns 1 to {count}"
-    return f"A new chat goes on from {turns}: {kept.name}"
+    return plain_line(f"A new chat goes on from {turns}: {kept.name}")
 
 
 def export_form(value: str) -> tuple[str, str]:
@@ -855,7 +859,9 @@ def turn_usage(
     read: a pin promises to read a source, and the person must see when
     it did not.
     """
-    usage = format_usage(answer_usage(answer)) if timing else answer_footer(answer)
+    usage = plain(
+        format_usage(answer_usage(answer)) if timing else answer_footer(answer)
+    )
     if not unread:
         return usage
     missed = f"{len(unread)} pinned not read"
@@ -1162,6 +1168,7 @@ class Conversation:
                 files=session.files,
                 sources=False,
             )
+            text = plain(text)
         for chunk in cited:
             kept = session.text_of(chunk)
             if kept:
@@ -1172,7 +1179,9 @@ class Conversation:
         )
         read = turn.answer.sources
         markdown = chat_log.markdown_of(session, turn)
-        return Reply(text, cited, turn.searched, turn.note, usage, read, markdown)
+        searched = tuple(plain_line(query) for query in turn.searched)
+        note = turn.note if turn.note is None else plain(turn.note)
+        return Reply(text, cited, searched, note, usage, read, markdown)
 
     def _answer(self, asked: str, reading: Reading, short: bool) -> Answer:
         """Ask the session, with each block of a full answer to the stream."""

@@ -13,6 +13,7 @@ from ish.application.preview import read_heads, read_lines
 from ish.domain.chunk import Chunk
 from ish.domain.location import LineRange
 from ish.domain.text import CODE_SPAN, fenced_lines, fences, in_fence
+from ish.interfaces.plain import plain, plain_line
 
 # Lines and characters of a chunk that the text shape shows under its
 # result line. Enough for a heading and its first statements, so that a
@@ -83,7 +84,9 @@ def format_chunk_line(
 ) -> str:
     """Format one chunk in the plain scan output format."""
     shown = display_path(chunk.path, base, files, openable=openable)
-    return f"{shown}{chunk.location.render()}  {chunk.kind}  {symbol_of(chunk)}"
+    return plain_line(
+        f"{shown}{chunk.location.render()}  {chunk.kind}  {symbol_of(chunk)}"
+    )
 
 
 # The Pygments lexer of a language Pygments has no lexer of its own for.
@@ -106,7 +109,7 @@ def lexer_of(chunk: Chunk) -> str:
 
 def preview_title(chunk: Chunk, shown: Path) -> str:
     """Return the title of a preview: where the chunk is, and its language."""
-    return f"{shown}{chunk.location.render()} · {chunk.language or 'text'}"
+    return plain_line(f"{shown}{chunk.location.render()} · {chunk.language or 'text'}")
 
 
 def cell_width(text: str) -> int:
@@ -194,8 +197,6 @@ BOILERPLATE = re.compile(
 # The tag of Doxygen that opens a summary, which the summary drops.
 BRIEF = re.compile(r"^[@\\](?:brief|short)\s+")
 
-# A control character of ASCII or Latin-1, which a list row cannot show.
-CONTROL = re.compile(r"[\x00-\x08\x0a-\x1f\x7f-\x9f]")
 
 # The characters of a line that a summary reads. It shows at most
 # ``SUMMARY_CHARS``, so a longer line costs nothing more to clean.
@@ -310,7 +311,7 @@ def _span(chunk: Chunk) -> int:
 
 def _clean(line: str) -> str:
     """Return *line* without control and format characters, such as U+202E."""
-    line = CONTROL.sub("", line[:LINE_CHARS].replace("\t", " "))
+    line = plain(line[:LINE_CHARS].replace("\t", " "))
     if not line.isascii():
         line = "".join(c for c in line if unicodedata.category(c) not in ("Cc", "Cf"))
     return line.strip()
@@ -496,7 +497,7 @@ def format_grep_line(
     every caller from parsing the human format.
     """
     prefix = f"[{score:.2f}] " if score is not None else ""
-    return (
+    return plain_line(
         f"{display_path(chunk.path, base, files)}:{chunk.start_line}:1:"
         f"{prefix}{chunk.kind}  {symbol_of(chunk)}"
     )
@@ -555,7 +556,7 @@ def format_excerpt(
         text = read_lines(chunk, files=files)
     if text is None:
         return f"{EXCERPT_INDENT}(The text of this chunk cannot be read.)"
-    lines = text.strip("\n").splitlines()
+    lines = [plain(line) for line in text.strip("\n").splitlines()]
     if not lines:
         return f"{EXCERPT_INDENT}(This chunk holds no text.)"
     shown: list[str] = []
@@ -581,7 +582,7 @@ def format_selection(
 ) -> str:
     """Format a selected chunk as an editor-friendly ``path:line`` locator."""
     shown = display_path(chunk.path, files=files, openable=openable)
-    return f"{shown}:{chunk.start_line}"
+    return plain_line(f"{shown}:{chunk.start_line}")
 
 
 # What an answer says when the documents do not cover the question, and
@@ -1109,11 +1110,11 @@ def source_list(
         lines.append(
             SourceLine(
                 number=number,
-                path=shown.as_posix(),
-                where=where,
-                symbol=(chunk.symbol or "").rsplit(" > ", 1)[-1],
-                kind=kind_of(chunk) if kind_of else "",
-                url=link(chunk),
+                path=plain_line(shown.as_posix()),
+                where=plain_line(where),
+                symbol=plain_line((chunk.symbol or "").rsplit(" > ", 1)[-1]),
+                kind=plain_line(kind_of(chunk)) if kind_of else "",
+                url=plain_line(link(chunk)),
             )
         )
     return SourceList(covered, tuple(lines))
@@ -1449,7 +1450,14 @@ def listing_lines(entries: Sequence[Mapping[str, object]]) -> list[str]:
     and its labels. Pad each column to its widest cell.
     """
     rows = [
-        [str(entry["name"]), str(entry["chunks"]), *_source_cells(entry)]
+        [
+            plain_line(cell)
+            for cell in (
+                str(entry["name"]),
+                str(entry["chunks"]),
+                *_source_cells(entry),
+            )
+        ]
         for entry in entries
     ]
     # Every row of one listing has the same columns.

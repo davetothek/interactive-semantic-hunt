@@ -125,6 +125,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   a directory while they ran. A refresh now finds that the link is gone,
   and neither an index run nor a completion follows such a link. A
   refresh with no change still parses no file.
+- A text of a file, a file name, or a server could hold control
+  characters, and ish wrote them to the terminal. Such a text could
+  clear the screen or set the clipboard. The CLI, the picker, the chat,
+  `ish remote`, and the log now leave each control character out, except
+  a line break and a tab. JSON output keeps the exact text.
 
 ### Fixed
 

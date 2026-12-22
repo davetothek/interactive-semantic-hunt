@@ -8,7 +8,11 @@ use is nothing at all.
 import logging
 import os
 import sys
+from collections.abc import Mapping
+from pathlib import PurePath
 from typing import TextIO
+
+from ish.interfaces.plain import plain, plain_line
 
 
 class _Ansi:
@@ -19,6 +23,29 @@ class _Ansi:
     RED = "\033[91m"
     BOLD_RED = "\033[1;91m"
     RESET = "\033[0m"
+
+
+def _message(record: logging.LogRecord) -> str:
+    """Return the message of *record* without control characters.
+
+    An argument is often a path, a heading, or the text of an error, so a
+    newline in it becomes a space and no argument can start a line of the
+    log. A newline that the message itself holds stays.
+    """
+    args = record.args
+    if isinstance(args, tuple):
+        args = tuple(_argument(arg) for arg in args)
+    elif isinstance(args, Mapping):
+        args = {name: _argument(arg) for name, arg in args.items()}
+    message = str(record.msg)
+    return plain(message % args if args else message)
+
+
+def _argument(value: object) -> object:
+    """Return *value* on one line when it is a text, a path, or an error."""
+    if isinstance(value, str | PurePath | BaseException):
+        return plain_line(str(value))
+    return value
 
 
 class _DeltaFormatter(logging.Formatter):
@@ -78,7 +105,7 @@ class _DeltaFormatter(logging.Formatter):
 
     def format(self, record: logging.LogRecord) -> str:
         prefix = self._prefix(record)
-        msg = record.getMessage()
+        msg = _message(record)
         if self._color:
             color = self._level_color(record.levelno)
             reset = _Ansi.RESET if color else ""

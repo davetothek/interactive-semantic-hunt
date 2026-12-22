@@ -42,6 +42,7 @@ from ish.interfaces.copies import NO_TEXT, OPENING
 from ish.interfaces.editor import EditorError
 from ish.interfaces.format import CLOSEST_LEAD
 from ish.interfaces.palettes import READABLE, contrast
+from ish.interfaces.plain import plain
 from ish.interfaces.python.api import Reach
 from ish.interfaces.python.session import Reread
 from ish.interfaces.tui.chat import ChatApp, CitedParagraph, as_text
@@ -3176,5 +3177,73 @@ class TestTheChatStartsBeforeTheRefresh:
             app = ChatApp(Session())
             async with app.run_test(size=(120, 30)):
                 assert "…" not in status_of(app)
+
+        run(body)
+
+
+class TestControlCharacters:
+    """Textual draws a character as it is, so the chat takes them out first."""
+
+    HOSTILE = "a\x1b[2J\x9bb"
+
+    def test_a_reply_its_search_and_its_sources(self) -> None:
+        source = replace(
+            WATCHDOG, symbol=self.HOSTILE, path=Path(f"docs/{self.HOSTILE}.md")
+        )
+        session = Session(source)
+        session.titled = self.HOSTILE
+        session.place = f"/srv/{self.HOSTILE}"
+        session.query_for = lambda question, history: self.HOSTILE
+
+        async def body() -> None:
+            app = ChatApp(session)
+            async with app.run_test() as pilot:
+                await ask(app, pilot, f"why {self.HOSTILE}?", 1)
+                await ask(app, pilot, "and how?", 2)
+                shown = [*lines(app, ".question"), *lines(app, ".usage")]
+                assert "why a[2Jb?" in shown
+                assert "Searched for: a[2Jb" in shown
+                shown += [*replies(app), *listed(app), status_of(app)]
+                assert not [text for text in shown if plain(text) != text]
+                assert "a[2Jb docs/a[2Jb.md:1-3" in " ".join(listed(app))
+                app.notify(self.HOSTILE, title=self.HOSTILE)
+                await pilot.pause()
+                (notice,) = app._notifications
+                assert (notice.message, notice.title) == ("a[2Jb", "a[2Jb")
+
+        run(body)
+
+    def test_a_reply_that_fails(self) -> None:
+        async def body() -> None:
+            session = Session()
+            session.failure = RuntimeError(f"The server said {self.HOSTILE}")
+            app = ChatApp(session)
+            async with app.run_test() as pilot:
+                await ask(app, pilot, "why?", 1)
+                assert "The server said a[2Jb" in replies(app)[0]
+
+        run(body)
+
+    def test_the_filters_and_the_kept_chats(self, tmp_path) -> None:
+        session = Session()
+        session.listing = lambda kind, stored=False: [
+            {"name": self.HOSTILE, "chunks": 1}
+        ]
+        store = kept_store(tmp_path, session, "boot")
+        store.save(replace(store.chats()[0], title=self.HOSTILE))
+
+        async def body() -> None:
+            app = ChatApp(session)
+            async with app.run_test(size=(140, 40)) as pilot:
+                ticks = app.query_one("#types", SelectionList)
+                await _until(lambda: ticks.option_count)
+                option = ticks.get_option_at_index(0)
+                assert option.prompt.plain == "a[2Jb"
+                assert option.value == self.HOSTILE
+                await pilot.press("ctrl+l")
+                await pilot.pause()
+                (row,) = chats_rows(app)
+                assert "a[2Jb" in row and row.isprintable()
+                await pilot.press("escape")
 
         run(body)

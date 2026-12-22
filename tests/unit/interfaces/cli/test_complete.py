@@ -313,3 +313,19 @@ class TestWords:
     def test_the_command_takes_an_empty_line(self, capsys) -> None:
         assert main(["--words"]) == 0
         assert capsys.readouterr().out.startswith("search\nask\n")
+
+
+class TestControlCharacters:
+    """A shell prints a completion, and a directory can have any name."""
+
+    @pytest.mark.parametrize("line", [["under:/od"], ["--candidates", "under:/o"]])
+    def test_a_directory_with_an_escape_sequence(
+        self, line: list[str], project: Path, monkeypatch, capsys
+    ) -> None:
+        for name in ("odd\x1b[2J", "over"):
+            (project / name).mkdir()
+        monkeypatch.chdir(project)
+        assert main(line) == 0
+        out = capsys.readouterr().out
+        assert "/odd[2J" in out
+        assert "\x1b" not in out

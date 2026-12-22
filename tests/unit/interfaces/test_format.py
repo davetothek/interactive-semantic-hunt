@@ -17,10 +17,13 @@ from ish.interfaces.format import (
     format_chunk_line,
     format_grep_line,
     format_result_line,
+    format_selection,
     listing_lines,
     mark_citations,
+    preview_title,
     render,
     result_summaries,
+    source_list,
     summary_of,
     symbol_of,
 )
@@ -1696,3 +1699,56 @@ class TestNoMarkOnAFence:
         text = self._text(AnswerPart(" ```\nx\n```", basis="implied"))
         assert text == "Inference:\n```\nx\n```"
         assert fenced_lines(text) == [False, True, True, True]
+
+
+# A symbol, a file name, and a text that each hold an escape sequence.
+HOSTILE = Chunk(
+    path=Path("/proj/src/a\x1b[2J\nb.py"),
+    text="one\x1b]0;title\x07\n\ttwo\x9b2J",
+    kind="function",
+    language="python\x1b[8m",
+    symbol="run\x1b[2J\x9b1m\nnext",
+    start_line=12,
+    end_line=27,
+)
+
+
+class TestControlCharacters:
+    """A name or a text of a file must not steer the terminal that shows it."""
+
+    @pytest.mark.parametrize("shape", ["plain", "grep"])
+    def test_a_result_is_one_line_of_text(self, shape: str) -> None:
+        shown = render(HOSTILE, shape, score=0.5, base=Path("/proj"))
+        assert shown.isprintable()
+        assert "src/a[2J b.py:12" in shown
+        assert shown.endswith("run[2J1m next")
+
+    def test_an_excerpt_keeps_its_lines_and_no_control_character(self) -> None:
+        lines = render(HOSTILE, "text", base=Path("/proj")).split("\n")
+        assert [line.strip() for line in lines[1:]] == ["one]0;title", "two2J"]
+        assert not any("\x1b" in line or "\x9b" in line for line in lines)
+
+    def test_the_place_an_editor_gets_is_one_line(self) -> None:
+        assert format_selection(HOSTILE) == "/proj/src/a[2J b.py:12"
+
+    def test_the_title_of_a_preview_is_text(self) -> None:
+        shown = preview_title(HOSTILE, HOSTILE.path)
+        assert shown == "/proj/src/a[2J b.py:12-27 · python[8m"
+
+    def test_the_list_of_the_sources_of_an_answer_is_text(self) -> None:
+        listed = source_list(
+            True, [HOSTILE], lambda c: "https://example.com/\x1b[2J", lambda c: "d\x07"
+        )
+        (line,) = listed.lines
+        assert (line.symbol, line.url, line.kind) == (
+            "run[2J1m next",
+            "https://example.com/[2J",
+            "d",
+        )
+        assert line.path.isprintable()
+
+    def test_a_listing_of_types_labels_and_sources_is_text(self) -> None:
+        entries = [
+            {"name": "d\x1b[2Joc", "chunks": 3, "server": "git\x9b", "labels": ["a\nb"]}
+        ]
+        assert listing_lines(entries) == ["d[2Joc  3  git  a b"]

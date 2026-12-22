@@ -14,9 +14,10 @@ from ish.application.ports.language_model import LanguageModelError
 from ish.application.progress import DISCOVER, EMBED, Progress
 from ish.domain.chunk import Chunk
 from ish.interfaces import chat_log
-from ish.interfaces.cli.chat import HELP, PROMPT, converse
+from ish.interfaces.cli.chat import HELP, PROMPT, converse, edited
 from ish.interfaces.conversation import EDIT_CANCELLED, NO_PIN
 from ish.interfaces.copies import NO_TEXT, Opening, opening
+from ish.interfaces.plain import plain
 from ish.interfaces.python.api import Reach
 from ish.settings import Settings
 
@@ -1733,3 +1734,36 @@ class TestTheLineChatStartsBeforeTheRefresh:
         refresh = Refreshing()
         _refreshed_chat(Session(), refresh)
         assert refresh.stopped
+
+
+class TestControlCharacters:
+    """A model, a tree, and a server give these texts to the terminal."""
+
+    HOSTILE = Chunk(
+        Path("docs/a\x1b[2J.md"), "", "section", "markdown", "W\x9b\nd", 1, 3
+    )
+
+    class Hostile(Session):
+        def ask(self, question, **kw) -> Answer:
+            super().ask(question, **kw)
+            part = AnswerPart("It\x1b]52;c;eA==\x07 resets.", (WATCHDOG,))
+            source = TestControlCharacters.HOSTILE
+            return Answer(parts=(part,), covered=True, sources=(source,))
+
+        def query_for(self, question: str, history: str) -> str:
+            return "the\x1b[2J dog"
+
+    def test_a_reply_its_search_and_its_sources(self, capsys) -> None:
+        typed = ("why?", "and\x1b[2J?", "/sources", "/bad\x1b[2J")
+        assert _chat(self.Hostile(), *typed) == 0
+        shown = capsys.readouterr()
+        assert "It]52;c;eA== resets." in shown.out
+        assert "1. docs/a[2J.md:1-3  section  W d\n" in shown.out
+        assert "Searched for: the[2J dog\n" in shown.err
+        assert "/bad[2J is no command of the chat." in shown.err
+        assert plain(shown.out) == shown.out
+        assert plain(shown.err) == shown.err
+
+    def test_the_question_that_a_person_edits(self, capsys) -> None:
+        assert edited(lambda prompt: "", "why\x1b[2J?", terminal=False) == ""
+        assert capsys.readouterr().err == "Change the question: why[2J?\n"

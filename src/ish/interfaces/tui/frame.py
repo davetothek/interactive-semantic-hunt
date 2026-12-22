@@ -18,11 +18,13 @@ from textual.app import App
 from textual.binding import Binding
 from textual.content import Content
 from textual.css.query import NoMatches
+from textual.notifications import SeverityLevel
 from textual.screen import ModalScreen
 from textual.strip import Strip
 from textual.widget import Widget
 from textual.widgets import Input, OptionList, Static
 
+from ish.interfaces.plain import plain, plain_line
 from ish.interfaces.tui.keymap import Modes
 from ish.interfaces.tui.rows import spread
 from ish.interfaces.tui.screens import ENDS, Choice, KeysScreen, SettingsScreen
@@ -544,6 +546,28 @@ class Framed[R](App[R]):
         self.show_status()
         self.show_keys()
 
+    def notify(
+        self,
+        message: str,
+        *,
+        title: str = "",
+        severity: SeverityLevel = "information",
+        timeout: float | None = None,
+        markup: bool = True,
+    ) -> None:
+        """Show *message* in a notice, without control characters.
+
+        A notice of a widget or of a screen comes here too. It can hold
+        the name of a chat, a path, or the reply of a server.
+        """
+        super().notify(
+            plain(message),
+            title=plain_line(title),
+            severity=severity,
+            timeout=timeout,
+            markup=markup,
+        )
+
     def copy(self, text: str, what: str) -> None:
         """Copy *text* to the clipboard of the terminal, and say what it was."""
         self.copy_to_clipboard(text)
@@ -603,11 +627,11 @@ def show_source(
     show a source this way, in the colors of the theme. The view starts
     *top* lines down.
     """
-    pane.border_title = Content(title)
-    pane.border_subtitle = Content(subtitle) if subtitle else None
+    pane.border_title = Content(plain_line(title))
+    pane.border_subtitle = Content(plain_line(subtitle)) if subtitle else None
     pane.update(
         Source(
-            text,
+            plain(text),
             lexer,
             syntax_theme(app),
             first,

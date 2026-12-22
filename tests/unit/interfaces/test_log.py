@@ -2,6 +2,7 @@
 
 import logging
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -140,3 +141,44 @@ class TestFormatter:
     )
     def test_every_level_has_a_tag(self, level: int, tag: str) -> None:
         assert tag in _DeltaFormatter(use_color=False).format(record(level, "x"))
+
+
+def given(message: str, *args: object) -> logging.LogRecord:
+    """Return a record of *message* with *args*, as a logger makes it."""
+    return logging.LogRecord("ish", logging.WARNING, "", 0, message, args, None)
+
+
+class TestControlCharacters:
+    """A warning names a file or a heading, which must not steer the terminal."""
+
+    @pytest.mark.parametrize(
+        "value",
+        ["a\x1b[2J\nb", Path("a\x1b[2J\nb"), ValueError("a\x1b[2J\nb")],
+        ids=["text", "path", "error"],
+    )
+    def test_an_argument_is_one_line_of_text(self, value: object) -> None:
+        shown = _DeltaFormatter(use_color=False).format(given("Cannot read %s.", value))
+        assert shown.endswith("[WAR] Cannot read a[2J b.")
+
+    def test_a_newline_of_the_message_itself_stays(self) -> None:
+        shown = _DeltaFormatter(use_color=False).format(given("One: %s\nTwo.", "a\nb"))
+        assert shown.endswith("One: a b\nTwo.")
+
+    def test_a_message_with_no_argument_is_cleaned_and_keeps_its_percent(self) -> None:
+        shown = _DeltaFormatter(use_color=False).format(given("50 %\x07 of it"))
+        assert shown.endswith("50 % of it")
+
+    def test_named_arguments_and_numbers_are_formatted(self) -> None:
+        one = given("%(name)s holds %(count)03d", {"name": "a\nb", "count": 7})
+        shown = _DeltaFormatter(use_color=False).format(one)
+        assert shown.endswith("a b holds 007")
+
+    def test_the_colors_of_ish_stay(self) -> None:
+        shown = _DeltaFormatter(use_color=True).format(given("%s", "a\x1b[0mb"))
+        assert shown.endswith(f"{_Ansi.YELLOW}a[0mb{_Ansi.RESET}")
+
+    def test_the_record_keeps_what_it_was_given(self) -> None:
+        """Another handler of the program gets the exact text."""
+        one = given("%s", "a\x1b\nb")
+        _DeltaFormatter(use_color=False).format(one)
+        assert one.getMessage() == "a\x1b\nb"

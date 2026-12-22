@@ -43,9 +43,12 @@ from ish.interfaces.conversation import (
     help_lines,
     kept_chunk,
     kept_opening,
+    model_failed,
     picked,
     pin,
+    place_of,
     read_kept,
+    refresh_failed,
     reply_text,
     retried_question,
     standing,
@@ -58,6 +61,7 @@ from ish.interfaces.conversation import (
     without_sources,
 )
 from ish.interfaces.copies import Opening
+from ish.interfaces.plain import plain
 from ish.interfaces.python.session import Reach, Reread
 from ish.settings import Settings
 from tests.unit.interfaces import copy_rule
@@ -934,3 +938,54 @@ class TestReplyText:
     def test_a_citation_in_code_stays(self) -> None:
         kept = "Read `x [^1]` and this. [^1]\n"
         assert reply_text(kept) == "Read `x [^1]` and this. [1]"
+
+
+class TestControlCharacters:
+    """A terminal shows these texts, and a model or a tree gives a part of each."""
+
+    HOSTILE = Chunk(
+        Path("docs/a\x1b[2J.md"), "", "section", "markdown", "W\x9b\nd", 1, 3
+    )
+
+    def test_a_reply_and_its_search_hold_none(self) -> None:
+        session = Session()
+        session.answers = ["It\x1b[2J resets."]
+        session.query_for = lambda question, history: "the\x1b]0;x\x07\ndog"
+        conversation = Conversation(session)
+        conversation.reply("why")
+        reply = conversation.reply("and?")
+        assert "It[2J resets." in reply.text
+        assert plain(reply.text) == reply.text
+        assert reply.searched == ("the]0;x dog",)
+
+    def test_the_notes_and_the_usage_hold_none(self) -> None:
+        session = Session()
+        session.settings = Settings(answer_model="x")
+        conversation = Conversation(session, model="son\x1b[2Jnet")
+        assert "son[2Jnet" in conversation.reply("why").usage
+        assert refresh_failed(ValueError("a\x1b\nb")).endswith("failed: a b")
+        assert model_failed(ValueError("a\x1b\nb")).endswith("the model: a b")
+
+    def test_a_filter_and_a_place_hold_none(self) -> None:
+        filters = Filters(under="a\x1b[2J")
+        assert "a[2J" in filters_line(filters) and filters_line(filters).isprintable()
+        assert steering_words(filters, "").isprintable()
+        assert place_of(self.HOSTILE) == "docs/a[2J.md:1-3"
+
+    def test_the_reasons_of_an_answer_stay_one_line_each(self) -> None:
+        text = why(reasoned_chat(Reason(self.HOSTILE, 0.5, "overall")), [])
+        lead, line, *_ = text.split("\n")
+        assert "docs/a[2J.md:1-3" in line and "W d" in line
+        assert plain(text) == text
+
+    def test_the_name_of_a_fork_holds_none(self) -> None:
+        turn = StoredTurn("why", "It resets.", "It resets.")
+        kept = StoredChat("abc", "/tree", 1.0, 2.0, (turn,), title="a\x1b[2J\nb")
+        assert forked_line(kept).isprintable()
+
+    def test_a_kept_reply_shows_and_copies_none(self) -> None:
+        """A chat keeps the exact text, and a paste can end in a terminal."""
+        kept = "# why?\n\nIt\x1b[2J resets. [^1]\n\n## Sources\n\n[^1]: a\x9b.md:1\n"
+        assert reply_text(kept) == "# why?\n\nIt[2J resets. [1]"
+        assert plain(copy_text(kept)) == copy_text(kept)
+        assert "[^1]: a.md:1" in copy_text(kept)

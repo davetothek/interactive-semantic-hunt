@@ -11,6 +11,7 @@ from pathlib import Path
 
 from ish.interfaces import doctor
 from ish.interfaces.log import resolve_color, setup_logging
+from ish.interfaces.plain import plain
 from ish.interfaces.python.api import Ish
 
 MARKS = {doctor.OK: "ok", doctor.WARN: "warn", doctor.FAIL: "FAIL", doctor.INFO: "--"}
@@ -24,9 +25,9 @@ def render(report: list[doctor.Check], color: bool) -> str:
         mark = f"{MARKS[check.level]:>4}"
         if color:
             mark = f"\x1b[{COLORS[check.level]}m{mark}\x1b[0m"
-        lines.append(f"{mark}  {check.area}: {check.detail}")
+        lines.append(f"{mark}  {plain(f'{check.area}: {check.detail}')}")
         if check.fix and check.level != doctor.OK:
-            lines.append(f"      {check.fix}")
+            lines.append(f"      {plain(check.fix)}")
     return "\n".join(lines)
 
 

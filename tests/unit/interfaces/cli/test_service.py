@@ -160,3 +160,20 @@ class TestEntry:
     def test_the_manager_of_this_system_is_the_default(self, home, monkeypatch) -> None:
         monkeypatch.setattr(program.services, "manager", lambda: Manager(NONE))
         assert program.main(["status"]) == 0
+
+
+class TestControlCharacters:
+    """A tree can have any name, and an error can quote one."""
+
+    def test_the_name_of_a_tree(self, home, capsys) -> None:
+        tree = home / "odd\x1b[2J"
+        tree.mkdir()
+        program.main(["add", str(tree)], Manager(NONE))
+        capsys.readouterr()
+        lines = program.status_lines(Manager(RUNNING), color=True)
+        assert lines[0] == "service: \x1b[32minstalled, running\x1b[0m"
+        assert lines[1].isprintable() and "odd[2J" in lines[1]
+
+    def test_the_text_of_an_error(self, home, capsys) -> None:
+        assert program.main(["start"], Manager(STOPPED, fail="no\x1b[2J")) == 1
+        assert capsys.readouterr().err == "ish service: no[2J\n"

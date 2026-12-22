@@ -118,6 +118,7 @@ from ish.interfaces.format import (
     preview_title,
     symbol_of,
 )
+from ish.interfaces.plain import plain, plain_line
 from ish.interfaces.python.session import Session
 from ish.interfaces.tui import frame
 from ish.interfaces.tui.frame import (
@@ -241,15 +242,16 @@ def as_text(text: str) -> str:
 
 def failed_text(exc: Exception) -> str:
     """Return the Markdown a reply shows when its answer fails with *exc*."""
+    failure = plain(str(exc))
     if isinstance(exc, LanguageModelError):
         return (
-            f"{exc}\n\nName a language model: `language_model` and "
+            f"{failure}\n\nName a language model: `language_model` and "
             "`allowed_language_models` in the config file of the user."
         )
     if isinstance(exc, LookupError):
-        return str(exc)
-    text = f"The question failed: {exc}"
-    if "ish remote login" in str(exc):
+        return failure
+    text = f"The question failed: {failure}"
+    if "ish remote login" in failure:
         text += "\n\nSign in with: `ish remote login`"
     return text
 
@@ -307,6 +309,11 @@ class CitedMarkdown(Markdown):
 def said(who: str, widget: Widget) -> Horizontal:
     """Return *widget* behind the name of who said it, ``you`` or ``ish``."""
     return Horizontal(Static(who, classes=f"who {who}"), widget, classes="said")
+
+
+def verbatim(text: str, classes: str) -> Static:
+    """Return *text* as it reads: no markup, and no control character."""
+    return Static(plain(text), classes=classes, markup=False)
 
 
 class ChatApp(Framed[None]):
@@ -553,7 +560,10 @@ class ChatApp(Framed[None]):
                     ):
                         yield Static(title, classes="filter-title")
                         yield TickList(
-                            *((value, value, True) for value in getattr(filters, name)),
+                            *(
+                                (plain_line(value), value, True)
+                                for value in getattr(filters, name)
+                            ),
                             id=widget,
                         )
                 with Vertical(id="sources-box", classes="box"):
@@ -635,12 +645,15 @@ class ChatApp(Framed[None]):
             ("ish chat", "bold $accent"),
             "  ",
             (
-                self._title or "a new chat",
+                plain_line(self._title) or "a new chat",
                 "$foreground" if self._title else "$text-muted",
             ),
         )
         refreshing: list[tuple[str, str]] = (
-            [(f"{self._refreshing}…", "$warning"), ("  ·  ", "$text-disabled")]
+            [
+                (f"{plain_line(self._refreshing)}…", "$warning"),
+                ("  ·  ", "$text-disabled"),
+            ]
             if self._refreshing
             else []
         )
@@ -648,8 +661,8 @@ class ChatApp(Framed[None]):
             "  ",
             *mode_part(self.modes),
             *refreshing,
-            (side_of(self.session.place), "$accent"),
-            (f" · {model}", "$text-muted"),
+            (plain_line(side_of(self.session.place)), "$accent"),
+            (plain_line(f" · {model}"), "$text-muted"),
         )
         self.query_one(StatusLine).show(left, right)
 
@@ -789,7 +802,11 @@ class ChatApp(Framed[None]):
                 listed.get_option_at_index(i).value for i in range(listed.option_count)
             }
             listed.add_options(
-                [(value, value) for value in names[name] if value not in have]
+                [
+                    (plain_line(value), value)
+                    for value in names[name]
+                    if value not in have
+                ]
             )
 
     def on_selection_list_selected_changed(
@@ -829,7 +846,7 @@ class ChatApp(Framed[None]):
                 listed.get_option_at_index(i).value for i in range(listed.option_count)
             }
             listed.add_options(
-                [(value, value) for value in wanted if value not in have]
+                [(plain_line(value), value) for value in wanted if value not in have]
             )
             listed.deselect_all()
             for value in wanted:
@@ -1117,9 +1134,7 @@ class ChatApp(Framed[None]):
             await self.go_on(kept)
             self.notify(forked_line(kept), markup=False)
         elif word == "/why":
-            await self._turns().mount(
-                Static(said_now, classes="question", markup=False)
-            )
+            await self._turns().mount(verbatim(said_now, "question"))
             self.query_one("#messages", VerticalScroll).scroll_end(animate=False)
         else:
             self._show_ticked()
@@ -1154,7 +1169,7 @@ class ChatApp(Framed[None]):
         a failed reply too, goes when a reply takes the place of that turn.
         """
         messages = self.query_one("#messages", VerticalScroll)
-        question = said("you", Static(asked, classes="question", markup=False))
+        question = said("you", verbatim(asked, "question"))
         await self._turns().mount(question)
         log = StepLog()
         reply = CitedMarkdown(log.markdown())
@@ -1194,10 +1209,8 @@ class ChatApp(Framed[None]):
                 self._failed_shown = parts
             return
         if answered.searched and answered.searched != (asked,):
-            searched = Static(
-                f"Searched for: {' | '.join(answered.searched)}",
-                classes="question aside",
-                markup=False,
+            searched = verbatim(
+                f"Searched for: {' | '.join(answered.searched)}", "question aside"
             )
             await self._turns().mount(searched)
             parts.append(searched)
@@ -1207,7 +1220,7 @@ class ChatApp(Framed[None]):
         # answer, which names the chat in place of its first question.
         self._title = self.conversation.title() or self._title
         self.show_status()
-        usage = Static(answered.usage, classes="usage aside", markup=False)
+        usage = verbatim(answered.usage, "usage aside")
         await self._turns().mount(usage)
         parts.append(usage)
         if turn == SAME:
@@ -1367,7 +1380,7 @@ class ChatApp(Framed[None]):
         ]
         text = "\n".join(lines) if lines else "No chat of this tree is kept."
         messages = self.query_one("#messages", VerticalScroll)
-        await self._turns().mount(Static(text, classes="question", markup=False))
+        await self._turns().mount(verbatim(text, "question"))
         messages.scroll_end(animate=False)
 
     async def action_chats(self) -> None:
@@ -1427,9 +1440,7 @@ class ChatApp(Framed[None]):
         self.show_status()
         messages = self.query_one("#messages", VerticalScroll)
         for turn in kept.turns:
-            await self._turns().mount(
-                said("you", Static(turn.question, classes="question", markup=False))
-            )
+            await self._turns().mount(said("you", verbatim(turn.question, "question")))
             await self._turns().mount(
                 said("ish", CitedMarkdown(reply_text(turn.answer)))
             )
