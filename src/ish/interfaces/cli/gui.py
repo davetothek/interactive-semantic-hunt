@@ -15,6 +15,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
+from ish import programs
 from ish.interfaces.log import resolve_color, setup_logging
 from ish.interfaces.python.api import Ish
 from ish.interfaces.threads import cap_blas_threads
@@ -109,7 +110,7 @@ def offer(
     platform: str = sys.platform,
     ask: Callable[[str], str] = input,
     write: Callable[[str], object] = sys.stdout.write,
-    run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+    run: Callable[..., subprocess.CompletedProcess] = programs.run,
 ) -> bool:
     """Offer to install what the window needs, and install it. Return True when it did.
 

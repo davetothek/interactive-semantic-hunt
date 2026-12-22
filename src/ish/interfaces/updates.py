@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ish import paths
+from ish import paths, programs
 from ish.interfaces.installed import (
     MISE,
     PACKAGE,
@@ -35,7 +35,6 @@ from ish.interfaces.installed import (
     typed,
     version,
 )
-from ish.programs import outside_every_tree
 
 # Where PyPI says the newest version of ish, in ``info.version``.
 PYPI_URL = f"https://pypi.org/pypi/{PACKAGE}/json"
@@ -207,13 +206,11 @@ def apply(update: Update, run: Run | None = None) -> bool:
     Run it outside every tree. pipx starts pip with ``python -m``, which
     looks for pip in the working directory first.
     """
-    import subprocess
-
     if not update.command:
         return False
     try:
-        done = (run or subprocess.run)(
-            list(update.command), check=False, cwd=outside_every_tree()
+        done = (run or programs.run)(
+            list(update.command), check=False, cwd=programs.outside_every_tree()
         )
         return done.returncode == 0
     except OSError:

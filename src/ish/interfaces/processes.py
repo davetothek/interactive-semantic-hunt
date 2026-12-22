@@ -14,6 +14,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from ish import programs
+
 # The programs that start a program of their own. The host of a server
 # is the first process above it that is none of these.
 WRAPPERS = frozenset(
@@ -212,7 +214,7 @@ def shown(path: Path) -> str:
 def _ps() -> str:
     """Return each process of the user as ``ps`` lists it on macOS."""
     try:
-        done = subprocess.run(
+        done = programs.run(
             ["ps", "-x", "-o", "pid=,ppid=,rss=,etime=,time=,args="],
             capture_output=True,
             text=True,

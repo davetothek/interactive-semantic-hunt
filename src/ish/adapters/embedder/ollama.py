@@ -10,6 +10,7 @@ import time
 from collections.abc import Sequence
 from pathlib import Path
 
+from ish import programs
 from ish.adapters import _http
 from ish.adapters._ollama import error_text, is_loopback, resolve_host
 from ish.adapters.embedder._prefixes import PrefixingEmbedder
@@ -186,10 +187,7 @@ class OllamaEmbedder(PrefixingEmbedder):
                 "there and accepts a remote connection. To embed on this "
                 "machine instead, unset OLLAMA_HOST."
             )
-        # Only the error path calls this, so pay the import here.
-        import shutil
-
-        if shutil.which("ollama"):
+        if programs.find("ollama"):
             return (
                 "Ollama is installed, but its daemon does not run. Start it "
                 "with 'ollama serve', or start the service of Ollama."

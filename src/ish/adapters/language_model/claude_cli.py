@@ -24,6 +24,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from ish import programs
 from ish.adapters.language_model import _grounded
 from ish.adapters.language_model._calls import (
     DEFAULT_CLAUDE,
@@ -299,7 +300,7 @@ def run_whole(
 ) -> dict:
     """Run claude with *args* in *cwd*, and return the reply it writes at its end."""
     try:
-        done = subprocess.run(
+        done = programs.run(
             list(args),
             input=prompt,
             capture_output=True,
@@ -348,7 +349,7 @@ class ClaudeCliLanguageModel:
         """
         model = model or DEFAULT_MODEL
         self._options = options or CallOptions()
-        found = shutil.which(self._options.claude)
+        found = programs.find(self._options.claude)
         if found is None:
             raise LanguageModelError(
                 f"The claude-cli backend needs the {self._options.claude!r} "

@@ -64,6 +64,7 @@ from textual.widgets import (
 )
 from textual.widgets.option_list import Option, OptionDoesNotExist
 
+from ish import programs
 from ish.application.ports.chat_store import StoredChat
 from ish.application.ports.language_model import LanguageModelError
 from ish.application.progress import Progress
@@ -422,7 +423,7 @@ class ChatApp(Framed[None]):
         narrowing: Mapping[str, object] | None = None,
         theme: str = "",
         environ: Mapping[str, str] | None = None,
-        run: Run = subprocess.run,
+        run: Run = programs.run,
         leave: Callable[[], AbstractContextManager[Any]] | None = None,
         open_default: Callable[[list[str] | None, Path], Started | None] = start,
         resumed: StoredChat | None = None,

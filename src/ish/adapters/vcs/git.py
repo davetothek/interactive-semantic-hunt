@@ -16,6 +16,8 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from ish import programs
+
 log = logging.getLogger(__name__)
 
 TIMEOUT_SECONDS = 10
@@ -57,7 +59,7 @@ def _run(root: Path, *arguments: str) -> str | None:
     repository names starts.
     """
     try:
-        result = subprocess.run(
+        result = programs.run(
             ["git", *_OPTIONS, "-C", str(root), *arguments],
             capture_output=True,
             text=True,

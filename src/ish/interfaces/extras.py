@@ -10,7 +10,6 @@ that each tool keeps is the one an upgrade does not undo.
 """
 
 import re
-import shutil
 import subprocess
 import sys
 from collections.abc import Callable, Mapping
@@ -18,8 +17,8 @@ from dataclasses import dataclass
 from importlib import metadata
 from pathlib import Path
 
+from ish import programs
 from ish.interfaces.installed import MISE, PACKAGE, PIPX, UV, installed, typed
-from ish.programs import outside_every_tree
 
 # A requirement as the metadata of a package writes it, such as
 # "pywebview[qt]>=5.0 ; extra == 'gui-qt'": the name, its extras, the
@@ -71,7 +70,7 @@ def plan(
     *,
     prefix: Path | None = None,
     executable: str | None = None,
-    which: Callable[[str], str | None] = shutil.which,
+    which: Callable[[str], str | None] = programs.find,
     requires: Callable[[str], list[str] | None] = metadata.requires,
     environ: Mapping[str, str] | None = None,
 ) -> Plan:
@@ -105,14 +104,14 @@ def _with_extra(requirement: Mapping[str, object], extra: str) -> str:
     return f"{PACKAGE}[{','.join(extras)}]{requirement.get('specifier', '')}"
 
 
-def install(chosen: Plan, run: Run = subprocess.run) -> bool:
+def install(chosen: Plan, run: Run = programs.run) -> bool:
     """Run the command of *chosen*, and show its output. Return True when it worked.
 
     Run it outside every tree. ``uv pip`` reads the package index from a
     config file of the working directory.
     """
     try:
-        done = run(chosen.words, check=False, cwd=outside_every_tree())
+        done = run(chosen.words, check=False, cwd=programs.outside_every_tree())
         return done.returncode == 0
     except OSError:
         return False

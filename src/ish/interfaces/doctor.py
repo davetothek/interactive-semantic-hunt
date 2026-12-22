@@ -18,7 +18,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from ish import bootstrap
+from ish import bootstrap, programs
 from ish.interfaces import heartbeat, processes, updates
 from ish.interfaces import install as installs
 from ish.interfaces import service as services
@@ -85,7 +85,7 @@ def repair(words: Sequence[str], run: Run | None = None) -> bool:
     ``-P`` runs no module of the working directory, which can be a tree.
     """
     try:
-        done = (run or subprocess.run)(
+        done = (run or programs.run)(
             [sys.executable, "-P", "-c", _ISH, *words],
             stdin=subprocess.DEVNULL,
             check=False,

@@ -14,12 +14,12 @@ these steps.
 """
 
 import os
-import shutil
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ish import programs
 from ish.settings import Settings
 
 # The value of a choice that asks the person to type a value.
@@ -109,7 +109,7 @@ def _answers_stand(settings: Settings) -> Standing:
 
 def _answers_offer(
     settings: Settings,
-    which: Callable[[str], str | None] = shutil.which,
+    which: Callable[[str], str | None] = programs.find,
     environ: Mapping[str, str] | None = None,
 ) -> list[Choice]:
     env = os.environ if environ is None else environ
@@ -276,7 +276,7 @@ def steps(
     check_embedder: Callable[[Settings], Any] | None = None,
     pull: Callable[[Settings], Any] | None = None,
     signed_in: Callable[[Settings], Any] | None = None,
-    which: Callable[[str], str | None] = shutil.which,
+    which: Callable[[str], str | None] = programs.find,
     environ: Mapping[str, str] | None = None,
 ) -> list[Step]:
     """Return the steps, in the order a person takes them, writing to *path*."""

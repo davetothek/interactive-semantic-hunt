@@ -26,10 +26,10 @@ import urllib.request
 from collections.abc import Callable, Mapping
 from urllib.parse import urljoin, urlsplit
 
+from ish import programs
 from ish.adapters._http import REDIRECTS, open_without_redirects
 from ish.adapters.file_source.git._connections import Connections
 from ish.application.ports.file_source import FileSourceError
-from ish.programs import outside_every_tree
 
 # How long one request may take. A pack of every tree of a large
 # repository takes minutes on a slow link.
@@ -74,13 +74,13 @@ def git_credentials(url: str) -> tuple[str, str] | None:
     )
     environment = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
     try:
-        done = subprocess.run(
+        done = programs.run(
             ["git", "credential", "fill"],
             input=asked.encode(),
             capture_output=True,
             timeout=60,
             env=environment,
-            cwd=outside_every_tree(),
+            cwd=programs.outside_every_tree(),
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired):

@@ -29,6 +29,8 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from ish.interfaces.icons import ICNS, ICO, ICON
+from ish.programs import find
+from ish.programs import run as run_program
 
 # The module a Windows shortcut runs, as python -m runs it.
 MODULE = "ish.interfaces.cli.gui"
@@ -117,7 +119,7 @@ def install_macos(home: Path, command: str, tree: Path, path: str = "") -> Path:
 
 
 def install_windows(
-    programs: Path, data: Path, python: str, tree: Path, run: Run = subprocess.run
+    programs: Path, data: Path, python: str, tree: Path, run: Run = run_program
 ) -> Path:
     """Write the Start menu shortcut of *tree* in *programs*. Return it.
 
@@ -192,7 +194,7 @@ def install_for(
     platform: str = sys.platform,
     environ: Mapping[str, str] | None = None,
     home: Path | None = None,
-    run: Run = subprocess.run,
+    run: Run = run_program,
 ) -> Path:
     """Put the launcher of *tree* in the menu of *platform*. Return where it is.
 
@@ -208,7 +210,7 @@ def install_for(
     path = environ.get("PATH", "")
     if platform == "win32":
         return install_windows(menu, data, python("win32"), tree, run)
-    command = shutil.which("ish") or sys.argv[0]
+    command = find("ish") or sys.argv[0]
     if platform == "darwin":
         return install_macos(home, command, tree, path)
     return install(data, command, tree, path)
