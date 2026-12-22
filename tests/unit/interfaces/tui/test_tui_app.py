@@ -591,7 +591,7 @@ class TestInlineFilters:
         async def body():
             async with app.run_test() as pilot:
                 await _ready(app, pilot)
-                await pilot.press(*"under:/docs/ thing")
+                await pilot.press(*"under:/proj/docs/ thing")
                 await asyncio.sleep(SETTLE)
                 return [str(c.path) for c, _ in app._current_results]
 
@@ -648,14 +648,14 @@ class TestInlineFilters:
         assert shown == ""
         assert counted.isdigit()
 
-    def test_a_half_typed_expression_does_not_crash(self) -> None:
-        """`under:(` is not yet a valid expression."""
+    def test_a_value_under_refuses_does_not_crash(self) -> None:
+        """`under:a|b` is a value that `under` refuses."""
         app = IshApp(self._mixed(), Path("."))
 
         async def body():
             async with app.run_test() as pilot:
                 await _ready(app, pilot)
-                await pilot.press(*"under:(unclosed")
+                await pilot.press(*"under:a|b")
                 await asyncio.sleep(SETTLE)
 
         run(body())

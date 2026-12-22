@@ -9,6 +9,7 @@ import pytest
 from ish import bootstrap
 from ish.adapters.parser import PARSERS
 from ish.application import stored
+from ish.application.filters import Filters
 from ish.application.globs import SourceGlobs
 from ish.application.ports.parser import Parser
 from ish.application.ports.vector_store import StoreBusy
@@ -2905,3 +2906,26 @@ class _Fixed:
 
     def embed_query(self, text):
         return [1.0]
+
+
+class TestUnderReadsAPathFromTheTopOfTheTree:
+    """`under` names a directory from the top of the tree that a search reads."""
+
+    @staticmethod
+    def kept(under: str, *paths: str) -> list[str]:
+        filters = Filters(under=under)
+        keep = bootstrap.build_result_filter(Settings(), filters, root=Path("/p"))
+        assert keep is not None
+        chunks = [
+            Chunk(Path(path), "", "function", "python", "x", 1, 1) for path in paths
+        ]
+        return [chunk.path.as_posix() for chunk in chunks if keep(chunk)]
+
+    def test_a_file_of_the_tree_matches_from_its_top(self) -> None:
+        assert self.kept("/src/", "/p/src/a.py", "/p/lib/src/b.py") == ["/p/src/a.py"]
+
+    def test_a_file_outside_the_tree_matches_by_its_whole_path(self) -> None:
+        assert self.kept("/q/src", "/q/src/a.py", "/p/q/b.py") == ["/q/src/a.py"]
+
+    def test_a_relative_path_reads_from_a_slash(self) -> None:
+        assert self.kept("src", "src/a.py", "lib/a.py") == ["src/a.py"]

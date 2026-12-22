@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from ish.application.filters import parse_under
 from ish.interfaces.cli.complete import main
 from ish.interfaces.completion import KEYS, candidates, complete
 from ish.settings import Settings
@@ -111,6 +112,14 @@ class TestPathValues:
 
     def test_a_nested_subtree_is_offered(self, project: Path) -> None:
         assert grow("under:/src/d", project) == "under:/src/deep/ "
+
+    def test_only_a_value_that_under_takes_is_offered(self, project: Path) -> None:
+        for name in ("c++", "(old)", "a,b", "x*y", "q?", "p|q", "b\\s"):
+            (project / "src" / name).mkdir()
+        offered = candidates("under:/src/", Settings(), project)
+        assert offered == ["/src/", "/src/(old)/", "/src/c++/", "/src/deep/"]
+        for value in offered:
+            parse_under(value)
 
     def test_a_hidden_directory_is_not_offered(self, project: Path) -> None:
         assert grow("under:/.h", project) == "under:/.h"

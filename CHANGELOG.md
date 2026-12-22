@@ -8,6 +8,32 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Changed
+
+- `under` takes a directory path, or several joined by commas, in
+  place of a regular expression: `under:src/ish/,docs/`, `--under`,
+  `/under` of a chat, the `under` of an MCP tool, and a config file. A
+  result passes when its path is at or under one of them, on a whole
+  step, so `src/ish` keeps `src/ish/x.py` and drops `src/ishmael/x.py`.
+  The path starts at the top of the tree that you search, and `/NAME/`
+  names a source. `/src/` now means the `src` directory at the top of
+  the tree that you search. It no longer matches any directory named
+  `src`. ish reads a leading `^`, `/`, or `./`, a trailing `$`, a
+  trailing `/`, and a trailing `/**` as no part of the path, so
+  `^/specs/` and `^/specs/$` still work. Write `(a|b)/` as `a/,b/`. ish
+  refuses each of `* ? | \`, which make a value a pattern, and a `..`
+  step, because no result of a search is above its tree. Each other
+  character is part of a name, so `c++/`, `(old)/`, and `[draft]/`
+  name their directories.
+
+### Security
+
+- A client of a server over HTTP can no longer keep the server busy
+  with the value of `under`. A regular expression ran on the path of
+  each chunk, and some expressions take seconds to minutes a path. The
+  test of a directory reads each path once, and the server refuses a
+  pattern before it searches.
+
 ### Fixed
 
 - A search of a subtree of an indexed tree keeps to the subtree when a

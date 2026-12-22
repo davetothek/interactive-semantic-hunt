@@ -1095,7 +1095,7 @@ def build_search(
     # The filter of each call hides the hidden types, and a call that
     # names one must still reach it.
     keep = build_result_filter(
-        settings, settings_filters(settings), files=files, hide=False
+        settings, settings_filters(settings), files=files, hide=False, root=resolved
     )
 
     # An index that belongs to a tree above this one holds more than was
@@ -1250,6 +1250,7 @@ def build_result_filter(
     files: Files | None = None,
     *,
     hide: bool = True,
+    root: Path | None = None,
 ) -> ResultFilter:
     """Build the result filter from the registry and the configured types.
 
@@ -1257,13 +1258,14 @@ def build_result_filter(
     keystroke does not read the registry again. *files* names the trees
     on a server, so ``under`` matches a file of a tree by the path a
     person sees, ``/NAME/path``, and never by its root on this machine.
-    It also gives the labels ``label`` matches.
+    It also gives the labels ``label`` matches. *root* is the tree a
+    search reads, so ``under:/src/`` names the ``src`` at its top.
 
     With *hide*, leave out the types of ``hidden_types``. A count of what
     the tree holds passes False, so it counts those types too.
     """
     known = vocabulary or build_vocabulary(settings)
-    shown = None if files is None else _shown_by(files)
+    shown = None if files is None and root is None else _shown_by(files, root)
     labels_of = build_labels(settings, files)
     return make_result_filter(
         filters,
@@ -1297,12 +1299,23 @@ def build_labels(
     return labels_of
 
 
-def _shown_by(files: Files) -> Callable[[Path], str]:
-    """Return the path a person sees for a file: ``/NAME/path`` in a tree."""
+def _shown_by(files: Files | None, root: Path | None) -> Callable[[Path], str]:
+    """Return the path that ``under`` matches for a file, from a slash.
+
+    A file of a source or a place shows as ``/NAME/path``, a file of the
+    tree *root* as ``/path`` from its top, and any other file as its
+    whole path.
+    """
+    top = None if root is None else root.as_posix().rstrip("/")
 
     def shown(path: Path) -> str:
-        name = files.name_of(path)
-        return path.as_posix() if name is None else f"/{name}"
+        name = None if files is None else files.name_of(path)
+        if name is not None:
+            return f"/{name}"
+        whole = path.as_posix()
+        if top is not None and whole.startswith(f"{top}/"):
+            return whole[len(top) :]
+        return whole if whole.startswith("/") else f"/{whole}"
 
     return shown
 

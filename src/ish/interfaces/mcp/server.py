@@ -204,7 +204,10 @@ _QUERY_PROPERTIES: dict[str, dict[str, Any]] = {
     "under": {
         "type": "string",
         "description": (
-            "Return results only from paths matching this regular expression."
+            "Return results only at or under these directories, joined by "
+            "commas, such as src/ish/,docs/. A path starts at the top of "
+            "the tree, and /NAME/ names a source. No pattern: * ? | \\ "
+            "and a .. step are refused."
         ),
     },
     "type": {

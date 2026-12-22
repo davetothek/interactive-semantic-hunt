@@ -83,6 +83,18 @@ the command line, the picker, Neovim, and MCP. The words are taken out
 before the query is embedded, so the model sees the question rather than
 how it was narrowed.
 
+`under:` takes a directory path, or several joined by commas, and keeps
+each result at or under one of them: `under:src/ish/,docs/`. The path
+starts at the top of the tree that you search, so `under:/src/`,
+`under:src`, and `under:./src/` are the same filter. `under:src/ish`
+keeps the files below `src/ish/` and drops those below a sibling
+directory such as src/ishmael, because the test compares whole
+directory names. ish also reads a leading `^`, a trailing `$`, and a
+trailing `/**` as no part of the path. `under:` takes no pattern, and
+refuses each of `* ? | \`. It also refuses a `..` step, because no
+result of a search is above its tree. Each other character is part of
+a name, so `under:lib/c++/` and `under:(old)/` name those directories.
+
 A language may be named however it comes to mind. `c`, `c++`, `cxx`, `h`, and
 `hpp` all mean `cpp`, because one parser reads them all. `verilog`, `v`, `vh`,
 `sv`, and `svh` all mean `systemverilog` for the same reason. `adoc` means
@@ -610,7 +622,7 @@ terminal, and in the Chat view of `ish gui`:
 | `/model NAME` | answer the next questions with model `NAME`. `/model` alone names the model in use and the choices |
 | `/type KIND` | search only chunks of `KIND`, such as `code`, `doc`, or `test`. `/type` alone clears it |
 | `/label NAME` | search only files with label `NAME`. `/label` alone clears it |
-| `/under PATH` | search only paths that the pattern `PATH` matches. `/under` alone clears it |
+| `/under PATH` | search only at or under the directory `PATH`, or several joined by commas. `/under` alone clears it |
 
 #### Keep and reuse a chat
 

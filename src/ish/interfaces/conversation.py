@@ -163,7 +163,9 @@ CHAT_COMMANDS = (
         LABELS,
     ),
     ChatCommand(
-        "/under", "PATH", "search only paths that PATH matches. /under alone clears it"
+        "/under",
+        "PATH",
+        "search only at or under the directory PATH. /under alone clears it",
     ),
     ChatCommand(
         "/pin",

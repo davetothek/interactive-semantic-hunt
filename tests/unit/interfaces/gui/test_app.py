@@ -624,7 +624,7 @@ class TestSearch:
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
             before = labels(window)
-            await window.search_view.search_now("under:/[")
+            await window.search_view.search_now("under:/*")
             assert "failed" not in window.status.text
             assert labels(window) == before
 
@@ -1610,7 +1610,7 @@ class TestChatSteering:
             with user:
                 await sent(window, "/type doc")
                 await sent(window, "/under src/")
-                await sent(window, "/under (")
+                await sent(window, "/under *")
                 await sent(window, "/later")
             assert window.types == ["doc"]
             await user.should_see("Filters: type:doc under:src/", marker="chat-filters")

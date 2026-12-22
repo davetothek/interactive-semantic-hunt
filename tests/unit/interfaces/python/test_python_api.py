@@ -1411,8 +1411,10 @@ class TestFoldersOfTrees:
         [
             ("^/hwe/", {"fw.py", "hwe_spec.md"}),
             ("^/hwe/fw/", {"fw.py"}),
-            ("^/(hwe|sys)/specs/", {"hwe_spec.md", "sys_spec.md"}),
-            ("/specs/", {"hwe_spec.md", "sys_spec.md"}),
+            ("^/hwe/specs/,/sys/specs/", {"hwe_spec.md", "sys_spec.md"}),
+            ("hwe/specs,sys/specs/**", {"hwe_spec.md", "sys_spec.md"}),
+            # A directory names the top of the path, not a step inside it.
+            ("/specs/", set()),
         ],
     )
     def test_under_matches_the_path_a_person_sees(self, world, under, names):
@@ -1519,7 +1521,7 @@ class TestAFilterOfACallReadsInsideTheTree:
         [
             {},
             {"lang": ["markdown"]},
-            {"under": "."},
+            {"under": "a"},
             {"type": ["doc"]},
             {"label": ["notes"]},
         ],

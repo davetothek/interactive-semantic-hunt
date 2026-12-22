@@ -193,11 +193,12 @@ url = "https://git.example.com/sys/specs.git"
 - `ish "watchdog" hwe/fw-specs` searches one source, and
   `ish "watchdog" hwe/` searches every source in the folder, on the
   disk and on a server alike. `ish --refresh hwe/` refreshes them.
-- `under:` matches a file of a source by the path a result shows, with
-  a `/` before it. `under:^/hwe/fw-specs/` keeps one source,
-  `under:^/hwe/` keeps one folder, and `under:^/(hwe|sys)/` keeps two.
-  The root of a tree on this machine matches nothing. A file of a
-  directory with no name matches by its whole path.
+- `under:` names a file of a source by the path a result shows, with
+  a `/` before it. `under:/hwe/fw-specs/` keeps one source,
+  `under:/hwe/` keeps one folder, and `under:/hwe/,/sys/` keeps two.
+  The root of a tree on this machine matches nothing. A file of the
+  tree that you search matches by its path from the top of that tree,
+  and any other file by its whole path.
 - A source cannot sit inside another source, so `hwe` and
   `hwe/fw-specs` cannot both name a source. A directory inside another
   named directory gives its files its own name.
@@ -437,8 +438,17 @@ indexed, so a narrowed query cannot shrink the index:
 ```sh
 ish "how is ranking done" --lang python
 ish "installation steps" --lang markdown asciidoc
-ish "parse a header" --under '/include/'
+ish "parse a header" --under include/
+ish "parse a header" --under include/,src/core/
 ```
+
+`--under` takes a directory path from the top of the tree, or several
+joined by commas, and keeps each result at or under one of them. It
+takes no regular expression and no glob, and refuses each of
+`* ? | \`. A filter such as `^/specs/$` still works, because ish reads
+a leading `^`, a trailing `$`, and a trailing `/` as no part of the
+path. Write `(a|b)/` as `a/,b/`. Each other character is part of a
+name, so `--under 'lib/c++/'` names that directory.
 
 User-level defaults go in `~/.config/ish/config.toml`, or in
 `%APPDATA%\ish\config.toml` on Windows. Later sources win:

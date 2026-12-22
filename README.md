@@ -135,7 +135,7 @@ Write a filter into the query. It works the same in every interface:
 
 ```text
 lang:cpp state machine transitions     only C and C++
-under:/system/ state                only paths that match
+under:/system/ state                only the system directory
 type:doc how do I configure this       only prose
 type:test,doc retry backoff            the tests and what they document
 ```

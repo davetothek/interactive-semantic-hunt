@@ -23,6 +23,29 @@ from ish.domain.chunk import Chunk
 FILTER_KEYS = ("lang", "under", "type", "label")
 _INLINE_FILTER = re.compile(rf"(?:^|\s)({'|'.join(FILTER_KEYS)}):(\S+)")
 
+# The characters that make a value a pattern: a wildcard of a glob or a
+# regular expression, an alternation, and an escape. ``under`` refuses
+# each one, so a value written as a pattern fails and does not match
+# nothing. Every other character is part of a directory name, such as
+# ``c++`` or ``(old)``. The match is a prefix test, so the value of a
+# client cannot keep a server busy.
+UNDER_REFUSED = frozenset("*?|\\")
+
+# The text of a refusal. It does not repeat the value, because a server
+# over HTTP writes each failed call to its log.
+UNDER_REFUSAL = (
+    "The 'under' option takes a directory path, or several joined by "
+    "commas, such as under:src/ish/,docs/. It takes no pattern: no "
+    "* ? | or \\."
+)
+
+# The text of a refusal of a step up. ``under`` narrows only the results
+# that a search reads, and none of them is above the tree.
+UNDER_OUTSIDE = (
+    "The 'under' option takes a directory inside the tree, such as "
+    "under:src/ish/. It takes no '..' step."
+)
+
 
 @dataclass(frozen=True, slots=True)
 class Filters:
@@ -133,6 +156,79 @@ def parse_query(text: str) -> tuple[str, Filters]:
     return remaining, Filters(tuple(languages), under, tuple(types), tuple(labels))
 
 
+def parse_under(value: str) -> tuple[str, ...]:
+    """Return each directory that *value* names, from the root of the base.
+
+    *value* holds one directory path, or several joined by commas. Read
+    a leading ``^``, a leading ``/`` or ``./``, a trailing ``$``, a
+    trailing ``/``, and a trailing ``/**`` as no part of the path, so
+    ``^/specs/$``, ``/specs``, and ``specs/**`` all name ``specs``. Read
+    every other character as part of a name, so ``c++`` and ``(old)``
+    name directories. Return an empty text for the root itself, which
+    holds every path. Return no directory for an empty *value*.
+
+    Raise ``ValueError`` for a character of ``UNDER_REFUSED``, and for a
+    ``..`` step, so every interface refuses the same values.
+    """
+    found: list[str] = []
+    for given in value.split(","):
+        if not given.strip():
+            continue
+        part = given.strip().removeprefix("^").removesuffix("$").removesuffix("/**")
+        if not UNDER_REFUSED.isdisjoint(part):
+            raise ValueError(UNDER_REFUSAL)
+        steps = [step for step in part.split("/") if step not in ("", ".")]
+        if ".." in steps:
+            raise ValueError(UNDER_OUTSIDE)
+        found.append("/".join(steps))
+    return unique(found)
+
+
+def under_path(path: str) -> str:
+    """Return the longest start of *path* that ``under`` takes, whole steps only.
+
+    A file name can hold a character that ``under`` refuses, a comma
+    that joins two paths, or a ``^`` or ``$`` that ``parse_under()``
+    drops at an end of the value. Stop at the first step that holds one,
+    or at a ``..`` step, so the filter names the deepest directory it
+    can. Return an empty text when the first step stops it, which
+    narrows nothing.
+    """
+    stops = UNDER_REFUSED | {",", "^", "$"}
+    steps: list[str] = []
+    for step in path.split("/"):
+        if not stops.isdisjoint(step) or step == "..":
+            break
+        steps.append(step)
+    return "/".join(steps)
+
+
+def _rooted(path: Path) -> str:
+    """Return *path* as a text that starts with a slash, the default base."""
+    whole = path.as_posix()
+    return whole if whole.startswith("/") else f"/{whole}"
+
+
+def _under_test(directories: Sequence[str]) -> Callable[[str], bool] | None:
+    """Return the test that a shown path is at or under one of *directories*.
+
+    Compare whole steps of the path, so ``src/ish`` keeps ``/src/ish/x.py``
+    and drops ``/src/ishmael/x.py``. The test compares the start of the
+    path with each directory, so no value can make it search. A path
+    equal to a directory passes too, so a value can name one file.
+    Return None when nothing narrows: no directory, or the root.
+    """
+    if not directories or "" in directories:
+        return None
+    whole = frozenset(f"/{directory}" for directory in directories)
+    below = tuple(f"/{directory}/" for directory in directories)
+
+    def inside(shown: str) -> bool:
+        return shown.startswith(below) or shown in whole
+
+    return inside
+
+
 def build_result_filter(
     filters: Filters,
     categorize: Categorizer | None = None,
@@ -151,9 +247,11 @@ def build_result_filter(
     chunks the C++ parser stamped. Without it a spelling stands for
     itself, which is all a caller with no registry can know.
 
-    Match ``under`` against the path *shown* gives for a chunk, so a
-    pattern names a file of a tree on a server as a person sees it.
-    Without it, match the path as it is.
+    Keep a chunk for ``under`` when the path that *shown* gives for it
+    is at or under one of the directories that ``parse_under()`` reads.
+    That path starts with a slash, the top of its base, so a file of a
+    tree on a server matches by its name, as a person sees it. Without
+    *shown*, match the whole path.
 
     Ask *labels_of* for the labels of the file of a chunk. A label
     filter narrows the results alone, so a change of a label needs no
@@ -163,17 +261,11 @@ def build_result_filter(
     types = frozenset(filters.type)
     hide = frozenset() if types else frozenset(hidden)
     sort_into = categorize or category_of
-    path_of = shown or Path.as_posix
+    path_of = shown or _rooted
     groups = [frozenset(_words(group)) for group in filters.label]
-    try:
-        pattern = re.compile(filters.under) if filters.under else None
-    except re.error as exc:
-        raise ValueError(
-            f"The 'under' option has an invalid regular expression "
-            f"{filters.under!r}: {exc}"
-        ) from exc
+    inside = _under_test(parse_under(filters.under))
 
-    if not languages and not types and pattern is None and not groups and not hide:
+    if not languages and not types and inside is None and not groups and not hide:
         return None
 
     def keep(chunk: Chunk) -> bool:
@@ -187,6 +279,6 @@ def build_result_filter(
             held = labels_of(chunk.path) if labels_of is not None else frozenset()
             if not all(group & held for group in groups):
                 return False
-        return pattern is None or bool(pattern.search(path_of(chunk.path)))
+        return inside is None or inside(path_of(chunk.path))
 
     return keep

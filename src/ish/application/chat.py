@@ -34,7 +34,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from ish.application.answer import READ_BEFORE, Answer, Reason, SourceNumbers
-from ish.application.filters import Filters, build_result_filter, parse_query
+from ish.application.filters import Filters, parse_query, parse_under
 from ish.application.ports.language_model import LanguageModel, LanguageModelError
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
@@ -503,8 +503,8 @@ class Chat:
         types are either type, and two labels are both labels. An empty
         *value* clears the filter. Return the filters of the chat. Raise
         ``ValueError`` for another word, for a value that names a filter,
-        such as ``lang:cpp``, for more than one path, and for a path that
-        is no regular expression.
+        such as ``lang:cpp``, for paths apart by spaces, and for a value
+        that ``parse_under()`` refuses.
         """
         if word not in FILTER_WORDS:
             raise ValueError(
@@ -520,9 +520,11 @@ class Chat:
                     f"as in /{word} {rest or 'NAME'}."
                 )
         if word == "under" and len(words) > 1:
-            raise ValueError("Give one path: /under PATH")
+            raise ValueError(
+                "Give one path, or several joined by commas: /under PATH,PATH"
+            )
         _text, found = parse_query(" ".join(f"{word}:{part}" for part in words))
-        build_result_filter(found)
+        parse_under(found.under)
         self._filters = replace(self._filters, **{word: getattr(found, word)})
         return self._filters
 

@@ -437,7 +437,7 @@ class TestSteering:
                     "under": "src/",
                 }
                 await typed(app, pilot, "/type")
-                await typed(app, pilot, "/under (")
+                await typed(app, pilot, "/under *")
                 await pilot.pause()
                 assert list(types.selected) == []
                 assert box.title == "Filters: label:specs under:src/"
@@ -2115,18 +2115,18 @@ class TestBracketsAreText:
         async def body() -> None:
             app = ChatApp(Session())
             async with app.run_test() as pilot:
-                await typed(app, pilot, "/under docs/[ab]")
+                await typed(app, pilot, "/label docs[ab]")
                 # Each holds markup that renders the text as it was typed.
                 box = app.query_one("#filters-box", Collapsible)
                 assert Content.from_markup(box.title).plain == (
-                    "Filters: under:docs/[ab]"
+                    "Filters: label:docs[ab]"
                 )
                 border = app.query_one("#ask-box").border_subtitle
                 assert Content.from_markup(str(border)).plain == (
-                    "under:docs/[ab] · ↵ send"
+                    "label:docs[ab] · ↵ send"
                 )
                 said = [n.message for n in app._notifications]
-                assert "Filters: under:docs/[ab]" in said
+                assert "Filters: label:docs[ab]" in said
                 assert app.is_running
 
         run(body)

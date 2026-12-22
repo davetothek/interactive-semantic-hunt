@@ -212,7 +212,8 @@ class TestResultFilters:
                     lang=tuple(kwargs.pop("lang", ())),
                     under=kwargs.pop("under", ""),
                     type=tuple(kwargs.pop("type", ())),
-                )
+                ),
+                shown=lambda path: "/" + path.relative_to(mixed).as_posix(),
             ),
             **kwargs,
         )
@@ -269,7 +270,7 @@ class TestResultFilters:
         self, embedder: CountingEmbedder, mixed: Path
     ) -> None:
         with pytest.raises(ValueError, match="'under'"):
-            self._search(embedder, mixed, under="(unclosed")
+            self._search(embedder, mixed, under="a|b")
 
 
 class TestTheScopeHoldsUnderTheFilterOfACall:
