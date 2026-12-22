@@ -258,6 +258,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - The Trees view and `ish --forget` work for a folder whose name holds
   `#`, `?`, or `%`. They failed with "no such table: chunks", and could
   leave an empty file in the index directory.
+- One file that breaks its parser no longer stops an index run, and no
+  longer makes each later search of the tree fail. A damaged Word file, a
+  YAML date such as `2024-13-45`, or source that nests very deep did so.
+  ish now counts such a file among the files that do not parse, and an
+  index run warns with the count. `-v` names each file with its error.
 
 ## 0.23.0 - 2026-12-22
 

@@ -80,6 +80,12 @@ paths:
 - A file that yields no chunks is stamped. A file nobody could read is not.
   `parse_file()` returns an empty sequence for the first and `None` for the
   second.
+- Any error of a parser is one file that does not parse, a RecursionError
+  and a MemoryError included. `parse_file()` counts it, names it at INFO
+  with the type of the error, and stamps it, because the same bytes give
+  the same error. An `OSError` of a parser says nothing about the file, so
+  the file counts as one that nobody could read. An error of the store or
+  of the embedder still stops the run, and so does an interrupt.
 - Vectors are keyed by `(content_hash, model_id)`, not by path.
 - The store records the chunking stamp its files were read under.
   `bootstrap.chunking_stamp()` composes it from `CHUNKING_VERSION` and the

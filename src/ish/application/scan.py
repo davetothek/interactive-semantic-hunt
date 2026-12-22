@@ -153,18 +153,29 @@ class Scan:
         return chunks
 
     def _report_skipped(self) -> None:
-        """Say how many files were skipped, not which ones.
+        """Say how many files were skipped, not which ones."""
+        self._report_count("could not be read", self._unreadable)
+        self.report_unparsed()
+
+    def report_unparsed(self) -> None:
+        """Say how many files did not parse, and start the count again.
+
+        Call it once at the end of a run. A file that nobody could read
+        is not in the count, because the next run asks about it again and
+        would say so on each query.
+        """
+        self._report_count("could not be parsed", self._unparsed)
+        self._unparsed = []
+
+    @staticmethod
+    def _report_count(label: str, paths: Sequence[Path]) -> None:
+        """Warn with the count of *paths*, unless there are none.
 
         A tree of headers holds many files that declare nothing, and one
         line each buries everything else the run has to say. Keep the
         count where it will be read and the names behind -v.
         """
-        for label, paths in (
-            ("could not be read", self._unreadable),
-            ("could not be parsed", self._unparsed),
-        ):
-            if not paths:
-                continue
+        if paths:
             log.warning(
                 "%d file(s) %s and were skipped. Run with -v to name them.",
                 len(paths),
@@ -284,7 +295,9 @@ class Scan:
         nothing is described by that answer and is stamped, while a
         file nobody could read is unknown and is asked about again. A
         parser that cannot run here now leaves the file unknown too.
-        Report the reason for either, and continue.
+        Report the reason for either, and continue. Any other error of a
+        parser counts as a file that does not parse, so one file never
+        stops the run.
         """
         log.debug("Parsing %s", path)
         parser = self._by_suffix[path.suffix]
@@ -313,6 +326,21 @@ class Scan:
             self._unreadable.append(path)
             log.info("Cannot parse %s now: %s", path, exc)
             return None
+        except OSError as exc:
+            # The parser reads a part of its own, such as the output of a
+            # child process, and that failed. It says nothing about the
+            # file, so the index keeps the chunks it has.
+            self._unreadable.append(path)
+            log.info("Cannot parse %s now: %s: %s", path, type(exc).__name__, exc)
+            return None
+        except Exception as exc:  # noqa: BLE001 - one file never stops the run
+            # A hostile file, or a defect of a parser or of a plugin, can
+            # raise any error: RecursionError and MemoryError included.
+            # The same bytes give the same error, so the file is stamped.
+            self._unparsed.append(path)
+            log.info("Cannot parse %s: %s: %s", path, type(exc).__name__, exc)
+            log.debug("The parser of %s raised", path, exc_info=True)
+            return ()
 
     def parsed_stamp(self) -> FileStamp:
         """Return the stamp to store for the file parsed last.

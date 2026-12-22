@@ -14,6 +14,7 @@ import pytest
 from ish import bootstrap
 from ish.adapters import _http
 from ish.adapters.parser import PARSERS
+from ish.adapters.parser.python import PythonParser
 from ish.application import stored
 from ish.application.files import Confined, Files, Within, includes_within
 from ish.application.filters import Filters
@@ -1186,6 +1187,37 @@ class TestRefreshIndexes:
 
         refreshed = bootstrap.refresh_indexes(settings, nested, create=True)
         assert refreshed == [nested / "a", nested / "b"]
+
+    def test_a_file_that_breaks_its_parser_keeps_no_tree_back(
+        self, nested: Path, offline, monkeypatch
+    ) -> None:
+        """One such file in the first tree left every tree after it stale."""
+        settings = self._settings()
+        for sub in ("a", "b"):
+            search = bootstrap.build_search(
+                replace(settings, federate=False), nested / sub, create=True
+            )
+            search.build_index(nested / sub)
+            search.close()
+        (nested / "a" / "bad.py").write_text("x = 1\n")
+        (nested / "b" / "new.py").write_text("def new():\n    pass\n")
+        parse = PythonParser.parse
+
+        def broken(self, path: Path, source: str):
+            if path.name == "bad.py":
+                raise RecursionError("maximum recursion depth exceeded")
+            return parse(self, path, source)
+
+        monkeypatch.setattr(PythonParser, "parse", broken)
+        refreshed = bootstrap.refresh_indexes(settings, nested)
+
+        assert refreshed == [nested / "a", nested / "b"]
+        after = bootstrap.build_search(
+            replace(settings, federate=False), nested / "b", create=True
+        )
+        symbols = {c.symbol for c in after.all_chunks()}
+        after.close()
+        assert symbols == {"two", "new"}
 
     def test_a_kept_tree_is_left_to_its_server(
         self, nested: Path, offline, caplog

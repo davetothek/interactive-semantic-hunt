@@ -1,5 +1,6 @@
 """Test the Scan use case with a fake parser."""
 
+import zlib
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -274,6 +275,77 @@ class TestAParserThatCannotRunNow:
         assert scanner.parse_file(tmp_path / "a.py") is None
         assert scanner.run(tmp_path) == []
         assert "could not be read" in capsys.readouterr().err
+
+
+class TestAParserThatFailsInAnyWay:
+    """One file that broke its parser ended the run, and every other file with it.
+
+    A YAML date of month 13 raised ``ValueError``, a deep expression
+    raised ``RecursionError``, and a damaged package raised ``zlib.error``.
+    """
+
+    class Failing(FakeParser):
+        """Raise *error* for ``bad.py``, and parse any other file."""
+
+        def __init__(self, error: BaseException) -> None:
+            super().__init__()
+            self._error = error
+
+        def parse(self, path: Path, source: str) -> Sequence[Chunk]:
+            if path.name == "bad.py":
+                raise self._error
+            return super().parse(path, source)
+
+    @pytest.fixture()
+    def tree(self, tmp_path: Path) -> Path:
+        for name in ("aaa.py", "bad.py", "zzz.py"):
+            (tmp_path / name).write_text("x = 1\n")
+        return tmp_path
+
+    @pytest.mark.parametrize(
+        ("error", "said"),
+        [
+            (ValueError("month must be in 1..12"), "ValueError: month must be"),
+            (RecursionError("too deep"), "RecursionError: too deep"),
+            (MemoryError(), "MemoryError"),
+            (zlib.error("invalid distance"), "error: invalid distance"),
+        ],
+    )
+    def test_the_file_counts_as_unparsed_and_the_run_goes_on(
+        self, tree: Path, caplog, error: Exception, said: str
+    ) -> None:
+        scanner = Scan(parsers=[self.Failing(error)])
+        with caplog.at_level("INFO", logger="ish"):
+            chunks = scanner.run(tree)
+        assert [c.path.name for c in chunks] == ["aaa.py", "zzz.py"]
+        assert "1 file(s) could not be parsed" in caplog.text
+        assert f"Cannot parse {tree / 'bad.py'}: {said}" in caplog.text
+
+    def test_the_file_was_read_and_holds_nothing(self, tree: Path) -> None:
+        """An empty answer, not None, so the index stamps the file."""
+        scanner = Scan(parsers=[self.Failing(MemoryError())])
+        assert scanner.parse_file(tree / "bad.py") == ()
+
+    def test_the_traceback_is_kept_for_a_debug_log(self, tree: Path, caplog) -> None:
+        """A parser with a defect, such as a plugin, is found by it."""
+        scanner = Scan(parsers=[self.Failing(ValueError("x"))])
+        with caplog.at_level("DEBUG", logger="ish"):
+            scanner.parse_file(tree / "bad.py")
+        assert "Traceback" in caplog.text
+
+    def test_a_file_the_parser_could_not_open_is_asked_about_again(
+        self, tree: Path, caplog
+    ) -> None:
+        """An error of the disk or of a server says nothing about the file."""
+        scanner = Scan(parsers=[self.Failing(PermissionError("denied"))])
+        with caplog.at_level("INFO", logger="ish"):
+            assert scanner.parse_file(tree / "bad.py") is None
+        assert "Cannot parse" in caplog.text
+
+    def test_an_interrupt_stops_the_run(self, tree: Path) -> None:
+        scanner = Scan(parsers=[self.Failing(KeyboardInterrupt())])
+        with pytest.raises(KeyboardInterrupt):
+            scanner.run(tree)
 
 
 class TestParserRouting:

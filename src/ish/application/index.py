@@ -371,6 +371,7 @@ class Index:
 
         if batch:
             self._embed_and_write(batch, texts, found)
+        self._scanner.report_unparsed()
         self._scanner.report_refused()
         return parsed, self._embedded
 

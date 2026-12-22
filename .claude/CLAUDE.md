@@ -409,6 +409,13 @@ something broke. This is that record, so a rule is never argued from taste.
   turned unreadable for one run silently pruned its files.
 - An unparseable file that was never stamped was read again on every
   refresh, for ever, while `files_parsed` read as a clean no-op.
+- A scan caught only the two errors of the parser port. Nine files, each
+  under 101 KB, each raised another one: a ValueError for a YAML date with
+  a month 13, a zlib error for a damaged docx, a RecursionError for 1,200
+  brackets of JSON. In a tree with 6 good files, the first one ended the
+  run with 0 chunks, and each later query of the tree failed. With each
+  error counted as one file that does not parse: 6 chunks of the 6 good
+  files, one warning with the count of 9, and the next refresh parses 0.
 - Opening an index used to write to it. A refresh of four indexes wrote to
   all four with no file changed, that write was the second writer in a stall
   that ran for minutes, and it moved `PRAGMA data_version`, which cost every

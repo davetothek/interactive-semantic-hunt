@@ -31,6 +31,8 @@ class LineParser:
     def parse(self, path: Path, source: str) -> Sequence[Chunk]:
         if "BROKEN" in source:
             raise ParseError("cannot parse")
+        if "CRASH" in source:
+            raise RecursionError("maximum recursion depth exceeded")
         return [
             Chunk(
                 path=path,
@@ -206,6 +208,39 @@ class TestRefreshSettles:
 
         assert store.chunks() == []
         assert set(store.file_stamps()) == {tmp_path / "bad.py"}
+
+    def test_a_file_that_breaks_its_parser_stops_no_other_file(
+        self, embedder, store, tmp_path: Path
+    ) -> None:
+        """An error the parser did not foresee ended the run of the tree."""
+        (tmp_path / "a.py").write_text("alpha\n")
+        (tmp_path / "bad.py").write_text("CRASH\n")
+        (tmp_path / "z.py").write_text("omega\n")
+        index, scan = self.build_counting(embedder, store)
+        index.refresh(tmp_path)
+        scan.parsed.clear()
+        index.refresh(tmp_path)
+
+        assert {chunk.symbol for chunk in store.chunks()} == {"alpha", "omega"}
+        assert set(store.file_stamps()) == {
+            tmp_path / name for name in ("a.py", "bad.py", "z.py")
+        }
+        assert scan.parsed == []
+
+    def test_a_run_counts_the_files_that_do_not_parse(
+        self, embedder, store, tmp_path: Path, caplog
+    ) -> None:
+        """An index run left a file out with no word at the default level."""
+        (tmp_path / "a.py").write_text("alpha\n")
+        (tmp_path / "bad.py").write_text("BROKEN\n")
+        (tmp_path / "worse.py").write_text("CRASH\n")
+        index = build(embedder, store)
+        with caplog.at_level("WARNING", logger="ish"):
+            index.refresh(tmp_path)
+            assert "2 file(s) could not be parsed" in caplog.text
+            caplog.clear()
+            index.refresh(tmp_path)
+        assert caplog.text == ""
 
     def test_an_edited_unparseable_file_is_read_again(
         self, embedder, store, tmp_path: Path
@@ -1367,10 +1402,10 @@ class TestAFileNobodyCanReadDoesNotHoldTheStamp:
         class Stops(Counted):
             def parse(self, path: Path, source: str) -> Sequence[Chunk]:
                 if path.name == "boom.py":
-                    raise RuntimeError("stop")
+                    raise KeyboardInterrupt("stop")
                 return super().parse(path, source)
 
-        with pytest.raises(RuntimeError, match="stop"):
+        with pytest.raises(KeyboardInterrupt, match="stop"):
             self._refresh(tmp_path, "2", Stops())
         from ish.adapters.vector_store.sqlite import SqliteVectorStore
 
