@@ -23,7 +23,9 @@ import time
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import BinaryIO
 
+from ish.application.beneath import open_regular
 from ish.application.ports.file_source import FileSource
 from ish.domain.stamp import FileStamp
 
@@ -264,6 +266,14 @@ class Files:
         self._listings[root] = found
         return found
 
+    def open(self, path: Path) -> BinaryIO:
+        """Open the file of the disk at *path* for a read, or raise ``OSError``.
+
+        An include can name a pipe or a device, so refuse each file that
+        is not a regular file.
+        """
+        return open_regular(path)
+
     def read_bytes(self, path: Path) -> bytes:
         """Return the content of *path*.
 
@@ -275,7 +285,8 @@ class Files:
         """
         root = self.mount_of(path)
         if root is None:
-            return path.read_bytes()
+            with self.open(path) as handle:
+                return handle.read()
         if path == root:
             raise IsADirectoryError(f"{path} is the root of a source, not a file")
         source = self._mounts[root]

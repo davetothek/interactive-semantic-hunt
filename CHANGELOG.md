@@ -59,6 +59,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   showed "Reading the source to open it..." and then nothing. The window
   now keeps that line, with a spinner, until the program has started, and
   then says "Opened NAME with PROGRAM."
+- An `include::` that names a pipe or a device no longer stops an index
+  run. The run waited for it with no end. The include now stays as its
+  line, as an include of a file that ish cannot read does.
 - On Windows, an index run no longer reads the files behind a junction.
   A junction to a directory is a link, and the run skips it as it skips
   a symbolic link to a directory. An index keeps the files that an

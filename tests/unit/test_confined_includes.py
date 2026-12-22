@@ -24,6 +24,7 @@ from ish.interfaces.python import api
 from ish.interfaces.python.api import Ish
 from ish.settings import Settings
 from tests.unit.application.fake_source import FakeSource
+from tests.unit.limited import limited
 
 MARK = "OUTSIDE_MARK"
 # A section with this many rows is a chunk of its own, so an index shows
@@ -201,6 +202,23 @@ class TestAnIncludeOutOfTheTreeStaysAsWritten:
         write(tree / "a.adoc", "= A\n\ninclude::part.adoc[]\n\ninclude::gone.adoc[]\n")
         scanned(tree)
         assert "lead out" not in caplog.text
+
+
+class TestAnIncludeOfAPipeDoesNotHoldTheRun:
+    """An index run waited for ever for a program to write to the pipe."""
+
+    def test_the_include_reads_as_a_file_that_cannot_be_read(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        tree = tmp_path / "tree"
+        write(tree / "a.adoc", "= A\n\ninclude::pipe.txt[]\n\nThe rest.\n")
+        pipe = tree / "pipe.txt"
+        os.mkfifo(pipe)
+        with caplog.at_level(logging.DEBUG, logger="ish"):
+            text = limited(pipe, lambda: scanned(tree))
+        assert "include::pipe.txt[]" in text
+        assert "The rest." in text
+        assert "a.adoc: 1 included files could not be read" in caplog.text
 
 
 class TestAChangeOfTheSourcesReadsTheIncludesAgain:
