@@ -19,6 +19,7 @@ from importlib import metadata
 from pathlib import Path
 
 from ish.interfaces.installed import MISE, PACKAGE, PIPX, UV, installed, typed
+from ish.programs import outside_every_tree
 
 # A requirement as the metadata of a package writes it, such as
 # "pywebview[qt]>=5.0 ; extra == 'gui-qt'": the name, its extras, the
@@ -107,11 +108,11 @@ def _with_extra(requirement: Mapping[str, object], extra: str) -> str:
 def install(chosen: Plan, run: Run = subprocess.run) -> bool:
     """Run the command of *chosen*, and show its output. Return True when it worked.
 
-    Run it at the root of the disk. ``uv pip`` reads the package index
-    from a config file of the working directory, which can be a tree.
+    Run it outside every tree. ``uv pip`` reads the package index from a
+    config file of the working directory.
     """
-    root = Path(sys.prefix).anchor
     try:
-        return run(chosen.words, check=False, cwd=root).returncode == 0
+        done = run(chosen.words, check=False, cwd=outside_every_tree())
+        return done.returncode == 0
     except OSError:
         return False

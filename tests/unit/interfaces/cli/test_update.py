@@ -27,7 +27,7 @@ class Recorder:
         self.code = code
         self.ran: list[list[str]] = []
 
-    def __call__(self, words, check):
+    def __call__(self, words, check, cwd):
         self.ran.append(words)
         return subprocess.CompletedProcess(words, self.code)
 

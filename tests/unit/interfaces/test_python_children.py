@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from ish.interfaces import doctor, extras, launcher, service
+from ish.interfaces import doctor, extras, launcher, service, updates
 from ish.interfaces.cli import gui
 
 # Modules of the standard library that each command imports, and pip.
@@ -82,3 +82,11 @@ class TestAnInstallerReadsNoConfigOfTheTree:
         """uv reads the package index from a uv.toml of the working directory."""
         words = [sys.executable, "-c", "import os; assert os.getcwd() == os.sep"]
         assert extras.install(extras.Plan(words, lasting=True)) is True
+
+
+class TestAnUpdateRunsNoModuleOfTheTree:
+    def test_pip_of_the_tree_is_not_run(self, marker: Path) -> None:
+        """pipx upgrades a package through ``python -m pip``."""
+        command = (sys.executable, "-m", "pip", "--version")
+        updates.apply(updates.Update("1", "2", command))
+        assert not marker.exists()

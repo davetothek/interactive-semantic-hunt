@@ -226,7 +226,7 @@ class TestApply:
     def test_it_runs_the_command_and_says_whether_it_worked(self) -> None:
         ran: list = []
 
-        def run(words, check):
+        def run(words, check, cwd):
             ran.append(words)
             return subprocess.CompletedProcess(words, 0 if len(ran) == 1 else 1)
 
@@ -251,7 +251,7 @@ class TestApply:
         monkeypatch.setattr(
             subprocess,
             "run",
-            lambda words, check: subprocess.CompletedProcess(words, 0),
+            lambda words, check, cwd: subprocess.CompletedProcess(words, 0),
         )
         assert updates.apply(Update("1", "2", ("true",))) is True
 

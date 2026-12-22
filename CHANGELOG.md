@@ -66,10 +66,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   through `link_base`. ish now takes only an `http` or `https` address
   from a file of a tree, and ignores any other with a warning.
 - `ish gui` in a tree with a file such as `multiprocessing.py` ran that
-  file. So did a repair of the Health card, the Windows shortcut, and the
-  installer of an extra. The Python processes that ish starts now load no
-  module of the working directory. The installer also reads no `uv.toml`
-  of the tree. Run `ish install service` or `ish install launcher` again
+  file. So did a repair of the Health card, the Windows shortcut, the
+  installer of an extra, and `ish update`. The Python processes that ish
+  starts now load no module of the working directory. The installer also
+  reads no `uv.toml` of the tree. Run `ish install service` or `ish install launcher` again
   to renew a service or a Windows shortcut from an earlier version.
 - Every user of a machine could read an index, which names the files and
   the symbols of a tree. On Linux and macOS, only you can now read the

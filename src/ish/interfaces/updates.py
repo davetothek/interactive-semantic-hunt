@@ -35,6 +35,7 @@ from ish.interfaces.installed import (
     typed,
     version,
 )
+from ish.programs import outside_every_tree
 
 # Where PyPI says the newest version of ish, in ``info.version``.
 PYPI_URL = f"https://pypi.org/pypi/{PACKAGE}/json"
@@ -201,14 +202,19 @@ def notice(update: Update) -> str:
 
 
 def apply(update: Update, run: Run | None = None) -> bool:
-    """Run the command of *update*, and show its output. Return True when it worked."""
+    """Run the command of *update*, and show its output. Return True when it worked.
+
+    Run it outside every tree. pipx starts pip with ``python -m``, which
+    looks for pip in the working directory first.
+    """
     import subprocess
 
     if not update.command:
         return False
     try:
-        return (run or subprocess.run)(
-            list(update.command), check=False
-        ).returncode == 0
+        done = (run or subprocess.run)(
+            list(update.command), check=False, cwd=outside_every_tree()
+        )
+        return done.returncode == 0
     except OSError:
         return False

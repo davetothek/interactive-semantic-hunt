@@ -21,16 +21,15 @@ import base64
 import http.client
 import os
 import subprocess
-import sys
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping
-from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
 from ish.adapters._http import REDIRECTS, open_without_redirects
 from ish.adapters.file_source.git._connections import Connections
 from ish.application.ports.file_source import FileSourceError
+from ish.programs import outside_every_tree
 
 # How long one request may take. A pack of every tree of a large
 # repository takes minutes on a slow link.
@@ -65,8 +64,8 @@ def git_credentials(url: str) -> tuple[str, str] | None:
 
     git reads the config of the repository it runs in, and that config
     can name a helper or a program that asks for a password. So git runs
-    at the top of the file system, outside every tree, and only the
-    config of the user and of the system apply.
+    outside every tree, and only the config of the user and of the system
+    apply.
     """
     parts = urlsplit(url)
     asked = (
@@ -81,7 +80,7 @@ def git_credentials(url: str) -> tuple[str, str] | None:
             capture_output=True,
             timeout=60,
             env=environment,
-            cwd=Path(sys.prefix).anchor,
+            cwd=outside_every_tree(),
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
