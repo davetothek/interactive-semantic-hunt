@@ -2,8 +2,18 @@
 
 from pathlib import Path
 
+import pytest
+
 from ish.application.categories import by_language
-from ish.application.filters import Filters, build_result_filter, parse_query
+from ish.application.filters import (
+    UNDER_OUTSIDE,
+    UNDER_REFUSAL,
+    Filters,
+    build_result_filter,
+    parse_query,
+    parse_under,
+    under_path,
+)
 from ish.domain.chunk import Chunk
 
 # What the registered languages hold, as bootstrap reads it off them.
@@ -163,8 +173,8 @@ class TestUnderTheShownPath:
         assert keep is not None
         assert not keep(make_chunk("/data/ish/trees/hwe/fw/a.py", "python"))
 
-    def test_one_pattern_names_several_folders(self) -> None:
-        keep = build_result_filter(Filters(under="^/(hwe|sys)/"), shown=self.shown)
+    def test_a_comma_names_several_folders(self) -> None:
+        keep = build_result_filter(Filters(under="^/hwe/,sys"), shown=self.shown)
         assert keep is not None
         kept = [
             path
@@ -181,6 +191,144 @@ class TestUnderTheShownPath:
         keep = build_result_filter(Filters(under="/p/src/"), shown=self.shown)
         assert keep is not None
         assert keep(make_chunk("/p/src/a.py", "python"))
+
+
+class TestUnderIsADirectory:
+    """Verify `under` keeps a path at or under a directory, on a whole step."""
+
+    @staticmethod
+    def kept(under: str, *paths: str) -> list[str]:
+        keep = build_result_filter(Filters(under=under), shown=lambda p: p.as_posix())
+        assert keep is not None
+        return [path for path in paths if keep(make_chunk(path))]
+
+    def test_a_directory_keeps_what_is_under_it(self) -> None:
+        assert self.kept("src/ish", "/src/ish/x.py", "/src/ish/a/y.py") == [
+            "/src/ish/x.py",
+            "/src/ish/a/y.py",
+        ]
+
+    def test_a_directory_of_a_longer_name_is_not_under_it(self) -> None:
+        assert self.kept("src/ish", "/src/ishmael/x.py", "/src/ish.py") == []
+
+    def test_a_directory_in_the_middle_of_a_path_is_not_its_top(self) -> None:
+        assert self.kept("/src/", "/lib/src/x.py") == []
+
+    def test_a_path_at_the_directory_passes(self) -> None:
+        assert self.kept("src/a.py", "/src/a.py", "/src/a.pyc") == ["/src/a.py"]
+
+    def test_a_comma_list_keeps_each_directory(self) -> None:
+        paths = ("/src/ish/x.py", "/docs/a.md", "/tests/t.py")
+        assert self.kept("src/ish/,docs/", *paths) == ["/src/ish/x.py", "/docs/a.md"]
+
+    @pytest.mark.parametrize(
+        "under",
+        [
+            "src",
+            "/src",
+            "src/",
+            "/src/",
+            "^/src/",
+            "^src",
+            "./src",
+            "./src/",
+            "src/**",
+            "/src/**",
+            " src ",
+            "src/./",
+            "src//",
+        ],
+    )
+    def test_each_decoration_names_the_same_directory(self, under: str) -> None:
+        assert parse_under(under) == ("src",)
+        assert self.kept(under, "/src/x.py", "/srcs/x.py") == ["/src/x.py"]
+
+    @pytest.mark.parametrize("under", ["/", "^", "^/", "./", "/**"])
+    def test_the_root_narrows_nothing(self, under: str) -> None:
+        assert parse_under(under) == ("",)
+        assert build_result_filter(Filters(under=under)) is None
+
+    def test_an_empty_value_names_no_directory(self) -> None:
+        assert parse_under("") == ()
+        assert parse_under(" , ") == ()
+
+    def test_each_directory_counts_once(self) -> None:
+        assert parse_under("src,/src/,docs") == ("src", "docs")
+
+    @pytest.mark.parametrize("given", ["^/specs/$", "specs$", "/specs/**$"])
+    def test_a_trailing_anchor_is_no_part_of_the_path(self, given: str) -> None:
+        assert parse_under(given) == ("specs",)
+
+    @pytest.mark.parametrize(
+        ("under", "kept"),
+        [
+            ("lib/c++/", "/lib/c++/x.cpp"),
+            ("(old)/", "/(old)/x.py"),
+            ("[draft]", "/[draft]/x.md"),
+            ("a{1}/b+c/$x", "/a{1}/b+c/$x/y.py"),
+        ],
+    )
+    def test_a_character_of_a_name_is_literal(self, under: str, kept: str) -> None:
+        assert self.kept(under, kept, "/lib/c/x.cpp", "/old/x.py") == [kept]
+
+    @pytest.mark.parametrize("given", [".*", "(a|b)/", "a?", "a\\d", "src/**/x"])
+    def test_a_pattern_is_refused(self, given: str) -> None:
+        with pytest.raises(ValueError, match="takes a directory path"):
+            parse_under(given)
+
+    @pytest.mark.parametrize("character", list("*?|\\"))
+    def test_each_pattern_character_is_refused(self, character: str) -> None:
+        given = f"src/a{character}b/"
+        with pytest.raises(ValueError, match="takes a directory path") as raised:
+            parse_under(given)
+        # A fixed text repeats nothing of the value.
+        assert str(raised.value) == UNDER_REFUSAL
+        with pytest.raises(ValueError, match="under:src/ish/,docs/"):
+            build_result_filter(Filters(under=given))
+
+    @pytest.mark.parametrize("given", ["..", "../x", "a/../b", "/a/..", "src/,../x"])
+    def test_a_step_up_is_refused(self, given: str) -> None:
+        with pytest.raises(ValueError, match="directory inside the tree") as raised:
+            parse_under(given)
+        assert str(raised.value) == UNDER_OUTSIDE
+
+    def test_a_name_with_two_dots_is_a_directory(self) -> None:
+        assert parse_under("a..b/..c") == ("a..b/..c",)
+
+    def test_a_pattern_in_one_path_of_a_list_is_refused(self) -> None:
+        with pytest.raises(ValueError, match="takes a directory path"):
+            parse_under("src/,(a|b)/")
+
+    def test_a_relative_path_is_read_from_a_slash(self) -> None:
+        keep = build_result_filter(Filters(under="src"))
+        assert keep is not None
+        assert keep(make_chunk("src/x.py"))
+        assert keep(make_chunk("/src/x.py"))
+
+
+class TestUnderPath:
+    """Verify the longest start of a path that `under` takes."""
+
+    def test_a_plain_path_is_whole(self) -> None:
+        assert under_path("specs/docs/a.adoc") == "specs/docs/a.adoc"
+
+    @pytest.mark.parametrize(
+        ("path", "start"),
+        [
+            ("lib/a*b/x.cpp", "lib"),
+            ("docs/a,b.md", "docs"),
+            ("docs/^x/y.md", "docs"),
+            ("docs/x$/y.md", "docs"),
+            ("x|y/z.md", ""),
+            ("docs/../y.md", "docs"),
+        ],
+    )
+    def test_a_step_that_under_refuses_ends_the_path(self, path, start) -> None:
+        assert under_path(path) == start
+        parse_under(start)
+
+    def test_a_literal_character_of_a_name_keeps_the_path(self) -> None:
+        assert under_path("lib/c++/(old)/x.cpp") == "lib/c++/(old)/x.cpp"
 
 
 class TestLabels:

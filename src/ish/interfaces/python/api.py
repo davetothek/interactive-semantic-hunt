@@ -805,6 +805,7 @@ class Ish:
             self.filters_of(query, lang=lang, under=under, type=type, label=label),
             self._words,
             self.files,
+            root=self.path,
         )
         if not stored:
             self._ensure_indexed()
@@ -1249,6 +1250,7 @@ class Ish:
             self.filters_of(query, lang=lang, under=under, type=type, label=label),
             self._words,
             self.files,
+            root=self.path,
         )
         if not stored:
             self._ensure_indexed()
@@ -1279,6 +1281,7 @@ class Ish:
             self.filters_of(lang=lang, under=under, type=type, label=label),
             self._words,
             self.files,
+            root=self.path,
         )
         found = bootstrap.build_scan(
             self.settings, self.path, identity=self.identity
@@ -1406,6 +1409,7 @@ class Ish:
             self.filters_of(query, lang=lang, under=under, type=type, label=label),
             self._words,
             self.files,
+            root=self.path,
             hide=False,
         )
         if not stored:

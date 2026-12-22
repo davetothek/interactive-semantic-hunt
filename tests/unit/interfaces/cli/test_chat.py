@@ -391,7 +391,7 @@ class TestSteering:
             "why",
             "/type",
             "/label",
-            "/under src/(",
+            "/under src/*",
             "and?",
         )
         assert prompts == [
@@ -408,7 +408,7 @@ class TestSteering:
         err = capsys.readouterr().err
         assert "Filters: type:doc label:hwe\n" in err
         assert "Filters: none\n" in err
-        assert "invalid regular expression" in err
+        assert "takes a directory path" in err
 
     def test_a_filter_of_the_line_is_a_filter_of_the_chat(self) -> None:
         session = Session()

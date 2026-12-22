@@ -301,9 +301,11 @@ class Settings:
         default="",
         metadata=_opt(
             FILTERS,
-            "Return results only from paths matching this expression.",
+            "Return results only at or under these directories, joined by "
+            "commas, such as src/ish/,docs/. A leading slash is the top of "
+            "the tree, and /NAME/ a source.",
             scope="query",
-            metavar="REGEX",
+            metavar="DIR",
         ),
     )
     type_patterns: tuple[str, ...] = field(

@@ -13,7 +13,6 @@ same use case and the same model rules as an answer from a local tree.
 
 import json
 import logging
-import re
 from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
@@ -21,7 +20,7 @@ from ish import bootstrap
 from ish.application import asking
 from ish.application.answer import Answer, AnswerBlock, AnswerCallback
 from ish.application.files import Files
-from ish.application.filters import Filters, parse_query
+from ish.application.filters import Filters, parse_query, under_path
 from ish.application.glossary import Glossary
 from ish.application.ports.chunk_source import ChunkSourceError
 from ish.application.ports.language_model import LanguageModel
@@ -320,10 +319,11 @@ class RemoteIsh:
         Search the file of the chunk alone, through the ``sources`` tool
         that an answer reads, and take the chunk with the same path and
         lines. The filter names the whole path, so another file of the
-        same name takes no place in the result. The server says no time
-        of a change, so none is given.
+        same name takes no place in the result. A path with a character
+        that ``under`` refuses names its deepest directory that it takes.
+        The server says no time of a change, so none is given.
         """
-        whole = "(^|/)" + re.escape(chunk.path.as_posix()) + "$"
+        whole = under_path(chunk.path.as_posix())
         query = chunk.symbol or chunk.path.name
         try:
             found = self._source.sources(query, REREAD_CHUNKS, under=whole)

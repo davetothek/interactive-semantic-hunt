@@ -794,9 +794,13 @@ class TestNarrow:
             chat.narrow("lang", "cpp")
         with pytest.raises(ValueError, match="Give one path"):
             chat.narrow("under", "src docs")
-        with pytest.raises(ValueError, match="invalid regular expression"):
-            chat.narrow("under", "src/(")
+        with pytest.raises(ValueError, match="takes a directory path"):
+            chat.narrow("under", "src/*")
         assert chat.filters == Filters(type=("doc",))
+
+    def test_under_takes_several_directories_joined_by_commas(self) -> None:
+        chat = Chat(Asked())
+        assert chat.narrow("under", "src/ish/,docs/") == Filters(under="src/ish/,docs/")
 
     @pytest.mark.parametrize(
         ("word", "value", "refused"),

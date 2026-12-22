@@ -114,7 +114,7 @@ class TestRemoteIshAsksTheServer:
         assert again.path == SECTION.path
         assert again.changed is None
         # One search of that file alone, by the name of the source.
-        assert server.calls == [("Clock", 50, r"(^|/)specs/docs/clock\.adoc$")]
+        assert server.calls == [("Clock", 50, "specs/docs/clock.adoc")]
 
     def test_a_source_the_server_no_longer_holds_says_so(
         self, monkeypatch: pytest.MonkeyPatch
@@ -231,4 +231,18 @@ class TestManyFilesOfOneName:
         session = _remote(monkeypatch, server)
         again = session.reread(_named(wanted.path, 1, 4, "B"))
         assert again.text == "the b"
-        assert server.calls == [("B", 50, r"(^|/)specs/b/README\.md$")]
+        assert server.calls == [("B", 50, "specs/b/README.md")]
+
+
+class TestAPathThatUnderRefusesNamesItsDirectory:
+    """`under` takes no pattern, and a file name may hold a character of one."""
+
+    def test_the_filter_names_the_deepest_directory_it_takes(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        wanted = Chunk(Path("lib/a*b/x.cpp"), "", "function", "cpp", "go", 1, 4)
+        server = Server(Sources((ChunkText(wanted, 0.5, "the go"),), ()))
+        session = _remote(monkeypatch, server)
+        again = session.reread(_named(wanted.path, 1, 4, "go"))
+        assert again.text == "the go"
+        assert server.calls == [("go", 50, "lib")]

@@ -105,7 +105,7 @@ class TestFolders:
 
     def test_under_names_several_folders(self, folders, capsys) -> None:
         found = self._shown(
-            folders, capsys, "watchdog", ".", "--under", "^/(hwe|sys)/specs/"
+            folders, capsys, "watchdog", ".", "--under", "^/hwe/specs/,/sys/specs/"
         )
         assert found == ["hwe/specs/hwe_spec.md", "sys/specs/sys_spec.md"]
 

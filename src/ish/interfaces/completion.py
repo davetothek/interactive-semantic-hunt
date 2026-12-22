@@ -3,8 +3,7 @@
 The filters are worth little if their values have to be remembered, and
 the names a repository uses are not guessable: `lang:` takes a parser
 name or one of its aliases, `type:` takes one of four words, `label:`
-takes a label of a source, and `under:` takes an expression matched
-against a path.
+takes a label of a source, and `under:` takes a directory path.
 
 Complete the way a shell does. One candidate finishes the word and adds
 a space; several finish as far as they agree, so pressing again after
@@ -16,6 +15,7 @@ from pathlib import Path
 
 from ish import bootstrap
 from ish.application.categories import known_types
+from ish.application.filters import parse_under
 from ish.application.named_sources import parse_sources
 from ish.settings import Settings
 
@@ -91,7 +91,18 @@ def _values_for(
         return bootstrap.build_vocabulary(settings).spellings
     # Each source joins every search, and `under` matches a file of one
     # by its name, so offer each name, and each folder of names too.
-    return [*_directories(root, served), *_names(settings)]
+    found = [*_directories(root, served), *_names(settings)]
+    return [value for value in found if _takes(value)]
+
+
+def _takes(value: str) -> bool:
+    """Return True when `under` takes *value*, so a completion is valid input."""
+    try:
+        parse_under(value)
+    except ValueError:
+        return False
+    # A comma joins two paths, so a name that holds one is two values.
+    return "," not in value
 
 
 def types(settings: Settings) -> tuple[str, ...]:
@@ -121,10 +132,10 @@ def _names(settings: Settings) -> list[str]:
 def _directories(root: Path, served: Callable[[Path], bool] | None = None) -> list[str]:
     """Return the subtrees of *root*, written as a path filter would be.
 
-    `under` is matched against the whole path, so offer the form the
-    documentation uses and a reader would write by hand. With *served*,
-    leave out a directory that it does not pass, such as a link that
-    points out of the tree, and each directory in it.
+    `under` names a directory from the top of the tree, so offer the
+    form the documentation uses and a reader would write by hand. With
+    *served*, leave out a directory that it does not pass, such as a
+    link that points out of the tree, and each directory in it.
     """
     found: list[str] = []
 
