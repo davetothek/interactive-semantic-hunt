@@ -373,10 +373,10 @@ something broke. This is that record, so a rule is never argued from taste.
   nothing, and moved the generation each time, which drops the matrix of
   every reader. The PDF files held the new stamp back. With the stamp
   recorded past them: one pass of 0.107 s, then 0.013 s, 0 files parsed,
-  and the generation unchanged. Hence `Scan.deferred()`. The PDF kept
-  the stamp of its `text` pass, so it was never stale again, and kept
-  its `text` chunks under the `docling` stamp after the extra arrived.
-  Hence `forget_stamps()`.
+  and the generation unchanged. Hence a waiting file that holds no stamp
+  back. The PDF kept the stamp of its `text` pass, so it was never stale
+  again, and kept its `text` chunks under the `docling` stamp after the
+  extra arrived. Hence `forget_stamps()`.
 - A failure of the text reader on one PDF backed off every PDF of the
   process for an hour, `read_place()` of an answer too, and a
   RuntimeError with `alloc` in it marked a file read on any platform.
@@ -500,6 +500,19 @@ something broke. This is that record, so a rule is never argued from taste.
   waited for the slow parse. With a fake clock, a file of 1 s before a
   parse of 3000 s was written at 3001 s. Hence the `slow` hint of a
   parser, and a write before each slow parse.
+
+- One file that no encoding decodes held the new chunking stamp back, so
+  each refresh read every file again. A tree of 3,318 files, 27 of them
+  not in UTF-8, 13,075 chunks: a refresh of 30 s wrote about 480 MB, and
+  a service made more than 4,000 passes and wrote 2 TB in under three
+  days. A scratch tree of 300 files and one file in Latin-1, a stub
+  embedder, a new stamp, median of 5: the third refresh wrote 449.7 MB in
+  747 ms, parsed 300 files, and moved the generation in 5 of 5 runs.
+  With each file that has no parse result left stale on its own and the
+  stamp recorded at the end of the pass: 0 bytes in 7 ms, 0 files parsed,
+  and the generation unchanged in 5 of 5. The second refresh, the one
+  full pass, cost 445.6 MB and 746 ms either way. Hence a pass that
+  records the stamp when it reaches its end.
 
 ### Trees on a server
 

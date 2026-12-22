@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from ish.adapters.vector_store.pure_python import PurePythonVectorStore
+from ish.application.files import Files
 from ish.application.index import (
     Index,
     IndexStats,
@@ -17,6 +18,7 @@ from ish.application.ports.parser import ParseError, ParserUnavailable
 from ish.application.ranking import rank
 from ish.application.scan import Scan
 from ish.domain.chunk import Chunk
+from tests.unit.application.fake_source import FakeSource
 
 
 class LineParser:
@@ -1038,7 +1040,7 @@ class TestAnIndexStaysWholeWhileItReadsEveryFile:
         assert stats.files_parsed == 4
         assert store.chunking() == "2"
 
-    def test_a_file_nobody_could_read_keeps_the_pass_open(
+    def test_a_file_nobody_could_read_does_not_keep_the_pass_open(
         self, embedder, tree: Path, monkeypatch
     ) -> None:
         store = PurePythonVectorStore(ranker=rank)
@@ -1051,7 +1053,7 @@ class TestAnIndexStaysWholeWhileItReadsEveryFile:
             lambda path: None if path.name == "f0.py" else real(path),
         )
         index.refresh(tree)
-        assert store.chunking() == "1"
+        assert store.chunking() == "2"
         assert {c.symbol for c in store.chunks() if c.path.name == "f0.py"} == {
             "alpha0",
             "beta0",
@@ -1225,18 +1227,6 @@ class TestAParserThatCannotRunDoesNotHoldTheStamp:
         # The waiting file is asked about again on each refresh.
         assert waiting.calls == 3
 
-    def test_an_unreadable_file_still_holds_the_stamp(self, tmp_path: Path) -> None:
-        """A file nobody could read may be the one the new division changes."""
-        (tmp_path / "a.py").write_text("alpha\n")
-        self._refresh(tmp_path, "1", Counted(), Waiting())
-        (tmp_path / "b.py").write_text("beta\n")
-        (tmp_path / "b.py").chmod(0)
-        try:
-            _stats, stamp, _gen = self._refresh(tmp_path, "2", Counted(), Waiting())
-        finally:
-            (tmp_path / "b.py").chmod(0o644)
-        assert stamp == "1"
-
 
 def _generation(db_path: Path) -> int:
     import sqlite3
@@ -1244,6 +1234,269 @@ def _generation(db_path: Path) -> int:
     with sqlite3.connect(db_path) as db:
         row = db.execute("SELECT value FROM meta WHERE key = 'generation'").fetchone()
     return int(row[0])
+
+
+class Blockable(Files):
+    """Files where one name cannot be read while it is blocked."""
+
+    def __init__(self, name: str) -> None:
+        super().__init__()
+        self.name = name
+        self.blocked = False
+
+    def read_bytes(self, path: Path) -> bytes:
+        if self.blocked and path.name == self.name:
+            raise PermissionError(13, "Permission denied", str(path))
+        return super().read_bytes(path)
+
+
+class TestAFileNobodyCanReadDoesNotHoldTheStamp:
+    """A new stamp read every file on every refresh when one file failed.
+
+    One file that no encoding decodes, or that a disk refuses, kept the
+    old stamp for ever. Each refresh then read and wrote every row again,
+    and moved the generation of the index, which drops the matrix of
+    every reader. The failed file stays stale on its own.
+    """
+
+    def _refresh(
+        self,
+        tmp_path: Path,
+        stamp: str,
+        counted: Counted,
+        files: Files | None = None,
+        encodings: tuple[str, ...] = (),
+    ):
+        from ish.adapters.vector_store.sqlite import SqliteVectorStore
+
+        store = SqliteVectorStore(
+            tmp_path / "i.db", model_id="m", root=tmp_path, ranker=rank
+        )
+        try:
+            stats = Index(
+                scan=Scan(parsers=[counted], files=files, encodings=encodings),
+                embedder=RecordingEmbedder(),
+                vector_store=store,
+                chunking=stamp,
+            ).refresh(tmp_path)
+            texts = sorted(c.symbol or "" for c in store.chunks())
+            return stats, store.chunking(), _generation(tmp_path / "i.db"), texts
+        finally:
+            store.close()
+
+    def test_a_file_that_does_not_decode_and_was_never_stored(
+        self, tmp_path: Path
+    ) -> None:
+        (tmp_path / "a.py").write_text("alpha\n")
+        (tmp_path / "b.py").write_text("beta\n")
+        (tmp_path / "odd.py").write_bytes(b"caf\xe9\n")
+        counted = Counted()
+        self._refresh(tmp_path, "1", counted)
+        counted.read.clear()
+
+        stats, stamp, generation, texts = self._refresh(tmp_path, "2", counted)
+        assert (stats.files_parsed, stamp, texts) == (2, "2", ["alpha", "beta"])
+
+        counted.read.clear()
+        stats, stamp, again, texts = self._refresh(tmp_path, "2", counted)
+        assert (stats.files_parsed, stamp, counted.read) == (0, "2", [])
+        assert (again, texts) == (generation, ["alpha", "beta"])
+
+    def test_a_file_that_no_longer_decodes_keeps_its_chunks_and_is_read_later(
+        self, tmp_path: Path
+    ) -> None:
+        (tmp_path / "a.py").write_text("alpha\n")
+        (tmp_path / "odd.py").write_bytes("caf\xe9\n".encode("cp1252"))
+        counted = Counted()
+        _s, _c, _g, texts = self._refresh(tmp_path, "1", counted, encodings=("cp1252",))
+        assert texts == ["alpha", "caf\xe9"]
+        counted.read.clear()
+
+        stats, stamp, generation, texts = self._refresh(tmp_path, "2", counted)
+        assert (stats.files_parsed, stamp) == (1, "2")
+        assert texts == ["alpha", "caf\xe9"]
+
+        counted.read.clear()
+        stats, stamp, again, texts = self._refresh(tmp_path, "2", counted)
+        assert (stats.files_parsed, stamp, counted.read) == (0, "2", [])
+        assert (again, texts) == (generation, ["alpha", "caf\xe9"])
+
+        stats, _stamp, later, _texts = self._refresh(
+            tmp_path, "2", counted, encodings=("cp1252",)
+        )
+        assert (stats.files_parsed, counted.read) == (1, ["odd.py"])
+        assert later > again
+
+    def test_a_file_that_cannot_be_read_for_one_pass_is_read_under_the_new_stamp(
+        self, tmp_path: Path
+    ) -> None:
+        (tmp_path / "a.py").write_text("alpha\n")
+        (tmp_path / "b.py").write_text("beta\n")
+        files = Blockable("b.py")
+        counted = Counted()
+        self._refresh(tmp_path, "1", counted, files)
+        counted.read.clear()
+
+        files.blocked = True
+        stats, stamp, generation, texts = self._refresh(tmp_path, "2", counted, files)
+        assert (stats.files_parsed, stamp) == (1, "2")
+        assert texts == ["alpha", "beta"]
+
+        counted.read.clear()
+        stats, stamp, again, texts = self._refresh(tmp_path, "2", counted, files)
+        assert (stats.files_parsed, stamp, counted.read) == (0, "2", [])
+        assert (again, texts) == (generation, ["alpha", "beta"])
+
+        files.blocked = False
+        stats, _stamp, later, texts = self._refresh(tmp_path, "2", counted, files)
+        assert (stats.files_parsed, counted.read) == (1, ["b.py"])
+        assert (later > again, texts) == (True, ["alpha", "beta"])
+        counted.read.clear()
+        stats, _stamp, last, _texts = self._refresh(tmp_path, "2", counted, files)
+        assert (stats.files_parsed, counted.read, last) == (0, [], later)
+
+    def test_a_pass_that_stops_with_an_exception_records_no_stamp(
+        self, tmp_path: Path
+    ) -> None:
+        (tmp_path / "a.py").write_text("alpha\n")
+        (tmp_path / "boom.py").write_text("beta\n")
+        counted = Counted()
+        self._refresh(tmp_path, "1", counted)
+
+        class Stops(Counted):
+            def parse(self, path: Path, source: str) -> Sequence[Chunk]:
+                if path.name == "boom.py":
+                    raise RuntimeError("stop")
+                return super().parse(path, source)
+
+        with pytest.raises(RuntimeError, match="stop"):
+            self._refresh(tmp_path, "2", Stops())
+        from ish.adapters.vector_store.sqlite import SqliteVectorStore
+
+        store = SqliteVectorStore(
+            tmp_path / "i.db", model_id="m", root=tmp_path, ranker=rank
+        )
+        try:
+            assert store.chunking() == "1"
+        finally:
+            store.close()
+
+    def test_a_rebuild_ends_with_a_file_that_does_not_decode(
+        self, embedder, store, tmp_path: Path
+    ) -> None:
+        (tmp_path / "a.py").write_text("alpha\n")
+        (tmp_path / "odd.py").write_bytes(b"caf\xe9\n")
+        counted = Counted()
+        index = Index(
+            scan=Scan(parsers=[counted]),
+            embedder=embedder,
+            vector_store=store,
+            rebuild=True,
+        )
+        index.refresh(tmp_path)
+        counted.read.clear()
+
+        index.refresh(tmp_path)
+        assert counted.read == []
+
+
+class Failing(FakeSource):
+    """A source that cannot read the names in ``fail``, and notes each try."""
+
+    def __init__(self, files) -> None:
+        super().__init__(files)
+        self.fail: set[str] = set()
+        self.attempts: list[str] = []
+
+    def read(self, path, stamp=None):
+        self.attempts.append(path)
+        if path in self.fail:
+            raise OSError(f"cannot read {path}")
+        return super().read(path, stamp)
+
+
+class TestAChangedFileThatCannotBeReadKeepsItsVersion:
+    """A file of a server that cannot be read stays at the version its rows hold.
+
+    A session reads the text of a stored file at the stored version, so
+    the lines of a chunk match the text. Dropping that version for a file
+    that changed made a session read the newest text under the old lines.
+    """
+
+    def _refresh(self, tmp_path: Path, stamp: str, source):
+        from ish.adapters.vector_store.sqlite import SqliteVectorStore
+
+        store = SqliteVectorStore(
+            tmp_path / "i.db", model_id="m", root=SOURCE_ROOT, ranker=rank
+        )
+        try:
+            stats = Index(
+                scan=Scan(
+                    parsers=[LineParser()],
+                    files=Files({SOURCE_ROOT: source}),
+                    root=SOURCE_ROOT,
+                ),
+                embedder=RecordingEmbedder(),
+                vector_store=store,
+                chunking=stamp,
+            ).refresh(SOURCE_ROOT)
+            held = {
+                path.name: stamp.mtime_ns for path, stamp in store.file_stamps().items()
+            }
+            texts = sorted(c.symbol or "" for c in store.chunks())
+            return stats, held, texts, store.chunking(), _generation(tmp_path / "i.db")
+        finally:
+            store.close()
+
+    def test_an_ordinary_refresh_marks_nothing(self, tmp_path: Path) -> None:
+        source = Failing({"a.py": b"alpha\n"})
+        self._refresh(tmp_path, "1", source)
+        source.put("a.py", b"gamma\n")
+        source.fail = {"a.py"}
+        try:
+            stats, held, texts, _stamp, generation = self._refresh(
+                tmp_path, "1", source
+            )
+            assert (stats.files_parsed, held, texts) == (0, {"a.py": 1}, ["alpha"])
+            _stats, held, texts, _stamp, again = self._refresh(tmp_path, "1", source)
+            assert (held, texts, again) == ({"a.py": 1}, ["alpha"], generation)
+        finally:
+            source.fail = set()
+
+        stats, held, texts, _stamp, later = self._refresh(tmp_path, "1", source)
+        assert (stats.files_parsed, held, texts) == (1, {"a.py": 2}, ["gamma"])
+        assert later > generation
+
+    def test_a_full_pass_marks_only_the_file_that_did_not_change(
+        self, tmp_path: Path
+    ) -> None:
+        source = Failing({"a.py": b"alpha\n", "b.py": b"beta\n", "c.py": b"core\n"})
+        self._refresh(tmp_path, "1", source)
+        source.put("a.py", b"gamma\n")
+        source.fail = {"a.py", "b.py"}
+        try:
+            stats, held, _texts, stamp, generation = self._refresh(
+                tmp_path, "2", source
+            )
+            assert (stats.files_parsed, stamp) == (1, "2")
+            assert held == {"a.py": 1, "b.py": -1, "c.py": 1}
+            source.attempts.clear()
+            _stats, again_held, _texts, _stamp, again = self._refresh(
+                tmp_path, "2", source
+            )
+            assert (again_held, again, source.attempts) == (
+                held,
+                generation,
+                ["a.py", "b.py"],
+            )
+        finally:
+            source.fail = set()
+
+        source.attempts.clear()
+        stats, held, texts, _stamp, _gen = self._refresh(tmp_path, "2", source)
+        assert (stats.files_parsed, sorted(source.attempts)) == (2, ["a.py", "b.py"])
+        assert held == {"a.py": 2, "b.py": 1, "c.py": 1}
+        assert texts == ["beta", "core", "gamma"]
 
 
 class Docling(Waiting):

@@ -111,8 +111,6 @@ class Scan:
         self._ignored_by = ignored_by
         self._unreadable: list[Path] = []
         self._unparsed: list[Path] = []
-        # The files the last parse left for a parser that cannot run now.
-        self._deferred: set[Path] = set()
         self._by_suffix: dict[str, Parser] = {}
         for parser in parsers:
             for suffix in parser.suffixes:
@@ -260,7 +258,6 @@ class Scan:
         Report the reason for either, and continue.
         """
         log.debug("Parsing %s", path)
-        self._deferred.discard(path)
         parser = self._by_suffix[path.suffix]
         binary = is_binary(parser)
         try:
@@ -281,7 +278,6 @@ class Scan:
             return ()
         except ParserUnavailable as exc:
             self._unreadable.append(path)
-            self._deferred.add(path)
             log.info("Cannot parse %s now: %s", path, exc)
             return None
 
@@ -291,15 +287,6 @@ class Scan:
         Ask the parser that claims the suffix of *path*.
         """
         return is_slow(self._by_suffix[path.suffix])
-
-    def deferred(self, path: Path) -> bool:
-        """Return True when the last parse of *path* waits for a parser to run.
-
-        Such a file is unknown, as a file nobody could read is, but no
-        fault of the file or the disk: a missing extra, a model that did
-        not load.
-        """
-        return path in self._deferred
 
     def discover(self, root: Path) -> list[Path]:
         """Recursively find parseable files, skipping ignored directories.

@@ -61,11 +61,14 @@ paths:
   a file divides.
 - A pass that reads every file again, for a new stamp or `--reindex`,
   never clears the store. Each file keeps its rows until `set_file`
-  replaces them. Record the new stamp only after the pass has read every
-  file, so a pass that stops or meets an unreadable file runs again. A
-  file whose parser cannot run now, `Scan.deferred()`, does not hold the
-  stamp back. `forget_stamps()` stores `STALE` as its stamp and keeps its
-  chunks, so it stays stale on its own and a search still finds it. A
+  replaces them. Record the new stamp when the pass reaches its end,
+  so a pass that stops through an exception runs again. A file with no
+  parse result, because nobody could read or decode it or its parser
+  cannot run now, does not hold the stamp back. Such a file whose stored
+  stamp equals the stamp the scan found would stay fresh, so
+  `forget_stamps()` stores `STALE` as its stamp and keeps its chunks. It
+  then stays stale on its own and a search still finds it. A waiting file
+  that changed is stale already, so it keeps its stamp and its version. A
   `STALE` file of a tree on a server holds no version, so a session
   reads its newest.
 
