@@ -472,7 +472,13 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   `server.main` refuses another before it serves, unless
   `trusted_proxy` names the networks of the proxy. The transport then
   answers 403 to every request from another address, before it reads
-  anything.
+  the token or the body. Such a connection takes a slot of
+  `MAX_REFUSALS`, never one of `MAX_CONNECTIONS`.
+- A client has `REQUEST_SECONDS` to send a whole request. A timeout of a
+  socket limits one read alone, so it does not replace this limit. The
+  limit never covers the work of a tool or the reply.
+- Do not cap the connections of one address. Behind a reverse proxy,
+  every user has the address of the proxy.
 - `/auth` answers 204 or 401 for the bearer token of a GET, through the
   same `admit` as `/mcp`, and runs nothing.
 - Each tool call over HTTP writes one line to the `ish.audit` logger: the

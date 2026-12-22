@@ -8,7 +8,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -31,8 +31,10 @@ ADMIT = StaticToken(TOKEN, TOKEN_VARIABLE).admit
 class Running:
     """A server on a free port, served from a thread."""
 
-    def __init__(self, tools: list[Tool], trusted=(), admit=ADMIT) -> None:
-        self.transport = HttpTransport("127.0.0.1", 0, admit, trusted=trusted)
+    def __init__(self, tools: list[Tool], trusted=(), admit=ADMIT, **options) -> None:
+        self.transport = HttpTransport(
+            "127.0.0.1", 0, admit, trusted=trusted, **options
+        )
         self.calls: list[str] = []
         server = Server("test", "0", tools)
         original = server.handle_line
@@ -1687,6 +1689,84 @@ class TestStalledClients:
             connection.close()
 
 
+class TestARequestThatArrivesSlowly:
+    """The headers and the body of one request get one time limit in all."""
+
+    @staticmethod
+    def _serve(clock, tools=()) -> tuple[HttpTransport, threading.Thread]:
+        transport = HttpTransport("127.0.0.1", 0, ADMIT, Desk(), clock=clock)
+        thread = threading.Thread(
+            target=transport.serve, args=(Server("t", "0", list(tools)),), daemon=True
+        )
+        thread.start()
+        assert transport.ready.wait(5)
+        return transport, thread
+
+    @pytest.mark.parametrize(
+        "part",
+        [
+            b"POST /login HTTP/1.1\r\nX-Name: ",
+            b"POST /login HTTP/1.1\r\nContent-Length: 100\r\n\r\n",
+        ],
+        ids=["headers", "body"],
+    )
+    def test_a_client_that_sends_a_byte_now_and_then_is_closed(self, part) -> None:
+        import socket
+
+        # Each read is 20 s after the last one. No single wait is over the
+        # limit of a socket, and the second read is over the limit in all.
+        moments = iter(range(0, 1000, 20))
+        transport, thread = self._serve(lambda: float(next(moments)))
+        assert transport.address is not None
+        with socket.create_connection(transport.address, timeout=5) as slow:
+            slow.sendall(part)
+            assert slow.recv(1024) == b""
+        transport.stop()
+        thread.join(5)
+
+    def test_the_time_of_the_work_does_not_count(self) -> None:
+        now = [0.0]
+
+        def work(_arguments) -> str:
+            now[0] += 3600
+            return "done"
+
+        tool = Tool("slow", "Work for an hour.", {"type": "object"}, work)
+        made = Running([tool], clock=lambda: now[0])
+        try:
+            status, body = made.post(_call("slow"))
+        finally:
+            made.close()
+        assert status == 200
+        assert body is not None
+        assert body["result"]["content"][0]["text"] == "done"
+
+    def test_a_read_gets_the_time_that_is_left(self) -> None:
+        from ish.interfaces.mcp import transport as transport_module
+
+        limits: list[float] = []
+
+        class Connection:
+            def settimeout(self, seconds: float) -> None:
+                limits.append(seconds)
+
+            def recv_into(self, buffer) -> int:
+                buffer[:1] = b"a"
+                return 1
+
+        now = [100.0]
+        reader = transport_module._Incoming(cast(Any, Connection()), lambda: now[0])
+        assert reader.readinto(bytearray(4)) == 1
+        now[0] += transport_module.REQUEST_SECONDS - 2
+        assert reader.readinto(bytearray(4)) == 1
+        # The reply after each read gets the whole time of a socket.
+        whole = transport_module.SOCKET_SECONDS
+        assert limits == [whole, whole, 2, whole]
+        now[0] += 2
+        with pytest.raises(TimeoutError):
+            reader.readinto(bytearray(4))
+
+
 HELLO = [Tool("hello", "Say hello.", {"type": "object"}, lambda a: "hi")]
 
 
@@ -1752,6 +1832,36 @@ class TestTrustedProxy:
             assert made.get("/login")[0] == 403
             assert made.calls == []
         finally:
+            made.close()
+
+    def test_addresses_outside_them_take_no_slot_of_a_user(self, monkeypatch) -> None:
+        import http.client
+        import ipaddress
+        import socket
+
+        from ish.interfaces.mcp import transport as transport_module
+
+        monkeypatch.setattr(transport_module, "MAX_CONNECTIONS", 1)
+        monkeypatch.setattr(transport_module, "MAX_REFUSALS", 2)
+        made = Running(HELLO, trusted=(ipaddress.ip_network("127.0.0.2/32"),))
+        address = made.transport.address
+        assert address is not None
+        held = [socket.create_connection(address, timeout=5) for _ in range(2)]
+        try:
+            for each in held:
+                each.sendall(b"POST /mcp HTTP/1.1\r\nX-Name: ")
+            # A third one finds no slot and is closed at once.
+            with socket.create_connection(address, timeout=5) as extra:
+                assert extra.recv(1024) == b""
+            user = http.client.HTTPConnection(
+                *address, timeout=5, source_address=("127.0.0.2", 0)
+            )
+            user.request("GET", "/auth", headers={"Authorization": f"Bearer {TOKEN}"})
+            assert user.getresponse().status == 204
+            user.close()
+        finally:
+            for each in held:
+                each.close()
             made.close()
 
     def test_an_address_inside_them_is_served(self) -> None:

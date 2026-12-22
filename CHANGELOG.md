@@ -130,6 +130,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   clear the screen or set the clipboard. The CLI, the picker, the chat,
   `ish remote`, and the log now leave each control character out, except
   a line break and a tab. JSON output keeps the exact text.
+- Clients that sent a request a few bytes at a time could hold every
+  connection of a server over HTTP, so no user got an answer. A client
+  now has 30 s to send a request. A connection from an address outside
+  `trusted_proxy` no longer takes the place of a user.
 
 ### Fixed
 

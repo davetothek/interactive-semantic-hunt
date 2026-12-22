@@ -627,6 +627,12 @@ ISH_TRUSTED_PROXY=172.18.0.0/16 ish-mcp --http 0.0.0.0:8765
 
 A config file in the tree cannot set `trusted_proxy` either.
 
+The server answers 64 connections at once. A client has 30 s to send a
+request, the headers and the body together, or the server closes the
+connection. The time that a tool takes to answer does not count. A
+connection from outside `trusted_proxy` takes none of the 64. The server
+answers 8 of those at once, and closes any more with no reply.
+
 Five failed sign-ins for one user name in 15 minutes stop more attempts
 for that name for 15 minutes. A sign-in still in flight counts, so
 guesses sent at once do not pass the limit. The server answers 429 and
