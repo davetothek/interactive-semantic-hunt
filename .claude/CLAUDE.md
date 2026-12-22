@@ -386,6 +386,13 @@ something broke. This is that record, so a rule is never argued from taste.
   next document left `{name}` in its path and lost the include. No chunk
   of 1,779 public AsciiDoc files moved. Hence an effect that holds the
   value of each name the file defines.
+- Four patterns of the includes started again at each character of a long
+  run, so a line of 400,000 spaces, letters, or `tag::` was still in the
+  parser when a limit of 60 s stopped it. So was an include of 100,000
+  ranges, tested one by one against each of 100,000 lines. With patterns
+  that read a line once, and the ranges taken in order: at most 0.05 s.
+  On 300,000 random lines, option lists, and markers both readings gave
+  the same result.
 
 - One fence pattern served Markdown and AsciiDoc, so a `----` thematic
   break or a `====` heading underline opened a code block in Markdown

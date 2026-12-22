@@ -49,13 +49,20 @@ log = logging.getLogger(__name__)
 # another. Stop at this depth, which also ends a file that includes itself.
 MAX_DEPTH = 8
 
-_ATTRIBUTE = re.compile(r"^:(!?)([\w][\w-]*)(!?):(?:\s+(.*?))?\s*$")
+# A line may hold a megabyte. So each pattern reads a line in one pass:
+# no part of it can start again at each character of a long run.
+_ATTRIBUTE = re.compile(r":(!?)(\w[\w-]*)(!?):(?:\s(.*))?\Z", re.DOTALL)
 _INCLUDE = re.compile(r"^include::([^\[]+)\[([^\]]*)\]\s*$")
 _REFERENCE = re.compile(r"\{([\w][\w-]*)\}")
-_TAG = re.compile(r"(?:tag|end)::([^\[]+)\[\]")
+_TAG = re.compile(r"(tag|end)::(.+)", re.DOTALL)
 # One option of an include: a name, =, and a value, quoted or bare. A
-# quoted value may hold a comma, as in lines="1,3..5".
-_OPTION = re.compile(r'\s*([\w-]+)\s*=\s*("[^"]*"|[^,]*)')
+# quoted value may hold a comma, as in lines="1,3..5". A name starts where
+# no character of a name stands before it.
+_OPTION = re.compile(r'(?<![\w-])([\w-]+)\s*=\s*("[^"]*"|[^,]*)')
+
+# The digits of a line number that count. A number this long is past the
+# end of any file, and int() refuses a text of more than 4,300 digits.
+_MAX_DIGITS = 18
 
 
 class NoFiles:
@@ -218,9 +225,9 @@ class Expander:
     ) -> str:
         """Return the text of line *n*: its include expanded, or the line itself."""
         line = lines[n]
-        definition = _ATTRIBUTE.match(line)
+        definition = _definition(line)
         if definition:
-            self._define(definition, context)
+            self._define(*definition, context)
             # An included file of definitions sets attributes and shows
             # nothing. The file being expanded keeps its own lines.
             return line if depth == 0 else ""
@@ -282,9 +289,9 @@ class Expander:
         effect = self._effects.get(key)
         if effect is None:
             for raw in kept.lines:
-                definition = _ATTRIBUTE.match(raw)
+                definition = _definition(raw)
                 if definition:
-                    self._define(definition, context)
+                    self._define(*definition, context)
             self._effects[key] = {
                 name: context.attributes.get(name) for name in definitions.names
             }
@@ -313,11 +320,10 @@ class Expander:
 
         wanted: list[Path] = []
         for raw in rest:
-            definition = _ATTRIBUTE.match(raw)
+            definition = _definition(raw)
             if definition:
-                unset, name, unset_after, given = definition.groups()
-                gone = unset or unset_after
-                local[name] = None if gone else _REFERENCE.sub(value, given or "")
+                name, given = definition
+                local[name] = None if given is None else _REFERENCE.sub(value, given)
                 continue
             include = _INCLUDE.match(raw.rstrip("\n"))
             if include is None:
@@ -333,13 +339,12 @@ class Expander:
                 wanted.append(file)
         self.reader.prefetch(wanted)
 
-    def _define(self, match: re.Match[str], context: _Context) -> None:
-        """Set an attribute, or unset it for ``:name!:`` and ``:!name:``."""
-        unset, name, unset_after, value = match.groups()
-        if unset or unset_after:
+    def _define(self, name: str, value: str | None, context: _Context) -> None:
+        """Set the attribute *name*, or unset it when *value* is None."""
+        if value is None:
             context.attributes.pop(name, None)
             return
-        context.attributes[name] = self._substitute(value or "", context)
+        context.attributes[name] = self._substitute(value, context)
 
     @staticmethod
     def _substitute(text: str, context: _Context) -> str:
@@ -390,13 +395,44 @@ def _definitions(lines: list[str]) -> _Definitions | None:
         stripped = line.strip()
         if not stripped or stripped.startswith("//"):
             continue
-        definition = _ATTRIBUTE.match(line)
+        definition = _definition(line)
         if definition is None:
             return None
-        name, value = definition.group(2), definition.group(4) or ""
-        reads.update((r, None) for r in _REFERENCE.findall(value) if r not in defined)
+        name, value = definition
+        found = _REFERENCE.findall(value or "")
+        reads.update((r, None) for r in found if r not in defined)
         defined[name] = None
     return _Definitions(tuple(reads), tuple(defined))
+
+
+def _definition(line: str) -> tuple[str, str | None] | None:
+    """Return the name and the value that *line* defines, or None for other text.
+
+    A line that unsets the name, ``:name!:`` or ``:!name:``, gives it no
+    value.
+    """
+    match = _ATTRIBUTE.match(line)
+    if match is None:
+        return None
+    unset, name, unset_after, value = match.groups()
+    return name, None if unset or unset_after else (value or "").strip()
+
+
+def _marker(line: str) -> tuple[bool, str] | None:
+    """Return whether *line* opens a tag, and which tag, or None for other text.
+
+    A marker is ``tag::name[]`` or ``end::name[]``, and a comment around
+    it is text of the line. A name holds no bracket, so search each text
+    between two brackets once.
+    """
+    if "[]" not in line:
+        return None
+    parts = line.split("[")
+    for text, after in zip(parts, parts[1:], strict=False):
+        match = _TAG.search(text) if after.startswith("]") else None
+        if match:
+            return match.group(1) == "tag", match.group(2)
+    return None
 
 
 def _selection(options: str) -> _Selection:
@@ -429,45 +465,51 @@ def _ranges(value: str) -> tuple[tuple[int, int | None], ...]:
     """
     ranges: list[tuple[int, int | None]] = []
     for part in re.split(r"[;,]", value):
-        first, dots, last = part.strip().partition("..")
-        if not first.isdigit() or int(first) < 1:
+        start, dots, end = part.strip().partition("..")
+        first = _number(start)
+        if first < 1:
             continue
         if not dots:
-            ranges.append((int(first), int(first)))
-        elif last in ("", "-1"):
-            ranges.append((int(first), None))
-        elif last.isdigit() and int(last) >= int(first):
-            ranges.append((int(first), int(last)))
+            ranges.append((first, first))
+        elif end in ("", "-1"):
+            ranges.append((first, None))
+        elif _number(end) >= first:
+            ranges.append((first, _number(end)))
     return tuple(ranges)
+
+
+def _number(text: str) -> int:
+    """Return the line number that *text* writes, or 0 when it writes none."""
+    if not text.isdecimal():
+        return 0
+    return int(text.lstrip("0")[:_MAX_DIGITS] or "0")
 
 
 def _select(lines: list[str], selection: _Selection) -> list[str]:
     """Keep the lines the selection names, or every line, and never a tag marker."""
     if selection.lines:
-        last_line = len(lines)
-        return [
-            line
-            for number, line in enumerate(lines, 1)
-            if not _TAG.search(line)
-            and any(
-                first <= number <= (last if last is not None else last_line)
-                for first, last in selection.lines
-            )
-        ]
+        chosen: list[str] = []
+        taken = 0
+        # The ranges can overlap, and the file shows each line once.
+        for first, last in sorted(selection.lines, key=lambda r: r[0]):
+            end = len(lines) if last is None else last
+            chosen += lines[max(first - 1, taken) : end]
+            taken = max(taken, end)
+        return [line for line in chosen if _marker(line) is None]
     tags = set(selection.tags)
     if not tags:
-        return [line for line in lines if not _TAG.search(line)]
-    chosen: list[str] = []
+        return [line for line in lines if _marker(line) is None]
+    chosen = []
     inside: set[str] = set()
     for line in lines:
-        marker = _TAG.search(line)
-        if marker:
-            name = marker.group(1)
-            if marker.group(0).startswith("tag::"):
-                inside.add(name)
-            else:
-                inside.discard(name)
+        marker = _marker(line)
+        if marker is None:
+            if inside:
+                chosen.append(line)
             continue
-        if inside & tags:
-            chosen.append(line)
+        opens, name = marker
+        if not opens:
+            inside.discard(name)
+        elif name in tags:
+            inside.add(name)
     return chosen

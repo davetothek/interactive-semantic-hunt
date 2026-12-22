@@ -297,6 +297,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   value that the document read before it already had is no longer lost.
   An included file of attributes that gets text shows that text in the
   same session.
+- An AsciiDoc line of a megabyte, or an include with a hundred thousand
+  line ranges, no longer holds an index run for hours. A line number that
+  is no number, such as `²`, selects nothing.
 
 ## 0.23.0 - 2026-12-22
 

@@ -331,6 +331,70 @@ class TestWhatADefinitionFileSets:
         assert self._read(expander, tmp_path / "d.adoc", body) == ["A line of text.\n"]
 
 
+class TestALineThatIsHardToRead:
+    """A pattern that starts again at each character takes minutes on one line."""
+
+    # A pattern that is linear reads each line in milliseconds. One that is
+    # quadratic takes 100 seconds or more, past the time limit of a test run.
+    LONG = 200_000
+
+    def _part(self, tmp_path: Path, options: str = "", part: str = "text\n"):
+        (tmp_path / "part.adoc").write_text(part)
+        doc = tmp_path / "d.adoc"
+        doc.write_text(f"include::part.adoc[{options}]\n")
+        return _expand(doc)
+
+    def test_a_definition_with_a_long_run_of_spaces(self, tmp_path: Path) -> None:
+        gap = " " * self.LONG
+        doc = tmp_path / "d.adoc"
+        (tmp_path / "part.adoc").write_text("text\n")
+        doc.write_text(
+            f":p:{gap}part{gap}x\n:p: {gap}part{gap}\ninclude::{{p}}.adoc[]\n"
+        )
+        assert _expand(doc)[2] == "text\n"
+
+    def test_a_line_of_tags_that_never_end(self, tmp_path: Path) -> None:
+        line = "tag::" * self.LONG + "\n"
+        assert self._part(tmp_path, part=line) == [line]
+
+    def test_a_marker_after_a_tag_that_does_not_end(self, tmp_path: Path) -> None:
+        part = "tag::x[1] tag::a[]\nin\nend::a[]\nout\n"
+        assert self._part(tmp_path, "tag=a", part) == ["in\n"]
+
+    @pytest.mark.parametrize("filler", ["a", " "])
+    def test_an_option_list_with_a_long_run(self, tmp_path: Path, filler: str) -> None:
+        part = "// tag::a[]\nin\n// end::a[]\nout\n"
+        options = f"{filler * self.LONG},tag=a"
+        assert self._part(tmp_path, options, part) == ["in\n"]
+
+    def test_many_ranges_of_a_long_file(self, tmp_path: Path) -> None:
+        part = "".join(f"line {n}\n" for n in range(1, 20_001))
+        ranges = ";".join(["9..12", "11", "3..4", "10..11", "2..3"] * 4_000)
+        numbers = (2, 3, 4, 9, 10, 11, 12)
+        assert self._part(tmp_path, f"lines={ranges}", part) == [
+            "".join(f"line {n}\n" for n in numbers)
+        ]
+
+    def test_a_line_number_that_is_no_number(self, tmp_path: Path) -> None:
+        """``isdigit()`` accepts a superscript, and ``int()`` refuses it."""
+        two = "\N{SUPERSCRIPT TWO}"
+        part = "one\ntwo\nthree\n"
+        options = f"lines=2;{two};1..{two}"
+        assert self._part(tmp_path, options, part) == ["two\n"]
+
+    def test_a_line_number_past_the_digits_of_int(self, tmp_path: Path) -> None:
+        """``int()`` refuses a text of more than 4,300 digits."""
+        far = "9" * 5_000
+        part = "one\ntwo\nthree\n"
+        assert self._part(tmp_path, f"lines={far};002..{far}", part) == ["two\nthree\n"]
+
+    def test_a_target_longer_than_any_path(self, tmp_path: Path) -> None:
+        doc = tmp_path / "d.adoc"
+        line = f"include::{'a/../' * self.LONG}part.adoc[]\n"
+        doc.write_text(line)
+        assert _expand(doc) == [line]
+
+
 class MemoryReader:
     """Hold files in memory, as a tree from a source is held."""
 

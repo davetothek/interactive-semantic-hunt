@@ -94,6 +94,13 @@ The `add-language` skill walks through it.
 - What `asciidoc/_includes.py` keeps of an included file is a fact of one
   version of that file, for the values it reads. Never keep what a file
   changed in one document, because another document gets it.
+- A pattern that reads a line reads it in one pass, because a line can
+  hold a megabyte. Two parts that match the same character, such as
+  `\s+(.*?)\s*$`, and a search that can start inside a long name, take a
+  time that grows with the square of the line.
+- Test a number in a file with `isdecimal()`, and limit its digits.
+  `isdigit()` accepts a superscript, which `int()` refuses. `int()` also
+  refuses more than 4,300 digits.
 - `ask` reads a chunk through `build_reader()`, which parses the file again,
   so a model reads the text the index embedded, includes resolved. It keeps
   the parsers and the parsed files of one `Within` apart from each other.
