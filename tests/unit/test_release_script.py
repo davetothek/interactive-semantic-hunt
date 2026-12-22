@@ -38,6 +38,37 @@ class TestNextPatch:
             release.next_patch("0.2.0rc1")
 
 
+def notes(*kinds: str) -> str:
+    """Return a changelog whose Unreleased section holds an entry of each kind."""
+    body = "".join(f"### {kind}\n\n- One entry.\n\n" for kind in kinds)
+    return f"# Changelog\n\n## Unreleased\n\n{body}## 0.1.1 - 2026-09-05\n\n- Old.\n"
+
+
+class TestNextVersion:
+    """The changelog names the version, and the major number stays at 0."""
+
+    @pytest.mark.parametrize("kind", ["Added", "Changed", "Removed", "Deprecated"])
+    def test_a_new_or_changed_behavior_raises_the_minor(self, kind: str) -> None:
+        assert release.next_version("0.22.1", notes("Fixed", kind)) == "0.23.0"
+
+    @pytest.mark.parametrize(
+        "kinds", [("Fixed",), ("Security",), ("Fixed", "Security")]
+    )
+    def test_a_fix_alone_raises_the_patch(self, kinds: tuple[str, ...]) -> None:
+        assert release.next_version("0.22.1", notes(*kinds)) == "0.22.2"
+
+    def test_an_entry_of_an_older_release_does_not_count(self) -> None:
+        older = notes("Fixed") + "\n### Added\n\n- Old feature.\n"
+        assert release.next_version("0.22.1", older) == "0.22.2"
+
+    def test_the_major_number_never_moves(self) -> None:
+        assert release.next_version("0.99.3", notes("Removed")) == "0.100.0"
+
+    def test_refuses_a_version_it_cannot_read(self) -> None:
+        with pytest.raises(release.ReleaseError, match="not a plain"):
+            release.next_version("0.2.0rc1", notes("Added"))
+
+
 class TestReadVersion:
     """Verify the version the script takes from pyproject.toml."""
 
@@ -145,6 +176,12 @@ class TestCut:
         assert release.git("rev-parse", "HEAD") != before
         assert release.git("log", "-1", "--pretty=%s") == "Release 0.1.2"
         assert 'version = "0.1.2"' in (repository / "pyproject.toml").read_text()
+
+    def test_an_added_entry_raises_the_minor(self, repository) -> None:
+        (repository / "CHANGELOG.md").write_text(notes("Added"))
+        release.git("commit", "-qam", "Add")
+
+        assert release.cut(None) == "0.2.0"
 
     def test_refuses_to_go_backwards(self, repository) -> None:
         with pytest.raises(release.ReleaseError, match="does not come after"):
@@ -328,3 +365,16 @@ class TestNotes:
 
     def test_reports_a_version_the_changelog_does_not_name(self, repository) -> None:
         assert release.main(["--notes", "9.9.9"]) == 1
+
+
+class TestNext:
+    def test_prints_the_version_and_writes_nothing(self, repository, capsys) -> None:
+        assert release.main(["--next"]) == 0
+        assert capsys.readouterr().out == "0.1.2\n"
+        assert release.git("status", "--porcelain") == ""
+        assert release.git("tag", "--list") == ""
+
+    def test_a_missing_changelog_is_one_line(self, repository, capsys) -> None:
+        (repository / "CHANGELOG.md").unlink()
+        assert release.main(["--next"]) == 1
+        assert capsys.readouterr().err.startswith("release: ")

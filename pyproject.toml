@@ -203,6 +203,7 @@ typecheck = "ty check src scripts"
 # It needs nvim on PATH, so "check" leaves it out. A CI job of its own runs it.
 nvim = "nvim --headless --clean -l src/ish/interfaces/clients/nvim/tests/test_source.lua"
 check = ["lint", "typecheck", "test", "hooks"]
+scan-text = "python3 .claude/hooks/secret_scan.py"
 release = "python scripts/release.py"
 release-vscode = "python scripts/release_vscode.py"
 

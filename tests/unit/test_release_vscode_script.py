@@ -176,9 +176,10 @@ class TestCut:
         )
         assert extension.git("status", "--porcelain") == ""
 
-    def test_no_version_raises_the_patch_number(self, repository) -> None:
-        assert extension.cut(None) == "0.1.1"
-        assert extension.git("tag", "--list") == "vscode-v0.1.1"
+    def test_no_version_takes_the_one_the_changelog_asks_for(self, repository) -> None:
+        # The changelog holds an Added entry, so the minor number goes up.
+        assert extension.cut(None) == "0.2.0"
+        assert extension.git("tag", "--list") == "vscode-v0.2.0"
 
     @pytest.mark.parametrize("asked", ["v0.2.0", "vscode-v0.2.0"])
     def test_a_tag_names_the_same_version(self, repository, asked: str) -> None:
@@ -321,6 +322,26 @@ class TestMain:
         assert capsys.readouterr().err == (
             "release-vscode: 0.0.1 does not come after the declared 0.1.0\n"
         )
+
+
+class TestNext:
+    def test_prints_the_version_the_changelog_asks_for(
+        self, repository, capsys
+    ) -> None:
+        assert extension.main(["--next"]) == 0
+        assert capsys.readouterr().out == "0.2.0\n"
+        assert extension.git("status", "--porcelain") == ""
+
+    def test_prints_nothing_when_no_release_is_owed(self, repository, capsys) -> None:
+        changelog = repository / "contrib" / "vscode" / "CHANGELOG.md"
+        changelog.write_text("# Changelog\n\n## Unreleased\n\n## 0.1.0\n\n- Old.\n")
+        assert extension.main(["--next"]) == 0
+        assert capsys.readouterr().out == ""
+
+    def test_a_missing_changelog_is_one_line(self, repository, capsys) -> None:
+        (repository / "contrib" / "vscode" / "CHANGELOG.md").unlink()
+        assert extension.main(["--next"]) == 1
+        assert capsys.readouterr().err.startswith("release-vscode: ")
 
 
 class TestTheReleaseOfThePackageNamesTheToolsOfTheExtension:

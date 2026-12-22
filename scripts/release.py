@@ -1,6 +1,6 @@
 """Cut a release: set the version, prove it builds, commit, and tag.
 
-    poe release          # raise the patch number
+    poe release          # the version the changelog asks for
     poe release 0.2.0    # release exactly this version
 
 Naming the version pyproject.toml already declares tags that version
@@ -10,9 +10,13 @@ a release still owed.
 Leave the tag unpushed. Pushing it is the decision to publish, and
 `release.yml` takes over from there.
 
-Give the version when a milestone names it, and omit it for a fix that
-cannot wait for one. A patch belongs to the release it fixes, so cut it
-from that tag rather than from main:
+Omit the version, and the changelog names it: an entry under `### Added`,
+`### Changed`, `### Removed`, or `### Deprecated` raises the minor number,
+and anything else raises the patch. The major number stays, because ish
+stays at 0.x until it leaves beta. Give the version to override that.
+
+A patch belongs to the release it fixes, so cut it from that tag rather
+than from main:
 
     git switch -c hotfix/0.1.2 v0.1.1
     git cherry-pick <the fix already on main>
@@ -63,6 +67,23 @@ def next_patch(version: str) -> str:
         raise ReleaseError(f"{version!r} is not a plain X.Y.Z, so nothing to raise")
     major, minor, patch = version.split(".")
     return f"{major}.{minor}.{int(patch) + 1}"
+
+
+#: The kinds of change that raise the minor number. A fix or a security
+#: entry alone raises the patch. While the major number is 0, a change
+#: that breaks a user raises the minor number too, so the major stays.
+MINOR_KINDS = ("### Added", "### Changed", "### Removed", "### Deprecated")
+
+
+def next_version(version: str, notes: str) -> str:
+    """Return the version that the Unreleased entries of *notes* ask for."""
+    if not SEMVER.match(version):
+        raise ReleaseError(f"{version!r} is not a plain X.Y.Z, so nothing to raise")
+    unreleased = section(notes, UNRELEASED)
+    if not any(line.strip() in MINOR_KINDS for line in unreleased.splitlines()):
+        return next_patch(version)
+    major, minor, _ = version.split(".")
+    return f"{major}.{int(minor) + 1}.0"
 
 
 def is_after(version: str, other: str) -> bool:
@@ -137,7 +158,10 @@ def cut(asked: str | None) -> str:
 
     text = PYPROJECT.read_text(encoding="utf-8")
     current = read_version(text)
-    version = asked.removeprefix("v") if asked else next_patch(current)
+    if not CHANGELOG.exists():
+        raise ReleaseError("CHANGELOG.md is missing, so this release says nothing")
+    notes = CHANGELOG.read_text(encoding="utf-8")
+    version = asked.removeprefix("v") if asked else next_version(current, notes)
     if not SEMVER.match(version):
         raise ReleaseError(f"{version!r} is not a plain X.Y.Z")
     if git("tag", "--list", f"v{version}"):
@@ -148,10 +172,6 @@ def cut(asked: str | None) -> str:
     bumping = version != current
     if bumping and not is_after(version, current):
         raise ReleaseError(f"{version} does not come after the declared {current}")
-
-    if not CHANGELOG.exists():
-        raise ReleaseError("CHANGELOG.md is missing, so this release says nothing")
-    notes = CHANGELOG.read_text(encoding="utf-8")
 
     if bumping:
         print(f"Releasing {current} -> {version}\n")
@@ -190,7 +210,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "version",
         nargs="?",
-        help="Version to release. Omit it to raise the patch number.",
+        help="Version to release. Omit it to take the one the changelog asks for.",
     )
     parser.add_argument(
         "--notes",
@@ -199,7 +219,22 @@ def main(argv: list[str] | None = None) -> int:
         "workflow takes a release body from it, so the page and the file "
         "cannot disagree.",
     )
+    parser.add_argument(
+        "--next",
+        action="store_true",
+        help="Print the version the changelog asks for and stop. The release "
+        "branch takes its name from it.",
+    )
     arguments = parser.parse_args(argv)
+
+    if arguments.next:
+        try:
+            notes = CHANGELOG.read_text(encoding="utf-8")
+            print(next_version(read_version(PYPROJECT.read_text("utf-8")), notes))
+        except (OSError, ReleaseError) as exc:
+            print(f"release: {exc}", file=sys.stderr)
+            return 1
+        return 0
 
     if arguments.notes:
         wanted = arguments.notes.removeprefix("v")

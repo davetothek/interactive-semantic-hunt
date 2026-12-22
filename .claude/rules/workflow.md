@@ -13,8 +13,14 @@
   <path>`, `git reset --hard`, and `git stash drop` are blocked by a hook.
   Use `git stash` to set work aside, or commit it.
 - Never force-push a branch you did not create.
-- Before each push, pull request, or issue, run the `secret-checker` agent
-  on the text that becomes public.
+- Before a pull request, an issue, or a comment, run `poe scan-text` on
+  its text. The git hooks and the push guard scan each commit.
+
+## Agents
+
+- Deliver a change through agents with `/deliver`. It sets the tier of
+  the change, the model of each agent, and the one review a tier needs.
+- An agent reports once, in its final message.
 
 ## Before you say a task is done
 
@@ -45,8 +51,9 @@
   commit. A hook blocks a bump of `contrib/vscode/package.json` on any
   other branch.
 - Pushing a tag `vscode-vX.Y.Z` publishes the extension to the
-  Marketplace. Only `/release-vscode` pushes one, and it runs only when
-  the user asks for a release of the extension. `guard_git` allows the
+  Marketplace. Only `/release-vscode` pushes one. It runs when the user
+  asks for a release of the extension, or from `/release` when the
+  extension owes one. `guard_git` allows the
   tag alone, when its commit is on `origin/main` and
   `contrib/vscode/package.json` declares `X.Y.Z`.
 

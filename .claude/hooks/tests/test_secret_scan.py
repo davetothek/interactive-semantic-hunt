@@ -654,3 +654,42 @@ class TestFastChecks:
         self, source: str, literal: str | None
     ) -> None:
         assert secret_scan.literal_start(source) == literal
+
+
+class TestScanText:
+    """``poe scan-text`` reads the text of a pull request or an issue."""
+
+    def test_clean_text_passes(self, tmp_path: Path) -> None:
+        body = tmp_path / "body.md"
+        body.write_text("## Why\n\nMeasured on a laptop.\n")
+        assert secret_scan.scan_text([str(body)]) == 0
+
+    def test_a_private_word_in_a_heading_is_found(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        body = tmp_path / "body.md"
+        body.write_text(f"## Measured on {PRIVATE_WORD}\n")
+        assert secret_scan.scan_text([str(body)]) == 1
+        said = capsys.readouterr().err
+        assert "scan-text:" in said and "the repository is public" in said
+        assert PRIVATE_WORD not in said.lower()
+
+    def test_a_token_is_found(self, tmp_path: Path) -> None:
+        body = tmp_path / "issue.md"
+        body.write_text(f"Token {FAKE_TOKEN}\n")
+        assert secret_scan.scan_text([str(body)]) == 1
+
+    def test_a_missing_file_fails(self, tmp_path: Path) -> None:
+        assert secret_scan.scan_text([str(tmp_path / "gone.md")]) == 2
+
+    def test_no_file_named_fails(self) -> None:
+        assert secret_scan.scan_text([]) == 2
+
+    def test_it_runs_as_a_script(self, tmp_path: Path) -> None:
+        body = tmp_path / "body.md"
+        body.write_text(f"Token {FAKE_TOKEN}\n")
+        script = Path(secret_scan.__file__)
+        found = subprocess.run(
+            ["python3", str(script), str(body)], capture_output=True, text=True
+        )
+        assert found.returncode == 1

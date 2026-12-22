@@ -1,6 +1,6 @@
 """Cut a release of the VS Code extension: set the version, prove it, commit, and tag.
 
-    poe release-vscode          # raise the patch number
+    poe release-vscode          # the version its changelog asks for
     poe release-vscode 0.2.0    # release exactly this version
 
 The extension in ``contrib/vscode`` has a version and a changelog of its
@@ -21,10 +21,11 @@ from pathlib import Path
 
 from release import (
     SEMVER,
+    UNRELEASED,
     ReleaseError,
     git,
     is_after,
-    next_patch,
+    next_version,
     promote,
     section,
     today,
@@ -115,10 +116,13 @@ def cut(asked: str | None) -> str:
         raise ReleaseError(f"{MANIFEST} is missing; run this at the top of the tree")
 
     current = read_version(MANIFEST.read_text(encoding="utf-8"))
+    if not CHANGELOG.exists():
+        raise ReleaseError(f"{CHANGELOG} is missing, so this release says nothing")
+    notes = CHANGELOG.read_text(encoding="utf-8")
     version = (
         asked.removeprefix(TAG_PREFIX).removeprefix("v")
         if asked
-        else next_patch(current)
+        else next_version(current, notes)
     )
     if not SEMVER.match(version):
         raise ReleaseError(f"{version!r} is not a plain X.Y.Z")
@@ -131,10 +135,6 @@ def cut(asked: str | None) -> str:
     bumping = version != current
     if bumping and not is_after(version, current):
         raise ReleaseError(f"{version} does not come after the declared {current}")
-
-    if not CHANGELOG.exists():
-        raise ReleaseError(f"{CHANGELOG} is missing, so this release says nothing")
-    notes = CHANGELOG.read_text(encoding="utf-8")
 
     promoted: str | None = None
     if bumping:
@@ -176,9 +176,27 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "version",
         nargs="?",
-        help="Version to release. Omit it to raise the patch number.",
+        help="Version to release. Omit it to take the one the changelog asks for.",
+    )
+    parser.add_argument(
+        "--next",
+        action="store_true",
+        help="Print the version the changelog asks for and stop. Print "
+        "nothing when the changelog holds no entry under Unreleased, which "
+        "means the extension owes no release.",
     )
     arguments = parser.parse_args(argv)
+
+    if arguments.next:
+        try:
+            notes = CHANGELOG.read_text(encoding="utf-8")
+            if section(notes, UNRELEASED):
+                current = read_version(MANIFEST.read_text(encoding="utf-8"))
+                print(next_version(current, notes))
+        except (OSError, ReleaseError) as exc:
+            print(f"release-vscode: {exc}", file=sys.stderr)
+            return 1
+        return 0
 
     try:
         version = cut(arguments.version)

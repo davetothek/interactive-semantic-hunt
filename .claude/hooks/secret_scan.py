@@ -6,6 +6,8 @@ The repository is public. Three callers share this scan:
   does not have.
 - ``.githooks/pre-commit`` scans the index that git is about to commit.
 - ``.githooks/commit-msg`` scans the message file that git gives it.
+- ``poe scan-text FILE...`` scans the text of a pull request, an issue,
+  or a comment before ``gh`` sends it.
 
 A finding names the kind of match and the file or the commit, never the
 matched text, so a deny holds no copy of the secret.
@@ -477,3 +479,43 @@ def commit_msg(argv: list[str]) -> int:
         return 0
     sys.stderr.write(f"commit-msg: {reason}\n")
     return 1
+
+
+def text_finding(text: str) -> str | None:
+    """Return why *text* must not become public, or None.
+
+    Read every line. A pull request body starts its headings with ``#``,
+    so no line is a comment here.
+    """
+    found = first_match([("text", text)], checks())
+    if found is not None:
+        return f"The text adds {found[0]}, and the repository is public. Remove it."
+    return None
+
+
+def scan_text(argv: list[str]) -> int:
+    """Run as ``poe scan-text FILE...``. Return 1 when a file holds a match.
+
+    Unlike the git hooks, a file that cannot be read fails, because the
+    caller asked for this one scan and must not read silence as a pass.
+    """
+    if not argv:
+        sys.stderr.write("scan-text: name the files to scan\n")
+        return 2
+    status = 0
+    for name in argv:
+        try:
+            data = Path(name).read_bytes()[:SCAN_BYTES]
+        except OSError as exc:
+            sys.stderr.write(f"scan-text: {name}: {exc.strerror}\n")
+            status = 2
+            continue
+        reason = text_finding(data.decode("utf-8", "replace"))
+        if reason is not None:
+            sys.stderr.write(f"scan-text: {printable(name)}: {reason}\n")
+            status = max(status, 1)
+    return status
+
+
+if __name__ == "__main__":
+    sys.exit(scan_text(sys.argv[1:]))
