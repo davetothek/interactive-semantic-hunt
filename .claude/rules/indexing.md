@@ -29,6 +29,21 @@ paths:
 - The walk enters no link to a directory. `is_link()` of
   `application/files.py` decides, for the walk and for the gate of a
   server over HTTP alike, and a junction of Windows is a link.
+- The includes of a file stay in the tree of the index that a run writes,
+  the places of `sources`, and the trees on a server. `includes_within()`
+  of `application/files.py` decides, on the real path. The index alone
+  decides, never the path a run was asked for. Otherwise two runs give one
+  file two texts, and each embeds it again. `Scan` warns once in a run,
+  with a count.
+- A file whose include leads out of the tree gets the mark of its
+  `Within` in the version of its stamp, through `Scan.parsed_stamp()`.
+  Another set of sources gives another mark, so `Scan.fresh()` finds that
+  file stale, and no other. Take the mark away with `unmarked()` before a
+  source on a server reads by the version. Never put `sources` in the
+  chunking stamp, which reads every file again.
+- A session that reads a text again confines it to the outermost tree
+  that it searches and that holds the file, through `text_tree()` of
+  `application/stored.py`. Over HTTP, the gate decides.
 - Ask git what it ignores through the `vcs` adapter. Do not reimplement
   ignore rules. Outside a repository, or without git, ignore nothing.
   `unignore` lets a path git ignores in anyway, anchored like `include`.
@@ -68,7 +83,7 @@ paths:
   so a pass that stops through an exception runs again. A file with no
   parse result, because nobody could read or decode it or its parser
   cannot run now, does not hold the stamp back. Such a file whose stored
-  stamp equals the stamp the scan found would stay fresh, so
+  stamp passes `Scan.fresh()` would stay fresh, so
   `forget_stamps()` stores `STALE` as its stamp and keeps its chunks. It
   then stays stale on its own and a search still finds it. A waiting file
   that changed is stale already, so it keeps its stamp and its version. A

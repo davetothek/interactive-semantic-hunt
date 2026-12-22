@@ -37,7 +37,14 @@ from ish.application.answer import (
     AnswerBlock,
     AnswerCallback,
 )
-from ish.application.files import Files, held_file, readable
+from ish.application.files import (
+    Files,
+    Served,
+    Within,
+    held_file,
+    includes_within,
+    readable,
+)
 from ish.application.filters import Filters, parse_query
 from ish.application.glossary import Glossary
 from ish.application.grepable import parse_grepable
@@ -261,7 +268,7 @@ class Ish:
         path: str | Path = ".",
         *,
         settings: Settings | None = None,
-        served: Callable[[Path], bool] | None = None,
+        served: Served | None = None,
         **overrides: object,
     ) -> None:
         """Open *path* for searching.
@@ -273,7 +280,8 @@ class Ish:
         `Settings`.
 
         *served* is the gate of a server over HTTP. With it, every chunk,
-        path, and count the session gives comes from a path it passes.
+        path, and count the session gives comes from a path it passes, and
+        an include reads only a file it passes.
         """
         self.path = Path(path).expanduser().resolve()
         base = settings if settings is not None else load_settings(start=self.path)
@@ -312,6 +320,10 @@ class Ish:
         self._reranker: LanguageModel | None = None
         self._titles = Titles()
         self._reader: Reader | None = None
+        # The trees the open indexes describe, or None until a read of a
+        # text asks, and what the includes of each tree may read.
+        self._text_trees: list[Path] | None = None
+        self._bounds: dict[Path, Within] = {}
         # What the acronyms of the tree stand for, from every text read.
         self._glossary = Glossary()
         self._links: LinkResolver | None = None
@@ -434,6 +446,7 @@ class Ish:
                     served=self._served,
                 )
                 self._creates = create
+                self._text_trees = None
                 # A search that may create the index of this tree makes
                 # its file.
                 self._stamp = self._catalog_stamp()
@@ -1172,8 +1185,41 @@ class Ish:
         a file parsed for one is parsed for the next.
         """
         if self._reader is None:
-            self._reader = bootstrap.build_reader(self.settings, self.files)
+            self._reader = bootstrap.build_reader(
+                self.settings, self.files, self._includes_of
+            )
         return self._reader
+
+    def _includes_of(self, path: Path) -> Within:
+        """Return what the includes of *path* may read, when its text is read.
+
+        With the gate of a server over HTTP, that is what the server
+        serves. Otherwise it is the tree of the index that *path* is in,
+        which ``stored.text_tree()`` picks, and the sources.
+        """
+        if self._served is not None:
+            return self._served.within
+        with self._building:
+            if self._text_trees is None:
+                self._text_trees = (
+                    []
+                    if self.settings.no_cache
+                    else stored.text_trees(
+                        self._entries(),
+                        self.path,
+                        self.identity,
+                        self.files,
+                        federate=self.settings.federate,
+                    )
+                )
+            trees = self._text_trees
+        tree = stored.text_tree(trees, path, self.path)
+        bounds = self._bounds.get(tree)
+        if bounds is None:
+            # The reader keeps its parsers by this object, so two threads
+            # that ask at once get the same one.
+            bounds = self._bounds.setdefault(tree, includes_within([tree], self.files))
+        return bounds
 
     def warm_reader_plan(self) -> list[Chunk]:
         """Return every chunk of each file the index holds, up to ``ask_files``.
@@ -1284,7 +1330,10 @@ class Ish:
             root=self.path,
         )
         found = bootstrap.build_scan(
-            self.settings, self.path, identity=self.identity
+            self.settings,
+            self.path,
+            identity=self.identity,
+            within=self._includes_of(self.path),
         ).run(self.path)
         served = self._served
         return [

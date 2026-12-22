@@ -28,7 +28,8 @@ ish "parse a python file" src/
 A result line tells where a chunk is, not what it says. `--format text`
 prints the text of each chunk under its line, at most 12 lines, and marks a
 cut. The text is the one the index read: an AsciiDoc section shows the rows
-its includes bring, not the `include::` lines. With `doc_windows`, a long
+its includes bring, not the `include::` lines. An include of a file outside
+the tree and the `sources` stays as its line. With `doc_windows`, a long
 section shows the window that matched the query, under a line that says so:
 
 ```

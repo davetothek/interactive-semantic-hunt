@@ -69,6 +69,25 @@ def covering(
     return best
 
 
+def covered_by(
+    entries: Sequence[IndexEntry],
+    path: Path,
+    identity: RepositoryCheckout,
+    *,
+    federate: bool,
+) -> IndexEntry | None:
+    """Return the entry above *path* that a search of it reads and writes.
+
+    Return None when *path* has an index of its own, or one below it,
+    because a search then reads those. With *federate* off, a search
+    looks for neither. *identity* is the repository and the checkout of
+    *path*.
+    """
+    if federate and indexes_for(entries, path, identity):
+        return None
+    return covering(entries, path, identity[1])
+
+
 def indexes_for(
     entries: Sequence[IndexEntry], path: Path, identity: RepositoryCheckout
 ) -> list[IndexEntry]:
@@ -94,6 +113,39 @@ def indexes_for(
         for e in found
         if e.checkout is None or e.checkout == checkout or e.repository != repository
     ]
+
+
+def text_trees(
+    entries: Sequence[IndexEntry],
+    resolved: Path,
+    identity: RepositoryCheckout,
+    files: Files,
+    *,
+    federate: bool,
+) -> list[Path]:
+    """Return the tree of each index a search of *resolved* takes a chunk from.
+
+    Take the indexes at or below *resolved*, or the one above it, and
+    those of the sources beside it. ``text_tree()`` picks the one that a
+    file belongs to.
+    """
+    own = indexes_for(entries, resolved, identity) if federate else []
+    above = covered_by(entries, resolved, identity, federate=federate)
+    beside = sources_beside(entries, resolved, files, federate=federate)
+    return [*(e.tree for e in own), *([above.tree] if above else []), *beside]
+
+
+def text_tree(trees: Sequence[Path], path: Path, root: Path) -> Path:
+    """Return the outermost of *trees* that holds *path*, or *root* for none.
+
+    The includes of *path* stay in that tree when a session reads its
+    text again. One file can be in the index of a tree and in the index
+    of a tree inside it, and a chunk does not say which one gave it. The
+    outermost tree gives the same text on each read. That text can hold
+    an include that the chunk of the inner index leaves as written.
+    """
+    holding = [tree for tree in trees if path == tree or tree in path.parents]
+    return min(holding, key=lambda tree: len(tree.parts), default=root)
 
 
 def stored_trees(

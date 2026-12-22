@@ -23,7 +23,7 @@ from ish.application.ports.vector_store import (
     VectorStore,
 )
 from ish.application.stored import (
-    covering,
+    covered_by,
     indexes_for,
     named_trees,
     sources_beside,
@@ -69,16 +69,9 @@ def select_stores(
     """
     if known is None:
         known = catalog.entries()
-    checkout = None if identity is None else identity[1]
-    entries = (
-        indexes_for(
-            known,
-            resolved,
-            identity_of(resolved) if identity is None else identity,
-        )
-        if federate
-        else []
-    )
+    if identity is None:
+        identity = identity_of(resolved) if federate else (None, None)
+    entries = indexes_for(known, resolved, identity) if federate else []
     existing = {entry.tree: entry.path for entry in entries}
     recorded = {entry.tree: entry for entry in known}
     beside = {
@@ -158,7 +151,7 @@ def select_stores(
         log.warning("%s", no_index(resolved, on_a_server=True))
         return None, joined([], federated=True)
     if not folder and (resolved in existing or not existing):
-        cover = None if existing else covering(known, resolved, checkout)
+        cover = covered_by(known, resolved, identity, federate=federate)
         if cover is not None:
             log.info(
                 "Reading the index for %s, which already covers %s",

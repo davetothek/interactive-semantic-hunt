@@ -1043,6 +1043,84 @@ class TestAnIndexAboveTheServedTreeStaysOutOfAReply:
         assert asked == "Asked ish-serve to refresh its tree in the background."
 
 
+class TestAnIncludeOutOfTheServedTreeStaysOutOfAReply:
+    """A reply gave the text of a file that a served file includes.
+
+    The index of the tree above holds a chunk with the rows of a file
+    beside the served tree. The gate passes the chunk, because the file
+    that includes the rows is served.
+    """
+
+    # A word that only the included file holds.
+    MARK = "INCLUDED_MARK"
+
+    @pytest.fixture()
+    def tree(self, tmp_path, monkeypatch) -> Path:
+        from ish import bootstrap
+        from ish.settings import Settings
+
+        embedder = TestSourcesOverHttp.Embedder()
+        monkeypatch.setattr(bootstrap, "build_embedder", lambda settings: embedder)
+        parent = (tmp_path / "parent").resolve()
+        (parent / "proj").mkdir(parents=True)
+        (parent / "shared").mkdir()
+        row = f"The Automatic {self.MARK} Exposure (AME) row.\n"
+        (parent / "shared" / "rows.adoc").write_text(row * 60)
+        (parent / "proj" / "spec.adoc").write_text(
+            "= Watchdog\n\nThe AME prose.\n\n"
+            "include::../shared/rows.adoc[]\n\nThe end.\n"
+        )
+        bootstrap.refresh_indexes(Settings(git=False), parent, create=True)
+        monkeypatch.chdir(parent / "proj")
+        return parent / "proj"
+
+    CALLS = (
+        ("search_code", {"query": "watchdog", "format": "text"}),
+        ("search_code", {"query": "watchdog"}),
+        ("search_code", {"query": "AME kind:table", "format": "text"}),
+        ("sources", {"query": "watchdog AME"}),
+        ("sources", {"query": "AME kind:table"}),
+        ("list_chunks", {"format": "text"}),
+        ("list_chunks", {}),
+        ("list", {"kind": "types"}),
+        ("list", {"kind": "sources"}),
+        ("about", {}),
+        ("index_status", {}),
+        ("complete_filter", {"query": "under:/"}),
+        ("read_file", {"file": "spec.adoc"}),
+    )
+
+    @pytest.mark.parametrize("warm", [False, True])
+    @pytest.mark.parametrize(("name", "arguments"), CALLS)
+    def test_no_reply_holds_the_included_text(
+        self, tree, warm, name, arguments
+    ) -> None:
+        from ish.settings import Settings
+
+        settings = Settings(git=False, ask_warm=warm)
+        tools = server_module.IshTools(settings, tree, over_http=True)
+        running = Running(tools.tools())
+        try:
+            failed, text = call_tool(running, name, arguments)
+        finally:
+            running.close()
+            tools.close()
+        assert not failed, text
+        assert self.MARK not in text
+        assert str(tree.parent / "shared") not in text
+
+    def test_a_local_reply_holds_it(self, tree) -> None:
+        """The chunk is there, so the server is what leaves its text out."""
+        from ish.settings import Settings
+
+        tools = server_module.IshTools(Settings(git=False), tree)
+        try:
+            text = tools.sources({"query": "watchdog AME"})
+        finally:
+            tools.close()
+        assert self.MARK in text
+
+
 class TestALinkOutOfTheServedTreeStaysOutOfAReply:
     """A link to a file outside the tree gave that file over HTTP.
 

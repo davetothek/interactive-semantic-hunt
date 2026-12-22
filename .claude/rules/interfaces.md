@@ -394,6 +394,9 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   chunks. A reply names the index file, or the tree of an `ish-serve`
   in its kept line and its step, only when the gate passes it. `about`
   and `list` leave out where each source is.
+- An include of a served file reads only what the gate passes. The
+  session gives `Served.within` to its reader and to its scan, whatever
+  tree the index belongs to.
 - The gate gives the answer of `served()`, and decides a path in a
   served tree from its parts and the links of each directory. A
   junction of Windows is a link to the gate. It resolves a path with a

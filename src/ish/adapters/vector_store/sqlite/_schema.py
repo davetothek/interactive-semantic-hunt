@@ -98,9 +98,9 @@ END;
 PLACES_SCHEMA = "ALTER TABLE main.chunks ADD COLUMN place TEXT"
 
 # The name a server reads the version of a file by, such as a git blob
-# id. NULL for a file on the disk. An index made before the column
-# existed gets it when it opens, and fills it as a refresh reads each
-# file of a server again.
+# id, with the mark a scan puts on it. NULL for a file on the disk with
+# no mark. An index made before the column existed gets it when it
+# opens, and fills it as a refresh reads each such file again.
 FILE_VERSIONS_SCHEMA = "ALTER TABLE main.files ADD COLUMN version TEXT"
 
 # The windows of a chunk: more vectors of it, one for each few lines of a

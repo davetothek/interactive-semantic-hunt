@@ -168,6 +168,43 @@ path = "~/work/board"
   The grep output, a selection in the picker, and every MCP reply keep
   the path an editor opens, and a JSON entry adds the `name`.
 
+### What an AsciiDoc file may include
+
+An AsciiDoc file includes a file by its path. ish reads an included file
+only from these places:
+
+- the tree of the index
+- each directory that `sources` names with `path`
+- each tree of git or Subversion that `sources` names
+
+ish resolves each `..` and each link first. An include of any other file
+stays as its `include::` line, and the run says how many paths it left
+out. It counts a path that leads out of the tree to no file too. Run
+with `-v` to name them.
+
+A specification can include a directory beside its tree, such as
+`include::../shared/registers.adoc[]`. Add that directory to `sources`:
+
+```toml
+[[sources]]
+name = "shared"
+path = "~/work/shared"
+```
+
+The next refresh reads each file with such an include again, and no other
+file. It does the same when you take a directory out of `sources`.
+
+- The tree of the index decides, not the path of a search. When an index
+  of a directory above covers your path, the includes read from that whole
+  directory. A directory with an index of its own keeps to itself.
+- With an index of a tree and an index of a directory in it, the text
+  that ish shows for a file of the directory comes from the outer tree.
+  It can hold an include that the chunk of the inner index leaves out.
+- With an index of one file, the includes read from the directory of that
+  file. A server over HTTP that serves one file reads none of them.
+- A server over HTTP reads an include only from what it serves. See
+  [What the server refuses](clients.md#what-the-server-refuses).
+
 ### Folders of sources
 
 A `/` in a name puts the source in a folder. Use a folder to sort
@@ -734,9 +771,11 @@ against 22 to 40. Over those five questions, one turn cost a third less.
 
 An answer reads the text of each chunk from its file, parsed again the
 way the index parsed it, so an AsciiDoc section comes with its includes
-resolved. A file with large includes takes seconds to parse. ish keeps
-the last `ask_files` files parsed, 32 by default, so a second question
-about the same files reads none again.
+resolved, from the places that an
+[include may read](#what-an-asciidoc-file-may-include). A file with large
+includes takes seconds to parse. ish keeps the last `ask_files` files
+parsed, 32 by default, so a second question about the same files reads
+none again.
 
 A server that serves one tree can keep the whole tree. With
 `ask_warm`, `ish-mcp` parses the files of its tree on a thread when it

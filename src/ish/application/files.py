@@ -15,6 +15,7 @@ read for a search, and not for a refresh, read each file of a source at
 the version the index holds, so a chunk and the text read for it agree.
 """
 
+import hashlib
 import logging
 import os
 import stat
@@ -404,27 +405,120 @@ class Files:
         return self._mounts[root].url
 
 
+class Within:
+    """Tell whether a path, resolved, lies in one of some trees or in a source.
+
+    This is the one rule of what a server over HTTP serves, and of what an
+    include may read: each of the trees, each place of the ``sources``
+    option, and each tree on a server of that option. A folder of names
+    holds sources alone, so it passes too. Resolve the trees once.
+    """
+
+    def __init__(self, trees: Sequence[Path], files: Files) -> None:
+        """Pass a path in *trees* or in a source or a place of *files*."""
+        self._virtual = files.virtual
+        self._trees = _all_real(trees)
+        self.roots = self._trees | _all_real(files.places)
+        # Names what an include may read, and gives no path away. The name
+        # of a directory can be any bytes but NUL, a line end included.
+        named = sorted(os.fsencode(root) for root in (*self.roots, *files.roots))
+        self.mark = hashlib.sha256(b"\0".join(named)).hexdigest()[:16]
+
+    def __call__(self, path: Path) -> Path | None:
+        """Return *path* resolved when it lies inside, or None.
+
+        Resolve each ``..`` and each link first, because a link in a tree
+        can point out of it. A path that cannot be resolved, such as one
+        with a NUL or a loop of links, is not inside.
+        """
+        real = _real(path)
+        return real if real is not None and self.holds(real) else None
+
+    def holds(self, real: Path) -> bool:
+        """Return True when *real*, a path with no link in it, lies inside."""
+        return self._virtual(real) or any(
+            real.is_relative_to(root) for root in self.roots
+        )
+
+    def in_a_tree(self, real: Path) -> bool:
+        """Return True when *real* lies in one of the trees, whatever the sources."""
+        return any(real.is_relative_to(tree) for tree in self._trees)
+
+
+def includes_within(trees: Sequence[Path], files: Files) -> Within:
+    """Return what the includes of the files of *trees* may read.
+
+    A tree can be one file, which someone indexed alone. Its includes
+    then read from the directory that holds it.
+    """
+    return Within([tree.parent if tree.is_file() else tree for tree in trees], files)
+
+
+class Confined:
+    """Read the files that a parser asks for, and only inside *within*.
+
+    An AsciiDoc file includes any path its writer names, and the text
+    enters the index and the replies under the path of the including
+    file. So each read judges the real path of the included file first.
+    A refused file reads as one that cannot be read, whether it exists or
+    not, and the error names no path.
+
+    Keep each refused path in ``refused``, so a run counts them once. Set
+    ``left`` when a path leads out of the trees, so that the ``sources``
+    option decides whether it reads. A run clears it before each parse,
+    and stores ``mark`` with a file whose includes left the trees.
+    """
+
+    def __init__(self, files: Files, within: Within) -> None:
+        """Read through *files* each path that *within* passes."""
+        self._files = files
+        self._within = within
+        self.refused: set[Path] = set()
+        self.left = False
+
+    @property
+    def mark(self) -> str:
+        """Return the name of what an include may read."""
+        return self._within.mark
+
+    def read_bytes(self, path: Path) -> bytes:
+        """Return the content of *path*, or raise ``OSError``."""
+        return self._files.read_bytes(self._inside(path))
+
+    def version(self, path: Path) -> object:
+        """Return the stamp of *path* for a cache, or raise ``OSError``."""
+        return self._files.version(self._inside(path))
+
+    def prefetch(self, paths: Sequence[Path]) -> None:
+        """Let each source get its files of *paths*, without a refused one.
+
+        Only a source gets a file ahead, so judge nothing without one.
+        """
+        if self._files.roots:
+            self._files.prefetch([path for path in paths if self._within(path)])
+
+    def _inside(self, path: Path) -> Path:
+        """Return *path* resolved, or raise ``PermissionError`` when it is outside."""
+        real = self._within(path)
+        if real is None or not self._within.in_a_tree(real):
+            self.left = True
+        if real is None:
+            if path not in self.refused:
+                self.refused.add(path)
+                log.debug("Leave out %s, which lies outside what may be read", path)
+            raise PermissionError("The file lies outside what an include may read")
+        return real
+
+
 def served(path: Path, *, trees: Sequence[Path], files: Files) -> Path | None:
     """Return *path* resolved when a server over HTTP serves it, or None.
 
     A client on another machine names a path of the server, so the server
-    reads only what it serves: each of *trees*, each place of the
-    ``sources`` option, and each tree on a server of that option. A
-    folder of names holds sources alone, so it is served too. Resolve
-    *path* first, each ``..`` and each link, because a link in a tree
-    can point out of it. Return the resolved path, so the caller reads
-    the path that this function checked. A path that cannot be resolved,
-    such as one with a NUL or a loop of links, is not served.
+    reads only what it serves: *trees* and the sources of *files*, as
+    ``Within`` decides. Return the resolved path, so the caller reads the
+    path that this function checked.
     """
-    real = _real(path)
-    if real is None:
-        return None
-    if files.virtual(real):
-        return real
-    for tree in (*trees, *files.places):
-        if real.is_relative_to(Path(tree).resolve()):
-            return real
-    return None
+    return Within(trees, files)(path)
 
 
 def find_served(path: Path, *, trees: Sequence[Path], files: Files) -> Path | None:
@@ -487,10 +581,10 @@ class Served:
         clock: Callable[[], int] = time.time_ns,
     ) -> None:
         """Serve *trees* and the sources of *files*, and read the time from *clock*."""
-        self._files = files
+        # The rule itself, which the includes of a served file obey too.
+        self.within = Within(trees, files)
         self._clock = clock
-        roots = (_real(Path(tree)) for tree in (*trees, *files.places))
-        self._roots = frozenset(root for root in roots if root is not None)
+        self._roots = self.within.roots
         self._mounts = frozenset(files.roots)
         # Kept from call to call: each answer with the directory that it
         # read and the call that made it, and the links of each directory.
@@ -636,12 +730,13 @@ class Served:
 
     def _resolved(self, path: Path) -> bool:
         """Return True when *path*, resolved, is in a served tree or a source."""
-        real = _real(path)
-        if real is None:
-            return False
-        if self._files.virtual(real):
-            return True
-        return any(real.is_relative_to(root) for root in self._roots)
+        return self.within(path) is not None
+
+
+def _all_real(paths: Sequence[Path]) -> frozenset[Path]:
+    """Return each of *paths* resolved, without one that cannot be resolved."""
+    found = (_real(Path(path)) for path in paths)
+    return frozenset(real for real in found if real is not None)
 
 
 def _real(path: Path) -> Path | None:

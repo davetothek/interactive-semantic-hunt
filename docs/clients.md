@@ -559,6 +559,15 @@ that whole tree. The scan follows a link to a file, so an index holds a
 chunk of the file that a link in the tree points to. Such a chunk stays
 in the index, and the server drops it from each reply.
 
+An AsciiDoc file can include a file by any path. The text of a reply
+holds an included file only when the server serves that file. Any other
+include stays as its `include::` line, and the reply says nothing about
+it. A server that starts on one file serves that file alone, so each of
+its includes stays as a line. Start the server on the directory of the
+file to show them. The index of a tree above the served tree can hold
+more. A chunk of it can have a rank, or lines of its own, because of an
+include that the server does not show.
+
 A call that the server refuses gets the text of the refusal. Any other
 failure gets one text that names nothing of the server, and the log of
 the server holds the error.

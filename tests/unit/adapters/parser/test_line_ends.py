@@ -12,6 +12,7 @@ import pytest
 from ish.adapters.parser import PARSERS
 from ish.adapters.parser._limits import SizeLimited
 from ish.adapters.parser.asciidoc import AsciiDocParser
+from ish.application.files import Files
 from ish.domain.chunk import Chunk
 from ish.domain.text import split_lines
 
@@ -148,7 +149,9 @@ class TestAnAsciiDocIncludeCountsByLf:
             f"= Doc\n\n// {MARKS}\n\n== Part\ninclude::part.adoc[lines=2]\n",
             encoding="utf-8",
         )
-        chunks = list(AsciiDocParser().parse(doc, doc.read_text(encoding="utf-8")))
+        parser = AsciiDocParser()
+        parser.files = Files()
+        chunks = list(parser.parse(doc, doc.read_text(encoding="utf-8")))
         part = named(chunks, "Doc > Part")
         assert (part.start_line, part.end_line) == (5, 6)
         assert part.text == "== Part\ntwo\n"
@@ -183,6 +186,7 @@ class TestAnAsciiDocIncludeCountsByLf:
             + "|===\n"
         )
         parser = AsciiDocParser()
+        parser.files = Files()
         parser.limit = 200
         chunks = [
             c

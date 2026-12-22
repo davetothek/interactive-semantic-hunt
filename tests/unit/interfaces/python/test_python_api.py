@@ -1019,7 +1019,9 @@ class TestWarmReader:
                 return chunk.symbol
 
         monkeypatch.setattr(
-            bootstrap, "build_reader", lambda settings, files=None: Reader()
+            bootstrap,
+            "build_reader",
+            lambda settings, files=None, within=None: Reader(),
         )
         plan = [Chunk(tmp_path / "a.md", "", "section", "markdown", "a", 1, 1)]
         asked = Chunk(tmp_path / "b.md", "", "section", "markdown", "b", 1, 1)
@@ -1344,7 +1346,7 @@ class TestTextOf:
             return "slide one"
 
         monkeypatch.setattr(
-            bootstrap, "build_reader", lambda settings, files=None: reader
+            bootstrap, "build_reader", lambda settings, files=None, within=None: reader
         )
         slide = Chunk(tmp_path / "deck.pptx", "", "slide", "pptx", "s", 1, 1)
         with Ish(tmp_path, settings=Settings(no_cache=True, git=False)) as session:

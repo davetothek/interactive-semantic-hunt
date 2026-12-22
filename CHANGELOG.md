@@ -25,6 +25,19 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   goes first. A new chat or another chat stops the reads that wait. When
   the server does not answer, the reads stop, and a click tries again.
 
+### Security
+
+- An `include::` of an AsciiDoc file could bring the text of any file that
+  ish can read into the index, and into the replies of a server over HTTP.
+  An include now reads only a file in the tree of the index, in a
+  directory that `sources` names, or in a tree of git or Subversion that
+  it names. Any other include stays as its `include::` line, and the run
+  warns with a count. When a specification includes a directory outside
+  its tree, add that directory to `sources`. The next refresh reads the
+  files that include it again, and no other file. A server over HTTP
+  keeps the includes to what it serves. The first run reads every file
+  again. It embeds only a chunk whose text changed.
+
 ### Fixed
 
 - The Neovim picker opens a PDF, Word, PowerPoint, or Excel result with

@@ -10,11 +10,13 @@ import pytest
 from ish.application import files as files_module
 from ish.application.files import (
     RECENT_NS,
+    Confined,
     Files,
     Readable,
     Served,
     find_served,
     held_file,
+    includes_within,
     readable,
     served,
 )
@@ -348,6 +350,116 @@ class TestAPathOutsideTheServedTreesIsNotServed:
         assert (
             served(disk / "tree" / "a\0b", trees=[disk / "tree"], files=files) is None
         )
+
+
+class TestAnIncludeReadsOnlyInsideTheTree:
+    """An include gave a parser any file that the process could read."""
+
+    @pytest.fixture()
+    def disk(self, tmp_path: Path) -> Path:
+        for name in ("tree/docs", "place", "outside", "data/trees/hwe/fw"):
+            (tmp_path / name).mkdir(parents=True)
+        for name in ("tree/docs/a.adoc", "place/p.adoc", "outside/o.adoc"):
+            (tmp_path / name).write_text(f"{name}\n")
+        tree = tmp_path / "tree"
+        (tree / "out.adoc").symlink_to(tmp_path / "outside" / "o.adoc")
+        (tree / "linked").symlink_to(tmp_path / "outside")
+        (tree / "in.adoc").symlink_to(tree / "docs" / "a.adoc")
+        return tmp_path.resolve()
+
+    @pytest.fixture()
+    def files(self, disk: Path, source: FakeSource) -> Files:
+        base = disk / "data" / "trees"
+        return Files(
+            {base / "hwe/fw": source}, base=base, places={disk / "place": "hwe/pl"}
+        )
+
+    @pytest.fixture()
+    def includes(self, disk: Path, files: Files) -> Confined:
+        return Confined(files, includes_within([disk / "tree"], files))
+
+    @pytest.mark.parametrize(
+        ("name", "text"),
+        [
+            ("tree/docs/a.adoc", "tree/docs/a.adoc\n"),
+            ("tree/docs/../docs/a.adoc", "tree/docs/a.adoc\n"),
+            ("tree/in.adoc", "tree/docs/a.adoc\n"),
+            ("place/p.adoc", "place/p.adoc\n"),
+            ("data/trees/hwe/fw/docs/a.adoc", "= A\n"),
+        ],
+    )
+    def test_a_file_of_the_tree_or_a_source_is_read(
+        self, disk, files, includes, name, text
+    ) -> None:
+        files.stamp(disk / name)
+        assert includes.version(disk / name) == files.version(disk / name)
+        assert includes.version(disk / name) is not None
+        assert includes.read_bytes(disk / name) == text.encode()
+        assert includes.refused == set()
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "outside/o.adoc",
+            "outside/gone.adoc",
+            "tree/../outside/o.adoc",
+            "tree/out.adoc",
+            "tree/linked/o.adoc",
+            "place/../outside/o.adoc",
+            "data/trees/hwe/fw/../../../../outside/o.adoc",
+            "tree/docs/a\0b.adoc",
+        ],
+    )
+    def test_any_other_file_is_refused_and_named_nowhere_in_the_error(
+        self, disk, includes, name
+    ) -> None:
+        for read in (includes.version, includes.read_bytes):
+            with pytest.raises(PermissionError) as refused:
+                read(disk / name)
+            assert str(disk) not in str(refused.value)
+        # A run counts the file once.
+        assert includes.refused == {disk / name}
+
+    def test_the_file_that_was_judged_is_the_file_that_is_read(
+        self, disk, files, monkeypatch
+    ) -> None:
+        """A link is followed once, by the judge."""
+        read: list[Path] = []
+        monkeypatch.setattr(files, "read_bytes", lambda path: read.append(path) or b"")
+        includes = Confined(files, includes_within([disk / "tree"], files))
+        includes.read_bytes(disk / "tree" / "in.adoc")
+        assert read == [disk / "tree" / "docs" / "a.adoc"]
+
+    def test_a_prefetch_asks_a_source_for_no_file_outside(
+        self, disk, includes, source
+    ) -> None:
+        root = disk / "data/trees/hwe/fw"
+        out = [root / "../../../../outside/o.adoc", disk / "outside" / "o.adoc"]
+        includes.prefetch([root / "docs/a.adoc", *out])
+        assert source.prefetched == [["docs/a.adoc"]]
+        # A guess that nothing reads is no include that stays as written.
+        assert includes.refused == set()
+
+    def test_with_no_source_a_prefetch_judges_nothing(self, disk) -> None:
+        def judge(path):
+            raise AssertionError("a file on the disk needs no prefetch")
+
+        Confined(Files(), judge).prefetch([disk / "tree" / "docs" / "a.adoc"])
+
+    def test_a_name_with_a_line_end_is_not_two_places(self, disk) -> None:
+        """A place that joins or splits has to read each such include again."""
+        one, two = disk / "place", disk / "tree"
+        both = Path(f"{one}\n{two}")
+        files = Files()
+        two_places = includes_within([one, two], files)
+        assert includes_within([both], files).mark != two_places.mark
+
+    def test_a_tree_of_one_file_reads_its_directory(self, disk) -> None:
+        files = Files()
+        one = disk / "tree" / "docs" / "a.adoc"
+        within = includes_within([one], files)
+        assert within.roots == {disk / "tree" / "docs"}
+        assert within(disk / "outside" / "o.adoc") is None
 
 
 class TestAFoundPathCostsTheSameWorkServedOrNot:

@@ -136,12 +136,15 @@ class TestIncludedTablesDoNotCount:
     ) -> None:
         from ish.adapters.parser._limits import INCLUDED_KIND
         from ish.adapters.parser.asciidoc import AsciiDocParser
+        from ish.application.files import Files
 
         rows = "".join(f"|REG{n} |0x{n:04x} |a register\n" for n in range(40))
         (tmp_path / "rows.adoc").write_text(rows)
         doc = tmp_path / "d.adoc"
         doc.write_text("= Doc\n\nProse.\n\n|===\ninclude::rows.adoc[]\n|===\n")
-        kinds = {c.kind for c in AsciiDocParser().parse(doc, doc.read_text())}
+        parser = AsciiDocParser()
+        parser.files = Files()
+        kinds = {c.kind for c in parser.parse(doc, doc.read_text())}
         assert INCLUDED_KIND in kinds
 
 

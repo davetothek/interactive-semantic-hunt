@@ -14,12 +14,15 @@ from ish.application.ports.index_catalog import (
 )
 from ish.application.stored import (
     below,
+    covered_by,
     covering,
     forget_index,
     indexes_for,
     sources_beside,
     stored_trees,
     sweep_vectors,
+    text_tree,
+    text_trees,
 )
 from tests.unit.application.fake_source import FakeSource
 
@@ -184,6 +187,62 @@ class TestCovering:
     def test_an_entry_with_no_checkout_covers_every_checkout(self) -> None:
         entries = [at(MAIN)]
         assert covering(entries, WORKTREE / "src", WORKTREE) == entries[0]
+
+
+class TestCoveredBy:
+    """The index above a path that a search of the path reads and writes."""
+
+    nowhere: RepositoryCheckout = (None, None)
+
+    def _tree(self, entries, path, *, federate=True) -> Path | None:
+        found = covered_by(entries, path, self.nowhere, federate=federate)
+        return found and found.tree
+
+    def test_a_path_with_no_index_is_covered(self) -> None:
+        assert self._tree([at(REPO)], REPO / "src") == REPO
+
+    def test_a_path_with_an_index_at_it_or_below_it_is_not(self) -> None:
+        assert self._tree([at(REPO), at(REPO / "src")], REPO / "src") is None
+        assert self._tree([at(REPO), at(REPO / "src" / "a")], REPO / "src") is None
+
+    def test_federation_off_looks_above_alone(self) -> None:
+        entries = [at(REPO), at(REPO / "src")]
+        assert self._tree(entries, REPO / "src", federate=False) == REPO
+
+
+class TestTheTreeOfAText:
+    """Where the includes of a file stay when a session reads its text again."""
+
+    def _trees(self, entries, path, *, federate=True) -> list[Path]:
+        return text_trees(entries, path, (None, None), Files(), federate=federate)
+
+    def test_a_search_of_a_tree_reads_each_index_below_it(self) -> None:
+        entries = [at(REPO), at(REPO / "src"), at(Path("/tmp/other"))]
+        assert self._trees(entries, REPO) == [REPO, REPO / "src"]
+
+    def test_a_search_below_an_index_reads_that_index(self) -> None:
+        assert self._trees([at(REPO)], REPO / "src") == [REPO]
+
+    def test_a_source_beside_the_search_is_one_of_them(self) -> None:
+        place = Path("/tmp/place")
+        files = Files(places={place: "hwe/place"})
+        found = text_trees(
+            [at(REPO), at(place)], REPO, (None, None), files, federate=True
+        )
+        assert found == [REPO, place]
+
+    def test_the_outermost_tree_that_holds_the_file_wins(self) -> None:
+        trees = [REPO / "src" / "a", REPO / "src", REPO / "docs"]
+        path = REPO / "src" / "a" / "x.adoc"
+        assert text_tree(trees, path, REPO) == REPO / "src"
+
+    def test_a_tree_that_is_the_file_holds_it(self) -> None:
+        path = REPO / "x.adoc"
+        assert text_tree([path], path, REPO) == path
+
+    def test_a_file_in_none_of_them_stays_in_the_root(self) -> None:
+        assert text_tree([REPO / "docs"], REPO / "x.adoc", REPO) == REPO
+        assert text_tree([], REPO / "x.adoc", REPO) == REPO
 
 
 class TestIndexesFor:

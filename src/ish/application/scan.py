@@ -6,7 +6,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import cast
 
-from ish.application.files import Files, is_link
+from ish.application.files import Confined, Files, is_link
 from ish.application.globs import SourceGlobs, glob_pattern
 from ish.application.ports.parser import (
     BinaryParser,
@@ -64,10 +64,14 @@ class Scan:
         encodings: Sequence[str] = (),
         files: Files | None = None,
         sources: Sequence[SourceGlobs] = (),
+        includes: Confined | None = None,
     ) -> None:
         # Where each file is read from: the disk, or the source a tree
         # comes from.
         self._files = files or Files()
+        # What the parsers read an included file through. It keeps each
+        # file it refused, which a run counts at its end.
+        self._includes = includes
         # The encodings to try for a file that is not UTF-8. Check the
         # names here, so a misspelled one stops the run before the walk.
         check_encodings(encodings)
@@ -140,6 +144,7 @@ class Scan:
                 chunks.extend(parsed)
 
         self._report_skipped()
+        self.report_refused()
         log.info("Scan complete: extracted %d chunks", len(chunks))
         return chunks
 
@@ -161,6 +166,26 @@ class Scan:
                 len(paths),
                 label,
             )
+
+    def report_refused(self) -> None:
+        """Say how many includes lead out of the tree, and name the setting.
+
+        Call it once at the end of a run, because each document of a tree
+        can include one shared file. Name the files at INFO, and start
+        the count again.
+        """
+        if self._includes is None or not self._includes.refused:
+            return
+        refused = sorted(self._includes.refused)
+        self._includes.refused.clear()
+        for path in refused:
+            log.info("The include of %s stays as written", path)
+        log.warning(
+            "%d included path(s) lead out of the tree, so each include stays "
+            "as written. If the file exists, add its folder to the 'sources' "
+            "option, and the next refresh reads it. Run with -v to name them.",
+            len(refused),
+        )
 
     def accepts(self, path: Path) -> bool:
         """Return True when this scan would index *path*.
@@ -260,6 +285,8 @@ class Scan:
         log.debug("Parsing %s", path)
         parser = self._by_suffix[path.suffix]
         binary = is_binary(parser)
+        if self._includes is not None:
+            self._includes.left = False
         try:
             raw = self._files.read_bytes(path)
             source = "" if binary else decode(raw, self._encodings)
@@ -280,6 +307,30 @@ class Scan:
             self._unreadable.append(path)
             log.info("Cannot parse %s now: %s", path, exc)
             return None
+
+    def parsed_stamp(self, stamp: FileStamp) -> FileStamp:
+        """Return the stamp to store for the file parsed last, found at *stamp*.
+
+        The text of a file whose include leads out of the tree depends on
+        the ``sources`` option. Add the mark of what the include could
+        read, so a change of that option makes this file stale and no
+        other file.
+        """
+        if self._includes is None or not self._includes.left:
+            return stamp
+        return stamp.marked(self._includes.mark)
+
+    def fresh(self, stored: FileStamp | None, stamp: FileStamp) -> bool:
+        """Return True when *stored* describes a file whose stamp is *stamp* now.
+
+        A stored stamp with a mark is fresh while the mark is the mark of
+        this run.
+        """
+        if stored == stamp:
+            return True
+        return self._includes is not None and stored == stamp.marked(
+            self._includes.mark
+        )
 
     def slow(self, path: Path) -> bool:
         """Return True when a parse of *path* can take many seconds.
