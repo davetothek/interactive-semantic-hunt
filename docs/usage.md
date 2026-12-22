@@ -1284,8 +1284,17 @@ The rail on the left holds three places:
   that is gone. The pill follows a refresh of a server while any view
   shows. The switch Keep current adds the tree to `serve_trees`, or
   removes it, and starts an installed service again, which reads
-  `serve_trees` as it starts. The menu of a row opens the tree,
-  refreshes its index, or forgets a tree opened before. Add a tree
+  `serve_trees` as it starts. A row of a tree that is not open shows an
+  Open button. The menu of a row opens the tree, refreshes its index, or
+  removes the tree from the list. The tree that is open stays in the
+  list, marked open, until another tree opens. A tree with an index of
+  its own also offers Delete the index. It asks first, and names the tree
+  and the chunks of that index. It removes the index of that tree alone,
+  never an index below it. It refuses while `ish serve` keeps the tree,
+  because the server would build the index again. The window remembers a
+  tree only when it has an index of its own, or when you open or build it
+  in the window. A folder that only holds indexed trees, such as a home
+  directory, shows while it is open and is not remembered. Add a tree
   opens another tree of this machine: type its path, or choose it in the
   folder picker of the system. A last row signs this machine in to the
   server that `remote` names, or out of it.

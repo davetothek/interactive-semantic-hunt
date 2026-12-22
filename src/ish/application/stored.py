@@ -224,6 +224,30 @@ def forget_index(catalog: IndexCatalog, path: Path) -> dict[Path, list[Path]]:
     )
     if not entries:
         raise LookupError(f"No stored index describes {resolved} or a tree under it.")
+    return _remove(catalog, entries)
+
+
+def forget_own_index(catalog: IndexCatalog, path: Path) -> dict[Path, list[Path]]:
+    """Remove the stored index of the tree at *path* alone.
+
+    Leave every index of a tree below *path*, and every index above it.
+    A home directory holds the trees of the user, and an index below it
+    is not the index of the home directory. Return the files removed,
+    by tree. Raise ``LookupError`` when no index describes the tree
+    itself. Leave the vectors where they are, as ``forget_index()``
+    does.
+    """
+    resolved = path.resolve()
+    entries = [e for e in catalog.entries() if e.tree == resolved]
+    if not entries:
+        raise LookupError(f"No stored index describes {resolved} itself.")
+    return _remove(catalog, entries)
+
+
+def _remove(
+    catalog: IndexCatalog, entries: Sequence[IndexEntry]
+) -> dict[Path, list[Path]]:
+    """Remove the index of each of *entries*. Return the files removed, by tree."""
     removed: dict[Path, list[Path]] = {}
     for entry in entries:
         removed[entry.tree] = catalog.forget(entry)

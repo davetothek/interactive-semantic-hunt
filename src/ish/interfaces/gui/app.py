@@ -195,13 +195,16 @@ class Window:
         # One switch of the tree at a time, and the tree asked for last.
         # A switch waits for the refresh of the tree it leaves, and a
         # second switch in that wait closed a session under its refresh.
-        self._switching = asyncio.Lock()
+        self.switching = asyncio.Lock()
         self._wanted: Path | None = None
         # The types and labels come on a thread of their own, so they
         # never wait behind an index run.
         self.lister = DaemonWorker("ish-gui-filters")
         # The sources whose Open still reads, so a second Open of one waits.
         self._opening: set[Chunk] = set()
+        # The element that stays for as long as the page does. It exists
+        # once the page is built.
+        self.anchor: Any = None
         # Whether the stored index is readable, and whether it is up to date.
         self.stored = False
         self._ready = False
@@ -249,9 +252,19 @@ class Window:
         # never holds the window.
         self._copy_text = copy_text or clipboard.copy
         self._copier = DaemonWorker("ish-gui-copy")
-        self.trees = [t for t in self.state.trees if t != str(session.path)]
-        self.trees.insert(0, str(session.path))
+        # The tree of the start is remembered only when it has an index of
+        # its own. A folder with none, such as a home directory that holds
+        # indexed trees, shows while it is open and stays out of the state.
+        # An entry that the state holds stays, so a person can remove it.
+        self.trees = list(self.state.trees)
+        if session.has_own_index():
+            self.trees = [str(session.path)] + [
+                t for t in self.trees if t != str(session.path)
+            ]
         del self.trees[RECENT_TREES:]
+        # What the status line says while a switch opens a tree, and what
+        # it said before.
+        self._switch_text = self._text_before_switch = ""
         self._filter_fields: list[Any] = []
         self.search_view = SearchView(self, debounce=delay / 1000)
         self.chat_view = ChatView(self)
@@ -300,6 +313,10 @@ class Window:
         self.show_code_style(self.code_style)
         self._dark = ui.dark_mode(theme.dark_of(self.mode, self.desktop_dark))
         ui.query(".nicegui-content").classes("p-0")
+        # An element that no view draws again. A handler that awaits, and
+        # then draws, runs in its slot: the element that took the click
+        # can be gone by then.
+        self.anchor = ui.element()
         with ui.row().classes("w-full no-wrap gap-0 ish-main"):
             with (
                 ui.column()
@@ -714,6 +731,10 @@ class Window:
             return
         if self._launcher_at(self.session.path).exists():
             return
+        # A launcher opens its folder at each start. A folder with no
+        # index of its own would show an empty tree each time.
+        if not self.session.has_own_index():
+            return
         self._launcher_offered = True
         self.remember()
         with ui.dialog() as dialog, ui.card():
@@ -844,15 +865,34 @@ class Window:
         for another tree, so the tree asked for last is the one the
         window shows.
         """
-        tree = tree.resolve()
-        if not tree.is_dir():
-            ui.notify(f"{tree} is no folder.", type="warning")
-            return
-        self._wanted = tree
-        async with self._switching:
-            if self._wanted != tree:
+        # The click came from an element that the switch deletes, such as
+        # a row of Trees. Run in the slot of the anchor, which stays.
+        with self.anchor:
+            tree = tree.resolve()
+            if not tree.is_dir():
+                ui.notify(f"{tree} is no folder.", type="warning")
                 return
-            await self._switch_to(tree)
+            self._wanted = tree
+            if tree != self.session.path:
+                self._announce_opening(tree)
+            async with self.switching:
+                if self._wanted != tree:
+                    # A later switch has shown its own text.
+                    return
+                await self._switch_to(tree)
+
+    def _announce_opening(self, tree: Path) -> None:
+        """Say at once that the window opens *tree*.
+
+        A switch opens the new index first and waits for the refresh of
+        the old tree to stop, so the screen would show nothing for as
+        long as either takes. Keep the text from before the first
+        announcement, so a switch that fails can show it again.
+        """
+        if self.status.text != self._switch_text:
+            self._text_before_switch = self.status.text
+        self._switch_text = f"Opening {tree.name or tree}..."
+        self.status.set_text(self._switch_text)
 
     async def _switch_to(self, tree: Path) -> None:
         """Open *tree* in place of the tree open now. Hold the lock of a switch."""
@@ -865,6 +905,10 @@ class Window:
         try:
             session = await self.indexer.submit(loop, self._open_session, tree)
         except Exception as exc:
+            # Put the text back first: a notice that fails must not keep
+            # "Opening NAME..." on the screen.
+            if self.status.text == self._switch_text:
+                self.status.set_text(self._text_before_switch)
             ui.notify(f"Cannot open {tree}: {exc}", type="negative", multi_line=True)
             return
         await self.trees_view.stop_refresh()
@@ -875,14 +919,29 @@ class Window:
         self.remember()
         self._show_remote()
         ui.page_title(f"ish — {tree.name}")
-        self._ready = self.stored = self.listed = False
-        self.note = None
-        self._forget_views(tree=True)
-        self.status.set_text("Opening the index...")
+        self._reset_views()
         if self.remote_on:
             self.set_remote(False)
         await self.load_filters()
         await self.open_index()
+
+    def _reset_views(self) -> None:
+        """Tell each view that the open tree changed, and wait for its index."""
+        self._ready = self.stored = self.listed = False
+        self.note = None
+        self._forget_views(tree=True)
+        self.status.set_text("Opening the index...")
+
+    async def show_tree_again(self) -> None:
+        """Read the index of the open tree again, and show it.
+
+        Run in the slot of the anchor, because the action that asked for
+        this can delete the element that holds its own slot.
+        """
+        with self.anchor:
+            self._reset_views()
+            await self.load_filters()
+            await self.open_index()
 
     # ------------------------------------------------------------------
     # The command palette
@@ -1269,6 +1328,19 @@ class Window:
         with self.fresh:
             ui.icon("circle").classes(f"ish-dot ish-level-{fresh.level}")
             ui.label(fresh.label).classes("ish-pill-text").mark("fresh-label")
+
+    def remember_tree(self, tree: Path) -> None:
+        """Put *tree* first in the trees opened last, and remember it.
+
+        The window calls this when the person builds an index. A tree
+        that the list holds already keeps its place, and nothing changes.
+        """
+        if str(tree) in self.trees:
+            return
+        self.trees = [str(tree), *[t for t in self.trees if t != str(tree)]]
+        del self.trees[RECENT_TREES:]
+        self.remember()
+        self._show_places()
 
     def forget_tree(self, tree: Path) -> None:
         """Drop *tree* from the trees opened last, and remember it."""

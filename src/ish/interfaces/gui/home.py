@@ -7,6 +7,7 @@ reaches into another view: what two views do together goes through a
 method of the home.
 """
 
+import asyncio
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
@@ -68,7 +69,8 @@ class Home(Protocol):
     session: "Ish"
     config_path: Path
     native: bool
-    # The trees opened last, newest first. The first is the one open now.
+    # The trees opened last, newest first. The open tree is among them
+    # once it has an index of its own, or when the person opens or builds it.
     trees: list[str]
     # The session of the server, set while ``remote_on`` holds. A view
     # calls what ``Session`` leaves out: the host, the search, and a tool.
@@ -86,6 +88,13 @@ class Home(Protocol):
     # The text of a partial answer, which each local search shows.
     note: str | None
     indexer: DaemonWorker
+    # An element that stays for as long as the page. A handler that
+    # awaits, then draws, runs `with home.anchor:`, so the slot it draws
+    # in survives the redraw of the element that took the click.
+    anchor: Any
+    # The lock of a switch of trees. Hold it while a call depends on which
+    # tree is open, such as the delete of an index.
+    switching: asyncio.Lock
     lister: DaemonWorker
     # The types and labels chosen in the filters, of the side shown.
     types: list[str]
@@ -154,6 +163,14 @@ class Home(Protocol):
 
     def forget_tree(self, tree: Path) -> None:
         """Drop *tree* from the trees opened last."""
+        ...
+
+    def remember_tree(self, tree: Path) -> None:
+        """Put *tree* first in the trees opened last, unless the list holds it."""
+        ...
+
+    async def show_tree_again(self) -> None:
+        """Read the index of the open tree again, and show it."""
         ...
 
     def show_option(self, name: str, value: Any) -> None:

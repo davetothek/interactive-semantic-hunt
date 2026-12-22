@@ -17,6 +17,7 @@ from ish.application.stored import (
     covered_by,
     covering,
     forget_index,
+    forget_own_index,
     indexes_for,
     sources_beside,
     stored_trees,
@@ -102,6 +103,35 @@ class TestForget:
         with caplog.at_level(logging.INFO, logger="ish.application.stored"):
             forget_index(catalog, REPO / "alone")
         assert not any("--sweep" in r.getMessage() for r in caplog.records)
+
+
+class TestForgetOwnIndex:
+    """The index of the tree itself goes. An index below it stays."""
+
+    def test_the_index_of_a_child_stays(self) -> None:
+        parent = IndexEntry(tree=REPO, path=Path("/tmp/idx/repo.db"))
+        catalog = FakeCatalog(parent, entry("one"))
+        removed = forget_own_index(catalog, REPO)
+        assert list(removed) == [REPO]
+        assert catalog.forgotten == [parent]
+
+    def test_the_index_of_the_parent_stays(self) -> None:
+        parent = IndexEntry(tree=REPO, path=Path("/tmp/idx/repo.db"))
+        catalog = FakeCatalog(parent, entry("one"))
+        assert list(forget_own_index(catalog, REPO / "one")) == [REPO / "one"]
+        assert parent not in catalog.forgotten
+
+    def test_a_tree_with_only_indexes_below_it_is_an_error(self) -> None:
+        catalog = FakeCatalog(entry("one"))
+        with pytest.raises(LookupError, match="itself"):
+            forget_own_index(catalog, REPO)
+        assert catalog.forgotten == []
+
+    def test_the_log_names_the_vectors_that_stay(self, caplog) -> None:
+        catalog = FakeCatalog(entry("one"))
+        with caplog.at_level(logging.INFO, logger="ish.application.stored"):
+            forget_own_index(catalog, REPO / "one")
+        assert any("--sweep" in r.getMessage() for r in caplog.records)
 
 
 class TestSweep:

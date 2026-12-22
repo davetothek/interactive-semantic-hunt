@@ -16,6 +16,15 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   least 280 pixels, and a panel shrinks below its least width in a window too
   narrow for all three. `gui_chat_list_width` and `gui_chat_sources_width` keep
   the widths in the config file.
+- The menu of each row of Trees offers Remove from the list, the open
+  tree included. A tree with an index of its own also offers Delete the
+  index. The window asks first, names the tree and its chunks, and
+  removes the index of that tree alone. It refuses while `ish serve`
+  keeps the tree.
+- Each row of Trees whose tree is not open shows an Open button, so a
+  click opens the tree with no menu. The status line says "Opening NAME..."
+  at once, and a failed switch shows the text from before. A row wraps
+  at a narrow window width.
 
 ### Changed
 
@@ -80,6 +89,18 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   earlier run read through a junction. To drop them, run
   `ish --forget PATH`, then `ish index PATH`. In a git repository, the
   vectors stay.
+- `ish gui` started in a folder with no index of its own, such as a home
+  directory that holds indexed trees, no longer writes the folder to the
+  state of the window. The row of such a tree says that its chunks come
+  from other trees. The window offers no launcher for it.
+- Opening another tree from the name, the Open button, or the menu of a
+  row of Trees no longer leaves the window at "Opening the index..." with
+  a search that finds nothing. A delete of the index of the open tree
+  during its refresh ended the same way. A switch that fails puts back
+  the text of the status line before it says why.
+- The Trees view and `ish --forget` work for a folder whose name holds
+  `#`, `?`, or `%`. They failed with "no such table: chunks", and could
+  leave an empty file in the index directory.
 
 ## 0.23.0 - 2026-12-22
 
