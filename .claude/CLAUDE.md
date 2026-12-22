@@ -352,6 +352,19 @@ something broke. This is that record, so a rule is never argued from taste.
   in 0.35 s at 258 and 303 MB. The Office file of the Apache POI test data
   with the most text gives 2.3 million characters. Hence a bound of
   128 Mi characters in `Rendering`.
+- A deck of 121 KB that names one slide 2,000 times took more than 4 GB,
+  and a deck of 30,000 slides ran past 60 s, because each lookup of a part
+  walked the entries. With the parts counted and found in one lookup:
+  1.5 s and 411 MB, and 1.4 s and 99 MB. A Word part of 60 MB of
+  `<a b=""/>` packs to 123 KB, and its tree took 2.5 GB. Of the 607 Office
+  files of the Apache POI test data, none reads one part twice. The parts
+  read of one file hold at most 15 MB, and at most 32 times the file. The
+  largest tree has 1 million tags and attributes. Hence `Package` and
+  `MAX_NODES`.
+- Of 60,000 damaged copies of three small Office files, about 18,000 raised
+  an error of zlib, and a few an error of zipfile, of zstd, or of a name
+  that is not UTF-8. Hence one `ParseError` that names the part, for each
+  error of a codec.
 
 - One fence pattern served Markdown and AsciiDoc, so a `----` thematic
   break or a `====` heading underline opened a code block in Markdown

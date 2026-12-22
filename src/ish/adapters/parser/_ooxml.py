@@ -4,10 +4,11 @@ A package is a zip file of XML parts, joined by relationship parts. The
 Office parsers read it with the standard library.
 
 A zip entry can declare a false size, so a part is read only up to
-``MAX_PART_BYTES``. No Office part declares a document type, and the
-entities of a document type are how a small file expands into a large
-one, so a part that declares one is refused. Expat also limits the
-expansion of entities.
+``MAX_PART_BYTES``. A small file can name one part thousands of times, so
+``Package`` counts what all its parts hold. No Office part declares a
+document type, and the entities of a document type are how a small file
+expands into a large one, so a part that declares one is refused. Expat
+also limits the expansion of entities.
 
 A file of slides or sheets has no lines. Each parser writes its file as
 text, chunk by chunk, and ``Rendering`` gives each chunk the next lines
@@ -20,6 +21,7 @@ import posixpath
 import zipfile
 from collections.abc import Iterator, Sequence
 from pathlib import Path
+from typing import IO, Literal
 from xml.etree import ElementTree
 
 from ish.application.ports.parser import ParseError
@@ -28,6 +30,26 @@ from ish.domain.location import Location
 
 MAX_PART_BYTES = 64 * 1024 * 1024
 """The most bytes read from one part. A larger part fails the file."""
+
+MAX_NODES = 8 * 1024 * 1024
+"""The most tags and attributes of a part that is read as one tree.
+
+A tag of 4 bytes takes about 100 bytes in the tree, and a tag with an
+attribute 350, so a part of 64 MB can take 2.5 GB. The Word file with the
+most in the test data of Apache POI has 1 million, 13 bytes for each. At
+that rate a part of the largest size has 5 million.
+"""
+
+MAX_PACKAGE_BYTES = 256 * 1024 * 1024
+MAX_RATIO = 128
+"""The most bytes read from all parts of one file.
+
+The limit is ``MAX_RATIO`` times the size of the file, and never less than
+``MAX_PACKAGE_BYTES``. A part that is read twice counts twice. XML packs
+well, and deflate can pack zeros at 1,000 to 1. The parts that a parser
+reads of a file in the test data of Apache POI hold at most 15 MB, and at
+most 32 times the size of the file.
+"""
 
 MAX_TEXT_CHARS = 2 * MAX_PART_BYTES
 """The most characters the chunks of one file may hold together.
@@ -61,11 +83,60 @@ def read_file(path: Path) -> bytes:
         raise ParseError(f"Cannot read {path}: {exc}") from exc
 
 
-def open_package(data: bytes) -> zipfile.ZipFile:
+class Package(zipfile.ZipFile):
+    """A package that finds each part by its name and counts what it reads."""
+
+    def __init__(self, data: bytes) -> None:
+        super().__init__(io.BytesIO(data))
+        self._most = max(MAX_PACKAGE_BYTES, MAX_RATIO * len(data))
+        self._read = 0
+        self._folded: dict[str, str] = {}
+        for entry in self.namelist():
+            self._folded.setdefault(_fold(entry), entry)
+
+    def open(
+        self,
+        name: str | zipfile.ZipInfo,
+        mode: Literal["r", "w"] = "r",
+        pwd: bytes | None = None,
+        *,
+        force_zip64: bool = False,
+    ) -> IO[bytes]:
+        """Open the part *name*, or raise ``KeyError`` when there is none.
+
+        Some writers name an entry with backslashes, or in another case.
+        Match such an entry when no entry has the exact name. Raise
+        ``ParseError`` when the parts read then hold too much.
+
+        ``ZipExtFile`` returns no byte past the size that the entry
+        declares, so that size counts, up to the most that is read.
+        """
+        info = name if isinstance(name, zipfile.ZipInfo) else self._info(name)
+        self._read += min(info.file_size, MAX_PART_BYTES)
+        if self._read > self._most:
+            raise ParseError(
+                f"The parts of the file hold more than {self._most} bytes together. "
+                "A part that the file names twice counts twice."
+            )
+        return super().open(info, mode, pwd, force_zip64=force_zip64)
+
+    def _info(self, name: str) -> zipfile.ZipInfo:
+        try:
+            return self.getinfo(name)
+        except KeyError:
+            return self.getinfo(self._folded[_fold(name)])
+
+
+def _fold(entry: str) -> str:
+    """Return the one spelling of an entry that every writer agrees on."""
+    return entry.replace("\\", "/").lower()
+
+
+def open_package(data: bytes) -> Package:
     """Open *data* as a package, or raise ``ParseError``."""
     try:
-        return zipfile.ZipFile(io.BytesIO(data))
-    except zipfile.BadZipFile as exc:
+        return Package(data)
+    except (zipfile.BadZipFile, NotImplementedError, ValueError) as exc:
         raise ParseError(
             "The file is not an Office Open XML package. "
             "An encrypted Office file is not one either."
@@ -78,13 +149,14 @@ def read_part(package: zipfile.ZipFile, name: str) -> bytes | None:
     Raise ``ParseError`` for a part larger than ``MAX_PART_BYTES``, for a
     part that declares a document type, and for a part that cannot be read.
     """
-    found = _entry(package, name)
-    if found is None:
-        return None
     try:
-        with package.open(found) as stream:
+        with package.open(name) as stream:
             data = stream.read(MAX_PART_BYTES + 1)
-    except (zipfile.BadZipFile, OSError, RuntimeError, ValueError) as exc:
+    except KeyError:
+        return None
+    except ParseError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - each codec of zipfile has its own error
         raise ParseError(f"Cannot read the part {name}: {exc}") from exc
     if len(data) > MAX_PART_BYTES:
         raise ParseError(
@@ -95,26 +167,19 @@ def read_part(package: zipfile.ZipFile, name: str) -> bytes | None:
     return data
 
 
-def _entry(package: zipfile.ZipFile, name: str) -> str | None:
-    """Return the zip entry of the part *name*, or None.
-
-    Some writers name an entry with backslashes, or in another case.
-    Match such an entry when no entry has the exact name.
-    """
-    names = package.namelist()
-    if name in names:
-        return name
-    wanted = name.lower()
-    return next(
-        (entry for entry in names if entry.replace("\\", "/").lower() == wanted), None
-    )
-
-
 def parse_part(package: zipfile.ZipFile, name: str) -> ElementTree.Element | None:
-    """Return the root element of the part *name*, or None when there is none."""
+    """Return the root element of the part *name*, or None when there is none.
+
+    Raise ``ParseError`` for a part that is not XML, and for one of more than
+    ``MAX_NODES`` tags and attributes.
+    """
     data = read_part(package, name)
     if data is None:
         return None
+    if data.count(b"<") + data.count(b"=") > MAX_NODES:
+        raise ParseError(
+            f"The part {name} holds more than {MAX_NODES} elements and attributes."
+        )
     try:
         return ElementTree.fromstring(data)
     except ElementTree.ParseError as exc:

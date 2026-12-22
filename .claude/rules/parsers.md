@@ -115,7 +115,10 @@ The `add-language` skill walks through it.
 - `_ooxml.py` reads an Office package for `docx.py`, `pptx.py`, and
   `xlsx.py`, with the standard library. Read each part through
   `read_part()`, which stops at `MAX_PART_BYTES` and refuses a document
-  type. A chunk of an Office file sets `place`. `Rendering` gives it the
+  type. `Package` finds a part in one lookup, and counts the bytes of
+  every part it reads, up to `MAX_RATIO` times the file and never below
+  `MAX_PACKAGE_BYTES`. `parse_part()` refuses a part of more than
+  `MAX_NODES` tags and attributes. A chunk of an Office file sets `place`. `Rendering` gives it the
   next lines of the text its parser writes, so its lines are unique in
   the file and match its text.
 - `docx.py` divides at each heading, by the outline level of the style or

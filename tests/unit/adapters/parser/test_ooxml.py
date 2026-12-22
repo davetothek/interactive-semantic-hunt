@@ -86,6 +86,70 @@ class TestReadingAPart:
         with pytest.raises(ParseError, match="Cannot read the part a.xml"):
             read_part(damaged, "a.xml")
 
+    def test_data_that_does_not_decompress_fails(self) -> None:
+        data = bytearray(package({"a.xml": "<a>" + "x" * 64 + "</a>"}))
+        # The first byte of the data names a kind of block that deflate lacks.
+        data[30 + len("a.xml")] = 0x07
+        with pytest.raises(ParseError, match="Cannot read the part a.xml"):
+            read_part(open_package(bytes(data)), "a.xml")
+
+    def test_an_entry_of_an_unknown_version_of_zip_fails(self) -> None:
+        data = bytearray(package({"a.xml": "<a/>"}))
+        data[data.index(b"PK\x01\x02") + 6] = 0xFA
+        with pytest.raises(ParseError, match="not an Office Open XML package"):
+            open_package(bytes(data))
+
+    def test_an_entry_name_that_does_not_decode_fails(self) -> None:
+        data = bytearray(package({"a.xml": "<a/>"}))
+        entry = data.index(b"PK\x01\x02")
+        # Bit 11 of the flags says that the name is UTF-8.
+        data[entry + 9] |= 0x08
+        data[entry + 46] = 0x97
+        with pytest.raises(ParseError, match="not an Office Open XML package"):
+            open_package(bytes(data))
+
+
+class TestWhatOnePackageMayCost:
+    """Verify the parts read from one package stop at a limit together.
+
+    A small file can name one large part thousands of times, or hold
+    thousands of large parts, each within the limit of one part.
+    """
+
+    def test_a_part_read_many_times_counts_each_time(self, monkeypatch) -> None:
+        monkeypatch.setattr(_ooxml, "MAX_PACKAGE_BYTES", 25)
+        monkeypatch.setattr(_ooxml, "MAX_RATIO", 0)
+        found = opened({"a.xml": "<a>12345</a>"})
+        assert read_part(found, "a.xml") == read_part(found, "a.xml")
+        with pytest.raises(ParseError, match="The parts of the file hold more than"):
+            read_part(found, "a.xml")
+
+    def test_a_large_file_may_hold_more(self, monkeypatch) -> None:
+        """The limit grows with the file, so no real workbook meets it."""
+        monkeypatch.setattr(_ooxml, "MAX_PACKAGE_BYTES", 0)
+        found = opened({"a.xml": "<a>" + "x" * 1_000 + "</a>"})
+        assert len(read_part(found, "a.xml") or b"") == 1_007
+
+    @pytest.mark.parametrize("xml", ["<a><b/><b/></a>", '<a c="1" d="2" e="3"/>'])
+    def test_a_tree_of_too_many_nodes_fails(self, monkeypatch, xml: str) -> None:
+        """An element of 4 bytes takes 95 bytes of memory, an attribute more."""
+        monkeypatch.setattr(_ooxml, "MAX_NODES", 3)
+        assert parse_part(opened({"a.xml": "<a><b/></a>"}), "a.xml") is not None
+        with pytest.raises(ParseError, match="more than 3 elements and attributes"):
+            parse_part(opened({"a.xml": xml}), "a.xml")
+
+    def test_a_part_is_found_without_a_walk_of_the_entries(self, monkeypatch) -> None:
+        """A deck of 30,000 slides looks for 30,000 parts that it lacks."""
+        found = opened({"A.xml": "<a/>", "b.xml": "<b/>"})
+
+        def refuse(package: zipfile.ZipFile) -> list[str]:
+            raise AssertionError("each lookup walks the entries")
+
+        monkeypatch.setattr(zipfile.ZipFile, "namelist", refuse)
+        assert read_part(found, "a.xml") == b"<a/>"
+        assert read_part(found, "b.xml") == b"<b/>"
+        assert read_part(found, "c.xml") is None
+
 
 class TestIteratingAPart:
     """Verify a large part is read one element at a time."""
