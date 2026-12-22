@@ -107,6 +107,11 @@ watch can end at zero while a check is cancelled. Never merge over a
 red check. Rerun a job that GitHub cancelled with no step run. When `main` moved, rebase the next branch
 and push it with `--force-with-lease`. Then wait for CI again.
 
+`platforms (macos-15)` is the one exception while issue #397 is open. Do
+not wait for it, and do not rerun it. Merge when each other check reads
+`pass` or `skipping`. When a step of that job ran and failed, name the
+failure in your report to the user.
+
 ## 8. Report to the user
 
 One short paragraph for each pull request: what changed for a user, the
