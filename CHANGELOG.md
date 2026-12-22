@@ -271,6 +271,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - A tree with more than about 1,000 nested directories no longer stops an
   index run. On Python 3.12 and 3.13, neither does a directory that lists
   its names and lets nobody enter.
+- A YAML or JSON file with a date, a number, or a flag that its type does
+  not accept, such as `2024-13-45`, gives its chunks. A YAML file whose
+  aliases multiply no longer takes the memory of the machine. ish reports
+  it as a file that does not parse.
 
 ## 0.23.0 - 2026-12-22
 

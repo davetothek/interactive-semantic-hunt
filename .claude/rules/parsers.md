@@ -55,6 +55,9 @@ The `add-language` skill walks through it.
 - `_structured.py` reads YAML and JSON for `yaml.py` and `json.py`. Split a
   document at the first list of things it holds. Do not split an entry's own
   fields.
+  It converts no number, date, or flag, because only a text names a
+  document. It counts what the aliases repeat before anything follows
+  them, and more than `MAX_REPEATED` values are a `ParseError`.
 - `_sections.py` holds the section walk that `markdown.py` and `asciidoc/`
   share. A section runs to the next heading. The symbol is the heading path. Skip
   fenced blocks. Each language passes its own fence: in Markdown only
