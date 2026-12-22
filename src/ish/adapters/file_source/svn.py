@@ -10,12 +10,14 @@ fails at once rather than waiting on a prompt nobody sees.
 """
 
 import logging
+import re
 import subprocess
 import xml.etree.ElementTree as ET
 from collections.abc import Callable, Mapping, Sequence
 from urllib.parse import quote, unquote
 
 from ish import programs
+from ish.adapters.file_source._words import is_name, shown_url, words_of
 from ish.application.ports.file_source import FileSourceError
 from ish.domain.stamp import FileStamp
 
@@ -28,6 +30,9 @@ READ_SECONDS = 300
 
 # The codes of a path the revision does not hold.
 _NOT_FOUND = ("W160013", "E160013", "E200009", "W200009")
+
+# A revision or a size. The index holds an integer of 64 bits.
+_NUMBER = re.compile(r"[0-9]{1,18}")
 
 Run = Callable[[Sequence[str], float], subprocess.CompletedProcess[bytes]]
 
@@ -44,6 +49,8 @@ class SvnSource:
         self, url: str, revision: str = "", *, command: str = "svn", run: Run = _run
     ) -> None:
         self._url = url.rstrip("/")
+        # The address in a message.
+        self._shown = shown_url(self._url)
         # A revision number, HEAD, or a date in braces. HEAD follows the
         # newest commit.
         self._revision = revision or "HEAD"
@@ -55,8 +62,8 @@ class SvnSource:
 
     @property
     def url(self) -> str:
-        """Return the URL of the tree."""
-        return self._url
+        """Return the URL of the tree, with no user name, for a message."""
+        return self._shown
 
     def listing(self) -> Mapping[str, FileStamp]:
         """Return each file with the revision that last changed it and its size."""
@@ -64,21 +71,36 @@ class SvnSource:
         links = self._links(revision, canonical)
         found: dict[str, FileStamp] = {}
         root = self._xml("list", "-R", "--xml", f"{self._url}@{revision}")
+        if root.find("list") is None:
+            raise FileSourceError(f"svn listed no tree at {self._shown}")
         for entry in root.iter("entry"):
-            if entry.get("kind") != "file" or entry.findtext("name") in links:
-                continue
+            kind = entry.get("kind")
+            if kind not in ("file", "dir"):
+                raise FileSourceError(
+                    f"svn listed an entry of {self._shown} that is no file or folder"
+                )
             name = entry.findtext("name")
+            if kind == "dir" or name in links:
+                continue
             commit = entry.find("commit")
             if not name or commit is None:
                 raise FileSourceError(
-                    f"svn listed an entry of {self._url} with no name or commit"
+                    f"svn listed an entry of {self._shown} with no name or commit"
                 )
-            found[name] = FileStamp(
-                mtime_ns=int(commit.get("revision", "0")),
-                size=int(entry.findtext("size") or 0),
-            )
+            changed = commit.get("revision", "0")
+            size = entry.findtext("size") or "0"
+            if (
+                name in found
+                or not all(is_name(part) for part in name.split("/"))
+                or not _NUMBER.fullmatch(changed)
+                or not _NUMBER.fullmatch(size)
+            ):
+                raise FileSourceError(
+                    f"svn listed a damaged entry of {self._shown}: {words_of(name)}"
+                )
+            found[name] = FileStamp(mtime_ns=int(changed), size=int(size))
         self._settled = revision
-        log.info("Listed %d files of %s at r%s", len(found), self._url, revision)
+        log.info("Listed %d files of %s at r%s", len(found), self._shown, revision)
         return found
 
     def read(self, path: str, stamp: FileStamp | None = None) -> bytes:
@@ -90,14 +112,18 @@ class SvnSource:
         tree is found as well.
         """
         revision = self._settled or self._revision
-        target = f"{self._url}/{quote(path)}@{revision}"
+        place = f"{quote(path)}@{revision}"
         back = ["-r", str(stamp.mtime_ns)] if stamp is not None else []
-        done = self._svn("cat", *back, target, timeout=READ_SECONDS)
+        done = self._svn("cat", *back, f"{self._url}/{place}", timeout=READ_SECONDS)
         if done.returncode != 0:
             error = done.stderr.decode("utf-8", "replace").strip()
             if any(code in error for code in _NOT_FOUND):
-                raise FileNotFoundError(f"{target} is not in the repository")
-            raise FileSourceError(f"svn cannot read {target}: {error}")
+                raise FileNotFoundError(
+                    f"{self._shown}/{place} is not in the repository"
+                )
+            raise FileSourceError(
+                f"svn cannot read {self._shown}/{place}: {words_of(error)}"
+            )
         return done.stdout
 
     def prepare(
@@ -119,8 +145,8 @@ class SvnSource:
         root = self._xml("info", "--xml", f"{self._url}@{self._revision}")
         entry = root.find("entry")
         revision = None if entry is None else entry.get("revision")
-        if entry is None or not revision:
-            raise FileSourceError(f"svn named no revision of {self._url}")
+        if entry is None or revision is None or not _NUMBER.fullmatch(revision):
+            raise FileSourceError(f"svn named no revision of {self._shown}")
         return revision, (entry.findtext("url") or self._url).rstrip("/")
 
     def _links(self, revision: str, canonical: str) -> set[str]:
@@ -140,12 +166,17 @@ class SvnSource:
         done = self._svn(*args, timeout=LIST_SECONDS)
         if done.returncode != 0:
             error = done.stderr.decode("utf-8", "replace").strip()
-            raise FileSourceError(f"svn {args[0]} of {self._url} failed: {error}")
+            raise FileSourceError(
+                f"svn {args[0]} of {self._shown} failed: {words_of(error)}"
+            )
         try:
             return ET.fromstring(done.stdout)
-        except ET.ParseError as exc:
+        except (ET.ParseError, LookupError, ValueError) as exc:
+            # An encoding that the parser does not know raises one of the
+            # last two.
             raise FileSourceError(
-                f"svn {args[0]} of {self._url} wrote XML that does not parse: {exc}"
+                f"svn {args[0]} of {self._shown} wrote XML that does not parse: "
+                f"{words_of(str(exc))}"
             ) from exc
 
     def _svn(self, *args: str, timeout: float) -> subprocess.CompletedProcess[bytes]:
@@ -160,7 +191,7 @@ class SvnSource:
             return self._run(argv, timeout)
         except subprocess.TimeoutExpired as exc:
             raise FileSourceError(
-                f"svn {args[0]} of {self._url} took more than {timeout:.0f} s"
+                f"svn {args[0]} of {self._shown} took more than {timeout:.0f} s"
             ) from exc
         except OSError as exc:
             raise FileSourceError(f"Cannot run {self._command}: {exc}") from exc

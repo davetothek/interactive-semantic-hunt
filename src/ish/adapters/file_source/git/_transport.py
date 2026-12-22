@@ -28,6 +28,7 @@ from urllib.parse import urljoin, urlsplit
 
 from ish import programs
 from ish.adapters._http import REDIRECTS, open_without_redirects
+from ish.adapters.file_source._words import shown_url, words_of
 from ish.adapters.file_source.git import _limits as limits
 from ish.adapters.file_source.git._connections import Connections, body_of
 from ish.application.ports.file_source import FileSourceError
@@ -104,6 +105,8 @@ class HttpGit:
         opener: Opener = CONNECTIONS,
     ) -> None:
         self._url = url.rstrip("/")
+        # The address in a message.
+        self._shown = shown_url(self._url)
         self._credentials = credentials
         self._opener = opener
         self._authorization: str | None = None
@@ -128,7 +131,7 @@ class HttpGit:
             raise self._failure(path, exc) from exc
         if len(answer) > limit:
             raise limits.TooLarge(
-                f"{self._url} sent an answer of more than {limits.megabytes(limit)}, "
+                f"{self._shown} sent an answer of more than {limits.megabytes(limit)}, "
                 f"the most that ish reads of it"
             )
         return answer
@@ -151,7 +154,7 @@ class HttpGit:
         none, because a redirect can change its method or send its body
         again.
         """
-        _check(url, self._url)
+        _check(url, self._shown)
         first = url
         sent = dict(headers)
         for _request in range(MOST_REDIRECTS + 1):
@@ -163,12 +166,13 @@ class HttpGit:
                 exc.close()
                 location = exc.headers.get("Location") if body is None else None
                 if exc.code not in REDIRECTS or location is None:
+                    said = words_of(str(exc.reason))
                     raise FileSourceError(
-                        f"{_shown(url)} answered {exc.code} {exc.reason}"
+                        f"{shown_url(url)} answered {exc.code} {said}"
                     ) from exc
             url, sent = _redirected(url, location, sent)
         raise FileSourceError(
-            f"{_shown(first)} sends more than {MOST_REDIRECTS} redirects"
+            f"{shown_url(first)} sends more than {MOST_REDIRECTS} redirects"
         )
 
     def _exchange(
@@ -194,7 +198,7 @@ class HttpGit:
         found = self._credentials(self._url)
         if found is None:
             raise FileSourceError(
-                f"{self._url} asks for a sign-in, and git keeps no credential for "
+                f"{self._shown} asks for a sign-in, and git keeps no credential for "
                 f"it. Save one with git, such as through a credential helper."
             )
         user, password = found
@@ -213,15 +217,17 @@ class HttpGit:
         sent = {"User-Agent": AGENT, **headers}
         if signed and self._authorization is not None:
             sent["Authorization"] = self._authorization
-        request = urllib.request.Request(url, data=body, headers=sent)
         try:
+            request = urllib.request.Request(url, data=body, headers=sent)
             return self._opener(request, REQUEST_SECONDS, limit)
         except urllib.error.HTTPError:
             raise
         except OSError as exc:
             # RemoteDisconnected is an OSError and an HTTPException. It is
             # a lost connection, so it comes here first.
-            raise FileSourceError(f"Cannot reach {self._named(url)}: {exc}") from exc
+            raise FileSourceError(
+                f"Cannot reach {self._named(url)}: {words_of(str(exc))}"
+            ) from exc
         except http.client.HTTPException as exc:
             # An answer that breaks off raises IncompleteRead, which is no
             # OSError. Name the type alone, as its text can quote the body.
@@ -237,20 +243,22 @@ class HttpGit:
 
     def _named(self, url: str) -> str:
         """Return the repository for its own address, and the origin for another."""
-        return self._url if url.startswith(f"{self._url}/") else _place(url)
+        return self._shown if url.startswith(f"{self._url}/") else _place(url)
 
     def _failure(self, path: str, exc: urllib.error.HTTPError) -> FileSourceError:
         if exc.code == 401:
-            return FileSourceError(f"{self._url} refused the credential git keeps")
+            return FileSourceError(f"{self._shown} refused the credential git keeps")
         if exc.code == 404:
-            return FileSourceError(f"{self._url} is not a git repository")
+            return FileSourceError(f"{self._shown} is not a git repository")
         if exc.code in REDIRECTS:
-            moved = exc.headers.get("Location", "another address")
+            moved = shown_url(exc.headers.get("Location", "another address"))
             return FileSourceError(
-                f"{self._url} moved to {moved}. Name that address in the url of "
+                f"{self._shown} moved to {moved}. Name that address in the url of "
                 f"the tree."
             )
-        return FileSourceError(f"{self._url}/{path} answered {exc.code} {exc.reason}")
+        return FileSourceError(
+            f"{self._shown}/{path} answered {exc.code} {words_of(str(exc.reason))}"
+        )
 
 
 def _check(url: str, sender: str) -> None:
@@ -273,7 +281,7 @@ def _redirected(
     ``Authorization`` of *headers* only at the origin of *url*, so a token
     for one server never reaches another.
     """
-    sender = _shown(url)
+    sender = shown_url(url)
     try:
         target = urljoin(url, location)
     except ValueError as exc:
@@ -311,9 +319,4 @@ def _origin(url: str) -> tuple[str, str, int | None] | None:
 def _place(url: str) -> str:
     """Return the scheme and the host part of *url*, with no user name."""
     parts = urlsplit(url)
-    return f"{parts.scheme}://{parts.netloc.rpartition('@')[2].lower()}"
-
-
-def _shown(url: str) -> str:
-    """Return *url* with no user name, no query, and no fragment, for a message."""
-    return _place(url) + urlsplit(url).path
+    return shown_url(f"{parts.scheme}://{parts.netloc.lower()}")

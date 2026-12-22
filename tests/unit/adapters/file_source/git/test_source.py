@@ -5,6 +5,7 @@ import http.client
 import json
 import logging
 import threading
+from functools import cache
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -13,6 +14,7 @@ import pytest
 from ish.adapters.file_source.git import GitSource
 from ish.adapters.file_source.git import _limits as limits
 from ish.adapters.file_source.git import source as source_module
+from ish.adapters.file_source.git._pack import GitObject, object_id
 from ish.adapters.file_source.git._protocol import pkt
 from ish.adapters.file_source.git._transport import AGENT, HttpGit
 from ish.application.ports.file_source import FileSource, FileSourceError
@@ -20,6 +22,7 @@ from ish.domain.stamp import FileStamp
 from tests.unit.adapters.file_source.git.local_server import LocalServer, Repository
 from tests.unit.adapters.file_source.git.test_pack import pack_of_objects
 from tests.unit.adapters.file_source.git.test_transport import basic, refusal
+from tests.unit.adapters.file_source.mutations import mutations
 
 URL = "https://git.example.invalid/hw/specs.git"
 
@@ -47,6 +50,7 @@ class TestListing:
         made = opened(repository)
         assert isinstance(made, FileSource)
         assert made.url == URL
+        assert GitSource(SIGNED_URL).url == URL
 
     def test_each_file_is_listed_and_a_link_is_left_out(self, repository) -> None:
         made = opened(repository)
@@ -355,6 +359,124 @@ class TestServers:
         made._request = empty
         with pytest.raises(FileSourceError, match="sent no content for b.md"):
             made.read("b.md")
+
+    def test_a_server_that_allows_no_filter_fails_each_time(self, repository) -> None:
+        """The second call took the answer that the first call refused."""
+        made = GitSource(URL, request=LocalServer(repository, partial=False))
+        for _ in range(2):
+            with pytest.raises(FileSourceError, match="does not allow a partial clone"):
+                made.listing()
+
+    @pytest.mark.parametrize("oid", ["", "main", "a" * 39, "z" * 40, "a" * 41])
+    def test_a_branch_with_no_object_id_fails(self, repository, oid) -> None:
+        server = LocalServer(repository)
+
+        def answer(path: str, body: bytes | None, limit: int) -> bytes:
+            if body is None:
+                return server(path, body, limit)
+            return pkt(f"{oid} HEAD") + b"0000"
+
+        with pytest.raises(FileSourceError) as caught:
+            GitSource(URL, request=answer).listing()
+        assert str(caught.value) == f"{URL} sent no object id for HEAD"
+
+    @pytest.mark.parametrize("kind", [1, 4], ids=["commit", "tag"])
+    @pytest.mark.parametrize("data", [b"", b"tree", b"tree main\n", b"\xff\xfe\n"])
+    def test_a_damaged_commit_or_tag_fails(self, repository, kind, data) -> None:
+        """A first line that is not text raised a UnicodeDecodeError."""
+        oid = object_id(GitObject(kind, data))
+        pack = pack_of_objects([(kind, data)])
+        made = GitSource(URL, oid, request=_answers(repository, pack))
+        with pytest.raises(FileSourceError) as caught:
+            made.listing()
+        assert str(caught.value) == f"{URL} sent a damaged commit or tag"
+
+
+SIGNED_URL = URL.replace("https://", "https://user:secret@")
+
+
+class TestADamagedReplyFailsOneTree:
+    """A damaged reply of a server stopped every tree after its own.
+
+    A refresh goes on past an OSError alone, which a ``FileSourceError``
+    is. git names an object by the hash of its content, so a reply gives
+    the right files or that error, and never a wrong or a short listing.
+    """
+
+    FILES = {"b.md": b"# B\n", "docs/a.adoc": b"= A\n", "tools/run.sh": b"echo run\n"}
+
+    def check_error(self, exc: Exception) -> None:
+        """Verify the text of *exc* names the server, and is safe to show."""
+        said = str(exc)
+        assert "https://git.example.invalid/hw/specs.git" in said
+        assert "secret" not in said
+        assert said.isprintable()
+
+    @pytest.mark.parametrize("damaged", range(4), ids=["info", "refs", "tree", "blobs"])
+    def test_a_mutated_reply_gives_the_files_or_the_error(
+        self, repository, damaged
+    ) -> None:
+        server = LocalServer(repository)
+        replies: list[bytes] = []
+
+        def record(path: str, body: bytes | None, limit: int) -> bytes:
+            replies.append(server(path, body, limit))
+            return replies[-1]
+
+        def files_of(made: GitSource) -> dict[str, bytes]:
+            names = list(made.listing())
+            made.prepare(names)
+            return {name: made.read(name) for name in names}
+
+        assert files_of(GitSource(SIGNED_URL, request=record)) == self.FILES
+        assert len(replies) == 4
+
+        failed = 0
+        for reply in mutations(replies[damaged], 1000):
+            answers = [*replies[:damaged], reply, *replies[damaged + 1 :]]
+
+            def replay(path: str, body: bytes | None, limit: int) -> bytes:
+                # A read of a blob that did not come asks once more.
+                return answers.pop(0) if len(answers) > 1 else answers[0]  # noqa: B023
+
+            try:
+                assert files_of(GitSource(SIGNED_URL, request=replay)) == self.FILES
+            except FileSourceError as exc:
+                self.check_error(exc)
+                failed += 1
+        assert failed > 100
+
+    def test_a_mutated_batch_answer_gives_the_object_or_the_error(self, kept) -> None:
+        server = cache(LocalServer(kept))
+        lfs = LfsServer({hashlib.sha256(SLIDES).hexdigest(): SLIDES})
+        whole: list[bytes] = []
+
+        def record(url: str, body: bytes | None, headers, limit: int) -> bytes:
+            answer = lfs(url, body, headers, limit)
+            whole.append(answer)
+            return answer
+
+        made = GitSource(SIGNED_URL, request=server, send=record)
+        assert made.read("deck.pptx") == SLIDES
+
+        failed = 0
+        for reply in mutations(whole[0], 1000):
+
+            def answer(request, timeout: float, limit: int) -> bytes:
+                if request.full_url.endswith("/info/lfs/objects/batch"):
+                    return reply  # noqa: B023
+                if hashlib.sha256(SLIDES).hexdigest() in request.full_url:
+                    return SLIDES
+                raise refusal(404, "Not Found")
+
+            sender = HttpGit(SIGNED_URL, credentials=lambda _url: None, opener=answer)
+            made = GitSource(SIGNED_URL, request=server, send=sender.send)
+            try:
+                assert made.read("deck.pptx") == SLIDES
+            except FileSourceError as exc:
+                self.check_error(exc)
+                failed += 1
+        assert failed > 100
 
 
 def _packfile(pack: bytes) -> bytes:

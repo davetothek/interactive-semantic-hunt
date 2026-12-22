@@ -1,5 +1,6 @@
 """Test the pack reader against packs git writes and packs a test writes."""
 
+import contextlib
 import hashlib
 import subprocess
 import tracemalloc
@@ -20,6 +21,7 @@ from ish.adapters.file_source.git._pack import (
 )
 from ish.application.ports.file_source import FileSourceError
 from tests.unit.adapters.file_source.git.local_server import Repository
+from tests.unit.adapters.file_source.mutations import mutations
 
 OFS_DELTA, REF_DELTA = 6, 7
 
@@ -214,6 +216,34 @@ class TestBrokenPacks:
     def test_the_delta_fails(self, base, change, words) -> None:
         with pytest.raises(FileSourceError, match=words):
             apply_delta(base, change)
+
+
+class TestMutatedPacks:
+    """Verify a damaged pack or delta raises no error of another kind."""
+
+    BASE = bytes(range(256)) * 4
+
+    def test_a_mutated_pack(self) -> None:
+        change = delta(self.BASE, 12, b"\x90\x08" + b"\x04new\n")
+        first = entry(BLOB, self.BASE)
+        whole = pack_of_entries(
+            [
+                first,
+                entry(OFS_DELTA, change, distance_field(len(first))),
+                entry(REF_DELTA, change, bytes.fromhex(blob_id(self.BASE))),
+            ]
+        )
+        assert blob_id(self.BASE[:8] + b"new\n") in read_pack(whole)
+        for pack in mutations(whole, 3000):
+            with contextlib.suppress(FileSourceError):
+                read_pack(pack)
+
+    def test_a_mutated_delta(self) -> None:
+        whole = delta(self.BASE, 312, b"\xb3\x10\x01\x2c\x01" + b"\x0c" + b"x" * 12)
+        assert len(apply_delta(self.BASE, whole)) == 312
+        for change in mutations(whole, 3000):
+            with contextlib.suppress(FileSourceError):
+                apply_delta(self.BASE, change)
 
 
 def peak_of(run) -> int:

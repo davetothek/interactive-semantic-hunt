@@ -34,6 +34,13 @@ class TestLines:
         with pytest.raises(FileSourceError, match="not a pkt-line"):
             list(lines(b"zzzzdata"))
 
+    @pytest.mark.parametrize(
+        "message", [b"+00ab", b" 10 " + b"x" * 12, b"1_0_" + b"x" * 300, b"00", b"0"]
+    )
+    def test_a_length_that_only_python_reads_as_hex_fails(self, message) -> None:
+        with pytest.raises(FileSourceError, match="not a pkt-line"):
+            list(lines(message))
+
     def test_a_message_that_ends_inside_a_line_fails(self) -> None:
         with pytest.raises(FileSourceError, match="ends inside a line"):
             list(lines(b"0010short"))
@@ -125,6 +132,26 @@ class TestPackOf:
         answer = pkt("packfile") + band(3, b"out of memory\n") + FLUSH
         with pytest.raises(FileSourceError, match="stopped the fetch: out of memory"):
             pack_of(answer)
+
+    def test_a_line_with_no_band_fails(self) -> None:
+        """A line of a pack that holds nothing stopped the refresh, an IndexError."""
+        with pytest.raises(FileSourceError, match="a line of a pack with no band"):
+            pack_of(pkt("packfile") + b"0004" + FLUSH)
+
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            pkt("ERR no \x1b[2Jaccess to https://u:pw@a.invalid/x"),
+            pkt("packfile") + band(3, b"no \x1b[2Jaccess to https://u:pw@a.invalid/x"),
+        ],
+        ids=["line", "band"],
+    )
+    def test_the_words_of_the_server_are_safe_to_show(self, answer) -> None:
+        with pytest.raises(FileSourceError) as caught:
+            pack_of(answer + FLUSH)
+        assert str(caught.value).endswith(
+            "the fetch: no \N{REPLACEMENT CHARACTER}[2Jaccess to https://a.invalid/x"
+        )
 
     def test_an_answer_with_no_pack_fails(self) -> None:
         with pytest.raises(FileSourceError, match="sent no pack"):

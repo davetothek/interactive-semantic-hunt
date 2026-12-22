@@ -12,6 +12,7 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from typing import NamedTuple
 
+from ish.adapters.file_source._words import shown_url, words_of
 from ish.adapters.file_source.git import _limits as limits
 from ish.application.ports.file_source import FileSourceError
 
@@ -60,6 +61,7 @@ def download(
     its end, as git-lfs finds it. GitHub and GitLab refuse the address
     with no ``.git``.
     """
+    shown = shown_url(url)
     body = {
         "operation": "download",
         "transfers": ["basic"],
@@ -73,7 +75,7 @@ def download(
         text = send(batch, json.dumps(body).encode(), headers, limits.BATCH_BYTES + 1)
         if len(text) > limits.BATCH_BYTES:
             raise limits.TooLarge(
-                f"{url} sent a batch answer of more than "
+                f"{shown} sent a batch answer of more than "
                 f"{limits.megabytes(limits.BATCH_BYTES)}, the most that ish reads of it"
             )
         answer = json.loads(text)
@@ -82,7 +84,7 @@ def download(
     except (ValueError, RecursionError):
         # A JSON text nested deep enough stops the decoder with a RecursionError.
         return {}, {
-            oid: f"{url} sent a batch answer that is not JSON" for oid, _ in pointers
+            oid: f"{shown} sent a batch answer that is not JSON" for oid, _ in pointers
         }
     given = answer.get("objects") if isinstance(answer, dict) else None
     entries = {
@@ -94,21 +96,26 @@ def download(
     failed: dict[str, str] = {}
     for pointer in pointers:
         try:
-            found[pointer.oid] = _object(url, pointer, entries.get(pointer.oid), send)
+            found[pointer.oid] = _object(shown, pointer, entries.get(pointer.oid), send)
         except FileSourceError as exc:
             failed[pointer.oid] = str(exc)
     return found, failed
 
 
 def _object(url: str, pointer: Pointer, entry: object, send: Send) -> bytes:
-    """Return the object that the batch answer *entry* gives an address for."""
+    """Return the object that the batch answer *entry* gives an address for.
+
+    Name the server as *url* in an error.
+    """
     if not isinstance(entry, dict):
         raise FileSourceError(f"{url} sent no batch answer for the object")
     error = entry.get("error")
     if isinstance(error, dict):
-        raise FileSourceError(
-            f"{url} cannot send the object: {error.get('code')} {error.get('message')}"
-        )
+        # The specification gives a number and a sentence. Show no other value.
+        code, message = error.get("code"), error.get("message")
+        said = f"{code} " if isinstance(code, int) else ""
+        said += message if isinstance(message, str) else "no reason given"
+        raise FileSourceError(f"{url} cannot send the object: {words_of(said)}")
     actions = entry.get("actions")
     action = actions.get("download") if isinstance(actions, dict) else None
     href = action.get("href") if isinstance(action, dict) else None

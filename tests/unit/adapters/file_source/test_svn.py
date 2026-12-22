@@ -1,5 +1,6 @@
 """Test the Subversion file source, against a fake command and a real repository."""
 
+import contextlib
 import shutil
 import subprocess
 from collections.abc import Sequence
@@ -10,6 +11,7 @@ import pytest
 from ish.adapters.file_source.svn import SvnSource
 from ish.application.ports.file_source import FileSource, FileSourceError
 from ish.domain.stamp import FileStamp
+from tests.unit.adapters.file_source.mutations import mutations
 
 URL = "https://svn.example.invalid/hw/trunk"
 
@@ -111,6 +113,122 @@ class TestListing:
         made, _fake = source(list=(0, listed, b""))
         with pytest.raises(FileSourceError, match="no name or commit"):
             made.listing()
+
+
+def listed(*entries: bytes) -> bytes:
+    """Return the answer of ``svn list`` with *entries*."""
+    return b"<lists><list>" + b"".join(entries) + b"</list></lists>"
+
+
+def listed_file(name: str, revision: str = "7", size: str = "5") -> bytes:
+    """Return the entry of one file in the answer of ``svn list``."""
+    return (
+        f'<entry kind="file"><name>{name}</name><size>{size}</size>'
+        f'<commit revision="{revision}"/></entry>'
+    ).encode()
+
+
+class TestADamagedAnswerFailsTheListing:
+    """A damaged answer of svn stopped every tree, or gave a short listing.
+
+    A refresh goes on past the error of a server alone. A file that a
+    listing leaves out is pruned, so a listing is whole or it fails.
+    """
+
+    @pytest.mark.parametrize("info", [b"HEAD", b"", b"-1", b"4_2", b"9" * 19])
+    def test_a_revision_that_is_no_number_fails(self, info: bytes) -> None:
+        answer = b'<info><entry revision="' + info + b'"/></info>'
+        made, _fake = source(info=(0, answer, b""))
+        with pytest.raises(FileSourceError, match="svn named no revision of"):
+            made.listing()
+
+    @pytest.mark.parametrize(
+        ("revision", "size"),
+        [("x", "5"), ("", "5"), ("-7", "5"), ("7", "5.0"), ("7", "9" * 19)],
+    )
+    def test_a_file_with_a_damaged_number_fails(self, revision, size) -> None:
+        answer = listed(listed_file("a.md", revision, size))
+        made, _fake = source(list=(0, answer, b""))
+        with pytest.raises(FileSourceError) as caught:
+            made.listing()
+        assert str(caught.value) == f"svn listed a damaged entry of {URL}: a.md"
+
+    @pytest.mark.parametrize("name", ["/etc/x", "../x", "a/../../x", "a//b", "a/."])
+    def test_a_name_that_leaves_the_tree_fails(self, name) -> None:
+        made, _fake = source(list=(0, listed(listed_file(name)), b""))
+        with pytest.raises(FileSourceError, match="svn listed a damaged entry of"):
+            made.listing()
+
+    def test_a_file_named_twice_fails(self) -> None:
+        answer = listed(listed_file("a.md", "7"), listed_file("a.md", "8"))
+        made, _fake = source(list=(0, answer, b""))
+        with pytest.raises(FileSourceError, match="svn listed a damaged entry of"):
+            made.listing()
+
+    @pytest.mark.parametrize("entry", [b'<entry kind="link"/>', b"<entry/>"])
+    def test_an_entry_of_another_kind_fails(self, entry) -> None:
+        made, _fake = source(list=(0, listed(entry), b""))
+        with pytest.raises(FileSourceError, match="that is no file or folder"):
+            made.listing()
+
+    def test_an_answer_with_no_list_is_not_an_empty_tree(self) -> None:
+        made, _fake = source(list=(0, b"<lists/>", b""))
+        with pytest.raises(FileSourceError, match=f"svn listed no tree at {URL}"):
+            made.listing()
+
+    def test_an_empty_tree_lists_no_file(self) -> None:
+        made, _fake = source(list=(0, listed(), b""))
+        assert made.listing() == {}
+
+    @pytest.mark.parametrize("encoding", [b"no-such", b"utf-7", b"big5", b"idna"])
+    def test_an_encoding_that_the_parser_lacks_fails(self, encoding) -> None:
+        head = b'<?xml version="1.0" encoding="' + encoding + b'"?>'
+        made, _fake = source(list=(0, head + listed(), b""))
+        with pytest.raises(FileSourceError, match="wrote XML that does not parse"):
+            made.listing()
+
+    @pytest.mark.parametrize("command", ["info", "propget", "list"])
+    def test_no_mutated_answer_raises_another_error(self, command) -> None:
+        whole = {"info": INFO, "propget": LINKS, "list": LIST}[command]
+        for answer in mutations(whole, 400):
+            made, _fake = source(**{command: (0, answer, b"")})
+            with contextlib.suppress(FileSourceError):
+                made.listing()
+
+
+class TestAFailureIsSafeToShow:
+    """A message quoted what svn wrote, and the URL with its user part.
+
+    svn quotes the address of a request in an error, and the server
+    chooses some of its words.
+    """
+
+    SIGNED_URL = URL.replace("https://", "https://user:secret@")
+    ERROR = b"svn: E170013: no \x1b[2J at 'https://user:secret@a.invalid/x'\n"
+    SAID = "svn: E170013: no \N{REPLACEMENT CHARACTER}[2J at 'https://a.invalid/x'"
+
+    def test_the_url_of_the_source_holds_no_user(self) -> None:
+        assert SvnSource(self.SIGNED_URL).url == URL
+
+    def test_a_failed_listing(self) -> None:
+        _made, fake = source(info=(1, b"", self.ERROR))
+        with pytest.raises(FileSourceError) as caught:
+            SvnSource(self.SIGNED_URL, run=fake).listing()
+        assert str(caught.value) == f"svn info of {URL} failed: {self.SAID}"
+        # The command still gets the address that the user wrote.
+        assert fake.calls[0][-1] == f"{self.SIGNED_URL}@HEAD"
+
+    def test_a_failed_read(self) -> None:
+        _made, fake = source(cat=(1, b"", self.ERROR))
+        with pytest.raises(FileSourceError) as caught:
+            SvnSource(self.SIGNED_URL, run=fake).read("a.md")
+        assert str(caught.value) == f"svn cannot read {URL}/a.md@HEAD: {self.SAID}"
+
+    def test_a_file_that_is_gone(self) -> None:
+        _made, fake = source(cat=(1, b"", b"svn: warning: W160013: not found"))
+        with pytest.raises(FileNotFoundError) as caught:
+            SvnSource(self.SIGNED_URL, run=fake).read("a.md")
+        assert str(caught.value) == f"{URL}/a.md@HEAD is not in the repository"
 
 
 class TestRead:

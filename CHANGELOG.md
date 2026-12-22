@@ -180,6 +180,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   list of files, and the error names the limit. The limits hold a
   repository of 5 million files. A file of more than 512 MB does not read,
   as with Git LFS.
+- A damaged answer of a git or Subversion server stopped the refresh of
+  every tree after it. It now stops the tree of that server alone, and the
+  other trees come up to date. The warning names the server, and it shows
+  no password of a URL and no control character that the server sent. A
+  file of a git tree also joins the index when its name is not UTF-8, or
+  when its mode is one that git does not write.
 
 ### Fixed
 

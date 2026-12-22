@@ -22,6 +22,7 @@ from collections import Counter, OrderedDict
 from collections.abc import Callable, Mapping, Sequence
 from threading import Event, Lock
 
+from ish.adapters.file_source._words import shown_url, words_of
 from ish.adapters.file_source.git import _lfs as lfs
 from ish.adapters.file_source.git import _limits as limits
 from ish.adapters.file_source.git import _protocol as protocol
@@ -54,6 +55,8 @@ SETTLE_SECONDS = 300
 
 # The id of a git object, such as a commit or a blob.
 _OBJECT_ID = re.compile(r"[0-9a-f]{40}")
+# The first line of a commit names its tree, and that of a tag its object.
+_FIRST_LINE = re.compile(rb"(?:tree|object) ([0-9a-f]{40})\n")
 
 # Send a GET of a path, or a POST of a body to it, and raise ``TooLarge``
 # for an answer of more than a number of bytes.
@@ -93,7 +96,7 @@ class _Wait:
 def _unreadable(url: str, path: str, reason: str) -> FileSourceError:
     """Return the error of a read of *path*, whose object of Git LFS failed."""
     return FileSourceError(
-        f"{url} keeps {path} in Git LFS, and ish cannot read it: {reason}"
+        f"{url} keeps {words_of(path)} in Git LFS, and ish cannot read it: {reason}"
     )
 
 
@@ -110,6 +113,8 @@ class GitSource:
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._url = url.rstrip("/")
+        # The address in a message.
+        self._shown = shown_url(self._url)
         # A branch, a tag, a full ref, or a commit id. Empty follows the
         # branch HEAD names.
         self._revision = revision
@@ -147,8 +152,8 @@ class GitSource:
 
     @property
     def url(self) -> str:
-        """Return the URL of the repository."""
-        return self._url
+        """Return the URL of the repository, with no user name, for a message."""
+        return self._shown
 
     def listing(self) -> Mapping[str, FileStamp]:
         """Return each file of the commit with a stamp made from its blob id."""
@@ -157,7 +162,7 @@ class GitSource:
             files = self._files_of(commit)
             self._settled = (commit, files, self._clock())
             self._listed = True
-        log.info("Listed %d files of %s at %s", len(files), self._url, commit[:12])
+        log.info("Listed %d files of %s at %s", len(files), self._shown, commit[:12])
         return {path: stamp_of(oid) for path, oid in files.items()}
 
     def read(self, path: str, stamp: FileStamp | None = None) -> bytes:
@@ -173,7 +178,7 @@ class GitSource:
             ids = self._current()
             found_id = ids.get(path)
             if found_id is None:
-                raise FileNotFoundError(f"{path} is not in {self._url}")
+                raise FileNotFoundError(f"{words_of(path)} is not in {self._shown}")
             oid = found_id
         # Ask again after a fetch that gave this read nothing: it left the
         # object of Git LFS for the read that asks for it, or it stopped.
@@ -189,7 +194,7 @@ class GitSource:
                     # Forget the reason, so the next read asks the server again.
                     reason = self._lost.pop(oid, None)
                     if reason is not None:
-                        raise _unreadable(self._url, path, reason)
+                        raise _unreadable(self._shown, path, reason)
                     waiting = self._pending.get(oid)
                     if waiting is None:
                         queued = self._queued if ids is None else ids
@@ -198,7 +203,9 @@ class GitSource:
                     self._fetch_ids(waits)
                     found = self._outcome(path, oid, waits[oid])
                     if found is None:
-                        raise FileSourceError(f"{self._url} sent no content for {path}")
+                        raise FileSourceError(
+                            f"{self._shown} sent no content for {words_of(path)}"
+                        )
                     return found
                 waiting.done.wait()
                 found = self._outcome(path, oid, waiting)
@@ -223,7 +230,7 @@ class GitSource:
         if wait.reason is not None:
             with self._lock:
                 self._lost.pop(oid, None)
-            raise _unreadable(self._url, path, wait.reason)
+            raise _unreadable(self._shown, path, wait.reason)
         if wait.error is not None:
             raise FileSourceError(str(wait.error)) from wait.error
         return None
@@ -277,7 +284,9 @@ class GitSource:
                 batch, order = order[: self._batch], order[self._batch :]
                 self._fetch_named(batch)
         except OSError as exc:
-            log.debug("Cannot prefetch %d files of %s: %s", len(paths), self._url, exc)
+            log.debug(
+                "Cannot prefetch %d files of %s: %s", len(paths), self._shown, exc
+            )
 
     def _fetch_named(self, ids: Sequence[str]) -> None:
         """Fetch each blob of *ids* that no fetch brings and the cache does not hold.
@@ -398,7 +407,7 @@ class GitSource:
                 log.warning(
                     "%d file(s) of %s are in Git LFS and ish cannot read them: %s",
                     count,
-                    self._url,
+                    self._shown,
                     reason,
                 )
         except Exception as exc:
@@ -416,13 +425,13 @@ class GitSource:
         """
         while True:
             try:
-                return read_pack(self._fetch([f"want {oid}" for oid in ids]))
+                return self._fetch([f"want {oid}" for oid in ids])
             except limits.TooLarge as exc:
                 if len(ids) == 1:
                     raise
                 ids = ids[: (len(ids) + 3) // 4]
                 self._batch = len(ids)
-                log.debug("Fetch %d files of %s: %s", len(ids), self._url, exc)
+                log.debug("Fetch %d files of %s: %s", len(ids), self._shown, exc)
 
     def _take(
         self,
@@ -512,13 +521,14 @@ class GitSource:
             answer = self._request(
                 "info/refs?service=git-upload-pack", None, limits.REFS_BYTES
             )
-            self._offered = protocol.capabilities(answer)
-            features = self._offered.get("fetch", "").split()
-            if "fetch" not in self._offered or "filter" not in features:
+            offered = self._read(protocol.capabilities, answer)
+            features = offered.get("fetch", "").split()
+            if "fetch" not in offered or "filter" not in features:
                 raise FileSourceError(
-                    f"{self._url} does not allow a partial clone, so its tree "
+                    f"{self._shown} does not allow a partial clone, so its tree "
                     f"cannot be listed without fetching every file."
                 )
+            self._offered = offered
         return self._offered
 
     def _resolve(self) -> str:
@@ -541,32 +551,52 @@ class GitSource:
             protocol.command("ls-refs", arguments),
             limits.REFS_BYTES,
         )
-        found = protocol.refs(answer)
+        found = self._read(protocol.refs, answer)
         for name in candidates:
             if name in found:
                 oid, peeled = found[name]
-                return peeled or oid
+                commit = peeled or oid
+                if not _OBJECT_ID.fullmatch(commit):
+                    raise FileSourceError(f"{self._shown} sent no object id for {name}")
+                return commit
         named = self._revision or "HEAD"
-        raise FileSourceError(f"{self._url} has no branch or tag {named!r}")
+        raise FileSourceError(f"{self._shown} has no branch or tag {named!r}")
 
     def _files_of(self, commit: str) -> dict[str, str]:
         """Return each file of *commit* by path, with its blob id."""
-        objects = read_pack(
-            self._fetch([f"want {commit}", "deepen 1", "filter blob:none"])
-        )
+        objects = self._fetch([f"want {commit}", "deepen 1", "filter blob:none"])
         head = objects.get(commit)
         while head is not None and head.kind == TAG:
-            target = head.data.split(b"\n", 1)[0].removeprefix(b"object ").decode()
-            head = objects.get(target)
+            head = objects.get(self._named_in(head))
         if head is None or head.kind != COMMIT:
-            raise FileSourceError(f"{self._url} sent no commit {commit}")
-        tree = head.data.split(b"\n", 1)[0].removeprefix(b"tree ").decode()
-        return read_tree(self._url, objects, tree)
+            raise FileSourceError(f"{self._shown} sent no commit {commit}")
+        return read_tree(self._shown, objects, self._named_in(head))
 
-    def _fetch(self, arguments: Sequence[str]) -> bytes:
-        """Return the pack a ``fetch`` of *arguments* gets."""
+    def _named_in(self, made: GitObject) -> str:
+        """Return the id of the tree of a commit, or of the object of a tag."""
+        named = _FIRST_LINE.match(made.data)
+        if named is None:
+            raise FileSourceError(f"{self._shown} sent a damaged commit or tag")
+        return named.group(1).decode()
+
+    def _fetch(self, arguments: Sequence[str]) -> dict[str, GitObject]:
+        """Return the objects that a ``fetch`` of *arguments* gets, by id."""
         body = protocol.command(
             "fetch", ["no-progress", "ofs-delta", *arguments, "done"]
         )
-        answer = self._request("git-upload-pack", body, limits.PACK_BYTES)
-        return protocol.pack_of(answer)
+        # Keep no name for the answer, so its memory is free while the pack
+        # expands.
+        return self._read(
+            read_pack,
+            self._read(
+                protocol.pack_of,
+                self._request("git-upload-pack", body, limits.PACK_BYTES),
+            ),
+        )
+
+    def _read[T](self, parse: Callable[[bytes], T], answer: bytes) -> T:
+        """Return what *parse* makes of *answer*, and name the server in an error."""
+        try:
+            return parse(answer)
+        except FileSourceError as exc:
+            raise type(exc)(f"{self._shown}: {exc}") from exc

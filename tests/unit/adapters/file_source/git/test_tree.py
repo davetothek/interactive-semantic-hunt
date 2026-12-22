@@ -1,11 +1,14 @@
 """Test the reader of the trees of a commit."""
 
+import contextlib
+
 import pytest
 
 from ish.adapters.file_source.git import _limits as limits
 from ish.adapters.file_source.git._pack import BLOB, TREE, GitObject, object_id
 from ish.adapters.file_source.git._tree import read_tree
 from ish.application.ports.file_source import FileSourceError
+from tests.unit.adapters.file_source.mutations import mutations
 
 URL = "https://git.example.invalid/hw/specs.git"
 FILE, RUN, LINK, FOLDER, MODULE = "100644", "100755", "120000", "40000", "160000"
@@ -21,7 +24,9 @@ class Trees:
     def add(self, *entries: tuple[str, str, str]) -> str:
         """Return the id of a tree of *entries*: a mode, a name, and an id."""
         data = b"".join(
-            f"{mode} {name}".encode() + b"\0" + bytes.fromhex(oid)
+            f"{mode} {name}".encode("utf-8", "surrogateescape")
+            + b"\0"
+            + bytes.fromhex(oid)
             for mode, name, oid in entries
         )
         made = GitObject(TREE, data)
@@ -64,6 +69,74 @@ class TestReadTree:
     def test_a_file_in_place_of_a_tree_fails(self) -> None:
         with pytest.raises(FileSourceError, match=f"sent no tree {BLOB_ID}"):
             read_tree(URL, {BLOB_ID: GitObject(BLOB, b"")}, BLOB_ID)
+
+    @pytest.mark.parametrize("mode", ["100664", "100600", "100640"])
+    def test_a_file_with_another_mode_is_listed(self, mode) -> None:
+        """A file whose mode git does not write was left out, with no error."""
+        trees = Trees()
+        top = trees.add((mode, "a.md", BLOB_ID), ("040000", "docs", trees.add()))
+        assert read_tree(URL, trees.objects, top) == {"a.md": BLOB_ID}
+
+    def test_a_name_that_is_not_utf_8_is_written_with_escapes(self) -> None:
+        """The index holds text alone, so a raw byte of a name stopped the refresh."""
+        trees = Trees()
+        top = trees.add((FILE, "caf\udce9.md", BLOB_ID))
+        (name,) = read_tree(URL, trees.objects, top)
+        assert name == "caf\\xe9.md"
+        assert name.encode()
+
+
+class TestADamagedTree:
+    """A tree could name a path out of its folder, or one path twice.
+
+    A listing left an entry of an unknown mode out, and a file that a
+    listing leaves out is pruned. Each of these trees fails.
+    """
+
+    @pytest.mark.parametrize("name", ["", ".", "..", "a/b", "/etc"])
+    @pytest.mark.parametrize("mode", [FILE, FOLDER])
+    def test_a_name_that_leaves_its_folder_fails(self, mode, name) -> None:
+        trees = Trees()
+        top = trees.add((mode, name, trees.add()))
+        with pytest.raises(FileSourceError) as caught:
+            read_tree(URL, trees.objects, top)
+        assert str(caught.value) == f"{URL} sent a damaged tree {top}"
+
+    @pytest.mark.parametrize(
+        "mode", ["", "0", "644", "100000644", "10064x", "+10064", "020000", "170000"]
+    )
+    def test_a_mode_of_no_kind_fails(self, mode) -> None:
+        trees = Trees()
+        top = trees.add((mode, "a.md", BLOB_ID))
+        with pytest.raises(FileSourceError, match=f"sent a damaged tree {top}"):
+            read_tree(URL, trees.objects, top)
+
+    def test_a_path_named_twice_fails(self) -> None:
+        trees = Trees()
+        first = trees.add((FILE, "a\x1b.md", BLOB_ID))
+        second = trees.add((FILE, "a\x1b.md", "cd" * 20))
+        top = trees.add((FOLDER, "docs", first), (FOLDER, "docs", second))
+        with pytest.raises(FileSourceError) as caught:
+            read_tree(URL, trees.objects, top)
+        assert str(caught.value) == (
+            f"{URL} sent a tree that names docs/a\N{REPLACEMENT CHARACTER}.md twice"
+        )
+
+
+class TestAMutatedTree:
+    """Verify a damaged tree raises no error of another kind."""
+
+    def test_a_mutated_tree(self) -> None:
+        trees = Trees()
+        docs = trees.add((FILE, "a.adoc", BLOB_ID))
+        top = trees.add((FILE, "b.md", BLOB_ID), (FOLDER, "docs", docs))
+        whole = trees.objects[top].data
+        for data in mutations(whole, 3000):
+            trees.objects[top] = GitObject(TREE, data)
+            with contextlib.suppress(FileSourceError):
+                for name in read_tree(URL, trees.objects, top):
+                    assert name.encode()
+                    assert ".." not in name.split("/")
 
 
 class TestATreePastALimit:

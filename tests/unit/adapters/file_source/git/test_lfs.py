@@ -125,6 +125,28 @@ class TestDownload:
         )
 
     @pytest.mark.parametrize(
+        ("error", "said"),
+        [
+            (
+                {"code": 403, "message": "no \x1b[2J at https://u:pw@a.invalid/o"},
+                "403 no \N{REPLACEMENT CHARACTER}[2J at https://a.invalid/o",
+            ),
+            ({"code": "\x1b", "message": ["x"]}, "no reason given"),
+            ({"message": "Gone"}, "Gone"),
+            ({}, "no reason given"),
+        ],
+        ids=["control-character", "other-types", "no-code", "empty"],
+    )
+    def test_the_words_of_the_server_are_safe_to_show(self, error, said) -> None:
+        """A reason quoted each value of the answer as it came."""
+        answer = batch({"oid": OID, "error": error})
+        signed = URL.replace("https://", "https://user:secret@")
+        assert download(signed, [POINTER], Answers(answer)) == (
+            {},
+            {OID: f"{URL} cannot send the object: {said}"},
+        )
+
+    @pytest.mark.parametrize(
         ("answer", "reason"),
         [
             (b"<html>", f"{URL} sent a batch answer that is not JSON"),

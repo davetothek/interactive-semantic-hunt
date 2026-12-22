@@ -166,6 +166,73 @@ class TestFailures:
             HttpGit(URL, opener=Server(failure))("info/refs", None)
 
 
+SIGNED_URL = "https://user:secret@git.example.invalid/hw/specs.git"
+
+
+class TestAFailureIsSafeToShow:
+    """A message quoted what the server said, and the URL with its user part.
+
+    A message reaches a terminal and a log. So it holds no password, no
+    query of an address, and no control character.
+    """
+
+    @pytest.mark.parametrize(
+        ("failure", "message"),
+        [
+            (refusal(404), f"{URL} is not a git repository"),
+            (refusal(500, "Bad\x1b[2J"), f"{URL}/info/refs answered 500 Bad\ufffd[2J"),
+            (OSError("no\x1b[2J"), f"Cannot reach {URL}: no\ufffd[2J"),
+            (
+                http.client.BadStatusLine("x"),
+                f"{URL} sent a broken answer: BadStatusLine",
+            ),
+            (ValueError("bad"), f"Cannot reach {URL}: the request is not valid"),
+        ],
+        ids=["missing", "refused", "unreachable", "broken", "not-valid"],
+    )
+    def test_a_failure_names_the_url_with_no_user(self, failure, message) -> None:
+        with pytest.raises(FileSourceError) as caught:
+            HttpGit(SIGNED_URL, opener=Server(failure))("info/refs", None)
+        assert str(caught.value) == message
+
+    def test_a_missing_credential_names_the_url_with_no_user(self) -> None:
+        made = HttpGit(
+            SIGNED_URL, credentials=lambda url: None, opener=Server(refusal(401))
+        )
+        with pytest.raises(FileSourceError) as caught:
+            made("info/refs", None)
+        assert str(caught.value).startswith(f"{URL} asks for a sign-in")
+
+    def test_a_moved_repository_names_the_address_with_no_secret(self) -> None:
+        answer = moved("https://user:secret@new.example.invalid/x.git?token=secret")
+        with pytest.raises(FileSourceError) as caught:
+            HttpGit(URL, opener=Server(answer))("info/refs", None)
+        assert str(caught.value) == (
+            f"{URL} moved to https://new.example.invalid/x.git. Name that address in "
+            f"the url of the tree."
+        )
+
+    def test_a_url_with_no_scheme_fails_as_the_server(self) -> None:
+        """The request raised a ValueError before the connection."""
+        with pytest.raises(FileSourceError) as caught:
+            HttpGit("git.example.invalid/hw", opener=Server())("info/refs", None)
+        assert str(caught.value) == (
+            "Cannot reach git.example.invalid/hw: the request is not valid"
+        )
+
+    def test_the_host_of_an_object_is_safe_to_show(self) -> None:
+        made = HttpGit(URL, opener=Server(OSError("no")))
+        with pytest.raises(FileSourceError) as caught:
+            made.send("https://u:secret@a\x1b.invalid/o?t=secret", None, {}, 100)
+        assert str(caught.value) == "Cannot reach https://a\ufffd.invalid: no"
+
+    def test_the_reason_of_a_refused_object_is_safe_to_show(self) -> None:
+        made = HttpGit(URL, opener=Server(refusal(403, "No\x1b[2J")))
+        with pytest.raises(FileSourceError) as caught:
+            made.send("https://a.invalid/o", None, {}, 100)
+        assert str(caught.value) == "https://a.invalid/o answered 403 No\ufffd[2J"
+
+
 class TestARequestOutsideTheProtocol:
     """Verify a request of Git LFS gets the credential at the repository alone."""
 

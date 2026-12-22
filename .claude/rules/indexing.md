@@ -176,6 +176,11 @@ paths:
   file it leaves out gone. A source error is an `OSError` and keeps the
   file. A missing `svn` or `git` is a source error, never
   `FileNotFoundError`.
+- A source turns each failure to read a reply into `FileSourceError`. Test
+  a new reader of a reply with `mutations()` of
+  `tests/unit/adapters/file_source/mutations.py`. A message shows the
+  words of a server through `words_of()`, and its address through
+  `shown_url()`.
 - Every search reads the index of each source beside its own, through
   `sources_beside()`, except a named directory that holds the path the
   search asked about. A search never asks a server. `refresh_indexes()`
