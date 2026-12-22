@@ -422,6 +422,10 @@ something broke. This is that record, so a rule is never argued from taste.
   A file name that is not UTF-8 did the same. A tree of three files, one
   with such a title, gave 0 chunks, and now gives 5, with the emoji in the
   name. Hence `storable()`.
+- 1,100 nested directories ended a run with a RecursionError and 0
+  chunks. As a loop, the walk finds the file at the bottom, in 0.24 s for
+  the whole run. A directory of mode 444 ended a run on Python 3.12 with
+  a PermissionError. Hence a walk with its open directories in a list.
 - Opening an index used to write to it. A refresh of four indexes wrote to
   all four with no file changed, that write was the second writer in a stall
   that ran for minutes, and it moved `PRAGMA data_version`, which cost every

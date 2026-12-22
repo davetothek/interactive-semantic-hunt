@@ -268,6 +268,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   by default. The name of the chunk now shows the emoji. A file whose name
   is not valid UTF-8 no longer stops a run either. ish skips it, and `-v`
   names it.
+- A tree with more than about 1,000 nested directories no longer stops an
+  index run. On Python 3.12 and 3.13, neither does a directory that lists
+  its names and lets nobody enter.
 
 ## 0.23.0 - 2026-12-22
 

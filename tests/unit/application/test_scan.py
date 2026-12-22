@@ -1,5 +1,6 @@
 """Test the Scan use case with a fake parser."""
 
+import inspect
 import zlib
 from collections.abc import Sequence
 from dataclasses import replace
@@ -911,6 +912,59 @@ class TestExcludePrunesTheWalk:
         assert [p.name for p in scanner.discover(tree)] == ["app.py"]
 
 
+class TestTheWalkOfAnyTree:
+    """Verify no directory of a tree stops the walk of the others.
+
+    A walk that calls itself for each level raises ``RecursionError``
+    on 1,100 nested directories.
+    """
+
+    def test_a_deep_file_needs_no_more_of_the_stack(self, tmp_path: Path) -> None:
+        depths: list[int] = []
+
+        def judged(path: Path) -> bool:
+            depths.append(len(inspect.stack(0)))
+            return False
+
+        deep = tmp_path.joinpath(*["d"] * 40)
+        deep.mkdir(parents=True)
+        for directory in (tmp_path, deep):
+            (directory / "a.py").write_text("pass\n")
+        found = Scan(parsers=[FakeParser()], ignored_by=judged).discover(tmp_path)
+        assert found == [tmp_path / "a.py", deep / "a.py"]
+        assert len(depths) == 2
+        assert depths[0] == depths[1]
+
+    def test_the_files_come_in_the_order_of_the_tree(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """The walk goes on with the directory above after it leaves one."""
+        for name in ("a.py", "b/c/d.py", "b/e.py", "f/g.py", "h.py"):
+            (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / name).write_text("pass\n")
+        asked: list[str] = []
+
+        def judged(path: Path) -> bool:
+            asked.append(path.relative_to(tmp_path).as_posix())
+            return False
+
+        Scan(parsers=[FakeParser()], ignored_by=judged).discover(tmp_path)
+        assert asked == ["a.py", "b/c/d.py", "b/e.py", "f/g.py", "h.py"]
+
+    def test_a_directory_nobody_may_enter_hides_no_other(self, tmp_path: Path) -> None:
+        """``Path.is_dir`` raises ``PermissionError`` in it on Python 3.12."""
+        shut = tmp_path / "shut"
+        shut.mkdir()
+        (shut / "a.py").write_text("pass\n")
+        (tmp_path / "z.py").write_text("pass\n")
+        shut.chmod(0o444)
+        try:
+            found = Scan(parsers=[FakeParser()]).discover(tmp_path)
+        finally:
+            shut.chmod(0o755)
+        assert tmp_path / "z.py" in found
+
+
 class TestUnignoreKeepsOneIgnoredTree:
     """Verify one ignored tree can join the index while git filters the rest.
 
@@ -1091,6 +1145,21 @@ class TestGrepable:
         monkeypatch.setattr(scan, "_walk", recording)
         scan.discover(tree)
         assert tree / "res" / "tables" not in walked
+
+    def test_a_grepable_directory_is_never_listed(
+        self, tree: Path, monkeypatch
+    ) -> None:
+        listed: list[Path] = []
+        original = Path.iterdir
+
+        def watched(directory: Path):
+            listed.append(directory)
+            return original(directory)
+
+        monkeypatch.setattr(Path, "iterdir", watched)
+        self._scan(tree, grepable=[self.TABLES]).discover(tree)
+        assert tree / "res" in listed
+        assert tree / "res" / "tables" not in listed
 
     def test_an_ignored_name_that_hides_a_grepable_path_is_reported(
         self, tree: Path, caplog

@@ -90,6 +90,9 @@ paths:
   `storable()` of `domain/text.py`, because a parser can give half of a
   character, which UTF-8 cannot hold. A file whose name UTF-8 cannot hold
   counts as one that nobody could read.
+- The walk of a tree is a loop, not a call for each level. It asks
+  `os.path` what an entry is, because `Path.is_dir()` raises for an entry
+  of a closed directory on Python 3.12 and 3.13.
 - Vectors are keyed by `(content_hash, model_id)`, not by path.
 - The store records the chunking stamp its files were read under.
   `bootstrap.chunking_stamp()` composes it from `CHUNKING_VERSION` and the

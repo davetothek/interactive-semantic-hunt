@@ -1,8 +1,9 @@
 """Implement the scan use case — discover files, parse, return chunks."""
 
 import logging
+import os
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import cast
@@ -441,29 +442,50 @@ class Scan:
         self._files.prepare(paths)
 
     def _walk(self, directory: Path, result: list[Path]) -> None:
-        """Depth-first walk, pruning ignored and excluded directories.
+        """Add each accepted file below *directory*, depth first, each level sorted.
+
+        Keep the rest of each open directory in a list, so the depth of a
+        tree is not bound by the call stack. Ask ``os.path`` what an entry
+        is, because ``Path`` raises for one in a directory that lists its
+        names and lets nobody enter, on Python 3.12 and 3.13.
+        """
+        open_dirs = [self._entries_of(directory)]
+        while open_dirs:
+            for entry in open_dirs[-1]:
+                if os.path.isdir(entry):
+                    if self._enters(entry):
+                        open_dirs.append(self._entries_of(entry))
+                        break
+                elif os.path.isfile(entry) and self.accepts(entry):
+                    result.append(entry)
+            else:
+                open_dirs.pop()
+
+    @staticmethod
+    def _entries_of(directory: Path) -> Iterator[Path]:
+        """Return the sorted entries of *directory*, or none if nobody can list it."""
+        try:
+            return iter(sorted(directory.iterdir()))
+        except OSError:
+            return iter(())
+
+    def _enters(self, directory: Path) -> bool:
+        """Return True unless an ignored name or a pattern prunes *directory*.
 
         Skip a link to a directory, a junction of Windows included, to
         prevent cycles and duplicate files.
         """
-        try:
-            entries = sorted(directory.iterdir())
-        except OSError:
-            return
-        for entry in entries:
-            if entry.is_dir():
-                if is_link(entry):
-                    log.debug("Skip linked directory %s", entry)
-                elif entry.name in self._ignored_dirs:
-                    self._note_hidden(entry, "ignore", entry.name)
-                elif pattern := self._excluding(entry):
-                    self._note_hidden(entry, "exclude", pattern)
-                elif self._is_grepable_dir(entry):
-                    log.debug("Skip grepable directory %s", entry)
-                else:
-                    self._walk(entry, result)
-            elif entry.is_file() and self.accepts(entry):
-                result.append(entry)
+        if is_link(directory):
+            log.debug("Skip linked directory %s", directory)
+        elif directory.name in self._ignored_dirs:
+            self._note_hidden(directory, "ignore", directory.name)
+        elif pattern := self._excluding(directory):
+            self._note_hidden(directory, "exclude", pattern)
+        elif self._is_grepable_dir(directory):
+            log.debug("Skip grepable directory %s", directory)
+        else:
+            return True
+        return False
 
     def _excluding(self, directory: Path) -> str:
         """Return the exclude pattern that rejects the whole directory, or "".
