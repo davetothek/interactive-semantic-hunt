@@ -1341,7 +1341,9 @@ light. `gui_theme` keeps the choice. `gui_scheme` chooses the colors:
 Pygments style for the code, such as `monokai`. Empty takes the code
 colors of the scheme. Settings changes all three at once.
 `gui_chat_list` and `gui_chat_sources` show or hide the two side panels
-of Chat.
+of Chat. `gui_chat_list_width` and `gui_chat_sources_width` keep their
+widths in pixels, from 180 to 520 and from 240 to 720. ish cuts a value
+outside that range to it.
 
 The switch "This machine | server" beside the query of Search changes
 between this machine and the server that `remote` names. The button at
@@ -1503,8 +1505,19 @@ kept chats and the sources, so the chat alone can take the width.
 the question field too, or `cmd+b` and `cmd+alt+b` on macOS. The
 command palette offers both. `gui_chat_list` and `gui_chat_sources` keep
 the choice in the config file, and Settings changes them too. A click on
-a citation chip shows the sources while they are hidden. `?` outside the
-question shows the keys of Chat.
+a citation chip shows the sources while they are hidden.
+
+Each side panel has a separator on its inner edge. Drag it to change the
+width of the panel. Focus it with the Tab key, and press the left or right
+arrow key to move it by 16 pixels, Shift with an arrow key to move it by
+64, Home for the least width, and End for the most. A double click sets
+the default width. The chat in the middle keeps at least 280 pixels. In a
+window too narrow for that, each panel shrinks below its least width, and
+its separator reports the width it has. A hidden panel keeps its width.
+ish writes `gui_chat_list_width` or `gui_chat_sources_width` once, at the
+end of a drag.
+
+`?` outside the question shows the keys of Chat.
 
 A kept chat keeps where each source is, not its text. When you open a
 kept chat, ish reads the lines of its sources again in the background,

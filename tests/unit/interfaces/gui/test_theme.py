@@ -738,3 +738,26 @@ class TestNoCodeStyleWritesARuleForAllCode:
         shaded = [line for line in sheet.splitlines() if "rgba(" in line]
         assert shaded
         assert all("--ish-lift: rgba(" in line for line in shaded)
+
+
+class TestTheChatSeparators:
+    """A separator of Chat had no height, so a mouse could not take it.
+
+    The view is a row whose items start at the top, so each separator
+    stretches to the height of the row, and a panel may shrink below its
+    least width in a window too narrow for all three.
+    """
+
+    @staticmethod
+    def _rule(sheet: str, selector: str) -> str:
+        start = sheet.index(f"\n{selector} {{")
+        return sheet[start : sheet.index("}", start)]
+
+    def test_the_separator_stretches_to_the_height_of_the_row(self) -> None:
+        assert "align-self: stretch" in self._rule(theme.css(), ".ish-resizer")
+
+    def test_a_panel_may_shrink_in_a_narrow_window(self) -> None:
+        sheet = theme.css()
+        assert "min-width: 0" in self._rule(sheet, ".ish-chats")
+        assert "min-width: 0" in self._rule(sheet, ".ish-sources")
+        assert "min-width: 280px" in self._rule(sheet, ".ish-chat-main")

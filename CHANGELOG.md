@@ -8,6 +8,15 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+
+- The list of chats and the panel of sources in Chat resize. Drag the
+  separator on the inner edge of a panel, press the arrow keys on it, or
+  double-click it for the default width. The chat in the middle keeps at
+  least 280 pixels, and a panel shrinks below its least width in a window too
+  narrow for all three. `gui_chat_list_width` and `gui_chat_sources_width` keep
+  the widths in the config file.
+
 ### Changed
 
 - Chat reads the sources of a kept chat again in the background when the

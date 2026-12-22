@@ -327,6 +327,156 @@ PANEL_ACTIONS = {
     CHATS: ("chats", CHATS_KEY, "view_sidebar"),
     SOURCES: ("sources", SOURCES_KEY, "vertical_split"),
 }
+# The width of each side panel in pixels: its default, its least, and its
+# most. The chat in the middle keeps at least CENTRE_MIN, so the script
+# of a drag never gives a panel the room that the chat needs.
+WIDTH_OPTIONS = {CHATS: "gui_chat_list_width", SOURCES: "gui_chat_sources_width"}
+PANEL_WIDTHS = {CHATS: (240, 180, 520), SOURCES: (340, 240, 720)}
+RESIZE_LABELS = {CHATS: "Resize the list of chats", SOURCES: "Resize the sources"}
+CENTRE_MIN = 280
+RESIZE_EVENT = "ish-chat-resized"
+RESIZE_STEP, RESIZE_BIG_STEP = 16, 64
+
+
+def panel_width(name: str, value: object) -> int:
+    """Return the width of side panel *name* that *value* asks for, kept in range.
+
+    The config file is untrusted, so a value that is no whole number
+    gives the default, and any other value is cut to the range.
+    """
+    default, least, most = PANEL_WIDTHS[name]
+    if isinstance(value, bool) or not isinstance(value, int):
+        return default
+    return max(least, min(most, value))
+
+
+# Resize a side panel by its separator. The drag, the arrow keys, and a
+# double click all run in the page, so no call to Python runs for each
+# pixel. A panel never takes the room of the chat in the middle, nor
+# goes below its least width. The preferred width stays while the window
+# is too narrow for it. One event reports the width when a drag or a run
+# of keys ends.
+RESIZE_SCRIPT = (
+    """
+<script>
+(() => {
+  const view = () => document.querySelector(".ish-chat-view");
+  const panelOf = (handle) => handle.dataset.ishSide === "right"
+    ? handle.previousElementSibling : handle.nextElementSibling;
+  const limits = (handle) => {
+    const root = view();
+    const own = panelOf(handle);
+    let others = 0;
+    root.querySelectorAll(".ish-side").forEach((panel) => {
+      if (panel === own || !panel.offsetParent) return;
+      others += panel.getBoundingClientRect().width;
+    });
+    const least = +handle.dataset.ishMin;
+    const room = root.clientWidth - others - CENTRE_MIN;
+    return [least, Math.max(least, Math.min(+handle.dataset.ishMax, room))];
+  };
+  // A narrow window shrinks a panel below the width that was chosen. The
+  // value of a separator is the width that its panel has now.
+  const describe = (handle) => {
+    const [least, most] = limits(handle);
+    const actual = Math.round(panelOf(handle).getBoundingClientRect().width);
+    handle.setAttribute("aria-valuenow", actual);
+    handle.setAttribute("aria-valuemin", Math.min(least, actual));
+    handle.setAttribute("aria-valuemax", Math.max(most, actual));
+  };
+  const describeAll = () => {
+    document.querySelectorAll(".ish-resizer").forEach((handle) => {
+      if (panelOf(handle).offsetParent) describe(handle);
+    });
+  };
+  const place = (handle, wanted) => {
+    const [least, most] = limits(handle);
+    const width = Math.round(Math.max(least, Math.min(most, wanted)));
+    view().style.setProperty(handle.dataset.ishVar, `${width}px`);
+    handle.dataset.ishChosen = width;
+    // One panel gives room to the other, so each one is read again.
+    describeAll();
+    return width;
+  };
+  const choose = (handle, wanted) => {
+    handle.dataset.ishWant = wanted;
+    return place(handle, wanted);
+  };
+  const report = (handle) => emitEvent("RESIZE_EVENT",
+    {name: handle.dataset.ishName, width: +handle.dataset.ishChosen});
+  let drag = null;
+  let pause = null;
+  document.addEventListener("pointerdown", (event) => {
+    const handle = event.target.closest ? event.target.closest(".ish-resizer") : null;
+    if (!handle || event.button !== 0) return;
+    event.preventDefault();
+    handle.setPointerCapture(event.pointerId);
+    const start = panelOf(handle).getBoundingClientRect().width;
+    drag = {handle, x: event.clientX, start};
+    handle.classList.add("ish-dragging");
+    view().classList.add("ish-resizing");
+  });
+  document.addEventListener("pointermove", (event) => {
+    if (!drag) return;
+    const sign = drag.handle.dataset.ishSide === "right" ? 1 : -1;
+    choose(drag.handle, drag.start + sign * (event.clientX - drag.x));
+  });
+  const stop = () => {
+    if (!drag) return;
+    const handle = drag.handle;
+    drag = null;
+    handle.classList.remove("ish-dragging");
+    view().classList.remove("ish-resizing");
+    report(handle);
+  };
+  document.addEventListener("pointerup", stop);
+  document.addEventListener("pointercancel", stop);
+  document.addEventListener("dblclick", (event) => {
+    const handle = event.target.closest ? event.target.closest(".ish-resizer") : null;
+    if (!handle) return;
+    choose(handle, +handle.dataset.ishDefault);
+    report(handle);
+  });
+  document.addEventListener("keydown", (event) => {
+    const handle = event.target.closest ? event.target.closest(".ish-resizer") : null;
+    if (!handle || event.ctrlKey || event.altKey || event.metaKey) return;
+    const [least, most] = limits(handle);
+    const now = +handle.getAttribute("aria-valuenow");
+    const step = event.shiftKey ? RESIZE_BIG : RESIZE_STEP;
+    const grow = handle.dataset.ishSide === "right" ? "ArrowRight" : "ArrowLeft";
+    const shrink = handle.dataset.ishSide === "right" ? "ArrowLeft" : "ArrowRight";
+    let wanted;
+    if (event.key === grow) wanted = now + step;
+    else if (event.key === shrink) wanted = now - step;
+    else if (event.key === "Home") wanted = least;
+    else if (event.key === "End") wanted = most;
+    else return;
+    event.preventDefault();
+    choose(handle, wanted);
+    clearTimeout(pause);
+    pause = setTimeout(() => report(handle), 400);
+  });
+  document.addEventListener("focusin", (event) => {
+    const handle = event.target.closest ? event.target.closest(".ish-resizer") : null;
+    if (handle && panelOf(handle).offsetParent) describe(handle);
+  });
+  new ResizeObserver(describeAll).observe(document.documentElement);
+  window.addEventListener("resize", () => {
+    document.querySelectorAll(".ish-resizer").forEach((handle) => {
+      if (handle.dataset.ishWant && panelOf(handle).offsetParent) {
+        place(handle, +handle.dataset.ishWant);
+      }
+    });
+    describeAll();
+  });
+})();
+</script>
+""".replace("CENTRE_MIN", str(CENTRE_MIN))
+    .replace("RESIZE_EVENT", RESIZE_EVENT)
+    .replace("RESIZE_BIG", str(RESIZE_BIG_STEP))
+    .replace("RESIZE_STEP", str(RESIZE_STEP))
+)
+
 PANEL_ICONS = {
     CHATS: {False: "last_page", True: "first_page"},
     SOURCES: {False: "first_page", True: "last_page"},
@@ -677,6 +827,10 @@ class ChatView:
         # Whether each side panel shows, by the option that keeps it, with
         # its box and the button that hides or shows it.
         self._shown: dict[str, bool] = {CHATS: True, SOURCES: True}
+        # The width of each side panel, and its separator. A hidden panel
+        # keeps its width.
+        self._widths: dict[str, int] = {}
+        self._resizers: dict[str, Any] = {}
         self._boxes: dict[str, Any] = {}
         self._toggles: dict[str, Any] = {}
         self._tips: dict[str, Any] = {}
@@ -706,9 +860,22 @@ class ChatView:
             ui.add_body_html(key_script(key, event, scope=".ish-chat-view"))
             ui.on(event, lambda n=name: self._panel_key(n))
         ui.add_body_html(TIP_SCRIPT.replace("TIP_WIDTH", str(TIP_WIDTH)))
+        ui.add_body_html(RESIZE_SCRIPT)
+        ui.on(RESIZE_EVENT, self._resized)
         self.keys = ui.keyboard(on_key=self.on_key).mark("chat-keys")
-        with ui.row().classes("w-full h-full no-wrap gap-0 ish-chat-view"):
+        settings = self.home.session.settings
+        for name, option in WIDTH_OPTIONS.items():
+            self._widths.setdefault(name, panel_width(name, getattr(settings, option)))
+        with (
+            ui.row()
+            .classes("w-full h-full no-wrap gap-0 ish-chat-view")
+            .style(
+                f"--ish-chats-w: {self._widths[CHATS]}px; "
+                f"--ish-sources-w: {self._widths[SOURCES]}px"
+            )
+        ):
             self._build_chats()
+            self._build_resizer(CHATS, "right")
             with ui.column().classes("grow h-full no-wrap gap-0 ish-chat-main"):
                 self._build_head()
                 self.messages = (
@@ -719,6 +886,7 @@ class ChatView:
                 )
                 self.messages.on("click", self._chip_clicked, js_handler=CHIP_SCRIPT)
                 self._build_composer()
+            self._build_resizer(SOURCES, "left")
             self._build_sources()
         self.quote_button = (
             ui.button("Ask about this", icon="format_quote")
@@ -728,7 +896,6 @@ class ChatView:
         )
         self.quote_button.on("click", self._quote_clicked, js_handler=QUOTE_CLICK)
         self.home.source_texts.clear()
-        settings = self.home.session.settings
         self.show_panel(CHATS, settings.gui_chat_list)
         self.show_panel(SOURCES, settings.gui_chat_sources)
         self._show_head()
@@ -739,7 +906,7 @@ class ChatView:
     def _build_chats(self) -> None:
         with (
             ui.column()
-            .classes("h-full no-wrap shrink-0 ish-chats")
+            .classes("h-full no-wrap ish-side ish-chats")
             .props('role=navigation aria-label="Chats"')
             .mark("chats-panel") as box
         ):
@@ -755,6 +922,49 @@ class ChatView:
                 ui.space()
                 ui.label("Ctrl N").classes("ish-kbd")
             self.chat_list = ui.column().classes("w-full gap-0").mark("chats")
+
+    def _build_resizer(self, name: str, side: str) -> None:
+        """Add the separator on the inner edge of side panel *name*.
+
+        *side* is the edge of the panel it sits on: right for the chats,
+        left for the sources. It hides and shows with its panel.
+        """
+        default, least, most = PANEL_WIDTHS[name]
+        width = self._widths[name]
+        var = "--ish-chats-w" if name == CHATS else "--ish-sources-w"
+        handle = (
+            ui.element("div")
+            .classes("ish-resizer")
+            .props(
+                f"role=separator aria-orientation=vertical tabindex=0 "
+                f'aria-label="{RESIZE_LABELS[name]}" aria-valuenow={width} '
+                f"aria-valuemin={least} aria-valuemax={most}"
+            )
+            .mark(f"{name}-resizer")
+        )
+        handle._props.update(
+            {
+                "data-ish-side": side,
+                "data-ish-name": name,
+                "data-ish-var": var,
+                "data-ish-min": least,
+                "data-ish-max": most,
+                "data-ish-default": default,
+            }
+        )
+        self._resizers[name] = handle
+
+    def _resized(self, event: GenericEventArguments) -> None:
+        """Keep the width of a panel in the config file, as a drag or the keys end."""
+        args = event.args
+        if not isinstance(args, dict) or args.get("name") not in WIDTH_OPTIONS:
+            return
+        name, width = args["name"], args.get("width")
+        if isinstance(width, float) and width.is_integer():
+            width = int(width)
+        width = panel_width(name, width)
+        self._widths[name] = width
+        self.home.save_option(WIDTH_OPTIONS[name], width)
 
     def _build_head(self) -> None:
         with ui.row().classes("w-full items-center no-wrap ish-chat-head"):
@@ -843,7 +1053,7 @@ class ChatView:
     def _build_sources(self) -> None:
         with (
             ui.column()
-            .classes("h-full no-wrap gap-0 shrink-0 ish-sources")
+            .classes("h-full no-wrap gap-0 ish-side ish-sources")
             .props('role=complementary aria-label="Sources"')
             .mark("sources-panel") as box
         ):
@@ -877,6 +1087,10 @@ class ChatView:
         self._shown[name] = shown
         box, button = self._boxes[name], self._toggles[name]
         box.set_visibility(shown)
+        if name in self._resizers:
+            resizer = self._resizers[name]
+            resizer.set_visibility(shown)
+            resizer.props(f"aria-controls={box.html_id}")
         thing, key, _icon = PANEL_ACTIONS[name]
         button.props(
             f"icon={PANEL_ICONS[name][shown]} "

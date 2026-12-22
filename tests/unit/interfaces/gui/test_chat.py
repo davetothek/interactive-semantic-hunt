@@ -15,6 +15,7 @@ import time
 from dataclasses import replace
 from html.parser import HTMLParser
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -1723,6 +1724,133 @@ class TestTheSidePanels:
         plain = home.key_script("ctrl+b", "x")
         assert 'event.key.toLowerCase() !== "b"' in plain
         assert "querySelector" not in plain
+
+
+class TestThePanelsResize:
+    """The list of chats and the panel of sources had a fixed width.
+
+    Each panel has a separator on its inner edge. The page moves it, so no
+    call to Python runs for each pixel, and one event keeps the width.
+    """
+
+    @staticmethod
+    def _resized(view: chat.ChatView, **args: Any) -> None:
+        view._resized(SimpleNamespace(args=args))  # type: ignore[arg-type]
+
+    @staticmethod
+    def _panel(user: User, name: str) -> Any:
+        (element,) = user.find(marker=f"{name}-resizer").elements
+        return element
+
+    def test_each_separator_is_a_focusable_labeled_separator(
+        self, tmp_path: Path
+    ) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            for name, label, now, least, most in (
+                (chat.CHATS, "Resize the list of chats", 240, 180, 520),
+                (chat.SOURCES, "Resize the sources", 340, 240, 720),
+            ):
+                props = self._panel(user, name)._props
+                assert props["role"] == "separator"
+                assert props["aria-orientation"] == "vertical"
+                assert str(props["tabindex"]) == "0"
+                assert props["aria-label"] == label
+                assert (
+                    int(props["aria-valuenow"]),
+                    int(props["aria-valuemin"]),
+                    int(props["aria-valuemax"]),
+                ) == (now, least, most)
+                box = window.chat_view._boxes[name]
+                assert props["aria-controls"] == box.html_id
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_the_panels_take_the_widths_of_the_config_cut_to_range(
+        self, tmp_path: Path
+    ) -> None:
+        settings = Settings(gui_chat_list_width=300, gui_chat_sources_width=99999)
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            props = self._panel(user, chat.SOURCES)._props
+            assert int(props["aria-valuenow"]) == 720
+            assert int(self._panel(user, chat.CHATS)._props["aria-valuenow"]) == 300
+            (row,) = (
+                e
+                for e in user.find(kind=ui.row).elements
+                if "ish-chat-view" in e.classes
+            )
+            assert row._style["--ish-chats-w"] == "300px"
+            assert row._style["--ish-sources-w"] == "720px"
+
+        simulate(FakeSession(settings=settings), test, tmp_path)
+
+    @pytest.mark.parametrize("value", [True, "wide", 12.5, None, -5, 0, 10**12])
+    def test_a_value_of_the_config_that_cannot_be_trusted_is_cut(
+        self, value: object
+    ) -> None:
+        width = chat.panel_width(chat.CHATS, value)
+        assert 180 <= width <= 520
+        if not isinstance(value, int) or isinstance(value, bool):
+            assert width == 240
+
+    def test_the_end_of_a_drag_keeps_the_width_once(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            with user:
+                self._resized(view, name=chat.CHATS, width=312)
+                self._resized(view, name=chat.SOURCES, width=450.0)
+            text = (tmp_path / "config.toml").read_text()
+            assert "gui_chat_list_width = 312" in text
+            assert "gui_chat_sources_width = 450" in text
+            assert window.settings_view._widgets["gui_chat_list_width"].value == 312
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_a_width_from_the_page_is_cut_and_a_bad_event_is_dropped(
+        self, tmp_path: Path
+    ) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            with user:
+                self._resized(view, name=chat.CHATS, width=99999)
+                self._resized(view, name="gui_theme", width=300)
+                self._resized(view, name=chat.SOURCES, width="wide")
+                view._resized(SimpleNamespace(args="no"))  # type: ignore[arg-type]
+            text = (tmp_path / "config.toml").read_text()
+            assert "gui_chat_list_width = 520" in text
+            assert "gui_theme" not in text
+            assert "gui_chat_sources_width = 340" in text
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_hiding_and_showing_a_panel_keeps_its_width(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            with user:
+                self._resized(view, name=chat.CHATS, width=300)
+                view.show_panel(chat.CHATS, False)
+            separator = view._resizers[chat.CHATS]
+            assert not separator.visible
+            with user:
+                view.show_panel(chat.CHATS, True)
+            assert separator.visible
+            assert view._widths[chat.CHATS] == 300
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_the_script_keeps_the_least_of_each_panel_and_of_the_chat(self) -> None:
+        script = chat.RESIZE_SCRIPT
+        assert f"- {chat.CENTRE_MIN}" in script
+        for key in ("ArrowLeft", "ArrowRight", "Home", "End", "dblclick"):
+            assert key in script
+        assert f'emitEvent("{chat.RESIZE_EVENT}"' in script
+        # Each pixel of a drag stays in the page.
+        assert "emitEvent" not in script.split("pointermove")[1].split("const stop")[0]
 
 
 def composer_key(user: User, **key: Any) -> None:
