@@ -34,6 +34,9 @@ class PythonParser:
                 tree = ast.parse(source, filename=str(path))
         except SyntaxError as exc:
             raise ParseError(str(exc)) from exc
+        except (RecursionError, MemoryError) as exc:
+            # ``ast`` raises these for source that nests past its stack.
+            raise ParseError(f"Python cannot parse the source: {exc}") from exc
         lines = Lines(source)
         chunks: list[Chunk] = []
         self._visit_body(

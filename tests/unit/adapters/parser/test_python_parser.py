@@ -219,6 +219,29 @@ class TestSyntaxErrorHandling:
         assert isinstance(exc_info.value.__cause__, SyntaxError)
 
 
+class TestSourceThatNestsTooDeep:
+    """``ast`` gives up on source that nests deeper than its stack.
+
+    It raises a ``MemoryError`` or a ``RecursionError`` then, and neither
+    is a ``SyntaxError``. The file does not parse, as the port says.
+    """
+
+    @pytest.mark.parametrize(
+        ("source", "error"),
+        [
+            ("x = " + "-" * 100_000 + "1\n", MemoryError),
+            ("x = a" + ".b" * 100_000 + "\n", RecursionError),
+        ],
+        ids=["signs", "attributes"],
+    )
+    def test_it_raises_a_parse_error(
+        self, parser: PythonParser, source: str, error: type[Exception]
+    ) -> None:
+        with pytest.raises(ParseError, match="Python cannot parse") as raised:
+            parser.parse(DUMMY_PATH, source)
+        assert isinstance(raised.value.__cause__, error)
+
+
 class TestParsedFileWarningsStayQuiet:
     """A ``SyntaxWarning`` in a parsed file belongs to its author. An
     index run of a documentation tree printed 13 of them for one helper
