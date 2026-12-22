@@ -2,10 +2,12 @@
 
 from io import BytesIO
 from pathlib import Path
+from weakref import WeakSet
 from zipfile import ZipFile
 
 import pytest
 
+from ish.adapters.parser import pptx as pptx_module
 from ish.adapters.parser.pptx import PptxParser
 from ish.application.ports.parser import BinaryParser, ParseError
 from ish.domain.location import SlideRange
@@ -158,6 +160,58 @@ class TestTablesDiagramsAndNotes:
         )
         data = pptx([shape("Watchdog", placeholder="title")], notes={1: notes})
         assert texts(parser, data) == ["Watchdog\nNotes:\nSay this slowly.\n"]
+
+
+class TestNesting:
+    """Verify a depth that no PowerPoint file has costs no more than its text."""
+
+    def test_groups_of_any_depth_are_opened(self, parser) -> None:
+        depth = 5000
+        deck = pptx(["<p:grpSp>" * depth + shape("Deep") + "</p:grpSp>" * depth])
+        assert texts(parser, deck) == ["Deep\n"]
+
+    def test_a_paragraph_inside_a_paragraph_is_read_once(self, parser) -> None:
+        inner = "<a:p><a:r><a:t>inner</a:t></a:r></a:p>"
+        text = f"<a:p><a:r><a:t>outer</a:t>{inner} tail</a:r></a:p>"
+        body = f"<p:sp><p:txBody>{text}</p:txBody></p:sp>"
+        assert texts(parser, pptx([body])) == ["outer tail\ninner\n"]
+
+    def test_a_table_inside_a_cell_is_read_once(self, parser) -> None:
+        inner = slide_table(("inner",))
+        outer = slide_table(("CELL",)).replace("</a:p>", f"</a:p>{inner}")
+        assert texts(parser, pptx([outer])) == ["| CELL |\n| inner |\n"]
+
+    def test_a_node_inside_a_node_of_a_diagram_is_read_once(self, parser) -> None:
+        frame = (
+            "<p:graphicFrame><a:graphic><a:graphicData>"
+            '<dgm:relIds r:dm="rD"/></a:graphicData></a:graphic></p:graphicFrame>'
+        )
+        inner = "<dgm:pt><dgm:t><a:p><a:r><a:t>inner</a:t></a:r></a:p></dgm:t></dgm:pt>"
+        outer = (
+            f"<dgm:pt><dgm:t><a:p><a:r><a:t>outer</a:t></a:r></a:p>{inner}</dgm:t>"
+            "</dgm:pt>"
+        )
+        assert texts(parser, pptx([frame], diagrams={1: outer})) == ["outer\ninner\n"]
+
+    def test_a_slide_is_let_go_before_its_notes_are_read(
+        self, parser, monkeypatch
+    ) -> None:
+        """A tree takes many times the size of its part."""
+        alive: WeakSet = WeakSet()
+        most = 0
+        read = pptx_module.parse_part
+
+        def counted(package, name):
+            nonlocal most
+            root = read(package, name)
+            alive.add(root)
+            most = max(most, len(alive))
+            return root
+
+        monkeypatch.setattr(pptx_module, "parse_part", counted)
+        deck = pptx([shape("One"), shape("Two")], notes={1: shape("N"), 2: shape("N")})
+        assert len(parser.parse_bytes(DECK, deck)) == 2
+        assert most == 1
 
 
 class TestFiles:

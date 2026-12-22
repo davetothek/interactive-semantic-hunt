@@ -370,6 +370,11 @@ something broke. This is that record, so a rule is never argued from taste.
   up to its last. 200,000 rows with a value in the columns `A` and `XFD`
   ran past 60 s. With `XFD` as the last column and the cells counted
   before they are written: 0.0 s and 30 MB, and 1.2 s and 134 MB.
+- A deck of 3,314 bytes holds 20,000 paragraphs, each inside the one
+  before it, above a text of 1 MB. Each paragraph gave the text of all
+  inside it: 10.0 s, then a MemoryError at 4 GB. With each text read
+  once: 0.06 s and 1 chunk. A deck of 1,200 nested groups raised a
+  RecursionError. Hence `descend()`.
 
 - One fence pattern served Markdown and AsciiDoc, so a `----` thematic
   break or a `====` heading underline opened a code block in Markdown

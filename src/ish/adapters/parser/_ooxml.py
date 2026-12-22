@@ -20,7 +20,7 @@ import io
 import posixpath
 import re
 import zipfile
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import IO, Literal
 from xml.etree import ElementTree
@@ -241,6 +241,26 @@ def main_part(package: zipfile.ZipFile) -> str:
     if not found:
         raise ParseError("The package names no main document.")
     return found[0]
+
+
+def descend(
+    node: ElementTree.Element, opens: Callable[[str], bool]
+) -> Iterator[ElementTree.Element]:
+    """Yield the children of *node*, and those of each child that *opens* accepts.
+
+    *opens* takes the tag of a child. Each element comes before its children,
+    as the document writes them. A loop reads any depth, where a call for each
+    level fails near 1,000 levels.
+    """
+    levels = [iter(node)]
+    while levels:
+        child = next(levels[-1], None)
+        if child is None:
+            levels.pop()
+            continue
+        yield child
+        if opens(child.tag):
+            levels.append(iter(child))
 
 
 def whole(text: str) -> int | None:

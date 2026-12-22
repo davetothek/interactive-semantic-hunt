@@ -128,7 +128,8 @@ The `add-language` skill walks through it.
   repeats the first row.
 - `pptx.py` makes one chunk for each slide: the title, the shapes, the
   tables, the SmartArt, then the notes. It leaves out the slide number,
-  the date, and the footer.
+  the date, and the footer. It walks the shapes with `descend()` of
+  `_ooxml.py`, which reads any depth, and reads each text once.
 - `xlsx.py` divides each sheet into blocks of rows under `limit`, each
   under the name of the sheet and its first row. It shows the value Excel
   stored. A workbook may show no more text than one part may hold. A

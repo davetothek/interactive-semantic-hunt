@@ -289,6 +289,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - A small Excel file with a cell far past the last column of Excel no
   longer takes the memory of the machine. ish names the column and reports
   the file as one that does not parse.
+- A PowerPoint file whose groups or paragraphs nest very deep is read, each
+  text once.
 
 ## 0.23.0 - 2026-12-22
 

@@ -9,7 +9,7 @@ title, or ``Slide N`` for a slide with none. A slide with no text gives
 no chunk.
 """
 
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from xml.etree.ElementTree import Element
 
@@ -18,8 +18,10 @@ from ish.adapters.parser._ooxml import (
     MC,
     A,
     P,
+    Package,
     R,
     Rendering,
+    descend,
     main_part,
     open_package,
     parse_part,
@@ -35,6 +37,10 @@ _TITLES = frozenset({"title", "ctrTitle"})
 # The number, the date, and the footer repeat on each slide and say nothing
 # of it.
 _BOILERPLATE = frozenset({"sldNum", "dt", "ftr"})
+_GROUPS = frozenset({f"{P}grpSp", f"{MC}AlternateContent", f"{MC}Choice"})
+# The parser reads each of these on its own, so the text around one leaves
+# it out. Read in both places, the text of nested ones grows with their depth.
+_APART = frozenset({f"{A}tr", f"{DGM}pt"})
 
 
 class PptxParser:
@@ -53,27 +59,13 @@ class PptxParser:
         rendering = Rendering(path, self.language)
         with open_package(data) as package:
             main = main_part(package)
-            presentation = parse_part(package, main)
             rels = relationships(package, main)
-            order = (
-                presentation.find(f"{P}sldIdLst") if presentation is not None else None
-            )
-            for number, slide_id in enumerate(order if order is not None else [], 1):
-                rel = rels.get(slide_id.get(f"{R}id", ""))
-                if rel is None:
+            for number, slide_id in enumerate(_slide_ids(package, main), 1):
+                rel = rels.get(slide_id)
+                found = _slide_text(package, rel[1]) if rel else None
+                if found is None:
                     continue
-                slide = parse_part(package, rel[1])
-                if slide is None:
-                    continue
-                slide_rels = relationships(package, rel[1])
-                notes_part = related(slide_rels, "/notesSlide")
-                notes = parse_part(package, notes_part[0]) if notes_part else None
-
-                def part_of(rel_id: str, rels=slide_rels) -> Element | None:
-                    target = rels.get(rel_id)
-                    return parse_part(package, target[1]) if target else None
-
-                title, text = _slide_text(slide, notes, part_of)
+                title, text = found
                 rendering.add(
                     text,
                     "slide",
@@ -83,21 +75,42 @@ class PptxParser:
         return rendering.chunks
 
 
-def _slide_text(
-    slide: Element,
-    notes: Element | None,
-    part_of: Callable[[str], Element | None],
-) -> tuple[str, str]:
-    """Return the title of *slide*, and its text with the title first.
+def _slide_ids(package: Package, main: str) -> list[str]:
+    """Return the relationship of each slide in the order they show."""
+    presentation = parse_part(package, main)
+    order = presentation.find(f"{P}sldIdLst") if presentation is not None else None
+    return [slide.get(f"{R}id", "") for slide in (order if order is not None else ())]
 
-    Read the part a relationship of the slide names through *part_of*.
+
+def _slide_text(package: Package, part: str) -> tuple[str, str] | None:
+    """Return the title of the slide in *part*, and its text with the title first.
+
+    Return None when the package has no such part. The tree of a slide is
+    gone before the tree of its notes is built, because a tree takes many
+    times the memory of its part.
     """
+    slide = parse_part(package, part)
+    if slide is None:
+        return None
+    rels = relationships(package, part)
+    titles, body = _shown(package, slide, rels)
+    del slide
+    said = _said(package, rels)
+    if said:
+        body.extend(["Notes:", *said])
+    title = " ".join(titles)
+    return title, "\n".join([*([title] if title else []), *body])
+
+
+def _shown(
+    package: Package, slide: Element, rels: dict[str, tuple[str, str]]
+) -> tuple[list[str], list[str]]:
+    """Return the lines of the title of *slide*, and the lines of the rest."""
     titles: list[str] = []
     body: list[str] = []
-    tree = slide.find(f"{P}cSld/{P}spTree")
-    for shape in _shapes(tree):
+    for shape in _shapes(slide.find(f"{P}cSld/{P}spTree")):
         if shape.tag == f"{P}graphicFrame":
-            body.extend(_frame(shape, part_of))
+            body.extend(_frame(package, shape, rels))
             continue
         if _placeholder(shape) in _BOILERPLATE:
             continue
@@ -106,32 +119,32 @@ def _slide_text(
             titles.extend(lines)
         else:
             body.extend(lines)
-    said = [
+    return titles, body
+
+
+def _said(package: Package, rels: dict[str, tuple[str, str]]) -> list[str]:
+    """Return the lines of the speaker notes that *rels* of a slide name."""
+    part = related(rels, "/notesSlide")
+    notes = parse_part(package, part[0]) if part else None
+    tree = notes.find(f"{P}cSld/{P}spTree") if notes is not None else None
+    return [
         line
-        for shape in _shapes(_notes_tree(notes))
+        for shape in _shapes(tree)
         if _placeholder(shape) == "body"
         for line in _paragraphs(shape)
     ]
-    if said:
-        body.extend(["Notes:", *said])
-    title = " ".join(titles)
-    return title, "\n".join([*([title] if title else []), *body])
-
-
-def _notes_tree(notes: Element | None) -> Element | None:
-    return notes.find(f"{P}cSld/{P}spTree") if notes is not None else None
 
 
 def _shapes(tree: Element | None) -> Iterator[Element]:
     """Yield each shape and each frame of *tree*, groups opened."""
-    for child in tree if tree is not None else ():
-        if child.tag in (f"{P}grpSp", f"{MC}AlternateContent", f"{MC}Choice"):
-            yield from _shapes(child)
-        elif child.tag in (f"{P}sp", f"{P}graphicFrame"):
+    for child in descend(tree, _GROUPS.__contains__) if tree is not None else ():
+        if child.tag in (f"{P}sp", f"{P}graphicFrame"):
             yield child
 
 
-def _frame(frame: Element, part_of: Callable[[str], Element | None]) -> list[str]:
+def _frame(
+    package: Package, frame: Element, rels: dict[str, tuple[str, str]]
+) -> list[str]:
     """Return the lines of a table, or of a SmartArt diagram, in *frame*.
 
     A diagram keeps its text in a part of its own. Read the text of each
@@ -141,7 +154,8 @@ def _frame(frame: Element, part_of: Callable[[str], Element | None]) -> list[str
     if rows:
         return [row_line(_cells(row)) for row in rows]
     diagram = frame.find(f".//{DGM}relIds")
-    data = part_of(diagram.get(f"{R}dm", "")) if diagram is not None else None
+    target = rels.get(diagram.get(f"{R}dm", "")) if diagram is not None else None
+    data = parse_part(package, target[1]) if target else None
     return [
         line
         for point in (data.iter(f"{DGM}pt") if data is not None else ())
@@ -163,16 +177,41 @@ def _paragraphs(shape: Element) -> list[str]:
 
 
 def _text_lines(body: Element | None) -> list[str]:
+    """Return the lines of each paragraph in *body* that hold text."""
     lines: list[str] = []
-    for paragraph in body.iter(f"{A}p") if body is not None else ():
+    for paragraph in descend(body, _is_near) if body is not None else ():
+        if paragraph.tag != f"{A}p":
+            continue
         parts = [
-            "\n" if part.tag == f"{A}br" else "".join(part.itertext())
+            "\n" if part.tag == f"{A}br" else _run_text(part)
             for part in paragraph
             if part.tag in (f"{A}r", f"{A}fld", f"{A}br")
         ]
         text = "".join(parts)
         lines.extend(line.rstrip() for line in text.split("\n") if line.strip())
     return lines
+
+
+def _is_near(tag: str) -> bool:
+    return tag not in _APART
+
+
+def _run_text(run: Element) -> str:
+    """Return the text of *run*, without that of a paragraph inside it.
+
+    ``_text_lines`` reads such a paragraph on its own.
+    """
+    parts: list[str] = []
+    waiting: list[Element | str] = [run]
+    while waiting:
+        item = waiting.pop()
+        if isinstance(item, str):
+            parts.append(item)
+        elif item.tag != f"{A}p":
+            parts.append(item.text or "")
+            for child in reversed(item):
+                waiting.extend([child.tail or "", child])
+    return "".join(parts)
 
 
 def _cells(row: Element) -> list[str]:
