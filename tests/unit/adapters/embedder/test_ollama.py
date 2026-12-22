@@ -375,7 +375,8 @@ class TestFailures:
         assert str(exc_info.value) == (
             'Ollama refused the request (404): model "nomic-embed-text" not '
             "found. Pull it with 'ollama pull nomic-embed-text', or set "
-            "ollama_pull to let ish pull it."
+            "ollama_pull to let ish pull it. ish does not pull a model that a "
+            "config file in the tree names."
         )
 
     def test_generation_model_is_not_a_missing_model(

@@ -233,7 +233,8 @@ class Settings:
         metadata=_opt(
             EMBEDDING,
             "Let ish pull the embedding model when the Ollama daemon does not "
-            "have it. The first search or index run waits for the pull.",
+            "have it. The first search or index run waits for the pull. ish "
+            "does not pull a model that a config file in the tree names.",
             tree=True,
             action="boolean_optional",
         ),
@@ -2067,6 +2068,10 @@ def load_settings(
     environment, names one file to read in place of the project files
     at and above *start*. The key wins over the variable, the way a
     flag wins over the environment everywhere else.
+
+    Turn ``ollama_pull`` off, whatever sets it, when a file of the tree
+    alone names the model. The name of a model holds the host that a
+    pull reads, so a tree would choose what the daemon downloads.
     """
     settings = Settings()
     start = start or Path.cwd()
@@ -2075,19 +2080,23 @@ def load_settings(
     named = supplied.pop(CONFIG_OPTION, None) or environ.get(CONFIG_ENV_VAR)
 
     settings = replace(settings, **_read_toml(user_config_path()))
+    trusted = {settings.model, Settings().model}
 
     if named:
         settings = replace(settings, **_read_named(Path(named).expanduser()))
+        trusted.add(settings.model)
     else:
         # Outermost first, so the nearest file wins key by key.
         for project in project_configs(start):
             settings = replace(settings, **_from_a_tree(project))
 
-    settings = replace(settings, **_from_env(environ))
-
+    given = _from_env(environ)
     if supplied:
-        settings = replace(settings, **_accept("the command line", supplied))
+        given |= _accept("the command line", supplied)
+    settings = replace(settings, **given)
 
+    if "model" not in given and settings.model not in trusted:
+        settings = replace(settings, ollama_pull=False)
     return settings
 
 

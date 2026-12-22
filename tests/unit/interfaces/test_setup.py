@@ -149,6 +149,18 @@ class TestEmbedding:
         assert embedding.apply(Settings(), chosen, "")
         assert pulled[0].ollama_pull is True
 
+    def test_a_pull_that_is_off_is_not_offered(self) -> None:
+        """``ish setup`` takes a recommended choice and asks nothing."""
+        pulled: list = []
+        embedding = step(made(Config(), pulled=pulled), "embedding")
+        settings = Settings(model="host.example.com/name", ollama_pull=False)
+        [only] = embedding.offer(settings)
+        assert only.value == setup.SKIP
+        assert only.note.endswith("ollama pull host.example.com/name")
+        assert embedding.recommended(settings) is None
+        assert embedding.apply(settings, only, "") == []
+        assert pulled == []
+
     def test_another_backend_offers_nothing_to_do(self) -> None:
         embedding = step(made(Config()), "embedding")
         settings = Settings(embedder="st")

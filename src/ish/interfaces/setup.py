@@ -16,7 +16,7 @@ these steps.
 import os
 import shutil
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -170,8 +170,19 @@ def _embedding_stand(settings: Settings, check: Callable[[Settings], Any]) -> St
 
 
 def _embedding_offer(settings: Settings) -> list[Choice]:
+    """Return the choices for the model, with a pull only when it is on.
+
+    A model that a file of the tree names turns ``ollama_pull`` off. A
+    front end takes the recommended choice and asks nothing.
+    """
     if settings.embedder != "ollama":
         return [Choice(SKIP, "Leave it", "Start the backend that embedder names.")]
+    alone = "Start Ollama, and pull the model yourself."
+    if settings.model:
+        alone = f"Start Ollama, and run: ollama pull {settings.model}"
+    leave = Choice(SKIP, "Leave it", alone)
+    if not settings.ollama_pull:
+        return [leave]
     return [
         Choice(
             "pull",
@@ -179,7 +190,7 @@ def _embedding_offer(settings: Settings) -> list[Choice]:
             "About 270 MB, once. Ollama must run: ollama serve.",
             recommended=True,
         ),
-        Choice(SKIP, "Leave it", "Start Ollama, and pull the model yourself."),
+        leave,
     ]
 
 
@@ -188,7 +199,7 @@ def _embedding_apply(
 ) -> list[str]:
     if choice.value != "pull":
         return []
-    pull(replace(settings, ollama_pull=True))
+    pull(settings)
     return [f"{settings.model or settings.embedder} answers a query."]
 
 

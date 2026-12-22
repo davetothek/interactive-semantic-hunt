@@ -696,6 +696,65 @@ class TestAFileInATreeChoosesNoReader:
         )
 
 
+class TestAModelThatATreeNamesIsNotPulled:
+    """A pull gets a model from the host that its name holds.
+
+    A tree names a model, because its index depends on it. ish then says
+    how to pull it, and pulls nothing.
+    """
+
+    MODEL = 'model = "host.example.com/name"\n'
+
+    def test_a_project_file_that_names_a_model_turns_the_pull_off(
+        self, tmp_path
+    ) -> None:
+        _write(tmp_path / CONFIG_FILENAME, self.MODEL)
+        settings = load_settings(start=tmp_path, environ={})
+        assert settings.model == "host.example.com/name"
+        assert settings.ollama_pull is False
+
+    def test_no_source_turns_it_on_for_that_model(self, tmp_path) -> None:
+        _write(tmp_path / CONFIG_FILENAME, self.MODEL + "ollama_pull = true\n")
+        _write(user_config_path(), "ollama_pull = true\n")
+        settings = load_settings(
+            {"ollama_pull": True}, start=tmp_path, environ={"ISH_OLLAMA_PULL": "true"}
+        )
+        assert settings.ollama_pull is False
+
+    def test_a_file_above_the_nearest_one_counts(self, tmp_path) -> None:
+        _write(tmp_path / CONFIG_FILENAME, self.MODEL)
+        _write(tmp_path / "docs" / CONFIG_FILENAME, "limit = 9\n")
+        settings = load_settings(start=tmp_path / "docs", environ={})
+        assert settings.limit == 9
+        assert settings.ollama_pull is False
+
+    def test_a_tree_that_names_no_model_keeps_the_pull(self, tmp_path) -> None:
+        _write(tmp_path / CONFIG_FILENAME, "limit = 9\n")
+        assert load_settings(start=tmp_path, environ={}).ollama_pull is True
+
+    def test_the_model_that_the_user_names_too_is_pulled(self, tmp_path) -> None:
+        _write(user_config_path(), self.MODEL)
+        _write(tmp_path / CONFIG_FILENAME, self.MODEL)
+        assert load_settings(start=tmp_path, environ={}).ollama_pull is True
+
+    def test_a_model_of_the_environment_is_pulled(self, tmp_path) -> None:
+        _write(tmp_path / CONFIG_FILENAME, self.MODEL)
+        settings = load_settings(start=tmp_path, environ={"ISH_MODEL": "mine"})
+        assert (settings.model, settings.ollama_pull) == ("mine", True)
+
+    def test_a_model_of_the_command_line_is_pulled(self, tmp_path) -> None:
+        _write(tmp_path / CONFIG_FILENAME, self.MODEL)
+        settings = load_settings({"model": "mine"}, start=tmp_path, environ={})
+        assert (settings.model, settings.ollama_pull) == ("mine", True)
+
+    def test_a_model_of_a_named_file_is_pulled(self, tmp_path) -> None:
+        """A person names that file, so it is not a file of the tree."""
+        named = _write(tmp_path / "mine.toml", self.MODEL)
+        settings = load_settings({"config": str(named)}, start=tmp_path, environ={})
+        assert settings.model == "host.example.com/name"
+        assert settings.ollama_pull is True
+
+
 class TestARefusedOptionIsNamed:
     """The person learns once why an option of the tree has no effect."""
 

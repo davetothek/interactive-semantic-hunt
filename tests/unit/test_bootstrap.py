@@ -1,6 +1,9 @@
 """Test the composition root."""
 
+import io
 import subprocess
+import urllib.error
+import urllib.request
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -721,6 +724,25 @@ class TestContextWindow:
         bootstrap.build_embedder(replace(Settings(), model="m", context_tokens=8192))
         bootstrap.build_embedder(replace(Settings(), model="m"))
         assert asked == [("m", 8192), ("m", None)]
+
+
+class TestAModelThatATreeNames:
+    """A query in a tree that names a missing model starts no download."""
+
+    def test_the_daemon_gets_no_pull(self, monkeypatch, tmp_path: Path) -> None:
+        asked: list[str] = []
+
+        def daemon(request, timeout=None):
+            asked.append(request.full_url.rsplit("/", 1)[-1])
+            missing = io.BytesIO(b'{"error":"model not found"}')
+            raise urllib.error.HTTPError("u", 404, "Not Found", {}, missing)
+
+        monkeypatch.setattr(urllib.request, "urlopen", daemon)
+        (tmp_path / "ish.toml").write_text('model = "host.example.com/name"\n')
+        settings = load_settings(start=tmp_path, environ={})
+        with pytest.raises(RuntimeError, match="'ollama pull host.example.com/name'"):
+            bootstrap.build_embedder(settings).embed_query("where")
+        assert asked == ["embed"]
 
 
 class TestChunkingStamp:

@@ -56,6 +56,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   `answer_model`, `rerank_model`, `check_model`, `claude_fallback_model`,
   `answer_tools`, and `cache_dir` in a file of a tree. When a repository
   of yours sets one, move it to `~/.config/ish/config.toml`.
+- A config file in a tree could name an embedding model of another host,
+  and a plain query then downloaded it into Ollama. ish now pulls a
+  model only when it is the default or when you name it: in
+  `~/.config/ish/config.toml`, in `ISH_MODEL`, or with `--model`. For a
+  model that only the tree names, the error gives the `ollama pull`
+  command. `ish setup` pulls no model when `ollama_pull` is off.
 - An `include::` of an AsciiDoc file could bring the text of any file that
   ish can read into the index, and into the replies of a server over HTTP.
   An include now reads only a file in the tree of the index, in a

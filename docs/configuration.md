@@ -656,9 +656,21 @@ To stop ish and get the command to run instead:
 ollama_pull = false
 ```
 
-ish pulls on the daemon that `OLLAMA_HOST`
-names, which can be another machine. The `llama.cpp` and `st` backends
-download their models themselves, so the option does not apply to them.
+ish does not pull a model that only a config file in a tree names. The
+name of a model can hold the host that it comes from, and you may not
+trust the tree. The error then gives the command, so you decide:
+
+```sh
+ollama pull NAME
+```
+
+To let ish pull that model, set `model` in your user config file, in
+`ISH_MODEL`, or with `--model`. `ish setup` offers a pull only when
+ish may pull the model.
+
+ish pulls on the daemon that `OLLAMA_HOST` names, which can be another
+machine. The `llama.cpp` and `st` backends download their models
+themselves, so the option does not apply to them.
 
 ## Find one sentence of a long section
 
