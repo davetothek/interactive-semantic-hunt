@@ -10,6 +10,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A search of a subtree of an indexed tree keeps to the subtree when a
+  call gives a filter, or when `hidden_types` is set.
+
 - Under `tui_keymap = "vim"`, the keys of the normal mode act when a
   click or Tab gives the focus to the replies, the sources, or the
   filters of `ish chat`, or to the list of the picker. Only the field
@@ -67,6 +70,14 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   that the documents do not cover ended on "The closest sources:" with
   no list after it, in both windows. That sentence now goes with the
   list.
+
+### Security
+
+- `ish-mcp --http` accepts a `path` only inside the trees it serves:
+  the tree it runs in, and each place and tree of its `sources` option.
+  A reply holds only chunks whose paths are inside them. A link or a
+  junction that points out of them gives no chunk, also when the mtime
+  of its directory is set back.
 
 ## 0.22.1 - 2026-12-20
 

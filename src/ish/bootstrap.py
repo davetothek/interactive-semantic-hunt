@@ -36,7 +36,7 @@ from ish.adapters.parser import (
 from ish.adapters.vector_store._catalog import IndexCatalog
 from ish.application import stored
 from ish.application.categories import DOC, Categorizer, compile_categories
-from ish.application.files import Files
+from ish.application.files import Files, Served, find_served
 from ish.application.filters import Filters
 from ish.application.filters import build_result_filter as make_result_filter
 from ish.application.globs import SourceGlobs, glob_rules, path_labels
@@ -813,9 +813,24 @@ def tree_base(settings: Settings) -> Path:
     return index_dir(settings).resolve() / "trees"
 
 
-def locate(settings: Settings, path: Path) -> Path | None:
-    """Return the path a person gave, on the disk or by the name of a source."""
-    return build_files(settings).find(path)
+def locate(
+    settings: Settings, path: Path, *, within: Sequence[Path] | None = None
+) -> Path | None:
+    """Return the path a person gave, on the disk or by the name of a source.
+
+    With *within*, the trees that a server over HTTP serves, return the
+    path resolved, and only when ``served()`` allows it, as
+    ``find_served()`` decides.
+    """
+    files = build_files(settings)
+    if within is None:
+        return files.find(path)
+    return find_served(path, trees=within, files=files)
+
+
+def build_served(settings: Settings, trees: Sequence[Path]) -> Served:
+    """Return the gate of what a server over HTTP sends: *trees* and the sources."""
+    return Served(trees, build_files(settings))
 
 
 def build_files(settings: Settings, *, indexed: bool = False) -> Files:
@@ -1050,6 +1065,7 @@ def build_search(
     *,
     create: bool = False,
     entries: Sequence[IndexEntry] | None = None,
+    served: Callable[[Path], bool] | None = None,
 ) -> Search:
     """Wire the full search use case for one scanned tree.
 
@@ -1064,7 +1080,8 @@ def build_search(
 
     A search of a path in a tree on a server reads that tree alone,
     narrowed to the path. A search of a folder of names reads each
-    source and place in it.
+    source and place in it. With *served*, the gate of a server over
+    HTTP, a read gives only a chunk of a path that the gate passes.
     """
     embedder = build_embedder(settings)
     resolved = root.resolve()
@@ -1084,6 +1101,7 @@ def build_search(
     # An index that belongs to a tree above this one holds more than was
     # asked for, so keep the answers inside the path, or in a source
     # the search reads beside it.
+    inside = None
     if not settings.no_cache:
         if entries is None:
             entries = catalog(settings).entries()
@@ -1092,7 +1110,7 @@ def build_search(
             beside = stored.sources_beside(
                 known, resolved, files, federate=settings.federate
             )
-            keep = _inside(resolved, keep, list(beside))
+            inside = _inside(resolved, list(beside))
 
     primary, reader = build_stores(
         settings,
@@ -1121,6 +1139,7 @@ def build_search(
         index=index,
         hybrid=not settings.no_hybrid,
         keep=keep,
+        scope=_both(inside, served),
     )
 
 
@@ -1142,16 +1161,28 @@ def _kept_prune(settings: Settings) -> Callable[[Path, Collection[Path]], None]:
     return prune
 
 
-def _inside(root: Path, keep: ResultFilter, trees: Sequence[Path] = ()) -> ResultFilter:
-    """Return a filter that also requires a chunk to sit under *root* or a tree."""
+def _inside(root: Path, trees: Sequence[Path] = ()) -> Callable[[Path], bool]:
+    """Return what tells a path under *root* or under one of *trees*."""
     places = (root, *trees)
 
-    def within(chunk: Chunk) -> bool:
-        path = chunk.path
-        inside = any(path == place or place in path.parents for place in places)
-        return inside and (keep is None or keep(chunk))
+    def within(path: Path) -> bool:
+        return any(path == place or place in path.parents for place in places)
 
     return within
+
+
+def _both(
+    first: Callable[[Path], bool] | None, second: Callable[[Path], bool] | None
+) -> Callable[[Path], bool] | None:
+    """Return what passes a path that *first* and *second* pass, or None for none.
+
+    Ask *first* first, so a cheap test before a resolve saves it.
+    """
+    if first is None:
+        return second
+    if second is None:
+        return first
+    return lambda path: first(path) and second(path)
 
 
 def refresh_indexes(

@@ -245,11 +245,21 @@ class IshTools:
         settings: Settings,
         root: Path,
         *,
+        over_http: bool = False,
         clock: Callable[[], float] = time.monotonic,
         trim: Callable[[], bool] | None = None,
     ) -> None:
+        """Serve the tools of the tree at *root*, on stdio or with *over_http*.
+
+        Over HTTP a client on another machine calls the tools, so each
+        call reads only what the server serves. The gate of
+        ``bootstrap.build_served()`` passes each path, and every session
+        reads through it.
+        """
         self._settings = settings
         self._root = root
+        self._over_http = over_http
+        self._served = bootstrap.build_served(settings, (root,)) if over_http else None
         self._by_root: dict[Path, Ish] = {}
         # Trees a thread is already keeping current, and what each is
         # doing, so a caller can say so while it reads stale answers.
@@ -445,7 +455,23 @@ class IshTools:
 
         Read a path on the disk first, and then a place in a tree on a
         server, such as ``specs/docs``.
+
+        Over HTTP, read only a path that the server serves: its tree,
+        and the places and trees of its ``sources`` option, as
+        ``served()`` decides. Refuse every other path with one text,
+        whether it exists or not, and whatever error the disk gives, so
+        a client learns nothing of the disk of the server. Expand no
+        ``~``, which names a home of the server.
         """
+        if self._over_http:
+            asked = Path(str(raw)) if raw else self._root
+            try:
+                found = bootstrap.locate(self._settings, asked, within=(self._root,))
+            except (OSError, ValueError, RuntimeError):
+                found = None
+            if found is None:
+                raise ValueError(not_served(raw))
+            return found
         given = Path(str(raw)).expanduser() if raw else self._root
         located = bootstrap.locate(self._settings, given)
         if located is None:
@@ -595,7 +621,7 @@ class IshTools:
         root = self._resolve(arguments.get("path"))
         keepers = self._session_for(root).keepers()
         lines = [
-            f"Asked ish-serve to refresh {status.tree} in the background."
+            f"Asked ish-serve to refresh {self._shown(status.tree)} in the background."
             for status in keepers.nudge()
         ]
         if keepers.unkept:
@@ -656,7 +682,9 @@ class IshTools:
         with self._lock:
             if root not in self._by_root:
                 log.info("Opening an index for %s", root)
-                self._by_root[root] = Ish(root, settings=self._settings)
+                self._by_root[root] = Ish(
+                    root, settings=self._settings, served=self._served
+                )
             return self._by_root[root]
 
     # ------------------------------------------------------------------
@@ -775,7 +803,10 @@ class IshTools:
     def _held_by(self, root: Path) -> dict[str, Any]:
         """Return the sentence of the owner of *root*, and what its index counts.
 
-        Read what is stored, and start no index and no refresh.
+        Read what is stored, and start no index and no refresh. Over
+        HTTP, count only the chunks that the gate passes. ``held()``
+        counts what the store holds, and the store of a tree above this
+        one holds more.
         """
         session = self._session_for(root)
         chunks = session.held()
@@ -784,10 +815,26 @@ class IshTools:
             for kind in ("types", "labels"):
                 listed = session.listing(kind, stored=True)
                 held[kind] = {e["name"]: e["chunks"] for e in listed if e["chunks"]}
-            sources = session.listing("sources", stored=True)
+                if kind == "types" and self._served is not None:
+                    # Each chunk has one type, so the types count each once.
+                    counts = (e["chunks"] for e in listed)
+                    held["chunks"] = sum(c for c in counts if isinstance(c, int))
+            sources = self._for_client(session.listing("sources", stored=True))
             if sources:
                 held["sources"] = sources
         return held
+
+    def _for_client(self, entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Return the *entries* of a listing as a client may read them.
+
+        Over HTTP, leave out where each source is. A client on another
+        machine reads the tree through this server, and the address of a
+        source is for its operator.
+        """
+        if self._over_http:
+            for entry in entries:
+                entry.pop("where", None)
+        return entries
 
     def _server(self) -> Any:
         """Return the tools of the server that remote names, built on first use."""
@@ -946,21 +993,17 @@ class IshTools:
             render(chunk, shape, base=root, files=session.files) for chunk in chunks
         )
 
-    def listing(self, arguments: Mapping[str, Any], over_http: bool = False) -> str:
+    def listing(self, arguments: Mapping[str, Any]) -> str:
         """Return each source, label, or type, with the chunks it holds, as JSON.
 
-        With *over_http*, leave out where each source is. A client on
-        another machine reads the tree through this server, and the
-        address of a source is for its operator.
+        Over HTTP, leave out where each source is, as ``_for_client()``
+        decides.
         """
         root = self._resolve(arguments.get("path"))
         session, note = self._reading(root)
         kind = str(arguments.get("kind") or "")
         entries = session.listing(kind, **narrowing_of(arguments), stored=True)
-        if over_http:
-            for entry in entries:
-                entry.pop("where", None)
-        reply = {"kind": kind, "entries": entries}
+        reply = {"kind": kind, "entries": self._for_client(entries)}
         return json.dumps(noted(reply, note), ensure_ascii=False)
 
     def index_status(self, arguments: Mapping[str, Any]) -> str:
@@ -969,7 +1012,8 @@ class IshTools:
         Say what ``ish-serve`` is doing when one keeps the tree, and
         what the watch thread is doing otherwise. Report the tree itself,
         as ``Ish.status()`` does. Start no watch and no refresh: a client
-        polls this, and a poll is a cheap read.
+        polls this, and a poll is a cheap read. Over HTTP, name a tree
+        or a file only when the gate passes it.
         """
         root = self._resolve(arguments.get("path"))
         session = self._session_for(root)
@@ -986,11 +1030,11 @@ class IshTools:
             for e in entries
         )
 
-        doing = self._progress.get(root) if kept is None else kept.refreshing
+        doing = self._progress.get(root) if kept is None else self._step(kept)
         keeper = (
             ""
             if kept is None
-            else f"  kept by  : ish-serve {kept.pid} for {kept.tree}\n"
+            else f"  kept by  : ish-serve {kept.pid} for {self._shown(kept.tree)}\n"
         )
         return (
             f"Index for {root}\n"
@@ -1012,7 +1056,8 @@ class IshTools:
         """
         missing = status["missing"]
         if missing is None:
-            return f"  file     : {bootstrap.catalog(self._settings).path_for(root)}"
+            index = bootstrap.catalog(self._settings).path_for(root)
+            return "" if self._hidden(index) else f"  file     : {index}"
         beside = status["beside"]
         held = (
             f"\n  beside   : {beside['chunks']} chunks in {beside['files']} files"
@@ -1020,6 +1065,30 @@ class IshTools:
             else ""
         )
         return f"  index    : {missing}{held}"
+
+    def _hidden(self, path: Path) -> bool:
+        """Return True when a reply over HTTP must not name *path*."""
+        return self._served is not None and not self._served(path)
+
+    def _step(self, kept: heartbeat.Status) -> str | None:
+        """Return the step of the refresh of an ``ish-serve``, as a reply shows it.
+
+        Over HTTP, write "its tree" in place of the name of a tree that
+        the gate does not pass.
+        """
+        text = kept.refreshing
+        tree = kept.step_tree
+        if not text or tree is None or not self._hidden(tree):
+            return text
+        return text.replace(f": {tree.name}", ": its tree", 1)
+
+    def _shown(self, tree: Path) -> str:
+        """Return the name of the tree of an ``ish-serve`` in a reply.
+
+        Over HTTP, write "its tree" for a tree that the gate does not
+        pass, such as a tree above the served tree.
+        """
+        return "its tree" if self._hidden(tree) else str(tree)
 
     def _status_of(
         self, root: Path, session: Ish, kept: heartbeat.Status | None
@@ -1054,23 +1123,20 @@ class IshTools:
             {"text": session.complete(query), "candidates": session.candidates(query)}
         )
 
-    def tools(self, over_http: bool = False) -> list[Tool]:
+    def tools(self) -> list[Tool]:
         """Describe every tool this server offers.
 
-        With *over_http*, offer the sources tool in place of ``ask``. A
-        client on another machine reads the text of the chunks and
-        answers with a model of its own. A server over HTTP sends text
-        to each client it admits, so it builds no model for them.
+        Over HTTP, offer the sources tool in place of ``ask``. A client
+        on another machine reads the text of the chunks and answers with
+        a model of its own. A server over HTTP sends text to each client
+        it admits, so it builds no model for them.
         """
+        over_http = self._over_http
         offered = [
             search_tool(self.search),
             ask_tool(self.ask),
             list_tool(self.list_chunks),
-            listing_tool(
-                (lambda arguments: self.listing(arguments, over_http=True))
-                if over_http
-                else self.listing
-            ),
+            listing_tool(self.listing),
             status_tool(self.index_status),
             Tool(
                 name="refresh_index",
@@ -1146,14 +1212,29 @@ class IshTools:
         """Return *tool* with a handler that counts each call, for the idle release.
 
         A poll of ``index_status`` is a cheap read, and keeps the idle
-        time as it was.
+        time as it was. Over HTTP, start each call of the gate, and give
+        the client the text of a refusal alone.
         """
         handler = tool.handler
         active = tool.name not in PASSIVE_TOOLS
+        served = self._served
 
         def counted(arguments: Mapping[str, Any]) -> str:
             with self.calling(active=active):
-                return handler(arguments)
+                if served is None:
+                    return handler(arguments)
+                # Judge each path again in each call, so a link made in a
+                # tree since the last call meets the gate.
+                served.forget()
+                try:
+                    return handler(arguments)
+                except Exception as exc:
+                    # A tool refuses a call with a ValueError. The text of
+                    # another error can name a file or a host of the server.
+                    if type(exc) is ValueError:
+                        raise
+                    log.error("Cannot answer %s: %s", tool.name, exc, exc_info=True)
+                    raise ValueError(NOT_ANSWERED) from None
 
         return Tool(tool.name, tool.description, tool.schema, counted)
 
@@ -1818,6 +1899,23 @@ NO_PATH = (
 )
 
 
+# What a client over HTTP reads when a tool failed for a cause other
+# than the call. The log of the server holds the error.
+NOT_ANSWERED = "The server could not answer this call. Its log holds the error."
+
+
+def not_served(raw: Any) -> str:
+    """Return the text of a call over HTTP whose path the server does not serve.
+
+    Give one text for a path that is not there and for a path outside
+    the trees of the server, so a client learns nothing of its disk.
+    """
+    return (
+        f"No path {str(raw)!r} in the tree that this server serves or in its "
+        "sources. Give a path in them, or give no path."
+    )
+
+
 def required(arguments: Mapping[str, Any], name: str) -> str:
     """Return the text argument *name* of a call, stripped.
 
@@ -2131,11 +2229,11 @@ def main(argv: list[str] | None = None, prog: str = "ish-mcp") -> int:
     if args.http:
         # Who called which tool shows at every verbosity.
         logging.getLogger("ish.audit").setLevel(logging.INFO)
-    tools = IshTools(settings, root)
+    tools = IshTools(settings, root, over_http=bool(args.http))
     server = Server(
         SERVER_NAME,
         installed_version(),
-        tools.tools(over_http=bool(args.http)),
+        tools.tools(),
         agent_instructions(settings, over_http=bool(args.http)),
     )
     # A client stops the server with SIGTERM, as the Stop of the Chat view

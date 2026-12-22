@@ -117,7 +117,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Port | `src/ish/application/ports/login.py` | `Login` Protocol, `SignedIn`, and `LoginError`: sign this machine in to a server |
 | Port | `src/ish/application/ports/chat_store.py` | `ChatStore` Protocol and `StoredChat`: the chats a user keeps |
 | Port | `src/ish/application/ports/index_catalog.py` | `IndexCatalog` Protocol, `IndexEntry`, and `RepositoryCheckout`: which stored index describes which tree |
-| Application | `src/ish/application/files.py` | `Files`: read a file from the disk, or from the source whose root holds it, and name each source, place, and folder. `readable()`: whether a path that a kept chat names may be read |
+| Application | `src/ish/application/files.py` | `Files`: read a file from the disk, or from the source whose root holds it, and name each source, place, and folder. `readable()`: whether a path that a kept chat names may be read. `served()` and `find_served()`: whether a server over HTTP serves a path that a call names. `Served`: the one gate of what a reply over HTTP holds |
 | Application | `src/ish/application/named_sources.py` | `NamedSource`, `parse_sources()`: the places of the `sources` option |
 | Application | `src/ish/application/scan.py` | Scan use case: discover, accept, parse |
 | Application | `src/ish/application/index.py` | Index use case: staleness, orphans, embedding |
@@ -827,6 +827,20 @@ Profiled against a real 7,834-chunk index across three federated indexes:
   57.0 ms on a push of a branch, median of 9 in three rounds. Interpreter
   start is most of it. Hence a guard against an honest mistake, with the
   git hooks, the push scan, and gitleaks behind it.
+- A server over HTTP resolved the path of each chunk in each call, about
+  85 µs a file. On 3,000 files in 30 directories, warm, median of 5: a
+  `type:test` search took 261 ms against 10 ms on stdio, `list types`
+  258 against 7, and `about` 274 against 21. With each path decided from
+  its parts and the links of its directory, kept while the stamp of each
+  directory stays: 12, 10, and 26 ms against 10, 8, and 23. A directory
+  changed in the last 2 s is read again in each call, because a file
+  system stamps a change with a coarse clock, FAT to 2 s: 21 ms for the
+  search while the tree is new. Hence `Served`.
+- A stamp of a directory with its mtime as the time of change kept the
+  answer for a file that became a link out of the tree. Any user can set
+  an mtime back, and tar, `rsync -a`, and `cp -a` do. Over HTTP, a
+  search then gave the text of the file outside. No user can set a ctime
+  back. Hence the ctime in the stamp, and as the time of change.
 - shlex reads a command in about 2 µs a character. On `echo` with a
   single-quoted argument of 200 KB, the guard took 395 ms in `judge()`,
   median of 5. A segment that starts with no command the guard judges

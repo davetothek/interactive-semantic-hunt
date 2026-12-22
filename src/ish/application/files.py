@@ -17,6 +17,8 @@ the version the index holds, so a chunk and the text read for it agree.
 
 import logging
 import os
+import stat
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -358,3 +360,267 @@ class Files:
     def url_of(self, root: Path) -> str:
         """Return the address of the source at *root*."""
         return self._mounts[root].url
+
+
+def served(path: Path, *, trees: Sequence[Path], files: Files) -> Path | None:
+    """Return *path* resolved when a server over HTTP serves it, or None.
+
+    A client on another machine names a path of the server, so the server
+    reads only what it serves: each of *trees*, each place of the
+    ``sources`` option, and each tree on a server of that option. A
+    folder of names holds sources alone, so it is served too. Resolve
+    *path* first, each ``..`` and each link, because a link in a tree
+    can point out of it. Return the resolved path, so the caller reads
+    the path that this function checked. A path that cannot be resolved,
+    such as one with a NUL or a loop of links, is not served.
+    """
+    real = _real(path)
+    if real is None:
+        return None
+    if files.virtual(real):
+        return real
+    for tree in (*trees, *files.places):
+        if real.is_relative_to(Path(tree).resolve()):
+            return real
+    return None
+
+
+def find_served(path: Path, *, trees: Sequence[Path], files: Files) -> Path | None:
+    """Return the path a client gave, resolved, when a server over HTTP serves it.
+
+    Read *path* as ``Files.find()`` does: a path on the disk first, then
+    a place by its name, such as ``specs/docs``. Ask ``served()`` before
+    the disk says whether the path exists. A refused path then costs the
+    same work whether it exists or not, so the time of a reply tells a
+    client nothing of the disk. Return None for a path that is not served
+    or not there. Raise what ``Path.exists()`` raises.
+    """
+    on_disk = served(path, trees=trees, files=files)
+    if on_disk is not None and on_disk.exists():
+        return on_disk
+    named = files.locate(path)
+    return None if named is None else served(named, trees=trees, files=files)
+
+
+# How long a directory stays new after a change. A file system stamps a
+# change with a coarse clock, so a second change in the same tick leaves
+# the time of the directory as it was. A directory changed less than this
+# before its read is read again in each call. The time of change is the
+# ctime, because any user can set the mtime back and no user can set the
+# ctime. On Windows, st_ctime_ns is the time of creation.
+RECENT_NS = 2_000_000_000
+
+# What one call finds of a directory: in a served tree with no link on
+# the way down to it, in a tree on a server, or neither, so a path in it
+# is resolved.
+_PLAIN, _MOUNTED, _RESOLVE = "plain", "mounted", "resolve"
+
+# The device, the inode, the mtime, and the ctime of a directory.
+_Stamp = tuple[int, int, int, int]
+
+
+class Served:
+    """Tell, path by path, whether a server over HTTP serves a path.
+
+    This is the one gate of what a server over HTTP sends. Each chunk, each
+    path, and each count that a tool gives comes through it. The answer is
+    the answer of ``served()``, at a lower cost: a listing asks once for
+    each chunk, and a resolve costs a system call for each part of a path.
+
+    Decide a path inside a served tree from its parts. Its file and each
+    directory between it and the tree must be no link and no junction, so
+    a path with either on the way is resolved, and so is a path outside
+    every tree and a path with a ``..``.
+    Resolve the served trees once. Keep each answer from one call to the
+    next while each directory it read stays as it was: ``forget()`` starts
+    a call, and the call checks the stamp of each directory again. A link
+    made in a tree after the scan changes its directory, so the next call
+    judges the path again.
+    """
+
+    def __init__(
+        self,
+        trees: Sequence[Path],
+        files: Files,
+        clock: Callable[[], int] = time.time_ns,
+    ) -> None:
+        """Serve *trees* and the sources of *files*, and read the time from *clock*."""
+        self._files = files
+        self._clock = clock
+        roots = (_real(Path(tree)) for tree in (*trees, *files.places))
+        self._roots = frozenset(root for root in roots if root is not None)
+        self._mounts = frozenset(files.roots)
+        # Kept from call to call: each answer with the directory that it
+        # read and the call that made it, and the links of each directory.
+        self._answers: dict[Path, tuple[bool, Path | None, int]] = {}
+        self._links: dict[Path, tuple[_Stamp, frozenset[str] | None]] = {}
+        self._call = 0
+        self._forget_call()
+
+    def forget(self) -> None:
+        """Start a call: check each directory again before an answer is used."""
+        self._call += 1
+        self._forget_call()
+
+    def _forget_call(self) -> None:
+        """Drop what the disk said in the last call."""
+        self._states: dict[Path, str] = {}
+        self._stamps: dict[Path, _Stamp | None] = {}
+        self._read: dict[Path, tuple[frozenset[str] | None, bool]] = {}
+        self._steadies: dict[Path, bool] = {}
+
+    def __call__(self, path: Path) -> bool:
+        """Return True when the server serves *path*, links included.
+
+        A listing asks once for each chunk, so the common case is one
+        lookup of the path and one of its directory.
+        """
+        kept = self._answers.get(path)
+        if kept is not None:
+            answer, parent, call = kept
+            if call == self._call:
+                return answer
+            if parent is not None:
+                steady = self._steadies.get(parent)
+                if steady is None:
+                    steady = self._steady(parent)
+                if steady:
+                    return answer
+        answer, parent = self._judge(path)
+        self._answers[path] = (answer, parent, self._call)
+        return answer
+
+    def _judge(self, path: Path) -> tuple[bool, Path | None]:
+        """Return the answer for *path*, and its directory when the answer keeps.
+
+        An answer that a resolve gave rests on more than one directory,
+        so it holds for this call alone.
+        """
+        if path in self._roots:
+            return True, None
+        if path.name == "..":
+            return self._resolved(path), None
+        parent = path.parent
+        state = self._state(parent)
+        if state == _MOUNTED:
+            return True, parent
+        if state == _PLAIN:
+            links, _same = self._links_of(parent)
+            if links is not None and path.name not in links:
+                return True, parent
+        return self._resolved(path), None
+
+    def _steady(self, directory: Path) -> bool:
+        """Return True when an answer that *directory* gave in a past call holds."""
+        state = self._state(directory)
+        steady = state == _MOUNTED or (state == _PLAIN and self._links_of(directory)[1])
+        self._steadies[directory] = steady
+        return steady
+
+    def _state(self, directory: Path) -> str:
+        """Return what this call finds of *directory*, from its parts and the disk.
+
+        Look for a ``..`` before a root of a source, because a ``..``
+        below that root can name a path out of it.
+        """
+        state = self._states.get(directory)
+        if state is not None:
+            return state
+        parent = directory.parent
+        if directory in self._roots:
+            state = _PLAIN
+        elif parent == directory or directory.name == "..":
+            state = _RESOLVE
+        elif directory in self._mounts:
+            state = _MOUNTED
+        else:
+            above = self._state(parent)
+            if above == _MOUNTED:
+                state = _MOUNTED
+            elif above == _PLAIN and self._stamp(directory) is not None:
+                state = _PLAIN
+            else:
+                state = _RESOLVE
+        self._states[directory] = state
+        return state
+
+    def _stamp(self, directory: Path) -> _Stamp | None:
+        """Return the stamp of *directory* in this call.
+
+        Return None for a link, for a junction, for a path that is no
+        directory, and for an error.
+        """
+        if directory in self._stamps:
+            return self._stamps[directory]
+        try:
+            info = os.lstat(directory)
+        except (OSError, ValueError):
+            found = None
+        else:
+            # A junction of Windows is a directory to S_ISDIR, and it can
+            # point out of the tree as a link can.
+            plain = stat.S_ISDIR(info.st_mode) and not os.path.isjunction(directory)
+            found = (
+                (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns)
+                if plain
+                else None
+            )
+        self._stamps[directory] = found
+        return found
+
+    def _links_of(self, directory: Path) -> tuple[frozenset[str] | None, bool]:
+        """Return the names of the links in *directory*, and whether they are as before.
+
+        Read the directory once a call. Keep what it held while its stamp
+        stays, unless it changed less than ``RECENT_NS`` before the read.
+        Return None for a directory that cannot be read.
+        """
+        read = self._read.get(directory)
+        if read is not None:
+            return read
+        stamp = self._stamp(directory)
+        kept = self._links.get(directory)
+        if stamp is not None and kept is not None and kept[0] == stamp:
+            read = (kept[1], True)
+        else:
+            links = _links_in(directory) if stamp is not None else None
+            if stamp is not None and self._clock() - stamp[3] > RECENT_NS:
+                self._links[directory] = (stamp, links)
+            else:
+                self._links.pop(directory, None)
+            read = (links, False)
+        self._read[directory] = read
+        return read
+
+    def _resolved(self, path: Path) -> bool:
+        """Return True when *path*, resolved, is in a served tree or a source."""
+        real = _real(path)
+        if real is None:
+            return False
+        if self._files.virtual(real):
+            return True
+        return any(real.is_relative_to(root) for root in self._roots)
+
+
+def _real(path: Path) -> Path | None:
+    """Return *path* resolved, or None when it cannot be resolved."""
+    try:
+        return path.resolve()
+    except (OSError, ValueError, RuntimeError):
+        return None
+
+
+def _links_in(directory: Path) -> frozenset[str] | None:
+    """Return the name of each link and junction in *directory*.
+
+    Return None when the directory cannot be read.
+    """
+    try:
+        with os.scandir(directory) as entries:
+            return frozenset(
+                entry.name
+                for entry in entries
+                if entry.is_symlink() or entry.is_junction()
+            )
+    except OSError:
+        return None

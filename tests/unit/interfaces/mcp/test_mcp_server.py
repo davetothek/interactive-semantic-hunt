@@ -83,6 +83,11 @@ class StubEmbedder:
         ]
 
 
+def http_tools(tools: IshTools) -> list:
+    """Return the tools that a server over HTTP of the same tree offers."""
+    return IshTools(tools._settings, tools._root, over_http=True).tools()
+
+
 @pytest.fixture()
 def stub_backend(monkeypatch):
     """Replace the embedding backend so tests need no daemon."""
@@ -298,8 +303,12 @@ class TestListing:
         assert source["labels"] == ["fw"]
 
     def test_a_source_names_no_place_over_http(self, listed: IshTools) -> None:
-        handler = next(t for t in listed.tools(over_http=True) if t.name == "list")
-        [source] = json.loads(handler.handler({"kind": "sources"}))["entries"]
+        served = IshTools(listed._settings, listed._root, over_http=True)
+        handler = next(t for t in served.tools() if t.name == "list")
+        try:
+            [source] = json.loads(handler.handler({"kind": "sources"}))["entries"]
+        finally:
+            served.close()
         assert "where" not in source
         assert source["chunks"] == 3
 
@@ -1430,7 +1439,7 @@ class TestSources:
     def test_only_a_server_over_http_offers_the_tool(self, tools: IshTools) -> None:
         local = [t.name for t in tools.tools()]
         assert "sources" not in local
-        offered = [t.name for t in tools.tools(over_http=True)]
+        offered = [t.name for t in http_tools(tools)]
         # A server over HTTP runs no model, so it has no ask and no chat,
         # and it keeps no chat of a client.
         assert offered == [
@@ -1445,7 +1454,7 @@ class TestSources:
     def test_the_tool_says_what_it_accepts(self, tools: IshTools) -> None:
         from ish.interfaces.mcp.server import MAX_SOURCES
 
-        sources = tools.tools(over_http=True)[-1]
+        sources = http_tools(tools)[-1]
         assert sources.schema["required"] == ["query"]
         assert set(sources.schema["properties"]) == {
             "query",
@@ -1701,7 +1710,7 @@ class TestChat:
 
     def test_only_a_server_on_stdio_offers_the_tool(self, tools: IshTools) -> None:
         assert "chat" in [tool.name for tool in tools.tools()]
-        assert "chat" not in [tool.name for tool in tools.tools(over_http=True)]
+        assert "chat" not in [tool.name for tool in http_tools(tools)]
         chat = next(tool for tool in tools.tools() if tool.name == "chat")
         assert "required" not in chat.schema
         assert {"question", "chat", "more", "brief"} <= set(chat.schema["properties"])
@@ -1940,7 +1949,7 @@ class TestIndexExists:
     def test_only_the_server_on_stdio_offers_it(self, stored) -> None:
         tools, _cache = stored
         assert "index_exists" in [t.name for t in tools.tools()]
-        assert "index_exists" not in [t.name for t in tools.tools(over_http=True)]
+        assert "index_exists" not in [t.name for t in http_tools(tools)]
 
 
 class TestATreeOnAServer:
@@ -2229,8 +2238,12 @@ class TestAbout:
     ) -> None:
         import json
 
-        about = next(t for t in tools.tools(over_http=True) if t.name == "about")
-        reply = json.loads(about.handler({"path": str(project)}))
+        served = IshTools(tools._settings, project, over_http=True)
+        about = next(t for t in served.tools() if t.name == "about")
+        try:
+            reply = json.loads(about.handler({"path": str(project)}))
+        finally:
+            served.close()
         assert reply == {"about": "", "chunks": 0}
         assert "this server" in about.description
 
@@ -2601,7 +2614,7 @@ class TestATreeBesideAnIndexedPlace:
     def test_every_tool_names_the_note_in_its_description(self, world) -> None:
         tools, _tree, _index = world
         offered = {t.name: t.description for t in tools.tools()}
-        offered |= {t.name: t.description for t in tools.tools(over_http=True)}
+        offered |= {t.name: t.description for t in http_tools(tools)}
         for name in ("ask", "chat", "sources", "list"):
             assert "partial answer" in offered[name]
             assert "in 'note'" in offered[name]

@@ -2504,6 +2504,27 @@ class TestTreesOnAServer:
         (project / "specs").mkdir()
         assert bootstrap.locate(settings, Path("specs")) == Path("specs")
 
+    def test_a_place_within_the_served_trees_is_found_resolved(
+        self, project, monkeypatch
+    ) -> None:
+        settings = self.settings()
+        monkeypatch.chdir(project)
+        served = (project,)
+        found = bootstrap.locate(settings, Path("a"), within=served)
+        assert found == project.resolve() / "a"
+        docs = bootstrap.locate(settings, Path("specs/docs"), within=served)
+        assert docs == self.root() / "docs"
+
+    def test_a_path_out_of_the_served_trees_is_not_found(
+        self, project, monkeypatch
+    ) -> None:
+        settings = self.settings()
+        monkeypatch.chdir(project)
+        (project.parent / "outside").mkdir()
+        for path in ("..", "../outside", str(project.parent / "outside"), "/"):
+            assert bootstrap.locate(settings, Path(path), within=(project,)) is None
+        assert bootstrap.locate(settings, Path("../outside")) == Path("../outside")
+
     def test_a_chunk_of_a_tree_links_to_its_page(self, project) -> None:
         from ish.domain.chunk import Chunk
 

@@ -272,6 +272,64 @@ class TestResultFilters:
             self._search(embedder, mixed, under="(unclosed")
 
 
+class TestTheScopeHoldsUnderTheFilterOfACall:
+    """A filter of a call took the place of the scope of the search.
+
+    The scope keeps a read inside the tree when the index of a tree
+    above it holds more. A call with ``lang``, ``under``, ``type``, or
+    ``label``, or a session with ``hidden_types``, passed a filter that
+    took its place, and the reply held chunks of the whole tree above.
+    """
+
+    @pytest.fixture()
+    def mixed(self, tmp_path: Path) -> Path:
+        (tmp_path / "src").mkdir()
+        (tmp_path / "docs").mkdir()
+        (tmp_path / "src" / "a.py").write_text("alpha\n")
+        (tmp_path / "docs" / "b.py").write_text("beta\n")
+        return tmp_path
+
+    @staticmethod
+    def scoped(embedder, mixed: Path, **options) -> Search:
+        search = build(
+            embedder, scope=lambda path: (mixed / "src") in path.parents, **options
+        )
+        search.build_index(mixed)
+        return search
+
+    def test_a_call_with_a_filter_reads_inside_the_scope(
+        self, embedder: CountingEmbedder, mixed: Path
+    ) -> None:
+        search = self.scoped(embedder, mixed)
+        python = build_result_filter(Filters(lang=("python",)))
+        assert [c.symbol for c in search.all_chunks(python)] == ["alpha"]
+        found = search.search("beta", limit=5, keep=python)
+        assert [c.symbol for c, _ in found] == ["alpha"]
+
+    def test_the_default_filter_holds_inside_the_scope(
+        self, embedder: CountingEmbedder, mixed: Path
+    ) -> None:
+        nothing = build_result_filter(Filters(lang=("nothing",)))
+        search = self.scoped(embedder, mixed, keep=nothing)
+        assert search.all_chunks() == []
+        python = build_result_filter(Filters(lang=("python",)))
+        assert [c.symbol for c in search.all_chunks(python)] == ["alpha"]
+
+    def test_a_read_with_no_filter_reads_inside_the_scope(
+        self, embedder: CountingEmbedder, mixed: Path
+    ) -> None:
+        search = self.scoped(embedder, mixed)
+        assert [c.symbol for c in search.all_chunks()] == ["alpha"]
+        assert [c.symbol for c, _ in search.search("beta", limit=5)] == ["alpha"]
+
+    def test_the_files_read_are_inside_the_scope(
+        self, embedder: CountingEmbedder, mixed: Path
+    ) -> None:
+        search = self.scoped(embedder, mixed)
+        assert list(search.indexed_paths()) == [mixed / "src" / "a.py"]
+        assert search.held() == 2
+
+
 class TestReadOnlyFederation:
     """Verify a search over several indexes does not try to refresh."""
 

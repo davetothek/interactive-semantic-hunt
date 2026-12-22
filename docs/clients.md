@@ -418,6 +418,15 @@ runs on its own thread, so a slow search for one client does not hold up
 another. Run it in the tree it serves, beside an `ish-serve` that keeps the
 index current.
 
+The server serves the directory it starts in, and each place and tree of
+its `sources` option. Start it in the tree, never in `/` or in a home
+directory. A call over HTTP may give a `path` only in what the server
+serves. Name a place or a tree by its name, such as `hwe/specs`, or by
+its whole path on the server. The server resolves each `..` and each link
+first. It refuses any other path with one error, and builds no index for
+it. Give no `path` to read the whole tree. See
+[What the server refuses](#what-the-server-refuses).
+
 A server over HTTP offers `sources` in place of `ask`. It answers no
 question and builds no language model, so it needs no model and no API
 key. A client of an older release that calls `ask` gets "Unknown tool:
@@ -510,6 +519,36 @@ A config file in the tree that the server serves cannot set `auth`,
 the tree would choose the directory that gets each password. Set them in
 `~/.config/ish/config.toml` of the user that runs the server, or in
 `ISH_*` variables. The server names a file of the tree that sets one.
+
+The server serves the tree that it starts in, and each place and tree of
+its `sources` option. A tool over HTTP takes a `path` only in them. A
+path out of them, through `..`, a link, `~`, or a whole path, gets the
+same error as a path that is not there. `refresh_index` builds no index
+for it.
+
+The path of each chunk that a tool sends over HTTP resolves inside a
+served place, links and junctions included. The server drops each other chunk before
+it replies, and counts only the chunks that it keeps. A reply names no
+other path of the server: no index file, no place of a source, and no
+tree of an `ish-serve` outside the served places. An index can hold
+chunks of other paths. The index of a tree above the served tree holds
+that whole tree. The scan follows a link to a file, so an index holds a
+chunk of the file that a link in the tree points to. Such a chunk stays
+in the index, and the server drops it from each reply.
+
+A call that the server refuses gets the text of the refusal. Any other
+failure gets one text that names nothing of the server, and the log of
+the server holds the error.
+
+The server on stdio belongs to its user, and takes any path.
+
+Keep what the server serves small:
+
+- Start the server in the tree that it serves. Never start it in `/` or
+  in a home directory, because it serves the directory it starts in.
+- Never give `/` or `~` as a place of `sources`.
+- Keep `cache_dir` and the data directory outside every served place.
+  They hold the indexes and the logins of the server.
 
 A server that signs users in listens on this machine only, such as
 `--http 127.0.0.1:8765`, behind a reverse proxy that holds the

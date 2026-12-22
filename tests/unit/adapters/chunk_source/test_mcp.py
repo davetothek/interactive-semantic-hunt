@@ -42,8 +42,8 @@ def served(tmp_path_factory) -> Iterator[Running]:
     )
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(bootstrap, "build_embedder", lambda s: Embedder())
-        tools = server_module.IshTools(settings, tree)
-        made = Running(tools.tools(over_http=True))
+        tools = server_module.IshTools(settings, tree, over_http=True)
+        made = Running(tools.tools())
         yield made
         made.close()
         tools.close()

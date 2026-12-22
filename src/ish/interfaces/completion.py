@@ -11,7 +11,7 @@ a space; several finish as far as they agree, so pressing again after
 typing one more character keeps making progress.
 """
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from ish import bootstrap
@@ -27,18 +27,24 @@ KEYS = ("lang:", "type:", "label:", "under:")
 UNDER_DEPTH = 2
 
 
-def complete(text: str, settings: Settings, root: Path) -> str:
+def complete(
+    text: str,
+    settings: Settings,
+    root: Path,
+    served: Callable[[Path], bool] | None = None,
+) -> str:
     """Return *text* with its last word completed, or unchanged.
 
     Leave the text alone when nothing matches, so pressing the key is
-    never destructive.
+    never destructive. With *served*, the gate of a server over HTTP,
+    offer only a directory that the gate passes.
     """
     head, _, word = text.rpartition(" ")
     prefix = f"{head} " if head else ""
 
     key, colon, value = word.partition(":")
     if colon and f"{key}:" in KEYS:
-        candidates = _values_for(f"{key}:", settings, root)
+        candidates = _values_for(f"{key}:", settings, root, served)
         grown, exact = _grow(value, candidates)
         return f"{prefix}{key}:{grown}{' ' if exact else ''}"
 
@@ -47,16 +53,22 @@ def complete(text: str, settings: Settings, root: Path) -> str:
     return f"{prefix}{grown}" if grown else text
 
 
-def candidates(text: str, settings: Settings, root: Path) -> list[str]:
+def candidates(
+    text: str,
+    settings: Settings,
+    root: Path,
+    served: Callable[[Path], bool] | None = None,
+) -> list[str]:
     """Return what the last word could still become.
 
     A completion that cannot choose should still say what it was
     choosing between, or pressing the key looks like nothing happened.
+    *served* is the gate of a server over HTTP, as ``complete()`` takes.
     """
     _head, _, word = text.rpartition(" ")
     key, colon, value = word.partition(":")
     if colon and f"{key}:" in KEYS:
-        offered = _values_for(f"{key}:", settings, root)
+        offered = _values_for(f"{key}:", settings, root, served)
         typed = value
     else:
         offered, typed = list(KEYS), word
@@ -64,7 +76,12 @@ def candidates(text: str, settings: Settings, root: Path) -> list[str]:
     return [] if len(matching) < 2 else matching
 
 
-def _values_for(key: str, settings: Settings, root: Path) -> Sequence[str]:
+def _values_for(
+    key: str,
+    settings: Settings,
+    root: Path,
+    served: Callable[[Path], bool] | None = None,
+) -> Sequence[str]:
     """Return what may follow *key*."""
     if key == "type:":
         return sorted(types(settings))
@@ -74,7 +91,7 @@ def _values_for(key: str, settings: Settings, root: Path) -> Sequence[str]:
         return bootstrap.build_vocabulary(settings).spellings
     # Each source joins every search, and `under` matches a file of one
     # by its name, so offer each name, and each folder of names too.
-    return [*_directories(root), *_names(settings)]
+    return [*_directories(root, served), *_names(settings)]
 
 
 def types(settings: Settings) -> tuple[str, ...]:
@@ -101,11 +118,13 @@ def _names(settings: Settings) -> list[str]:
     return list(found)
 
 
-def _directories(root: Path) -> list[str]:
+def _directories(root: Path, served: Callable[[Path], bool] | None = None) -> list[str]:
     """Return the subtrees of *root*, written as a path filter would be.
 
     `under` is matched against the whole path, so offer the form the
-    documentation uses and a reader would write by hand.
+    documentation uses and a reader would write by hand. With *served*,
+    leave out a directory that it does not pass, such as a link that
+    points out of the tree, and each directory in it.
     """
     found: list[str] = []
 
@@ -118,6 +137,8 @@ def _directories(root: Path) -> list[str]:
             return
         for entry in entries:
             if not entry.is_dir() or entry.name.startswith("."):
+                continue
+            if served is not None and not served(entry):
                 continue
             found.append(f"/{entry.relative_to(root).as_posix()}/")
             walk(entry, depth + 1)

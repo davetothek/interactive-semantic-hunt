@@ -65,8 +65,8 @@ def running_server(tmp_path_factory) -> Iterator[Served]:
     )
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(bootstrap, "build_embedder", lambda s: FakeEmbedder())
-        tools = server_module.IshTools(settings, tree)
-        made = Running(tools.tools(over_http=True))
+        tools = server_module.IshTools(settings, tree, over_http=True)
+        made = Running(tools.tools())
         # Build the index now, so that no test of a client pays for it.
         made.post(
             {

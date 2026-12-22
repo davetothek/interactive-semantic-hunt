@@ -261,6 +261,7 @@ class Ish:
         path: str | Path = ".",
         *,
         settings: Settings | None = None,
+        served: Callable[[Path], bool] | None = None,
         **overrides: object,
     ) -> None:
         """Open *path* for searching.
@@ -270,10 +271,14 @@ class Ish:
         passes its own. Keyword arguments override single options, so a
         script can ask for one embedder without building a whole
         `Settings`.
+
+        *served* is the gate of a server over HTTP. With it, every chunk,
+        path, and count the session gives comes from a path it passes.
         """
         self.path = Path(path).expanduser().resolve()
         base = settings if settings is not None else load_settings(start=self.path)
         self.settings = replace(base, **overrides) if overrides else base
+        self._served = served
         self._search: Search | None = None
         # Whether the search may build the index of this tree.
         self._creates = False
@@ -426,6 +431,7 @@ class Ish:
                     files=self.files,
                     create=create,
                     entries=None if self.settings.no_cache else self._entries(),
+                    served=self._served,
                 )
                 self._creates = create
                 # A search that may create the index of this tree makes
@@ -1215,7 +1221,8 @@ class Ish:
         Read the tree rather than the index, so the answer needs no
         embedding backend and shows the files as they are. Read a tree
         on a server as it is stored, because only a refresh asks the
-        server.
+        server. With the gate of a server over HTTP, give only a chunk
+        of a path it passes: a link to a file can point out of the tree.
         """
         if self.files.virtual(self.path):
             return self.chunks(
@@ -1230,7 +1237,12 @@ class Ish:
         found = bootstrap.build_scan(
             self.settings, self.path, identity=self.identity
         ).run(self.path)
-        return [chunk for chunk in found if keep is None or keep(chunk)]
+        served = self._served
+        return [
+            chunk
+            for chunk in found
+            if (keep is None or keep(chunk)) and (served is None or served(chunk.path))
+        ]
 
     # ------------------------------------------------------------------
     # Completing
@@ -1243,7 +1255,7 @@ class Ish:
         adds a space, several grow it as far as they agree. A word that
         fits nothing is left alone, so the key is never destructive.
         """
-        return completion.complete(text, self.settings, self.path)
+        return completion.complete(text, self.settings, self.path, self._served)
 
     def candidates(self, text: str) -> list[str]:
         """Return what the last word of *text* could still become.
@@ -1251,7 +1263,7 @@ class Ish:
         Empty when one answer fits or none does. A picker shows these
         beside the query when a completion could not choose.
         """
-        return completion.candidates(text, self.settings, self.path)
+        return completion.candidates(text, self.settings, self.path, self._served)
 
     @_one_listing
     def status(self) -> dict[str, object]:

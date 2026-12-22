@@ -1,10 +1,22 @@
 """Test that a file is read from the disk, or from the source that holds it."""
 
+import contextlib
+import os
+import time
 from pathlib import Path
 
 import pytest
 
-from ish.application.files import Files, Readable, readable
+from ish.application import files as files_module
+from ish.application.files import (
+    RECENT_NS,
+    Files,
+    Readable,
+    Served,
+    find_served,
+    readable,
+    served,
+)
 from ish.application.ports.file_source import FileSource
 from ish.domain.stamp import FileStamp
 from tests.unit.application.fake_source import FakeSource
@@ -237,6 +249,414 @@ class TestPlaces:
     def test_every_root_with_a_name_is_listed(self, files) -> None:
         assert files.places == (self.OUTER, self.INNER)
         assert set(files.named) == {self.BASE / "hwe/specs", self.OUTER, self.INNER}
+
+
+class TestAPathOutsideTheServedTreesIsNotServed:
+    """A server over HTTP read any directory of its disk that a call named.
+
+    A client gave a ``path`` out of the tree, built an index of it, and
+    read the text of its chunks. ``served()`` allows the tree, each place
+    of the ``sources`` option, and each tree on a server, and no other path.
+    """
+
+    @pytest.fixture()
+    def disk(self, tmp_path: Path) -> Path:
+        for name in ("tree/docs", "place/src", "outside", "data/trees/hwe/fw"):
+            (tmp_path / name).mkdir(parents=True)
+        (tmp_path / "outside" / "secret.md").write_text("the secret\n")
+        return tmp_path.resolve()
+
+    @pytest.fixture()
+    def files(self, disk: Path, source: FakeSource) -> Files:
+        base = disk / "data" / "trees"
+        return Files(
+            {base / "hwe/fw": source}, base=base, places={disk / "place": "hwe/pl"}
+        )
+
+    @pytest.mark.parametrize(
+        "name", ["tree", "tree/docs", "tree/docs/a.md", "tree/docs/../docs"]
+    )
+    def test_a_path_in_the_tree_is_served(self, disk, files, name) -> None:
+        path = disk / name
+        assert served(path, trees=[disk / "tree"], files=files) == path.resolve()
+
+    @pytest.mark.parametrize("name", ["place", "place/src", "place/src/x.c"])
+    def test_a_path_in_a_place_is_served(self, disk, files, name) -> None:
+        path = disk / name
+        assert served(path, trees=[disk / "tree"], files=files) == path
+
+    @pytest.mark.parametrize(
+        "name", ["data/trees/hwe/fw", "data/trees/hwe/fw/docs", "data/trees/hwe"]
+    )
+    def test_a_tree_on_a_server_and_its_folder_are_served(
+        self, disk, files, name
+    ) -> None:
+        path = disk / name
+        assert served(path, trees=[disk / "tree"], files=files) == path
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "outside",
+            "outside/secret.md",
+            "tree/../outside",
+            "place/../outside",
+            "data/trees/hwe/fw/../../../../outside",
+            "data",
+            "data/trees/sys",
+            ".",
+        ],
+    )
+    def test_a_path_out_of_the_served_trees_is_not(self, disk, files, name) -> None:
+        assert served(disk / name, trees=[disk / "tree"], files=files) is None
+
+    def test_a_system_path_is_not_served(self, disk, files) -> None:
+        for path in (Path("/"), Path("/etc"), Path("/etc/hostname")):
+            assert served(path, trees=[disk / "tree"], files=files) is None
+
+    def test_a_link_in_the_tree_that_points_out_is_not_served(
+        self, disk, files
+    ) -> None:
+        link = disk / "tree" / "linked"
+        link.symlink_to(disk / "outside")
+        assert served(link, trees=[disk / "tree"], files=files) is None
+        assert served(link / "secret.md", trees=[disk / "tree"], files=files) is None
+
+    def test_a_link_in_the_tree_that_stays_in_it_is_served(self, disk, files) -> None:
+        link = disk / "tree" / "alias"
+        link.symlink_to(disk / "tree" / "docs")
+        found = served(link, trees=[disk / "tree"], files=files)
+        assert found == disk / "tree" / "docs"
+
+    def test_with_no_source_only_the_tree_is_served(self, disk) -> None:
+        tree = disk / "tree"
+        assert served(tree / "docs", trees=[tree], files=Files()) == tree / "docs"
+        assert served(disk / "place", trees=[tree], files=Files()) is None
+
+    @pytest.mark.parametrize("error", [OSError, ValueError, RuntimeError])
+    def test_a_path_that_cannot_be_resolved_is_not_served(
+        self, disk, files, monkeypatch, error
+    ) -> None:
+        def fails(self, strict=False):
+            raise error("no resolve")
+
+        monkeypatch.setattr(Path, "resolve", fails)
+        assert served(disk / "tree", trees=[disk / "tree"], files=files) is None
+
+    def test_a_nul_is_not_served(self, disk, files) -> None:
+        assert (
+            served(disk / "tree" / "a\0b", trees=[disk / "tree"], files=files) is None
+        )
+
+
+class TestAFoundPathCostsTheSameWorkServedOrNot:
+    """A refused path that exists took more work than one that does not.
+
+    ``Files.find()`` asks the disk first. A server over HTTP then asked
+    ``served()`` only of a path that exists, so the time of a refusal
+    told a client whether the path existed. ``find_served()`` asks
+    ``served()`` first, and the disk only for a served path.
+    """
+
+    @pytest.fixture()
+    def disk(self, tmp_path: Path) -> Path:
+        for name in ("tree/docs", "place/src", "outside/deep"):
+            (tmp_path / name).mkdir(parents=True)
+        return tmp_path.resolve()
+
+    @pytest.fixture()
+    def files(self, disk: Path) -> Files:
+        return Files(base=disk / "data" / "trees", places={disk / "place": "pl"})
+
+    @pytest.fixture()
+    def asked(self, monkeypatch) -> list[Path]:
+        """Record each path whose existence the disk is asked about."""
+        found: list[Path] = []
+        exists = Path.exists
+
+        def recorded(self, *, follow_symlinks=True):
+            found.append(self)
+            return exists(self, follow_symlinks=follow_symlinks)
+
+        monkeypatch.setattr(Path, "exists", recorded)
+        return found
+
+    def test_a_refused_path_is_never_asked_about(self, disk, files, asked) -> None:
+        for name in ("outside/deep", "outside/nowhere", "tree/../outside"):
+            assert find_served(disk / name, trees=[disk / "tree"], files=files) is None
+        assert asked == []
+
+    def test_a_served_path_on_the_disk_is_found_resolved(
+        self, disk, files, asked
+    ) -> None:
+        found = find_served(disk / "tree/docs/..", trees=[disk / "tree"], files=files)
+        assert found == disk / "tree"
+        assert asked == [disk / "tree"]
+
+    def test_a_served_path_that_is_not_there_is_none(self, disk, files) -> None:
+        missing = disk / "tree" / "nowhere"
+        assert find_served(missing, trees=[disk / "tree"], files=files) is None
+
+    def test_a_place_is_found_by_its_name(self, disk, files, monkeypatch) -> None:
+        monkeypatch.chdir(disk / "tree")
+        found = find_served(Path("pl/src"), trees=[disk / "tree"], files=files)
+        assert found == disk / "place" / "src"
+
+
+class TestTheGateOfAServerOverHttp:
+    """``Served`` gives the answer of ``served()``, and reads the disk little.
+
+    A resolve of each path of each chunk in each call cost about 85 us a
+    file: 261 ms against 10 ms on stdio for a search over 3,000 files.
+    The gate now decides a path from its parts, reads each directory once
+    a call, and keeps the links of a directory while its stamp stays.
+    """
+
+    OLD = 1_000_000_000  # An mtime far in the past, in ns.
+
+    @pytest.fixture()
+    def tree(self, tmp_path: Path) -> Path:
+        (tmp_path / "tree" / "sub").mkdir(parents=True)
+        (tmp_path / "tree" / "a.md").write_text("a\n")
+        (tmp_path / "tree" / "sub" / "b.md").write_text("b\n")
+        (tmp_path / "outside" / "sub").mkdir(parents=True)
+        (tmp_path / "outside" / "secret.md").write_text("the secret\n")
+        return tmp_path.resolve() / "tree"
+
+    @pytest.fixture()
+    def reads(self, monkeypatch) -> list[Path]:
+        """Record each directory whose links the gate reads."""
+        from ish.application import files as module
+
+        found: list[Path] = []
+        read = module._links_in
+
+        def recorded(directory: Path):
+            found.append(directory)
+            return read(directory)
+
+        monkeypatch.setattr(module, "_links_in", recorded)
+        return found
+
+    def settle(self, *directories: Path) -> None:
+        """Give each of *directories* an mtime long ago.
+
+        A change then gives each a new mtime, whatever the tick of the
+        clock of the file system.
+        """
+        for directory in directories:
+            os.utime(directory, ns=(self.OLD, self.OLD))
+
+    @staticmethod
+    def later() -> int:
+        """Return a time long after each ctime of the test, for a gate to read."""
+        return time.time_ns() + 10 * RECENT_NS
+
+    @staticmethod
+    def tick(directory: Path) -> None:
+        """Wait until the clock of the file system passes the ctime of *directory*.
+
+        The file system stamps a change with a coarse clock. A change in
+        the same tick can keep the ctime, and the gate then reads it
+        again for ``RECENT_NS``. The wait is for the next tick, not for a
+        span of time.
+        """
+        before = os.lstat(directory).st_ctime_ns
+        probe = directory.parent / "tick"
+        probe.touch()
+        while os.lstat(probe).st_ctime_ns <= before:
+            os.chmod(probe, 0o644)
+        probe.unlink()
+
+    def test_a_path_in_the_tree_passes_and_a_link_out_does_not(self, tree) -> None:
+        gate = Served([tree], Files())
+        (tree / "linked.md").symlink_to(tree.parent / "outside" / "secret.md")
+        assert gate(tree / "a.md")
+        assert gate(tree / "sub" / "b.md")
+        assert gate(tree)
+        assert not gate(tree / "linked.md")
+        assert not gate(tree.parent / "outside" / "secret.md")
+
+    def test_a_link_that_stays_in_the_tree_passes(self, tree) -> None:
+        (tree / "alias.md").symlink_to(tree / "a.md")
+        assert Served([tree], Files())(tree / "alias.md")
+
+    def test_a_path_through_a_link_into_the_tree_passes(self, tree) -> None:
+        (tree.parent / "outside" / "back").symlink_to(tree)
+        gate = Served([tree], Files())
+        assert gate(tree.parent / "outside" / "back" / "a.md")
+
+    @pytest.mark.parametrize(
+        "name", ["sub/../../outside/secret.md", "../outside/secret.md"]
+    )
+    def test_dots_out_of_the_tree_do_not_pass(self, tree, name) -> None:
+        assert not Served([tree], Files())(tree / name)
+
+    def test_dots_that_stay_in_the_tree_pass(self, tree) -> None:
+        assert Served([tree], Files())(tree / "sub" / ".." / "a.md")
+
+    def test_a_path_with_no_resolve_does_not_pass(self, tree) -> None:
+        assert not Served([tree], Files())(tree / "a\0b" / "c.md")
+
+    def test_a_steady_directory_is_read_once(self, tree, reads) -> None:
+        self.settle(tree, tree / "sub")
+        gate = Served([tree], Files(), clock=self.later)
+        assert gate(tree / "a.md") and gate(tree / "sub" / "b.md")
+        gate.forget()
+        assert gate(tree / "a.md") and gate(tree / "sub" / "b.md")
+        assert reads == [tree, tree / "sub"]
+
+    def test_a_file_made_a_link_is_judged_in_the_next_call(self, tree, reads) -> None:
+        self.settle(tree, tree / "sub")
+        gate = Served([tree], Files(), clock=self.later)
+        assert gate(tree / "a.md")
+        (tree / "a.md").unlink()
+        (tree / "a.md").symlink_to(tree.parent / "outside" / "secret.md")
+        assert gate(tree / "a.md"), "an answer holds for the call that made it"
+        gate.forget()
+        assert not gate(tree / "a.md")
+        assert reads == [tree, tree]
+
+    def test_a_directory_made_a_link_is_judged_in_the_next_call(self, tree) -> None:
+        self.settle(tree, tree / "sub")
+        gate = Served([tree], Files(), clock=self.later)
+        assert gate(tree / "sub" / "b.md")
+        (tree / "sub").rename(tree.parent / "moved")
+        (tree / "sub").symlink_to(tree.parent / "moved")
+        self.settle(tree)
+        gate.forget()
+        assert not gate(tree / "sub" / "b.md")
+
+    def test_a_directory_changed_of_late_is_read_in_each_call(
+        self, tree, reads
+    ) -> None:
+        gate = Served([tree], Files())
+        assert gate(tree / "a.md")
+        gate.forget()
+        assert gate(tree / "a.md")
+        assert reads == [tree, tree]
+
+    def test_an_mtime_set_back_keeps_no_stale_answer(self, tree, reads) -> None:
+        """A link made, then the mtime set back, as tar, rsync -a, or cp -a do."""
+        self.settle(tree)
+        gate = Served([tree], Files(), clock=self.later)
+        assert gate(tree / "a.md")
+        self.tick(tree)
+        (tree / "a.md").unlink()
+        (tree / "a.md").symlink_to(tree.parent / "outside" / "secret.md")
+        self.settle(tree)
+        gate.forget()
+        assert not gate(tree / "a.md")
+        assert reads == [tree, tree]
+
+    def test_an_mtime_set_back_is_no_time_of_change(self, tree, reads) -> None:
+        """The ctime of a directory, not its mtime, makes it new."""
+        self.settle(tree)
+        gate = Served([tree], Files())
+        assert gate(tree / "a.md")
+        gate.forget()
+        assert gate(tree / "a.md")
+        assert reads == [tree, tree]
+
+    @pytest.fixture()
+    def junction(self, tree, monkeypatch) -> Path:
+        """Make ``tree/j`` a junction of Windows that points out of the tree.
+
+        A junction is a directory to ``S_ISDIR`` and no link to
+        ``is_symlink()``. Here it is a plain directory that
+        ``isjunction()``, ``is_junction()``, and the resolve treat as one.
+        """
+        made = tree / "j"
+        made.mkdir()
+        (made / "x.md").write_text("x\n")
+        outside = tree.parent / "outside"
+        scandir = os.scandir
+
+        class Entry:
+            def __init__(self, entry: os.DirEntry) -> None:
+                self.name = entry.name
+                self._entry = entry
+
+            def is_symlink(self) -> bool:
+                return self._entry.is_symlink()
+
+            def is_junction(self) -> bool:
+                return Path(self._entry.path) == made
+
+        @contextlib.contextmanager
+        def entries(directory):
+            with scandir(directory) as found:
+                yield [Entry(entry) for entry in found]
+
+        def isjunction(path) -> bool:
+            return Path(path) == made
+
+        real = files_module._real
+
+        def resolved(path: Path) -> Path | None:
+            if path == made or made in path.parents:
+                return outside / path.relative_to(made)
+            return real(path)
+
+        monkeypatch.setattr(os, "scandir", entries)
+        monkeypatch.setattr(os.path, "isjunction", isjunction)
+        monkeypatch.setattr(files_module, "_real", resolved)
+        return made
+
+    def test_a_junction_is_judged_as_a_link(self, tree, junction) -> None:
+        gate = Served([tree], Files())
+        assert gate(tree / "a.md")
+        assert not gate(junction)
+        assert not gate(junction / "x.md")
+        assert not gate(junction / "sub" / "y.md")
+
+    def test_a_directory_nobody_can_read_resolves_each_path(
+        self, tree, monkeypatch
+    ) -> None:
+        def refused(directory):
+            raise PermissionError(13, "Permission denied", str(directory))
+
+        monkeypatch.setattr(os, "scandir", refused)
+        gate = Served([tree], Files())
+        (tree / "linked.md").symlink_to(tree.parent / "outside" / "secret.md")
+        assert gate(tree / "a.md")
+        assert not gate(tree / "linked.md")
+
+    def test_a_tree_on_a_server_and_a_folder_of_names_pass(
+        self, tree, source, reads
+    ) -> None:
+        base = tree.parent / "data" / "trees"
+        files = Files({base / "hwe" / "fw": source}, base=base)
+        gate = Served([tree], files)
+        assert gate(base / "hwe" / "fw" / "docs" / "a.adoc")
+        assert gate(base / "hwe")
+        assert not gate(base / "sys")
+        assert reads == []
+
+    @pytest.mark.parametrize(
+        "name", ["../../../etc/passwd", "../../../../outside/secret.md"]
+    )
+    def test_dots_below_a_root_of_a_source_do_not_pass(
+        self, tree, source, name
+    ) -> None:
+        base = tree.parent / "data" / "trees"
+        files = Files({base / "hwe" / "fw": source}, base=base)
+        path = base / "hwe" / "fw" / name
+        assert served(path, trees=[tree], files=files) is None
+        assert not Served([tree], files)(path)
+
+    def test_dots_that_stay_in_a_source_pass(self, tree, source) -> None:
+        base = tree.parent / "data" / "trees"
+        files = Files({base / "hwe" / "fw": source}, base=base)
+        gate = Served([tree], files)
+        assert gate(base / "hwe" / "fw" / "docs" / ".." / "a.adoc")
+        assert gate(base / "hwe" / "fw" / "docs" / "..")
+
+    def test_a_place_passes(self, tree) -> None:
+        place = tree.parent / "outside" / "sub"
+        gate = Served([tree], Files(places={place: "pl"}))
+        assert gate(place / "x.c")
+        assert not gate(tree.parent / "outside" / "secret.md")
 
 
 class TestLabels:
