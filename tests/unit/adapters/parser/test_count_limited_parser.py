@@ -1,8 +1,12 @@
 """Test the wrapper that reads a file of thousands of chunks as one."""
 
 import logging
+from dataclasses import replace
 from pathlib import Path
 
+import pytest
+
+from ish.adapters.parser import _lines
 from ish.adapters.parser._limits import DEFAULT_MAX_CHUNKS, CountLimited
 from ish.domain.chunk import Chunk
 
@@ -86,6 +90,45 @@ class TestAGeneratedFileCostsOneChunk:
     def test_a_limit_below_one_still_keeps_one(self) -> None:
         chunks, _source = parse(3, limit=0)
         assert len(chunks) == 1
+
+
+class OnOneLine(Fake):
+    """Yield chunks that each hold the whole source, as definitions on one line do."""
+
+    def parse(self, path, source):
+        return [replace(c, text=source) for c in super().parse(path, "f\n" * 8)]
+
+
+class TestChunksThatRepeatOneText:
+    """Verify that a file whose chunks repeat its text is read as one chunk.
+
+    900 functions on one line of 10 MB share that line, and an index run
+    keeps a copy of it under the name of each function, 9 GB of text.
+    """
+
+    def test_one_chunk_stands_for_the_file(
+        self, monkeypatch: pytest.MonkeyPatch, caplog
+    ) -> None:
+        monkeypatch.setattr(_lines, "MAX_TEXT_CHARS", 1)
+        monkeypatch.setattr(_lines, "MAX_REPEATS", 7)
+        with caplog.at_level(logging.WARNING):
+            chunks = CountLimited(OnOneLine(), head=100).parse(PATH, "x" * 500)
+        assert [(c.symbol, c.text) for c in chunks] == [(PATH.name, "x" * 100)]
+        assert len(caplog.records) == 1
+        assert "register_map.json yields 8 chunks of 4000 characters" in caplog.text
+
+    def test_a_file_within_the_bound_keeps_each_chunk(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(_lines, "MAX_TEXT_CHARS", 1)
+        monkeypatch.setattr(_lines, "MAX_REPEATS", 8)
+        chunks = CountLimited(OnOneLine()).parse(PATH, "x" * 500)
+        assert len(chunks) == 8
+
+    def test_a_small_file_keeps_each_chunk(self) -> None:
+        """The ratio alone does not collapse a file that costs little."""
+        chunks = CountLimited(OnOneLine()).parse(PATH, "x" * 5)
+        assert len(chunks) == 8
 
 
 class TestIncludedTablesDoNotCount:

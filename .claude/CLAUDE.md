@@ -338,6 +338,14 @@ something broke. This is that record, so a rule is never argued from taste.
   trees, the chunks of one file hold at most 1.7 million characters, and
   at most 3.5 times its text. Hence `Lines`, with a bound of 16 times the
   file and never less than 64 Mi characters.
+- 20,000 C++ functions on one line of 329 KB took more than 4 GB,
+  because the size cap made a copy of the line for each function. With
+  each text divided once: one chunk in 0.15 s and 57 MB. A one-line JSON
+  file of 1.2 MB with 20,000 entries took 29.0 s against 5.5 s, nearly
+  all of it the YAML reader. 900 functions on one line of 10 MB then
+  parsed in 81 MB, and the index run took more than 4 GB, because it
+  keeps the text under each name. Hence the bound of `Lines` in
+  `CountLimited` too.
 
 - One fence pattern served Markdown and AsciiDoc, so a `----` thematic
   break or a `====` heading underline opened a code block in Markdown

@@ -103,6 +103,38 @@ class TestSplitting:
         assert len(pieces) == 3
 
 
+class TestChunksThatShareOneText:
+    """Verify that chunks with one text are divided once.
+
+    Definitions on one line share the text of that line. 20,000 of them
+    on a line of 330 KB took 6.6 GB when each was divided on its own.
+    """
+
+    def test_one_long_line_keeps_one_text(self) -> None:
+        text = "y" * 500 + "\n"
+        pieces = parse([chunk(text, symbol=f"f{n}") for n in range(20)])
+        assert [p.symbol for p in pieces] == [f"f{n}" for n in range(20)]
+        assert {id(p.text) for p in pieces} == {id(pieces[0].text)}
+
+    def test_the_pieces_of_one_text_are_shared(self) -> None:
+        text = "0123456789\n" * 30
+        pieces = parse([chunk(text, symbol=f"f{n}") for n in range(20)])
+        first = [p.text for p in pieces if p.symbol == "f0"]
+        assert "".join(first) == text
+        assert {id(p.text) for p in pieces} == {id(piece) for piece in first}
+
+    def test_each_chunk_keeps_its_own_lines(self) -> None:
+        """Two regions of a file can hold the same text."""
+        text = "0123456789\n" * 30
+        pieces = parse([chunk(text, 1, "a"), chunk(text, 101, "b")])
+        ends = {
+            symbol: (min(p.start_line for p in own), max(p.end_line for p in own))
+            for symbol in ("a", "b")
+            for own in [[p for p in pieces if p.symbol == symbol]]
+        }
+        assert ends == {"a": (1, 30), "b": (101, 130)}
+
+
 class TestTheWindow:
     def test_the_default_is_the_context_the_backend_serves(self) -> None:
         """2048 tokens is what Ollama gives an embedding model."""

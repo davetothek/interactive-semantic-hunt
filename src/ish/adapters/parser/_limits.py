@@ -15,9 +15,10 @@ same treatment and a plugin gets it without asking.
 """
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 
+from ish.adapters.parser._lines import most_text
 from ish.application.ports.parser import ParseError
 from ish.domain.chunk import Chunk
 from ish.domain.location import Location
@@ -111,12 +112,17 @@ class SizeLimited:
     def _fit(self, path: Path, chunks: Sequence[Chunk]) -> list[Chunk]:
         out: list[Chunk] = []
         names = Names()
+        # The pieces of each text. The definitions on one line share the
+        # text of that line, so divide it once and share its pieces.
+        divided: dict[str, list[tuple[str, int]]] = {}
         for chunk in chunks:
             if len(chunk.text) <= self._limit:
                 names.spend(len(chunk.symbol or ""))
                 out.append(chunk)
                 continue
-            pieces = list(self._divide(chunk))
+            pieces = divided.get(chunk.text)
+            if pieces is None:
+                pieces = divided[chunk.text] = list(self._divide(chunk.text))
             # A store keeps the name with each piece.
             names.spend(len(chunk.symbol or "") * len(pieces))
             log.debug(
@@ -126,44 +132,44 @@ class SizeLimited:
                 len(chunk.text),
                 len(pieces),
             )
-            out.extend(pieces)
+            start = chunk.start_line
+            for text, count in pieces:
+                out.append(self._piece(chunk, text, start, count))
+                start += count
         return out
 
-    def _divide(self, chunk: Chunk):
-        """Yield the chunk as pieces that each fit the window."""
-        lines = split_lines(chunk.text)
-        start = chunk.start_line
+    def _divide(self, text: str) -> Iterator[tuple[str, int]]:
+        """Yield *text* as pieces that each fit the window, with their line counts."""
         held: list[str] = []
         size = 0
 
-        for line in lines:
+        for line in split_lines(text):
             # A single line longer than the window cannot be divided on a
             # boundary, so let it stand alone and be read as far as it
             # reaches. Breaking mid-token would only garble it.
             if size and size + len(line) > self._limit:
-                yield self._piece(chunk, held, start)
-                start += len(held)
+                yield "".join(held), len(held)
                 held, size = [], 0
             held.append(line)
             size += len(line)
 
         if held:
-            yield self._piece(chunk, held, start)
+            yield "".join(held), len(held)
 
     @staticmethod
-    def _piece(chunk: Chunk, lines: list[str], start: int) -> Chunk:
-        """Build one piece covering *lines*, beginning at *start*.
+    def _piece(chunk: Chunk, text: str, start: int, count: int) -> Chunk:
+        """Build the piece of *chunk* that holds *text*, *count* lines from *start*.
 
         Keep the place of the chunk. A piece of a slide is on that slide.
         """
         return Chunk(
             path=chunk.path,
-            text="".join(lines),
+            text=text,
             kind=chunk.kind,
             language=chunk.language,
             symbol=chunk.symbol,
             start_line=start,
-            end_line=start + len(lines) - 1,
+            end_line=start + count - 1,
             place=chunk.place,
         )
 
@@ -189,6 +195,10 @@ class CountLimited:
     Count a file's own chunks, not the ``table`` chunks its includes
     bring in. A hand-written specification of 39 sections and 900
     includes yields about a thousand chunks, and it is not generated.
+
+    Do the same for a file whose own chunks repeat its text past
+    ``most_text()``. The definitions on one line share the text of that
+    line, but an index run keeps a copy of it under each name.
     """
 
     def __init__(
@@ -235,17 +245,29 @@ class CountLimited:
     def _collapse(
         self, path: Path, chunks: Sequence[Chunk], source: str
     ) -> Sequence[Chunk]:
-        own = sum(1 for chunk in chunks if chunk.kind != INCLUDED_KIND)
-        if own <= self._limit:
+        own = [len(c.text) for c in chunks if c.kind != INCLUDED_KIND]
+        if len(own) > self._limit:
+            log.warning(
+                "%s yields %d chunks, more than max_chunks=%d, so it is "
+                "indexed as one chunk. A file that large is generated. "
+                "Exclude it, or raise the limit.",
+                path,
+                len(own),
+                self._limit,
+            )
+        elif sum(own) > most_text(len(source)):
+            log.warning(
+                "%s yields %d chunks of %d characters from a file of %d, "
+                "because many definitions share its long lines, so it is "
+                "indexed as one chunk. A file like that is generated. "
+                "Exclude it.",
+                path,
+                len(own),
+                sum(own),
+                len(source),
+            )
+        else:
             return chunks
-        log.warning(
-            "%s yields %d chunks, more than max_chunks=%d, so it is indexed as "
-            "one chunk. A file that large is generated. Exclude it, or raise "
-            "the limit.",
-            path,
-            own,
-            self._limit,
-        )
         text = source[: self._head]
         return [
             Chunk(

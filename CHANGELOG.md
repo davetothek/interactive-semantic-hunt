@@ -280,6 +280,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   reports it as a file that does not parse.
 - A large file of code whose definitions nest very deep no longer takes
   the memory of the machine. ish reports it as a file that does not parse.
+- A file with thousands of definitions on one long line no longer takes
+  the memory of the machine. ish indexes it as one chunk and says so.
 
 ## 0.23.0 - 2026-12-22
 

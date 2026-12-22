@@ -45,6 +45,10 @@ The `add-language` skill walks through it.
 - Take the text of a definition from one `Lines` a file. A definition
   repeats the text of each one inside it, so `Lines` stops the file at
   `MAX_REPEATS` times its size, and never below `MAX_TEXT_CHARS`.
+- The definitions on one line share the text of that line. `SizeLimited`
+  divides a text once and gives each definition the same pieces.
+  `CountLimited` reads a file whose own chunks pass the same bound as one
+  chunk, because an index run copies the text under each name.
 - Import a grammar or a library inside the method that needs it. Listing the
   registry must cost nothing.
 - Raise `ParseError` when nothing parses. A parser that recognizes part of a
