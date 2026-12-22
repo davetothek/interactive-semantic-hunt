@@ -102,6 +102,26 @@ class _Selection:
     tags: tuple[str, ...] = ()
 
 
+@dataclass(frozen=True)
+class _Definitions:
+    """Hold what a file of definitions reads from outside, and what it defines."""
+
+    reads: tuple[str, ...]
+    names: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class _File:
+    """Hold what the expander keeps of one version of an included file.
+
+    A file that shows text has no *definitions*.
+    """
+
+    stamp: object
+    lines: list[str]
+    definitions: _Definitions | None
+
+
 @dataclass
 class _Context:
     """Hold what one expansion has learned so far.
@@ -138,11 +158,8 @@ class Expander:
         # of a file asks it for the version first, so a file it refuses
         # never comes from the lines kept here.
         self.reader: FileReader = NoFiles()
-        self._files: dict[Path, tuple[object, list[str]]] = {}
-        # A file of definitions alone, and the attributes it reads that it
-        # does not define itself. None for a file that shows text.
-        self._pure: dict[Path, frozenset[str] | None] = {}
-        # What including such a file sets, for the values it reads.
+        self._files: dict[Path, _File] = {}
+        # What including a file of definitions sets, for the values it reads.
         self._effects: dict[tuple, dict[str, str | None]] = {}
 
     def expand(self, path: Path, lines: list[str]) -> list[str]:
@@ -235,11 +252,12 @@ class Expander:
             return line
         selection = _selection(options)
         whole = not (selection.lines or selection.tags)
-        if whole and self._apply_cached(file, found, context):
+        if whole and found.definitions is not None:
+            self._apply(file, found, found.definitions, context)
             return ""
         context.reading.append(file)
         try:
-            chosen = _select(found, selection)
+            chosen = _select(found.lines, selection)
             text = "".join(self._each(file, chosen, context, depth + 1))
         finally:
             context.reading.pop()
@@ -247,45 +265,35 @@ class Expander:
             text += "\n"
         return text
 
-    def _apply_cached(self, file: Path, lines: list[str], context: _Context) -> bool:
+    def _apply(
+        self, file: Path, kept: _File, definitions: _Definitions, context: _Context
+    ) -> None:
         """Set what a file of definitions sets, from the cache when it can.
 
         A specification includes an attribute file of 64,000 lines, and
         every specification of a tree includes the same one. Its effect
         depends only on the attributes its values read, so key it by them.
-        Return False for a file that shows text, which is expanded instead.
+        Keep the value of each name that the file defines, also of one
+        that the document had set to that value, because the next document
+        may not have it.
         """
-        reads = self._pure.get(file, _UNSEEN)
-        if reads is _UNSEEN:
-            reads = _definition_reads(lines)
-            self._pure[file] = reads
-        if reads is None:
-            return False
-        key = (
-            file,
-            self._files[file][0],
-            tuple((n, context.attributes.get(n)) for n in sorted(reads)),
-        )
+        read = tuple(context.attributes.get(name) for name in definitions.reads)
+        key = (file, kept.stamp, read)
         effect = self._effects.get(key)
         if effect is None:
-            before = dict(context.attributes)
-            for raw in lines:
+            for raw in kept.lines:
                 definition = _ATTRIBUTE.match(raw)
                 if definition:
                     self._define(definition, context)
-            effect = {
-                name: context.attributes.get(name)
-                for name in set(before) | set(context.attributes)
-                if before.get(name) != context.attributes.get(name)
+            self._effects[key] = {
+                name: context.attributes.get(name) for name in definitions.names
             }
-            self._effects[key] = effect
-            return True
+            return
         for name, value in effect.items():
             if value is None:
                 context.attributes.pop(name, None)
             else:
                 context.attributes[name] = value
-        return True
 
     def _hint(self, path: Path, rest: list[str], context: _Context) -> None:
         """Ask the reader for each file that the includes of *rest* name.
@@ -340,8 +348,8 @@ class Expander:
             lambda m: context.attributes.get(m.group(1), m.group(0)), text
         )
 
-    def _read(self, file: Path, context: _Context) -> list[str] | None:
-        """Return the lines of *file*, from the cache while it has not changed.
+    def _read(self, file: Path, context: _Context) -> _File | None:
+        """Return *file* with its lines, from the cache while it has not changed.
 
         A file whose version is unknown keeps the lines read first. For
         an expansion that notes files, note a file that is not kept and
@@ -353,8 +361,8 @@ class Expander:
             context.missing.add(file)
             return None
         cached = self._files.get(file)
-        if cached and (stamp is None or cached[0] == stamp):
-            return cached[1]
+        if cached and (stamp is None or cached.stamp == stamp):
+            return cached
         if context.noted is not None and file not in context.fetched:
             context.noted[file] = None
             return None
@@ -364,22 +372,20 @@ class Expander:
         except (OSError, UnicodeDecodeError):
             context.missing.add(file)
             return None
-        self._files[file] = (stamp, lines)
-        return lines
+        kept = _File(stamp, lines, _definitions(lines))
+        self._files[file] = kept
+        return kept
 
 
-_UNSEEN = frozenset({"\0unseen"})
-
-
-def _definition_reads(lines: list[str]) -> frozenset[str] | None:
-    """Return the attributes a file of definitions reads from outside.
+def _definitions(lines: list[str]) -> _Definitions | None:
+    """Return what a file of definitions reads from outside, and what it defines.
 
     Return None for a file with any line that is not a definition, a
     comment, or blank, because such a file shows text where it is
     included.
     """
-    defined: set[str] = set()
-    reads: set[str] = set()
+    defined: dict[str, None] = {}
+    reads: dict[str, None] = {}
     for line in lines:
         stripped = line.strip()
         if not stripped or stripped.startswith("//"):
@@ -388,9 +394,9 @@ def _definition_reads(lines: list[str]) -> frozenset[str] | None:
         if definition is None:
             return None
         name, value = definition.group(2), definition.group(4) or ""
-        reads.update(r for r in _REFERENCE.findall(value) if r not in defined)
-        defined.add(name)
-    return frozenset(reads)
+        reads.update((r, None) for r in _REFERENCE.findall(value) if r not in defined)
+        defined[name] = None
+    return _Definitions(tuple(reads), tuple(defined))
 
 
 def _selection(options: str) -> _Selection:

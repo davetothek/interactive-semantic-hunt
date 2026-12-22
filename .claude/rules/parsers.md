@@ -91,6 +91,9 @@ The `add-language` skill walks through it.
   that brings in more than `INLINE_CHARS` is a `table` chunk of its own,
   its table with it, and the section keeps its prose, with the directive
   left in place, as another.
+- What `asciidoc/_includes.py` keeps of an included file is a fact of one
+  version of that file, for the values it reads. Never keep what a file
+  changed in one document, because another document gets it.
 - `ask` reads a chunk through `build_reader()`, which parses the file again,
   so a model reads the text the index embedded, includes resolved. It keeps
   the parsers and the parsed files of one `Within` apart from each other.

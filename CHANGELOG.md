@@ -293,6 +293,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   text once.
 - A Word file whose runs, content controls, or styles nest very deep is
   read. A paragraph inside a paragraph of a table cell is read once.
+- An AsciiDoc file gets each attribute that an included file defines. A
+  value that the document read before it already had is no longer lost.
+  An included file of attributes that gets text shows that text in the
+  same session.
 
 ## 0.23.0 - 2026-12-22
 

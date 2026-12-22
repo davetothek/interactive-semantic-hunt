@@ -380,6 +380,12 @@ something broke. This is that record, so a rule is never argued from taste.
   inside the one before it, in one table cell above a text of 10 MB gave
   that text 400 times: a MemoryError at 4 GB from 10.8 KB. With loops and
   each text read once: 1 chunk each, at most 0.1 s and 61 MB.
+- The effect of an included file of attributes was the difference that it
+  made to the first document that read it. An attribute that the first
+  document had already set to the same value was in no difference, so the
+  next document left `{name}` in its path and lost the include. No chunk
+  of 1,779 public AsciiDoc files moved. Hence an effect that holds the
+  value of each name the file defines.
 
 - One fence pattern served Markdown and AsciiDoc, so a `----` thematic
   break or a `====` heading underline opened a code block in Markdown

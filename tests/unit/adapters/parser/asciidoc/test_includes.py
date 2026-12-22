@@ -300,6 +300,37 @@ class TestCache:
         assert expander.expand(doc, lines) == ["new\n"]
 
 
+class TestWhatADefinitionFileSets:
+    """A file of definitions sets the same attributes for each document."""
+
+    @staticmethod
+    def _read(expander: Expander, doc: Path, text: str) -> list[str]:
+        doc.write_text(text)
+        return expander.expand(doc, text.splitlines(keepends=True))
+
+    def test_a_value_the_first_document_already_had_reaches_the_next(
+        self, tmp_path: Path
+    ) -> None:
+        (tmp_path / "paths.adoc").write_text(":part: rows.adoc\n")
+        (tmp_path / "rows.adoc").write_text("rows\n")
+        includes = "include::paths.adoc[]\ninclude::{part}[]\n"
+        expander = _expander()
+        first = self._read(
+            expander, tmp_path / "1.adoc", ":part: rows.adoc\n" + includes
+        )
+        assert first[2] == "rows\n"
+        assert self._read(expander, tmp_path / "2.adoc", includes)[1] == "rows\n"
+
+    def test_a_file_that_gets_text_shows_it(self, tmp_path: Path) -> None:
+        part = tmp_path / "part.adoc"
+        part.write_text(":x: 1\n")
+        expander = _expander()
+        body = "include::part.adoc[]\n"
+        assert self._read(expander, tmp_path / "d.adoc", body) == [""]
+        part.write_text(":x: 1\nA line of text.\n")
+        assert self._read(expander, tmp_path / "d.adoc", body) == ["A line of text.\n"]
+
+
 class MemoryReader:
     """Hold files in memory, as a tree from a source is held."""
 
