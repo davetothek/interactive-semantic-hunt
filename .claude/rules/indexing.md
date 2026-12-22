@@ -26,6 +26,9 @@ paths:
 - The walk tests `exclude` against each directory it meets, written with a
   trailing slash, and never enters one that matches. `ignore` prunes by
   name, `exclude` by path. Both prune.
+- The walk enters no link to a directory. `is_link()` of
+  `application/files.py` decides, for the walk and for the gate of a
+  server over HTTP alike, and a junction of Windows is a link.
 - Ask git what it ignores through the `vcs` adapter. Do not reimplement
   ignore rules. Outside a repository, or without git, ignore nothing.
   `unignore` lets a path git ignores in anyway, anchored like `include`.

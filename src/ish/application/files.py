@@ -652,6 +652,15 @@ def _real(path: Path) -> Path | None:
         return None
 
 
+def is_link(entry: Path | os.DirEntry[str]) -> bool:
+    """Return True for a symbolic link and for a junction of Windows.
+
+    A junction is a directory that leads to another place, and
+    ``is_symlink()`` is False for one.
+    """
+    return entry.is_symlink() or entry.is_junction()
+
+
 def _links_in(directory: Path) -> frozenset[str] | None:
     """Return the name of each link and junction in *directory*.
 
@@ -659,10 +668,6 @@ def _links_in(directory: Path) -> frozenset[str] | None:
     """
     try:
         with os.scandir(directory) as entries:
-            return frozenset(
-                entry.name
-                for entry in entries
-                if entry.is_symlink() or entry.is_junction()
-            )
+            return frozenset(entry.name for entry in entries if is_link(entry))
     except OSError:
         return None

@@ -330,6 +330,21 @@ class TestSymlinkedDirectory:
 
         assert len(chunks) == 1
 
+    def test_a_junction_is_skipped_as_a_link(
+        self, fake_parser: FakeParser, tmp_path: Path, monkeypatch
+    ) -> None:
+        # A junction of Windows is a directory, and no link to
+        # is_symlink(). Here a plain directory stands for one.
+        (tmp_path / "app.py").write_text("pass\n")
+        junction = tmp_path / "joined"
+        junction.mkdir()
+        (junction / "app.py").write_text("pass\n")
+        monkeypatch.setattr(Path, "is_junction", lambda path: path == junction)
+
+        scanner = Scan(parsers=[fake_parser])
+
+        assert scanner.discover(tmp_path) == [tmp_path / "app.py"]
+
     def test_symlinked_file_still_scanned(
         self, fake_parser: FakeParser, tmp_path: Path
     ) -> None:

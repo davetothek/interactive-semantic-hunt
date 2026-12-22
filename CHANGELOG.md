@@ -46,6 +46,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   showed "Reading the source to open it..." and then nothing. The window
   now keeps that line, with a spinner, until the program has started, and
   then says "Opened NAME with PROGRAM."
+- On Windows, an index run no longer reads the files behind a junction.
+  A junction to a directory is a link, and the run skips it as it skips
+  a symbolic link to a directory. An index keeps the files that an
+  earlier run read through a junction. To drop them, run
+  `ish --forget PATH`, then `ish index PATH`. In a git repository, the
+  vectors stay.
 
 ## 0.23.0 - 2026-12-22
 

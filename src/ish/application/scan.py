@@ -6,7 +6,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import cast
 
-from ish.application.files import Files
+from ish.application.files import Files, is_link
 from ish.application.globs import SourceGlobs, glob_pattern
 from ish.application.ports.parser import (
     BinaryParser,
@@ -337,7 +337,8 @@ class Scan:
     def _walk(self, directory: Path, result: list[Path]) -> None:
         """Depth-first walk, pruning ignored and excluded directories.
 
-        Skip directory symlinks to prevent cycles and duplicate files.
+        Skip a link to a directory, a junction of Windows included, to
+        prevent cycles and duplicate files.
         """
         try:
             entries = sorted(directory.iterdir())
@@ -345,8 +346,8 @@ class Scan:
             return
         for entry in entries:
             if entry.is_dir():
-                if entry.is_symlink():
-                    log.debug("Skip directory symlink %s", entry)
+                if is_link(entry):
+                    log.debug("Skip linked directory %s", entry)
                 elif entry.name in self._ignored_dirs:
                     self._note_hidden(entry, "ignore", entry.name)
                 elif pattern := self._excluding(entry):
