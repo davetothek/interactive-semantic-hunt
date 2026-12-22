@@ -396,6 +396,11 @@ behind the call. Set `mcp_idle_seconds = 0` to keep them open. A poll of
 refresh, so a status bar that polls does not keep a server awake.
 `ish doctor` lists the servers that run.
 
+Each directory that a call names as `path` keeps its index open after the
+call. The server keeps 16 of them, on stdio and over HTTP, and closes the
+one used least recently first. It closes none that a call, a refresh, or
+an open chat uses. The next call that names a closed one opens it again.
+
 A call may narrow one search with `lang`, `under`, `type`, `label`, and `limit`, or
 write the same filters into the query text. It cannot change
 what is indexed — those settings come from the config file only, so no single
@@ -443,6 +448,12 @@ another kind, such as `{"kind": "slide", "start": 4, "end": 4}`, and also
 `lines`, which tell two chunks of one file apart. The tool runs no language
 model. A client reads it to write an answer with a model of its own. One
 call returns at most 200 chunks.
+
+Every user of a server over HTTP reads the same index, so one call has a
+bound. A `limit` of `search_code` is from 1 to 1000. A `query` and an
+`under` of any tool hold at most 4000 characters. A call past a bound
+fails, and the error names the bound. A server on stdio has none of the
+three.
 
 A server over HTTP also offers `read_file`, which gives the whole text of
 one file that its index holds. A client opens a source of the server

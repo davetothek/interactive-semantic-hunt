@@ -134,6 +134,14 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   connection of a server over HTTP, so no user got an answer. A client
   now has 30 s to send a request. A connection from an address outside
   `trusted_proxy` no longer takes the place of a user.
+- One call to a server over HTTP could hold the index for many seconds,
+  and every other user waited. A search over HTTP now takes a `limit` of
+  at most 1000, and a `query` and an `under` of at most 4000 characters.
+  The error of a call past a bound names it. A server on stdio has none
+  of these bounds.
+- A server kept an index open for each directory that a call named, until
+  it could open no more files. It now keeps at most 16, and opens a
+  closed one again when a call names it.
 
 ### Fixed
 

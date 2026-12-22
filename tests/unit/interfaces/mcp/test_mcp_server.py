@@ -1497,6 +1497,97 @@ class TestSources:
         assert "ask" in [tool["name"] for tool in listed]
 
 
+class TestBoundsOverHttp:
+    """Verify one call over HTTP cannot hold the index for the other users.
+
+    A search took any limit, and a time that grows with the square of the
+    words of its query, while every user reads the same index.
+    """
+
+    LONG = "config " * 3000
+
+    @staticmethod
+    def _call(tools: IshTools, name: str, **arguments) -> str:
+        (tool,) = [t for t in tools if t.name == name]
+        return tool.handler(arguments)
+
+    @pytest.fixture()
+    def limits(self, monkeypatch) -> list[int]:
+        """The limit of each search that reaches the session."""
+        found: list[int] = []
+
+        def search(self, query, limit, **given):
+            found.append(limit)
+            return []
+
+        monkeypatch.setattr(api.Ish, "search", search)
+        return found
+
+    @pytest.mark.parametrize("limit", [-1, 1001, 10**9, "1001"])
+    def test_a_search_past_the_bound_fails_and_names_it(
+        self, tools: IshTools, stub_backend, limits: list[int], limit
+    ) -> None:
+        with pytest.raises(ValueError, match="'limit' must be from 1 to 1000"):
+            self._call(http_tools(tools), "search_code", query="config", limit=limit)
+        assert limits == []
+
+    @pytest.mark.parametrize(
+        ("given", "used"), [({"limit": 1000}, 1000), ({"limit": "7"}, 7), ({}, 5)]
+    )
+    def test_a_search_within_the_bound_takes_its_limit(
+        self, tools: IshTools, stub_backend, limits: list[int], given, used
+    ) -> None:
+        self._call(http_tools(tools), "search_code", query="config", **given)
+        assert limits == [used]
+
+    def test_a_setting_past_the_bound_gives_the_bound(
+        self, tools: IshTools, stub_backend, limits: list[int]
+    ) -> None:
+        from dataclasses import replace
+
+        tools._settings = replace(tools._settings, limit=5000)
+        self._call(http_tools(tools), "search_code", query="config")
+        assert limits == [1000]
+
+    @pytest.mark.parametrize(
+        ("tool", "name"),
+        [
+            ("search_code", "query"),
+            ("sources", "query"),
+            ("complete_filter", "query"),
+            ("search_code", "under"),
+            ("list_chunks", "under"),
+        ],
+    )
+    def test_a_text_past_the_bound_fails_and_names_it(
+        self, tools: IshTools, stub_backend, tool: str, name: str
+    ) -> None:
+        given = {"query": "config", name: self.LONG}
+        with pytest.raises(ValueError, match=f"'{name}' must hold at most 4000 char"):
+            self._call(http_tools(tools), tool, **given)
+
+    def test_a_query_at_the_bound_is_answered(
+        self, tools: IshTools, stub_backend
+    ) -> None:
+        said = self._call(http_tools(tools), "search_code", query=self.LONG[:4000])
+        assert "load_config" in said
+
+    def test_a_caller_on_this_machine_has_no_bound(
+        self, tools: IshTools, stub_backend, limits: list[int]
+    ) -> None:
+        self._call(tools.tools(), "search_code", query=self.LONG, limit=5000)
+        assert limits == [5000]
+
+    def test_only_the_schema_over_http_names_the_bounds(self, tools: IshTools) -> None:
+        def bounds(offered) -> tuple:
+            (search,) = [t for t in offered if t.name == "search_code"]
+            named = search.schema["properties"]
+            return named["limit"].get("maximum"), named["query"].get("maxLength")
+
+        assert bounds(http_tools(tools)) == (1000, 4000)
+        assert bounds(tools.tools()) == (None, None)
+
+
 class TestWarmReader:
     """ish-mcp parses its tree for answers on a thread, with ask_warm."""
 

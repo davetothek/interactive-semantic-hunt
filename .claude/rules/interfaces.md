@@ -327,6 +327,10 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   a watch that waits, and the first call after a release refreshes at
   once, on the thread, never on the way to its answer. A new watch of a
   tree waits for the watch a release could not stop.
+- Keep at most `MAX_SESSIONS` sessions open once a call ends, on stdio
+  and over HTTP. Take a session through `IshTools._session_for()`, which
+  holds it until the call ends. Close no session that a call, a round of
+  a watch, or an open chat uses.
 - `index_status` reports what the index holds. It never builds one.
   A client polls it, so a call of it keeps the idle time and starts no
   watch and no refresh.
@@ -477,6 +481,10 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 - A client has `REQUEST_SECONDS` to send a whole request. A timeout of a
   socket limits one read alone, so it does not replace this limit. The
   limit never covers the work of a tool or the reply.
+- A tool over HTTP that takes a count passes it through `_limit()`, with
+  a bound of its own. `BOUNDED_TEXTS` names each argument whose length
+  sets the time of a call. An error names the bound. A caller on stdio
+  has no such bound.
 - Do not cap the connections of one address. Behind a reverse proxy,
   every user has the address of the proxy.
 - `/auth` answers 204 or 401 for the bearer token of a GET, through the

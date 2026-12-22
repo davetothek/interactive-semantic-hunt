@@ -992,6 +992,20 @@ Profiled against a real 7,834-chunk index across three federated indexes:
   an `ish-serve`, 0.01 s in 4 minutes. With a watch that waits for a
   call after a round with no call, 0.55 to 0.77 s, the one round after
   the last call. Hence a watch that follows the calls.
+- The lexical half of a search joins each word of a query with OR, and
+  its time grows with the square of the words that match many rows. On a
+  copy of this repository, 13,352 chunks, one run each: 1,000 characters
+  of short words took 0.18 s, 4,000 took 1.9 s, 8,000 took 7.2 s, and
+  16,000 took 28 s. 8,000 characters of real code took 20 ms. FTS5 scores
+  each word, so to drop a repeated word changes the ranking. Hence
+  `MAX_QUERY_CHARS` over HTTP, where users share the index.
+- A search over HTTP with a `limit` of 1,000 took 42 ms as `grep` lines
+  and 118 ms as `text`, median of 3 on 11,000 chunks, and with no bound
+  447 and 1,508 ms. Hence `MAX_RESULTS`.
+- Each directory that a call names kept a session for good. After 200
+  directories, a server held 811 descriptors, 202 threads, and 680 MB,
+  and a usual limit is 1,024 descriptors. With at most 16 sessions: 70,
+  17, and 105 MB, and the same time for a call. Hence `MAX_SESSIONS`.
 - Each `ish-mcp` started 24 OpenBLAS threads, one for each core. A warm
   search of the 70k chunks, median of 25 in 5 processes: 38 ms and
   859 ms of CPU with no cap, 19 ms and 18 ms at 1 thread, 16 ms and
