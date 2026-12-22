@@ -13,7 +13,8 @@ class FileStamp:
     Compare the stamp a scan observes with the stamp the store holds to
     decide whether a file needs parsing again. A file of a server may
     also carry *version*, the name its server reads this version by,
-    such as the id of a git blob. A mark on the version names what the
+    such as the id of a git blob. A link on the disk carries one that
+    stands for the file it leads to. A mark on the version names what the
     text depends on besides the file, such as the places that its
     includes may read.
     """

@@ -328,6 +328,8 @@ class Ish:
         self._glossary = Glossary()
         self._links: LinkResolver | None = None
         self._files: Files | None = None
+        # The same files, guarded by *served* when there is one.
+        self._shown_files: Files | None = None
 
     # ------------------------------------------------------------------
     # Lifetime
@@ -396,7 +398,22 @@ class Ish:
         """Return what reads the files of this session: the disk and each tree.
 
         Every reader of a file in the session shares it, so a preview of
-        a tree on a server reads from that server.
+        a tree on a server reads from that server. With the gate of a
+        server over HTTP, a read of the disk stays in what it serves.
+        """
+        if self._shown_files is None:
+            built = self._index_files
+            self._shown_files = (
+                built if self._served is None else built.guarded(self._served.within)
+            )
+        return self._shown_files
+
+    @property
+    def _index_files(self) -> Files:
+        """Return the files of this session with no guard.
+
+        An index run that writes a stored index reads through them, so a
+        server writes the same index as any other process.
         """
         if self._files is None:
             self._files = bootstrap.build_files(self.settings, indexed=True)
@@ -435,14 +452,17 @@ class Ish:
                 self._retired.append(self._search)
                 self._search = None
             if self._search is None:
+                # An index in memory holds the text of each chunk, and only
+                # this session reads it, so its run keeps to the guard.
+                in_memory = self.settings.no_cache
                 self._search = bootstrap.build_search(
                     self.settings,
                     self.path,
                     identity=self.identity,
                     kept=self.keepers().kept,
-                    files=self.files,
+                    files=self.files if in_memory else self._index_files,
                     create=create,
-                    entries=None if self.settings.no_cache else self._entries(),
+                    entries=None if in_memory else self._entries(),
                     served=self._served,
                 )
                 self._creates = create
@@ -1329,13 +1349,14 @@ class Ish:
             self.files,
             root=self.path,
         )
+        served = self._served
         found = bootstrap.build_scan(
             self.settings,
             self.path,
             identity=self.identity,
+            files=None if served is None else self.files,
             within=self._includes_of(self.path),
         ).run(self.path)
-        served = self._served
         return [
             chunk
             for chunk in found

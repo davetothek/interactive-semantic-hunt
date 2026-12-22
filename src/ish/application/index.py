@@ -367,7 +367,7 @@ class Index:
             chunks = self._scanner.parse_file(path)
             if chunks is not None:
                 parsed[path] = batch[path] = self._entries(chunks, texts)
-                found[path] = self._scanner.parsed_stamp(found[path])
+                found[path] = self._scanner.parsed_stamp()
 
         if batch:
             self._embed_and_write(batch, texts, found)

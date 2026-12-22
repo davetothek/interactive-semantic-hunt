@@ -10,11 +10,13 @@ a space; several finish as far as they agree, so pressing again after
 typing one more character keeps making progress.
 """
 
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from pathlib import Path
 
 from ish import bootstrap
+from ish.application.beneath import directories_in
 from ish.application.categories import known_types
+from ish.application.files import Served
 from ish.application.filters import parse_under
 from ish.application.named_sources import parse_sources
 from ish.settings import Settings
@@ -31,7 +33,7 @@ def complete(
     text: str,
     settings: Settings,
     root: Path,
-    served: Callable[[Path], bool] | None = None,
+    served: Served | None = None,
 ) -> str:
     """Return *text* with its last word completed, or unchanged.
 
@@ -57,7 +59,7 @@ def candidates(
     text: str,
     settings: Settings,
     root: Path,
-    served: Callable[[Path], bool] | None = None,
+    served: Served | None = None,
 ) -> list[str]:
     """Return what the last word could still become.
 
@@ -80,7 +82,7 @@ def _values_for(
     key: str,
     settings: Settings,
     root: Path,
-    served: Callable[[Path], bool] | None = None,
+    served: Served | None = None,
 ) -> Sequence[str]:
     """Return what may follow *key*."""
     if key == "type:":
@@ -129,25 +131,28 @@ def _names(settings: Settings) -> list[str]:
     return list(found)
 
 
-def _directories(root: Path, served: Callable[[Path], bool] | None = None) -> list[str]:
+def _directories(root: Path, served: Served | None = None) -> list[str]:
     """Return the subtrees of *root*, written as a path filter would be.
 
     `under` names a directory from the top of the tree, so offer the
     form the documentation uses and a reader would write by hand. With
     *served*, leave out a directory that it does not pass, such as a
-    link that points out of the tree, and each directory in it.
+    link that points out of the tree, and each directory in it. A link
+    can replace a directory that passed, so *served* judges it again and
+    lists the directory that it judged.
     """
+    names_in = directories_in if served is None else served.within.directories
     found: list[str] = []
 
     def walk(directory: Path, depth: int) -> None:
         if depth > UNDER_DEPTH:
             return
         try:
-            entries = sorted(directory.iterdir())
+            names = names_in(directory)
         except OSError:
             return
-        for entry in entries:
-            if not entry.is_dir() or entry.name.startswith("."):
+        for entry in (directory / name for name in names):
+            if entry.name.startswith("."):
                 continue
             if served is not None and not served(entry):
                 continue

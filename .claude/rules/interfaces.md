@@ -397,6 +397,15 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 - An include of a served file reads only what the gate passes. The
   session gives `Served.within` to its reader and to its scan, whatever
   tree the index belongs to.
+- The gate judges a path, and the read comes later. So over HTTP a read
+  of the disk judges the path again, and opens the file that it judged.
+  `Files.guarded()` gives such files, and `Within.open()` opens each one
+  through `application/beneath.py`. Read the text, the size, and the
+  stamp of a file for a reply through `Ish.files`, never by its path.
+  List a directory for a reply through `Within.directories()`. An index
+  run that writes a stored index takes a link to a file outside too, so
+  each process writes the same index. An index in memory holds text, so
+  its run keeps to the guard.
 - The gate gives the answer of `served()`, and decides a path in a
   served tree from its parts and the links of each directory. A
   junction of Windows is a link to the gate. It resolves a path with a

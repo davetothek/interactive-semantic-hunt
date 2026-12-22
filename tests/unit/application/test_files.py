@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from ish.application import beneath
 from ish.application import files as files_module
 from ish.application.files import (
     RECENT_NS,
@@ -14,6 +15,7 @@ from ish.application.files import (
     Files,
     Readable,
     Served,
+    Within,
     find_served,
     held_file,
     includes_within,
@@ -391,8 +393,9 @@ class TestAnIncludeReadsOnlyInsideTheTree:
     def test_a_file_of_the_tree_or_a_source_is_read(
         self, disk, files, includes, name, text
     ) -> None:
-        files.stamp(disk / name)
-        assert includes.version(disk / name) == files.version(disk / name)
+        real = (disk / name).resolve()
+        files.stamp(real)
+        assert includes.version(disk / name) == files.version(real)
         assert includes.version(disk / name) is not None
         assert includes.read_bytes(disk / name) == text.encode()
         assert includes.refused == set()
@@ -460,6 +463,147 @@ class TestAnIncludeReadsOnlyInsideTheTree:
         within = includes_within([one], files)
         assert within.roots == {disk / "tree" / "docs"}
         assert within(disk / "outside" / "o.adoc") is None
+
+
+class TestAReadForAReplyOpensTheFileThatItJudged:
+    """A server judged a path, and a link that came later led its read out.
+
+    The gate resolves each path once a call, and the text is read later.
+    ``Files.guarded()`` judges the path again at each read, and opens
+    the file that it judged.
+    """
+
+    # A copy of each file of the tree lies outside, longer and other text.
+    NAMES = ("sub/a.md", "sub/place/p.md")
+    PARTS = ("sub", "sub/a.md", "sub/place", "sub/place/p.md")
+
+    @pytest.fixture()
+    def tree(self, tmp_path: Path) -> Path:
+        home = tmp_path.resolve()
+        for name in self.NAMES:
+            for top, text in ((home / "tree", "in\n"), (home / "outside", "outside\n")):
+                (top / name).parent.mkdir(parents=True, exist_ok=True)
+                (top / name).write_text(text)
+        return home / "tree"
+
+    @pytest.fixture()
+    def files(self, tree: Path) -> Files:
+        """Return the guarded files of a tree with a place inside it."""
+        plain = Files(places={tree / "sub" / "place": "place"})
+        return plain.guarded(Within([tree], plain))
+
+    @staticmethod
+    def swap(tree: Path, part: str) -> None:
+        """Put a link out of *tree* where *part* was."""
+        (tree / part).rename(tree.parent / "kept")
+        target = tree.parent / "outside" / part
+        (tree / part).symlink_to(target, target_is_directory=target.is_dir())
+
+    @pytest.fixture()
+    def judged_then(self, monkeypatch):
+        """Return what runs a step once, right after a path is resolved."""
+
+        def arm(step) -> None:
+            real = files_module._real
+            waiting = [step]
+
+            def resolved(path: Path) -> Path | None:
+                found = real(path)
+                while waiting:
+                    waiting.pop()()
+                return found
+
+            monkeypatch.setattr(files_module, "_real", resolved)
+
+        return arm
+
+    READS = (Files.read_bytes, Files.stamp, Files.version, Files.open)
+
+    @pytest.mark.parametrize("name", NAMES)
+    def test_a_file_of_the_tree_reads_as_it_is(self, tree, files, name) -> None:
+        plain = Files()
+        assert files.read_bytes(tree / name) == b"in\n"
+        assert files.stamp(tree / name) == plain.stamp(tree / name)
+        assert files.version(tree / name) == plain.stamp(tree / name)
+
+    def test_a_link_that_stays_in_the_tree_is_followed(self, tree, files) -> None:
+        (tree / "link.md").symlink_to(tree / "sub" / "a.md")
+        (tree / "linked").symlink_to(tree / "sub")
+        assert files.read_bytes(tree / "link.md") == b"in\n"
+        assert files.read_bytes(tree / "linked" / "a.md") == b"in\n"
+
+    @pytest.mark.parametrize("part", PARTS)
+    @pytest.mark.parametrize("read", READS)
+    def test_a_link_out_is_refused_and_named_nowhere(
+        self, tree, files, read, part
+    ) -> None:
+        self.swap(tree, part)
+        name = self.NAMES["place" in part]
+        with pytest.raises(PermissionError) as refused:
+            read(files, tree / name)
+        assert str(tree.parent) not in str(refused.value)
+
+    @pytest.mark.parametrize("part", PARTS)
+    @pytest.mark.parametrize("read", READS)
+    def test_a_link_that_comes_after_the_judge_is_not_followed(
+        self, tree, files, judged_then, read, part
+    ) -> None:
+        judged_then(lambda: self.swap(tree, part))
+        name = self.NAMES["place" in part]
+        with pytest.raises(OSError):
+            read(files, tree / name)
+        assert (tree / name).read_text() == "outside\n"
+
+    @pytest.mark.parametrize("part", PARTS)
+    def test_windows_does_not_follow_a_link_that_comes_after_the_judge(
+        self, tree, files, judged_then, part, monkeypatch
+    ) -> None:
+        """Windows has another open. CI runs this test there, by its name."""
+        monkeypatch.setattr(beneath, "_STEPS", False)
+        judged_then(lambda: self.swap(tree, part))
+        name = self.NAMES["place" in part]
+        with pytest.raises(OSError):
+            files.read_bytes(tree / name)
+
+    @pytest.mark.parametrize("part", PARTS)
+    def test_an_include_that_becomes_a_link_is_not_followed(
+        self, tree, files, judged_then, part
+    ) -> None:
+        """An include is judged first, and its file is read after that."""
+        includes = Confined(files, includes_within([tree], files))
+        judged_then(lambda: self.swap(tree, part))
+        name = self.NAMES["place" in part]
+        with pytest.raises(OSError):
+            includes.read_bytes(tree / name)
+        assert (tree / name).read_text() == "outside\n"
+
+    @pytest.mark.parametrize("name", ["gone.md", "sub"])
+    def test_a_file_that_is_not_there_gives_an_error(self, tree, files, name) -> None:
+        for read in self.READS:
+            with pytest.raises(OSError):
+                read(files, tree / name)
+
+    def test_a_path_with_no_resolve_is_refused(self, tree, files) -> None:
+        for read in self.READS:
+            with pytest.raises(PermissionError):
+                read(files, tree / "a\0b.md")
+
+    def test_files_with_no_guard_follow_each_link(self, tree) -> None:
+        """A link out of the tree of a local user is that user's own."""
+        self.swap(tree, "sub")
+        plain = Files()
+        plain.guarded(Within([tree], plain))
+        assert plain.read_bytes(tree / "sub" / "a.md") == b"outside\n"
+        assert plain.stamp(tree / "sub" / "a.md").size == len("outside\n")
+
+    def test_the_guarded_files_share_each_source(self, tree, source) -> None:
+        plain = Files({ROOT: source})
+        guarded = plain.guarded(Within([tree], plain))
+        plain.listing(ROOT)
+        assert guarded.stamp(ROOT / "b.md") == plain.stamp(ROOT / "b.md")
+        assert guarded.read_bytes(ROOT / "b.md") == b"# B\n"
+        # One listing served both.
+        assert source.listed == 1
 
 
 class TestAFoundPathCostsTheSameWorkServedOrNot:

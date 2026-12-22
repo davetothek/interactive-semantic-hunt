@@ -1253,6 +1253,92 @@ class TestALinkOutOfTheServedTreeStaysOutOfAReply:
         assert "  index    :" not in status
 
 
+class TestALinkThatComesDuringACallStaysOutOfAReply:
+    """A reply gave the text of a file that became a link during the call.
+
+    The gate judges the path of a chunk once a call, and the text is read
+    after that. The read now opens the file that the gate judged.
+    """
+
+    # A word that only the file out of the served tree holds.
+    MARK = "OUTSIDE_MARK"
+    PART = ("sub", "sub/page.md")
+
+    @pytest.fixture()
+    def tree(self, tmp_path, monkeypatch) -> Path:
+        from ish import bootstrap
+        from ish.settings import Settings
+
+        embedder = TestSourcesOverHttp.Embedder()
+        monkeypatch.setattr(bootstrap, "build_embedder", lambda settings: embedder)
+        home = tmp_path.resolve()
+        for top, word in (("tree", "inner"), ("outside", self.MARK)):
+            (home / top / "sub").mkdir(parents=True)
+            page = f"# Page\n\nThe watchdog {word} text.\n"
+            (home / top / "sub" / "page.md").write_text(page)
+        bootstrap.refresh_indexes(Settings(git=False), home / "tree", create=True)
+        monkeypatch.chdir(home / "tree")
+        return home / "tree"
+
+    @pytest.fixture()
+    def served(self, tree) -> Iterator[Running]:
+        from ish.settings import Settings
+
+        tools = server_module.IshTools(Settings(git=False), tree, over_http=True)
+        made = Running(tools.tools())
+        yield made
+        made.close()
+        tools.close()
+
+    CALLS = (
+        ("search_code", {"query": "watchdog", "format": "text"}),
+        ("search_code", {"query": "watchdog", "format": "json"}),
+        ("sources", {"query": "watchdog"}),
+        ("read_file", {"file": "sub/page.md"}),
+    )
+
+    def reply(self, served: Running, name: str, arguments: dict) -> str:
+        """Return the whole reply of a call, with the data beside its text."""
+        params = {"name": name, "arguments": arguments}
+        call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params}
+        status, reply = served.post(call)
+        assert status == 200
+        return json.dumps(reply)
+
+    @pytest.mark.parametrize("part", PART)
+    @pytest.mark.parametrize(("name", "arguments"), CALLS)
+    def test_no_reply_holds_the_text_of_the_link(
+        self, tree, served, monkeypatch, name, arguments, part
+    ) -> None:
+        from ish.application.files import Served
+
+        gate = Served.__call__
+        page = tree / "sub" / "page.md"
+        waiting = [part]
+
+        def passed(asked: Served, path: Path) -> bool:
+            answer = gate(asked, path)
+            while answer and path == page and waiting:
+                swapped = waiting.pop()
+                (tree / swapped).rename(tree.parent / "kept")
+                (tree / swapped).symlink_to(tree.parent / "outside" / swapped)
+            return answer
+
+        monkeypatch.setattr(Served, "__call__", passed)
+        text = self.reply(served, name, arguments)
+        # The gate passed the path, and the path leads out now.
+        assert not waiting
+        assert self.MARK in page.read_text()
+        assert self.MARK not in text
+        assert str(tree.parent / "outside") not in text
+
+    @pytest.mark.parametrize(("name", "arguments"), CALLS)
+    def test_the_same_call_gives_the_text_of_the_file(
+        self, served, name, arguments
+    ) -> None:
+        assert "inner" in self.reply(served, name, arguments)
+
+
 PASSWORD = "hunter2-EXAMPLE"
 
 

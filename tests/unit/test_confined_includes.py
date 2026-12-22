@@ -17,6 +17,7 @@ import pytest
 from ish import bootstrap
 from ish.adapters import file_source
 from ish.adapters.parser import asciidoc
+from ish.application.files import Within
 from ish.application.ports.language_model import Passage, Reply, Selection
 from ish.application.scan import Scan
 from ish.domain.chunk import Chunk
@@ -202,6 +203,37 @@ class TestAnIncludeOutOfTheTreeStaysAsWritten:
         write(tree / "a.adoc", "= A\n\ninclude::part.adoc[]\n\ninclude::gone.adoc[]\n")
         scanned(tree)
         assert "lead out" not in caplog.text
+
+
+class TestAnIncludeThatBecomesALinkGivesNoTextToTheRun:
+    """The include was judged, and then read by a path that a link had taken."""
+
+    @pytest.mark.parametrize("part", ["sub/rows.txt", "sub"])
+    def test_a_link_that_comes_after_the_judge(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, part: str
+    ) -> None:
+        tree, outside = tmp_path / "tree", tmp_path / "outside"
+        write(tree / "a.adoc", "= Spec\n\nThe prose.\n\ninclude::sub/rows.txt[]\n")
+        write(tree / "sub" / "rows.txt", "The inside row.\n")
+        write(outside / "sub" / "rows.txt", f"The {MARK} row.\n")
+        judge = Within.__call__
+
+        def judged(within: Within, path: Path) -> Path | None:
+            """Judge the file of the tree each time, and then put the link there."""
+            if (tree / part).is_symlink():
+                (tree / part).unlink()
+                (tmp_path / "kept").rename(tree / part)
+            found = judge(within, path)
+            assert found is not None
+            (tree / part).rename(tmp_path / "kept")
+            (tree / part).symlink_to(outside / part)
+            return found
+
+        monkeypatch.setattr(Within, "__call__", judged)
+        text = scanned(tree)
+        assert (tree / part).is_symlink()
+        assert "The prose." in text
+        assert MARK not in text
 
 
 class TestAnIncludeOfAPipeDoesNotHoldTheRun:

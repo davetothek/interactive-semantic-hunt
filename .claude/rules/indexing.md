@@ -68,6 +68,15 @@ paths:
 
 - Compare `(mtime_ns, size)` first. Read and hash only what differs. Never
   hash every file on every query.
+- The stamp of a link on the disk also stands for the path that the link
+  leads to, as a hash in `version`. A file that replaces the link then has
+  another stamp, also with the same time and size. A link that stays
+  keeps its stamp.
+- An index run reads each file through `Files.read_stamped()`, and stores
+  the stamp of the file that it opened, never the stamp that the walk
+  found. The read follows a link at the name of the file, as the walk
+  does. It enters no link to a directory, because a link can replace a
+  directory after the walk.
 - A file that yields no chunks is stamped. A file nobody could read is not.
   `parse_file()` returns an empty sequence for the first and `None` for the
   second.

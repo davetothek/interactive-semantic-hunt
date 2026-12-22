@@ -18,6 +18,7 @@ from ish.application.ports.parser import ParseError, ParserUnavailable
 from ish.application.ranking import rank
 from ish.application.scan import Scan
 from ish.domain.chunk import Chunk
+from ish.domain.stamp import FileStamp
 from tests.unit.application.fake_source import FakeSource
 
 
@@ -1244,10 +1245,10 @@ class Blockable(Files):
         self.name = name
         self.blocked = False
 
-    def read_bytes(self, path: Path) -> bytes:
+    def read_stamped(self, path: Path, top: Path) -> tuple[bytes, FileStamp]:
         if self.blocked and path.name == self.name:
             raise PermissionError(13, "Permission denied", str(path))
-        return super().read_bytes(path)
+        return super().read_stamped(path, top)
 
 
 class TestAFileNobodyCanReadDoesNotHoldTheStamp:

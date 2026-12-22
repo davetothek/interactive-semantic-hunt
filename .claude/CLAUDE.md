@@ -118,7 +118,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Port | `src/ish/application/ports/chat_store.py` | `ChatStore` Protocol and `StoredChat`: the chats a user keeps |
 | Port | `src/ish/application/ports/index_catalog.py` | `IndexCatalog` Protocol, `IndexEntry`, and `RepositoryCheckout`: which stored index describes which tree |
 | Application | `src/ish/application/files.py` | `Files`: read a file from the disk, or from the source whose root holds it, and name each source, place, and folder. `readable()`: whether a path that a kept chat names may be read. `served()` and `find_served()`: whether a server over HTTP serves a path that a call names. `Served`: the one gate of what a reply over HTTP holds. `Within`, the rule of what a server serves and what an include may read, and `Confined`, the reader that keeps an include to it |
-| Application | `src/ish/application/beneath.py` | `open_regular()`: open a file of the disk for a read, and refuse a pipe or a device, whose read has no end |
+| Application | `src/ish/application/beneath.py` | Open a file of the disk for a read, and refuse a pipe or a device. `open_beneath()` and `directories_beneath()`: follow no link on the way, for each read and each name that a reply over HTTP shows. `open_found()`: the file that a walk found, for an index run |
 | Application | `src/ish/application/named_sources.py` | `NamedSource`, `parse_sources()`: the places of the `sources` option |
 | Application | `src/ish/application/scan.py` | Scan use case: discover, accept, parse |
 | Application | `src/ish/application/index.py` | Index use case: staleness, orphans, embedding |
@@ -869,6 +869,25 @@ Profiled against a real 7,834-chunk index across three federated indexes:
   an mtime back, and tar, `rsync -a`, and `cp -a` do. Over HTTP, a
   search then gave the text of the file outside. No user can set a ctime
   back. Hence the ctime in the stamp, and as the time of change.
+- The gate judged a path once a call, and the read followed the path
+  after that. A link that replaced the file, or a directory above it,
+  between the two put the text of a file outside in a reply over HTTP.
+  With each read opening the file that it judged, on 3,000 files in 30
+  directories, warm, median of 5 rounds of 41 calls run in turn: a
+  `type:test` search took 4.01 ms against 3.45, and a `sources` call of
+  10 chunks 4.61 against 3.31. Hence `Files.guarded()`.
+- A link to a file outside joins the index, and the gate drops its
+  chunks. A plain file of the same time and size that replaced the link
+  had an equal stamp, so the refresh kept the heading of the file
+  outside, and the gate passed it. An index run also listed and read by
+  path, so a directory that became a link during the run put the names
+  and headings of the files outside in the index. With the path that a
+  link leads to in its stamp, and each file opened as the walk found it,
+  neither enters the index. A tree of 1,095 AsciiDoc files, a fake
+  embedder, median of 3: the first run took 1.51 s against 1.44, a
+  refresh with no change 40 ms either way, and it parsed 0 files. A tree
+  of 303 files: 1.01 s against 0.94, and 17 ms against 15. Hence
+  `Files.read_stamped()`.
 - shlex reads a command in about 2 µs a character. On `echo` with a
   single-quoted argument of 200 KB, the guard took 395 ms in `judge()`,
   median of 5. A segment that starts with no command the guard judges

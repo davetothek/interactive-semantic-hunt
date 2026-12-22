@@ -110,6 +110,10 @@ class Scan:
         # an ignored name or an exclude pattern also covers.
         self._grepable = _compile(grepable, "grepable")
         self._hidden: dict[str, tuple[str, str]] = {}
+        # The tree that ``discover()`` walked last, and the stamp of the
+        # file that ``parse_file()`` read last.
+        self._walked: Path | None = None
+        self._stamp = FileStamp(0, 0)
         # A predicate supplied by the caller, so the application never
         # learns how a version control system is asked.
         self._ignored_by = ignored_by
@@ -288,7 +292,9 @@ class Scan:
         if self._includes is not None:
             self._includes.left = False
         try:
-            raw = self._files.read_bytes(path)
+            raw, self._stamp = self._files.read_stamped(
+                path, self._walked or path.parent
+            )
             source = "" if binary else decode(raw, self._encodings)
         except (OSError, UnicodeDecodeError) as exc:
             self._unreadable.append(path)
@@ -308,17 +314,19 @@ class Scan:
             log.info("Cannot parse %s now: %s", path, exc)
             return None
 
-    def parsed_stamp(self, stamp: FileStamp) -> FileStamp:
-        """Return the stamp to store for the file parsed last, found at *stamp*.
+    def parsed_stamp(self) -> FileStamp:
+        """Return the stamp to store for the file parsed last.
 
-        The text of a file whose include leads out of the tree depends on
-        the ``sources`` option. Add the mark of what the include could
-        read, so a change of that option makes this file stale and no
-        other file.
+        It is the stamp of the file that the parse read, because a link
+        can replace a file after ``stamps()`` asked about it. The text of
+        a file whose include leads out of the tree depends on the
+        ``sources`` option. Add the mark of what the include could read,
+        so a change of that option makes this file stale and no other
+        file.
         """
         if self._includes is None or not self._includes.left:
-            return stamp
-        return stamp.marked(self._includes.mark)
+            return self._stamp
+        return self._stamp.marked(self._includes.mark)
 
     def fresh(self, stored: FileStamp | None, stamp: FileStamp) -> bool:
         """Return True when *stored* describes a file whose stamp is *stamp* now.
@@ -345,6 +353,7 @@ class Scan:
         Return the discovered paths sorted, so results stay stable. List
         a tree that comes from a source, and walk any other tree.
         """
+        self._walked = root
         mount = self._files.mount_of(root)
         if mount is not None:
             listed = self._files.listing(mount)
