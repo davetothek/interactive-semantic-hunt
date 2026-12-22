@@ -30,12 +30,31 @@ _OPTIONS = ("-c", "core.fsmonitor=false")
 # on starts no fetch at all.
 _ENVIRONMENT = {"GIT_ALLOW_PROTOCOL": "", "GIT_NO_LAZY_FETCH": "1"}
 
+# The checkouts whose failed listing this process reported. A search
+# builds one filter for each index it refreshes, and several indexes can
+# belong to one checkout.
+_reported: set[Path] = set()
+
+
+class _Failed(Exception):
+    """git started and gave no answer. The text says why."""
+
 
 def _ask(root: Path, *arguments: str) -> str | None:
-    """Return what git prints for *arguments* in *root*, or None when it fails.
+    """Return what git prints for *arguments* in *root*, or None when it fails."""
+    try:
+        return _run(root, *arguments)
+    except _Failed as exc:
+        log.debug("git %s failed: %s", arguments[0], exc)
+        return None
 
-    Every question about a tree goes through here, so no program that
-    the config of the repository names starts.
+
+def _run(root: Path, *arguments: str) -> str | None:
+    """Return what git prints for *arguments* in *root*, or None without git.
+
+    Raise ``_Failed`` when git starts and gives no answer. Every question
+    about a tree goes through here, so no program that the config of the
+    repository names starts.
     """
     try:
         result = subprocess.run(
@@ -46,12 +65,13 @@ def _ask(root: Path, *arguments: str) -> str | None:
             check=False,
             env={**os.environ, **_ENVIRONMENT},
         )
-    except (OSError, subprocess.SubprocessError) as exc:
+    except OSError as exc:
         log.debug("git is unavailable: %s", exc)
         return None
+    except subprocess.SubprocessError as exc:
+        raise _Failed(str(exc)) from exc
     if result.returncode != 0:
-        log.debug("git %s failed: %s", arguments[0], result.stderr.strip())
-        return None
+        raise _Failed(result.stderr.strip())
     return result.stdout
 
 
@@ -86,6 +106,28 @@ def repository_of(root: Path) -> Repository | None:
     if not common.is_absolute():
         common = root / common
     return Repository(common_dir=common.resolve(), checkout=Path(lines[1]).resolve())
+
+
+def _report(checkout: Path, failure: _Failed) -> None:
+    """Warn once that the files git ignores in *checkout* join the index.
+
+    A partial clone can lack a blob of ignore rules, and the listing then
+    fails, because it fetches nothing. A git command of the user fetches
+    the blob.
+    """
+    log.debug("git ls-files failed in %s: %s", checkout, failure)
+    if checkout in _reported:
+        return
+    _reported.add(checkout)
+    reason = str(failure).splitlines()[-1:] or ["no reason given"]
+    log.warning(
+        "git cannot list the files of %s: %s. ish now also indexes the files "
+        "that git ignores there. If you trust this repository, run "
+        "'git status' in it, so that git fetches what is missing. "
+        "Or name the paths to leave out in 'exclude'.",
+        checkout,
+        reason[0],
+    )
 
 
 class GitVisibleFiles:
@@ -146,15 +188,19 @@ class GitVisibleFiles:
         # Tracked files plus untracked files that no ignore rule covers.
         # --full-name reports every path from the repository root, so a
         # scan of a subdirectory still resolves against the same base.
-        listing = _ask(
-            self._root,
-            "ls-files",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-            "--full-name",
-            "-z",
-        )
+        try:
+            listing = _run(
+                self._root,
+                "ls-files",
+                "--cached",
+                "--others",
+                "--exclude-standard",
+                "--full-name",
+                "-z",
+            )
+        except _Failed as exc:
+            _report(self._repo, exc)
+            return None
         if listing is None:
             return None
 

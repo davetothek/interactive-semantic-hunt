@@ -4,11 +4,13 @@ Each program leaves a marker file. Each test first shows that plain git
 starts the program there, so a marker that stays away proves the point.
 """
 
+import logging
 import subprocess
 from pathlib import Path
 
 import pytest
 
+from ish.adapters.vcs import git as adapter
 from ish.adapters.vcs.git import GitVisibleFiles, Repository, repository_of
 
 
@@ -129,6 +131,109 @@ class TestARemoteOfTheRepository:
         assert marker.exists()
         marker.unlink()
 
+        (repo / "notes.log").write_text("noise\n")
         visible = GitVisibleFiles(repo)
         assert visible.ignores(repo / "app.py") is False
+        assert visible.ignores(repo / "notes.log") is True
         assert not marker.exists()
+
+
+class TestAListingThatFailsIsReported:
+    """A listing with no fetch can fail, and ish then ignores nothing.
+
+    In a sparse checkout, git reads the ignore rules of a directory from
+    a blob, and a partial clone can lack that blob.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _no_checkout_is_reported(self, monkeypatch) -> None:
+        monkeypatch.setattr(adapter, "_reported", set())
+
+    @pytest.fixture()
+    def repo(self, tmp_path: Path) -> Path:
+        source = committed(tmp_path / "source")
+        git(source, "config", "uploadpack.allowFilter", "true")
+        git(source, "config", "uploadpack.allowAnySHA1InWant", "true")
+        root = tmp_path / "repo"
+        git(
+            tmp_path,
+            *("clone", "-q", "--filter=blob:none", "--no-checkout"),
+            *(source.as_uri(), str(root)),
+        )
+        git(root, "sparse-checkout", "set", "--no-cone", "/app.py")
+        git(root, "checkout", "-q")
+        (root / "notes.log").write_text("noise\n")
+        return root
+
+    @staticmethod
+    def _warnings(caplog) -> list[str]:
+        return [
+            record.getMessage()
+            for record in caplog.records
+            if record.levelno >= logging.WARNING
+        ]
+
+    def test_it_starts_no_program_and_warns_once(
+        self, repo: Path, marker: Path, caplog
+    ) -> None:
+        git(repo, "config", "remote.origin.uploadpack", program(marker))
+        subprocess.run(
+            ["git", "-C", str(repo), "status", "--short"],
+            capture_output=True,
+            check=False,
+        )
+        assert marker.exists()
+        marker.unlink()
+
+        visible = GitVisibleFiles(repo)
+        assert visible.ignores(repo / "notes.log") is False
+        assert visible.ignores(repo / "app.py") is False
+        # A search of several indexes of one checkout builds one filter each.
+        for checkout in (None, repo.resolve()):
+            again = GitVisibleFiles(repo, checkout=checkout)
+            assert again.ignores(repo / "notes.log") is False
+        assert not marker.exists()
+
+        (warning,) = self._warnings(caplog)
+        assert str(repo.resolve()) in warning
+        assert "files that git ignores" in warning
+        assert "git status" in warning
+        assert "'exclude'" in warning
+
+    def test_the_command_it_names_repairs_the_listing(self, repo: Path) -> None:
+        assert GitVisibleFiles(repo).ignores(repo / "notes.log") is False
+        git(repo, "status", "--short")
+        assert GitVisibleFiles(repo).ignores(repo / "notes.log") is True
+
+    def test_each_checkout_gets_its_own_warning(
+        self, repo: Path, tmp_path: Path, monkeypatch, caplog
+    ) -> None:
+        other = committed(tmp_path / "other")
+
+        def slow(*args, **kwargs):
+            raise subprocess.TimeoutExpired(cmd="git", timeout=10)
+
+        monkeypatch.setattr(subprocess, "run", slow)
+        for checkout in (repo, other, repo):
+            visible = GitVisibleFiles(checkout, checkout=checkout)
+            assert visible.ignores(checkout / "app.py") is False
+        first, second = self._warnings(caplog)
+        assert str(repo) in first
+        assert str(other) in second
+
+    def test_a_folder_outside_a_repository_is_silent(
+        self, tmp_path: Path, caplog
+    ) -> None:
+        assert GitVisibleFiles(tmp_path).ignores(tmp_path / "a.py") is False
+        assert self._warnings(caplog) == []
+
+    def test_a_machine_without_git_is_silent(
+        self, repo: Path, monkeypatch, caplog
+    ) -> None:
+        def absent(*args, **kwargs):
+            raise FileNotFoundError("git")
+
+        monkeypatch.setattr(subprocess, "run", absent)
+        for visible in (GitVisibleFiles(repo), GitVisibleFiles(repo, checkout=repo)):
+            assert visible.ignores(repo / "notes.log") is False
+        assert self._warnings(caplog) == []

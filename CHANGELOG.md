@@ -43,7 +43,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   asks git which files a tree ignores, and git then started such a program
   of the tree. ish now asks with these programs turned off. The credential
   of a tree on a server comes from the config of the user, and no longer
-  from the config of the repository that ish runs in.
+  from the config of the repository that ish runs in. git also fetches
+  nothing for ish. In a sparse partial clone that lacks a `.gitignore`,
+  git then cannot list the files, and ish also indexes the files that git
+  ignores. One warning for each checkout says so. Run `git status` in the
+  checkout to fetch the file.
 - A config file in a tree could set `editor`, and so name the program that
   opens a source. It could also set `forget`, `sweep`, `refresh`, or
   `reindex`, so a plain query deleted the index or embedded it again. ish
