@@ -71,6 +71,7 @@ from ish.application.search import Search
 from ish.application.select_stores import select_stores
 from ish.domain.chunk import Chunk
 from ish.domain.stamp import FileStamp
+from ish.domain.text import storable
 from ish.paths import config_dir, data_dir
 from ish.runtime import runtime_dir
 from ish.settings import (
@@ -1216,6 +1217,7 @@ def build_search(
             rebuild=settings.reindex,
             chunking=chunking_stamp(settings),
             windowed=windowed(settings),
+            holds=lambda path: settings.no_cache or storable(str(path)) == str(path),
             after_refresh=_kept_prune(settings),
         )
     return Search(

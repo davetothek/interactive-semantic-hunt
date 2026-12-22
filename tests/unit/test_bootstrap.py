@@ -1,6 +1,7 @@
 """Test the composition root."""
 
 import io
+import os
 import subprocess
 import sys
 import urllib.error
@@ -1174,6 +1175,27 @@ class TestRefreshIndexes:
 
     def _settings(self) -> Settings:
         return Settings(git=False)
+
+    @pytest.mark.parametrize(("no_cache", "count"), [(False, 1), (True, 2)])
+    def test_a_name_that_is_not_utf8_hides_no_other_file(
+        self, nested: Path, offline, no_cache: bool, count: int
+    ) -> None:
+        """An index on disk cannot hold the name. An index in memory can."""
+        try:
+            (nested / "a" / os.fsdecode(b"caf\xe9.py")).write_text(
+                "def x():\n    pass\n"
+            )
+        except (OSError, UnicodeError):
+            pytest.skip("The file system takes no name that is not UTF-8")
+        settings = replace(self._settings(), no_cache=no_cache)
+        search = bootstrap.build_search(settings, nested / "a", create=True)
+        try:
+            search.build_index(nested / "a")
+            paths = {chunk.path.name for chunk in search.all_chunks()}
+        finally:
+            search.close()
+        assert "one.py" in paths
+        assert len(paths) == count
 
     def test_refreshes_each_index_below(self, nested: Path, offline) -> None:
         settings = self._settings()

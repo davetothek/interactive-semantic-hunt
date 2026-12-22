@@ -120,6 +120,11 @@ def _no_windows(chunk: Chunk) -> bool:
     return False
 
 
+def _any_path(path: Path) -> bool:
+    """Store every file, for a store that holds any path."""
+    return True
+
+
 def content_hash(text: str) -> str:
     """Return a stable identity for embedded text."""
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
@@ -153,6 +158,7 @@ class Index:
         rebuild: bool = False,
         chunking: str = "",
         windowed: Callable[[Chunk], bool] = _no_windows,
+        holds: Callable[[Path], bool] = _any_path,
         after_refresh: Callable[[Path, Collection[Path]], None] | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
@@ -170,6 +176,9 @@ class Index:
         # A long section of a document stands for its topic, and a window
         # stands for one of its sentences.
         self._windowed = windowed
+        # Which paths the store can hold. The path is the key of a file in
+        # the store, and a database holds no name that is not UTF-8.
+        self._holds = holds
         # The window hashes of each chunk hash, for the files a run writes.
         self._windows: dict[str, tuple[str, ...]] = {}
         # Called after a refresh that changed the store, with the root and
@@ -343,7 +352,8 @@ class Index:
         Stamp a file that yields no chunks, so that a file holding
         nothing to index is read once rather than on every refresh.
         Skip only a file that could not be read, because nothing was
-        learned about it and the next run must ask again.
+        learned about it and the next run must ask again, and a file
+        whose path the store cannot hold.
         """
         parsed: dict[Path, list[tuple[Chunk, str]]] = {}
         batch: dict[Path, list[tuple[Chunk, str]]] = {}
@@ -364,6 +374,10 @@ class Index:
             # does not count the next parse as time spent to embed.
             if wrote or number % 25 == 0 or number == len(stale):
                 self._report(Progress(READ, done=number, total=len(stale)))
+            if not self._holds(path):
+                name = ascii(str(path))
+                log.info("Cannot index %s: its name is not valid UTF-8", name)
+                continue
             chunks = self._scanner.parse_file(path)
             if chunks is not None:
                 parsed[path] = batch[path] = self._entries(chunks, texts)

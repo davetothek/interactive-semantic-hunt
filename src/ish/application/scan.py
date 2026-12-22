@@ -315,12 +315,6 @@ class Scan:
         binary = is_binary(parser)
         if self._includes is not None:
             self._includes.left = False
-        name = str(path)
-        if storable(name) != name:
-            # The path is the key of the file in the index.
-            self._unreadable.append(path)
-            log.info("Cannot index %s: its name is not valid UTF-8", ascii(name))
-            return None
         try:
             raw, self._stamp = self._files.read_stamped(
                 path, self._walked or path.parent

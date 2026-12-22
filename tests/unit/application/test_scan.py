@@ -1,6 +1,7 @@
 """Test the Scan use case with a fake parser."""
 
 import inspect
+import os
 import zlib
 from collections.abc import Sequence
 from dataclasses import replace
@@ -376,16 +377,16 @@ class TestHalvesOfACharacter:
             ("go \N{ROCKET}", "half \N{REPLACEMENT CHARACTER}"),
         ]
 
-    def test_a_file_whose_name_is_not_utf8_is_skipped(
-        self, tmp_path: Path, caplog
-    ) -> None:
-        """The path is the key of a file in the index."""
-        name = tmp_path / "caf\udce9.py"
+    def test_a_scan_reads_a_file_whose_name_is_not_utf8(self, tmp_path: Path) -> None:
+        """A scan stores nothing, so it needs no name that a database holds."""
+        path = tmp_path / os.fsdecode(b"caf\xe9.py")
+        try:
+            path.write_text("pass\n")
+        except (OSError, UnicodeError):
+            pytest.skip("The file system takes no name that is not UTF-8")
         parser = FakeParser()
-        with caplog.at_level("INFO", logger="ish"):
-            assert Scan(parsers=[parser]).parse_file(name) is None
-        assert parser.calls == []
-        assert "its name is not valid UTF-8" in caplog.text
+        assert Scan(parsers=[parser]).parse_file(path) is not None
+        assert parser.calls == [(path, "pass\n")]
 
 
 class TestParserRouting:

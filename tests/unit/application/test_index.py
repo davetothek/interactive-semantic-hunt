@@ -1,5 +1,6 @@
 """Test the incremental index use case."""
 
+import os
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -19,6 +20,7 @@ from ish.application.ranking import rank
 from ish.application.scan import Scan
 from ish.domain.chunk import Chunk
 from ish.domain.stamp import FileStamp
+from ish.domain.text import storable
 from tests.unit.application.fake_source import FakeSource
 
 
@@ -276,6 +278,59 @@ class TestRefreshSettles:
 
         assert scan.parsed == [target]
         assert store.file_stamps() == {}
+
+
+class TestAPathTheStoreCannotHold:
+    """One name that a database refuses ended the run of its tree."""
+
+    class Utf8Store(PurePythonVectorStore):
+        """Refuse a path that is not UTF-8, as a database does."""
+
+        def set_file(self, path, *rest):
+            str(path).encode()
+            super().set_file(path, *rest)
+
+    @pytest.fixture()
+    def tree(self, tmp_path: Path) -> Path:
+        """Return a tree with such a name beside two good files."""
+        for name in (b"a.py", b"caf\xe9.py", b"z.py"):
+            try:
+                (tmp_path / os.fsdecode(name)).write_text(f"line_{name[:1]!r}\n")
+            except (OSError, UnicodeError):
+                pytest.skip("The file system takes no name that is not UTF-8")
+        return tmp_path
+
+    def build(self, embedder, store) -> Index:
+        def holds(path: Path) -> bool:
+            return storable(str(path)) == str(path)
+
+        scan = Scan(parsers=[LineParser()])
+        return Index(scan=scan, embedder=embedder, vector_store=store, holds=holds)
+
+    def test_the_other_files_of_the_tree_are_stored(
+        self, embedder, tree: Path, caplog
+    ) -> None:
+        store = self.Utf8Store(ranker=rank)
+        with caplog.at_level("INFO", logger="ish"):
+            stats = self.build(embedder, store).refresh(tree)
+        assert stats.files_parsed == 2
+        assert {chunk.path.name for chunk in store.chunks()} == {"a.py", "z.py"}
+        assert "caf\\udce9.py': its name is not valid UTF-8" in caplog.text
+
+    def test_a_second_refresh_parses_and_stores_nothing(
+        self, embedder, tree: Path
+    ) -> None:
+        store = self.Utf8Store(ranker=rank)
+        index = self.build(embedder, store)
+        index.refresh(tree)
+        embedder.seen.clear()
+        assert not index.refresh(tree).changed
+        assert embedder.seen == []
+
+    def test_a_store_in_memory_holds_any_path(
+        self, embedder, store, tree: Path
+    ) -> None:
+        assert build(embedder, store).refresh(tree).files_parsed == 3
 
 
 class TestOrphans:
