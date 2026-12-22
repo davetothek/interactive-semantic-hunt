@@ -9,9 +9,9 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from ish.adapters.parser._limits import Names
+from ish.adapters.parser._lines import Lines
 from ish.application.ports.parser import ParseError
 from ish.domain.chunk import Chunk
-from ish.domain.text import split_lines
 
 
 class PythonParser:
@@ -34,7 +34,7 @@ class PythonParser:
                 tree = ast.parse(source, filename=str(path))
         except SyntaxError as exc:
             raise ParseError(str(exc)) from exc
-        lines = split_lines(source)
+        lines = Lines(source)
         chunks: list[Chunk] = []
         self._visit_body(
             tree.body, path, lines, Names(), parent_name=None, chunks=chunks
@@ -49,7 +49,7 @@ class PythonParser:
         self,
         body: list[ast.stmt],
         path: Path,
-        lines: list[str],
+        lines: Lines,
         names: Names,
         *,
         parent_name: str | None,
@@ -66,7 +66,7 @@ class PythonParser:
         self,
         node: ast.FunctionDef | ast.AsyncFunctionDef,
         path: Path,
-        lines: list[str],
+        lines: Lines,
         names: Names,
         parent_name: str | None,
         chunks: list[Chunk],
@@ -85,7 +85,7 @@ class PythonParser:
         chunks.append(
             Chunk(
                 path=path,
-                text=_extract_text(lines, start, node.end_lineno or node.lineno),
+                text=lines.text(start, node.end_lineno or node.lineno),
                 kind=kind,
                 language=self.language,
                 symbol=symbol,
@@ -98,7 +98,7 @@ class PythonParser:
         self,
         node: ast.ClassDef,
         path: Path,
-        lines: list[str],
+        lines: Lines,
         names: Names,
         parent_name: str | None,
         chunks: list[Chunk],
@@ -110,7 +110,7 @@ class PythonParser:
         chunks.append(
             Chunk(
                 path=path,
-                text=_extract_text(lines, start, node.end_lineno or node.lineno),
+                text=lines.text(start, node.end_lineno or node.lineno),
                 kind="class",
                 language=self.language,
                 symbol=symbol,
@@ -134,8 +134,3 @@ def _start_line(node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) -> 
     if node.decorator_list:
         return min(node.lineno, node.decorator_list[0].lineno)
     return node.lineno
-
-
-def _extract_text(lines: list[str], start: int, end: int) -> str:
-    """Slice the original source between 1-based inclusive line numbers."""
-    return "".join(lines[start - 1 : end])

@@ -330,6 +330,14 @@ something broke. This is that record, so a rule is never argued from taste.
   they are joined, each stops in 0.04 to 2.1 s at 99 to 148 MB. Of 8,315
   files of eight public trees, the most is 65,126 characters of names in
   895 chunks. Hence `MAX_NAME_CHARS`, 64 Mi characters.
+- A definition repeats the text of each one inside it. A C++ file of
+  20 MB, 400 namespaces around its comments, took more than 4 GB in
+  11.4 s. A Python file of 50 MB in 95 nested classes and a Verilog file
+  of 33 MB in 400 modules did so too. With the text counted before it is
+  copied, each stops in 1.5 to 2.6 s. Of 7,477 text files of eight public
+  trees, the chunks of one file hold at most 1.7 million characters, and
+  at most 3.5 times its text. Hence `Lines`, with a bound of 16 times the
+  file and never less than 64 Mi characters.
 
 - One fence pattern served Markdown and AsciiDoc, so a `----` thematic
   break or a `====` heading underline opened a code block in Markdown

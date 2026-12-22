@@ -24,14 +24,13 @@ import functools
 import logging
 import re
 from collections.abc import Sequence
-from itertools import accumulate
 from pathlib import Path
 from typing import Any
 
 from ish.adapters.parser._limits import MAX_CHUNK_CHARS, Names
+from ish.adapters.parser._lines import Lines
 from ish.application.ports.parser import ParseError
 from ish.domain.chunk import Chunk
-from ish.domain.text import split_lines
 
 log = logging.getLogger(__name__)
 
@@ -83,7 +82,7 @@ class StructuredParser:
 
     def _parts(self, path: Path, source: str, root: Any, title: str) -> Sequence[Chunk]:
         """Return the document whole, or one chunk for each entry it holds."""
-        lines = _Lines(source)
+        lines = Lines(source)
         numbers = _Numbers(source)
         entries = _Entries()
         whole = self._chunk(path, lines, 1, len(lines), title, "document")
@@ -103,7 +102,7 @@ class StructuredParser:
     def _chunk(
         self,
         path: Path,
-        lines: "_Lines",
+        lines: Lines,
         start: int,
         end: int,
         symbol: str,
@@ -124,7 +123,7 @@ class StructuredParser:
         self,
         node: Any,
         path: Path,
-        lines: "_Lines",
+        lines: Lines,
         numbers: "_Numbers",
         entries: "_Entries",
         names: Names,
@@ -215,38 +214,6 @@ class _Ranged:
         self.node = node
         self.start = start
         self.end = end
-
-
-class _Lines:
-    """Give the text and the size of a run of lines.
-
-    Keep the count of the characters before each line, because each value
-    asks for the size of its lines and nested values share them. Keep each
-    text, because each alias of a value names the same lines.
-    """
-
-    def __init__(self, source: str) -> None:
-        self._lines = split_lines(source)
-        self._before = [0, *accumulate(len(line) for line in self._lines)]
-        self._texts: dict[tuple[int, int], str] = {}
-
-    def __len__(self) -> int:
-        """Return the count of lines."""
-        return len(self._lines)
-
-    def size(self, first: int, last: int) -> int:
-        """Return the count of characters from line *first* to line *last*."""
-        # An empty value at the end of a file starts past its last line.
-        end = len(self._lines)
-        return self._before[min(last, end)] - self._before[min(first - 1, end)]
-
-    def text(self, first: int, last: int) -> str:
-        """Return the text from line *first* to line *last*."""
-        text = self._texts.get((first, last))
-        if text is None:
-            text = "".join(self._lines[first - 1 : last])
-            self._texts[first, last] = text
-        return text
 
 
 class _Numbers:

@@ -30,9 +30,9 @@ from pathlib import Path
 from typing import Any
 
 from ish.adapters.parser._limits import Names
+from ish.adapters.parser._lines import Lines
 from ish.application.ports.parser import ParseError
 from ish.domain.chunk import Chunk
-from ish.domain.text import split_lines
 
 log = logging.getLogger(__name__)
 
@@ -126,7 +126,7 @@ class TreeSitterParser:
         """Return a chunk for every recognized definition."""
         read = self._rewrite(source) if self._rewrite is not None else source
         data = read.encode("utf-8")
-        lines = split_lines(source)
+        lines = Lines(source)
         tree, chunks = self._read(self._ensure_parser(), path, lines, data)
 
         suffix = path.suffix.lower()
@@ -161,7 +161,7 @@ class TreeSitterParser:
         )
 
     def _read(
-        self, parser: Any, path: Path, lines: list[str], data: bytes
+        self, parser: Any, path: Path, lines: Lines, data: bytes
     ) -> tuple[Any, list[Chunk]]:
         """Parse *data* with *parser* and return the tree and its chunks."""
         tree = parser.parse(data)
@@ -177,7 +177,7 @@ class TreeSitterParser:
         self,
         node: Any,
         path: Path,
-        lines: list[str],
+        lines: Lines,
         data: bytes,
         names: Names,
         trail: list[str],
@@ -215,7 +215,7 @@ class TreeSitterParser:
             chunks.append(
                 Chunk(
                     path=path,
-                    text="".join(lines[start - 1 : end]),
+                    text=lines.text(start, end),
                     kind=kind,
                     language=self.language,
                     symbol=symbol,
