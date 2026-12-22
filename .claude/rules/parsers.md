@@ -40,6 +40,8 @@ The `add-language` skill walks through it.
   the `context_tokens` setting, and `build_parsers()` hands the result to
   the wrappers. A parser that divides by size itself exposes `limit`, which
   `build_parsers()` sets the same way.
+- Join the name of a chunk through one `Names` a file. A name holds the
+  names above it, so `Names` stops the file at `MAX_NAME_CHARS`.
 - Import a grammar or a library inside the method that needs it. Listing the
   registry must cost nothing.
 - Raise `ParseError` when nothing parses. A parser that recognizes part of a

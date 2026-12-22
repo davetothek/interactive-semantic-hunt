@@ -8,6 +8,7 @@ import warnings
 from collections.abc import Sequence
 from pathlib import Path
 
+from ish.adapters.parser._limits import Names
 from ish.application.ports.parser import ParseError
 from ish.domain.chunk import Chunk
 from ish.domain.text import split_lines
@@ -35,7 +36,9 @@ class PythonParser:
             raise ParseError(str(exc)) from exc
         lines = split_lines(source)
         chunks: list[Chunk] = []
-        self._visit_body(tree.body, path, lines, parent_name=None, chunks=chunks)
+        self._visit_body(
+            tree.body, path, lines, Names(), parent_name=None, chunks=chunks
+        )
         return chunks
 
     # ------------------------------------------------------------------
@@ -47,6 +50,7 @@ class PythonParser:
         body: list[ast.stmt],
         path: Path,
         lines: list[str],
+        names: Names,
         *,
         parent_name: str | None,
         chunks: list[Chunk],
@@ -54,15 +58,16 @@ class PythonParser:
         """Walk a list of statements and collect chunks from definitions."""
         for node in body:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                self._handle_function(node, path, lines, parent_name, chunks)
+                self._handle_function(node, path, lines, names, parent_name, chunks)
             elif isinstance(node, ast.ClassDef):
-                self._handle_class(node, path, lines, parent_name, chunks)
+                self._handle_class(node, path, lines, names, parent_name, chunks)
 
     def _handle_function(
         self,
         node: ast.FunctionDef | ast.AsyncFunctionDef,
         path: Path,
         lines: list[str],
+        names: Names,
         parent_name: str | None,
         chunks: list[Chunk],
     ) -> None:
@@ -71,7 +76,7 @@ class PythonParser:
 
         if parent_name is not None:
             kind = "async_method" if is_async else "method"
-            symbol = f"{parent_name}.{node.name}"
+            symbol = names.join([parent_name, node.name], ".")
         else:
             kind = "async_function" if is_async else "function"
             symbol = node.name
@@ -94,11 +99,12 @@ class PythonParser:
         node: ast.ClassDef,
         path: Path,
         lines: list[str],
+        names: Names,
         parent_name: str | None,
         chunks: list[Chunk],
     ) -> None:
         """Emit a chunk for a class, then recurse into its body for methods."""
-        symbol = f"{parent_name}.{node.name}" if parent_name else node.name
+        symbol = names.join([parent_name, node.name], ".") if parent_name else node.name
 
         start = _start_line(node)
         chunks.append(
@@ -114,7 +120,9 @@ class PythonParser:
         )
 
         # Recurse to pick up methods and nested classes.
-        self._visit_body(node.body, path, lines, parent_name=symbol, chunks=chunks)
+        self._visit_body(
+            node.body, path, lines, names, parent_name=symbol, chunks=chunks
+        )
 
 
 def _start_line(node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) -> int:

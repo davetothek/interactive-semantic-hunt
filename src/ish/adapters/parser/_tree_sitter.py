@@ -29,6 +29,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from ish.adapters.parser._limits import Names
 from ish.application.ports.parser import ParseError
 from ish.domain.chunk import Chunk
 from ish.domain.text import split_lines
@@ -165,7 +166,7 @@ class TreeSitterParser:
         """Parse *data* with *parser* and return the tree and its chunks."""
         tree = parser.parse(data)
         chunks: list[Chunk] = []
-        self._visit(tree.root_node, path, lines, data, [], chunks)
+        self._visit(tree.root_node, path, lines, data, Names(), [], chunks)
         return tree, _drop_redundant_declarations(chunks)
 
     # ------------------------------------------------------------------
@@ -178,6 +179,7 @@ class TreeSitterParser:
         path: Path,
         lines: list[str],
         data: bytes,
+        names: Names,
         trail: list[str],
         chunks: list[Chunk],
     ) -> None:
@@ -185,7 +187,7 @@ class TreeSitterParser:
         for child in node.children:
             kind = self._kinds.get(child.type)
             if kind is None:
-                self._visit(child, path, lines, data, trail, chunks)
+                self._visit(child, path, lines, data, names, trail, chunks)
                 continue
 
             # A type named without a body is a reference, not a definition.
@@ -206,7 +208,7 @@ class TreeSitterParser:
                 kind = self._member_kinds[child.type]
 
             name = self._name_of(child, data)
-            symbol = self._separator.join([*trail, name]) if name else None
+            symbol = names.join([*trail, name], self._separator) if name else None
 
             start = self._start_line(child)
             end = child.end_point[0] + 1
@@ -225,7 +227,7 @@ class TreeSitterParser:
             # Recurse into a container so its members get a qualified name.
             if child.type in self._containers:
                 deeper = [*trail, name] if name else list(trail)
-                self._visit(child, path, lines, data, deeper, chunks)
+                self._visit(child, path, lines, data, names, deeper, chunks)
 
     def _start_line(self, node: Any) -> int:
         """Return the first line of *node*, an attached comment included.

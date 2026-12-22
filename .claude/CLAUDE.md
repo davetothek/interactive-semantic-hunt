@@ -323,6 +323,13 @@ something broke. This is that record, so a rule is never argued from taste.
   1,000,000 it took 3.4 GB. Hence `MAX_REPEATED`. The date `2024-13-45`
   raised a ValueError in PyYAML, and a document with one now keeps its
   chunks, because the loader converts nothing but text.
+- A Markdown title of 1 MB above 20,000 headings, a file of 1.1 MB, took
+  more than 4 GB, because each chunk carries the title in its name. So
+  did a JSON title, a C++ namespace, a Verilog module, a Python class, and
+  a Word heading, the last in a file of 7.8 KB. With the names counted as
+  they are joined, each stops in 0.04 to 2.1 s at 99 to 148 MB. Of 8,315
+  files of eight public trees, the most is 65,126 characters of names in
+  895 chunks. Hence `MAX_NAME_CHARS`, 64 Mi characters.
 
 - One fence pattern served Markdown and AsciiDoc, so a `----` thematic
   break or a `====` heading underline opened a code block in Markdown

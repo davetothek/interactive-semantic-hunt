@@ -275,6 +275,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   not accept, such as `2024-13-45`, gives its chunks. A YAML file whose
   aliases multiply no longer takes the memory of the machine. ish reports
   it as a file that does not parse.
+- A file with a very long title above many sections, or a very long class
+  name above many methods, no longer takes the memory of the machine. ish
+  reports it as a file that does not parse.
 
 ## 0.23.0 - 2026-12-22
 

@@ -28,7 +28,7 @@ from itertools import accumulate
 from pathlib import Path
 from typing import Any
 
-from ish.adapters.parser._limits import MAX_CHUNK_CHARS
+from ish.adapters.parser._limits import MAX_CHUNK_CHARS, Names
 from ish.application.ports.parser import ParseError
 from ish.domain.chunk import Chunk
 from ish.domain.text import split_lines
@@ -92,7 +92,10 @@ class StructuredParser:
 
         chunks: list[Chunk] = []
         oversized: list[tuple[str, int]] = []
-        self._split(root, path, lines, numbers, entries, [title], chunks, oversized)
+        names = Names()
+        self._split(
+            root, path, lines, numbers, entries, names, [title], chunks, oversized
+        )
         _report_oversized(path, oversized)
         log.debug("Split %s into %d chunks", path, len(chunks))
         return chunks or [whole]
@@ -124,6 +127,7 @@ class StructuredParser:
         lines: "_Lines",
         numbers: "_Numbers",
         entries: "_Entries",
+        names: Names,
         trail: list[str],
         chunks: list[Chunk],
         oversized: list[tuple[str, int]],
@@ -139,7 +143,7 @@ class StructuredParser:
         """
         start, end = _span(node, numbers)
         size = lines.size(start, end)
-        symbol = " > ".join(trail)
+        symbol = names.join(trail)
 
         children = list(_children(node, numbers))
         divisible = (may_split_list and entries.within(node)) or size > self.limit
@@ -165,6 +169,7 @@ class StructuredParser:
                 lines,
                 numbers,
                 entries,
+                names,
                 [*trail, name],
                 chunks,
                 oversized,

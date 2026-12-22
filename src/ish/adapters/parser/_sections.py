@@ -24,7 +24,7 @@ import re
 from collections.abc import Sequence
 from pathlib import Path
 
-from ish.adapters.parser._limits import INCLUDED_KIND
+from ish.adapters.parser._limits import INCLUDED_KIND, Names
 from ish.domain.chunk import Chunk
 from ish.domain.text import split_lines
 
@@ -68,6 +68,7 @@ class SectionParser:
 
         chunks: list[Chunk] = []
         trail: list[str] = []
+        names = Names()
         for index, (start, level, title) in enumerate(headings):
             following = headings[index + 1][0] - 1 if index + 1 < len(headings) else 0
             end = following or len(lines)
@@ -84,7 +85,7 @@ class SectionParser:
                     start,
                     end,
                     kind="document" if level == 1 else "section",
-                    symbol=" > ".join(trail),
+                    symbol=names.join(trail),
                 )
             )
         return chunks
@@ -129,6 +130,7 @@ class SectionParser:
             if prose
             else []
         )
+        name = f"{symbol} (table)"
         for first, last in blocks:
             chunks += self._pieces(
                 path,
@@ -137,7 +139,7 @@ class SectionParser:
                 first,
                 last,
                 kind=INCLUDED_KIND,
-                symbol=f"{symbol} (table)",
+                symbol=name,
             )
         return chunks
 

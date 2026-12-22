@@ -18,6 +18,7 @@ import logging
 from collections.abc import Sequence
 from pathlib import Path
 
+from ish.application.ports.parser import ParseError
 from ish.domain.chunk import Chunk
 from ish.domain.location import Location
 from ish.domain.text import split_lines
@@ -30,6 +31,33 @@ DEFAULT_CONTEXT_TOKENS = 2_048
 # Roughly the text that window holds. A chunk longer than this is read
 # only as far as the window reaches.
 MAX_CHUNK_CHARS = 8_000
+
+# How many characters of names the chunks of one file may carry. A name
+# holds the names above it, so a long title repeats in each chunk below
+# it, and a file of 1 MB can stand for 20 GB of names. Of 8,315 files of
+# eight public trees, the most is 65,126 characters.
+MAX_NAME_CHARS = 64 * 1024 * 1024
+
+
+class Names:
+    """Count the names of one file, and stop past ``MAX_NAME_CHARS``."""
+
+    def __init__(self) -> None:
+        self._left = MAX_NAME_CHARS
+
+    def join(self, parts: Sequence[str], separator: str = " > ") -> str:
+        """Return *parts* as one name. Count it before it takes memory."""
+        self.spend(sum(map(len, parts)) + len(separator) * len(parts))
+        return separator.join(parts)
+
+    def spend(self, size: int) -> None:
+        """Count *size* characters, or raise ``ParseError`` past the limit."""
+        self._left -= size
+        if self._left < 0:
+            raise ParseError(
+                f"The names of its chunks hold more than {MAX_NAME_CHARS} "
+                "characters, because a long name repeats in each chunk below it"
+            )
 
 
 def chars_for(context_tokens: int) -> int:
@@ -82,11 +110,15 @@ class SizeLimited:
 
     def _fit(self, path: Path, chunks: Sequence[Chunk]) -> list[Chunk]:
         out: list[Chunk] = []
+        names = Names()
         for chunk in chunks:
             if len(chunk.text) <= self._limit:
+                names.spend(len(chunk.symbol or ""))
                 out.append(chunk)
                 continue
             pieces = list(self._divide(chunk))
+            # A store keeps the name with each piece.
+            names.spend(len(chunk.symbol or "") * len(pieces))
             log.debug(
                 "%s: %s holds %d characters, split into %d",
                 path,

@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from xml.etree.ElementTree import Element
 
-from ish.adapters.parser._limits import MAX_CHUNK_CHARS
+from ish.adapters.parser._limits import MAX_CHUNK_CHARS, Names
 from ish.adapters.parser._ooxml import (
     MC,
     Rendering,
@@ -102,6 +102,7 @@ class DocxParser:
         rendering = Rendering(path, self.language)
         counters: list[int] = []
         trail: list[str] = []
+        names = Names()
         place = Section("0", path.stem)
         symbol = path.stem
         lines: list[str] = []
@@ -130,7 +131,7 @@ class DocxParser:
             trail.extend([""] * (block.level - 1 - len(trail)))
             trail.append(title)
             place = Section(".".join(map(str, counters)), title)
-            symbol = " > ".join(t for t in trail if t)
+            symbol = names.join([t for t in trail if t])
             lines, tables = [title], []
         close()
         return rendering.chunks
