@@ -286,6 +286,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   the memory of the machine. ish reports it as a file that does not parse.
 - An Office file that names one large part many times stops at a limit. A
   damaged Office file is reported with the part that ish cannot read.
+- A small Excel file with a cell far past the last column of Excel no
+  longer takes the memory of the machine. ish names the column and reports
+  the file as one that does not parse.
 
 ## 0.23.0 - 2026-12-22
 

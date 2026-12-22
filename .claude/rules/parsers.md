@@ -131,7 +131,10 @@ The `add-language` skill walks through it.
   the date, and the footer.
 - `xlsx.py` divides each sheet into blocks of rows under `limit`, each
   under the name of the sheet and its first row. It shows the value Excel
-  stored. A workbook may show no more text than one part may hold.
+  stored. A workbook may show no more text than one part may hold. A
+  row writes a cell for each column between the first and the last in use,
+  so a column past `XFD` fails the file, and `Rendering.need()` counts the
+  cells of a sheet before the parser writes one.
 - `pdf/` reads a PDF as `pdf_parser` says: `text` through pypdfium2,
   `docling` through the document docling made. Both take the sections
   from the outline. Without one, `text` makes a `page` chunk a page, and

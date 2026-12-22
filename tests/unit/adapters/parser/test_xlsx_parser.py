@@ -199,6 +199,49 @@ class TestAmplification:
             parser.parse_bytes(BOOK, xlsx([("S", rows)], shared))
 
 
+class TestReferencesNoSheetHolds:
+    """Verify a false reference costs no more than a true one."""
+
+    @pytest.mark.parametrize("column", ["XFE", "AAAAAAAA", "A" * 10_000])
+    def test_a_column_past_the_last_one_of_excel_fails(self, parser, column) -> None:
+        """A line has a cell for each column up to the last one in use."""
+        rows = f'<row r="1"><c r="A1"><v>1</v></c><c r="{column}1"><v>2</v></c></row>'
+        with pytest.raises(ParseError, match=f"column {column[:8]}, past XFD"):
+            parser.parse_bytes(BOOK, xlsx([("S", rows)]))
+
+    def test_the_last_column_of_excel_is_read(self, parser) -> None:
+        rows = '<row r="1"><c r="XFC1"><v>1</v></c><c r="XFD1"><v>2</v></c></row>'
+        (chunk,) = parser.parse_bytes(BOOK, xlsx([("S", rows)]))
+        assert chunk.place == CellRange("S", "XFC1:XFD1")
+
+    def test_wide_rows_with_few_values_fail_before_they_are_written(
+        self, parser, monkeypatch
+    ) -> None:
+        """Two values in a row of 16,384 columns write 49,000 characters."""
+        monkeypatch.setattr(_ooxml, "MAX_TEXT_CHARS", 1_000_000)
+        monkeypatch.setattr(xlsx_module, "row_line", None)
+        rows = "".join(
+            f'<row r="{n}"><c r="A{n}"><v>1</v></c><c r="XFD{n}"><v>1</v></c></row>'
+            for n in range(1, 30)
+        )
+        with pytest.raises(ParseError, match="more than 1000000 characters"):
+            parser.parse_bytes(BOOK, xlsx([("S", rows)]))
+
+    @pytest.mark.parametrize("number", ["²", "9" * 5_000, "-3", "x"])
+    def test_a_row_number_that_is_none_follows_the_row_before(
+        self, parser, number: str
+    ) -> None:
+        cell = "<c><v>1</v></c>"
+        rows = f'<row r="4">{cell}</row><row r="{number}">{cell}</row>'
+        (chunk,) = parser.parse_bytes(BOOK, xlsx([("S", rows)]))
+        assert chunk.place == CellRange("S", "A4:A5")
+
+    @pytest.mark.parametrize("index", ["²", "9" * 5_000])
+    def test_a_shared_string_with_no_such_number_is_empty(self, parser, index) -> None:
+        rows = f'<row r="1"><c><v>1</v></c><c t="s"><v>{index}</v></c></row>'
+        assert texts(parser, xlsx([("S", rows)], ["<t>zero</t>"])) == ["S\n| 1 |\n"]
+
+
 class TestFiles:
     """Verify an empty workbook gives nothing, and a broken one fails."""
 

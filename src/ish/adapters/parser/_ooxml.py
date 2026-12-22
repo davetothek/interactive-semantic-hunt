@@ -18,6 +18,7 @@ reader finds a chunk again by them.
 
 import io
 import posixpath
+import re
 import zipfile
 from collections.abc import Iterator, Sequence
 from pathlib import Path
@@ -61,6 +62,7 @@ with the most text in the test data of Apache POI holds 2.3 million.
 """
 
 _DOCTYPE_WINDOW = 4096
+_WHOLE = re.compile(r"[0-9]{1,10}")
 
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
@@ -241,6 +243,14 @@ def main_part(package: zipfile.ZipFile) -> str:
     return found[0]
 
 
+def whole(text: str) -> int | None:
+    """Return the whole number that *text* writes, or None when it is none.
+
+    No number of an Office file that a parser reads has more than 10 digits.
+    """
+    return int(text) if _WHOLE.fullmatch(text) else None
+
+
 def row_line(cells: Sequence[str]) -> str:
     """Return one table row as a line: ``| a | b |``.
 
@@ -290,12 +300,8 @@ class Rendering:
         if not text.strip():
             return
         text = text if text.endswith("\n") else text + "\n"
+        self.need(len(text))
         self._left -= len(text)
-        if self._left < 0:
-            raise ParseError(
-                f"The chunks of the file hold more than {MAX_TEXT_CHARS} characters. "
-                "A long table head repeats in each piece of its table."
-            )
         lines = text.count("\n")
         self.chunks.append(
             Chunk(
@@ -310,3 +316,16 @@ class Rendering:
             )
         )
         self._next += lines
+
+    def need(self, count: int) -> None:
+        """Raise ``ParseError`` when *count* more characters are too many.
+
+        A parser asks before it builds a text that can be far larger than
+        the part it comes from.
+        """
+        if count > self._left:
+            raise ParseError(
+                f"The chunks of the file hold more than {MAX_TEXT_CHARS} characters. "
+                "A long table head repeats in each piece of its table, and a wide "
+                "row has a cell for each column."
+            )

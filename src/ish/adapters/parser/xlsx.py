@@ -35,12 +35,16 @@ from ish.adapters.parser._ooxml import (
     relationships,
     row_line,
     row_pieces,
+    whole,
 )
 from ish.application.ports.parser import ParseError
 from ish.domain.chunk import Chunk
 from ish.domain.location import CellRange
 
-_REFERENCE = re.compile(r"([A-Z]+)([0-9]+)")
+_REFERENCE = re.compile(r"([A-Z]+)[0-9]+")
+
+_LAST_COLUMN = "XFD"
+"""The last column that a sheet of Excel has, number 16,384."""
 
 
 class XlsxParser:
@@ -82,6 +86,8 @@ class XlsxParser:
             return
         first = min(min(cells) for _, cells in rows)
         last = max(max(cells) for _, cells in rows)
+        # An empty cell writes three characters, so few values can write much.
+        rendering.need(3 * len(rows) * (last - first + 1))
         lines = [
             row_line([cells.get(column, "") for column in range(first, last + 1)])
             for _, cells in rows
@@ -139,8 +145,8 @@ def _rows(
     rows: list[tuple[int, dict[int, str]]] = []
     number = 0
     for row in iter_part(package, part, f"{S}row"):
-        given = row.get("r", "")
-        number = int(given) if given.isdigit() else number + 1
+        given = whole(row.get("r", ""))
+        number = number + 1 if given is None else given
         cells: dict[int, str] = {}
         column = 0
         for cell in row.findall(f"{S}c"):
@@ -164,8 +170,8 @@ def _value(cell: Element, shared: list[str]) -> str:
     stored = cell.find(f"{S}v")
     value = (stored.text or "") if stored is not None else ""
     if kind == "s":
-        index = int(value) if value.isdigit() else len(shared)
-        return shared[index] if index < len(shared) else ""
+        index = whole(value)
+        return shared[index] if index is not None and index < len(shared) else ""
     if kind == "b":
         return "TRUE" if value == "1" else "FALSE"
     if kind == "n" and value:
@@ -184,7 +190,16 @@ def _number(value: str) -> str:
 
 
 def _index(letters: str) -> int:
-    """Return the number of a column: 1 for ``A``, 27 for ``AA``."""
+    """Return the number of a column: 1 for ``A``, 27 for ``AA``.
+
+    Raise ``ParseError`` for a column past ``_LAST_COLUMN``. The line of a
+    row has a cell for each column, so one false name can fill the memory.
+    """
+    if (len(letters), letters) > (len(_LAST_COLUMN), _LAST_COLUMN):
+        raise ParseError(
+            f"A cell is in column {letters[:8]}, past {_LAST_COLUMN}, the last "
+            "column of a sheet."
+        )
     number = 0
     for letter in letters:
         number = number * 26 + ord(letter) - ord("A") + 1

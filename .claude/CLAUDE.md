@@ -365,6 +365,11 @@ something broke. This is that record, so a rule is never argued from taste.
   an error of zlib, and a few an error of zipfile, of zstd, or of a name
   that is not UTF-8. Hence one `ParseError` that names the part, for each
   error of a codec.
+- A workbook of 961 bytes with a cell in column `ZZZZZZZ`, number 8.4
+  billion, took more than 4 GB, because a row writes a cell for each column
+  up to its last. 200,000 rows with a value in the columns `A` and `XFD`
+  ran past 60 s. With `XFD` as the last column and the cells counted
+  before they are written: 0.0 s and 30 MB, and 1.2 s and 134 MB.
 
 - One fence pattern served Markdown and AsciiDoc, so a `----` thematic
   break or a `====` heading underline opened a code block in Markdown
