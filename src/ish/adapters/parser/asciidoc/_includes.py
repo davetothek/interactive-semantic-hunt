@@ -47,7 +47,8 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ish.application.ports.parser import FileReader
+from ish.adapters.parser._limits import MAX_SOURCE_CHARS
+from ish.application.ports.parser import MAX_TEXT_BYTES, FileReader
 from ish.domain.text import decode, split_lines
 
 log = logging.getLogger(__name__)
@@ -300,17 +301,21 @@ class Expander:
         for the noted files of all *paths* at once, then expand again,
         because a file got in one round can set the attribute that names
         the file of the next. Stop when a round notes no new file. Skip
-        a file of *paths* that cannot be read. All rounds of a file share
-        one budget, and a file that spends it notes no more.
+        a file of *paths* that cannot be read, or that is too large for a
+        parse, because that parse reads no include. All rounds of a file
+        share one budget, and a file that spends it notes no more.
         """
         tops: list[tuple[Path, list[str], _Budget]] = []
         for path in paths:
             try:
                 raw = self.reader.read_bytes(path)
-                lines = split_lines(decode(raw, self.encodings))
+                if len(raw) > MAX_TEXT_BYTES:
+                    continue
+                text = decode(raw, self.encodings)
             except (OSError, UnicodeDecodeError):
                 continue
-            tops.append((path, lines, _Budget()))
+            if len(text) <= MAX_SOURCE_CHARS:
+                tops.append((path, split_lines(text), _Budget()))
         fetched: set[Path] = set()
         # Each round reads one level of includes deeper, and MAX_DEPTH
         # ends the expansion in any case.

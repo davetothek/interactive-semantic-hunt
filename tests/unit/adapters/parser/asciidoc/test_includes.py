@@ -825,6 +825,43 @@ class TestAPrefetchGetsOneLevelARequest:
             ],
         ]
 
+    @pytest.mark.parametrize(
+        ("bound", "decoded"),
+        [("MAX_TEXT_BYTES", False), ("MAX_SOURCE_CHARS", True)],
+        ids=["bytes", "characters"],
+    )
+    def test_a_document_too_large_for_a_parse_is_never_split(
+        self, monkeypatch, bound: str, decoded: bool
+    ) -> None:
+        """Its parse gives one chunk and reads no include."""
+        monkeypatch.setattr(_includes, bound, 40)
+        past = "include::a.adoc[]\n".ljust(41, "\n")
+        within = "include::b.adoc[]\n".ljust(40, "\n")
+        seen: dict[str, list[str]] = {"decode": [], "split_lines": []}
+        decode, split_lines = _includes.decode, _includes.split_lines
+
+        def decoding(raw: bytes, encodings: Sequence[str]) -> str:
+            seen["decode"].append(decode(raw, encodings))
+            return seen["decode"][-1]
+
+        def splitting(text: str) -> list[str]:
+            seen["split_lines"].append(text)
+            return split_lines(text)
+
+        monkeypatch.setattr(_includes, "decode", decoding)
+        monkeypatch.setattr(_includes, "split_lines", splitting)
+        files = {"past": past, "within": within, "a": "one\n", "b": "two\n"}
+        reader = MemoryReader(
+            {ROOT / f"{n}.adoc": t.encode() for n, t in files.items()}
+        )
+        expander = Expander()
+        expander.reader = reader
+        expander.prefetch([ROOT / "past.adoc", ROOT / "within.adoc"])
+        assert reader.prefetched == [[ROOT / "b.adoc"]]
+        assert (past in seen["decode"]) is decoded
+        assert past not in seen["split_lines"]
+        assert within in seen["split_lines"]
+
     def test_the_chunks_after_a_prefetch_are_the_chunks_without_one(self) -> None:
         names = ("a.adoc", "b.adoc")
         plain = AsciiDocParser()
