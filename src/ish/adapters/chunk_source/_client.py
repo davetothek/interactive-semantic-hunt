@@ -31,8 +31,12 @@ PROTOCOL_VERSION = "2025-06-18"
 # index for its first call takes longer, so give it a minute.
 TIMEOUT_SECONDS = 60.0
 
-# How long the body of one reply may take to arrive. A file of 4 MiB that
-# takes 28 MiB as JSON then needs about 400 kbit/s.
+# How long the body of one reply may take to arrive. An ish server sends a
+# reply for at most 30 s, so on a direct link the server is the first to
+# stop. A file of 4 MiB then needs about 1.2 Mbit/s as plain text, and
+# about 8 Mbit/s at its longest, 28 MiB as JSON. A reverse proxy that
+# keeps the reply takes it from the server at once. The client then has
+# this time, and the longest file needs about 400 kbit/s.
 REPLY_SECONDS = 600.0
 
 

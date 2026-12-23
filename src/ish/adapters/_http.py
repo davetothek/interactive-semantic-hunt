@@ -76,6 +76,10 @@ def read_within(
     byte at a time never meets it. Give the whole body *seconds*.
     Raise TooLarge for a longer body, TimeoutError for a slower
     one, and ConnectionError when the connection ends in the body.
+
+    The clock is read after each part of the body. The headers, the size
+    lines of a reply in chunks, and its trailers are no part of the body,
+    so only the timeout of the request limits each read of those.
     """
     import http.client
 

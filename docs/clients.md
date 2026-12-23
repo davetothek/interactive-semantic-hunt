@@ -656,6 +656,13 @@ reach, and set its own limits on the connections of one client and on the
 time of a request. nginx reads a whole request before it sends it on, and
 has `limit_conn`, `client_header_timeout`, and `client_body_timeout`.
 
+The server sends a reply for at most 30 s, then closes the connection.
+On a direct link, the largest file of `read_file`, 4 MiB, needs about
+1.2 Mbit/s as plain text. A file full of control characters needs up to
+8 Mbit/s, because JSON writes each as seven bytes. For a slower link, put
+a reverse proxy that keeps the whole reply in front of the server. `ish
+remote` then waits at most 10 minutes for the text of a reply.
+
 Five failed sign-ins for one user name in 15 minutes stop more attempts
 for that name for 15 minutes. A sign-in still in flight counts, so
 guesses sent at once do not pass the limit. The server answers 429 and

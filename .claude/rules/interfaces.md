@@ -481,7 +481,9 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   `ish remote` sends `ISH_MCP_TOKEN`, or else the login token of the URL.
 - A client of a server reads each reply through `read_within()` and
   `decoded()` of `adapters/_http.py`, with a bound in bytes and an end in
-  time. A tool whose largest reply grows needs room in `MAX_REPLY_BYTES`.
+  time for the body. A tool whose largest reply grows needs room in
+  `MAX_REPLY_BYTES`. Keep `REPLY_SECONDS` of the client longer than
+  `SOCKET_SECONDS` of the server, so a slow link ends on one side only.
 - A server with a sign-in method listens on a loopback address only.
   `server.main` refuses another before it serves, unless
   `trusted_proxy` names the networks of the proxy. The transport then

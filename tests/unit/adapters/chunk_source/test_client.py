@@ -13,6 +13,7 @@ from ish.adapters.chunk_source import _client as _client_module
 from ish.adapters.chunk_source._client import RemoteClient
 from ish.application.ports.chunk_source import ChunkSourceError
 from ish.application.preview import MAX_WHOLE_BYTES
+from ish.interfaces.mcp import transport
 from ish.interfaces.mcp.protocol import Tool
 from ish.settings import MCP_TOKEN_ENV_VAR
 from tests.unit.interfaces.mcp.test_mcp_http import TOKEN, Running
@@ -265,6 +266,9 @@ class TestBadReplies:
         # JSON inside JSON.
         whole = json.dumps(json.dumps({"text": "\x01" * 1_000})).encode()
         assert len(whole) / 1_000 * MAX_WHOLE_BYTES < _client_module.MAX_REPLY_BYTES
+
+    def test_the_client_waits_longer_than_the_server_sends(self) -> None:
+        assert _client_module.REPLY_SECONDS > transport.SOCKET_SECONDS
 
 
 class TestNoRedirect:
