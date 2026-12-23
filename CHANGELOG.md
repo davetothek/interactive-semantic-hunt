@@ -308,6 +308,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - A C, C++, or SystemVerilog file with a sum of more than about 1,000
   terms gives its chunks, and a long run of comments no longer takes
   minutes.
+- A PDF with thousands of outline entries on one long page parses in less
+  than a second.
 
 ## 0.23.0 - 2026-12-22
 

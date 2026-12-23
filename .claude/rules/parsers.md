@@ -113,6 +113,8 @@ The `add-language` skill walks through it.
   one level for each term, and the call stack holds about 1,000. In a
   Tree-sitter tree only look down: `parent` and `prev_sibling` search
   from the root.
+- Pass no progress callback to Tree-sitter. An exception in one, a ctrl+c
+  too, ends the process with a segmentation fault.
 - `ask` reads a chunk through `build_reader()`, which parses the file again,
   so a model reads the text the index embedded, includes resolved. It keeps
   the parsers and the parsed files of one `Within` apart from each other.
@@ -169,6 +171,9 @@ The `add-language` skill walks through it.
 - Read a PDF only in the child process of `pdf/_convert.py`, within its
   limits, with either reader. The parent imports neither pypdfium2 nor
   docling, and reads what the child writes as plain JSON.
+- The limits of the child do not hold in the parent. Work there that grows
+  with the entries and with the length of a page has a bound of its own,
+  as `MAX_SEARCHED` is for the titles of an outline.
 - The phase of a failure in the child says whose it is. A failure while
   the child reads the document is a `DocumentFailed`, a `ParseError`
   logged at WARNING with the file, and `PastLimit` when the memory or

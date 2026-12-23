@@ -411,6 +411,19 @@ something broke. This is that record, so a rule is never argued from taste.
   function took 13.82 s in C++ and 12.53 s in SystemVerilog. With loops
   that keep the open nodes: 0.09 s and 0.10 s, and 11 public trees gave
   the same chunks.
+- The search for the title of an outline entry folded its page again for
+  each entry. A PDF of 507 KB with 1,000 entries on one page of 339,000
+  characters took 42.21 s in the process that indexes, and takes 0.15 s
+  with the page folded once. The blocks of 300,000 random outlines are
+  the same. Hence `Titles`. An outline built to spend `MAX_SEARCHED`
+  takes 2.17 s.
+- Tree-sitter searches for a way out of an error, and on text that is no
+  code the time is the square of the length. 104 KB of plain words in a
+  C++ file took 2.55 s, 208 KB took 10.21 s, and 416 KB took 40.11 s. The
+  slowest of 4,674 real files took 0.077 s. No limit stops it: the
+  progress callback of tree-sitter 0.26.0 has no effect on a source of
+  bytes, and an exception in it ends the process with a segmentation
+  fault. Hence no callback.
 
 - One fence pattern served Markdown and AsciiDoc, so a `----` thematic
   break or a `====` heading underline opened a code block in Markdown
