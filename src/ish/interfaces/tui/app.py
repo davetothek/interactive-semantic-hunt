@@ -880,7 +880,9 @@ class IshApp(Framed[Match | None]):
         if index is None:
             return
         chunk = self._current_results[index].chunk
-        self.copy(format_selection(chunk, self.session.files), "path:line")
+        # A paste can end in a terminal.
+        place = plain_line(format_selection(chunk, self.session.files))
+        self.copy(place, "path:line")
 
     def action_complete(self) -> None:
         """Finish the filter word the query ends in, and name the rest.

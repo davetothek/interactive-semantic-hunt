@@ -84,9 +84,20 @@ def _run_query(args: CliArgs) -> int:
                 text=text,
                 matched=matched,
                 openable=False,
+                terminal=on_terminal(shape),
             )
             sys.stdout.write(f"{line}\n")
     return state
+
+
+def on_terminal(shape: str) -> bool:
+    """Return whether the results in *shape* must hold no control character.
+
+    A person reads the line and text shapes, also through a pipe to a
+    pager. An editor reads the grep shape through a pipe, and opens the
+    path, so it gets the exact path.
+    """
+    return shape != "grep" or sys.stdout.isatty()
 
 
 # The exit code of a run of a tree with no index of its own, that read
@@ -524,7 +535,10 @@ def _run_tui(args: CliArgs) -> int:
 
     if selected:
         chunk, _score = selected
-        sys.stdout.write(f"{format_selection(chunk, ish.files)}\n")
+        place = format_selection(chunk, ish.files)
+        # A pipe gets the exact path, which a program opens.
+        shown = plain_line(place) if sys.stdout.isatty() else place
+        sys.stdout.write(f"{shown}\n")
     return 0
 
 
@@ -605,8 +619,15 @@ def _run_chat(args: CliArgs) -> int:
 def _run_scan(args: CliArgs) -> int:
     """Scan the path and list every chunk in the plain output format."""
     ish = Ish(args.path, settings=args.settings)
+    shape = args.settings.format
     for chunk in ish.scan():
-        shown = render(chunk, args.settings.format, files=ish.files, openable=False)
+        shown = render(
+            chunk,
+            shape,
+            files=ish.files,
+            openable=False,
+            terminal=on_terminal(shape),
+        )
         sys.stdout.write(f"{shown}\n")
     return 0
 

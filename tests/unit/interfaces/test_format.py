@@ -1718,18 +1718,26 @@ class TestControlCharacters:
 
     @pytest.mark.parametrize("shape", ["plain", "grep"])
     def test_a_result_is_one_line_of_text(self, shape: str) -> None:
-        shown = render(HOSTILE, shape, score=0.5, base=Path("/proj"))
+        shown = render(HOSTILE, shape, score=0.5, base=Path("/proj"), terminal=True)
         assert shown.isprintable()
         assert "src/a[2J b.py:12" in shown
         assert shown.endswith("run[2J1m next")
 
     def test_an_excerpt_keeps_its_lines_and_no_control_character(self) -> None:
-        lines = render(HOSTILE, "text", base=Path("/proj")).split("\n")
+        shown = render(HOSTILE, "text", base=Path("/proj"), terminal=True)
+        lines = shown.split("\n")
         assert [line.strip() for line in lines[1:]] == ["one]0;title", "two2J"]
         assert not any("\x1b" in line or "\x9b" in line for line in lines)
 
-    def test_the_place_an_editor_gets_is_one_line(self) -> None:
-        assert format_selection(HOSTILE) == "/proj/src/a[2J b.py:12"
+    @pytest.mark.parametrize("shape", ["plain", "grep", "text"])
+    def test_a_program_gets_the_exact_path_and_text(self, shape: str) -> None:
+        shown = render(HOSTILE, shape, score=0.5, base=Path("/proj"))
+        assert str(HOSTILE.path.relative_to("/proj")) in shown
+        assert HOSTILE.symbol in shown
+        assert ("\x1b]0;title" in shown) == (shape == "text")
+
+    def test_an_editor_gets_the_exact_place(self) -> None:
+        assert format_selection(HOSTILE) == f"{HOSTILE.path}:12"
 
     def test_the_title_of_a_preview_is_text(self) -> None:
         shown = preview_title(HOSTILE, HOSTILE.path)

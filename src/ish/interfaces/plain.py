@@ -4,8 +4,8 @@ A file, a file name, a heading, a server, and a language model each give
 ish a text that ish did not write. A terminal obeys a control character
 in it: an escape sequence can clear the screen, set the clipboard, or
 hide a line. Clean the text first, and add the colors of ish after, so
-the colors stay. JSON escapes a control character, so a JSON reply keeps
-the exact text.
+the colors stay. A program opens the path that it reads, so JSON output, a
+reply of MCP, and a line for an editor in a pipe keep the exact text.
 
 This module imports the standard library alone, because the logging of
 each program uses it.

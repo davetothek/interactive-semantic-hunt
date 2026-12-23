@@ -743,6 +743,21 @@ class TestControlCharacters:
         assert run(["remote", "search", "watchdog"]) == 0
         assert capsys.readouterr().out == f"{self.SHOWN}\n"
 
+    @pytest.mark.parametrize("terminal", [True, False])
+    def test_an_editor_behind_a_pipe_gets_the_exact_text(
+        self, nowhere, monkeypatch, capsys, terminal: bool
+    ) -> None:
+        listed = Listed()
+        listed.read = lambda tool, arguments: self.TEXT
+        monkeypatch.setattr(bootstrap, "build_chunk_source", lambda settings: listed)
+        monkeypatch.setattr(RemoteIsh, "search", lambda *a, **kw: self.TEXT)
+        monkeypatch.setattr("sys.stdout.isatty", lambda: terminal)
+        shown = f"{self.SHOWN if terminal else self.TEXT}\n"
+        assert run(["remote", "search", "watchdog", "--format", "grep"]) == 0
+        assert capsys.readouterr().out == shown
+        assert run(["remote", "list", "--format", "grep"]) == 0
+        assert capsys.readouterr().out == shown
+
     def test_a_sign_in(self, nowhere, monkeypatch, capsys) -> None:
         server = FakeLogin(methods=("d\x1b[2J", "b"))
         server.host = "docs\x1b[2J"

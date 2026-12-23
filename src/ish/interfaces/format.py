@@ -84,9 +84,7 @@ def format_chunk_line(
 ) -> str:
     """Format one chunk in the plain scan output format."""
     shown = display_path(chunk.path, base, files, openable=openable)
-    return plain_line(
-        f"{shown}{chunk.location.render()}  {chunk.kind}  {symbol_of(chunk)}"
-    )
+    return f"{shown}{chunk.location.render()}  {chunk.kind}  {symbol_of(chunk)}"
 
 
 # The Pygments lexer of a language Pygments has no lexer of its own for.
@@ -497,7 +495,7 @@ def format_grep_line(
     every caller from parsing the human format.
     """
     prefix = f"[{score:.2f}] " if score is not None else ""
-    return plain_line(
+    return (
         f"{display_path(chunk.path, base, files)}:{chunk.start_line}:1:"
         f"{prefix}{chunk.kind}  {symbol_of(chunk)}"
     )
@@ -513,6 +511,7 @@ def render(
     text: str | None = None,
     matched: bool = False,
     openable: bool = True,
+    terminal: bool = False,
 ) -> str:
     """Render one chunk in the shape the caller asked for.
 
@@ -525,17 +524,23 @@ def render(
     tree on a server, and read it, through *files*. A person reads the
     line and text shapes when *openable* is False, so they name a file
     of a place too. The grep shape is for an editor, and stays openable.
+
+    Give the exact text, so a program opens the path that it reads. With
+    *terminal*, take the control characters out, for a terminal that
+    shows the text.
     """
     if shape == "grep":
-        return format_grep_line(chunk, score, base, files)
-    line = (
-        format_chunk_line(chunk, base, files, openable=openable)
-        if score is None
-        else format_result_line(chunk, score, base, files, openable=openable)
-    )
-    if shape == "text":
-        return f"{line}\n{format_excerpt(chunk, text, matched, files)}"
-    return line
+        line = format_grep_line(chunk, score, base, files)
+    elif score is None:
+        line = format_chunk_line(chunk, base, files, openable=openable)
+    else:
+        line = format_result_line(chunk, score, base, files, openable=openable)
+    if terminal:
+        line = plain_line(line)
+    if shape != "text":
+        return line
+    excerpt = format_excerpt(chunk, text, matched, files)
+    return f"{line}\n{plain(excerpt) if terminal else excerpt}"
 
 
 def format_excerpt(
@@ -556,7 +561,7 @@ def format_excerpt(
         text = read_lines(chunk, files=files)
     if text is None:
         return f"{EXCERPT_INDENT}(The text of this chunk cannot be read.)"
-    lines = [plain(line) for line in text.strip("\n").splitlines()]
+    lines = text.strip("\n").splitlines()
     if not lines:
         return f"{EXCERPT_INDENT}(This chunk holds no text.)"
     shown: list[str] = []
@@ -580,9 +585,12 @@ def format_excerpt(
 def format_selection(
     chunk: Chunk, files: Files | None = None, *, openable: bool = True
 ) -> str:
-    """Format a selected chunk as an editor-friendly ``path:line`` locator."""
+    """Format a selected chunk as an editor-friendly ``path:line`` locator.
+
+    Give the exact path. A caller that shows it on a terminal cleans it.
+    """
     shown = display_path(chunk.path, files=files, openable=openable)
-    return plain_line(f"{shown}:{chunk.start_line}")
+    return f"{shown}:{chunk.start_line}"
 
 
 # What an answer says when the documents do not cover the question, and

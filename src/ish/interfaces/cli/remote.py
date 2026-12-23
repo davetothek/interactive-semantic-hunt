@@ -23,6 +23,7 @@ from ish.interfaces.cli.main import (
     after_answer,
     answered,
     continue_line,
+    on_terminal,
     show_answer,
     versions,
 )
@@ -386,9 +387,9 @@ def listing(
                 for name, value in narrowing.items()
                 if value
             }
-            text = plain(
-                remote.read("list_chunks", given | {"format": settings.format})
-            )
+            text = remote.read("list_chunks", given | {"format": settings.format})
+            if on_terminal(settings.format):
+                text = plain(text)
         else:
             reply = json.loads(remote.listing(kind, **narrowing))
             text = "\n".join(listing_lines(reply["entries"]))
@@ -417,9 +418,9 @@ def search(
     """
     try:
         remote = RemoteIsh(settings)
-        lines = plain(
-            remote.search(query, lang=lang, under=under, type=type, label=label)
-        )
+        lines = remote.search(query, lang=lang, under=under, type=type, label=label)
+        if on_terminal(settings.format):
+            lines = plain(lines)
     except Exception as exc:
         return _failed(exc)
     if lines:

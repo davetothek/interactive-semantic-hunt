@@ -3,6 +3,7 @@
 import json
 import logging
 import os
+import re
 import threading
 import urllib.error
 import urllib.request
@@ -656,6 +657,85 @@ def call_tool(running: Running, name: str, arguments: dict) -> tuple[bool, str]:
     assert status == 200
     assert reply is not None
     return reply["result"]["isError"], reply["result"]["content"][0]["text"]
+
+
+class TestAPathWithAControlCharacter:
+    """A client opens the path of a reply, so the reply keeps the exact path."""
+
+    FILES = {
+        "a\x1b]0;b\x07.py": "def watchdog_one():\n    return 1\n",
+        "two\nlines.py": "def watchdog_two():\n    return 2\n",
+    }
+    # One result: the path, the lines, and the name of the function.
+    LINE = re.compile(r"\n?(?:\[\d\.\d\d\] )?(.+?):1-2  function  watchdog_\w+", re.S)
+
+    @pytest.fixture()
+    def tree(self, tmp_path, monkeypatch) -> Path:
+        from ish import bootstrap
+
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        for name, text in self.FILES.items():
+            (tree / name).write_text(text)
+        embedder = TestSourcesOverHttp.Embedder()
+        monkeypatch.setattr(bootstrap, "build_embedder", lambda s: embedder)
+        monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+        return tree
+
+    @pytest.fixture(params=["http", "stdio"])
+    def call(self, request, tree: Path) -> Iterator[Any]:
+        """Give a function that calls a tool and returns its whole result."""
+        from dataclasses import replace
+
+        from ish.settings import Settings
+
+        over_http = request.param == "http"
+        settings = replace(Settings(), no_cache=True, git=False)
+        tools = server_module.IshTools(settings, tree, over_http=over_http)
+        served = Running(tools.tools()) if over_http else None
+        local = Server("ish", "1", tools.tools(), "")
+
+        def result(name: str, **arguments: str) -> dict:
+            asked = {"name": name, "arguments": arguments}
+            message = {"jsonrpc": "2.0", "id": 1, "method": "tools/call"}
+            message["params"] = asked
+            if served is not None:
+                _status, reply = served.post(message)
+            else:
+                reply = local.handle_line(json.dumps(message), who="alice")
+            assert reply is not None
+            return reply["result"]
+
+        def read(name: str) -> str:
+            """Read a file as a client does: through the server, or from the disk."""
+            if served is None:
+                return (tree / name).read_text()
+            return json.loads(result("read_file", file=name)["content"][0]["text"])[
+                "text"
+            ]
+
+        yield result, read
+        if served is not None:
+            served.close()
+        tools.close()
+
+    @pytest.mark.parametrize("shape", ["plain", "text"])
+    def test_a_client_reads_the_path_of_a_result(self, call, shape: str) -> None:
+        result, read = call
+        reply = result("search_code", query="watchdog", format=shape)
+        lines = [self.LINE.match(line) for line in reply["_meta"]["results"]]
+        named = [line[1] for line in lines if line is not None]
+        assert sorted(named) == sorted(self.FILES)
+        assert {name: read(name) for name in named} == self.FILES
+        for name in named:
+            assert f"{name}:1-2  function" in reply["content"][0]["text"]
+
+    def test_a_client_reads_the_path_of_a_listed_chunk(self, call) -> None:
+        result, read = call
+        listed = result("list_chunks")["content"][0]["text"]
+        named = self.LINE.findall(listed)
+        assert sorted(named) == sorted(self.FILES)
+        assert {name: read(name) for name in named} == self.FILES
 
 
 class TestAPathOutsideTheServedTreesIsRefused:

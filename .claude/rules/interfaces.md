@@ -48,8 +48,13 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   `plain()` or `plain_line()` of `interfaces/plain.py` before it reaches
   a terminal. Clean the text before ish adds a color, and before Rich or
   Textual gets it. `plain_line()` is for a text that must stay on one
-  line, such as a path. JSON output keeps the exact text. A log message
-  needs no call, because `interfaces/log.py` cleans each argument.
+  line, such as a path. A log message needs no call, because
+  `interfaces/log.py` cleans each argument.
+- A program opens the path that it reads, so give it the exact text: JSON
+  output, each reply of MCP, and the grep shape and a selection in a pipe.
+  The functions of `interfaces/format.py` that write a result give the
+  exact text, and `render(terminal=True)` cleans it. In the CLI,
+  `on_terminal()` decides.
 - A file of a named directory on the disk shows as `NAME/path` only
   where a person reads it: the line and text shapes of the CLI, the
   picker list, an answer, and a chat. Pass `openable=False` there. The
