@@ -285,7 +285,9 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   ish, and reads the version. `extras.py` and `updates.py` call it.
 - Ask PyPI at most once a day, and never on the way to a search, an
   answer, or a tool call. The window and the picker ask on a thread.
-  `ish --version` reads only what is kept.
+  `ish --version` reads only what is kept. Read the reply through
+  `bootstrap.read_json()`, with a bound in bytes and an end in time for
+  the body.
 - Run an update only when a person asks: `ish update`, or the button of
   the window. Show the command before it runs.
 - Run a command only for a tool that installed ish from PyPI. For any
