@@ -131,7 +131,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   `ish remote`, and the log now leave each control character out, except
   a line break and a tab. JSON output, a reply of MCP, and
   `--format grep` in a pipe keep the exact text, so a program can open
-  the path.
+  the path. A completion of a filter offers no value that holds a control
+  character.
 - Clients that sent a request a few bytes at a time could hold every
   connection of a server over HTTP, so no user got an answer. A client
   now has 30 s to send a request. A connection from an address outside

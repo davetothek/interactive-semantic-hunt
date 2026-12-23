@@ -316,16 +316,30 @@ class TestWords:
 
 
 class TestControlCharacters:
-    """A shell prints a completion, and a directory can have any name."""
+    """A shell prints a completion, and a directory can have any name.
 
-    @pytest.mark.parametrize("line", [["under:/od"], ["--candidates", "under:/o"]])
-    def test_a_directory_with_an_escape_sequence(
-        self, line: list[str], project: Path, monkeypatch, capsys
+    A completion with a control character taken out matches no directory,
+    so ish offers no such value.
+    """
+
+    @pytest.mark.parametrize("name", ["odd\x1b[2J", "odd\nname", "odd\tname"])
+    @pytest.mark.parametrize(
+        ("line", "said"),
+        [
+            (["under:/od"], "under:/od"),
+            (["under:/o"], "under:/over/ "),
+            (["--candidates", "under:/o"], ""),
+        ],
+    )
+    def test_a_directory(
+        self, name: str, line: list[str], said: str, project: Path, monkeypatch, capsys
     ) -> None:
-        for name in ("odd\x1b[2J", "over"):
-            (project / name).mkdir()
+        for directory in (name, "over"):
+            (project / directory).mkdir()
         monkeypatch.chdir(project)
         assert main(line) == 0
-        out = capsys.readouterr().out
-        assert "/odd[2J" in out
-        assert "\x1b" not in out
+        assert capsys.readouterr().out == said
+
+    def test_a_label(self, project: Path) -> None:
+        settings = Settings(path_labels=("odd\x1b[2J=docs/**", "over=src/**"))
+        assert complete("label:o", settings, project) == "label:over "
