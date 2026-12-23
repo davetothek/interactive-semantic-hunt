@@ -1,5 +1,6 @@
 """Test the SentenceTransformers embedder adapter."""
 
+import os
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -179,7 +180,7 @@ class TestAFolderOfTheWorkingDirectory:
         (tree / ".\\model").mkdir()
         with pytest.raises(RuntimeError, match="The working directory holds"):
             SentenceTransformerEmbedder.from_option(".\\model")
-        monkeypatch.setattr(sys, "platform", "win32")
+        monkeypatch.setattr(os, "sep", "\\")
         SentenceTransformerEmbedder.from_option(".\\model")
         mock_st.assert_called_once_with(".\\model")
 

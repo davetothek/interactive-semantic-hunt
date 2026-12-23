@@ -14,7 +14,6 @@ from pathlib import Path
 
 from ish.adapters.embedder._hub import not_on_this_machine, quiet_hub
 from ish.adapters.embedder._prefixes import PrefixingEmbedder
-from ish.paths import on_windows
 
 log = logging.getLogger(__name__)
 
@@ -33,7 +32,7 @@ def _name_to_load(model: str, *, of_a_tree: bool) -> str:
     and writes the name as a path.
     """
     name = os.path.expanduser(model)  # The library does not expand it.
-    first, *_ = (name.replace("\\", "/") if on_windows() else name).split("/")
+    first, *_ = name.replace(os.sep, "/").split("/")
     if os.path.isabs(name) or first in (".", ".."):
         if of_a_tree:
             raise _folder_of_a_tree(model)
