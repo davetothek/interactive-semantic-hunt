@@ -152,6 +152,7 @@ class HttpLogin:
         Raise ``LoginError`` with the reason the server gives, or with
         what failed. The text never holds the body.
         """
+        import http.client
         import urllib.error
         import urllib.request
 
@@ -182,7 +183,7 @@ class HttpLogin:
             raise LoginError(
                 self._reason(exc.code, read_error(exc, self._timeout))
             ) from exc
-        except OSError as exc:
+        except (OSError, http.client.HTTPException) as exc:
             reason = getattr(exc, "reason", exc)
             raise LoginError(f"Cannot reach {self.host}: {reason}") from exc
         try:

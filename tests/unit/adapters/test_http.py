@@ -4,8 +4,12 @@ import http.client
 import io
 import json
 import socket
+import threading
 import urllib.error
 import urllib.request
+from collections.abc import Iterator
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import cast
 
 import pytest
@@ -47,6 +51,43 @@ def _response(headers: bytes, body: bytes) -> http.client.HTTPResponse:
     response = http.client.HTTPResponse(cast(socket.socket, _Socket(raw)))
     response.begin()
     return response
+
+
+# A reply of more headers than http.client reads.
+MANY_HEADERS = b"HTTP/1.1 200 OK\r\n" + b"X-More: 1\r\n" * 101 + b"\r\n{}"
+
+
+@contextmanager
+def replying(*parts: bytes) -> Iterator[tuple[str, list[int]]]:
+    """Send *parts* as the whole reply to each request, on this machine.
+
+    Give the address of the server, and the size of each part it sent. The
+    server stops when the client closes the connection.
+    """
+    sent: list[int] = []
+
+    class Answer(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            try:
+                for part in parts:
+                    self.wfile.write(part)
+                    sent.append(len(part))
+            except OSError:
+                self.close_connection = True
+
+        do_GET = do_POST
+
+        def log_message(self, format, *args) -> None:
+            return None
+
+    server = HTTPServer(("127.0.0.1", 0), Answer)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}", sent
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 def _serve(monkeypatch: pytest.MonkeyPatch, outcome: object) -> list:
@@ -95,6 +136,16 @@ class TestPostJson:
         with pytest.raises(_http.Unreachable) as caught:
             _http.post_json("http://x", {}, timeout=1)
         assert caught.value.reason == "no route"
+
+    def test_a_reply_with_too_many_headers(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("no_proxy", "*")
+        with (
+            replying(MANY_HEADERS) as (url, _sent),
+            pytest.raises(_http.Unreachable, match="more than 100 headers"),
+        ):
+            _http.post_json(url, {}, timeout=5)
 
     def test_a_body_that_is_not_json(self, monkeypatch: pytest.MonkeyPatch) -> None:
         _serve(monkeypatch, b"<html>")

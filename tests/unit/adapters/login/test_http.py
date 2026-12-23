@@ -18,6 +18,7 @@ from ish.adapters.login.http import login_url
 from ish.application.ports.login import Login, LoginError, SignedIn
 from ish.interfaces.mcp.protocol import Server
 from ish.interfaces.mcp.transport import HttpTransport
+from tests.unit.adapters.test_http import MANY_HEADERS, replying
 from tests.unit.interfaces.mcp.test_mcp_http import ADMIT, PASSWORD, Desk
 
 
@@ -207,6 +208,13 @@ class TestReplies:
         self._replying(monkeypatch, body)
         with pytest.raises(LoginError, match="did not answer with JSON"):
             _login(self.URL, tmp_path)[0].methods()
+
+    def test_a_reply_with_too_many_headers(self, tmp_path) -> None:
+        with (
+            replying(MANY_HEADERS) as (url, _sent),
+            pytest.raises(LoginError, match="Cannot reach 127.0.0.1:.*100 headers"),
+        ):
+            _login(f"{url}/mcp", tmp_path)[0].methods()
 
     def test_a_reply_with_no_list_of_methods(self, monkeypatch, tmp_path) -> None:
         self._replying(monkeypatch, b'{"methods": "directory"}')

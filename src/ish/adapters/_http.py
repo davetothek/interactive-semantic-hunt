@@ -34,7 +34,7 @@ class Refused(HttpFailure):
 
 
 class Unreachable(HttpFailure):
-    """No connection reached the service."""
+    """No connection reached the service, or what answered broke HTTP."""
 
     def __init__(self, reason: object) -> None:
         super().__init__(str(reason))
@@ -140,6 +140,7 @@ def post_json(
     ``Timeout``, ``Refused``, ``Unreachable``, or ``NotJson``. Each that
     stands for another error carries it as its cause.
     """
+    import http.client
     import json
     import urllib.error
     import urllib.request
@@ -157,7 +158,7 @@ def post_json(
     except urllib.error.HTTPError as exc:
         detail = read_error(exc, timeout).decode("utf-8", "replace").strip()
         raise Refused(exc.code, detail) from exc
-    except OSError as exc:
+    except (OSError, http.client.HTTPException) as exc:
         raise Unreachable(getattr(exc, "reason", exc)) from exc
     return decoded(body)
 
@@ -251,6 +252,10 @@ def open_without_redirects(request: Any, timeout: float) -> Any:
     would read the token or the password in the clear, and a password
     goes over plain http only to this machine. An https request may use
     a proxy, which then carries the TLS of the server unread.
+
+    Raise ``OSError`` when no reply comes, and ``http.client.HTTPException``
+    for a reply that breaks HTTP, such as one of more than 100 headers.
+    A caller handles both.
     """
     import http.client
     import urllib.request

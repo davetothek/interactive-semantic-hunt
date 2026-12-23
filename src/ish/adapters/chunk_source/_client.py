@@ -7,6 +7,7 @@ returns the text the tool answered with. It uses the standard library
 only, as the Ollama adapter does, so the run loads no client package.
 """
 
+import http.client
 import json
 import urllib.error
 import urllib.request
@@ -205,7 +206,7 @@ class RemoteClient:
                     f"{self._url} refused the token in {self._token_variable}."
                 ) from exc
             raise ChunkSourceError(f"{self._url} answered HTTP {exc.code}.") from exc
-        except OSError as exc:
+        except (OSError, http.client.HTTPException) as exc:
             reason = getattr(exc, "reason", exc)
             raise ChunkSourceError(f"Cannot reach {self._url}: {reason}") from exc
         if not body:
