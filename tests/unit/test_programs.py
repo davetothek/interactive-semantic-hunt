@@ -41,13 +41,18 @@ def marker(tmp_path: Path) -> Path:
 
 @pytest.fixture()
 def windows_tree(monkeypatch, tmp_path: Path) -> Path:
-    """Work in a tree on Windows, with a ``PATH`` that names no directory."""
+    """Work in a tree on Windows, where ish finds no program of the machine.
+
+    ``PATH`` names no directory, and the system directory does not exist. The
+    real one holds programs such as Notepad, and a test must not start them.
+    """
     tree = tmp_path / "tree"
     tree.mkdir()
     monkeypatch.chdir(tree)
     monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.setenv("PATHEXT", ".exe")
     monkeypatch.setenv("PATH", "")
+    monkeypatch.setenv("SYSTEMROOT", str(tmp_path / "Windows"))
     return tree
 
 
