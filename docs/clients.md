@@ -454,9 +454,9 @@ bound. A `limit` of `search_code` is from 1 to 5000. A `query` of any
 tool holds at most 32000 characters, room for a question with a log of a
 few hundred lines. An `under` holds at most 4000. A call past a bound
 fails, and the error says what is too long and what the most is. `ish
-remote` shows that error. A query within the bound that holds thousands
-of names can still take a minute or more. A server on stdio has none of
-the three.
+remote` shows that error. A query within the bound that holds many names,
+or a very long one, can still take half a minute or more. A server on
+stdio has none of the three.
 
 A server over HTTP also offers `read_file`, which gives the whole text of
 one file that its index holds. A client opens a source of the server

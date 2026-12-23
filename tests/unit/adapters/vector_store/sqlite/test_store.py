@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from ish.adapters.vector_store.sqlite import SCHEMA_VERSION, SqliteVectorStore
+from ish.adapters.vector_store.sqlite.store import _fts_query
 from ish.application.ports.vector_store import StoreBusy
 from ish.application.ranking import rank
 from ish.domain.chunk import Chunk
@@ -730,6 +731,92 @@ class TestHybridSearch:
         )
         assert store._lexical("prune_vectors", limit=5) == []
         assert store._lexical("fresh_symbol", limit=5)
+
+
+class TestARepeatedWordHasABoundedCost:
+    """A log that a person pastes repeats one name hundreds of times.
+
+    ``bm25()`` takes a time that grows with the square of the words that
+    match many rows, so a query keeps at most eight of each word.
+    """
+
+    def test_a_word_counts_eight_times_at_most(self) -> None:
+        assert _fts_query("load_config " * 800) == _fts_query("load_config " * 8)
+        assert _fts_query("load_config " * 8).count('"load_config"') == 8
+
+    def test_a_query_within_the_bound_keeps_every_word_in_order(self) -> None:
+        """Repeats raise the weight of a word, so the bound drops none of these."""
+        words = ["load_config", "Store", "load_config", "KEY"] * 4
+        assert _fts_query(" ".join(words)) == " OR ".join(f'"{w}"' for w in words)
+
+    def test_each_word_has_a_count_of_its_own(self) -> None:
+        """A word after a long run of another one stays in the query."""
+        text = "first_name " + "load_config " * 20 + "last_name load_config"
+        kept = ["first_name", *["load_config"] * 8, "last_name"]
+        assert _fts_query(text) == " OR ".join(f'"{word}"' for word in kept)
+
+    def test_spellings_that_differ_in_case_are_one_word(self) -> None:
+        words = ["MAX_ROWS", "max_rows"] * 4
+        assert _fts_query("MAX_ROWS max_rows " * 100) == _fts_query(" ".join(words))
+
+    def test_spellings_that_differ_in_underscores_are_one_word(self) -> None:
+        """Each word that stays keeps the text that the person wrote."""
+        words = ["max_rows", "_max_rows", "max__rows", "__max_rows_"] * 2
+        kept = " OR ".join(f'"{word}"' for word in words)
+        assert _fts_query(" ".join(words * 100)) == kept
+
+    def test_names_that_differ_in_more_than_underscores_count_apart(self) -> None:
+        """The order of the parts, and where a name divides, are part of it."""
+        names = ["max_rows", "rows_max", "maxrows", "max_row_s"]
+        words = [name for name in names for _ in range(8)]
+        assert _fts_query(" ".join(words)) == " OR ".join(f'"{w}"' for w in words)
+
+    def test_fts5_reads_those_spellings_as_one_word(
+        self, store: SqliteVectorStore
+    ) -> None:
+        """The key of the count must agree with the tokenizer of the table."""
+        store.add_vectors({"h": [0.0, 1.0]})
+        store.set_file(Path("a.py"), STAMP, [(make_chunk("max_rows"), "h")])
+        score = "SELECT bm25(chunks_fts) FROM chunks_fts WHERE chunks_fts MATCH ?"
+
+        def scored(word: str) -> tuple[float] | None:
+            return store._db.execute(score, (f'"{word}"',)).fetchone()
+
+        spellings = ("MAX_ROWS", "Max_Rows", "_max_rows", "max__rows", "__max_rows_")
+        assert scored("max_rows") is not None
+        assert {scored(word) for word in spellings} == {scored("max_rows")}
+        assert [scored(word) for word in ("rows_max", "maxrows", "max_row_s")] == [
+            None
+        ] * 3
+
+    def test_a_word_of_underscores_alone_matches_nothing(
+        self, store: SqliteVectorStore
+    ) -> None:
+        """FTS5 reads no word in it, so it shares no count with a name."""
+        store.add_vectors({"h": [0.0, 1.0]})
+        store.set_file(Path("a.py"), STAMP, [(make_chunk("max_rows"), "h")])
+        assert _fts_query("_ __ " * 100 + "max_rows").endswith(' OR "max_rows"')
+        assert store._lexical("_ __ " * 100, limit=5) == []
+        assert store._lexical("_ __ " * 100 + "max_rows", limit=5)
+
+    def test_a_long_run_does_not_outrank_many_other_words(
+        self, store: SqliteVectorStore
+    ) -> None:
+        """Twelve words that match weigh more than eight of one, and less than 300.
+
+        Every other name has twelve words too, so its length counts for nothing.
+        """
+        others = [f"word{n}" for n in range(12)]
+        fillers = ["_".join(f"f{n}x{m}" for m in range(12)) for n in range(20)]
+        names = ["load_config", "_".join(others), *fillers]
+        store.add_vectors({name: [0.0, 1.0] for name in names})
+        store.set_file(
+            Path("a.py"),
+            STAMP,
+            [(make_chunk(name, line=n), name) for n, name in enumerate(names, 1)],
+        )
+        found = store._lexical("load_config " * 300 + " ".join(others), limit=5)
+        assert [chunk.symbol for chunk in found] == ["_".join(others), "load_config"]
 
 
 def test_lexical_degrades_when_the_index_is_unusable(

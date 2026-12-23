@@ -40,6 +40,7 @@ import sqlite3
 import stat
 import threading
 import time
+from collections import Counter
 from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -100,6 +101,12 @@ OTHERS = stat.S_IRWXG | stat.S_IRWXO
 
 _WORD_RE = re.compile(r"[A-Za-z0-9_]+")
 
+# Search for a word of a query at most this many times. bm25() takes a
+# time that grows with the square of the words that match many rows, and
+# a log that a person pastes repeats one name hundreds of times. Each
+# repeat also raises the weight of its word, so this keeps more than one.
+MAX_REPEATS = 8
+
 
 def _pack(vector: Sequence[float]) -> bytes:
     """Normalize a vector to unit length and pack it as float32."""
@@ -121,9 +128,18 @@ def _fts_query(text: str) -> str:
 
     Quote every word and join them with OR, so punctuation in the query
     cannot be read as FTS5 syntax and any single word can still match.
+    Keep the first ``MAX_REPEATS`` of each word. FTS5 ignores the case of
+    a word and reads underscores as a space, so spellings that differ only
+    in those share one count.
     """
-    words = _WORD_RE.findall(text)
-    return " OR ".join(f'"{word}"' for word in words)
+    counts: Counter[str] = Counter()
+    kept = []
+    for word in _WORD_RE.findall(text):
+        phrase = " ".join(word.lower().replace("_", " ").split())
+        counts[phrase] += 1
+        if counts[phrase] <= MAX_REPEATS:
+            kept.append(f'"{word}"')
+    return " OR ".join(kept)
 
 
 BUSY_SECONDS = 2.0

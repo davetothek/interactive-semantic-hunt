@@ -139,6 +139,10 @@ are joined with `OR`:
 parse_query filters   →   "parse_query" OR "filters"
 ```
 
+A word counts at most 8 times in one query. Spellings that differ only in
+case or in the number of underscores are one word. A pasted log can repeat
+one name hundreds of times, and each repeat makes the search slower.
+
 FTS5 orders the hits by BM25. A hit in `symbol` weighs twice as much as a
 hit in `terms`.
 
