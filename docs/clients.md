@@ -396,6 +396,11 @@ behind the call. Set `mcp_idle_seconds = 0` to keep them open. A poll of
 refresh, so a status bar that polls does not keep a server awake.
 `ish doctor` lists the servers that run.
 
+Each directory that a call names as `path` keeps its index open after the
+call. The server keeps 16 of them, on stdio and over HTTP, and closes the
+one used least recently first. It closes none that a call, a refresh, or
+an open chat uses. The next call that names a closed one opens it again.
+
 A call may narrow one search with `lang`, `under`, `type`, `label`, and `limit`, or
 write the same filters into the query text. It cannot change
 what is indexed — those settings come from the config file only, so no single
@@ -443,6 +448,15 @@ another kind, such as `{"kind": "slide", "start": 4, "end": 4}`, and also
 `lines`, which tell two chunks of one file apart. The tool runs no language
 model. A client reads it to write an answer with a model of its own. One
 call returns at most 200 chunks.
+
+Every user of a server over HTTP reads the same index, so one call has a
+bound. A `limit` of `search_code` is from 1 to 5000. A `query` of any
+tool holds at most 32000 characters, room for a question with a log of a
+few hundred lines. An `under` holds at most 4000. A call past a bound
+fails, and the error says what is too long and what the most is. `ish
+remote` shows that error. A query within the bound that holds thousands
+of names can still take a minute or more. A server on stdio has none of
+the three.
 
 A server over HTTP also offers `read_file`, which gives the whole text of
 one file that its index holds. A client opens a source of the server
@@ -627,6 +641,28 @@ ISH_TRUSTED_PROXY=172.18.0.0/16 ish-mcp --http 0.0.0.0:8765
 
 A config file in the tree cannot set `trusted_proxy` either.
 
+The server answers 64 connections at once. A client has 30 s to send a
+request, the headers and the body together, or the server closes the
+connection. The time that a tool takes to answer does not count. A
+connection from outside `trusted_proxy` takes none of the 64. The server
+answers 8 of those at once, and closes any more with no reply.
+
+These limits end a slow request. They do not stop a client that opens the
+next slow connection at once. Many slow connections can still take all
+64, and other requests are then late or lose their connection. They count
+from an address in `trusted_proxy`, and from any address with no
+`trusted_proxy`. Put a reverse proxy in front of a server that many people
+reach, and set its own limits on the connections of one client and on the
+time of a request. nginx reads a whole request before it sends it on, and
+has `limit_conn`, `client_header_timeout`, and `client_body_timeout`.
+
+The server sends a reply for at most 30 s, then closes the connection.
+On a direct link, the largest file of `read_file`, 4 MiB, needs about
+1.2 Mbit/s as plain text. A file full of control characters needs up to
+8 Mbit/s, because JSON writes each as seven bytes. For a slower link, put
+a reverse proxy that keeps the whole reply in front of the server. `ish
+remote` then waits at most 10 minutes for the text of a reply.
+
 Five failed sign-ins for one user name in 15 minutes stop more attempts
 for that name for 15 minutes. A sign-in still in flight counts, so
 guesses sent at once do not pass the limit. The server answers 429 and
@@ -637,7 +673,9 @@ says why. The directory has 10 s to answer.
 The server lists the methods at `/login`, beside `/mcp`, with no token.
 `ish remote login` posts a user name and a password there, and the server
 sends back a login token that lasts `login_days`. Forward `/login` with
-`/mcp` in the reverse proxy.
+`/mcp` in the reverse proxy. A client of your own sends the sign-in as
+`Content-Type: application/json`. The server answers 415 for any other
+type, so no web page of another site can post a sign-in.
 
 `/auth` answers a GET with 204 for a token the server admits, the static
 token or a login token, and with 401 for any other. It runs nothing. A
@@ -681,7 +719,10 @@ through the proxy.
 The server keeps the SHA-256 of each login token, never the token, in
 `~/.local/share/ish/logins.jsonl`, one login a line: the hash, the user,
 the method, and the expiry. A copy of the file opens nothing. To end a
-login, delete its line. The next request with that token gets 401. Each
+login, delete its line. The next request with that token gets 401. To
+end every login of one method, take the method out of `auth` and start
+the server again. The file keeps the logins, so they work again until
+they expire when you put the method back. Each
 tool call writes one line to the log that names the user and the tool,
 never the query.
 

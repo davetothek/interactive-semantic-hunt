@@ -13,6 +13,7 @@ from ish.application.answer import (
 )
 from ish.domain.chunk import Chunk
 from ish.interfaces.format import answer_text
+from ish.interfaces.plain import plain
 from ish.interfaces.stream import CHANGED, StreamedAnswer
 
 A = Chunk(Path("/d/spec/a.adoc"), "", "section", "asciidoc", "Overview > Reset", 1, 9)
@@ -120,3 +121,26 @@ class TestLinks:
         stream = StreamedAnswer(QUESTION, lambda chunk: "", write=Screen())
         stream.block(SUMMARY)
         assert stream.links() == {}
+
+
+def test_a_streamed_answer_holds_no_control_character() -> None:
+    """A model repeats what a source holds, an escape sequence too."""
+    part = AnswerPart("It\x1b[2J resets.\x9b", (A,))
+    streamed = AnswerBlock("summary", parts=(part,))
+    screen = Screen()
+    stream = StreamedAnswer(
+        "how\x07?", lambda chunk: f"{link(chunk)}\x1b[2J\n", write=screen
+    )
+    stream.block(streamed)
+    shown = screen.text + stream.rest(_answer(streamed, STEPS))
+    assert "It[2J resets." in shown
+    assert plain(shown) == shown
+    assert all(url.isprintable() for url in stream.links().values())
+
+
+def test_an_answer_written_whole_holds_no_control_character() -> None:
+    rest = StreamedAnswer(QUESTION, link, write=Screen()).rest(
+        _answer(AnswerBlock("summary", parts=(AnswerPart("a\x1b[2Jb", (A,)),)))
+    )
+    assert "a[2Jb" in rest
+    assert plain(rest) == rest

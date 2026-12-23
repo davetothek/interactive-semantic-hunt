@@ -239,6 +239,11 @@ class Chats:
         with self._lock:
             self._held.clear()
 
+    def sessions(self) -> list[Session]:
+        """Return the session of each chat that is open."""
+        with self._lock:
+            return [held.session for held in self._held.values()]
+
     def kept(self, session: Session, arguments: Mapping[str, Any]) -> str:
         """Answer the ``chats`` tool on *session*, as JSON.
 

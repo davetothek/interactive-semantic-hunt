@@ -43,6 +43,10 @@ PYPI_URL = f"https://pypi.org/pypi/{PACKAGE}/json"
 DAY = 24 * 60 * 60
 TIMEOUT_SECONDS = 3.0
 
+# The most bytes of the answer of PyPI. It lists each file of each release,
+# at about 1 KB a file, so this holds about 4,000 files.
+MAX_REPLY_BYTES = 4 * 1024 * 1024
+
 STATE_FILE = "update.json"
 
 # A version that ish compares: three numbers. A pre-release or a local
@@ -125,14 +129,16 @@ def kept(path: Path | None = None) -> tuple[float, str]:
 
 def pypi_version(timeout: float = TIMEOUT_SECONDS) -> str | None:
     """Ask PyPI for the newest version of ish. Return None when it gives none."""
-    import urllib.error
+    import http.client
     import urllib.request
+
+    from ish.bootstrap import read_json
 
     request = urllib.request.Request(PYPI_URL, headers={"Accept": "application/json"})
     try:
         with urllib.request.urlopen(request, timeout=timeout) as reply:
-            found = json.loads(reply.read())["info"]["version"]
-    except (OSError, ValueError, KeyError, TypeError, urllib.error.URLError):
+            found = read_json(reply, MAX_REPLY_BYTES, timeout)["info"]["version"]
+    except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
         return None
     return found if isinstance(found, str) else None
 

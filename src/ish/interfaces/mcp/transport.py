@@ -10,11 +10,14 @@ To add a transport, write a class with a ``serve(server)`` method beside
 ``ish.interfaces.mcp.server.main``.
 """
 
+import io
 import ipaddress
 import json
 import logging
+import socket
 import sys
 import threading
+import time
 from collections.abc import Callable, Sequence
 from ipaddress import IPv4Network, IPv6Address, IPv6Network
 from typing import Any, Protocol, TextIO, runtime_checkable
@@ -117,9 +120,65 @@ METHOD_HEADER = "X-Ish-Method"
 MAX_BODY_BYTES = 1_000_000
 
 # The most connections the server serves at once, and how long one may
-# send nothing.
+# send nothing, or take a reply.
 MAX_CONNECTIONS = 64
 SOCKET_SECONDS = 30
+
+# How long a client has to send a whole request, the headers and the body
+# together. A body of MAX_BODY_BYTES then needs about 270 kbit/s.
+REQUEST_SECONDS = 30
+
+# The connections from outside the trusted networks that the server
+# answers at once. They take no slot of MAX_CONNECTIONS.
+MAX_REFUSALS = 8
+
+
+class _Incoming(io.RawIOBase):
+    """Read one request from *connection*, in REQUEST_SECONDS in all.
+
+    A timeout of a socket limits one read, so a client that sends a byte
+    now and then never meets it. This reader gives each read the time that
+    is left. The time that the server takes to answer does not count,
+    because the server reads nothing while it works.
+    """
+
+    def __init__(self, connection: socket.socket, clock: Callable[[], float]) -> None:
+        self._connection = connection
+        self._clock = clock
+        self._end = clock() + REQUEST_SECONDS
+
+    def readable(self) -> bool:
+        """Return True, because a buffered reader asks."""
+        return True
+
+    def readinto(self, buffer: Any) -> int:
+        """Read what the client sent into *buffer*, or raise TimeoutError."""
+        left = self._end - self._clock()
+        if left <= 0:
+            raise TimeoutError("The request did not arrive in time.")
+        self._connection.settimeout(min(left, SOCKET_SECONDS))
+        try:
+            return self._connection.recv_into(buffer)
+        finally:
+            # The reply gets the whole time of a socket.
+            self._connection.settimeout(SOCKET_SECONDS)
+
+
+def _inside(host: str, trusted: Sequence[IPv4Network | IPv6Network]) -> bool:
+    """Return True when *host* is an address in one of the *trusted* networks.
+
+    With no trusted network, every address may ask. An IPv4 address that
+    IPv6 carries counts as the IPv4 address.
+    """
+    if not trusted:
+        return True
+    try:
+        peer = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    if isinstance(peer, IPv6Address) and peer.ipv4_mapped is not None:
+        peer = peer.ipv4_mapped
+    return any(peer in network for network in trusted)
 
 
 def _who(identity: Identity) -> dict[str, str]:
@@ -162,7 +221,11 @@ class HttpTransport:
 
     With *trusted* networks, a request from an address outside all of
     them gets 403 and runs nothing, so a password comes only through the
-    reverse proxy that holds the certificate.
+    reverse proxy that holds the certificate. Such a request takes one of
+    MAX_REFUSALS slots of its own, so it holds no slot of a user.
+
+    A client has REQUEST_SECONDS to send a request. A request that takes
+    longer loses its connection.
     """
 
     def __init__(
@@ -173,6 +236,7 @@ class HttpTransport:
         desk: Desk | None = None,
         *,
         trusted: Sequence[IPv4Network | IPv6Network] = (),
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         """Listen on *host* and *port*, and run a request *admit* admits."""
         self._host = host
@@ -180,6 +244,7 @@ class HttpTransport:
         self._admit = admit
         self._desk = desk
         self._trusted = tuple(trusted)
+        self._clock = clock
         self._httpd: Any = None
         self.address: tuple[str, int] | None = None
         # Set once the socket is bound, so a caller that asked for port 0
@@ -190,7 +255,13 @@ class HttpTransport:
         """Answer requests until ``stop`` is called or the process is interrupted."""
         from http.server import ThreadingHTTPServer
 
-        open_slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
+        trusted = self._trusted
+        served = threading.BoundedSemaphore(MAX_CONNECTIONS)
+        refused = threading.BoundedSemaphore(MAX_REFUSALS)
+
+        def slots(client_address: Any) -> threading.BoundedSemaphore:
+            """Return the slots that a connection from *client_address* takes."""
+            return served if _inside(client_address[0], trusted) else refused
 
         class _Quiet(ThreadingHTTPServer):
             # Connections the system holds before the server takes them.
@@ -199,20 +270,20 @@ class HttpTransport:
             def process_request(self, request: Any, client_address: Any) -> None:
                 # A client can open connections before any sign-in. Close
                 # the ones over the cap, so they hold no thread.
-                if not open_slots.acquire(blocking=False):
+                if not slots(client_address).acquire(blocking=False):
                     self.shutdown_request(request)
                     return
                 try:
                     super().process_request(request, client_address)
                 except BaseException:
-                    open_slots.release()
+                    slots(client_address).release()
                     raise
 
             def process_request_thread(self, request: Any, client_address: Any) -> None:
                 try:
                     super().process_request_thread(request, client_address)
                 finally:
-                    open_slots.release()
+                    slots(client_address).release()
 
             def handle_error(self, request: Any, client_address: Any) -> None:
                 # The default prints the traceback with the text of the
@@ -244,11 +315,19 @@ class HttpTransport:
         admit = self._admit
         desk = self._desk
         trusted = self._trusted
+        clock = self._clock
 
         class _Request(BaseHTTPRequestHandler):
             # A client that sends nothing for this long loses its
             # connection, so a stalled request holds no thread for ever.
             timeout = SOCKET_SECONDS
+
+            def setup(self) -> None:
+                super().setup()
+                # Close the first reader, because the socket stays open
+                # while a reader of it does.
+                self.rfile.close()
+                self.rfile = io.BufferedReader(_Incoming(self.connection, clock))
 
             def do_POST(self) -> None:
                 if not self._from_trusted():
@@ -287,20 +366,8 @@ class HttpTransport:
                 self._reply(405, headers={"Allow": "POST"})
 
             def _from_trusted(self) -> bool:
-                """Return True for a request the server may read, or reply 403.
-
-                With no trusted network, every address may ask. An IPv4
-                address that IPv6 carries counts as the IPv4 address.
-                """
-                if not trusted:
-                    return True
-                try:
-                    peer = ipaddress.ip_address(self.client_address[0])
-                except ValueError:
-                    peer = None
-                if isinstance(peer, IPv6Address) and peer.ipv4_mapped is not None:
-                    peer = peer.ipv4_mapped
-                if peer is not None and any(peer in net for net in trusted):
+                """Return True for a request the server may read, or reply 403."""
+                if _inside(self.client_address[0], trusted):
                     return True
                 self._reply(403)
                 return False
@@ -344,9 +411,18 @@ class HttpTransport:
                 return self.rfile.read(length)
 
             def _sign_in(self, desk: Desk) -> None:
-                """Sign a user in, and reply with the login token or the reason."""
+                """Sign a user in, and reply with the login token or the reason.
+
+                Reply 415 for a body that does not say it is JSON. A browser
+                sends a form or a plain text to another site and asks that
+                site nothing first. It asks before it sends JSON, and this
+                server never agrees, so no page of another site signs in.
+                """
                 body = self._body()
                 if body is None:
+                    return
+                if self.headers.get_content_type() != "application/json":
+                    self._json(415, {"error": SIGN_IN_TYPE})
                     return
                 try:
                     asked = json.loads(body)
@@ -432,6 +508,9 @@ def printable(text: str) -> str:
     """
     return "".join(c if c.isprintable() else f"\\x{ord(c):02x}" for c in text)
 
+
+# How a POST to the sign-in path must name the type of its body.
+SIGN_IN_TYPE = "Send the sign-in with Content-Type: application/json."
 
 # What a POST to the sign-in path must hold.
 SIGN_IN_BODY = (

@@ -141,7 +141,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Application | `src/ish/application/stored.py` | Which stored indexes a search reads: below, covering, of one checkout, of the sources beside. The tree that the includes of a text stay in. Forget an index, and sweep the vectors no index references |
 | Application | `src/ish/application/select_stores.py` | `select_stores()`: open the stored indexes a search reads and the one a refresh writes, from one listing of the catalog |
 | Application | `src/ish/application/refresh.py` | Refresh use case: which stored trees a refresh visits, in what order, and the visit of each |
-| Adapter | `src/ish/adapters/_http.py` | One JSON request over HTTP, and the four ways it fails |
+| Adapter | `src/ish/adapters/_http.py` | One JSON request over HTTP, and the four ways it fails. `read_within()` and `decoded()`: the body of a reply within a bound of bytes and of time, for each client of a server |
 | Adapter | `src/ish/adapters/_ollama.py` | The daemon host the Ollama embedder and language model share |
 | Adapter | `src/ish/adapters/parser/__init__.py` | `PARSERS` — every language, and the recipe for adding one |
 | Adapter | `src/ish/adapters/parser/python.py` | Python AST parser |
@@ -196,7 +196,8 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/clipboard.py` | Put a text on the clipboard of the desktop through the command of the platform, for the desktop window of the GUI |
 | Interface | `src/ish/interfaces/launcher.py` | A launcher of the GUI in the application menu of Linux, macOS, or Windows |
 | Interface | `src/ish/interfaces/icons.py`, `assets/` | The icons that the window and the launcher show |
-| Interface | `src/ish/interfaces/log.py` | Logging setup, shared by every entry point |
+| Interface | `src/ish/interfaces/plain.py` | `plain()` and `plain_line()`: a text of a file, a file name, or a server with no terminal control character, for every place that writes one to a terminal |
+| Interface | `src/ish/interfaces/log.py` | Logging setup, shared by every entry point, and each argument of a log message as one plain line |
 | Interface | `src/ish/interfaces/busy.py` | The busy line: spinner, step, rate, and time left |
 | Interface | `src/ish/interfaces/heartbeat.py` | The status file of `ish-serve`, with the step of a refresh as text and as numbers, and the nudge beside it |
 | Interface | `src/ish/interfaces/daemon.py` | `ish-serve`, the one process that fills an index |
@@ -991,6 +992,40 @@ Profiled against a real 7,834-chunk index across three federated indexes:
   an `ish-serve`, 0.01 s in 4 minutes. With a watch that waits for a
   call after a round with no call, 0.55 to 0.77 s, the one round after
   the last call. Hence a watch that follows the calls.
+- The lexical half of a search joins each word of a query with OR, and
+  its time grows with the square of the words that match many rows. On a
+  copy of this repository, 13,352 chunks, one run each: 1,000 characters
+  of short words took 0.18 s, 4,000 took 1.9 s, 8,000 took 7.2 s, and
+  16,000 took 28 s. 8,000 characters of real code took 20 ms. FTS5 scores
+  each word, so to drop a repeated word changes the ranking. Hence
+  `MAX_QUERY_CHARS` over HTTP, where users share the index.
+- A bound of 4,000 characters refused a person who pasted a log into
+  `ish remote ask`. On 53,744 chunks of real code, a fake embedder, over
+  HTTP, one run each, a query of 32,000 characters took 142 ms for a log,
+  243 ms for code, 63 ms for prose, and 1.8 s for names that all differ.
+  At 128,000 the log took 854 ms and the names 11.8 s. The worst case,
+  names that match many chunks, took 3.7 s at 4,000 characters, 30.8 s
+  at 16,000, and 114 s at 32,000. Hence 32,000, the least that holds a
+  log of a few hundred lines. The worst case stays open.
+- On the same chunks, a `limit` of 1,000 took 83 ms as `grep` lines and
+  303 ms as `text`, and 5,000 took 381 ms and 1.44 s. With a name in the
+  query, 8,000 took 716 ms, and 8,200 failed: the fusion reads four times
+  the limit, and SQLite takes 32,766 values in one statement. 5,000
+  excerpts are 7.5 MB for real code, 65.7 MB for Chinese text, and
+  128.7 MB at most, with `MAX_REPLY_BYTES` at 134.2 MB. Hence
+  `MAX_RESULTS` of 5,000.
+- Each directory that a call names kept a session for good. After 200
+  directories, a server held 811 descriptors, 202 threads, and 680 MB,
+  and a usual limit is 1,024 descriptors. With at most 16 sessions: 70,
+  17, and 105 MB, and the same time for a call. Hence `MAX_SESSIONS`.
+- A client read a reply of 600 MB whole, for a peak of 1,230 MB, and then
+  said that it is not JSON. A legitimate reply is large too. A file of
+  4 MiB takes 12.6 MB when each character is a quote and 29.4 MB when
+  each is a control character, because the text is JSON inside JSON. 200
+  sources of this repository take 0.5 MB, and at most about 38 MB with
+  the longest chunks. The `text` listing takes 497 bytes a chunk. With a
+  bound of 128 MiB, the same reply stops at a peak of 157 MB. Hence
+  `MAX_REPLY_BYTES`.
 - Each `ish-mcp` started 24 OpenBLAS threads, one for each core. A warm
   search of the 70k chunks, median of 25 in 5 processes: 38 ms and
   859 ms of CPU with no cap, 19 ms and 18 ms at 1 thread, 16 ms and

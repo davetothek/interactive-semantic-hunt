@@ -263,6 +263,22 @@ class TestTheVimKeysOfThePicker:
         assert copied == ["src/mod.py:5"]
         assert "Copied path:line" in said
 
+    def test_a_copy_holds_no_control_character(self) -> None:
+        """A paste can end in a terminal, which acts on an escape sequence."""
+        named = replace(chunk("alpha"), path=Path("src/a\x1b[2Jb.py"))
+        app = vim_picker([named])
+        copied: list[str] = []
+        app.copy_to_clipboard = copied.append  # type: ignore[method-assign]
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await normal(app, pilot)
+                await pilot.press("y", "y")
+                await pilot.pause()
+
+        run(body())
+        assert copied == [f"src/a[2Jb.py:{named.start_line}"]
+
     def test_yy_and_next_file_with_no_result_do_nothing(self) -> None:
         app = vim_picker([])
         copied: list[str] = []

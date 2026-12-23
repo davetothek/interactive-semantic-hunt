@@ -94,8 +94,8 @@ class Access:
         """Return who carries *bearer*, or None to refuse the request.
 
         Ask each authenticator in turn, then the login tokens. A login
-        token that has expired, or that the operator deleted, admits
-        nobody.
+        token admits nobody once it has expired, once the operator deleted
+        it, and while ``auth`` does not name the method that gave it.
         """
         if not bearer:
             return None
@@ -105,6 +105,8 @@ class Access:
                 return identity
         login = self._logins.find(digest_of(bearer))
         if login is None or login.expires <= self._clock():
+            return None
+        if login.method not in self._sign_ins:
             return None
         return Identity(login.user, login.method)
 
@@ -148,9 +150,7 @@ class Access:
         self._end(key, now, failed=False, cleared=True)
         token = secrets.token_urlsafe(TOKEN_BYTES)
         expires = self._clock() + self._lifetime
-        self._logins.add(
-            Login(digest_of(token), identity.user, identity.method, expires)
-        )
+        self._logins.add(Login(digest_of(token), identity.user, method, expires))
         return Granted(token, identity.user, expires)
 
     def _start(self, key: str, user: str, now: float) -> None:

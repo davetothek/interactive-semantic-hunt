@@ -3,12 +3,13 @@
 import json
 import logging
 import os
+import re
 import threading
 import urllib.error
 import urllib.request
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -31,8 +32,10 @@ ADMIT = StaticToken(TOKEN, TOKEN_VARIABLE).admit
 class Running:
     """A server on a free port, served from a thread."""
 
-    def __init__(self, tools: list[Tool], trusted=(), admit=ADMIT) -> None:
-        self.transport = HttpTransport("127.0.0.1", 0, admit, trusted=trusted)
+    def __init__(self, tools: list[Tool], trusted=(), admit=ADMIT, **options) -> None:
+        self.transport = HttpTransport(
+            "127.0.0.1", 0, admit, trusted=trusted, **options
+        )
         self.calls: list[str] = []
         server = Server("test", "0", tools)
         original = server.handle_line
@@ -654,6 +657,85 @@ def call_tool(running: Running, name: str, arguments: dict) -> tuple[bool, str]:
     assert status == 200
     assert reply is not None
     return reply["result"]["isError"], reply["result"]["content"][0]["text"]
+
+
+class TestAPathWithAControlCharacter:
+    """A client opens the path of a reply, so the reply keeps the exact path."""
+
+    FILES = {
+        "a\x1b]0;b\x07.py": "def watchdog_one():\n    return 1\n",
+        "two\nlines.py": "def watchdog_two():\n    return 2\n",
+    }
+    # One result: the path, the lines, and the name of the function.
+    LINE = re.compile(r"\n?(?:\[\d\.\d\d\] )?(.+?):1-2  function  watchdog_\w+", re.S)
+
+    @pytest.fixture()
+    def tree(self, tmp_path, monkeypatch) -> Path:
+        from ish import bootstrap
+
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        for name, text in self.FILES.items():
+            (tree / name).write_text(text)
+        embedder = TestSourcesOverHttp.Embedder()
+        monkeypatch.setattr(bootstrap, "build_embedder", lambda s: embedder)
+        monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+        return tree
+
+    @pytest.fixture(params=["http", "stdio"])
+    def call(self, request, tree: Path) -> Iterator[Any]:
+        """Give a function that calls a tool and returns its whole result."""
+        from dataclasses import replace
+
+        from ish.settings import Settings
+
+        over_http = request.param == "http"
+        settings = replace(Settings(), no_cache=True, git=False)
+        tools = server_module.IshTools(settings, tree, over_http=over_http)
+        served = Running(tools.tools()) if over_http else None
+        local = Server("ish", "1", tools.tools(), "")
+
+        def result(name: str, **arguments: str) -> dict:
+            asked = {"name": name, "arguments": arguments}
+            message = {"jsonrpc": "2.0", "id": 1, "method": "tools/call"}
+            message["params"] = asked
+            if served is not None:
+                _status, reply = served.post(message)
+            else:
+                reply = local.handle_line(json.dumps(message), who="alice")
+            assert reply is not None
+            return reply["result"]
+
+        def read(name: str) -> str:
+            """Read a file as a client does: through the server, or from the disk."""
+            if served is None:
+                return (tree / name).read_text()
+            return json.loads(result("read_file", file=name)["content"][0]["text"])[
+                "text"
+            ]
+
+        yield result, read
+        if served is not None:
+            served.close()
+        tools.close()
+
+    @pytest.mark.parametrize("shape", ["plain", "text"])
+    def test_a_client_reads_the_path_of_a_result(self, call, shape: str) -> None:
+        result, read = call
+        reply = result("search_code", query="watchdog", format=shape)
+        lines = [self.LINE.match(line) for line in reply["_meta"]["results"]]
+        named = [line[1] for line in lines if line is not None]
+        assert sorted(named) == sorted(self.FILES)
+        assert {name: read(name) for name in named} == self.FILES
+        for name in named:
+            assert f"{name}:1-2  function" in reply["content"][0]["text"]
+
+    def test_a_client_reads_the_path_of_a_listed_chunk(self, call) -> None:
+        result, read = call
+        listed = result("list_chunks")["content"][0]["text"]
+        named = self.LINE.findall(listed)
+        assert sorted(named) == sorted(self.FILES)
+        assert {name: read(name) for name in named} == self.FILES
 
 
 class TestAPathOutsideTheServedTreesIsRefused:
@@ -1390,9 +1472,14 @@ class TestSignInPath:
         transport.stop()
         thread.join(5)
 
-    def _send(self, url: str, body: bytes | None = None) -> tuple[int, dict]:
+    def _send(
+        self, url: str, body: bytes | None = None, kind: str = "application/json"
+    ) -> tuple[int, dict]:
         request = urllib.request.Request(
-            f"{url}/login", data=body, method="GET" if body is None else "POST"
+            f"{url}/login",
+            data=body,
+            method="GET" if body is None else "POST",
+            headers={"Content-Type": kind},
         )
         try:
             with urllib.request.urlopen(request, timeout=10) as response:
@@ -1456,6 +1543,39 @@ class TestSignInPath:
         assert status == 400
         assert reply["error"].startswith("Send a JSON object with the method")
         assert made.asked == []
+
+    @pytest.mark.parametrize(
+        "kind",
+        [
+            "text/plain",
+            "text/plain; application/json",
+            "application/x-www-form-urlencoded",
+            "multipart/form-data; boundary=x",
+            "",
+        ],
+    )
+    def test_a_type_that_a_page_of_another_site_can_send_is_415(
+        self, kind: str, desk
+    ) -> None:
+        """A browser sends these types to another site and asks it nothing first."""
+        url, made = desk
+        asked = {"method": "directory", "user": "reader", "password": PASSWORD}
+        assert self._send(url, json.dumps(asked).encode(), kind) == (
+            415,
+            {"error": "Send the sign-in with Content-Type: application/json."},
+        )
+        assert made.asked == []
+
+    @pytest.mark.parametrize(
+        "kind", ["application/json; charset=utf-8", "Application/JSON"]
+    )
+    def test_the_json_type_takes_a_parameter_and_any_case(
+        self, kind: str, desk
+    ) -> None:
+        url, made = desk
+        asked = {"method": "directory", "user": "reader", "password": PASSWORD}
+        assert self._send(url, json.dumps(asked).encode(), kind)[0] == 200
+        assert made.asked == [("directory", "reader")]
 
     def test_a_body_too_large_is_413(self, desk) -> None:
         url, made = desk
@@ -1531,6 +1651,7 @@ class TestNoTracebackHoldsAPassword:
 
     def _post(self, url: str, path: str, body: bytes, token: str = "") -> int:
         request = urllib.request.Request(f"{url}{path}", data=body, method="POST")
+        request.add_header("Content-Type", "application/json")
         if token:
             request.add_header("Authorization", f"Bearer {token}")
         try:
@@ -1687,6 +1808,84 @@ class TestStalledClients:
             connection.close()
 
 
+class TestARequestThatArrivesSlowly:
+    """The headers and the body of one request get one time limit in all."""
+
+    @staticmethod
+    def _serve(clock, tools=()) -> tuple[HttpTransport, threading.Thread]:
+        transport = HttpTransport("127.0.0.1", 0, ADMIT, Desk(), clock=clock)
+        thread = threading.Thread(
+            target=transport.serve, args=(Server("t", "0", list(tools)),), daemon=True
+        )
+        thread.start()
+        assert transport.ready.wait(5)
+        return transport, thread
+
+    @pytest.mark.parametrize(
+        "part",
+        [
+            b"POST /login HTTP/1.1\r\nX-Name: ",
+            b"POST /login HTTP/1.1\r\nContent-Length: 100\r\n\r\n",
+        ],
+        ids=["headers", "body"],
+    )
+    def test_a_client_that_sends_a_byte_now_and_then_is_closed(self, part) -> None:
+        import socket
+
+        # Each read is 20 s after the last one. No single wait is over the
+        # limit of a socket, and the second read is over the limit in all.
+        moments = iter(range(0, 1000, 20))
+        transport, thread = self._serve(lambda: float(next(moments)))
+        assert transport.address is not None
+        with socket.create_connection(transport.address, timeout=5) as slow:
+            slow.sendall(part)
+            assert slow.recv(1024) == b""
+        transport.stop()
+        thread.join(5)
+
+    def test_the_time_of_the_work_does_not_count(self) -> None:
+        now = [0.0]
+
+        def work(_arguments) -> str:
+            now[0] += 3600
+            return "done"
+
+        tool = Tool("slow", "Work for an hour.", {"type": "object"}, work)
+        made = Running([tool], clock=lambda: now[0])
+        try:
+            status, body = made.post(_call("slow"))
+        finally:
+            made.close()
+        assert status == 200
+        assert body is not None
+        assert body["result"]["content"][0]["text"] == "done"
+
+    def test_a_read_gets_the_time_that_is_left(self) -> None:
+        from ish.interfaces.mcp import transport as transport_module
+
+        limits: list[float] = []
+
+        class Connection:
+            def settimeout(self, seconds: float) -> None:
+                limits.append(seconds)
+
+            def recv_into(self, buffer) -> int:
+                buffer[:1] = b"a"
+                return 1
+
+        now = [100.0]
+        reader = transport_module._Incoming(cast(Any, Connection()), lambda: now[0])
+        assert reader.readinto(bytearray(4)) == 1
+        now[0] += transport_module.REQUEST_SECONDS - 2
+        assert reader.readinto(bytearray(4)) == 1
+        # The reply after each read gets the whole time of a socket.
+        whole = transport_module.SOCKET_SECONDS
+        assert limits == [whole, whole, 2, whole]
+        now[0] += 2
+        with pytest.raises(TimeoutError):
+            reader.readinto(bytearray(4))
+
+
 HELLO = [Tool("hello", "Say hello.", {"type": "object"}, lambda a: "hi")]
 
 
@@ -1752,6 +1951,36 @@ class TestTrustedProxy:
             assert made.get("/login")[0] == 403
             assert made.calls == []
         finally:
+            made.close()
+
+    def test_addresses_outside_them_take_no_slot_of_a_user(self, monkeypatch) -> None:
+        import http.client
+        import ipaddress
+        import socket
+
+        from ish.interfaces.mcp import transport as transport_module
+
+        monkeypatch.setattr(transport_module, "MAX_CONNECTIONS", 1)
+        monkeypatch.setattr(transport_module, "MAX_REFUSALS", 2)
+        made = Running(HELLO, trusted=(ipaddress.ip_network("127.0.0.2/32"),))
+        address = made.transport.address
+        assert address is not None
+        held = [socket.create_connection(address, timeout=5) for _ in range(2)]
+        try:
+            for each in held:
+                each.sendall(b"POST /mcp HTTP/1.1\r\nX-Name: ")
+            # A third one finds no slot and is closed at once.
+            with socket.create_connection(address, timeout=5) as extra:
+                assert extra.recv(1024) == b""
+            user = http.client.HTTPConnection(
+                *address, timeout=5, source_address=("127.0.0.2", 0)
+            )
+            user.request("GET", "/auth", headers={"Authorization": f"Bearer {TOKEN}"})
+            assert user.getresponse().status == 204
+            user.close()
+        finally:
+            for each in held:
+                each.close()
             made.close()
 
     def test_an_address_inside_them_is_served(self) -> None:

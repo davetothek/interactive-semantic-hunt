@@ -344,6 +344,12 @@ class TestEntryPoint:
         assert daemon.main([str(tree / "nowhere")]) == 1
         assert "is not a directory" in capsys.readouterr().err
 
+    def test_a_missing_tree_with_an_escape_sequence(self, tree: Path, capsys) -> None:
+        assert daemon.main([str(tree / "odd\x1b[2J\nname")]) == 1
+        err = capsys.readouterr().err
+        assert err.endswith("odd[2J name is not a directory\n")
+        assert "\x1b" not in err and err.count("\n") == 1
+
     def test_an_interrupt_stops_the_server(self, tree: Path, monkeypatch) -> None:
         def interrupted(self) -> None:
             raise KeyboardInterrupt

@@ -865,8 +865,10 @@ class Settings:
             "and after an answer of ish ask. {file} and {line} are filled "
             "in, as in: code -g {file}:{line}, subl {file}:{line}, or a "
             "script of your own such as ~/bin/edit {file} {line}. Empty uses "
-            "$VISUAL or $EDITOR on a terminal, and the default application "
-            "of the system in the GUI.",
+            "$VISUAL or $EDITOR on a terminal. In the GUI, empty opens a text "
+            "file in Notepad on Windows, in the default text editor on macOS, "
+            "and in the default application on Linux. A PDF or an Office file "
+            "always opens in its own program.",
             tree=False,
             commands=("ask", "chat", REMOTE_ASK, REMOTE_CHAT),
             metavar="EDITOR",

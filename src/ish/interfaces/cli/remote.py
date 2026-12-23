@@ -23,6 +23,7 @@ from ish.interfaces.cli.main import (
     after_answer,
     answered,
     continue_line,
+    on_terminal,
     show_answer,
     versions,
 )
@@ -33,6 +34,7 @@ from ish.interfaces.format import (
     listing_lines,
 )
 from ish.interfaces.log import resolve_color, setup_logging
+from ish.interfaces.plain import plain, plain_line
 from ish.interfaces.python.remote import RemoteIsh
 from ish.settings import (
     CONFIG_OPTION,
@@ -386,6 +388,8 @@ def listing(
                 if value
             }
             text = remote.read("list_chunks", given | {"format": settings.format})
+            if on_terminal(settings.format):
+                text = plain(text)
         else:
             reply = json.loads(remote.listing(kind, **narrowing))
             text = "\n".join(listing_lines(reply["entries"]))
@@ -415,6 +419,8 @@ def search(
     try:
         remote = RemoteIsh(settings)
         lines = remote.search(query, lang=lang, under=under, type=type, label=label)
+        if on_terminal(settings.format):
+            lines = plain(lines)
     except Exception as exc:
         return _failed(exc)
     if lines:
@@ -573,12 +579,13 @@ def login(settings: Settings, method: str = "", user: str = "") -> int:
     if problem:
         log.error("%s", problem)
         return 1
+    host = plain_line(desk.host)
     try:
-        name = user.strip() or input(f"User name at {desk.host}: ").strip()
+        name = user.strip() or input(f"User name at {host}: ").strip()
         if not name:
             log.error("Give a user name.")
             return 1
-        password = getpass.getpass(f"Password of {name} at {desk.host}: ")
+        password = getpass.getpass(f"Password of {plain_line(name)} at {host}: ")
     except (EOFError, KeyboardInterrupt):
         sys.stderr.write("\nish: no sign-in\n")
         return 130
@@ -588,9 +595,8 @@ def login(settings: Settings, method: str = "", user: str = "") -> int:
         return _failed(exc)
     finally:
         del password
-    sys.stderr.write(
-        f"Signed in to {desk.host} as {signed.user} until {_moment(signed.expires)}.\n"
-    )
+    who = plain_line(signed.user)
+    sys.stderr.write(f"Signed in to {host} as {who} until {_moment(signed.expires)}.\n")
     return 0
 
 
@@ -614,7 +620,8 @@ def _method(host: str, methods: list[str], asked: str) -> str:
             "%s offers several sign-in methods: %s. Give --method NAME.", host, offered
         )
         return ""
-    answer = input(f"Sign-in method at {host} ({offered}): ").strip()
+    prompt = plain_line(f"Sign-in method at {host} ({offered}): ")
+    answer = input(prompt).strip()
     if answer in methods:
         return answer
     log.error("%r is not a sign-in method of %s. It offers: %s.", answer, host, offered)
@@ -697,11 +704,12 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser(command).parse_intermixed_args(words)
     overrides = {name: getattr(args, name) for name in OPTIONS}
     overrides[CONFIG_OPTION] = args.config
+    setup_logging(color=False)
     try:
         settings = load_settings(overrides, start=Path.cwd())
     except Exception as exc:
-        # Logging is not configured yet, so report and stop.
-        print(f"ish: {exc}", file=sys.stderr)
+        # The settings did not say how to log, so report and stop.
+        print(plain(f"ish: {exc}"), file=sys.stderr)
         return 1
     setup_logging(verbosity=settings.verbosity, color=resolve_color(settings.color))
     # A tree that named the server would choose where the token goes.

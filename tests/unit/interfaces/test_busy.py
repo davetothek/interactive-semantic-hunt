@@ -343,3 +343,37 @@ class TestStepLog:
 
     def test_the_default_clock_runs(self) -> None:
         assert "s in all" in StepLog().markdown()
+
+
+class TestControlCharacters:
+    """A step names a tree or a file, which must not steer the terminal."""
+
+    def test_the_line_and_its_notice(self, monkeypatch, capsys) -> None:
+        _tty(monkeypatch, True)
+        line = ProgressLine()
+        line.show(Progress(REFRESH).within(Path("/p/a\x1b[2J\nb"), 2, 8))
+        line.note("Read a\x1b]0;x\x07\nb")
+        shown, notice = (
+            capsys.readouterr().err.removeprefix("\r\033[2K").split("\r\033[2K")
+        )
+        assert shown.isprintable() and "a[2J b" in shown
+        assert notice == f"{busy._mark()} Read a]0;x b\n"
+
+    def test_the_turning_line_and_its_notice(self, monkeypatch) -> None:
+        out = _Terminal()
+        monkeypatch.setattr(sys, "stderr", out)
+        ticker = busy.Ticker(interval=60, clock=lambda: 0.0)
+        ticker.show("Reading a\x1b[2J\nb")
+        ticker.note("Searched a\x9b\nb")
+        ticker.stop()
+        drawn = out.getvalue().replace("\r\033[2K", "")
+        assert "Reading a[2J b" in drawn
+        assert f"{busy._mark()} Searched a b\n" in drawn
+        assert "\x1b" not in drawn and "\x9b" not in drawn
+
+    def test_the_steps_a_chat_window_shows(self) -> None:
+        log = StepLog(clock=lambda: 0.0)
+        log.step("Reading a\x1b[2J\nb")
+        shown = log.markdown()
+        assert "Reading a[2J b" in shown
+        assert "\x1b" not in shown

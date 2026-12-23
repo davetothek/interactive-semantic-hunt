@@ -9,6 +9,7 @@ from ish.interfaces.tui.rows import (
     KIND_WIDTH,
     SCORE_CELLS,
     Row,
+    command_line,
     fit,
     group_heading,
     group_item,
@@ -282,3 +283,30 @@ class TestTheRow:
         assert row.get_height({}, 40) == 1
         assert row.get_optimal_width({}, 33) == 33
         assert row.plain(5) == "xxxxx"
+
+
+class TestControlCharacters:
+    """The list draws each character as it is, so a layout takes them out."""
+
+    HOSTILE = "a\x1b[2J\x9bb\nc"
+    SHOWN = "a[2Jb c"
+
+    @pytest.mark.parametrize(
+        "layout",
+        [
+            result_line("fn ", HOSTILE, HOSTILE, 0.5, name_width=20),
+            group_item("fn ", HOSTILE, HOSTILE, 0.5),
+            group_heading(Path(HOSTILE) / HOSTILE, 2),
+            source_line(1, HOSTILE, HOSTILE, HOSTILE, name_width=20),
+            command_line(HOSTILE, HOSTILE),
+            question_heading(HOSTILE),
+        ],
+        ids=["result", "item", "heading", "source", "command", "question"],
+    )
+    def test_no_line_of_a_list_holds_one(self, layout) -> None:
+        drawn = layout(LIST_WIDTH).plain
+        assert self.SHOWN in drawn
+        assert drawn.isprintable()
+
+    def test_the_tag_of_a_kind_holds_none(self) -> None:
+        assert kind_tag("fn", "text", {"fn": "\x1b[2J"}) == "[2J"

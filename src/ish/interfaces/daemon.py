@@ -34,6 +34,7 @@ from ish.application.search import WARM_QUERY
 from ish.interfaces import heartbeat
 from ish.interfaces.busy import Pacer
 from ish.interfaces.log import setup_logging
+from ish.interfaces.plain import plain_line
 from ish.interfaces.signals import terminated_as_interrupt
 from ish.interfaces.threads import cap_blas_threads
 from ish.settings import Settings, load_settings
@@ -312,6 +313,7 @@ def main(argv: list[str] | None = None, prog: str = "ish-serve") -> int:
     this server as well.
     """
     args = _parse(argv, prog)
+    setup_logging(color=False)
     configured = list(load_settings().serve_trees)
     if args.service and not configured:
         # A service starts in the home directory, and keeping that would
@@ -325,7 +327,7 @@ def main(argv: list[str] | None = None, prog: str = "ish-serve") -> int:
     roots = [Path(tree).expanduser().resolve() for tree in named]
     missing = [root for root in roots if not root.is_dir()]
     for root in missing:
-        print(f"ish-serve: {root} is not a directory", file=sys.stderr)
+        print(plain_line(f"ish-serve: {root} is not a directory"), file=sys.stderr)
     if missing:
         return 1
     first = load_settings(start=roots[0])

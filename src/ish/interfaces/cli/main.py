@@ -34,6 +34,7 @@ from ish.interfaces.format import (
     source_list,
 )
 from ish.interfaces.log import resolve_color, setup_logging
+from ish.interfaces.plain import plain, plain_line
 from ish.interfaces.python.api import Ish
 from ish.interfaces.python.session import Session
 from ish.interfaces.refresher import Refresher
@@ -83,9 +84,20 @@ def _run_query(args: CliArgs) -> int:
                 text=text,
                 matched=matched,
                 openable=False,
+                terminal=on_terminal(shape),
             )
             sys.stdout.write(f"{line}\n")
     return state
+
+
+def on_terminal(shape: str) -> bool:
+    """Return whether the results in *shape* must hold no control character.
+
+    A person reads the line and text shapes, also through a pipe to a
+    pager. An editor reads the grep shape through a pipe, and opens the
+    path, so it gets the exact path.
+    """
+    return shape != "grep" or sys.stdout.isatty()
 
 
 # The exit code of a run of a tree with no index of its own, that read
@@ -257,10 +269,11 @@ def answer_markdown(
     no source.
     """
     if brief:
-        return format_brief(answer), []
-    return answer_text(
+        return plain(format_brief(answer)), []
+    text, cited = answer_text(
         answer, question, session.link, kind_of=session.kind_of, files=session.files
     )
+    return plain(text), cited
 
 
 def _lists_by_file(settings: Settings) -> bool:
@@ -310,6 +323,7 @@ def hint(settings: Settings, line: str) -> None:
     """
     if not sys.stderr.isatty():
         return
+    line = plain_line(line)
     if resolve_color(settings.color, sys.stderr):
         from ish.interfaces.cli.terminal import grey
 
@@ -365,7 +379,7 @@ def versions(server: str = "", host: str = "") -> str:
     from ish.interfaces.cli.args import installed_version
 
     mine = f"ish {installed_version()}"
-    return f"{mine} · server {server} at {host}" if host else mine
+    return plain_line(f"{mine} · server {server} at {host}") if host else mine
 
 
 def streamed(
@@ -457,7 +471,8 @@ def show_answer(
     sys.stdout.write(f"{answer}\n")
     sys.stdout.flush()
     if compact and footer and not settings.timing:
-        usage = fitted_footer(footer, shutil.get_terminal_size().columns)
+        usage = fitted_footer(plain_line(footer), shutil.get_terminal_size().columns)
+    usage = plain(usage)
     if resolve_color(settings.color, sys.stderr):
         usage = "\n".join(grey(line) for line in usage.split("\n"))
     sys.stderr.write(f"\n{usage}\n")
@@ -520,7 +535,10 @@ def _run_tui(args: CliArgs) -> int:
 
     if selected:
         chunk, _score = selected
-        sys.stdout.write(f"{format_selection(chunk, ish.files)}\n")
+        place = format_selection(chunk, ish.files)
+        # A pipe gets the exact path, which a program opens.
+        shown = plain_line(place) if sys.stdout.isatty() else place
+        sys.stdout.write(f"{shown}\n")
     return 0
 
 
@@ -541,12 +559,15 @@ def _run_index(args: CliArgs) -> int:
     if kept is not None:
         doing = f", {kept.refreshing}" if kept.refreshing else ""
         print(
-            f"ish-serve {kept.pid} keeps {kept.tree} current{doing}. "
-            f"The index holds {chunks}.",
+            plain_line(
+                f"ish-serve {kept.pid} keeps {kept.tree} current{doing}. "
+                f"The index holds {chunks}."
+            ),
             file=sys.stderr,
         )
         return 0
-    print(f"The index of {args.path} holds {chunks}.", file=sys.stderr)
+    held_line = plain_line(f"The index of {args.path} holds {chunks}.")
+    print(held_line, file=sys.stderr)
     return 0
 
 
@@ -598,8 +619,15 @@ def _run_chat(args: CliArgs) -> int:
 def _run_scan(args: CliArgs) -> int:
     """Scan the path and list every chunk in the plain output format."""
     ish = Ish(args.path, settings=args.settings)
+    shape = args.settings.format
     for chunk in ish.scan():
-        shown = render(chunk, args.settings.format, files=ish.files, openable=False)
+        shown = render(
+            chunk,
+            shape,
+            files=ish.files,
+            openable=False,
+            terminal=on_terminal(shape),
+        )
         sys.stdout.write(f"{shown}\n")
     return 0
 
@@ -633,7 +661,8 @@ def _run_forget(args: CliArgs) -> int:
         log.error("%s", exc)
         return 1
     for tree, files in removed.items():
-        print(f"Removed the index of {tree}: {len(files)} file(s).", file=sys.stderr)
+        line = plain_line(f"Removed the index of {tree}: {len(files)} file(s).")
+        print(line, file=sys.stderr)
     return 0
 
 
@@ -698,11 +727,12 @@ def main(argv: list[str] | None = None) -> int:
 
     Accept *argv* for testability. Default to ``sys.argv[1:]``.
     """
+    setup_logging(color=False)
     try:
         args = CliArgs.from_args(argv)
     except Exception as exc:
-        # Logging is not configured yet, so report and stop.
-        print(f"ish: {exc}", file=sys.stderr)
+        # The settings did not say how to log, so report and stop.
+        print(plain(f"ish: {exc}"), file=sys.stderr)
         return 1
 
     setup_logging(

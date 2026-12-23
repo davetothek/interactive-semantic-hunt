@@ -7,6 +7,7 @@ returns the text the tool answered with. It uses the standard library
 only, as the Ollama adapter does, so the run loads no client package.
 """
 
+import http.client
 import json
 import urllib.error
 import urllib.request
@@ -14,7 +15,15 @@ from importlib.metadata import version
 from typing import Any
 from urllib.parse import urlsplit
 
-from ish.adapters._http import REDIRECTS, open_without_redirects
+from ish.adapters._http import (
+    MAX_REPLY_BYTES,
+    REDIRECTS,
+    NotJson,
+    TooLarge,
+    decoded,
+    open_without_redirects,
+    read_within,
+)
 from ish.application.ports.chunk_source import ChunkSourceError
 
 PROTOCOL_VERSION = "2025-06-18"
@@ -22,6 +31,14 @@ PROTOCOL_VERSION = "2025-06-18"
 # A search answers in well under a second. A server that opens a large
 # index for its first call takes longer, so give it a minute.
 TIMEOUT_SECONDS = 60.0
+
+# How long the body of one reply may take to arrive. An ish server sends a
+# reply for at most 30 s, so on a direct link the server is the first to
+# stop. A file of 4 MiB then needs about 1.2 Mbit/s as plain text, and
+# about 8 Mbit/s at its longest, 28 MiB as JSON. A reverse proxy that
+# keeps the reply takes it from the server at once. The client then has
+# this time, and the longest file needs about 400 kbit/s.
+REPLY_SECONDS = 600.0
 
 
 class RemoteClient:
@@ -170,7 +187,9 @@ class RemoteClient:
         )
         try:
             with open_without_redirects(request, self._timeout) as response:
-                body = response.read()
+                body = read_within(response, MAX_REPLY_BYTES, REPLY_SECONDS)
+        except TooLarge as exc:
+            raise ChunkSourceError(f"{self._url}: {exc}") from exc
         except urllib.error.HTTPError as exc:
             if exc.code in REDIRECTS:
                 raise ChunkSourceError(
@@ -187,12 +206,12 @@ class RemoteClient:
                     f"{self._url} refused the token in {self._token_variable}."
                 ) from exc
             raise ChunkSourceError(f"{self._url} answered HTTP {exc.code}.") from exc
-        except OSError as exc:
+        except (OSError, http.client.HTTPException) as exc:
             reason = getattr(exc, "reason", exc)
             raise ChunkSourceError(f"Cannot reach {self._url}: {reason}") from exc
         if not body:
             return None
         try:
-            return json.loads(body)
-        except ValueError as exc:
+            return decoded(body)
+        except NotJson as exc:
             raise ChunkSourceError(f"{self._url} did not answer with JSON.") from exc

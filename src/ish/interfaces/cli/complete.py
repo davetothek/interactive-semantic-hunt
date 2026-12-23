@@ -17,6 +17,8 @@ from pathlib import Path
 from ish.interfaces.cli import PROGRAMS
 from ish.interfaces.cli.args import COMMANDS, LISTED
 from ish.interfaces.completion import KEYS, candidates, complete
+from ish.interfaces.log import setup_logging
+from ish.interfaces.plain import plain_line
 from ish.settings import REMOTE_COMMANDS, Settings, load_settings, user_config_path
 
 # How many choices to name before the line stops being readable.
@@ -35,13 +37,11 @@ def main(argv: list[str] | None = None) -> int:
     text = rest[0] if rest else ""
     root = Path(rest[1]).expanduser().resolve() if len(rest) > 1 else Path.cwd()
 
+    setup_logging(color=False)
     try:
         settings = load_settings(start=root)
-        sys.stdout.write(
-            _offered(text, settings, root)
-            if listing
-            else complete(text, settings, root)
-        )
+        offered = _offered if listing else complete
+        sys.stdout.write(plain_line(offered(text, settings, root)))
     except Exception:
         # A completion that fails must leave the query as it was.
         sys.stdout.write("" if listing else text)

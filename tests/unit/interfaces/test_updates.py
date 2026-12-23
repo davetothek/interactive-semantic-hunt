@@ -1,5 +1,6 @@
 """Test the notice of a newer ish, and the update for the tool that installed it."""
 
+import http.client
 import io
 import json
 import subprocess
@@ -163,11 +164,20 @@ class TestPypi:
             b"not json",
             b"{}",
             json.dumps({"info": {"version": 18}}).encode(),
+            pytest.param(b"[" * 200_000, id="deep"),
+            http.client.HTTPException("got more than 100 headers"),
         ],
     )
     def test_no_usable_answer_is_none(self, monkeypatch, reply) -> None:
         ask, _calls = self.real(monkeypatch, reply)
         assert ask() is None
+
+    @pytest.mark.parametrize(("spare", "found"), [(0, "0.18.0"), (-1, None)])
+    def test_an_answer_has_a_most_in_bytes(self, spare, found, monkeypatch) -> None:
+        body = json.dumps({"info": {"version": "0.18.0"}}).encode()
+        monkeypatch.setattr(updates, "MAX_REPLY_BYTES", len(body) + spare)
+        ask, _calls = self.real(monkeypatch, body)
+        assert ask() == found
 
 
 class TestAvailable:

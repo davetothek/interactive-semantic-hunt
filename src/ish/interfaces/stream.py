@@ -9,7 +9,8 @@ of it. A terminal shows the question and each block of the answer as
 soon as the model has written it, numbered as the whole answer numbers
 it, and the terms and the sources once the answer is whole. What the
 terminal shows is the text the whole answer would be, so a copy of it
-reads the same. A pipe gets the whole answer at its end, as before.
+reads the same. A pipe gets the whole answer at its end, as before. The
+text holds no control character of a source or of the model.
 """
 
 from collections.abc import Callable
@@ -25,6 +26,7 @@ from ish.interfaces.format import (
     footnote,
     spaced,
 )
+from ish.interfaces.plain import plain, plain_line
 
 # What a terminal shows when the whole answer does not start with the
 # blocks it showed, such as after a follow-up search.
@@ -79,7 +81,7 @@ class StreamedAnswer:
         Leave out a source with no link.
         """
         numbered = self.cited or list(self._numbers)
-        found = {n: self._link(chunk) for n, chunk in enumerate(numbered, 1)}
+        found = {n: plain_line(self._link(c)) for n, c in enumerate(numbered, 1)}
         return {n: url for n, url in found.items() if url}
 
     def block(self, block: AnswerBlock) -> None:
@@ -115,7 +117,7 @@ class StreamedAnswer:
             files=self._files,
             sources=self._sources,
         )
-        return "\n".join(lines + tail)
+        return plain("\n".join(lines + tail))
 
     def _whole(self, answer: Answer, kind_of: Callable[[Chunk], str] | None) -> str:
         text, self.cited = answer_text(
@@ -127,9 +129,9 @@ class StreamedAnswer:
             files=self._files,
             sources=self._sources,
         )
-        return text
+        return plain(text)
 
     def _show(self, lines: list[str]) -> None:
         """Write *lines* as one piece of the answer, drawn when a renderer is set."""
-        text = "\n".join(lines)
+        text = plain("\n".join(lines))
         self._write(f"{self._render(text) if self._render else text}\n")

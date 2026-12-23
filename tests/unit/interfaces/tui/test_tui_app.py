@@ -2612,3 +2612,32 @@ class TestTheStartPathLoadsNoWriter:
             check=True,
         )
         assert done.stdout.strip() == ""
+
+
+class TestControlCharacters:
+    """Textual draws a character as it is, so the picker takes them out first."""
+
+    HOSTILE = "a\x1b[2J\x9bb"
+
+    def test_a_result_its_source_and_the_status_line(self, tmp_path: Path) -> None:
+        root = tmp_path / self.HOSTILE
+        root.mkdir()
+        found = replace(chunk(self.HOSTILE), path=root / f"{self.HOSTILE}.py")
+        session = FakeSession([found])
+
+        async def body():
+            app = IshApp(session, root)
+            async with app.run_test(size=(140, 40)) as pilot:
+                await _ready(app, pilot)
+                await _until(lambda: "pass" in preview_text(app))
+                pane = app.query_one("#preview-pane", Static)
+                title = pane.border_title
+                shown = [row_text(app, 0), status_text(app), preview_text(app), title]
+                app._show_filters(self.HOSTILE)
+                shown.append(str(app.query_one("#filters", Static).content))
+                app._say(self.HOSTILE)
+                return [*shown, preview_text(app)]
+
+        shown = run(body())
+        assert all("a[2Jb" in text for text in shown)
+        assert not [text for text in shown if "\x1b" in text or "\x9b" in text]

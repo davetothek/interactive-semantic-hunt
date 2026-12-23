@@ -13,6 +13,7 @@ from ish.application.preview import read_heads, read_lines
 from ish.domain.chunk import Chunk
 from ish.domain.location import LineRange
 from ish.domain.text import CODE_SPAN, fenced_lines, fences, in_fence
+from ish.interfaces.plain import plain, plain_line
 
 # Lines and characters of a chunk that the text shape shows under its
 # result line. Enough for a heading and its first statements, so that a
@@ -106,7 +107,7 @@ def lexer_of(chunk: Chunk) -> str:
 
 def preview_title(chunk: Chunk, shown: Path) -> str:
     """Return the title of a preview: where the chunk is, and its language."""
-    return f"{shown}{chunk.location.render()} · {chunk.language or 'text'}"
+    return plain_line(f"{shown}{chunk.location.render()} · {chunk.language or 'text'}")
 
 
 def cell_width(text: str) -> int:
@@ -194,8 +195,6 @@ BOILERPLATE = re.compile(
 # The tag of Doxygen that opens a summary, which the summary drops.
 BRIEF = re.compile(r"^[@\\](?:brief|short)\s+")
 
-# A control character of ASCII or Latin-1, which a list row cannot show.
-CONTROL = re.compile(r"[\x00-\x08\x0a-\x1f\x7f-\x9f]")
 
 # The characters of a line that a summary reads. It shows at most
 # ``SUMMARY_CHARS``, so a longer line costs nothing more to clean.
@@ -310,7 +309,7 @@ def _span(chunk: Chunk) -> int:
 
 def _clean(line: str) -> str:
     """Return *line* without control and format characters, such as U+202E."""
-    line = CONTROL.sub("", line[:LINE_CHARS].replace("\t", " "))
+    line = plain(line[:LINE_CHARS].replace("\t", " "))
     if not line.isascii():
         line = "".join(c for c in line if unicodedata.category(c) not in ("Cc", "Cf"))
     return line.strip()
@@ -512,6 +511,7 @@ def render(
     text: str | None = None,
     matched: bool = False,
     openable: bool = True,
+    terminal: bool = False,
 ) -> str:
     """Render one chunk in the shape the caller asked for.
 
@@ -524,17 +524,23 @@ def render(
     tree on a server, and read it, through *files*. A person reads the
     line and text shapes when *openable* is False, so they name a file
     of a place too. The grep shape is for an editor, and stays openable.
+
+    Give the exact text, so a program opens the path that it reads. With
+    *terminal*, take the control characters out, for a terminal that
+    shows the text.
     """
     if shape == "grep":
-        return format_grep_line(chunk, score, base, files)
-    line = (
-        format_chunk_line(chunk, base, files, openable=openable)
-        if score is None
-        else format_result_line(chunk, score, base, files, openable=openable)
-    )
-    if shape == "text":
-        return f"{line}\n{format_excerpt(chunk, text, matched, files)}"
-    return line
+        line = format_grep_line(chunk, score, base, files)
+    elif score is None:
+        line = format_chunk_line(chunk, base, files, openable=openable)
+    else:
+        line = format_result_line(chunk, score, base, files, openable=openable)
+    if terminal:
+        line = plain_line(line)
+    if shape != "text":
+        return line
+    excerpt = format_excerpt(chunk, text, matched, files)
+    return f"{line}\n{plain(excerpt) if terminal else excerpt}"
 
 
 def format_excerpt(
@@ -579,7 +585,10 @@ def format_excerpt(
 def format_selection(
     chunk: Chunk, files: Files | None = None, *, openable: bool = True
 ) -> str:
-    """Format a selected chunk as an editor-friendly ``path:line`` locator."""
+    """Format a selected chunk as an editor-friendly ``path:line`` locator.
+
+    Give the exact path. A caller that shows it on a terminal cleans it.
+    """
     shown = display_path(chunk.path, files=files, openable=openable)
     return f"{shown}:{chunk.start_line}"
 
@@ -1109,11 +1118,11 @@ def source_list(
         lines.append(
             SourceLine(
                 number=number,
-                path=shown.as_posix(),
-                where=where,
-                symbol=(chunk.symbol or "").rsplit(" > ", 1)[-1],
-                kind=kind_of(chunk) if kind_of else "",
-                url=link(chunk),
+                path=plain_line(shown.as_posix()),
+                where=plain_line(where),
+                symbol=plain_line((chunk.symbol or "").rsplit(" > ", 1)[-1]),
+                kind=plain_line(kind_of(chunk)) if kind_of else "",
+                url=plain_line(link(chunk)),
             )
         )
     return SourceList(covered, tuple(lines))
@@ -1449,7 +1458,14 @@ def listing_lines(entries: Sequence[Mapping[str, object]]) -> list[str]:
     and its labels. Pad each column to its widest cell.
     """
     rows = [
-        [str(entry["name"]), str(entry["chunks"]), *_source_cells(entry)]
+        [
+            plain_line(cell)
+            for cell in (
+                str(entry["name"]),
+                str(entry["chunks"]),
+                *_source_cells(entry),
+            )
+        ]
         for entry in entries
     ]
     # Every row of one listing has the same columns.

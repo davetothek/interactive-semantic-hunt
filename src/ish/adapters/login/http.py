@@ -12,12 +12,23 @@ import json
 import time
 from urllib.parse import urlsplit, urlunsplit
 
-from ish.adapters._http import REDIRECTS, open_without_redirects
+from ish.adapters._http import (
+    REDIRECTS,
+    NotJson,
+    TooLarge,
+    decoded,
+    open_without_redirects,
+    read_error,
+    read_within,
+)
 from ish.adapters._logins import Saved, TokenFile, TokenFileError
 from ish.application.ports.login import LoginError, SignedIn
 
 # A sign-in asks the directory of the server once, which can take a while.
 TIMEOUT_SECONDS = 30.0
+
+# The most bytes of a reply: the list of the methods, or one login token.
+MAX_REPLY_BYTES = 64 * 1024
 
 MCP_PATH = "/mcp"
 LOGIN_PATH = "/login"
@@ -141,6 +152,7 @@ class HttpLogin:
         Raise ``LoginError`` with the reason the server gives, or with
         what failed. The text never holds the body.
         """
+        import http.client
         import urllib.error
         import urllib.request
 
@@ -153,7 +165,9 @@ class HttpLogin:
         )
         try:
             with open_without_redirects(request, self._timeout) as response:
-                text = response.read()
+                text = read_within(response, MAX_REPLY_BYTES, self._timeout)
+        except TooLarge as exc:
+            raise LoginError(f"{self.host}: {exc}") from exc
         except urllib.error.HTTPError as exc:
             if exc.code in REDIRECTS:
                 raise LoginError(
@@ -166,13 +180,15 @@ class HttpLogin:
                     f"{self.host} has no sign-in. Update ish on the server, or use "
                     "the token of its operator."
                 ) from exc
-            raise LoginError(self._reason(exc.code, exc.read())) from exc
-        except OSError as exc:
+            raise LoginError(
+                self._reason(exc.code, read_error(exc, self._timeout))
+            ) from exc
+        except (OSError, http.client.HTTPException) as exc:
             reason = getattr(exc, "reason", exc)
             raise LoginError(f"Cannot reach {self.host}: {reason}") from exc
         try:
-            reply = json.loads(text)
-        except ValueError as exc:
+            reply = decoded(text)
+        except NotJson as exc:
             raise LoginError(f"{self.host} did not answer with JSON.") from exc
         if not isinstance(reply, dict):
             raise LoginError(f"{self.host} did not answer with JSON.")
@@ -181,8 +197,8 @@ class HttpLogin:
     def _reason(self, code: int, body: bytes) -> str:
         """Return the error a refusal of the server names, or its status."""
         try:
-            reply = json.loads(body)
-        except ValueError:
+            reply = decoded(body)
+        except NotJson:
             reply = None
         error = reply.get("error") if isinstance(reply, dict) else None
         if isinstance(error, str) and error:

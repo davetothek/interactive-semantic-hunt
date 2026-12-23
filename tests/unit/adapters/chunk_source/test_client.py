@@ -1,14 +1,22 @@
 """Test the MCP client against a real HTTP server on a free port."""
 
+import io
+import itertools
 import json
 from collections.abc import Iterator
+from functools import partial
 
 import pytest
 
+from ish.adapters._http import read_within
+from ish.adapters.chunk_source import _client as _client_module
 from ish.adapters.chunk_source._client import RemoteClient
 from ish.application.ports.chunk_source import ChunkSourceError
+from ish.application.preview import MAX_WHOLE_BYTES
+from ish.interfaces.mcp import transport
 from ish.interfaces.mcp.protocol import Tool
 from ish.settings import MCP_TOKEN_ENV_VAR
+from tests.unit.adapters.test_http import MANY_HEADERS, replying
 from tests.unit.interfaces.mcp.test_mcp_http import TOKEN, Running
 
 
@@ -206,19 +214,9 @@ class TestBadReplies:
     """A server that breaks the protocol gets a message, not a traceback."""
 
     def _replying(self, monkeypatch, body: bytes) -> RemoteClient:
-        class Response:
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *exc):
-                return False
-
-            def read(self) -> bytes:
-                return body
-
         monkeypatch.setattr(
             "ish.adapters.chunk_source._client.open_without_redirects",
-            lambda request, timeout: Response(),
+            lambda request, timeout: io.BytesIO(body),
         )
         return RemoteClient("https://example.invalid/mcp", TOKEN, MCP_TOKEN_ENV_VAR)
 
@@ -243,6 +241,42 @@ class TestBadReplies:
         body = json.dumps({"jsonrpc": "2.0", "id": 1, "error": {"message": "bad"}})
         with pytest.raises(ChunkSourceError, match="refused initialize: bad"):
             self._replying(monkeypatch, body.encode()).call("echo", {})
+
+    def test_a_reply_that_nests_too_deep(self, monkeypatch) -> None:
+        with pytest.raises(ChunkSourceError, match="did not answer with JSON"):
+            self._replying(monkeypatch, b"[" * 200_000).call("echo", {})
+
+    def test_a_reply_over_the_bound(self, monkeypatch) -> None:
+        monkeypatch.setattr(_client_module, "MAX_REPLY_BYTES", 100)
+        with pytest.raises(ChunkSourceError, match="mcp: The reply is longer than 100"):
+            self._replying(monkeypatch, b" " * 101).call("echo", {})
+
+    def test_a_reply_that_drips_past_the_deadline(self, monkeypatch) -> None:
+        client = self._replying(monkeypatch, b" " * 100)
+        ticks = itertools.count(step=_client_module.REPLY_SECONDS)
+        monkeypatch.setattr(
+            _client_module,
+            "read_within",
+            partial(read_within, clock=lambda: next(ticks) * 1.5),
+        )
+        with pytest.raises(ChunkSourceError, match="did not arrive within 600 s"):
+            client.call("echo", {})
+
+    def test_the_bound_leaves_room_for_the_largest_file(self) -> None:
+        # Each control character takes seven bytes, because the text is
+        # JSON inside JSON.
+        whole = json.dumps(json.dumps({"text": "\x01" * 1_000})).encode()
+        assert len(whole) / 1_000 * MAX_WHOLE_BYTES < _client_module.MAX_REPLY_BYTES
+
+    def test_a_reply_with_too_many_headers(self) -> None:
+        with (
+            replying(MANY_HEADERS) as (url, _sent),
+            pytest.raises(ChunkSourceError, match=f"Cannot reach {url}/mcp: got more"),
+        ):
+            RemoteClient(f"{url}/mcp", TOKEN, MCP_TOKEN_ENV_VAR).call("echo", {})
+
+    def test_the_client_waits_longer_than_the_server_sends(self) -> None:
+        assert _client_module.REPLY_SECONDS > transport.SOCKET_SECONDS
 
 
 class TestNoRedirect:

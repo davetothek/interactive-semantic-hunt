@@ -70,6 +70,7 @@ from ish.interfaces.conversation import (
 )
 from ish.interfaces.format import display_path, format_chat
 from ish.interfaces.log import resolve_color
+from ish.interfaces.plain import plain, plain_line
 from ish.interfaces.python.session import Session
 from ish.interfaces.stream import StreamedAnswer
 from ish.settings import Settings
@@ -152,6 +153,16 @@ def _is_libedit(module: Any) -> bool:
     return backend == "editline" or "libedit" in (module.__doc__ or "")
 
 
+def _say(text: str) -> None:
+    """Write *text* on stderr as lines, without control characters."""
+    sys.stderr.write(f"{plain(text)}\n")
+
+
+def _list(text: str) -> None:
+    """Write *text* on stdout as lines, without control characters."""
+    sys.stdout.write(f"{plain(text)}\n")
+
+
 class _Loop:
     """One chat on one terminal or stream, and what it shows."""
 
@@ -206,7 +217,7 @@ class _Loop:
             return
         except LookupError as exc:
             self.ticker[0].stop()
-            sys.stderr.write(f"{exc}\n")
+            _say(str(exc))
             return
         except Exception as exc:
             self.ticker[0].stop()
@@ -224,7 +235,7 @@ class _Loop:
         if turn.searched and turn.searched != (turn.question,):
             # A follow-up searched for what a model wrote. Show it, so a
             # person can tell why the reply read what it read.
-            line = f"Searched for: {' | '.join(turn.searched)}"
+            line = plain_line(f"Searched for: {' | '.join(turn.searched)}")
             sys.stderr.write(f"{grey(line) if self.color else line}\n")
         if self.stream is not None and self.stream.shown:
             text = self.stream.rest(turn.answer, kind_of=self.session.kind_of)
@@ -238,6 +249,7 @@ class _Loop:
                 kind_of=self.session.kind_of,
                 files=self.session.files,
             )
+            text = plain(text)
         if self.draw:
             text = self._drawn(text)
         sys.stdout.write(f"{text}\n\n")
@@ -281,7 +293,7 @@ class _Loop:
         for n, chunk in enumerate(turn.answer.sources, 1):
             path = display_path(chunk.path, files=self.session.files, openable=False)
             where = f"{path}{chunk.location.render()}"
-            sys.stdout.write(f"{n}. {where}  {chunk.kind}  {chunk.symbol}\n")
+            _list(plain_line(f"{n}. {where}  {chunk.kind}  {chunk.symbol}"))
 
     def open(self, words: list[str]) -> None:
         """Open source N of the last reply, or show its link.
@@ -386,7 +398,7 @@ def edited(read: Callable[[str], str], text: str, *, terminal: bool) -> str:
     as *text* too, through GNU `readline`. libedit puts no text in the
     line, so a Python built on it gets the shown text alone.
     """
-    sys.stderr.write(f"Change the question: {text}\n")
+    _say(f"Change the question: {text}")
     module = _readline() if terminal else None
     if module is None or _is_libedit(module):
         return read(EDIT_PROMPT)
@@ -620,8 +632,8 @@ def converse(
         # Show the last answer as it was kept. No model reads it again.
         loop.chat = start(chosen, loop.chat)
         loop.cited = []
-        sys.stdout.write(f"{chosen.turns[-1].answer}\n")
-        sys.stderr.write(f"Going on with: {chosen.name}\n")
+        _list(chosen.turns[-1].answer)
+        _say(plain_line(f"Going on with: {chosen.name}"))
 
     if terminal:
         _use_readline()
@@ -690,9 +702,9 @@ def _talk(
             sys.stdout.write(HELP)
         elif word in STEERING:
             try:
-                sys.stderr.write(f"{steer(loop.chat, word, value)}\n")
+                _say(steer(loop.chat, word, value))
             except (ValueError, LanguageModelError) as exc:
-                sys.stderr.write(f"{exc}\n")
+                _say(str(exc))
         elif word == "/retry":
             loop.reply(
                 loop.chat.retry,
@@ -713,7 +725,7 @@ def _talk(
         elif word == "/chats":
             loop.listed = chat_log.kept(session)
             for number, kept in enumerate(loop.listed, 1):
-                sys.stdout.write(f"{number:>3}  {chat_log.summary(kept)}\n")
+                _list(plain_line(f"{number:>3}  {chat_log.summary(kept)}"))
             if not loop.listed:
                 sys.stderr.write("No chat of this tree is kept.\n")
         elif word == "/resume":
@@ -729,7 +741,7 @@ def _talk(
         elif word == "/open":
             loop.open(words)
         else:
-            sys.stderr.write(f"{word} is no command of the chat. /help names them.\n")
+            _say(f"{word} is no command of the chat. /help names them.")
 
 
 def _edit(loop: _Loop, read: Callable[[str], str], *, terminal: bool) -> None:
@@ -740,7 +752,7 @@ def _edit(loop: _Loop, read: Callable[[str], str], *, terminal: bool) -> None:
     try:
         question = loop.chat.last_question()
     except LookupError as exc:
-        sys.stderr.write(f"{exc}\n")
+        _say(str(exc))
         return
     try:
         both = terminal and sys.stdout.isatty()
@@ -767,20 +779,19 @@ def _keeping(
     files = session.files
     try:
         if word == "/pin":
-            sys.stderr.write(f"{pin(loop.chat, loop.cited, value, files)}\n")
+            _say(pin(loop.chat, loop.cited, value, files))
         elif word == "/unpin":
-            sys.stderr.write(f"{unpin(loop.chat)}\n")
+            _say(unpin(loop.chat))
         elif word == "/why":
-            reasons = why(loop.chat, loop.cited, files, session.kind_of)
-            sys.stdout.write(f"{reasons}\n")
+            _list(why(loop.chat, loop.cited, files, session.kind_of))
         elif word == "/fork":
             kept = fork(session, loop.chat, value)
             go_on(kept)
-            sys.stderr.write(f"{forked_line(kept)}\n")
+            _say(forked_line(kept))
         else:
-            sys.stderr.write(f"{export(session, loop.chat, value)}\n")
+            _say(export(session, loop.chat, value))
     except (LookupError, ValueError) as exc:
-        sys.stderr.write(f"{exc}\n")
+        _say(str(exc))
 
 
 def _pick(listed: list[StoredChat], words: list[str]) -> StoredChat | None:

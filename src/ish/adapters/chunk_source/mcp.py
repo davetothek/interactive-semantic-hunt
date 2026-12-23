@@ -140,7 +140,7 @@ class McpChunkSource:
             # A server of an older release sends no note.
             note = reply.get("note")
             note = None if note is None else str(note)
-        except (ValueError, KeyError, TypeError) as exc:
+        except (ValueError, KeyError, TypeError, RecursionError) as exc:
             raise ChunkSourceError(
                 f"{self.host} answered the sources tool in a shape this ish "
                 "cannot read. Install the same ish release on both machines."

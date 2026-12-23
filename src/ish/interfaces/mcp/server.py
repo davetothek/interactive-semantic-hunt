@@ -19,6 +19,7 @@ import logging
 import sys
 import threading
 import time
+from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from ipaddress import IPv4Network, IPv6Network
@@ -31,6 +32,7 @@ from ish.application.categories import TYPES
 from ish.application.chat import NothingToRead
 from ish.application.files import Files
 from ish.application.grepable import listing, parse_grepable
+from ish.application.ports.chunk_source import MAX_QUERY_CHARS
 from ish.application.preview import MAX_WHOLE_BYTES
 from ish.application.progress import Progress
 from ish.domain.chunk import Chunk
@@ -74,6 +76,18 @@ RELEASE_RETRY_SECONDS = 30.0
 # The tools that a client polls. A call of one keeps the idle time as it
 # was, and starts no refresh, so a poll does not keep a server awake.
 PASSIVE_TOOLS = frozenset({"index_status"})
+
+# The most sessions that stay open once a call ends. Each one holds four
+# files for each index it reads, and a thread that watches its tree.
+MAX_SESSIONS = 16
+
+# Each text of a call over HTTP whose length sets the time of the call:
+# the most characters it holds, and what a person calls it. A client
+# shows a refusal as it is, so the text names no argument of a tool.
+BOUNDED_TEXTS = {
+    "query": (MAX_QUERY_CHARS, "query or question", "Send a shorter one."),
+    "under": (4_000, "under: filter", "Name fewer directories."),
+}
 
 SERVER_NAME = "ish"
 
@@ -264,7 +278,12 @@ class IshTools:
         self._root = root
         self._over_http = over_http
         self._served = bootstrap.build_served(settings, (root,)) if over_http else None
+        # The session of each tree, the one used last at the end. How many
+        # calls and rounds of a watch use each one, and the trees that the
+        # call on this thread took.
         self._by_root: dict[Path, Ish] = {}
+        self._in_use: Counter[Path] = Counter()
+        self._taken = threading.local()
         # Trees a thread is already keeping current, and what each is
         # doing, so a caller can say so while it reads stale answers.
         self._watched: dict[Path, threading.Event] = {}
@@ -347,6 +366,9 @@ class IshTools:
         open or closed, and never half of each. A call that is not
         *active*, such as a poll of the status, keeps the idle time as
         it was: a client that polls does not keep the indexes open.
+
+        Hold each session that the call takes until it ends, and then
+        close the sessions past ``MAX_SESSIONS``.
         """
         with self._gate:
             self._running += 1
@@ -355,14 +377,69 @@ class IshTools:
             self._holding = True
             self._start_idle()
         self._called.set()
+        self._taken.roots = taken = []
         try:
             yield
         finally:
+            self._taken.roots = None
+            self._let_go(taken)
             with self._gate:
                 self._running -= 1
                 if active:
                     self._last_call = self._clock()
             self._called.set()
+
+    def _let_go(self, taken: Sequence[Path]) -> None:
+        """Give back the sessions of the trees *taken*, and close the spare ones.
+
+        Close outside the lock, so no other call waits for it. No call
+        can reach a session that left the table.
+        """
+        with self._lock:
+            self._in_use -= Counter(taken)
+            spare = self._spare_sessions()
+        for session in spare:
+            session.release()
+
+    def _spare_sessions(self) -> list[Ish]:
+        """Take the sessions past ``MAX_SESSIONS`` out of the table.
+
+        Call it under the lock. Take the one used least recently first.
+        Leave a session that a call, a round of a watch, or an open chat
+        uses, and one whose watch has a refresh to run. Leave the session
+        of the tree of the server, which holds the files that
+        ``ask_warm`` parsed. A tree that is named again gets a new session.
+        """
+        if len(self._by_root) <= MAX_SESSIONS:
+            return []
+        chatting = self._chats.sessions()
+        spare: list[Ish] = []
+        for root, session in list(self._by_root.items()):
+            if len(self._by_root) <= MAX_SESSIONS:
+                break
+            wake = self._watched.get(root)
+            if root == self._root or self._in_use[root] or session in chatting:
+                continue
+            if wake is not None and wake.is_set():
+                continue
+            spare.append(self._by_root.pop(root))
+            self._forget_watch(root)
+        return spare
+
+    def _forget_watch(self, root: Path) -> None:
+        """End the watch of *root*, which waits, and drop what it kept.
+
+        Call it under the lock. The watch takes the lock to start a
+        round, finds that it is no longer the watch of the tree, and ends.
+        """
+        wake = self._watched.pop(root, None)
+        if wake is not None:
+            wake.set()
+            self._watchers.remove(self._threads.pop(root))
+        self._asked.pop(root, None)
+        self._status.pop(root, None)
+        self._dozing.discard(root)
+        self._builds.discard(root)
 
     def _start_idle(self) -> None:
         """Start the thread of the idle release, once, when the setting asks for it.
@@ -565,13 +642,19 @@ class IshTools:
                     self._dozing.add(root)
             # Wake early when something asks, otherwise on the interval.
             wake.wait(None if idle else interval)
-            wake.clear()
+            # Hold the session from the moment the round starts, so no
+            # call that ends closes it in the middle of the round.
             with self._lock:
+                if not self._watching(root, wake):
+                    return
+                wake.clear()
                 self._dozing.discard(root)
                 seen = self._asked.get(root, 0)
-            if not self._watching(root, wake):
-                return
-            self._refresh_once(root)
+                self._in_use[root] += 1
+            try:
+                self._refresh_once(root)
+            finally:
+                self._let_go([root])
 
     def _watching(self, root: Path, wake: threading.Event) -> bool:
         """Return True while *wake* belongs to the watch of *root* that runs."""
@@ -682,14 +765,21 @@ class IshTools:
         return session, reach.missing
 
     def _session_for(self, root: Path) -> Ish:
-        """Return the session for *root*, opening it on first use."""
+        """Return the session for *root*, opening it on first use.
+
+        Hold it for the call on this thread, until ``calling()`` ends.
+        """
+        taken = getattr(self._taken, "roots", None)
         with self._lock:
-            if root not in self._by_root:
+            session = self._by_root.pop(root, None)
+            if session is None:
                 log.info("Opening an index for %s", root)
-                self._by_root[root] = Ish(
-                    root, settings=self._settings, served=self._served
-                )
-            return self._by_root[root]
+                session = Ish(root, settings=self._settings, served=self._served)
+            self._by_root[root] = session
+            if taken is not None:
+                taken.append(root)
+                self._in_use[root] += 1
+            return session
 
     # ------------------------------------------------------------------
     # Tool handlers
@@ -700,7 +790,7 @@ class IshTools:
         query = required(arguments, "query")
 
         root = self._resolve(arguments.get("path"))
-        limit = int(arguments.get("limit") or self._settings.limit)
+        limit = self._search_limit(arguments.get("limit"))
 
         session, note = self._reading(root)
         # The session reads `lang:cpp type:doc` out of the query itself,
@@ -739,6 +829,13 @@ class IshTools:
         texts = [None if matched else text for text, matched in excerpts]
         entries = result_entries(session, results, root, texts)
         return found_reply(lines, note, entries=entries)
+
+    def _search_limit(self, asked: Any) -> int:
+        """Return how many results a search gives, within a bound over HTTP."""
+        limit = int(asked) if asked else None
+        if self._over_http:
+            return _limit(limit, self._settings.limit, MAX_RESULTS, "results")
+        return limit or self._settings.limit
 
     def ask(self, arguments: Mapping[str, Any]) -> str:
         """Answer a question from the chunks a search finds, as JSON.
@@ -929,7 +1026,8 @@ class IshTools:
         """
         query = required(arguments, "query")
         root = self._resolve(arguments.get("path"))
-        limit = _limit(arguments.get("limit"), self._settings.limit)
+        asked = arguments.get("limit")
+        limit = _limit(asked, self._settings.limit, MAX_SOURCES, SOURCES_COUNTED)
         session, note = self._reading(root)
         found = session.sources(query, limit, **narrowing_of(arguments))
 
@@ -1163,7 +1261,7 @@ class IshTools:
         """
         over_http = self._over_http
         offered = [
-            search_tool(self.search),
+            search_tool(self.search, over_http=over_http),
             ask_tool(self.ask),
             list_tool(self.list_chunks),
             listing_tool(self.listing),
@@ -1218,6 +1316,7 @@ class IshTools:
                             "query": {
                                 "type": "string",
                                 "description": "What to look for, in plain language.",
+                                "maxLength": MAX_QUERY_CHARS,
                             },
                             "path": _PATH_PROPERTY,
                             "limit": {
@@ -1243,8 +1342,9 @@ class IshTools:
         """Return *tool* with a handler that counts each call, for the idle release.
 
         A poll of ``index_status`` is a cheap read, and keeps the idle
-        time as it was. Over HTTP, start each call of the gate, and give
-        the client the text of a refusal alone.
+        time as it was. Over HTTP, refuse a text past its bound, start
+        each call of the gate, and give the client the text of a refusal
+        alone.
         """
         handler = tool.handler
         active = tool.name not in PASSIVE_TOOLS
@@ -1254,6 +1354,13 @@ class IshTools:
             with self.calling(active=active):
                 if served is None:
                     return handler(arguments)
+                for name, (most, called, advice) in BOUNDED_TEXTS.items():
+                    held = len(str(arguments.get(name) or ""))
+                    if held > most:
+                        raise ValueError(
+                            f"The {called} holds {held} characters. "
+                            f"This server takes at most {most}. {advice}"
+                        )
                 # Judge each path again in each call, so a link made in a
                 # tree since the last call meets the gate.
                 served.forget()
@@ -1281,8 +1388,21 @@ NO_INDEX_TEXT = (
 NOTE_IN_JSON = NO_INDEX_TEXT + " in 'note'."
 
 
-def search_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
-    """Describe ``search_code``, which *handler* answers."""
+def search_tool(
+    handler: Callable[[Mapping[str, Any]], str], *, over_http: bool = False
+) -> Tool:
+    """Describe ``search_code``, which *handler* answers.
+
+    Name the bounds of a call *over_http* in the schema.
+    """
+    query: dict[str, Any] = {
+        "type": "string",
+        "description": "What to look for, in plain language.",
+    }
+    narrowing = dict(_QUERY_PROPERTIES)
+    if over_http:
+        query["maxLength"] = MAX_QUERY_CHARS
+        narrowing["limit"] = {**narrowing["limit"], "maximum": MAX_RESULTS}
     return Tool(
         name="search_code",
         description=(
@@ -1298,14 +1418,7 @@ def search_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
         ),
         schema={
             "type": "object",
-            "properties": {
-                "query": {
-                    "type": "string",
-                    "description": "What to look for, in plain language.",
-                },
-                "path": _PATH_PROPERTY,
-                **_QUERY_PROPERTIES,
-            },
+            "properties": {"query": query, "path": _PATH_PROPERTY, **narrowing},
             "required": ["query"],
         },
         handler=handler,
@@ -2119,20 +2232,33 @@ def turns_of(value: Any) -> int | None:
 # travels with its text, up to the cap a parser sets, so the bound keeps
 # one reply to a few megabytes.
 MAX_SOURCES = 200
+SOURCES_COUNTED = "chunks, which ask_chunks or rerank_candidates sets"
+
+# The most results one search over HTTP may return. A result travels as
+# one line and one entry, so the bound is above the one for whole texts.
+# The longest excerpts of this many results stay within the bytes that a
+# client reads. The fusion of a search reads four times as many chunks,
+# and SQLite takes no more than 32,766 values in one statement.
+MAX_RESULTS = 5_000
 
 
-def _limit(value: Any, default: int) -> int:
-    """Return the chunks a sources call asked for, or *default* for none.
+def _limit(value: Any, default: int, most: int, what: str) -> int:
+    """Return the count that a call over HTTP asked for, or *default* for none.
 
-    Raise ``ValueError`` for a value that is not a count from 1 to
-    ``MAX_SOURCES``, so the call fails rather than a bound being lifted.
+    *what* names what the call counts. Raise ``ValueError`` for a value
+    that is not a count from 1 to *most*, so the call fails rather than a
+    bound being lifted. A client shows the text to the person who set the
+    limit, so it names no argument of a tool.
     """
     if value is None:
-        return min(default, MAX_SOURCES)
+        return min(default, most)
     if isinstance(value, bool) or not isinstance(value, int):
-        raise ValueError("'limit' must be a whole number.")
-    if not 1 <= value <= MAX_SOURCES:
-        raise ValueError(f"'limit' must be from 1 to {MAX_SOURCES}.")
+        raise ValueError("The limit must be a whole number.")
+    if not 1 <= value <= most:
+        raise ValueError(
+            f"The limit is {value} {what}. This server gives from 1 to {most} "
+            "for one search."
+        )
     return value
 
 
@@ -2269,9 +2395,9 @@ def main(argv: list[str] | None = None, prog: str = "ish-mcp") -> int:
     # Load numpy now with the count of threads, before any search does.
     cap_blas_threads()
     root = Path.cwd()
-    settings = load_settings(start=root)
-
     # stdout carries the protocol, so every log line must go to stderr.
+    setup_logging(color=False)
+    settings = load_settings(start=root)
     setup_logging(verbosity=settings.verbosity, color=False)
 
     if args.http:

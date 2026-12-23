@@ -46,3 +46,11 @@ class TestMain:
         monkeypatch.setattr(program, "Ish", FakeIsh)
         monkeypatch.setattr(program.doctor, "run", lambda path, session: REPORT[:1])
         assert program.main([str(tmp_path)]) == 0
+
+
+def test_a_check_shows_no_control_character_and_keeps_the_color_of_its_mark() -> None:
+    """A check names a tree, a config file, or the error of a server."""
+    check = doctor.Check("Tree", doctor.FAIL, "a\x1b[2J", "Run b\x9b.")
+    assert program.render([check], color=True) == (
+        "\x1b[31mFAIL\x1b[0m  Tree: a[2J\n      Run b."
+    )

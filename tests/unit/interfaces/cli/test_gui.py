@@ -155,6 +155,14 @@ class TestInstallLauncher:
         assert seen == [tmp_path.resolve()]
         assert capsys.readouterr().out == f"{tmp_path / 'x'}\n"
 
+    def test_a_place_with_an_escape_sequence(
+        self, tmp_path: Path, monkeypatch, capsys
+    ) -> None:
+        place = Path("/odd\x1b[2J\nname")
+        monkeypatch.setattr(launcher, "install_for", lambda tree: place)
+        assert gui.main([str(tmp_path), "--install-launcher"]) == 0
+        assert capsys.readouterr().out == "/odd[2J name\n"
+
     def test_a_launcher_the_system_refuses_says_why(
         self, tmp_path: Path, monkeypatch, caplog
     ) -> None:

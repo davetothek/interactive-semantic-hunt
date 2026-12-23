@@ -21,6 +21,7 @@ from ish.interfaces import heartbeat
 from ish.interfaces import install as installs
 from ish.interfaces import service as services
 from ish.interfaces.log import resolve_color, setup_logging
+from ish.interfaces.plain import plain, plain_line
 from ish.interfaces.service import change_trees, describe, kept, served
 from ish.settings import ConfigError
 
@@ -45,7 +46,7 @@ def status_lines(manager: services.Manager, color: bool) -> list[str]:
     if not trees:
         lines.append("serve_trees names no tree. Add one: ish service add PATH")
     now = time.time()
-    lines += [f"  {describe(item, now)}" for item in kept(trees, now)]
+    lines += [f"  {plain_line(describe(item, now))}" for item in kept(trees, now)]
     return lines
 
 
@@ -78,7 +79,8 @@ def main(argv: list[str] | None = None, manager: services.Manager | None = None)
         elif args.action in ("install", "uninstall"):
             # Both are targets of ish install, which this spelling still runs.
             target = installs.Service(manager)
-            write("".join(f"{line}\n" for line in getattr(target, args.action)()))
+            lines = getattr(target, args.action)()
+            write("".join(f"{plain_line(line)}\n" for line in lines))
             verb = args.action
             sys.stderr.write(f"ish service {verb} is also: ish {verb} service\n")
         elif args.action in ("start", "stop", "restart"):
@@ -87,17 +89,18 @@ def main(argv: list[str] | None = None, manager: services.Manager | None = None)
             named = [Path(p).expanduser().resolve() for p in args.paths]
             for tree in named or served():
                 heartbeat.nudge(tree)
-                write(f"Asked {tree} to refresh.\n")
+                write(f"{plain_line(f'Asked {tree} to refresh.')}\n")
         else:
             if not args.paths:
                 sys.stderr.write(f"Name a tree: ish service {args.action} PATH\n")
                 return 2
             trees = change_trees(**{args.action: args.paths})
-            write("".join(f"{tree}\n" for tree in trees) or "serve_trees is empty.\n")
+            kept = "".join(f"{plain_line(str(tree))}\n" for tree in trees)
+            write(kept or "serve_trees is empty.\n")
             if manager.state().installed:
                 manager.restart()
                 write("The service starts again, and reads the trees.\n")
     except (services.ServiceError, installs.InstallError, ConfigError) as exc:
-        sys.stderr.write(f"ish service: {exc}\n")
+        sys.stderr.write(f"ish service: {plain(str(exc))}\n")
         return 1
     return 0

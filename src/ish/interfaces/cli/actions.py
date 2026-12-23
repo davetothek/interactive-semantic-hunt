@@ -22,6 +22,7 @@ from typing import Any
 from ish import programs
 from ish.domain.chunk import Chunk
 from ish.interfaces.log import resolve_color
+from ish.interfaces.plain import plain, plain_line
 from ish.interfaces.python.session import Session
 from ish.settings import Settings
 
@@ -268,17 +269,17 @@ def open_source(session: Session, settings: Settings, chunk: Chunk) -> None:
 
     found = session.opening(chunk)
     if found.note:
-        sys.stderr.write(f"{found.note}\n")
+        sys.stderr.write(f"{plain(found.note)}\n")
     plan = editor.launch(
         found, editor=settings.editor, environ=os.environ, terminal=True
     )
     if plan.file is None:
-        sys.stderr.write(f"{plan.reason}\n")
+        sys.stderr.write(f"{plain(plan.reason)}\n")
         where = session.link(chunk)
         if not where:
             path = display_path(chunk.path, files=session.files)
             where = f"{path}{chunk.location.render()}"
-        sys.stdout.write(f"{where}\n")
+        sys.stdout.write(f"{plain_line(where)}\n")
         return
     try:
         if plan.foreground and plan.words:
@@ -288,9 +289,9 @@ def open_source(session: Session, settings: Settings, chunk: Chunk) -> None:
             if started is not None:
                 # The terminal has nothing else to do, so it waits for the
                 # program to fail or to settle.
-                sys.stderr.write(f"{started.failure() or started.said}\n")
+                sys.stderr.write(f"{plain(started.failure() or started.said)}\n")
     except (OSError, editor.EditorError) as exc:
-        sys.stderr.write(f"Cannot open {plan.file}: {exc}\n")
+        sys.stderr.write(f"{plain_line(f'Cannot open {plan.file}: {exc}')}\n")
 
 
 def wait(

@@ -108,6 +108,28 @@ class TestLaunch:
         plan = self.plan(Opening(FILE, 7), terminal=False, environ={"EDITOR": "vi"})
         assert plan == editor.Launch(["xdg-open", str(FILE)], FILE)
 
+    @pytest.mark.parametrize("name", ["build.py", "run.bat", "page.hta", "notes.txt"])
+    @pytest.mark.parametrize(
+        ("platform", "words"),
+        [("win32", ["notepad.exe"]), ("darwin", ["open", "-t"])],
+    )
+    def test_a_window_shows_a_text_source_and_never_runs_it(
+        self, platform: str, words: list[str], name: str
+    ) -> None:
+        """The program of a suffix can run a script, so its suffix chooses none."""
+        file = Path("/src/fw") / name
+        plan = self.plan(Opening(file, 7), terminal=False, platform=platform)
+        assert plan == editor.Launch([*words, str(file)], file)
+
+    @pytest.mark.parametrize("platform", ["win32", "darwin"])
+    def test_a_document_keeps_its_own_program_on_each_system(
+        self, platform: str
+    ) -> None:
+        deck = Path("/src/fw/plan.pptx")
+        found = Opening(deck, own_program=True)
+        plan = self.plan(found, terminal=False, platform=platform)
+        assert plan == editor.Launch(editor.system_default(deck, platform), deck)
+
     def test_a_source_with_no_file_gives_its_reason(self) -> None:
         plan = self.plan(Opening(missing="No text came."), "code {file}")
         assert plan == editor.Launch(reason="No text came.")

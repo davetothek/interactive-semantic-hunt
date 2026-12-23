@@ -34,7 +34,7 @@ class Refused(HttpFailure):
 
 
 class Unreachable(HttpFailure):
-    """No connection reached the service."""
+    """No connection reached the service, or what answered broke HTTP."""
 
     def __init__(self, reason: object) -> None:
         super().__init__(str(reason))
@@ -43,6 +43,88 @@ class Unreachable(HttpFailure):
 
 class NotJson(HttpFailure):
     """The service answered with a body that is not JSON."""
+
+
+class TooLarge(NotJson):
+    """The service answered with a body over the bound, so no part is decoded."""
+
+    def __init__(self, most: int) -> None:
+        super().__init__(f"The reply is longer than {most:,} bytes.")
+
+
+# The most bytes of one reply. A file of 4 MiB takes at most 28 MiB, 200
+# sources with the longest chunks about 38 MB, and the text listing of an
+# index about 500 bytes a chunk, so this holds about 270,000 chunks.
+MAX_REPLY_BYTES = 128 * 1024 * 1024
+
+# The most bytes of the body of an error status.
+MAX_ERROR_BYTES = 64 * 1024
+
+# The most bytes to take from the connection at a time.
+_READ_BYTES = 64 * 1024
+
+
+def read_within(
+    response: Any,
+    most: int,
+    seconds: float,
+    clock: Callable[[], float] = time.monotonic,
+) -> bytes:
+    """Return the body of *response*, of at most *most* bytes.
+
+    The timeout of a request limits one read, so a body that arrives a
+    byte at a time never meets it. Give the whole body *seconds*.
+    Raise TooLarge for a longer body, TimeoutError for a slower
+    one, and ConnectionError when the connection ends in the body.
+
+    The clock is read after each part of the body. The headers, the size
+    lines of a reply in chunks, and its trailers are no part of the body,
+    so only the timeout of the request limits each read of those.
+    """
+    import http.client
+
+    end = clock() + seconds
+    body = bytearray()
+    try:
+        # read1() waits for one packet, not for all the bytes asked for.
+        while part := response.read1(min(_READ_BYTES, most + 1 - len(body))):
+            body += part
+            if len(body) > most:
+                raise TooLarge(most)
+            if clock() > end:
+                raise TimeoutError(f"The reply did not arrive within {seconds:g} s.")
+    except http.client.HTTPException as exc:
+        raise ConnectionError("The connection ended in the reply.") from exc
+    # http.client counts down the bytes that Content-Length promised, and
+    # read1() reports no error when the connection ends before them.
+    if getattr(response, "length", None):
+        raise ConnectionError("The connection ended in the reply.")
+    return bytes(body)
+
+
+def read_error(error: Any, seconds: float) -> bytes:
+    """Return the body of the error status *error*, or no bytes.
+
+    The status says what failed, so a body that does not arrive, or that
+    is longer than MAX_ERROR_BYTES, raises nothing.
+    """
+    try:
+        return read_within(error, MAX_ERROR_BYTES, seconds)
+    except (OSError, TooLarge):
+        return b""
+
+
+def decoded(body: bytes) -> Any:
+    """Return the JSON of *body*. Raise NotJson.
+
+    The parser gives a RecursionError for a value that nests too deep.
+    """
+    import json
+
+    try:
+        return json.loads(body)
+    except (ValueError, RecursionError) as exc:
+        raise NotJson(str(exc)) from exc
 
 
 def post_json(
@@ -54,9 +136,11 @@ def post_json(
 ) -> dict:
     """Post *payload* as JSON to *url* and return the decoded reply.
 
-    Raise ``Timeout``, ``Refused``, ``Unreachable``, or ``NotJson``. Each
-    carries the error it stands for as its cause.
+    The body of the reply gets *timeout* seconds in all. Raise
+    ``Timeout``, ``Refused``, ``Unreachable``, or ``NotJson``. Each that
+    stands for another error carries it as its cause.
     """
+    import http.client
     import json
     import urllib.error
     import urllib.request
@@ -68,16 +152,15 @@ def post_json(
     )
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
-            return json.loads(response.read())
+            body = read_within(response, MAX_REPLY_BYTES, timeout)
     except TimeoutError as exc:
         raise Timeout(str(exc)) from exc
     except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", "replace").strip()
+        detail = read_error(exc, timeout).decode("utf-8", "replace").strip()
         raise Refused(exc.code, detail) from exc
-    except urllib.error.URLError as exc:
-        raise Unreachable(exc.reason) from exc
-    except json.JSONDecodeError as exc:
-        raise NotJson(str(exc)) from exc
+    except (OSError, http.client.HTTPException) as exc:
+        raise Unreachable(getattr(exc, "reason", exc)) from exc
+    return decoded(body)
 
 
 # The status codes of a redirect.
@@ -169,6 +252,10 @@ def open_without_redirects(request: Any, timeout: float) -> Any:
     would read the token or the password in the clear, and a password
     goes over plain http only to this machine. An https request may use
     a proxy, which then carries the TLS of the server unread.
+
+    Raise ``OSError`` when no reply comes, and ``http.client.HTTPException``
+    for a reply that breaks HTTP, such as one of more than 100 headers.
+    A caller handles both.
     """
     import http.client
     import urllib.request

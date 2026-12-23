@@ -9,6 +9,7 @@ import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 
@@ -16,7 +17,7 @@ from ish import programs
 from ish.adapters.file_source import svn
 from ish.adapters.file_source.git import _transport as transport
 from ish.adapters.vcs import git
-from ish.interfaces import clipboard, extras, launcher, service, updates
+from ish.interfaces import clipboard, editor, extras, launcher, service, updates
 from tests.unit.imports import SRC
 
 
@@ -40,13 +41,18 @@ def marker(tmp_path: Path) -> Path:
 
 @pytest.fixture()
 def windows_tree(monkeypatch, tmp_path: Path) -> Path:
-    """Work in a tree on Windows, with a ``PATH`` that names no directory."""
+    """Work in a tree on Windows, where ish finds no program of the machine.
+
+    ``PATH`` names no directory, and the system directory does not exist. The
+    real one holds programs such as Notepad, and a test must not start them.
+    """
     tree = tmp_path / "tree"
     tree.mkdir()
     monkeypatch.chdir(tree)
     monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.setenv("PATHEXT", ".exe")
     monkeypatch.setenv("PATH", "")
+    monkeypatch.setenv("SYSTEMROOT", str(tmp_path / "Windows"))
     return tree
 
 
@@ -159,6 +165,61 @@ CALLERS: dict[str, tuple[str, Callable[[Path], object]]] = {
 }
 
 
+class TestTheProgramThatOpensASource:
+    """The window opens a source of a tree, and runs in that tree."""
+
+    # The program with no ``editor`` setting, and one that the setting names.
+    COMMANDS: ClassVar[dict[str, list[str]]] = {
+        "notepad.exe": editor.text_default("a.py", "win32"),
+        "subl.exe": editor.from_template(
+            "subl {file}:{line}", Path("a.py"), 3, "win32"
+        ),
+    }
+
+    @pytest.mark.parametrize("name", COMMANDS)
+    def test_windows_starts_no_program_of_the_tree(
+        self, windows_tree: Path, marker, name: str
+    ) -> None:
+        program(windows_tree, name, marker)
+        words = self.COMMANDS[name]
+        with pytest.raises(editor.EditorError) as failed:
+            editor.start(words, "a.py", windows_tree)
+        said = str(failed.value)
+        assert said.startswith(f"Cannot run {' '.join(words)}: ")
+        assert said.endswith(f"holds {name}")
+        assert not marker.exists()
+
+    @pytest.mark.parametrize("name", COMMANDS)
+    def test_windows_starts_the_program_of_the_system_or_of_path(
+        self, monkeypatch, windows_tree: Path, tmp_path: Path, marker, name: str
+    ) -> None:
+        """The line that says what opened names the program, and no path."""
+        program(windows_tree, name, marker)
+        root = tmp_path / "Windows"
+        root.mkdir()
+        wanted = program(root / "System32", name, marker)
+        monkeypatch.setenv("SYSTEMROOT", str(root))
+        asked: list[list[str]] = []
+
+        class Process:
+            def wait(self) -> int:
+                return 0
+
+        def popen(words, **_options) -> Process:
+            asked.append(words)
+            return Process()
+
+        monkeypatch.setattr(subprocess, "Popen", popen)
+        words = self.COMMANDS[name]
+        opened = editor.start(words, "a.py", windows_tree)
+        first = program(tmp_path / "programs", name, marker)
+        monkeypatch.setenv("PATH", str(first.parent))
+        editor.start(words, "a.py", windows_tree)
+        assert asked == [[str(wanted), *words[1:]], [str(first), *words[1:]]]
+        assert opened is not None
+        assert opened.said == f"Opened a.py with {words[0]}."
+
+
 class TestEachCaller:
     @pytest.mark.parametrize("caller", CALLERS)
     def test_windows_starts_the_program_of_path(
@@ -182,8 +243,11 @@ class TestEachCaller:
         assert asked == [str(wanted)]
 
     def test_every_other_module_goes_through_programs(self) -> None:
-        """``editor`` finds its programs itself, and the others give a path."""
-        with_a_path = {"editor.py", "claude_cli.py", "_convert.py"}
+        """A module that starts a program with ``Popen`` alone gives a path.
+
+        The type of an argument starts no program, so skip it.
+        """
+        with_a_path = {"claude_cli.py", "_convert.py"}
         found = set()
         for path in sorted(SRC.rglob("*.py")):
             if path == SRC / "programs.py":
@@ -195,6 +259,10 @@ class TestEachCaller:
                 if isinstance(node, ast.Call)
                 and node.args
                 and ast.unparse(node.args[0]).startswith("programs.started(")
+            } | {
+                id(node.annotation)
+                for node in ast.walk(tree)
+                if isinstance(node, ast.arg)
             }
             found |= {
                 f"{path.name}: {ast.unparse(node)}"

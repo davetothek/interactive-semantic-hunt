@@ -98,7 +98,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - On Windows, a program such as `git.exe` in the folder that ish runs in
   started in place of the one of `PATH`. ish now starts a program only
   from a full directory that `PATH` names, or from the system directory of
-  Windows. The program that opens a source is not part of this change.
+  Windows. The same holds for the program that opens a source: the one of
+  `editor`, or Notepad.
 - Every user of a machine could read an index, which names the files and
   the symbols of a tree. On Linux and macOS, only you can now read the
   files of an index. The next run that writes to an index you have sets
@@ -125,6 +126,54 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   a directory while they ran. A refresh now finds that the link is gone,
   and neither an index run nor a completion follows such a link. A
   refresh with no change still parses no file.
+- A text of a file, a file name, or a server could hold control
+  characters, and ish wrote them to the terminal. Such a text could
+  clear the screen or set the clipboard. The CLI, the picker, the chat,
+  `ish remote`, and the log now leave each control character out, except
+  a line break and a tab. This includes a warning about a config file,
+  which now starts with the time and the level as each other warning
+  does. JSON output, a reply of MCP, and
+  `--format grep` in a pipe keep the exact text, so a program can open
+  the path. A completion of a filter offers no value that holds a control
+  character.
+- Clients that sent a request a few bytes at a time could hold every
+  connection of a server over HTTP, so no user got an answer. A client
+  now has 30 s to send a request. A connection from an address outside
+  `trusted_proxy` no longer takes the place of a user. The limit does not
+  stop a client that opens slow connections again and again. From an
+  address in `trusted_proxy`, or from any address with no
+  `trusted_proxy`, many of them can still delay requests. A reverse proxy
+  in front, with its own limits, prevents that.
+- One call to a server over HTTP could hold the index with no end, and
+  every other user waited. A search over HTTP now takes a `limit` of at
+  most 5000, a `query` of at most 32000 characters, and an `under` of at
+  most 4000. The error of a call past a bound says what is too long and
+  what the most is, and `ish remote` shows it. A query within the bound
+  that holds thousands of names can still take a minute or more. A
+  server on stdio has none of these bounds.
+- A server kept an index open for each directory that a call named, until
+  it could open no more files. It now keeps at most 16, and opens a
+  closed one again when a call names it.
+- A login token of a server worked until it expired, also after the
+  operator took its method out of `auth`. The server now admits a login
+  only while `auth` names its method.
+- `ish remote` read a reply of a server with no bound, so a server could
+  fill the memory of the machine that asks. It now reads at most 128 MiB,
+  and waits at most 10 minutes for the text of the reply. That time does
+  not cover the headers, nor the size lines and the trailers of a reply
+  in chunks, so a server that sends those slowly can still hold the
+  client. A reply that breaks off, that has more than 100 headers, or
+  that nests too deep to read gives an error of one line. The question to
+  PyPI for a newer version reads at most 4 MiB.
+- A web page of another site could post a sign-in to a server that the
+  browser of a user reaches. A POST of `/login` now needs
+  `Content-Type: application/json`, which `ish remote login` sends in
+  every release. The server answers 415 for any other type.
+- With no `editor` setting, the window gave a text source to the default
+  application of its suffix. On Windows, that can run a script instead of
+  show it. The window now opens a text source with Notepad on Windows and
+  with the default text editor on macOS. A PDF or an Office file still
+  opens in its own program.
 
 ### Fixed
 

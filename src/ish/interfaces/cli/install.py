@@ -17,6 +17,7 @@ from pathlib import Path
 
 from ish.interfaces import install as installs
 from ish.interfaces.log import resolve_color, setup_logging
+from ish.interfaces.plain import plain, plain_line
 
 Targets = Callable[[Path, str], Mapping[str, installs.Target]]
 
@@ -97,8 +98,8 @@ def main(
             else:
                 lines = target.install()
         except installs.InstallError as exc:
-            sys.stderr.write(f"{prog} {name}: {exc}\n")
+            sys.stderr.write(f"{plain(f'{prog} {name}: {exc}')}\n")
             code = 1
             continue
-        write("".join(f"{line}\n" for line in lines))
+        write("".join(f"{plain_line(line)}\n" for line in lines))
     return code

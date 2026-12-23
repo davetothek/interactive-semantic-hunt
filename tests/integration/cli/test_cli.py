@@ -434,6 +434,69 @@ class TestGrepFormat:
         assert "-" in capsys.readouterr().out.split()[0]
 
 
+class TestAPathWithAControlCharacter:
+    """A terminal gets clean text, and an editor behind a pipe the exact path."""
+
+    NAME = "a\x1b[2Jb.py"
+    SHOWN = "a[2Jb.py"
+
+    @pytest.fixture()
+    def tree(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        class Fake:
+            model_name = "fake"
+
+            def embed_documents(self, texts):
+                return [[1.0, 0.0] for _ in texts]
+
+            def embed_query(self, text):
+                return [1.0, 0.0]
+
+        monkeypatch.setattr(bootstrap, "build_embedder", lambda settings: Fake())
+        (tmp_path / self.NAME).write_text("def watchdog():\n    return '\x1b[2J'\n")
+        monkeypatch.chdir(tmp_path)
+        return tmp_path
+
+    @pytest.mark.parametrize("query", ["", "watchdog"])
+    @pytest.mark.parametrize("shape", ["plain", "text", "grep"])
+    @pytest.mark.parametrize("terminal", [True, False])
+    def test_a_result(
+        self, tree: Path, monkeypatch, capsys, query: str, shape: str, terminal: bool
+    ) -> None:
+        monkeypatch.setattr("sys.stdout.isatty", lambda: terminal)
+        assert main([query, str(tree), "--no-cache", "--format", shape]) == 0
+        out = capsys.readouterr().out
+        exact = shape == "grep" and not terminal
+        assert (self.NAME if exact else self.SHOWN) in out
+        assert ("\x1b" in out) == exact
+
+    @pytest.mark.parametrize("terminal", [True, False])
+    def test_the_result_that_a_person_picks(
+        self, tree: Path, monkeypatch, capsys, terminal: bool
+    ) -> None:
+        from unittest.mock import MagicMock
+
+        from ish.domain.chunk import Chunk
+
+        chunk = Chunk(
+            kind="function",
+            language="python",
+            symbol="watchdog",
+            path=tree / self.NAME,
+            start_line=1,
+            end_line=2,
+            text="",
+        )
+        app = MagicMock()
+        app.return_value.run.return_value = (chunk, 0.99)
+        app.return_value.theme_failure = ""
+        monkeypatch.setattr("ish.interfaces.tui.app.IshApp", app)
+        monkeypatch.setattr("ish.interfaces.cli.main._sync_terminal_size", lambda: None)
+        monkeypatch.setattr("sys.stdout.isatty", lambda: terminal)
+        assert main(["", str(tree), "-i"]) == 0
+        name = self.SHOWN if terminal else self.NAME
+        assert capsys.readouterr().out == f"{name}:1\n"
+
+
 class TestRefreshReportsProgress:
     """Verify a refresh of several trees names each one.
 

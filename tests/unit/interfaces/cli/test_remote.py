@@ -11,6 +11,7 @@ from ish.application.ports.chunk_source import ChunkSourceError
 from ish.interfaces.cli import remote as remote_program
 from ish.interfaces.cli import run
 from ish.interfaces.cli.remote import OPTIONS, build_parser
+from ish.interfaces.python.remote import RemoteIsh
 from ish.settings import CONFIG_FILENAME, REMOTE_ENV_VAR
 
 # A server nothing listens on. A line that is refused never reaches for it.
@@ -717,3 +718,64 @@ class TestHelp:
             remote_program.build_parser().parse_args(["--help-all"])
         assert stopped.value.code == 0
         assert "--check-model" in capsys.readouterr().out
+
+
+class TestControlCharacters:
+    """A terminal acts on an escape sequence, and the server gives these texts."""
+
+    TEXT = "docs/a.md:1-2  section  A\x1b]52;c;eA==\x07\x9b2J"
+    SHOWN = "docs/a.md:1-2  section  A]52;c;eA==2J"
+
+    def test_the_list_and_its_counts(self, nowhere, monkeypatch, capsys) -> None:
+        listed = Listed()
+        entry = {"name": "d\x1b[2Joc", "chunks": 12}
+        replies = {"list_chunks": self.TEXT, "list": json.dumps({"entries": [entry]})}
+        listed.read = lambda tool, arguments: replies[tool]
+        monkeypatch.setattr(bootstrap, "build_chunk_source", lambda settings: listed)
+        assert run(["remote", "list"]) == 0
+        assert capsys.readouterr().out == f"{self.SHOWN}\n"
+        assert run(["remote", "list", "types"]) == 0
+        assert capsys.readouterr().out == "d[2Joc  12\n"
+
+    def test_a_search(self, nowhere, monkeypatch, capsys) -> None:
+        monkeypatch.setenv("ISH_MCP_TOKEN", "example-token")
+        monkeypatch.setattr(RemoteIsh, "search", lambda *a, **kw: self.TEXT)
+        assert run(["remote", "search", "watchdog"]) == 0
+        assert capsys.readouterr().out == f"{self.SHOWN}\n"
+
+    @pytest.mark.parametrize("terminal", [True, False])
+    def test_an_editor_behind_a_pipe_gets_the_exact_text(
+        self, nowhere, monkeypatch, capsys, terminal: bool
+    ) -> None:
+        listed = Listed()
+        listed.read = lambda tool, arguments: self.TEXT
+        monkeypatch.setattr(bootstrap, "build_chunk_source", lambda settings: listed)
+        monkeypatch.setattr(RemoteIsh, "search", lambda *a, **kw: self.TEXT)
+        monkeypatch.setattr("sys.stdout.isatty", lambda: terminal)
+        shown = f"{self.SHOWN if terminal else self.TEXT}\n"
+        assert run(["remote", "search", "watchdog", "--format", "grep"]) == 0
+        assert capsys.readouterr().out == shown
+        assert run(["remote", "list", "--format", "grep"]) == 0
+        assert capsys.readouterr().out == shown
+
+    def test_a_sign_in(self, nowhere, monkeypatch, capsys) -> None:
+        server = FakeLogin(methods=("d\x1b[2J", "b"))
+        server.host = "docs\x1b[2J"
+        asked: list[str] = []
+
+        def answer(prompt: str) -> str:
+            asked.append(prompt)
+            return "b" if "method" in prompt else "ali\x1b[2Jce"
+
+        def password(prompt: str) -> str:
+            asked.append(prompt)
+            return PASSWORD
+
+        monkeypatch.setattr(bootstrap, "build_login", lambda settings: server)
+        monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+        monkeypatch.setattr("builtins.input", answer)
+        monkeypatch.setattr("getpass.getpass", password)
+        assert run(["remote", "login"]) == 0
+        assert len(asked) == 3
+        assert all(prompt.isprintable() for prompt in asked)
+        assert "Signed in to docs[2J as ali[2Jce until" in capsys.readouterr().err

@@ -681,6 +681,22 @@ def build_chunk_source(settings: Settings) -> ChunkSource:
     )
 
 
+def read_json(response: Any, most: int, seconds: float) -> Any:
+    """Return the JSON of *response*, a reply over HTTP.
+
+    An interface that asks a service of its own reads the reply here, with
+    the bounds that every adapter has. Read at most *most* bytes, and give
+    the body *seconds*. Raise ``OSError`` when the body does not arrive,
+    and ``ValueError`` for a body that is too long or no JSON.
+    """
+    from ish.adapters._http import NotJson, decoded, read_within
+
+    try:
+        return decoded(read_within(response, most, seconds))
+    except NotJson as exc:
+        raise ValueError(str(exc)) from exc
+
+
 def build_login(settings: Settings) -> "Login":
     """Construct what signs this machine in to the server at ``remote``.
 

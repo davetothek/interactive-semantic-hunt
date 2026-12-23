@@ -35,6 +35,7 @@ from typing import Any
 
 from ish.application.answer import READ_BEFORE, Answer, Reason, SourceNumbers
 from ish.application.filters import Filters, parse_query, parse_under
+from ish.application.ports.chunk_source import MAX_QUERY_CHARS
 from ish.application.ports.language_model import LanguageModel, LanguageModelError
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
@@ -591,8 +592,13 @@ class Chat:
         Search for the query the model writes from the history. Without a
         model, or when it fails, search for the question alone and with
         the question before it, so a chat goes on without the model.
+
+        Cut the question before it to the room that *question* leaves in
+        the longest query a server takes. The server then refuses only a
+        question that is too long by itself.
         """
-        joined = (question, f"{previous.question} {question}")
+        room = max(MAX_QUERY_CHARS - len(question) - 1, 0)
+        joined = (question, f"{previous.question[:room]} {question}".strip())
         if self._write_query is None:
             return joined
         try:

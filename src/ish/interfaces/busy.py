@@ -16,6 +16,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from ish.application.progress import EMBED, Progress
+from ish.interfaces.plain import plain_line
 
 FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 ASCII_FRAMES = "|/-\\"
@@ -98,13 +99,13 @@ class ProgressLine:
 
     def render(self, step: Progress) -> str:
         """Return the line for *step*, with the pace while embedding."""
-        return self._pacer.describe(step)
+        return plain_line(self._pacer.describe(step))
 
     def note(self, text: str) -> None:
         """Clear the line and leave *text* standing, marked as a notice."""
         if not sys.stderr.isatty():
             return
-        sys.stderr.write(f"\r\033[2K{_mark()} {text}\n")
+        sys.stderr.write(f"\r\033[2K{_mark()} {plain_line(text)}\n")
         sys.stderr.flush()
 
     def clear(self) -> None:
@@ -147,7 +148,7 @@ class Ticker:
     def show(self, text: str) -> None:
         """Name the step now running, and start turning on the first call."""
         with self._lock:
-            self._text = text
+            self._text = plain_line(text)
             self._since = self._clock()
         if self._thread is None and sys.stderr.isatty():
             self._thread = threading.Thread(target=self._run, daemon=True)
@@ -176,13 +177,15 @@ class Ticker:
         if not sys.stderr.isatty():
             return
         with self._lock:
-            sys.stderr.write(f"\r\033[2K{_mark()} {text}\n")
+            sys.stderr.write(f"\r\033[2K{_mark()} {plain_line(text)}\n")
             sys.stderr.flush()
         self.draw()
 
     def above(self, text: str) -> None:
         """Write *text* on stdout above the turning line, which turns on below it.
 
+        *text* can hold the colors of ish, so the caller takes the control
+        characters of a source or a model out before it adds them.
         The line turns on stderr, and both streams reach one terminal.
         Clear the line first, so the text starts at the left and no frame
         of the spinner lands inside it.
@@ -266,6 +269,7 @@ class StepLog:
 
     def step(self, text: str) -> None:
         """Begin the step *text*, which ends the step before it."""
+        text = plain_line(text)
         if not self._steps or self._steps[-1][0] != text:
             self._steps.append((text, self._clock()))
 

@@ -44,6 +44,19 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   text comes from the server. Read a path argument through
   `bootstrap.locate()`, so `NAME/path` names a place in a source, and a
   folder of names names every source in it.
+- Pass each text of a file, a file name, a server, or a model through
+  `plain()` or `plain_line()` of `interfaces/plain.py` before it reaches
+  a terminal. Clean the text before ish adds a color, and before Rich or
+  Textual gets it. `plain_line()` is for a text that must stay on one
+  line, such as a path. A log message needs no call, because
+  `interfaces/log.py` cleans each argument. Each entry point calls
+  `setup_logging()` before it reads its settings, because the settings
+  warn while they load.
+- A program opens the path that it reads, so give it the exact text: JSON
+  output, each reply of MCP, and the grep shape and a selection in a pipe.
+  The functions of `interfaces/format.py` that write a result give the
+  exact text, and `render(terminal=True)` cleans it. In the CLI,
+  `on_terminal()` decides.
 - A file of a named directory on the disk shows as `NAME/path` only
   where a person reads it: the line and text shapes of the CLI, the
   picker list, an answer, and a chat. Pass `openable=False` there. The
@@ -53,7 +66,9 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   `editor.launch()` decide for every front end but the VS Code
   extension. A text file opens whole in the editor, at the line of the
   source: the `editor` setting first, then `$VISUAL` or `$EDITOR` in the
-  foreground on a terminal. A document that is not text opens with the
+  foreground on a terminal. With neither, a window shows the text with
+  `editor.text_default()`. Never give a text file to `os.startfile`,
+  which can run it. A document that is not text opens with the
   system opener in every mode. The language of the chunk decides, with
   its `place`, never its suffix: `Chunk.is_document()` against
   `bootstrap.build_documents()`, the languages whose parser reads the
@@ -272,7 +287,9 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   ish, and reads the version. `extras.py` and `updates.py` call it.
 - Ask PyPI at most once a day, and never on the way to a search, an
   answer, or a tool call. The window and the picker ask on a thread.
-  `ish --version` reads only what is kept.
+  `ish --version` reads only what is kept. Read the reply through
+  `bootstrap.read_json()`, with a bound in bytes and an end in time for
+  the body.
 - Run an update only when a person asks: `ish update`, or the button of
   the window. Show the command before it runs.
 - Run a command only for a tool that installed ish from PyPI. For any
@@ -321,6 +338,10 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   a watch that waits, and the first call after a release refreshes at
   once, on the thread, never on the way to its answer. A new watch of a
   tree waits for the watch a release could not stop.
+- Keep at most `MAX_SESSIONS` sessions open once a call ends, on stdio
+  and over HTTP. Take a session through `IshTools._session_for()`, which
+  holds it until the call ends. Close no session that a call, a round of
+  a watch, or an open chat uses.
 - `index_status` reports what the index holds. It never builds one.
   A client polls it, so a call of it keeps the idle time and starts no
   watch and no refresh.
@@ -462,11 +483,34 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 - `ish remote login` asks for the password with no echo, only after
   `password_problem()` allows it, and keeps no password. A command of
   `ish remote` sends `ISH_MCP_TOKEN`, or else the login token of the URL.
+- A client of a server reads each reply through `read_within()` and
+  `decoded()` of `adapters/_http.py`, with a bound in bytes and an end in
+  time for the body. A tool whose largest reply grows needs room in
+  `MAX_REPLY_BYTES`. Keep `REPLY_SECONDS` of the client longer than
+  `SOCKET_SECONDS` of the server, so a slow link ends on one side only.
 - A server with a sign-in method listens on a loopback address only.
   `server.main` refuses another before it serves, unless
   `trusted_proxy` names the networks of the proxy. The transport then
   answers 403 to every request from another address, before it reads
-  anything.
+  the token or the body. Such a connection takes a slot of
+  `MAX_REFUSALS`, never one of `MAX_CONNECTIONS`.
+- A client has `REQUEST_SECONDS` to send a whole request. A timeout of a
+  socket limits one read alone, so it does not replace this limit. The
+  limit never covers the work of a tool or the reply.
+- A tool over HTTP that takes a count passes it through `_limit()`, with
+  a bound of its own. `BOUNDED_TEXTS` names each argument whose length
+  sets the time of a call. A caller on stdio has no such bound.
+- A client shows the text of a refusal to a person. Name what the person
+  typed or set, and the most the server takes, never an argument of a
+  tool. Take the bound of a query from `MAX_QUERY_CHARS` of the port, so
+  a client that joins two texts stays within it.
+- Do not cap the connections of one address. Behind a reverse proxy,
+  every user has the address of the proxy.
+- A login token admits its user only while `auth` names the method that
+  gave it.
+- A POST of `/login` needs `Content-Type: application/json`. A browser
+  sends that type to another site only after that site agrees, and the
+  server never agrees.
 - `/auth` answers 204 or 401 for the bearer token of a GET, through the
   same `admit` as `/mcp`, and runs nothing.
 - Each tool call over HTTP writes one line to the `ish.audit` logger: the

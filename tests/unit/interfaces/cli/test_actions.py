@@ -738,3 +738,28 @@ class TestOpenSource:
         assert capsys.readouterr().err == (
             "Cannot open /tree/docs/doc1.md: no such file: vimx\n"
         )
+
+
+class TestControlCharacters:
+    """The terminal shows where a source is and why it did not open."""
+
+    def test_the_place_the_reason_and_the_note(self, monkeypatch, capsys) -> None:
+        monkeypatch.delenv("VISUAL", raising=False)
+        monkeypatch.delenv("EDITOR", raising=False)
+        found = Opening(missing="no\x1b[2J text", note="part\x9b only")
+        session = FakeSession(found, url="https://example.com/\x1b[2J")
+        actions.open_source(session, Settings(), _chunk(1))
+        shown = capsys.readouterr()
+        assert shown.err == "part only\nno[2J text\n"
+        assert shown.out == "https://example.com/[2J\n"
+
+    def test_a_program_that_cannot_start(self, monkeypatch, capsys) -> None:
+        def missing(words, check):
+            raise OSError("no\x1b[2J such\nprogram")
+
+        monkeypatch.setattr(actions.subprocess, "run", missing)
+        session = FakeSession(Opening(Path("/tree/a\x1b.md")))
+        actions.open_source(session, Settings(editor="ed {file}"), _chunk(1))
+        assert capsys.readouterr().err == (
+            "Cannot open /tree/a.md: no[2J such program\n"
+        )

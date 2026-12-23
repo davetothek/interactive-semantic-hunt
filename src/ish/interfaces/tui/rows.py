@@ -3,7 +3,9 @@
 A line holds the kind of a result, its name, where it is, and a short
 score bar. The list draws a line at the width of the terminal, so a line
 is a Visual that lays itself out when it is drawn. A part that does not
-fit ends in ``…``, and a line never wraps.
+fit ends in ``…``, and a line never wraps. Each layout takes the control
+characters out of the texts it gets, because a name and a path come from
+a tree or a server, and the list draws a character as it is.
 """
 
 from collections.abc import Callable, Mapping
@@ -16,6 +18,7 @@ from textual.style import Style
 from textual.visual import RenderOptions, Visual
 
 from ish.interfaces.format import cell_width, cut_left
+from ish.interfaces.plain import plain_line
 from ish.interfaces.results import tag_of
 from ish.interfaces.tui.theme import NO_TEXT
 
@@ -56,7 +59,7 @@ def kind_tag(kind: str, style: str, overrides: Mapping[str, str]) -> str:
     ``tag_of()`` decides the tag. The column is ``KIND_WIDTH`` cells
     wide, so a longer tag is cut. `none` gives no column.
     """
-    tag = tag_of(kind, style, overrides)
+    tag = plain_line(tag_of(kind, style, overrides))
     if not tag:
         return ""
     return Content(tag).truncate(KIND_WIDTH, pad=True).plain
@@ -93,6 +96,7 @@ def result_line(
     at most two fifths of the line. The place takes the rest, and the
     score bar sits at the right end.
     """
+    name, where = plain_line(name), plain_line(where)
 
     def lay(width: int) -> Content:
         head = [Content(" "), *_kind(tag)]
@@ -121,6 +125,7 @@ def group_item(
     tag: str, name: str, lines: str, score: float | None
 ) -> Callable[[int], Content]:
     """Return the layout of one result under the heading of its file."""
+    name, lines = plain_line(name), plain_line(lines)
 
     def lay(width: int) -> Content:
         head = [Content(" "), *_kind(tag)]
@@ -140,7 +145,8 @@ def group_item(
 
 def group_heading(shown: Path, count: int) -> Callable[[int], Content]:
     """Return the layout of the heading of a file: its folder, its name, its count."""
-    folder = "" if str(shown.parent) == "." else f"{shown.parent}/"
+    folder = "" if str(shown.parent) == "." else plain_line(f"{shown.parent}/")
+    file = plain_line(shown.name)
 
     def lay(width: int) -> Content:
         right = Content.styled(f" {count}", "$text-muted")
@@ -149,7 +155,7 @@ def group_heading(shown: Path, count: int) -> Callable[[int], Content]:
             # The heading is never wider than the row.
             return fit(right, width)
         # Cut the folder from the left, so the name of the file shows.
-        name = cut_left(shown.name, room)
+        name = cut_left(file, room)
         left = Content.assemble(
             (cut_left(folder, room - cell_width(name)), "$text-muted"),
             (name, "bold $foreground"),
@@ -170,6 +176,7 @@ def source_line(
     name column takes *name_width* cells, and at most two fifths of the
     line.
     """
+    name, where, kind = plain_line(name), plain_line(where), plain_line(kind)
 
     def lay(width: int) -> Content:
         head = [
@@ -201,6 +208,7 @@ def command_line(label: str, detail: str) -> Callable[[int], Content]:
     The line starts with one blank cell for the bar of the highlighted
     row, then the command or the value in the accent, then what it does.
     """
+    label, detail = plain_line(label), plain_line(detail)
 
     def lay(width: int) -> Content:
         line = Content.assemble(" ", (label, "bold $accent"))
@@ -213,6 +221,7 @@ def command_line(label: str, detail: str) -> Callable[[int], Content]:
 
 def question_heading(question: str) -> Callable[[int], Content]:
     """Return the layout of a question above its sources in the list of the chat."""
+    question = plain_line(question)
 
     def lay(width: int) -> Content:
         return fit(Content.styled(question, "bold $text-muted"), width)

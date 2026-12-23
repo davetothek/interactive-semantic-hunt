@@ -10,6 +10,7 @@ a space; several finish as far as they agree, so pressing again after
 typing one more character keeps making progress.
 """
 
+import unicodedata
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -88,13 +89,22 @@ def _values_for(
     if key == "type:":
         return sorted(types(settings))
     if key == "label:":
-        return labels(settings)
+        return [label for label in labels(settings) if _shown_whole(label)]
     if key == "lang:":
         return bootstrap.build_vocabulary(settings).spellings
     # Each source joins every search, and `under` matches a file of one
     # by its name, so offer each name, and each folder of names too.
     found = [*_directories(root, served), *_names(settings)]
-    return [value for value in found if _takes(value)]
+    return [value for value in found if _shown_whole(value) and _takes(value)]
+
+
+def _shown_whole(value: str) -> bool:
+    """Return True when *value* holds no control character.
+
+    A terminal gets a text without its control characters, so it would
+    show a value that matches nothing.
+    """
+    return not any(unicodedata.category(character) == "Cc" for character in value)
 
 
 def _takes(value: str) -> bool:
