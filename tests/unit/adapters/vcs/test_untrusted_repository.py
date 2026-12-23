@@ -123,7 +123,7 @@ class TestARemoteOfTheRepository:
         ids=["upload-pack", "ssh"],
     )
     def test_the_listing_starts_no_program(
-        self, repo: Path, marker: Path, names: dict[str, str]
+        self, repo: Path, marker: Path, names: dict[str, str], caplog
     ) -> None:
         for name, value in names.items():
             git(repo, "config", name, value.format(program=program(marker)))
@@ -134,7 +134,15 @@ class TestARemoteOfTheRepository:
         (repo / "notes.log").write_text("noise\n")
         visible = GitVisibleFiles(repo)
         assert visible.ignores(repo / "app.py") is False
-        assert visible.ignores(repo / "notes.log") is True
+        # One git lists the rest without the absent tree, and another crashes
+        # on it. The first answer is complete here. After a crash, ish has no
+        # answer, so it ignores nothing and has to say so.
+        warned = any(
+            record.levelno >= logging.WARNING
+            and str(repo.resolve()) in record.getMessage()
+            for record in caplog.records
+        )
+        assert visible.ignores(repo / "notes.log") or warned
         assert not marker.exists()
 
 
