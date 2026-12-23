@@ -371,8 +371,8 @@ something broke. This is that record, so a rule is never argued from taste.
 - A definition with no name spends nothing of `MAX_NAME_CHARS`. 30,000
   such namespaces around 500 long lines, 4.3 MB, became 15 million pieces
   of 190 bytes before `CountLimited` counted them, in 17.9 s and 2.8 GB.
-  Stopped at 1,000,000 pieces, 1.2 s and 219 MB.
-  Hence `MAX_PIECES`, counted before the pieces are made.
+  Stopped at 1,000,000 pieces, 1.2 s and 219 MB. Hence `MAX_PIECES`,
+  counted before the pieces are made.
 - A text that a bound of its parser stopped gave no chunk, so no search
   found its name. A generated file of 1,000 chunks or more already gives
   one chunk with its name and its head. A YAML file of 1.1 KB whose aliases
@@ -508,10 +508,13 @@ something broke. This is that record, so a rule is never argued from taste.
 - Tree-sitter also searches for a way out of an error, and on text that is
   no code the time is the square of the length. 104 KB of plain words in a
   C++ file took 2.55 s, 208 KB took 10.21 s, and 416 KB took 40.11 s. The
-  slowest of 4,674 real files took 0.077 s. The calls do not show it:
-  100 KB of plain words made 769 calls, 0.008 a byte, fewer than real
-  code. Only a limit of time can stop it, and a slow machine then gives
-  another answer than a fast one.
+  calls do not show it: 100 KB of plain words made 769 calls, 0.008 a
+  byte, fewer than real code. The slowest of 3,173 real files took 0.077 s
+  of processor time, and 4 to 6 MB of generated code within the bound of
+  the calls took 0.8 to 1.0 s. Stopped at 20 s, 400 KB and 1.6 MB of plain
+  words took 20.0 s, one `file` chunk each. A look at the clock takes
+  0.22 us, at most 100,000 times a file. The clock is that of the thread,
+  so only a slow machine can give another answer. Hence `MAX_SECONDS`.
 
 - One fence pattern served Markdown and AsciiDoc, so a `----` thematic
   break or a `====` heading underline opened a code block in Markdown

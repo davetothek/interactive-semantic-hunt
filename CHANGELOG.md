@@ -340,7 +340,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   minutes.
 - A small C, C++, or SystemVerilog file that its grammar can read in very
   many ways no longer takes the memory of the machine. ish indexes it as
-  one chunk and says why.
+  one chunk and says why. It does the same after 20 seconds of processor
+  time, for a file with one of these names that holds no code.
 - Two searches at once can no longer end the MCP server or a Python
   session while both read a changed C, C++, or SystemVerilog file.
 - A PDF with thousands of outline entries on one long page parses in less

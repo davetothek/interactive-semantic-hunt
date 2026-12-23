@@ -1,10 +1,12 @@
-"""Test the bound of the steps that a grammar takes for one file."""
+"""Test the bounds of the steps and the time that a grammar takes for a file."""
 
 import logging
 import signal
 import subprocess
 import sys
 import threading
+from collections.abc import Callable
+from itertools import count
 from pathlib import Path
 
 import pytest
@@ -90,6 +92,52 @@ class TestBothGrammarsShareTheBound:
         assert first._calls > 1
         monkeypatch.setattr(_tree_sitter, "MAX_CALLS", first._calls)
         assert symbols(parser, C_FILE, OLD_STYLE) == {"f"}
+
+
+class TestATextThatIsNoCode:
+    """416 KB of plain words in a C++ file took 40 s, with few calls."""
+
+    @pytest.fixture
+    def each_look(self, monkeypatch) -> Callable[[float], None]:
+        """Return a function that sets what each look at the clock adds."""
+
+        def seconds(step: float) -> None:
+            ticks = count()
+            monkeypatch.setattr(_tree_sitter, "thread_time", lambda: next(ticks) * step)
+
+        return seconds
+
+    def test_the_file_is_one_chunk_with_its_name(
+        self, parser, each_look, caplog
+    ) -> None:
+        each_look(_tree_sitter.MAX_SECONDS / 4)
+        limited = CountLimited(parser, limit=1_000, head=8_000)
+        with caplog.at_level(logging.WARNING):
+            (chunk,) = limited.parse(SRC, FUNCTION * 1_000)
+        assert (chunk.kind, chunk.symbol) == ("file", "probe.cpp")
+        assert "takes more than 20 seconds to read it" in caplog.text
+
+    def test_a_file_within_the_time_is_read(self, parser, each_look) -> None:
+        each_look(_tree_sitter.MAX_SECONDS / 1_000)
+        assert symbols(parser, SRC, FUNCTION * 100) == {"f"}
+
+    def test_a_second_reading_past_the_time_keeps_the_first(
+        self, parser, each_look
+    ) -> None:
+        first = _tree_sitter._Allowance()
+        first.parse(parser._grammar, OLD_STYLE.encode())
+        looks = first._calls + 2
+        each_look(_tree_sitter.MAX_SECONDS / looks)
+        assert symbols(parser, C_FILE, OLD_STYLE) == {"f"}
+
+    def test_each_file_gets_the_whole_time(self, parser, each_look) -> None:
+        each_look(_tree_sitter.MAX_SECONDS / 100)
+        for _ in range(20):
+            assert symbols(parser, SRC, FUNCTION * 20) == {"f"}
+
+    def test_the_slowest_real_file_is_far_below(self) -> None:
+        """One header of a public tree takes 0.077 s."""
+        assert 10 * 0.077 < _tree_sitter.MAX_SECONDS <= 60
 
 
 class TestASignalDuringAParse:

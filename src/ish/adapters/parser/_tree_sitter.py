@@ -31,7 +31,8 @@ comments would then cost the square of its length.
 
 A grammar that can read a text in several ways follows each of them, and
 a few kilobytes can then take gigabytes. So one file may take a number
-of steps that its size sets. A file past that is one chunk.
+of steps that its size sets, and a processor time. A file past either is
+one chunk.
 
 Tree-sitter calls Python while it reads, so another thread can run inside
 a parse. Two parses in one parser of the library end the process. So each
@@ -45,6 +46,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from time import thread_time
 from typing import Any
 
 from ish.adapters.parser._limits import Names
@@ -65,6 +67,15 @@ CALLS_PER_BYTE = 0.05
 # of the readings that a grammar still follows, so this is 4 GB at worst.
 # A file of 4.4 MB of ordinary C++ makes 70,017 calls.
 MAX_CALLS = 100_000
+
+# The processor time that all grammars together may take for one file, in
+# seconds. A count of calls does not bound the search for a way out of an
+# error: for text that is no code, its time is the square of the length,
+# with fewer calls than code makes. The slowest file of the public trees
+# takes 0.077 seconds, and generated code that makes `MAX_CALLS` about 1.5.
+# This is the one bound whose answer can depend on the machine. The time is
+# that of the thread, so other programs do not change it.
+MAX_SECONDS = 20
 
 # The bytes that Tree-sitter gets at a time.
 _SLICE = 16 * 1024
@@ -108,12 +119,15 @@ class _Open:
 
 
 class _Allowance:
-    """The calls that every grammar together may make for one file."""
+    """The calls and the time that all grammars together may take for one file."""
 
     def __init__(self) -> None:
         self._calls = 0
-        # The bytes that the grammars before this one read.
+        # The bytes, and the seconds, that the grammars before this one took.
         self._read = 0
+        self._spent = 0.0
+        self._start = 0.0
+        self._cause = "Its grammar takes too many steps to read it"
 
     def parse(self, grammar: Any, data: bytes) -> Any:
         """Return the tree of *data* under *grammar*, or raise `PastBound`."""
@@ -122,19 +136,28 @@ class _Allowance:
         def read(offset: int, _point: Any) -> bytes:
             return data[offset : offset + _SLICE]
 
+        self._start = thread_time()
         try:
             with _signals_held():
                 tree = parser.parse(read, progress_callback=self._stop)
         except ValueError:
-            raise PastBound("Its grammar takes too many steps to read it") from None
+            raise PastBound(self._cause) from None
         self._read += len(data)
+        self._spent += thread_time() - self._start
         return tree
 
     def _stop(self, offset: int, _has_error: bool) -> bool:
         """Count one call, and return True when the parse must stop."""
         self._calls += 1
         most = BASE_CALLS + CALLS_PER_BYTE * (self._read + offset)
-        return self._calls > min(most, MAX_CALLS)
+        if self._calls > min(most, MAX_CALLS):
+            return True
+        if self._spent + thread_time() - self._start > MAX_SECONDS:
+            self._cause = (
+                f"Its grammar takes more than {MAX_SECONDS} seconds to read it"
+            )
+            return True
+        return False
 
 
 @contextmanager
