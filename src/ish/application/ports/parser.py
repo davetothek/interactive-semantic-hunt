@@ -9,6 +9,11 @@ from typing import Protocol, runtime_checkable
 
 from ish.domain.chunk import Chunk
 
+# The most bytes of one file that ish reads. The whole file is in memory
+# while a parser reads it, and a sparse file names more bytes than any
+# machine holds. No file of ten public trees holds 7 MB.
+MAX_FILE_BYTES = 256 * 1024**2
+
 
 class ParseError(Exception):
     """Raise when a source file cannot be parsed.
@@ -47,6 +52,10 @@ class Parser(Protocol):
     take many seconds, such as docling on a PDF. An index run then
     writes the files it parsed before it starts such a parse. A parser
     that does not set ``slow`` is not slow. Read it with ``is_slow()``.
+
+    A parser of text may also offer ``whole(path, source)``, which gives
+    the one chunk of a file that is too large to read, from the start of
+    its text. Call it with ``one_chunk()``.
     """
 
     language: str
@@ -123,3 +132,13 @@ def is_binary(parser: Parser) -> bool:
 def is_slow(parser: Parser) -> bool:
     """Return True when a parse of one file by *parser* can take many seconds."""
     return bool(getattr(parser, "slow", False))
+
+
+def one_chunk(parser: Parser, path: Path, source: str) -> Chunk | None:
+    """Return the one chunk of the file at *path*, or None without one.
+
+    *source* is the start of its text. A parser of bytes has no text to
+    show, so it gives None.
+    """
+    whole = getattr(parser, "whole", None)
+    return None if whole is None or is_binary(parser) else whole(path, source)

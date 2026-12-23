@@ -258,7 +258,7 @@ class CountLimited:
             if self.binary:
                 raise
             log.warning("%s is indexed as one chunk. %s.", path, exc)
-            return [self._whole(path, source)]
+            return [self.whole(path, source)]
         return self._collapse(path, chunks, source)
 
     def parse_bytes(self, path: Path, data: bytes) -> Sequence[Chunk]:
@@ -306,9 +306,9 @@ class CountLimited:
             )
         else:
             return chunks
-        return [self._whole(path, source)]
+        return [self.whole(path, source)]
 
-    def _whole(self, path: Path, source: str) -> Chunk:
+    def whole(self, path: Path, source: str) -> Chunk:
         """Return the one chunk of a file: its name, and the head of its text."""
         text = source[: self._head]
         return Chunk(

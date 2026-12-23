@@ -8,7 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import cast
 
-from ish.application.files import Confined, Files, is_link
+from ish.application.files import Confined, Files, FileTooLarge, is_link
 from ish.application.globs import SourceGlobs, glob_pattern
 from ish.application.ports.parser import (
     BinaryParser,
@@ -17,6 +17,7 @@ from ish.application.ports.parser import (
     ParserUnavailable,
     is_binary,
     is_slow,
+    one_chunk,
 )
 from ish.domain.chunk import Chunk
 from ish.domain.stamp import FileStamp
@@ -320,6 +321,9 @@ class Scan:
                 path, self._walked or path.parent
             )
             source = "" if binary else decode(raw, self._encodings)
+        except FileTooLarge as exc:
+            self._stamp = exc.stamp
+            return self._too_large(path, parser, exc)
         except (OSError, UnicodeDecodeError) as exc:
             self._unreadable.append(path)
             log.info("Cannot read %s: %s", path, exc)
@@ -354,6 +358,38 @@ class Scan:
             log.info("Cannot parse %s: %s: %s", path, type(exc).__name__, exc)
             log.debug("The parser of %s raised", path, exc_info=True)
             return ()
+
+    def _too_large(
+        self, path: Path, parser: Parser, large: FileTooLarge
+    ) -> Sequence[Chunk]:
+        """Return the one chunk of a file that is too large to read, or none.
+
+        The chunk holds the start of the text under the name of the file,
+        so a search still finds it. A file that is not text has none. The
+        file was judged by its size, so the caller stamps it.
+        """
+        head = self._head(large.head)
+        chunk = None if head is None else one_chunk(parser, path, head)
+        if chunk is None:
+            log.warning("%s is not indexed. %s.", path, large)
+            return ()
+        log.warning("%s is indexed as one chunk. %s.", path, large)
+        return [_storable_chunk(chunk)]
+
+    def _head(self, raw: bytes) -> str | None:
+        """Return the text of *raw*, the start of a file, or None.
+
+        The cut can divide a character, of at most four bytes. Try UTF-8
+        with each cut first, because an encoding of one byte a character
+        reads any bytes.
+        """
+        for encodings in ((), self._encodings):
+            for cut in range(4):
+                try:
+                    return decode(raw[: len(raw) - cut], encodings)
+                except UnicodeDecodeError:
+                    continue
+        return None
 
     def parsed_stamp(self) -> FileStamp:
         """Return the stamp to store for the file parsed last.

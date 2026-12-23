@@ -77,6 +77,12 @@ paths:
   found. The read follows a link at the name of the file, as the walk
   does. It enters no link to a directory, because a link can replace a
   directory after the walk.
+- Read no file of more than `MAX_FILE_BYTES`. `read_all()` asks the open
+  file for its size and reads at most one byte past the bound, because a
+  file can grow. `Files` judges a file of a source by its stamp, or by its
+  bytes when the stamp holds no size. `FileTooLarge` is an `OSError`, but
+  the size answers for the file, so a scan stamps it. A text file is then
+  one chunk with the head of its text, through `one_chunk()`.
 - A file that yields no chunks is stamped. A file nobody could read is not.
   `parse_file()` returns an empty sequence for the first and `None` for the
   second.

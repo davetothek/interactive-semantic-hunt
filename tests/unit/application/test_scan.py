@@ -351,6 +351,69 @@ class TestAParserThatFailsInAnyWay:
             scanner.run(tree)
 
 
+class TestAFileThatIsTooLargeToRead:
+    """Verify a file past the bound of a read keeps its name, and stops no run."""
+
+    class Whole(FakeParser):
+        """A parser that gives the one chunk of a file from its head."""
+
+        def whole(self, path: Path, source: str) -> Chunk:
+            return Chunk(path, source, "file", "python", path.name, 1, 1)
+
+    @pytest.fixture(autouse=True)
+    def _small(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("ish.application.files.MAX_FILE_BYTES", 100)
+        monkeypatch.setattr("ish.application.files.HEAD_BYTES", 10)
+
+    def test_it_is_one_chunk_with_the_head_of_its_text(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        (tmp_path / "large.py").write_text("0123456789" * 50)
+        (tmp_path / "small.py").write_text("x = 1\n")
+        parser = self.Whole()
+        chunks = Scan(parsers=[parser]).run(tmp_path)
+        assert [(c.symbol, c.text) for c in chunks] == [
+            ("large.py", "0123456789"),
+            (None, "x = 1\n"),
+        ]
+        assert [path.name for path, _ in parser.calls] == ["small.py"]
+        printed = capsys.readouterr().err
+        assert "large.py is indexed as one chunk. The file holds 500 bytes" in printed
+        assert "skipped" not in printed
+
+    @pytest.mark.parametrize("lead", range(4))
+    def test_a_cut_inside_a_character_leaves_the_text_before_it(
+        self, tmp_path: Path, lead: int
+    ) -> None:
+        text = "a" * lead + "\U0001f600" * 50
+        (tmp_path / "large.py").write_text(text, encoding="utf-8")
+        scan = Scan(parsers=[self.Whole()], encodings=("latin-1",))
+        (chunk,) = scan.run(tmp_path)
+        assert chunk.text == text[: lead + (10 - lead) // 4]
+
+    def test_a_text_in_another_encoding_is_read_in_it(self, tmp_path: Path) -> None:
+        (tmp_path / "large.py").write_bytes("é".encode("latin-1") * 200)
+        scan = Scan(parsers=[self.Whole()], encodings=("latin-1",))
+        (chunk,) = scan.run(tmp_path)
+        assert chunk.text == "é" * 10
+
+    @pytest.mark.parametrize("data", [b"x" * 101, b"\xff" * 101])
+    def test_a_file_with_no_text_to_show_is_named_with_its_size(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], data: bytes
+    ) -> None:
+        (tmp_path / "large.py").write_bytes(data)
+        parser = FakeParser() if data.startswith(b"x") else self.Whole()
+        assert Scan(parsers=[parser]).run(tmp_path) == []
+        assert "large.py is not indexed. The file holds 101" in capsys.readouterr().err
+
+    def test_it_is_stamped(self, tmp_path: Path) -> None:
+        target = tmp_path / "large.py"
+        target.write_text("x" * 101)
+        scan = Scan(parsers=[self.Whole()])
+        assert scan.parse_file(target) != ()
+        assert scan.parsed_stamp() == scan.stamps([target])[target]
+
+
 class TestHalvesOfACharacter:
     """A title with an emoji ended the index run of its whole tree.
 

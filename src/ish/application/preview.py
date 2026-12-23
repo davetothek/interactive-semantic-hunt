@@ -18,7 +18,7 @@ from itertools import islice
 from pathlib import Path
 from typing import BinaryIO
 
-from ish.application.files import Files
+from ish.application.files import Files, read_all
 from ish.domain.chunk import Chunk
 from ish.domain.text import decode, split_lines
 
@@ -239,8 +239,8 @@ def read_heads(
         with (files or Files()).open(path) as handle:
             start = handle.read(LINE_END_PROBE_BYTES)
             if start.startswith(WIDE_MARKS) or _lone_cr(start):
-                whole = start + handle.read()
-                return _heads_of_text(decode(whole, encodings), heads)
+                handle.seek(0)
+                return _heads_of_text(decode(read_all(handle), encodings), heads)
             handle.seek(0)
             raw = _raw_heads(handle, heads)
     except (OSError, UnicodeDecodeError):

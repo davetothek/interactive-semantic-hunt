@@ -272,6 +272,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   files at a time. A tree of 870 MB took 1.8 GB of memory, and takes
   190 MB. A tree of generated files with one long line each could stop the
   run at 7 MB.
+- A file of more than 256 MB, such as a sparse file of 20 GB, no longer
+  stops an index run. ish indexes the start of a text file as one chunk,
+  leaves any other file out, and names the file and its size.
 - A tree with more than about 1,000 nested directories no longer stops an
   index run. On Python 3.12 and 3.13, neither does a directory that lists
   its names and lets nobody enter.

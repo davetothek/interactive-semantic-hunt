@@ -696,6 +696,11 @@ something broke. This is that record, so a rule is never argued from taste.
   characters, so such a tree still embeds in one batch. Hence
   `BATCH_CHARS`.
 
+- A sparse JSON file of 20 GB, which takes no space on the disk, ended an
+  index run with a MemoryError in 0.03 s. One of 1 GB took 2,080 MB and
+  gave no chunk. With the size asked of the open file before the read:
+  one chunk each, in 0.02 s and 31 MB. The largest file of ten public
+  trees holds 6.2 MB. Hence `MAX_FILE_BYTES`.
 - One file that no encoding decodes held the new chunking stamp back, so
   each refresh read every file again. A tree of 3,318 files, 27 of them
   not in UTF-8, 13,075 chunks: a refresh of 30 s wrote about 480 MB, and

@@ -343,6 +343,19 @@ class TestRows:
         assert row_pieces("h", [], 10) == []
 
 
+class TestReadFile:
+    """Verify a parser that opens its file itself reads no more than the scan."""
+
+    def test_a_file_past_the_bound_fails(self, tmp_path: Path, monkeypatch) -> None:
+        monkeypatch.setattr(_ooxml, "MAX_FILE_BYTES", 10)
+        target = tmp_path / "a.docx"
+        target.write_bytes(b"x" * 10)
+        assert read_file(target) == b"x" * 10
+        target.write_bytes(b"x" * 11)
+        with pytest.raises(ParseError, match="more than 10 bytes"):
+            read_file(target)
+
+
 class TestRendering:
     """Verify each chunk takes the next lines of the text a parser writes."""
 

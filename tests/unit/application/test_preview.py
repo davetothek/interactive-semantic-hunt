@@ -170,6 +170,14 @@ class TestReadHeads:
             "def a():\n",
         ]
 
+    def test_a_file_too_large_to_decode_whole_gives_none(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        target = tmp_path / "a.py"
+        target.write_bytes(b"def a():\r    pass\r")
+        monkeypatch.setattr("ish.application.files.MAX_FILE_BYTES", 10)
+        assert read_heads(target, [(1, 1)]) == [None]
+
     def test_a_long_line_ends_its_head(self, tmp_path: Path) -> None:
         from ish.application.preview import HEAD_LINE_BYTES
 

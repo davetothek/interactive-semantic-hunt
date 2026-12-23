@@ -534,6 +534,10 @@ one chunk under its own name, and the run says so once. A file that large is
 generated: the largest hand-written file measured split into 374 pieces, the
 register map into 32,768. Raise the limit for a tree that is different.
 
+ish reads no file of more than 256 MB. A text file of that size is one
+chunk under its own name, with the start of its text. Any other file is left
+out. The run names the file and its size.
+
 ish reads a source file as UTF-8. A file that starts with a UTF-16 or
 UTF-32 byte order mark is read in that encoding. A file of another
 encoding is skipped, and the run says so, until `encodings` names it.

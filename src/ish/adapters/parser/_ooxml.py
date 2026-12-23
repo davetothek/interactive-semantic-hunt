@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import IO, Literal
 from xml.etree import ElementTree
 
-from ish.application.ports.parser import ParseError
+from ish.application.ports.parser import MAX_FILE_BYTES, ParseError
 from ish.domain.chunk import Chunk
 from ish.domain.location import Location
 
@@ -104,9 +104,13 @@ OFFICE_DOCUMENT = "/officeDocument"
 def read_file(path: Path) -> bytes:
     """Return the bytes of *path*, or raise ``ParseError``."""
     try:
-        return path.read_bytes()
+        with path.open("rb") as handle:
+            data = handle.read(MAX_FILE_BYTES + 1)
     except OSError as exc:
         raise ParseError(f"Cannot read {path}: {exc}") from exc
+    if len(data) > MAX_FILE_BYTES:
+        raise ParseError(f"{path} holds more than {MAX_FILE_BYTES:,} bytes")
+    return data
 
 
 class Package(zipfile.ZipFile):

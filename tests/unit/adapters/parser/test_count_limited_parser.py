@@ -8,7 +8,7 @@ import pytest
 
 from ish.adapters.parser import _lines
 from ish.adapters.parser._limits import DEFAULT_MAX_CHUNKS, CountLimited
-from ish.application.ports.parser import ParseError, PastBound
+from ish.application.ports.parser import ParseError, PastBound, one_chunk
 from ish.domain.chunk import Chunk
 
 
@@ -207,6 +207,15 @@ class TestAFileThatIsNotText:
     def test_the_wrapper_reads_bytes_when_its_parser_does(self) -> None:
         assert CountLimited(Binary()).binary is True
         assert CountLimited(Fake()).binary is False
+
+    def test_only_a_text_has_one_chunk_to_give(self) -> None:
+        """A file too large to read has the head of a text, or nothing."""
+        path = Path("large.x")
+        chunk = one_chunk(CountLimited(Fake(), head=3), path, "a\nb\nc\n")
+        assert chunk is not None
+        assert (chunk.kind, chunk.symbol, chunk.text) == ("file", "large.x", "a\nb")
+        assert one_chunk(CountLimited(Binary()), path, "a\n") is None
+        assert one_chunk(Fake(), path, "a\n") is None
 
     def test_a_binary_file_within_the_limit_is_untouched(self) -> None:
         data = b"line 1\nline 2\n"
