@@ -190,8 +190,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   when its mode is one that git does not write.
 - A page of another site in the browser could read and use an open window
   of `ish gui`. The window now answers its own address alone, as
-  `127.0.0.1` or as `localhost`, and refuses any other page. An SSH tunnel
-  to the window needs the same port at both ends.
+  `127.0.0.1` or as `localhost`, and refuses any other page. A link to the
+  window in another page does not open it, but the address does. An SSH
+  tunnel to the window needs the same port at both ends.
 
 ### Fixed
 

@@ -4068,7 +4068,7 @@ class TestRun:
         app.run(FakeSession(), config_path=tmp_path / "c.toml", native=False)
         socket = "/_nicegui_ws/socket.io/"
 
-        async def status(path: str, host: str) -> int:
+        async def status(path: str, host: str, site: str = "none") -> int:
             sent: list[Any] = []
 
             async def send(message: Any) -> None:
@@ -4084,7 +4084,10 @@ class TestRun:
                 "raw_path": path.encode(),
                 "root_path": "",
                 "query_string": b"EIO=4&transport=polling",
-                "headers": [(b"host", host.encode())],
+                "headers": [
+                    (b"host", host.encode()),
+                    (b"sec-fetch-site", site.encode()),
+                ],
                 "server": ("127.0.0.1", 8123),
                 "client": ("127.0.0.1", 50000),
                 "scheme": "http",
@@ -4096,6 +4099,7 @@ class TestRun:
         assert asyncio.run(status(socket, "127.0.0.1:8123")) == 200
         assert asyncio.run(status(socket, "other.example:8123")) == 403
         assert asyncio.run(status("/", "other.example:8123")) == 403
+        assert asyncio.run(status("/", "127.0.0.1:8123", "cross-site")) == 403
 
     def test_the_window_listens_on_the_loopback_address(
         self, tmp_path: Path, monkeypatch

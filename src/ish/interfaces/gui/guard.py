@@ -1,14 +1,21 @@
 """Keep the server of ``ish gui`` to its own window.
 
 The loopback address keeps other machines out, but not the pages that a
-browser of this machine shows. A browser names the page that asks in two
-headers. ``Host`` is the address the page used to reach the server.
-``Origin`` is the page that sent the request, when the browser sends it.
-NiceGUI accepts each value of both, for its pages and for its socket.
+browser of this machine shows. A browser tells what asks in three
+headers. ``Host`` is the address that the request uses to reach the
+server. ``Origin`` is the page that sent the request, which a browser
+leaves out of most requests with GET. ``Sec-Fetch-Site`` tells whether
+that page is of the same server. NiceGUI accepts each value of each, for
+its pages and for its socket.
 """
 
 from collections.abc import Iterable
 from typing import Any
+
+# The relations of a request that the window or the person sends: from a
+# page of the same server, and from no page. A page on another port of this
+# machine is ``same-site``, so that value is not one of them.
+_OWN_SITES = (b"same-origin", b"none")
 
 
 class OwnWindowOnly:
@@ -43,9 +50,16 @@ class OwnWindowOnly:
         """Return True when *headers* name this window and no other page.
 
         A browser sends no ``Origin`` when the person opens the address,
-        so a request with none passes.
+        so a request with none passes. A program that is no browser, or an
+        old one, sends no ``Sec-Fetch-Site``, so that passes too.
         """
         named = [(name.lower(), value.lower()) for name, value in headers]
         hosts = [value for name, value in named if name == b"host"]
         origins = {value for name, value in named if name == b"origin"}
-        return len(hosts) == 1 and hosts[0] in self.hosts and origins <= self.origins
+        sites = [value for name, value in named if name == b"sec-fetch-site"]
+        return (
+            len(hosts) == 1
+            and hosts[0] in self.hosts
+            and origins <= self.origins
+            and (not sites or (len(sites) == 1 and sites[0] in _OWN_SITES))
+        )

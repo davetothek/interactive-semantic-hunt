@@ -51,6 +51,10 @@ class TestAnotherPageReachesNothing:
                 [("Host", LOCALHOST.upper()), ("Origin", f"HTTP://{LOCALHOST}")],
                 id="upper-case",
             ),
+            pytest.param([("host", OWN), ("sec-fetch-site", "none")], id="typed"),
+            pytest.param(
+                [("host", OWN), ("Sec-Fetch-Site", "same-origin")], id="same-origin"
+            ),
         ],
     )
     def test_the_window_passes(self, kind: str, headers) -> None:
@@ -84,6 +88,30 @@ class TestAnotherPageReachesNothing:
                     ("origin", "https://other.example"),
                 ],
                 id="two-origins",
+            ),
+            # An image or a frame of another page sends no Origin.
+            pytest.param(
+                [("host", OWN), ("sec-fetch-site", "cross-site")], id="cross-site"
+            ),
+            pytest.param(
+                [("host", OWN), ("sec-fetch-site", "same-site")], id="same-site"
+            ),
+            pytest.param([("host", OWN), ("sec-fetch-site", "")], id="empty-site"),
+            pytest.param(
+                [
+                    ("host", OWN),
+                    ("origin", f"http://{OWN}"),
+                    ("sec-fetch-site", "cross-site"),
+                ],
+                id="cross-site-own-origin",
+            ),
+            pytest.param(
+                [
+                    ("host", OWN),
+                    ("sec-fetch-site", "none"),
+                    ("sec-fetch-site", "none"),
+                ],
+                id="two-sites",
             ),
         ],
     )
