@@ -4,14 +4,30 @@ Satisfy the ``Parser`` port defined in ``ish.application.ports.parser``.
 """
 
 import ast
+import re
 import warnings
 from collections.abc import Sequence
+from itertools import islice
 from pathlib import Path
 
 from ish.adapters.parser._limits import Names
 from ish.adapters.parser._lines import Lines
 from ish.application.ports.parser import ParseError, PastBound
 from ish.domain.chunk import Chunk
+
+# How many words, signs, and line ends of one source ``ast`` reads. Its
+# tree takes up to about 1 KB for each. Of 5,889 files of public trees and
+# installed packages, the most is 199,156.
+MAX_TOKENS = 1_000_000
+
+_TOKEN = re.compile(r"\w+|[^\w\s]|\n")
+
+
+def _has_more_tokens(source: str, most: int) -> bool:
+    """Return True when *source* has more than *most* tokens."""
+    if len(source) <= most:
+        return False
+    return next(islice(_TOKEN.finditer(source), most, None), None) is not None
 
 
 class PythonParser:
@@ -24,9 +40,13 @@ class PythonParser:
         """Parse *source* and return chunks for every recognized definition.
 
         Raise ``ParseError`` when *source* cannot be parsed, and
-        ``PastBound`` when it nests too deep. The caller decides how to
-        report the failure.
+        ``PastBound`` when it nests too deep or has more than
+        ``MAX_TOKENS``. The caller decides how to report the failure.
         """
+        if _has_more_tokens(source, MAX_TOKENS):
+            raise PastBound(
+                f"The source has more than {MAX_TOKENS:,} words, signs, and lines"
+            )
         try:
             # A SyntaxWarning in the parsed file is for its author, not
             # for the person who indexes it.

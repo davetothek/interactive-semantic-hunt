@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from ish.adapters.parser import _lines
+from ish.adapters.parser import _limits, _lines
 from ish.adapters.parser._limits import DEFAULT_MAX_CHUNKS, CountLimited
 from ish.application.ports.parser import ParseError, PastBound, one_chunk
 from ish.domain.chunk import Chunk
@@ -238,6 +238,30 @@ class Costly(Fake):
 
     def parse_bytes(self, path, data):
         return self.parse(path, "")
+
+
+class TestATextTooLongToParse:
+    """Verify that no parser reads a text past ``MAX_SOURCE_CHARS``.
+
+    A parser takes many times the memory of its text.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _short(self, monkeypatch) -> None:
+        monkeypatch.setattr(_limits, "MAX_SOURCE_CHARS", 8)
+
+    def test_one_chunk_stands_for_the_file(self, caplog) -> None:
+        unasked = Costly()
+        unasked.error = AssertionError
+        with caplog.at_level(logging.WARNING):
+            (chunk,) = CountLimited(unasked, head=3).parse(PATH, "one\ntwo\n\n")
+        assert (chunk.kind, chunk.symbol, chunk.text) == ("file", PATH.name, "one")
+        (record,) = caplog.records
+        assert "9 characters" in record.message
+
+    def test_a_text_at_the_bound_is_parsed(self) -> None:
+        chunks = CountLimited(Fake()).parse(PATH, "one\ntwo\n")
+        assert len(chunks) == 2
 
 
 class TestATextPastABoundKeepsItsName:

@@ -46,6 +46,11 @@ LONGEST_NAME = 2_000
 # files of eight public trees, the most is 65,126 characters.
 MAX_NAME_CHARS = 64 * 1024 * 1024
 
+# How many characters of one text a parser reads. A parser takes many times
+# the memory of its text, about 100 bytes for each character of a text of
+# empty lines. The longest text in ten public trees has 3.4 million.
+MAX_SOURCE_CHARS = 16 * 1024 * 1024
+
 
 def short_name(name: str) -> str:
     """Return *name* cut to ``LONGEST_NAME`` characters, with a mark at a cut."""
@@ -228,7 +233,8 @@ class CountLimited:
     ``most_text()``. The definitions on one line share the text of that
     line, but an index run keeps a copy of it under each name.
 
-    Do the same for a text that its parser stops at a bound of its own,
+    Do the same for a text of more than ``MAX_SOURCE_CHARS``, with no
+    parse, and for a text that its parser stops at a bound of its own,
     which ``PastBound`` reports.
     """
 
@@ -253,6 +259,11 @@ class CountLimited:
     def parse(self, path: Path, source: str) -> Sequence[Chunk]:
         """Parse, and collapse a file that yields more than the limit."""
         try:
+            if len(source) > MAX_SOURCE_CHARS:
+                raise PastBound(
+                    f"The text has {len(source):,} characters, and a parser "
+                    f"reads at most {MAX_SOURCE_CHARS:,}"
+                )
             chunks = self._inner.parse(path, source)
         except PastBound as exc:
             if self.binary:

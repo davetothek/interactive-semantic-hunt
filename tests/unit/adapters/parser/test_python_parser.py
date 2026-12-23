@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from ish.adapters.parser import python
 from ish.adapters.parser.python import PythonParser
 from ish.application.ports.parser import ParseError, PastBound
 
@@ -240,6 +241,35 @@ class TestSourceThatNestsTooDeep:
         with pytest.raises(PastBound, match="Python cannot parse") as raised:
             parser.parse(DUMMY_PATH, source)
         assert isinstance(raised.value.__cause__, error)
+
+
+class TestSourceOfManyShortStatements:
+    """``ast`` takes about 1 KB of memory for each word and sign.
+
+    A source of short statements takes a thousand times its own size.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _few(self, monkeypatch) -> None:
+        monkeypatch.setattr(python, "MAX_TOKENS", 20)
+
+    @pytest.mark.parametrize("statement", ["x\n", "x;", "[],"])
+    def test_it_stops_before_the_parse(
+        self, parser: PythonParser, monkeypatch, statement: str
+    ) -> None:
+        monkeypatch.setattr(python.ast, "parse", None)
+        with pytest.raises(PastBound, match="more than 20 words"):
+            parser.parse(DUMMY_PATH, statement * 21)
+
+    def test_a_source_at_the_bound_is_parsed(self, parser: PythonParser) -> None:
+        source = "x\n" * 7 + "def f(): x"
+        (chunk,) = parser.parse(DUMMY_PATH, source)
+        assert chunk.symbol == "f"
+
+    def test_a_long_text_of_few_words_is_parsed(self, parser: PythonParser) -> None:
+        source = f"def f():\n    return '{'word' * 100}'\n"
+        (chunk,) = parser.parse(DUMMY_PATH, source)
+        assert chunk.symbol == "f"
 
 
 class TestParsedFileWarningsStayQuiet:

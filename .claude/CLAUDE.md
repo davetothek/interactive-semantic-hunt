@@ -316,6 +316,14 @@ something broke. This is that record, so a rule is never argued from taste.
 - One generated JSON register map of 26.3 MB produced 32,768 chunks in 76 s.
   One index run logged 12,795 warnings for values that could not be divided,
   which is why the parser now reports once per file.
+- A parser takes many times the memory of its text. A Python file of
+  0.5 MB in lines of one letter took 488 MB in `ast`, and one of 4 MB
+  passed 3.8 GB. A Markdown or C++ file of 64 MB of empty lines passed
+  3.7 GB. With at most 1,000,000 words and signs for `ast`, and at most
+  16 Mi characters for any parser: one chunk each, and at most 1,640 MB
+  for a text of 16 MB. The longest text in ten public trees has 3.4
+  million characters, and the longest Python file of 5,889 has 199,156
+  words and signs. Hence `MAX_SOURCE_CHARS` and `MAX_TOKENS`.
 - A YAML file of 1.1 KB, ten levels of nine aliases each, did not finish
   in 60 s, and the same with merge keys did not in 40 s. Both stop in
   0.01 s once the aliases are counted, each value once. Of 1,979 YAML and

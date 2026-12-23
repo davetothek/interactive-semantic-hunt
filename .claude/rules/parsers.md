@@ -44,6 +44,9 @@ The `add-language` skill walks through it.
   `CountLimited` then indexes a text file as one `file` chunk with the name
   of the file, and warns with the cause. A file of Office or PDF stays a
   `ParseError`. Raise a plain `ParseError` for a text that is broken.
+- `CountLimited` hands no text of more than `MAX_SOURCE_CHARS` to a parser.
+  A parser whose library takes more than about 100 bytes for a character
+  counts what it reads first, as `python.py` does with `MAX_TOKENS`.
 - Join the name of a chunk through one `Names` a file. A name holds the
   names above it, so `Names` cuts each at `LONGEST_NAME` and stops the
   file at `MAX_NAME_CHARS`. Pass a title that a place holds through

@@ -275,6 +275,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - A file of more than 256 MB, such as a sparse file of 20 GB, no longer
   stops an index run. ish indexes the start of a text file as one chunk,
   leaves any other file out, and names the file and its size.
+- A text file of more than 16 million characters, or a Python file of more
+  than a million words and signs, no longer takes gigabytes of memory. ish
+  indexes the start of it as one chunk, and names the cause.
 - A tree with more than about 1,000 nested directories no longer stops an
   index run. On Python 3.12 and 3.13, neither does a directory that lists
   its names and lets nobody enter.
