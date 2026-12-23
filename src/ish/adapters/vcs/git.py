@@ -59,9 +59,10 @@ def _ask(root: Path, *arguments: str) -> str | None:
         return None
 
 
-def _run(root: Path, *arguments: str) -> str | None:
+def _run(root: Path, *arguments: str, text: str | None = None) -> str | None:
     """Return what git prints for *arguments* in *root*, or None without git.
 
+    git reads *text* from its standard input.
     Raise ``_Failed`` when git starts and gives no answer. Every question
     about a tree goes through here, so no program that the config of the
     repository names starts.
@@ -73,6 +74,7 @@ def _run(root: Path, *arguments: str) -> str | None:
             text=True,
             timeout=TIMEOUT_SECONDS,
             check=False,
+            input=text,
             env={**os.environ, **_ENVIRONMENT},
         )
     except OSError as exc:
@@ -116,6 +118,31 @@ def repository_of(root: Path) -> Repository | None:
     if not common.is_absolute():
         common = root / common
     return Repository(common_dir=common.resolve(), checkout=Path(lines[1]).resolve())
+
+
+def _require_rules(checkout: Path, entries: list[str]) -> None:
+    """Raise ``_Failed`` when git lists *entries* without a rule it lacks.
+
+    git reads a ``.gitignore`` that is not checked out from its objects. A
+    partial clone can lack the object. One git then fails, and another one
+    applies no rule of it and reports no error. The tag ``S`` marks such a
+    ``.gitignore``. The tag ``?`` marks a new file that no rule ignores, and
+    without one the listing holds no file that the rule ignores.
+    """
+    names = [
+        entry[2:]
+        for entry in entries
+        if entry.startswith("S ")
+        and entry[2:].rpartition("/")[2] == ".gitignore"
+        and (checkout / entry[2:]).parent.is_dir()
+    ]
+    if not names or not any(entry.startswith("? ") for entry in entries):
+        return
+    asked = "".join(f":0:{name}\n" for name in names)
+    answer = _run(checkout, "cat-file", "--batch-check", text=asked)
+    # git reads one name a line, so it cannot answer for a name of two lines.
+    if not answer or " missing\n" in answer or asked.count("\n") > len(names):
+        raise _Failed("it lacks the rules of a '.gitignore' that is not checked out")
 
 
 def _report(checkout: Path, failure: _Failed) -> None:
@@ -199,24 +226,35 @@ class GitVisibleFiles:
         # Tracked files plus untracked files that no ignore rule covers.
         # --full-name reports every path from the repository root, so a
         # scan of a subdirectory still resolves against the same base.
+        # The rules above a subdirectory apply in it, so name them too.
+        above = [
+            (directory / ".gitignore").relative_to(self._repo).as_posix()
+            for directory in self._root.resolve().parents
+            if directory.is_relative_to(self._repo)
+        ]
         try:
             listing = _run(
                 self._root,
                 "ls-files",
+                "-t",
                 "--cached",
                 "--others",
                 "--exclude-standard",
                 "--full-name",
                 "-z",
+                "--",
+                ".",
+                *(f":(top,literal){name}" for name in above),
             )
+            if listing is None:
+                return None
+            entries = listing.split("\0")[:-1]
+            _require_rules(self._repo, entries)
         except _Failed as exc:
             _report(self._repo, exc)
             return None
-        if listing is None:
-            return None
 
-        self._visible = {
-            (self._repo / name).resolve() for name in listing.split("\0") if name
-        }
+        # Each entry is a tag of one letter, a space, and the name.
+        self._visible = {(self._repo / entry[2:]).resolve() for entry in entries}
         log.debug("git reports %d visible files in %s", len(self._visible), self._repo)
         return self._visible

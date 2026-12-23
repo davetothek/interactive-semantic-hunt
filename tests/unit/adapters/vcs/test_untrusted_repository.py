@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 
+from ish import programs
 from ish.adapters.vcs import git as adapter
 from ish.adapters.vcs.git import GitVisibleFiles, Repository, repository_of
 
@@ -279,7 +280,9 @@ class TestAListingThatFailsIsReported:
     """A listing with no fetch can fail, and ish then ignores nothing.
 
     In a sparse checkout, git reads the ignore rules of a directory from
-    a blob, and a partial clone can lack that blob.
+    a blob, and a partial clone can lack that blob. One git then fails.
+    Another one applies no rule of the blob, lists the files that the rule
+    ignores, and reports no error.
     """
 
     @pytest.fixture(autouse=True)
@@ -336,6 +339,134 @@ class TestAListingThatFailsIsReported:
         assert "files that git ignores" in warning
         assert "git status" in warning
         assert "'exclude'" in warning
+
+    @staticmethod
+    def _answer(monkeypatch, listing: str | None = None) -> list[str]:
+        """Record each question to git, and give *listing* for the files."""
+        asked: list[str] = []
+        real = programs.run
+
+        def run(words, **options):
+            asked.append(next(w for w in words if w in ("ls-files", "cat-file")))
+            if asked[-1] == "ls-files" and listing is not None:
+                return subprocess.CompletedProcess(words, 0, listing, "")
+            return real(words, **options)
+
+        monkeypatch.setattr(programs, "run", run)
+        return asked
+
+    def test_a_listing_without_the_rules_is_reported(
+        self, repo: Path, monkeypatch, caplog
+    ) -> None:
+        """git 2.56 gives this listing, with no error."""
+        listing = "? notes.log\0S .gitignore\0H app.py\0S sub/deep.py\0"
+        asked = self._answer(monkeypatch, listing)
+        visible = GitVisibleFiles(repo, checkout=repo)
+        assert visible.ignores(repo / "notes.log") is False
+        assert visible.ignores(repo / "absent.py") is False
+        assert asked == ["ls-files", "cat-file"]
+        (warning,) = self._warnings(caplog)
+        assert str(repo) in warning
+        assert "files that git ignores" in warning
+        assert "git status" in warning
+
+    @pytest.mark.parametrize("root", ["", "sub"])
+    def test_rules_that_are_lost_are_reported(
+        self, repo: Path, root: str, monkeypatch, caplog
+    ) -> None:
+        """Without a remote to ask, each git lists the files with no error."""
+        git(repo, "sparse-checkout", "set", "--no-cone", "/app.py", "/sub/")
+        git(repo, "config", "--unset", "remote.origin.promisor")
+        git(repo, "config", "--unset", "remote.origin.partialCloneFilter")
+        (repo / "sub" / "deep.log").write_text("noise\n")
+        asked = self._answer(monkeypatch)
+        visible = GitVisibleFiles(repo / root, checkout=repo.resolve())
+        assert visible.ignores(repo / "sub" / "deep.log") is False
+        assert asked == ["ls-files", "cat-file"]
+        (warning,) = self._warnings(caplog)
+        assert "a '.gitignore' that is not checked out" in warning
+
+    def test_a_clone_that_lacks_other_files_is_silent(
+        self, repo: Path, monkeypatch, caplog
+    ) -> None:
+        """Each sparse partial clone lacks files, and only rules count."""
+        git(repo, "sparse-checkout", "set", "--no-cone", "/.gitignore", "/sub/")
+        asked = self._answer(monkeypatch)
+        (repo / "new.py").write_text("pass\n")
+        visible = GitVisibleFiles(repo, checkout=repo.resolve())
+        assert visible.ignores(repo / "notes.log") is True
+        assert visible.ignores(repo / "new.py") is False
+        assert asked == ["ls-files"]
+        assert self._warnings(caplog) == []
+
+    def test_no_answer_about_the_rules_is_reported(
+        self, repo: Path, monkeypatch, caplog
+    ) -> None:
+        def run(words, **options):
+            if "cat-file" in words:
+                raise FileNotFoundError("git")
+            return subprocess.CompletedProcess(words, 0, "? a.log\0S .gitignore\0", "")
+
+        monkeypatch.setattr(programs, "run", run)
+        visible = GitVisibleFiles(repo, checkout=repo)
+        assert visible.ignores(repo / "absent.py") is False
+        assert len(self._warnings(caplog)) == 1
+
+    def test_a_checkout_with_no_new_file_is_silent(
+        self, repo: Path, monkeypatch, caplog
+    ) -> None:
+        """An absent rule changes nothing where each file is tracked."""
+        (repo / "notes.log").unlink()
+        asked = self._answer(monkeypatch)
+        visible = GitVisibleFiles(repo, checkout=repo.resolve())
+        assert visible.ignores(repo / "app.py") is False
+        assert asked == ["ls-files"]
+        assert self._warnings(caplog) == []
+
+    def test_a_sparse_checkout_with_its_rules_is_silent(
+        self, tmp_path: Path, monkeypatch, caplog
+    ) -> None:
+        root = committed(tmp_path / "whole")
+        git(root, "sparse-checkout", "set", "--no-cone", "/app.py")
+        assert not (root / ".gitignore").exists()
+        (root / "notes.log").write_text("noise\n")
+        (root / "new.py").write_text("pass\n")
+        asked = self._answer(monkeypatch)
+        visible = GitVisibleFiles(root, checkout=root.resolve())
+        assert visible.ignores(root / "notes.log") is True
+        assert visible.ignores(root / "new.py") is False
+        assert visible.ignores(root / "app.py") is False
+        assert asked == ["ls-files", "cat-file"]
+        assert self._warnings(caplog) == []
+
+    def test_rules_of_an_absent_directory_are_not_asked_for(
+        self, tmp_path: Path, monkeypatch, caplog
+    ) -> None:
+        root = committed(tmp_path / "whole")
+        (root / "sub" / ".gitignore").write_text("*.tmp\n")
+        git(root, "add", ".")
+        git(root, "commit", "-qm", "second")
+        git(root, "sparse-checkout", "set", "--no-cone", "/*", "!/sub/")
+        (root / "new.py").write_text("pass\n")
+        asked = self._answer(monkeypatch)
+        visible = GitVisibleFiles(root, checkout=root.resolve())
+        assert visible.ignores(root / "new.py") is False
+        assert asked == ["ls-files"]
+        assert self._warnings(caplog) == []
+
+    def test_a_line_break_in_a_name_hides_no_absent_rule(
+        self, tmp_path: Path, monkeypatch, caplog
+    ) -> None:
+        """git reads the name as two questions, and it has an answer to each."""
+        root = committed(tmp_path / "whole")
+        (root / "sub" / ".gitignore").write_text("*.tmp\n")
+        git(root, "add", ".")
+        git(root, "commit", "-qm", "second")
+        (root / "app.py\nHEAD:sub").mkdir()
+        self._answer(monkeypatch, "? a.py\0S app.py\nHEAD:sub/.gitignore\0")
+        visible = GitVisibleFiles(root, checkout=root.resolve())
+        assert visible.ignores(root / "absent.py") is False
+        assert len(self._warnings(caplog)) == 1
 
     def test_the_advice_is_true_for_each_failure(
         self, tmp_path: Path, monkeypatch, caplog
