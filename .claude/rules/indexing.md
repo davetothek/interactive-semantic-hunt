@@ -46,6 +46,8 @@ paths:
   `application/stored.py`. Over HTTP, the gate decides.
 - Ask git what it ignores through the `vcs` adapter. Do not reimplement
   ignore rules. Outside a repository, or without git, ignore nothing.
+  Read a name that git prints with the encoding of file names of Python.
+  So a name that is not UTF-8 stops no run.
   `unignore` lets a path git ignores in anyway, anchored like `include`.
   `exclude` still beats it.
 - A query-scope filter (`lang`, `under`, `type`) never reaches

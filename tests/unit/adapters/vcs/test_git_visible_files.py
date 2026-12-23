@@ -1,5 +1,6 @@
 """Test the git-aware file filter."""
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -48,6 +49,19 @@ class TestInsideARepository:
         """A file just written must be indexed before it is committed."""
         (repo / "fresh.py").write_text("pass\n")
         assert GitVisibleFiles(repo).ignores(repo / "fresh.py") is False
+
+    def test_a_name_that_is_not_utf_8_hides_no_file(self, repo: Path) -> None:
+        """git prints the bytes of a name, and one bad name stops no listing."""
+        odd = repo / os.fsdecode(b"caf\xe9.py")
+        subprocess.run(
+            ["git", "-C", str(repo), "update-index", "-z", "--index-info"],
+            input=b"100644 " + b"1" * 40 + b"\tcaf\xe9.py\0",
+            check=True,
+        )
+        visible = GitVisibleFiles(repo)
+        assert visible.ignores(odd) is False
+        assert visible.ignores(repo / "app.py") is False
+        assert visible.ignores(repo / "notes.log") is True
 
     def test_nested_gitignore_is_honored(self, repo: Path) -> None:
         """Reimplementing the rules would miss this; git does not."""
