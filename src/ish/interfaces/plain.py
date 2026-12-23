@@ -27,6 +27,8 @@ def plain_line(text: str) -> str:
     """Return *text* on one line, without control characters.
 
     Use it for a name, a path, or a heading. A newline in a file name
-    then starts no line that reads as a line of ish.
+    then starts no line that reads as a line of ish. Each line break is
+    one space, so the words on its two sides stay apart.
     """
-    return plain(text).replace("\n", " ")
+    joined = text.replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
+    return plain(joined)
