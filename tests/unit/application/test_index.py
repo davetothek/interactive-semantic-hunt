@@ -1388,10 +1388,10 @@ class Blockable(Files):
         self.name = name
         self.blocked = False
 
-    def read_stamped(self, path: Path, top: Path) -> tuple[bytes, FileStamp]:
+    def read_stamped(self, path: Path, *rest) -> tuple[bytes, FileStamp]:
         if self.blocked and path.name == self.name:
             raise PermissionError(13, "Permission denied", str(path))
-        return super().read_stamped(path, top)
+        return super().read_stamped(path, *rest)
 
 
 class TestAFileNobodyCanReadDoesNotHoldTheStamp:

@@ -277,9 +277,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   files at a time. A tree of 870 MB took 1.8 GB of memory, and takes
   190 MB. A tree of generated files with one long line each could stop the
   run at 7 MB.
-- A file of more than 256 MB, such as a sparse file of 20 GB, no longer
-  stops an index run. ish indexes the start of a text file as one chunk,
-  leaves any other file out, and names the file and its size.
+- A text file of more than 64 MB, or an Office or PDF file of more than
+  256 MB, no longer stops an index run. ish indexes the start of the text
+  file as one chunk, leaves the other file out, and names the file and its
+  size.
 - A text file of more than 16 million characters, or a Python file of more
   than a million words and signs, no longer takes gigabytes of memory. ish
   indexes the start of it as one chunk, and names the cause.

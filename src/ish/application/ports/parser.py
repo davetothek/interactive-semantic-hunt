@@ -14,6 +14,13 @@ from ish.domain.chunk import Chunk
 # machine holds. No file of ten public trees holds 7 MB.
 MAX_FILE_BYTES = 256 * 1024**2
 
+# The most bytes of one text file that a parser reads. UTF-8 and UTF-16
+# write a character in at most four bytes, so a larger file holds more
+# characters than a parser reads, `MAX_SOURCE_CHARS`. One wide character
+# makes a text take four bytes for each character, so refuse the file by
+# its size, before it is decoded.
+MAX_TEXT_BYTES = 64 * 1024**2
+
 
 class ParseError(Exception):
     """Raise when a source file cannot be parsed.

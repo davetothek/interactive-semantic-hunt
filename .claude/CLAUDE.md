@@ -753,6 +753,10 @@ something broke. This is that record, so a rule is never argued from taste.
   gave no chunk. With the size asked of the open file before the read:
   one chunk each, in 0.02 s and 31 MB. The largest file of ten public
   trees holds 6.2 MB. Hence `MAX_FILE_BYTES`.
+- Python holds a text with one emoji in four bytes for each character. A
+  Markdown file of 250 MB with one emoji took 1,222 MB before the bound of
+  16 Mi characters applied. UTF-8 takes at most four bytes for a
+  character, so its size answers first: 32 MB. Hence `MAX_TEXT_BYTES`.
 - A preview split its whole file for the lines of one chunk. For two
   lines of a file of 99 MB in lines of three bytes, it took 2.63 s and
   3,660 MB. With the line ends counted and only the lines of the chunk

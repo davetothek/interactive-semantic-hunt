@@ -85,6 +85,9 @@ paths:
   bytes when the stamp holds no size. `FileTooLarge` is an `OSError`, but
   the size answers for the file, so a scan stamps it. A text file is then
   one chunk with the head of its text, through `one_chunk()`.
+- A scan reads no text file of more than `MAX_TEXT_BYTES`. A larger file
+  holds more than `MAX_SOURCE_CHARS` characters of UTF-8, so refuse
+  it before it is decoded. Keep the two at four bytes for each character.
 - A file that yields no chunks is stamped. A file nobody could read is not.
   `parse_file()` returns an empty sequence for the first and `None` for the
   second.

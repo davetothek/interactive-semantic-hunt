@@ -11,6 +11,7 @@ from typing import cast
 from ish.application.files import Confined, Files, FileTooLarge, is_link
 from ish.application.globs import SourceGlobs, glob_pattern
 from ish.application.ports.parser import (
+    MAX_TEXT_BYTES,
     BinaryParser,
     ParseError,
     Parser,
@@ -328,7 +329,9 @@ class Scan:
             self._includes.left = False
         try:
             raw, self._stamp = self._files.read_stamped(
-                path, self._walked or path.parent
+                path,
+                self._walked or path.parent,
+                None if binary else MAX_TEXT_BYTES,
             )
             source = "" if binary else decode(raw, self._encodings)
         except FileTooLarge as exc:

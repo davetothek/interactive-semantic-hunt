@@ -19,7 +19,7 @@ from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import replace
 from pathlib import Path
 
-from ish.application.ports.parser import PastBound
+from ish.application.ports.parser import MAX_TEXT_BYTES, PastBound
 from ish.domain.chunk import Chunk
 from ish.domain.location import Location
 from ish.domain.text import split_lines
@@ -47,8 +47,9 @@ MAX_NAME_CHARS = 64 * 1024 * 1024
 
 # How many characters of one text a parser reads. A parser takes many times
 # the memory of its text, about 100 bytes for each character of a text of
-# empty lines. The longest text in ten public trees has 3.4 million.
-MAX_SOURCE_CHARS = 16 * 1024 * 1024
+# empty lines. The longest text in ten public trees has 3.4 million. A
+# file of `MAX_TEXT_BYTES` holds at least this many.
+MAX_SOURCE_CHARS = MAX_TEXT_BYTES // 4
 
 # How many pieces the long chunks of one file may become. Definitions that
 # share their lines multiply them, and a piece takes about 190 bytes.

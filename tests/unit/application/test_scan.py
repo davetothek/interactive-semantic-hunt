@@ -385,7 +385,7 @@ class TestAFileThatIsTooLargeToRead:
 
     @pytest.fixture(autouse=True)
     def _small(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr("ish.application.files.MAX_FILE_BYTES", 100)
+        monkeypatch.setattr("ish.application.scan.MAX_TEXT_BYTES", 100)
         monkeypatch.setattr("ish.application.files.HEAD_BYTES", 10)
 
     def test_it_is_one_chunk_with_the_head_of_its_text(
@@ -428,6 +428,32 @@ class TestAFileThatIsTooLargeToRead:
         parser = FakeParser() if data.startswith(b"x") else self.Whole()
         assert Scan(parsers=[parser]).run(tmp_path) == []
         assert "large.py is not indexed. The file holds 101" in capsys.readouterr().err
+
+    def test_a_text_is_never_decoded_whole(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """One emoji makes a text take four bytes for each character."""
+        (tmp_path / "large.py").write_text("\U0001f600" + "a" * 200, encoding="utf-8")
+        sizes: list[int] = []
+
+        def decode(raw: bytes, encodings: Sequence[str]) -> str:
+            sizes.append(len(raw))
+            return raw.decode()
+
+        monkeypatch.setattr("ish.application.scan.decode", decode)
+        (chunk,) = Scan(parsers=[self.Whole()]).run(tmp_path)
+        assert chunk.text == "\U0001f600aaaaaa"
+        assert max(sizes) <= 10
+
+    def test_a_file_of_bytes_has_the_bound_of_a_read(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr("ish.application.files.MAX_FILE_BYTES", 200)
+        (tmp_path / "at.pptx").write_bytes(b"x" * 200)
+        (tmp_path / "past.pptx").write_bytes(b"x" * 201)
+        parser = TestAFileThatIsNotText.Bytes()
+        Scan(parsers=[parser]).run(tmp_path)
+        assert parser.data == [b"x" * 200]
 
     def test_it_is_stamped(self, tmp_path: Path) -> None:
         target = tmp_path / "large.py"

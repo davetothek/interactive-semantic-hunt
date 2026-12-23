@@ -538,9 +538,10 @@ however high you set it.
 The tables of a document, and the parts that its includes bring in, do not
 count toward the limit. A file may have ten times `max_chunks` of them.
 
-ish reads no file of more than 256 MB. A text file of that size is one
-chunk under its own name, with the start of its text. Any other file is left
-out. The run names the file and its size.
+ish parses no text file of more than 64 MB, and no Office or PDF file of
+more than 256 MB. A larger text file is one chunk under its own name, with
+the start of its text. A larger Office or PDF file is left out. The run
+names the file and its size.
 
 An index on disk holds no file whose name is not valid UTF-8. Each run
 warns with the count of such files until you rename or exclude them.

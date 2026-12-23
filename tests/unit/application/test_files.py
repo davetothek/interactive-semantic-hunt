@@ -158,6 +158,19 @@ class TestAFileThatIsTooLarge:
             Files().read_bytes(target)
         assert at.value.head == b"head"
 
+    def test_a_caller_can_ask_for_a_lower_bound(self, tmp_path: Path) -> None:
+        target = tmp_path / "a.md"
+        target.write_bytes(b"x" * 51)
+        source = FakeSource({"a.md": b"x" * 51})
+        files = Files({ROOT: source})
+        files.listing(ROOT)
+        for path, top in ((target, tmp_path), (ROOT / "a.md", ROOT)):
+            with pytest.raises(FileTooLarge, match="holds 51 bytes.*at most 50"):
+                files.read_stamped(path, top, 50)
+        assert source.reads == []
+        assert files.read_stamped(target, tmp_path, 51)[0] == b"x" * 51
+        assert files.read_stamped(ROOT / "a.md", ROOT, 51)[0] == b"x" * 51
+
     def test_the_error_carries_the_stamp_for_an_index_run(self, tmp_path: Path) -> None:
         target = tmp_path / "a.json"
         target.write_bytes(b"x" * 101)
