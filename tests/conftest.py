@@ -1,7 +1,9 @@
 """Shared test fixtures."""
 
+import functools
 import logging
 import os
+import threading
 
 import pytest
 
@@ -77,3 +79,46 @@ def offline_pypi(monkeypatch):
     from ish.interfaces import updates
 
     monkeypatch.setattr(updates, "pypi_version", lambda timeout=0: None)
+
+
+def _threads_of(servers: list) -> list[threading.Thread]:
+    """Return each thread that runs a method of one of *servers* now."""
+    return [
+        thread
+        for thread in threading.enumerate()
+        if getattr(getattr(thread, "_target", None), "__self__", None) in servers
+    ]
+
+
+@pytest.fixture(autouse=True)
+def closed_servers(monkeypatch):
+    """Close each MCP server that a test makes, and see that its threads ended.
+
+    The threads of a server call the functions of ``bootstrap`` by name. A
+    thread that outlives its test calls the fake that a later test puts
+    there, and that test then fails. ``close()`` is safe to call twice, so
+    a test can also close its own server. ``RemoteTools`` starts no thread
+    and has nothing to close. A fixture of a module closes the server that
+    its tests share, whose threads go on after each of them.
+
+    Ask for *monkeypatch*, so the server closes before the fakes of its
+    test go.
+    """
+    from ish.interfaces.mcp.server import IshTools
+
+    made: list[IshTools] = []
+    begin = IshTools.__init__
+
+    @functools.wraps(begin)
+    def recorded(self, *args, **named):
+        begin(self, *args, **named)
+        made.append(self)
+
+    monkeypatch.setattr(IshTools, "__init__", recorded)
+    yield
+    for server in made:
+        server.close()
+    for thread in _threads_of(made):
+        thread.join(5)
+    left = sorted(thread.name for thread in _threads_of(made))
+    assert not left, f"The test left threads of a server alive: {left}"
