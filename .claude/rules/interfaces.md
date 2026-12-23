@@ -319,6 +319,10 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 - Every color is a role of a palette in `src/ish/interfaces/gui/theme.py`. A
   view names no color.
 - No link in a reply leads the window away. A source shows in a dialog.
+- The server of the window answers its own window alone. Each request and
+  each socket goes through `OwnWindowOnly` of
+  `src/ish/interfaces/gui/guard.py`, because a page of another site in the
+  browser reaches the loopback address too.
 - Test with NiceGUI's simulated user against a page. The GUI is not
   excluded from coverage.
 

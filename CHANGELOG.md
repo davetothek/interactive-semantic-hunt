@@ -186,6 +186,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   no password of a URL and no control character that the server sent. A
   file of a git tree also joins the index when its name is not UTF-8, or
   when its mode is one that git does not write.
+- A page of another site in the browser could read and use an open window
+  of `ish gui`. The window now answers its own address alone, as
+  `127.0.0.1` or as `localhost`, and refuses any other page. An SSH tunnel
+  to the window needs the same port at both ends.
 
 ### Fixed
 

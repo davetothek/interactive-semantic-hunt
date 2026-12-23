@@ -41,6 +41,7 @@ from ish.interfaces.format import LEXERS, cut_left
 from ish.interfaces.gui import config, theme
 from ish.interfaces.gui import state as gui_state
 from ish.interfaces.gui.chat import PANEL_ACTIONS, ChatView
+from ish.interfaces.gui.guard import OwnWindowOnly
 from ish.interfaces.gui.home import (
     GONE,
     SETTINGS,
@@ -1532,7 +1533,8 @@ def run(session: Any, *, config_path: Path, native: bool) -> None:
     With *native*, show a desktop window. Otherwise open a tab of the web
     browser of this machine. Either way, listen on the loopback address
     alone, on a port that is free: a second window, or any program that
-    holds a port, made a fixed one fail.
+    holds a port, made a fixed one fail. Answer that window alone, because
+    a page of another site in the browser reaches the loopback address too.
     """
     from nicegui import app as served
     from nicegui import native as natively
@@ -1548,6 +1550,8 @@ def run(session: Any, *, config_path: Path, native: bool) -> None:
         desktop_dark=theme.desktop_prefers_dark(),
         native=native,
     )
+    port = natively.find_open_port()
+    served.add_middleware(OwnWindowOnly, port=port)
     # NiceGUI starts its processes before it calls a startup hook.
     end_guard = _guard_children()
     served.on_startup(end_guard)
@@ -1559,7 +1563,7 @@ def run(session: Any, *, config_path: Path, native: bool) -> None:
             dark=theme.dark_of(window.mode, window.desktop_dark),
             native=native,
             host="127.0.0.1",
-            port=natively.find_open_port(),
+            port=port,
             reload=False,
             show_welcome_message=False,
             window_size=(1280, 800) if native else None,
