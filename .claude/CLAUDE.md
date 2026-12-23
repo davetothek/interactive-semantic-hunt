@@ -999,9 +999,21 @@ Profiled against a real 7,834-chunk index across three federated indexes:
   16,000 took 28 s. 8,000 characters of real code took 20 ms. FTS5 scores
   each word, so to drop a repeated word changes the ranking. Hence
   `MAX_QUERY_CHARS` over HTTP, where users share the index.
-- A search over HTTP with a `limit` of 1,000 took 42 ms as `grep` lines
-  and 118 ms as `text`, median of 3 on 11,000 chunks, and with no bound
-  447 and 1,508 ms. Hence `MAX_RESULTS`.
+- A bound of 4,000 characters refused a person who pasted a log into
+  `ish remote ask`. On 53,744 chunks of real code, a fake embedder, over
+  HTTP, one run each, a query of 32,000 characters took 142 ms for a log,
+  243 ms for code, 63 ms for prose, and 1.8 s for names that all differ.
+  At 128,000 the log took 854 ms and the names 11.8 s. The worst case,
+  names that match many chunks, took 3.7 s at 4,000 characters, 30.8 s
+  at 16,000, and 114 s at 32,000. Hence 32,000, the least that holds a
+  log of a few hundred lines. The worst case stays open.
+- On the same chunks, a `limit` of 1,000 took 83 ms as `grep` lines and
+  303 ms as `text`, and 5,000 took 381 ms and 1.44 s. With a name in the
+  query, 8,000 took 716 ms, and 8,200 failed: the fusion reads four times
+  the limit, and SQLite takes 32,766 values in one statement. 5,000
+  excerpts are 7.5 MB for real code, 65.7 MB for Chinese text, and
+  128.7 MB at most, with `MAX_REPLY_BYTES` at 134.2 MB. Hence
+  `MAX_RESULTS` of 5,000.
 - Each directory that a call names kept a session for good. After 200
   directories, a server held 811 descriptors, 202 threads, and 680 MB,
   and a usual limit is 1,024 descriptors. With at most 16 sessions: 70,

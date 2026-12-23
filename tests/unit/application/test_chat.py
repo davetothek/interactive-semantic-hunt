@@ -83,6 +83,22 @@ class TestATurn:
             "Question: and its reset value?"
         )
 
+    @pytest.mark.parametrize("length", [20_000, 31_999, 32_000])
+    def test_two_long_questions_join_within_the_bound_of_a_server(
+        self, length: int
+    ) -> None:
+        """A person pastes a log in each question, and each one is within the bound."""
+        asked = Asked(_answer("A.", WATCHDOG), _answer("B.", RESET))
+        chat = Chat(asked)
+        chat.ask("a" * 32_000)
+        later = "b" * length
+        turn = chat.ask(later)
+        alone, joined = turn.searched
+        assert alone == later
+        assert joined.endswith(later)
+        assert joined.count("a") == max(32_000 - length - 1, 0)
+        assert len(joined) <= 32_000
+
     def test_full_mode_asks_for_the_full_answer(self) -> None:
         asked = Asked(_answer("Long.", WATCHDOG))
         Chat(asked, brief=False).ask("why")

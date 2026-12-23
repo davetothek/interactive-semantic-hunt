@@ -450,10 +450,13 @@ model. A client reads it to write an answer with a model of its own. One
 call returns at most 200 chunks.
 
 Every user of a server over HTTP reads the same index, so one call has a
-bound. A `limit` of `search_code` is from 1 to 1000. A `query` and an
-`under` of any tool hold at most 4000 characters. A call past a bound
-fails, and the error names the bound. A server on stdio has none of the
-three.
+bound. A `limit` of `search_code` is from 1 to 5000. A `query` of any
+tool holds at most 32000 characters, room for a question with a log of a
+few hundred lines. An `under` holds at most 4000. A call past a bound
+fails, and the error says what is too long and what the most is. `ish
+remote` shows that error. A query within the bound that holds thousands
+of names can still take a minute or more. A server on stdio has none of
+the three.
 
 A server over HTTP also offers `read_file`, which gives the whole text of
 one file that its index holds. A client opens a source of the server

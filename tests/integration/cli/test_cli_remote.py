@@ -393,6 +393,90 @@ class TestTheModelOfThisMachine:
         assert capsys.readouterr().out == ""
 
 
+class TestALongTextOfAPerson:
+    """A person pastes a log into a question, and asks for every result.
+
+    A server bounds a call. The bound leaves room for both, and a text
+    past it gets an answer that a person can act on.
+    """
+
+    LOG = "10:02:11 WARNING boot.watchdog: the watchdog resets the board\n"
+    REFUSED = (
+        "The query or question holds 36000 characters. "
+        "This server takes at most 32000. Send a shorter one."
+    )
+
+    @staticmethod
+    def _typed(monkeypatch, *lines: str) -> None:
+        left = list(lines)
+        monkeypatch.setattr(
+            "builtins.input",
+            lambda prompt: left.pop(0) if left else (_ for _ in ()).throw(EOFError()),
+        )
+
+    def test_a_question_that_holds_a_log_is_answered(
+        self, served: Served, monkeypatch, capsys
+    ) -> None:
+        _model(monkeypatch, FakeModel())
+        assert run(["remote", "ask", f"{QUESTION}\n{self.LOG * 500}"]) == 0
+        assert "The watchdog resets the board" in capsys.readouterr().out
+
+    def test_a_search_for_a_log_with_a_large_limit(
+        self, served: Served, capsys
+    ) -> None:
+        argv = ["remote", "search", self.LOG * 500, "--limit", "5000"]
+        assert run(argv) == 0
+        assert len(capsys.readouterr().out.splitlines()) == 2
+
+    @pytest.mark.parametrize("command", ["search", "ask"])
+    def test_a_text_past_the_bound_says_what_to_do(
+        self, served: Served, monkeypatch, caplog, command: str
+    ) -> None:
+        _model(monkeypatch, Silent())
+        assert run(["remote", command, "x" * 36_000]) == 1
+        # The server runs in this process, so its own line comes first.
+        assert _errors(caplog)[-1] == self.REFUSED
+
+    def test_a_limit_past_the_bound_says_what_the_most_is(
+        self, served: Served, caplog
+    ) -> None:
+        assert run(["remote", "search", "watchdog", "--limit", "5001"]) == 1
+        assert _errors(caplog)[-1] == (
+            "The limit is 5001 results. "
+            "This server gives from 1 to 5000 for one search."
+        )
+
+    def test_a_chat_answers_two_logs_and_goes_on_past_a_refusal(
+        self, served: Served, monkeypatch, capsys, caplog
+    ) -> None:
+        _model(monkeypatch, FakeModel())
+        logs = [f"{QUESTION} {self.LOG.strip() * 400}", f"why {self.LOG.strip() * 400}"]
+        self._typed(monkeypatch, *logs, "x" * 36_000, QUESTION)
+        assert run(["remote", "chat"]) == 0
+        out = capsys.readouterr().out
+        assert out.count("The watchdog resets the board [1].") == 3
+        # The model of the test writes "watchdog" before the question.
+        assert _errors(caplog)[-1] == self.REFUSED.replace("36000", "36009")
+
+    def test_a_tool_on_stdio_that_reads_the_server_gives_the_text(
+        self, served: Served, monkeypatch
+    ) -> None:
+        from ish.interfaces.mcp.remote import RemoteTools
+        from ish.settings import load_settings
+
+        _model(monkeypatch, FakeModel())
+        tools = RemoteTools(load_settings({}, start=user_config_path().parent))
+        named = {tool.name: tool.handler for tool in tools.tools()}
+        for name, argument in (("ask", "question"), ("chat", "question")):
+            assert "resets the board" in named[name]({argument: self.LOG * 500})
+            with pytest.raises(Exception, match="at most 32000") as failed:
+                named[name]({argument: "x" * 36_000})
+            assert str(failed.value) == self.REFUSED
+        with pytest.raises(Exception, match="at most 32000") as failed:
+            named["search_code"]({"query": "x" * 36_000})
+        assert str(failed.value) == self.REFUSED
+
+
 class TestFailures:
     """Each failure is one line on stderr and exit 1, with stdout empty."""
 

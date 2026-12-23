@@ -32,6 +32,7 @@ from ish.application.categories import TYPES
 from ish.application.chat import NothingToRead
 from ish.application.files import Files
 from ish.application.grepable import listing, parse_grepable
+from ish.application.ports.chunk_source import MAX_QUERY_CHARS
 from ish.application.preview import MAX_WHOLE_BYTES
 from ish.application.progress import Progress
 from ish.domain.chunk import Chunk
@@ -80,12 +81,13 @@ PASSIVE_TOOLS = frozenset({"index_status"})
 # files for each index it reads, and a thread that watches its tree.
 MAX_SESSIONS = 16
 
-# The longest query of a call over HTTP, and the longest list of
-# directories in its "under" argument, in characters. The lexical half
-# of a search takes a time that grows with the square of the number of
-# words, and it holds the index that every user reads.
-MAX_QUERY_CHARS = 4_000
-BOUNDED_TEXTS = ("query", "under")
+# Each text of a call over HTTP whose length sets the time of the call:
+# the most characters it holds, and what a person calls it. A client
+# shows a refusal as it is, so the text names no argument of a tool.
+BOUNDED_TEXTS = {
+    "query": (MAX_QUERY_CHARS, "query or question", "Send a shorter one."),
+    "under": (4_000, "under: filter", "Name fewer directories."),
+}
 
 SERVER_NAME = "ish"
 
@@ -832,7 +834,7 @@ class IshTools:
         """Return how many results a search gives, within a bound over HTTP."""
         limit = int(asked) if asked else None
         if self._over_http:
-            return _limit(limit, self._settings.limit, MAX_RESULTS)
+            return _limit(limit, self._settings.limit, MAX_RESULTS, "results")
         return limit or self._settings.limit
 
     def ask(self, arguments: Mapping[str, Any]) -> str:
@@ -1024,7 +1026,8 @@ class IshTools:
         """
         query = required(arguments, "query")
         root = self._resolve(arguments.get("path"))
-        limit = _limit(arguments.get("limit"), self._settings.limit)
+        asked = arguments.get("limit")
+        limit = _limit(asked, self._settings.limit, MAX_SOURCES, SOURCES_COUNTED)
         session, note = self._reading(root)
         found = session.sources(query, limit, **narrowing_of(arguments))
 
@@ -1351,10 +1354,12 @@ class IshTools:
             with self.calling(active=active):
                 if served is None:
                     return handler(arguments)
-                for name in BOUNDED_TEXTS:
-                    if len(str(arguments.get(name) or "")) > MAX_QUERY_CHARS:
+                for name, (most, called, advice) in BOUNDED_TEXTS.items():
+                    held = len(str(arguments.get(name) or ""))
+                    if held > most:
                         raise ValueError(
-                            f"{name!r} must hold at most {MAX_QUERY_CHARS} characters."
+                            f"The {called} holds {held} characters. "
+                            f"This server takes at most {most}. {advice}"
                         )
                 # Judge each path again in each call, so a link made in a
                 # tree since the last call meets the gate.
@@ -2227,24 +2232,33 @@ def turns_of(value: Any) -> int | None:
 # travels with its text, up to the cap a parser sets, so the bound keeps
 # one reply to a few megabytes.
 MAX_SOURCES = 200
+SOURCES_COUNTED = "chunks, which ask_chunks or rerank_candidates sets"
 
 # The most results one search over HTTP may return. A result travels as
 # one line and one entry, so the bound is above the one for whole texts.
-MAX_RESULTS = 1_000
+# The longest excerpts of this many results stay within the bytes that a
+# client reads. The fusion of a search reads four times as many chunks,
+# and SQLite takes no more than 32,766 values in one statement.
+MAX_RESULTS = 5_000
 
 
-def _limit(value: Any, default: int, most: int = MAX_SOURCES) -> int:
+def _limit(value: Any, default: int, most: int, what: str) -> int:
     """Return the count that a call over HTTP asked for, or *default* for none.
 
-    Raise ``ValueError`` for a value that is not a count from 1 to
-    *most*, so the call fails rather than a bound being lifted.
+    *what* names what the call counts. Raise ``ValueError`` for a value
+    that is not a count from 1 to *most*, so the call fails rather than a
+    bound being lifted. A client shows the text to the person who set the
+    limit, so it names no argument of a tool.
     """
     if value is None:
         return min(default, most)
     if isinstance(value, bool) or not isinstance(value, int):
-        raise ValueError("'limit' must be a whole number.")
+        raise ValueError("The limit must be a whole number.")
     if not 1 <= value <= most:
-        raise ValueError(f"'limit' must be from 1 to {most}.")
+        raise ValueError(
+            f"The limit is {value} {what}. This server gives from 1 to {most} "
+            "for one search."
+        )
     return value
 
 

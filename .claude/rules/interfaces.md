@@ -493,8 +493,11 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   limit never covers the work of a tool or the reply.
 - A tool over HTTP that takes a count passes it through `_limit()`, with
   a bound of its own. `BOUNDED_TEXTS` names each argument whose length
-  sets the time of a call. An error names the bound. A caller on stdio
-  has no such bound.
+  sets the time of a call. A caller on stdio has no such bound.
+- A client shows the text of a refusal to a person. Name what the person
+  typed or set, and the most the server takes, never an argument of a
+  tool. Take the bound of a query from `MAX_QUERY_CHARS` of the port, so
+  a client that joins two texts stays within it.
 - Do not cap the connections of one address. Behind a reverse proxy,
   every user has the address of the proxy.
 - A login token admits its user only while `auth` names the method that
