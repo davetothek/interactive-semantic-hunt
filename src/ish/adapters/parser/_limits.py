@@ -207,8 +207,11 @@ class SizeLimited:
 
 
 # The kind of chunk an included file brings into a document. It does not
-# count toward a file's own chunks.
+# count toward a file's own chunks. It has a bound of its own, this many
+# times the bound of those, because one document can include the same part
+# ten thousand times. One real specification has 966 with a limit of 1,000.
 INCLUDED_KIND = "table"
+INCLUDED_TIMES = 10
 
 # How many chunks one file may yield before it is read as generated.
 # The largest hand-written file measured, a header, split into 374
@@ -233,6 +236,7 @@ class CountLimited:
     Count a file's own chunks, not the ``table`` chunks its includes
     bring in. A hand-written specification of 39 sections and 900
     includes yields about a thousand chunks, and it is not generated.
+    The ``table`` chunks may number ``INCLUDED_TIMES`` the limit.
 
     Do the same for a file whose own chunks have more than
     ``MAX_SHARED_CHARS`` together. The definitions on one line share the
@@ -307,6 +311,16 @@ class CountLimited:
                 "Exclude it, or raise the limit.",
                 path,
                 len(own),
+                self._limit,
+            )
+        elif len(chunks) - len(own) > INCLUDED_TIMES * self._limit:
+            log.warning(
+                "%s yields %d table chunks, more than %d times max_chunks=%d, "
+                "so it is indexed as one chunk. Its includes bring in too "
+                "many parts. Exclude it, or raise the limit.",
+                path,
+                len(chunks) - len(own),
+                INCLUDED_TIMES,
                 self._limit,
             )
         elif sum(own) > MAX_SHARED_CHARS:

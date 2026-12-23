@@ -448,6 +448,11 @@ something broke. This is that record, so a rule is never argued from taste.
   include that fans out took a run 20.57 s, and with 1.5 Mi steps 2.03 s.
   The slowest file built to spend that budget takes 1.6 s. Hence
   `_Budget`, at about ten times the largest real document.
+- `max_chunks` does not count a `table` chunk, so an AsciiDoc file of 420
+  KB that includes one part of 930 bytes 20,000 times gave 10,847 chunks
+  within its budget. The most tables of a public file are 40, in a Word
+  file, and one specification has 966. Hence `INCLUDED_TIMES`, 10 times
+  the limit, and one chunk past it.
 - An AsciiDoc section with a large include copied the lines of the whole
   file. 10,000 such sections in 390 KB took 19.57 s, and take 1.33 s
   with no copy. One section of 20,000 tables tested each table for each

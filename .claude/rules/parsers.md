@@ -35,6 +35,7 @@ The `add-language` skill walks through it.
 - Do not cap chunk size inside a parser. `SizeLimited` wraps every parser in
   `build_parsers()`, so a plugin gets the cap without asking. `CountLimited`
   wraps outside it and reads a file of more than `max_chunks` chunks as one.
+  A `table` chunk does not count. `INCLUDED_TIMES` bounds those apart.
 - `MAX_CHUNK_CHARS` is a constant, not a setting. It describes what the
   embedding model reads at the default window. `chars_for()` scales it to
   the `context_tokens` setting, and `build_parsers()` hands the result to

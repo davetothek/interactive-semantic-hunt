@@ -195,6 +195,24 @@ class TestIncludedTablesDoNotCount:
             )
         assert "yields 11 chunks" in caplog.text
 
+    def test_tables_past_ten_times_the_limit_collapse(self, caplog) -> None:
+        """One small document can include one part ten thousand times."""
+        parser = CountLimited(self.Spec(3, 101), limit=10)
+        with caplog.at_level(logging.WARNING):
+            chunks = parser.parse(Path("/p/spec.adoc"), "= Spec\n")
+        assert [(c.kind, c.symbol) for c in chunks] == [("file", "spec.adoc")]
+        assert "yields 101 table chunks" in caplog.text
+        assert "10 times max_chunks=10" in caplog.text
+        assert len(caplog.records) == 1
+
+    def test_tables_at_ten_times_the_limit_stay(self, caplog) -> None:
+        with caplog.at_level(logging.WARNING):
+            chunks = CountLimited(self.Spec(3, 100), limit=10).parse(
+                Path("/p/spec.adoc"), "= Spec\n"
+            )
+        assert len(chunks) == 103
+        assert not caplog.records
+
     def test_the_parser_marks_included_tables_with_the_kind_not_counted(
         self, tmp_path: Path
     ) -> None:

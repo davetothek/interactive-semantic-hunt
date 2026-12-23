@@ -533,6 +533,8 @@ that yields more than `max_chunks` of them, 1000 by default, is indexed as
 one chunk under its own name, and the run says so once. A file that large is
 generated: the largest hand-written file measured split into 374 pieces, the
 register map into 32,768. Raise the limit for a tree that is different.
+The tables of a document, and the parts that its includes bring in, do not
+count toward the limit. A file may have ten times `max_chunks` of them.
 
 ish reads no file of more than 256 MB. A text file of that size is one
 chunk under its own name, with the start of its text. Any other file is left

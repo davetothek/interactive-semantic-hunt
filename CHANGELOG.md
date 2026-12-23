@@ -329,6 +329,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   rest of the file keeps its includes as written, and a warning names the
   file.
 - An AsciiDoc file with thousands of large includes parses in seconds.
+- A file whose tables and included parts are more than ten times
+  `max_chunks` is indexed as one chunk, and the run says so.
 - A C, C++, or SystemVerilog file with a sum of more than about 1,000
   terms gives its chunks, and a long run of comments no longer takes
   minutes.
