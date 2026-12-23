@@ -258,12 +258,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - The Trees view and `ish --forget` work for a folder whose name holds
   `#`, `?`, or `%`. They failed with "no such table: chunks", and could
   leave an empty file in the index directory.
-- One file that breaks its parser no longer stops an index run, and no
-  longer makes each later search of the tree fail. A damaged Word file, a
-  YAML date such as `2024-13-45`, or source that nests very deep did so.
-  ish now counts such a file among the files that do not parse, and an
-  index run warns with the count. `-v` names each file with its error. A
-  file that the machine has no memory for now keeps its chunks, and the
+- One file that breaks its parser, such as a damaged Word file, no longer
+  stops an index run, and no longer makes each later search of the tree
+  fail. ish now counts such a file among the files that do not parse, and
+  an index run warns with the count. `-v` names each file with its error.
+  A file that the machine has no memory for now keeps its chunks, and the
   next run reads it again.
 - A JSON or YAML file with an emoji written as an escape in a title no
   longer stops an index run. `json.dumps` of Python writes such an escape
