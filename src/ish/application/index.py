@@ -443,8 +443,7 @@ class Index:
             if wrote or number % 25 == 0 or number == len(stale):
                 self._report(Progress(READ, done=number, total=len(stale)))
             if not self._holds(path):
-                name = ascii(str(path))
-                log.info("Cannot index %s: its name is not valid UTF-8", name)
+                self._scanner.skip_name(path)
                 continue
             chunks = self._scanner.parse_file(path)
             if chunks is not None:

@@ -318,6 +318,21 @@ class TestAPathTheStoreCannotHold:
         assert {chunk.path.name for chunk in store.chunks()} == {"a.py", "z.py"}
         assert "caf\\udce9.py': its name is not valid UTF-8" in caplog.text
 
+    def test_the_warning_of_each_run_counts_the_file(
+        self, embedder, tree: Path, caplog
+    ) -> None:
+        """A search cannot find the file, so a run without -v says so too."""
+        index = self.build(embedder, self.Utf8Store(ranker=rank))
+        for _run in range(2):
+            caplog.clear()
+            with caplog.at_level("WARNING", logger="ish"):
+                index.refresh(tree)
+            (record,) = caplog.records
+            assert record.getMessage() == (
+                "1 file(s) have a name that is not valid UTF-8 and were "
+                "skipped. Run with -v to name them."
+            )
+
     def test_a_second_refresh_parses_and_stores_nothing(
         self, embedder, tree: Path
     ) -> None:

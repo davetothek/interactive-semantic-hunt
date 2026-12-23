@@ -131,6 +131,7 @@ class Scan:
         self._ignored_by = ignored_by
         self._unreadable: list[Path] = []
         self._unparsed: list[Path] = []
+        self._unnamed: list[Path] = []
         self._by_suffix: dict[str, Parser] = {}
         for parser in parsers:
             for suffix in parser.suffixes:
@@ -169,15 +170,24 @@ class Scan:
         self._report_count("could not be read", self._unreadable)
         self.report_unparsed()
 
+    def skip_name(self, path: Path) -> None:
+        """Count *path* as a file whose name an index on disk cannot hold."""
+        self._unnamed.append(path)
+        log.info("Cannot index %s: its name is not valid UTF-8", ascii(str(path)))
+
     def report_unparsed(self) -> None:
-        """Say how many files did not parse, and start the count again.
+        """Say how many files the run left out, and start the count again.
+
+        Count apart the files that did not parse, and those with a name
+        that the index cannot hold, because the cure differs.
 
         Call it once at the end of a run. A file that nobody could read
         is not in the count, because the next run asks about it again and
         would say so on each query.
         """
         self._report_count("could not be parsed", self._unparsed)
-        self._unparsed = []
+        self._report_count("have a name that is not valid UTF-8", self._unnamed)
+        self._unparsed, self._unnamed = [], []
 
     @staticmethod
     def _report_count(label: str, paths: Sequence[Path]) -> None:

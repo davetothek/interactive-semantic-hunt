@@ -268,8 +268,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - A JSON or YAML file with an emoji written as an escape in a title no
   longer stops an index run. `json.dumps` of Python writes such an escape
   by default. The name of the chunk now shows the emoji. A file whose name
-  is not valid UTF-8 no longer stops a run either. The index skips it, and
-  `-v` names it.
+  is not valid UTF-8 no longer stops a run either. The index skips it and
+  warns with the count, and `-v` names it.
 - An index run over a tree of large files holds the text of at most a few
   files at a time. A tree of 870 MB took 1.8 GB of memory, and takes
   190 MB. A tree of generated files with one long line each could stop the

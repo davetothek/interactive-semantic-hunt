@@ -540,6 +540,9 @@ ish reads no file of more than 256 MB. A text file of that size is one
 chunk under its own name, with the start of its text. Any other file is left
 out. The run names the file and its size.
 
+An index on disk holds no file whose name is not valid UTF-8. Each run
+warns with the count of such files until you rename or exclude them.
+
 ish reads a source file as UTF-8. A file that starts with a UTF-16 or
 UTF-32 byte order mark is read in that encoding. A file of another
 encoding is skipped, and the run says so, until `encodings` names it.

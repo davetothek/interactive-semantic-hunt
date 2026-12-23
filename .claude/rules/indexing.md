@@ -98,8 +98,9 @@ paths:
   `storable()` of `domain/text.py`, because a parser can give half of a
   character, which UTF-8 cannot hold.
 - The path is the key of a file in an index on disk. An index run skips a
-  file whose name UTF-8 cannot hold, and names it at INFO. A scan and an
-  index in memory hold any name, so they read the file.
+  file whose name UTF-8 cannot hold, names it at INFO, and warns with the
+  count. A scan and an index in memory hold any name, so they read the
+  file.
 - The walk of a tree is a loop, not a call for each level. It asks
   `os.path` what an entry is, because `Path.is_dir()` raises for an entry
   of a closed directory on Python 3.12 and 3.13.
