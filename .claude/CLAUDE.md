@@ -368,6 +368,11 @@ something broke. This is that record, so a rule is never argued from taste.
   113,667 bytes on one line has 612 chunks and 69.6 million characters.
   With the bound of `Lines`, 64 Mi, it lost the name of each page. Hence
   a bound of its own, `MAX_SHARED_CHARS` of 1 Gi.
+- A definition with no name spends nothing of `MAX_NAME_CHARS`. 30,000
+  such namespaces around 500 long lines, 4.3 MB, became 15 million pieces
+  of 190 bytes before `CountLimited` counted them, in 17.9 s and 2.8 GB.
+  Stopped at 1,000,000 pieces, 1.2 s and 219 MB.
+  Hence `MAX_PIECES`, counted before the pieces are made.
 - A text that a bound of its parser stopped gave no chunk, so no search
   found its name. A generated file of 1,000 chunks or more already gives
   one chunk with its name and its head. A YAML file of 1.1 KB whose aliases

@@ -50,6 +50,13 @@ MAX_NAME_CHARS = 64 * 1024 * 1024
 # empty lines. The longest text in ten public trees has 3.4 million.
 MAX_SOURCE_CHARS = 16 * 1024 * 1024
 
+# How many pieces the long chunks of one file may become. Definitions that
+# share their lines multiply them, and a piece takes about 190 bytes.
+# `max_chunks` counts the pieces once they exist, so this bound is also the
+# most that a higher `max_chunks` can get. The largest generated file
+# measured gives 32,768 chunks.
+MAX_PIECES = 1_000_000
+
 
 # The end of a name that is cut.
 _CUT = "…"
@@ -161,6 +168,7 @@ class SizeLimited:
     def _fit(self, path: Path, chunks: Sequence[Chunk]) -> list[Chunk]:
         out: list[Chunk] = []
         names = Names()
+        made = 0
         # The pieces of each text. The definitions on one line share the
         # text of that line, so divide it once and share its pieces.
         divided: dict[str, list[tuple[str, int]]] = {}
@@ -174,6 +182,11 @@ class SizeLimited:
             pieces = divided.get(chunk.text)
             if pieces is None:
                 pieces = divided[chunk.text] = list(self._divide(chunk.text))
+            made += len(pieces)
+            if made > MAX_PIECES:
+                raise PastBound(
+                    f"Its long definitions divide into more than {MAX_PIECES:,} chunks"
+                )
             # A store keeps the name with each piece.
             names.spend(len(chunk.symbol or "") * len(pieces))
             log.debug(

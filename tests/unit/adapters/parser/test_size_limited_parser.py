@@ -5,12 +5,16 @@ from pathlib import Path
 
 import pytest
 
+from ish.adapters.parser import _limits
 from ish.adapters.parser._limits import (
     DEFAULT_CONTEXT_TOKENS,
     MAX_CHUNK_CHARS,
+    MAX_PIECES,
+    CountLimited,
     SizeLimited,
     chars_for,
 )
+from ish.adapters.parser.cpp import cpp_parser
 from ish.domain.chunk import Chunk
 
 
@@ -133,6 +137,56 @@ class TestChunksThatShareOneText:
             for own in [[p for p in pieces if p.symbol == symbol]]
         }
         assert ends == {"a": (1, 30), "b": (101, 130)}
+
+
+class TestDefinitionsThatShareManyLines:
+    """Verify that the pieces of one file stop where they are made.
+
+    30,000 namespaces with no name around 500 long lines, 4.3 MB, became 15
+    million pieces, 2.8 GB, before the limit of the count read them.
+    """
+
+    LINES = "y" * 90 + "\n"
+
+    @pytest.fixture()
+    def made(self, monkeypatch: pytest.MonkeyPatch) -> list[Chunk]:
+        """Set a bound of 12 pieces, and return the pieces that are made."""
+        monkeypatch.setattr(_limits, "MAX_PIECES", 12)
+        piece, made = SizeLimited._piece, []
+
+        def recorded(*args) -> Chunk:
+            made.append(piece(*args))
+            return made[-1]
+
+        monkeypatch.setattr(SizeLimited, "_piece", staticmethod(recorded))
+        return made
+
+    def _parse(self, depth: int, *, max_chunks: int) -> list[Chunk]:
+        """Parse *depth* namespaces around three long lines."""
+        body = "namespace{" * depth + "\n" + self.LINES * 2 + "}" * depth + "\n"
+        parser = CountLimited(SizeLimited(cpp_parser(), limit=100), limit=max_chunks)
+        return list(parser.parse(Path("a.cpp"), body))
+
+    def test_a_file_past_the_bound_is_one_chunk(
+        self, made: list[Chunk], caplog: pytest.LogCaptureFixture
+    ) -> None:
+        chunks = self._parse(100, max_chunks=1_000)
+        assert [(c.kind, c.symbol) for c in chunks] == [("file", "a.cpp")]
+        assert len(made) <= 12
+        assert [r.getMessage() for r in caplog.records] == [
+            "a.cpp is indexed as one chunk. Its long definitions divide into "
+            "more than 12 chunks."
+        ]
+
+    def test_a_higher_limit_gets_every_piece_up_to_the_bound(
+        self, made: list[Chunk]
+    ) -> None:
+        assert [c.symbol for c in self._parse(4, max_chunks=12)] == [None] * 12
+        assert len(made) == 12
+
+    def test_the_largest_generated_file_fits(self) -> None:
+        """A register map of 26.3 MB gives 32,768 chunks."""
+        assert MAX_PIECES > 32_768 * 10
 
 
 class TestTheWindow:

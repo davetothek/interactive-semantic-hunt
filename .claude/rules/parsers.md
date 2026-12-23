@@ -58,7 +58,9 @@ The `add-language` skill walks through it.
   repeats the text of each one inside it, so `Lines` stops the file at
   `MAX_REPEATS` times its size, and never below `MAX_TEXT_CHARS`.
 - The definitions on one line share the text of that line. `SizeLimited`
-  divides a text once and gives each definition the same pieces.
+  divides a text once and gives each definition the same pieces. It stops
+  a file at `MAX_PIECES`, before it makes them, because `CountLimited`
+  counts a piece only once it exists.
   `CountLimited` reads a file whose own chunks have more than
   `MAX_SHARED_CHARS` together as one chunk, because an index run reads the
   shared text again for each name.

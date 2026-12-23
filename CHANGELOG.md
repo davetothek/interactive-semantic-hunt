@@ -302,8 +302,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - A file of code whose definitions nest very deep, large or small, no
   longer takes the memory of the machine. ish indexes it as one chunk and
   says why.
-- A file with thousands of definitions on one long line no longer takes
-  the memory of the machine. ish indexes it as one chunk and says so.
+- A file with thousands of definitions that share long lines no longer
+  takes the memory of the machine. ish indexes it as one chunk and says so.
 - A small Office file whose table has a very long first row no longer takes
   the memory of the machine. ish reports it as a file that does not parse.
 - A small Office file whose XML has a very long namespace address, or
