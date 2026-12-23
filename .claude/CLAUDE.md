@@ -331,6 +331,11 @@ something broke. This is that record, so a rule is never argued from taste.
   they are joined, each stops in 0.04 to 2.1 s at 99 to 148 MB. Of 8,315
   files of eight public trees, the most is 65,126 characters of names in
   895 chunks. Hence `MAX_NAME_CHARS`, 64 Mi characters.
+- That bound is for one file. 60 Markdown files of 72 KB, each with a
+  title of 60,000 characters, took an index run past 4 GB in 2.8 s. With
+  each name cut at 2,000 characters, the run keeps their 59,460 chunks, in
+  6.6 s and 528 MB. The longest name in ten public trees is a heading path
+  of 751 characters. Hence `LONGEST_NAME`.
 - A definition repeats the text of each one inside it. A C++ file of
   20 MB, 400 namespaces around its comments, took more than 4 GB in
   11.4 s. A Python file of 50 MB in 95 nested classes and a Verilog file
@@ -350,9 +355,8 @@ something broke. This is that record, so a rule is never argued from taste.
 - A text that a bound of its parser stopped gave no chunk, so no search
   found its name. A generated file of 1,000 chunks or more already gives
   one chunk with its name and its head. A YAML file of 1.1 KB whose aliases
-  multiply, a Markdown file of 1.1 MB with a title of 1 MB, and a Python
-  file of 100,000 signs gave 0 chunks each, and give 1 each. Hence
-  `PastBound`.
+  multiply, a C++ file of 20 MB in 400 namespaces, and a Python file of
+  100,000 signs gave 0 chunks each, and give 1 each. Hence `PastBound`.
 - A docx file of 61 KB with a first row of 1 MB above 6,000 long rows, and
   a workbook of 99 KB of the same shape, each took more than 4 GB, because
   each piece of a table repeats the first row. With a bound, each stops

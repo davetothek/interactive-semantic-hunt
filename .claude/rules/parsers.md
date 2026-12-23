@@ -45,7 +45,9 @@ The `add-language` skill walks through it.
   of the file, and warns with the cause. A file of Office or PDF stays a
   `ParseError`. Raise a plain `ParseError` for a text that is broken.
 - Join the name of a chunk through one `Names` a file. A name holds the
-  names above it, so `Names` stops the file at `MAX_NAME_CHARS`.
+  names above it, so `Names` cuts each at `LONGEST_NAME` and stops the
+  file at `MAX_NAME_CHARS`. Pass a title that a place holds through
+  `short_name()`. `SizeLimited` cuts the name that a plugin gives.
 - Take the text of a definition from one `Lines` a file. A definition
   repeats the text of each one inside it, so `Lines` stops the file at
   `MAX_REPEATS` times its size, and never below `MAX_TEXT_CHARS`.

@@ -20,7 +20,7 @@ from pathlib import Path
 from xml.etree.ElementTree import Element
 from zipfile import ZipFile
 
-from ish.adapters.parser._limits import MAX_CHUNK_CHARS
+from ish.adapters.parser._limits import MAX_CHUNK_CHARS, short_name
 from ish.adapters.parser._ooxml import (
     MAX_PART_BYTES,
     R,
@@ -76,7 +76,7 @@ class XlsxParser:
                 if rel is None or not rel[0].endswith("/worksheet"):
                     continue
                 rows = _rows(package, rel[1], shared, budget)
-                self._blocks(rendering, sheet.get("name", ""), rows)
+                self._blocks(rendering, short_name(sheet.get("name", "")), rows)
         return rendering.chunks
 
     def _blocks(

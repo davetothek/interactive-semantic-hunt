@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from xml.etree.ElementTree import Element
 
-from ish.adapters.parser._limits import MAX_CHUNK_CHARS, Names
+from ish.adapters.parser._limits import MAX_CHUNK_CHARS, Names, short_name
 from ish.adapters.parser._ooxml import (
     MC,
     Rendering,
@@ -143,7 +143,7 @@ class DocxParser:
             del trail[block.level - 1 :]
             trail.extend([""] * (block.level - 1 - len(trail)))
             trail.append(title)
-            place = Section(".".join(map(str, counters)), title)
+            place = Section(".".join(map(str, counters)), short_name(title))
             symbol = names.join([t for t in trail if t])
             lines, tables = [title], []
         close()

@@ -15,7 +15,8 @@ same treatment and a plugin gets it without asking.
 """
 
 import logging
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
+from dataclasses import replace
 from pathlib import Path
 
 from ish.adapters.parser._lines import most_text
@@ -33,11 +34,22 @@ DEFAULT_CONTEXT_TOKENS = 2_048
 # only as far as the window reaches.
 MAX_CHUNK_CHARS = 8_000
 
+# How long the name of a chunk, or a title in its place, may be. A title
+# can be as long as its file, and the store, the text to embed, and a
+# picker hold the name of each chunk. The longest name in ten public trees
+# has 751 characters.
+LONGEST_NAME = 2_000
+
 # How many characters of names the chunks of one file may carry. A name
 # holds the names above it, so a long title repeats in each chunk below
-# it, and a file of 1 MB can stand for 20 GB of names. Of 8,315 files of
-# eight public trees, the most is 65,126 characters.
+# it. A file of values that nest deep has more names than text. Of 8,315
+# files of eight public trees, the most is 65,126 characters.
 MAX_NAME_CHARS = 64 * 1024 * 1024
+
+
+def short_name(name: str) -> str:
+    """Return *name* cut to ``LONGEST_NAME`` characters, with a mark at a cut."""
+    return name if len(name) <= LONGEST_NAME else f"{name[: LONGEST_NAME - 1]}…"
 
 
 class Names:
@@ -46,18 +58,29 @@ class Names:
     def __init__(self) -> None:
         self._left = MAX_NAME_CHARS
 
-    def join(self, parts: Sequence[str], separator: str = " > ") -> str:
-        """Return *parts* as one name. Count it before it takes memory."""
-        self.spend(sum(map(len, parts)) + len(separator) * len(parts))
-        return separator.join(parts)
+    def join(self, parts: Iterable[str], separator: str = " > ") -> str:
+        """Return *parts* as one name of at most ``LONGEST_NAME`` characters.
+
+        Read no more of the parts than the name keeps. A part can be as
+        long as the file, and each chunk below it asks for it again.
+        """
+        held: list[str] = []
+        size = -len(separator)
+        for part in parts:
+            held.append(part[: LONGEST_NAME + 1])
+            size += len(separator) + len(held[-1])
+            if size > LONGEST_NAME:
+                break
+        name = short_name(separator.join(held))
+        self.spend(len(name))
+        return name
 
     def spend(self, size: int) -> None:
         """Count *size* characters, or raise ``PastBound`` past the limit."""
         self._left -= size
         if self._left < 0:
             raise PastBound(
-                f"The names of its chunks hold more than {MAX_NAME_CHARS} "
-                "characters, because a long name repeats in each chunk below it"
+                f"The names of its chunks hold more than {MAX_NAME_CHARS} characters"
             )
 
 
@@ -76,6 +99,9 @@ class SizeLimited:
     Divide on line boundaries so a piece stays readable, and keep the
     symbol, because each piece still belongs to the definition it came
     from. The line range tells the pieces apart.
+
+    Cut a name past ``LONGEST_NAME``, so no parser and no plugin gives a
+    longer one to the store.
     """
 
     def __init__(self, inner, limit: int = MAX_CHUNK_CHARS) -> None:
@@ -116,6 +142,8 @@ class SizeLimited:
         # text of that line, so divide it once and share its pieces.
         divided: dict[str, list[tuple[str, int]]] = {}
         for chunk in chunks:
+            if chunk.symbol and len(chunk.symbol) > LONGEST_NAME:
+                chunk = replace(chunk, symbol=short_name(chunk.symbol))
             if len(chunk.text) <= self._limit:
                 names.spend(len(chunk.symbol or ""))
                 out.append(chunk)

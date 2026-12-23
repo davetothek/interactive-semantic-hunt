@@ -281,8 +281,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   it as one chunk and says why.
 - A file with a very long title above many sections, or a very long class
   name above many methods, no longer takes the memory of the machine. ish
-  indexes it as one chunk, with the name of the file, and says why. So it
-  does with source that nests too deep for its parser.
+  cuts a name after 2,000 characters and marks the cut with `…`.
+- A large file of coordinates, such as GeoJSON, or source that nests too
+  deep for its parser, is indexed as one chunk with the name of the file.
+  ish says why.
 - A large file of code whose definitions nest very deep no longer takes
   the memory of the machine. ish indexes it as one chunk and says why.
 - A file with thousands of definitions on one long line no longer takes
