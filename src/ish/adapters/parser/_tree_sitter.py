@@ -100,8 +100,8 @@ class _Open:
 
     type: str
     children: list[Any]
-    trail: list[str]
-    """The names of the definitions around the children."""
+    above: str | None
+    """The joined names of the definitions around the children, if any."""
 
     at: int = -1
     """The place of the child that the walk is at."""
@@ -278,7 +278,7 @@ class TreeSitterParser:
         names = Names()
         chunks: list[Chunk] = []
         # The nodes around the child that the walk is at, the root first.
-        around = [_Open(root.type, root.children, [])]
+        around = [_Open(root.type, root.children, None)]
         while around:
             node = around[-1]
             node.at += 1
@@ -286,10 +286,9 @@ class TreeSitterParser:
                 around.pop()
                 continue
             child = node.children[node.at]
-            trail = node.trail
             kind = self._kinds.get(child.type)
             if kind is None:
-                around.append(_Open(child.type, child.children, trail))
+                around.append(_Open(child.type, child.children, node.above))
                 continue
 
             # A type named without a body is a reference, not a definition.
@@ -306,11 +305,11 @@ class TreeSitterParser:
                 continue
 
             # Inside a class, a definition is a method rather than a function.
-            if trail and child.type in self._member_kinds:
+            if node.above and child.type in self._member_kinds:
                 kind = self._member_kinds[child.type]
 
             name = self._name_of(child, data)
-            symbol = names.join([*trail, name], self._separator) if name else None
+            symbol = names.under(node.above, name, self._separator) if name else None
 
             start = self._start_line(around)
             end = child.end_point[0] + 1
@@ -328,8 +327,8 @@ class TreeSitterParser:
 
             # Read a container too, so its members get a qualified name.
             if child.type in self._containers:
-                deeper = [*trail, name] if name else trail
-                around.append(_Open(child.type, child.children, deeper))
+                above = symbol or node.above
+                around.append(_Open(child.type, child.children, above))
         return chunks
 
     def _start_line(self, around: Sequence[_Open]) -> int:

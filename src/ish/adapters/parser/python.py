@@ -103,7 +103,7 @@ class PythonParser:
 
         if parent_name is not None:
             kind = "async_method" if is_async else "method"
-            symbol = names.join([parent_name, node.name], ".")
+            symbol = names.under(parent_name, node.name, ".")
         else:
             kind = "async_function" if is_async else "function"
             symbol = node.name
@@ -131,7 +131,7 @@ class PythonParser:
         chunks: list[Chunk],
     ) -> None:
         """Emit a chunk for a class, then recurse into its body for methods."""
-        symbol = names.join([parent_name, node.name], ".") if parent_name else node.name
+        symbol = names.under(parent_name, node.name, ".") if parent_name else node.name
 
         start = _start_line(node)
         chunks.append(

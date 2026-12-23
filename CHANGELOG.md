@@ -299,8 +299,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - A JSON or YAML file with very many short values no longer takes minutes
   and gigabytes. Past 700,000 values and signs, ish indexes the file as
   one chunk and says why. 4 MB of short lists took 62 s, and takes 4 s.
-- A large file of code whose definitions nest very deep no longer takes
-  the memory of the machine. ish indexes it as one chunk and says why.
+- A file of code whose definitions nest very deep, large or small, no
+  longer takes the memory of the machine. ish indexes it as one chunk and
+  says why.
 - A file with thousands of definitions on one long line no longer takes
   the memory of the machine. ish indexes it as one chunk and says so.
 - A small Office file whose table has a very long first row no longer takes

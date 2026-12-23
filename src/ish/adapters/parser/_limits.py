@@ -51,9 +51,13 @@ MAX_NAME_CHARS = 64 * 1024 * 1024
 MAX_SOURCE_CHARS = 16 * 1024 * 1024
 
 
+# The end of a name that is cut.
+_CUT = "…"
+
+
 def short_name(name: str) -> str:
     """Return *name* cut to ``LONGEST_NAME`` characters, with a mark at a cut."""
-    return name if len(name) <= LONGEST_NAME else f"{name[: LONGEST_NAME - 1]}…"
+    return name if len(name) <= LONGEST_NAME else name[: LONGEST_NAME - 1] + _CUT
 
 
 class Names:
@@ -78,6 +82,21 @@ class Names:
         name = short_name(separator.join(held))
         self.spend(len(name))
         return name
+
+    def under(self, above: str | None, name: str, separator: str = " > ") -> str:
+        """Return *name* below *above*, the joined names above it, or alone.
+
+        Give each definition the joined name above it, not a list of the
+        names. A list for each depth holds as many names as the square of
+        the depth. A joined name stops at ``LONGEST_NAME``, and every name
+        below a cut one is that same string.
+        """
+        if above is None:
+            return self.join([name], separator)
+        if len(above) == LONGEST_NAME and above.endswith(_CUT):
+            self.spend(LONGEST_NAME)
+            return above
+        return self.join([above, name], separator)
 
     def spend(self, size: int) -> None:
         """Count *size* characters, or raise ``PastBound`` past the limit."""

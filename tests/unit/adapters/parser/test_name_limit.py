@@ -1,5 +1,6 @@
 """Test the bound on the names that the chunks of one file carry."""
 
+import tracemalloc
 from pathlib import Path
 
 import pytest
@@ -193,3 +194,54 @@ class TestNames:
         names.spend(MAX_NAME_CHARS)
         with pytest.raises(ParseError):
             names.spend(1)
+
+    @pytest.mark.parametrize("separator", ["::", " > "])
+    @pytest.mark.parametrize("size", [0, 1, 700, LONGEST_NAME, 3 * LONGEST_NAME])
+    def test_a_name_below_another_is_the_name_of_all_the_parts(
+        self, size: int, separator: str
+    ) -> None:
+        parts = ["top", *["n" * size] * 6]
+        names, above = Names(), None
+        for count, name in enumerate(parts, start=1):
+            above = names.under(above, name, separator)
+            assert above == Names().join(parts[:count], separator)
+
+    def test_the_names_below_a_cut_name_are_one_string(self) -> None:
+        names = Names()
+        cut = names.under("top", LONGER)
+        assert names.under(cut, "a") is cut
+
+    def test_a_name_below_a_cut_name_counts(self) -> None:
+        """A store keeps the name of each chunk, also when they are equal."""
+        names = Names()
+        cut = names.under(None, LONGER)
+        names.spend(MAX_NAME_CHARS - 2 * LONGEST_NAME)
+        names.under(cut, "a")
+        with pytest.raises(ParseError):
+            names.under(cut, "a")
+
+
+@pytest.mark.parametrize(
+    ("make", "suffix", "opened", "closed"),
+    [
+        (cpp_parser, ".cpp", "namespace a{", "}"),
+        (systemverilog_parser, ".sv", "class a;", "endclass "),
+    ],
+)
+def test_the_memory_of_nested_definitions_grows_with_the_depth(
+    make, suffix: str, opened: str, closed: str
+) -> None:
+    """A list of the names above each depth took 3.9 GB at a depth of 33,000."""
+    parser, path = make(), Path(f"nested{suffix}")
+    parser.parse(path, opened + closed)
+
+    def peak(depth: int) -> int:
+        source = opened * depth + closed * depth + "\n"
+        tracemalloc.start()
+        try:
+            assert len(parser.parse(path, source)) == depth
+            return tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+
+    assert peak(4_000) < 6 * peak(1_000)

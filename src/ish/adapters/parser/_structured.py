@@ -102,8 +102,9 @@ class StructuredParser:
         chunks: list[Chunk] = []
         oversized: list[tuple[str, int]] = []
         names = Names()
+        symbol = names.join([title])
         self._split(
-            root, path, lines, numbers, entries, names, [title], chunks, oversized
+            root, path, lines, numbers, entries, names, symbol, chunks, oversized
         )
         _report_oversized(path, oversized)
         log.debug("Split %s into %d chunks", path, len(chunks))
@@ -137,10 +138,11 @@ class StructuredParser:
         numbers: "_Numbers",
         entries: "_Entries",
         names: Names,
-        trail: list[str],
+        symbol: str,
         chunks: list[Chunk],
         oversized: list[tuple[str, int]],
         *,
+        kind: str = "document",
         may_split_list: bool = True,
     ) -> None:
         """Emit *node* as one chunk, or its parts when it holds several.
@@ -152,14 +154,12 @@ class StructuredParser:
         """
         start, end = _span(node, numbers)
         size = lines.size(start, end)
-        symbol = names.join(trail)
 
         children = list(_children(node, numbers))
         divisible = (may_split_list and entries.within(node)) or size > self.limit
         if not children or not divisible:
             if size > self.limit:
                 oversized.append((symbol, size))
-            kind = "document" if len(trail) == 1 else "section"
             chunks.append(self._chunk(path, lines, start, end, symbol, kind))
             return
 
@@ -179,9 +179,10 @@ class StructuredParser:
                 numbers,
                 entries,
                 names,
-                [*trail, name],
+                names.under(symbol, name),
                 chunks,
                 oversized,
+                kind="section",
                 may_split_list=deeper,
             )
 

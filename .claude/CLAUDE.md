@@ -344,6 +344,10 @@ something broke. This is that record, so a rule is never argued from taste.
   each name cut at 2,000 characters, the run keeps their 59,460 chunks, in
   6.6 s and 528 MB. The longest name in ten public trees is a heading path
   of 751 characters. Hence `LONGEST_NAME`.
+- The walk of Tree-sitter gave each depth a new list of the names above.
+  33,000 namespaces in 429 KB took 3.9 GB and a MemoryError, and each
+  refresh then read the file again. With one joined name that stops at
+  `LONGEST_NAME`, 0.27 s and 83 MB. Hence `Names.under()`.
 - A definition repeats the text of each one inside it. A C++ file of
   20 MB, 400 namespaces around its comments, took more than 4 GB in
   11.4 s. A Python file of 50 MB in 95 nested classes and a Verilog file

@@ -50,8 +50,10 @@ The `add-language` skill walks through it.
   counts what it reads first, as `python.py` does with `MAX_TOKENS`.
 - Join the name of a chunk through one `Names` a file. A name holds the
   names above it, so `Names` cuts each at `LONGEST_NAME` and stops the
-  file at `MAX_NAME_CHARS`. Pass a title that a place holds through
-  `short_name()`. `SizeLimited` cuts the name that a plugin gives.
+  file at `MAX_NAME_CHARS`. Give a definition the joined name above it,
+  with `Names.under()`, and never a new list of the names above. Pass a
+  title that a place holds through `short_name()`. `SizeLimited` cuts the
+  name that a plugin gives.
 - Take the text of a definition from one `Lines` a file. A definition
   repeats the text of each one inside it, so `Lines` stops the file at
   `MAX_REPEATS` times its size, and never below `MAX_TEXT_CHARS`.
