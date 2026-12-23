@@ -1,5 +1,7 @@
 """Test the lines, commands, and answers of version 2 of the git protocol."""
 
+import tracemalloc
+
 import pytest
 
 from ish.adapters.file_source.git._protocol import (
@@ -123,6 +125,18 @@ class TestPackOf:
             + FLUSH
         )
         assert pack_of(answer) == b"PACKrest"
+
+    def test_a_pack_is_joined_with_no_second_copy(self) -> None:
+        """A pack of 1 GB took 3 GB: the answer, the joined pack, and a copy of it."""
+        answer = pkt("packfile") + band(1, b"x" * 65000) * 128 + FLUSH
+        tracemalloc.start()
+        try:
+            pack = pack_of(answer)
+            _now, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        assert len(pack) == 128 * 65000
+        assert peak < 1.5 * len(pack)
 
     def test_an_error_line_names_what_the_server_said(self) -> None:
         with pytest.raises(FileSourceError, match="refused the fetch: no such"):

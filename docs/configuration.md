@@ -459,7 +459,8 @@ that does not allow one gives an error that says so.
   that names the file, Git LFS, and the reason.
 - ish limits what it reads from a git server, so a server cannot fill
   the memory. One fetch holds at most 1 GB, as the server sends it and
-  as its files expand, and one file at most 512 MB. One listing holds at
+  as its files expand, and one file at most 512 MB. A fetch at that limit
+  takes about 2 GB of memory for a short time. One listing holds at
   most 2,000,000 files and folders, whose paths take at most 256 MB, with
   at most 2,048 folders one inside another. Such a listing takes less
   than 1 GB of memory. The body of one answer gets 30 minutes to arrive,

@@ -91,9 +91,11 @@ def refs(answer: bytes) -> dict[str, tuple[str, str | None]]:
     return found
 
 
-def pack_of(answer: bytes) -> bytes:
+def pack_of(answer: bytes) -> bytearray:
     """Return the pack of a ``fetch`` answer, from the data band of its section.
 
+    A pack can be as long as a fetch may be. Return the bytes as they were
+    joined, because a copy of them adds the size of the pack once more.
     Raise ``FileSourceError`` with the words of the server when it sends
     an error, or when the answer holds no pack.
     """
@@ -124,4 +126,4 @@ def pack_of(answer: bytes) -> bytes:
             )
     if not seen:
         raise FileSourceError("The server sent no pack")
-    return bytes(pack)
+    return pack

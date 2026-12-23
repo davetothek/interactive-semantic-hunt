@@ -650,7 +650,7 @@ class GitSource:
             ),
         )
 
-    def _read[T](self, parse: Callable[[bytes], T], answer: bytes) -> T:
+    def _read[A, T](self, parse: Callable[[A], T], answer: A) -> T:
         """Return what *parse* makes of *answer*, and name the server in an error."""
         try:
             return parse(answer)

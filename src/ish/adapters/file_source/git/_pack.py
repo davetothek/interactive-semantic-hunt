@@ -53,7 +53,7 @@ class _Room:
             )
 
 
-def read_pack(pack: bytes) -> dict[str, GitObject]:
+def read_pack(pack: bytes | bytearray) -> dict[str, GitObject]:
     """Return every object of *pack* by its id, with each delta resolved.
 
     Raise ``FileSourceError`` for a pack that does not read, and
@@ -114,7 +114,7 @@ def object_id(made: GitObject) -> str:
     return hashlib.sha1(head + made.data, usedforsecurity=False).hexdigest()
 
 
-def _header(pack: bytes, offset: int) -> tuple[int, int, int]:
+def _header(pack: bytes | bytearray, offset: int) -> tuple[int, int, int]:
     """Return the kind and the size of the object at *offset*, and where it goes on."""
     byte = _byte(pack, offset)
     kind = (byte >> 4) & 7
@@ -137,7 +137,7 @@ def _grown(size: int, byte: int, shift: int) -> int:
     return size | (byte & 0x7F) << shift
 
 
-def _distance(pack: bytes, offset: int) -> tuple[int, int]:
+def _distance(pack: bytes | bytearray, offset: int) -> tuple[int, int]:
     """Return how far back the base of an offset delta starts."""
     byte = _byte(pack, offset)
     offset += 1
@@ -151,7 +151,7 @@ def _distance(pack: bytes, offset: int) -> tuple[int, int]:
     return distance, offset
 
 
-def _inflate(pack: bytes, offset: int, size: int) -> tuple[bytes, int]:
+def _inflate(pack: bytes | bytearray, offset: int, size: int) -> tuple[bytes, int]:
     """Return the *size* bytes compressed at *offset*, and where the next object starts.
 
     Stop at the first byte past *size*, so the content never takes more
@@ -184,7 +184,7 @@ def _inflate(pack: bytes, offset: int, size: int) -> tuple[bytes, int]:
     return b"".join(parts), offset - len(stream.unused_data)
 
 
-def _byte(pack: bytes, offset: int) -> int:
+def _byte(pack: bytes | bytearray, offset: int) -> int:
     if offset >= len(pack):
         raise FileSourceError("The git pack ends inside a header")
     return pack[offset]

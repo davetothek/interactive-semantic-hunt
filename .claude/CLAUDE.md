@@ -558,6 +558,10 @@ something broke. This is that record, so a rule is never argued from taste.
   characters peaks at 66 MB, 25 MB of it the listing, and 9 MB the paths.
   With 2,000,000 entries and 256 MB of paths, a listing just below both
   peaks at 872 MB. Hence `TREE_ENTRIES` and `PATH_BYTES`.
+- One fetch of 960 MB, 15 objects with no compression, peaked at 2,904
+  MB: the answer, the pack joined from its lines, and a copy of the pack
+  as `bytes`. With the joined pack itself read, 2,010 MB. Hence a
+  `pack_of()` that returns a `bytearray`.
 - http.client reads a chunk whose size is not valid with no end. On
   this machine, `read(1000)` then gave 64 MB, all that the server sent,
   and `read1(1000)` gave 32 KB. The MemoryError of such a read ended the
