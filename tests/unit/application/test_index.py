@@ -1,5 +1,7 @@
 """Test the incremental index use case."""
 
+import os
+import tracemalloc
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -19,6 +21,7 @@ from ish.application.ranking import rank
 from ish.application.scan import Scan
 from ish.domain.chunk import Chunk
 from ish.domain.stamp import FileStamp
+from ish.domain.text import storable
 from tests.unit.application.fake_source import FakeSource
 
 
@@ -31,6 +34,8 @@ class LineParser:
     def parse(self, path: Path, source: str) -> Sequence[Chunk]:
         if "BROKEN" in source:
             raise ParseError("cannot parse")
+        if "CRASH" in source:
+            raise RecursionError("maximum recursion depth exceeded")
         return [
             Chunk(
                 path=path,
@@ -207,6 +212,39 @@ class TestRefreshSettles:
         assert store.chunks() == []
         assert set(store.file_stamps()) == {tmp_path / "bad.py"}
 
+    def test_a_file_that_breaks_its_parser_stops_no_other_file(
+        self, embedder, store, tmp_path: Path
+    ) -> None:
+        """An error the parser did not foresee ended the run of the tree."""
+        (tmp_path / "a.py").write_text("alpha\n")
+        (tmp_path / "bad.py").write_text("CRASH\n")
+        (tmp_path / "z.py").write_text("omega\n")
+        index, scan = self.build_counting(embedder, store)
+        index.refresh(tmp_path)
+        scan.parsed.clear()
+        index.refresh(tmp_path)
+
+        assert {chunk.symbol for chunk in store.chunks()} == {"alpha", "omega"}
+        assert set(store.file_stamps()) == {
+            tmp_path / name for name in ("a.py", "bad.py", "z.py")
+        }
+        assert scan.parsed == []
+
+    def test_a_run_counts_the_files_that_do_not_parse(
+        self, embedder, store, tmp_path: Path, caplog
+    ) -> None:
+        """An index run left a file out with no word at the default level."""
+        (tmp_path / "a.py").write_text("alpha\n")
+        (tmp_path / "bad.py").write_text("BROKEN\n")
+        (tmp_path / "worse.py").write_text("CRASH\n")
+        index = build(embedder, store)
+        with caplog.at_level("WARNING", logger="ish"):
+            index.refresh(tmp_path)
+            assert "2 file(s) could not be parsed" in caplog.text
+            caplog.clear()
+            index.refresh(tmp_path)
+        assert caplog.text == ""
+
     def test_an_edited_unparseable_file_is_read_again(
         self, embedder, store, tmp_path: Path
     ) -> None:
@@ -241,6 +279,74 @@ class TestRefreshSettles:
 
         assert scan.parsed == [target]
         assert store.file_stamps() == {}
+
+
+class TestAPathTheStoreCannotHold:
+    """One name that a database refuses ended the run of its tree."""
+
+    class Utf8Store(PurePythonVectorStore):
+        """Refuse a path that is not UTF-8, as a database does."""
+
+        def set_file(self, path, *rest):
+            str(path).encode()
+            super().set_file(path, *rest)
+
+    @pytest.fixture()
+    def tree(self, tmp_path: Path) -> Path:
+        """Return a tree with such a name beside two good files."""
+        for name in (b"a.py", b"caf\xe9.py", b"z.py"):
+            try:
+                (tmp_path / os.fsdecode(name)).write_text(f"line_{name[:1]!r}\n")
+            except (OSError, UnicodeError):
+                pytest.skip("The file system takes no name that is not UTF-8")
+        return tmp_path
+
+    def build(self, embedder, store) -> Index:
+        def holds(path: Path) -> bool:
+            return storable(str(path)) == str(path)
+
+        scan = Scan(parsers=[LineParser()])
+        return Index(scan=scan, embedder=embedder, vector_store=store, holds=holds)
+
+    def test_the_other_files_of_the_tree_are_stored(
+        self, embedder, tree: Path, caplog
+    ) -> None:
+        store = self.Utf8Store(ranker=rank)
+        with caplog.at_level("INFO", logger="ish"):
+            stats = self.build(embedder, store).refresh(tree)
+        assert stats.files_parsed == 2
+        assert {chunk.path.name for chunk in store.chunks()} == {"a.py", "z.py"}
+        assert "caf\\udce9.py': its name is not valid UTF-8" in caplog.text
+
+    def test_the_warning_of_each_run_counts_the_file(
+        self, embedder, tree: Path, caplog
+    ) -> None:
+        """A search cannot find the file, so a run without -v says so too."""
+        index = self.build(embedder, self.Utf8Store(ranker=rank))
+        for _run in range(2):
+            caplog.clear()
+            with caplog.at_level("WARNING", logger="ish"):
+                index.refresh(tree)
+            (record,) = caplog.records
+            assert record.getMessage() == (
+                "1 file(s) have a name that is not valid UTF-8 and were "
+                "skipped. Run with -v to name them."
+            )
+
+    def test_a_second_refresh_parses_and_stores_nothing(
+        self, embedder, tree: Path
+    ) -> None:
+        store = self.Utf8Store(ranker=rank)
+        index = self.build(embedder, store)
+        index.refresh(tree)
+        embedder.seen.clear()
+        assert not index.refresh(tree).changed
+        assert embedder.seen == []
+
+    def test_a_store_in_memory_holds_any_path(
+        self, embedder, store, tree: Path
+    ) -> None:
+        assert build(embedder, store).refresh(tree).files_parsed == 3
 
 
 class TestOrphans:
@@ -1237,6 +1343,43 @@ def _generation(db_path: Path) -> int:
     return int(row[0])
 
 
+class TestAShortageOfMemoryKeepsTheChunks:
+    """A short shortage of memory dropped the chunks of a good file.
+
+    The file then held a stamp, so no refresh read it again until somebody
+    changed it.
+    """
+
+    class Short(LineParser):
+        """Run out of memory while ``now`` is set."""
+
+        now = False
+
+        def parse(self, path: Path, source: str) -> Sequence[Chunk]:
+            if self.now:
+                raise MemoryError
+            return super().parse(path, source)
+
+    def test_the_next_refresh_reads_the_file(
+        self, embedder, store, tmp_path: Path
+    ) -> None:
+        parser = self.Short()
+        index = Index(
+            scan=Scan(parsers=[parser]), embedder=embedder, vector_store=store
+        )
+        (tmp_path / "a.py").write_text("alpha\n")
+        index.refresh(tmp_path)
+
+        (tmp_path / "a.py").write_text("alpha\nbeta\n")
+        parser.now = True
+        assert index.refresh(tmp_path).files_parsed == 0
+        assert len(store.chunks()) == 1
+
+        parser.now = False
+        assert index.refresh(tmp_path).files_parsed == 1
+        assert len(store.chunks()) == 2
+
+
 class Blockable(Files):
     """Files where one name cannot be read while it is blocked."""
 
@@ -1245,10 +1388,10 @@ class Blockable(Files):
         self.name = name
         self.blocked = False
 
-    def read_stamped(self, path: Path, top: Path) -> tuple[bytes, FileStamp]:
+    def read_stamped(self, path: Path, *rest) -> tuple[bytes, FileStamp]:
         if self.blocked and path.name == self.name:
             raise PermissionError(13, "Permission denied", str(path))
-        return super().read_stamped(path, top)
+        return super().read_stamped(path, *rest)
 
 
 class TestAFileNobodyCanReadDoesNotHoldTheStamp:
@@ -1367,10 +1510,10 @@ class TestAFileNobodyCanReadDoesNotHoldTheStamp:
         class Stops(Counted):
             def parse(self, path: Path, source: str) -> Sequence[Chunk]:
                 if path.name == "boom.py":
-                    raise RuntimeError("stop")
+                    raise KeyboardInterrupt("stop")
                 return super().parse(path, source)
 
-        with pytest.raises(RuntimeError, match="stop"):
+        with pytest.raises(KeyboardInterrupt, match="stop"):
             self._refresh(tmp_path, "2", Stops())
         from ish.adapters.vector_store.sqlite import SqliteVectorStore
 
@@ -1707,6 +1850,125 @@ class TestARunWritesWhatItParsedAfterEachBound:
         embeds = [(s.done, s.total) for s in steps if s.stage == EMBED]
         assert embeds == [(0, 2), (2, 2), (2, 3), (3, 3)]
         assert stats.vectors_embedded == 3
+
+
+class OneLineParser(LineParser):
+    """Give one chunk for each word, all with the text of the whole file.
+
+    A parser gives the definitions on one line of a generated file so.
+    """
+
+    def parse(self, path: Path, source: str) -> list[Chunk]:
+        return [
+            Chunk(path, source, "function", self.language, word, 1, 1)
+            for word in source.split()
+        ]
+
+
+class WeighedStore(EventStore):
+    """Note the memory in use at each ask for vectors, and keep no chunk."""
+
+    def __init__(self) -> None:
+        super().__init__([])
+        self.held: list[int] = []
+
+    def missing_vectors(self, hashes):
+        self.held.append(tracemalloc.get_traced_memory()[0])
+        return super().missing_vectors(hashes)
+
+    def set_file(self, path, stamp, chunks):
+        self.events.append(f"file:{path.name}")
+
+
+class ForgetfulEmbedder(RecordingEmbedder):
+    """Keep no text that it embedded."""
+
+    def embed_documents(self, texts: Sequence[str]) -> Sequence[Sequence[float]]:
+        return [[float(len(text))] for text in texts]
+
+
+class TestARunHoldsTheTextOfOneBatch:
+    """A run writes what it parsed when the characters it holds pass a bound.
+
+    A parser can read gigabytes inside ``PARSE_SECONDS``, and a run holds
+    each chunk that it parsed until it writes it.
+    """
+
+    def _refresh(self, tree: Path, store, parser=None) -> IndexStats:
+        """Refresh *tree* on a clock that stands still."""
+        parser = parser or SlowParser(FakeClock(), 0, store.events)
+        return Index(
+            scan=Scan(parsers=[parser]),
+            embedder=ForgetfulEmbedder(),
+            vector_store=store,
+            clock=FakeClock(),
+        ).refresh(tree)
+
+    def test_a_batch_past_the_characters_is_written_before_the_next_parse(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        monkeypatch.setattr("ish.application.index.BATCH_CHARS", 20)
+        for name in ("a", "b", "c"):
+            (tmp_path / f"{name}.py").write_text(name * 12 + "\n")
+        store = EventStore([])
+        stats = self._refresh(tmp_path, store)
+
+        assert store.events == [
+            "parse:a.py",
+            "vectors:1",
+            "file:a.py",
+            "parse:b.py",
+            "vectors:1",
+            "file:b.py",
+            "parse:c.py",
+            "vectors:1",
+            "file:c.py",
+        ]
+        assert (stats.files_parsed, stats.chunks_indexed) == (3, 3)
+
+    def test_a_text_that_chunks_share_counts_once(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """Two files of 100 characters, each with 20 chunks of the whole line."""
+        monkeypatch.setattr("ish.application.index.BATCH_CHARS", 1_000)
+        for name in ("a", "b"):
+            words = (f"{name}{number:03}" for number in range(20))
+            (tmp_path / f"{name}.py").write_text(" ".join(words) + "\n")
+        store = EventStore([])
+        self._refresh(tmp_path, store, OneLineParser())
+
+        assert store.events == ["vectors:40", "file:a.py", "file:b.py"]
+
+    def test_the_chunks_of_one_line_hold_its_text_once(self, tmp_path: Path) -> None:
+        """200 chunks on a line of 100,000 characters are 20 MB as 200 texts."""
+        words = " ".join(f"{number:0499}" for number in range(200))
+        (tmp_path / "a.py").write_text(words + "\n")
+        store = WeighedStore()
+        tracemalloc.start()
+        try:
+            stats = self._refresh(tmp_path, store, OneLineParser())
+        finally:
+            tracemalloc.stop()
+
+        assert stats.vectors_embedded == 200
+        assert max(store.held) < 2_000_000
+
+    def test_a_run_keeps_no_text_that_it_wrote(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        monkeypatch.setattr("ish.application.index.BATCH_CHARS", 1)
+        for number in range(20):
+            (tmp_path / f"{number:02}.py").write_text(f"{number:0100000}\n")
+        store = WeighedStore()
+        tracemalloc.start()
+        try:
+            stats = self._refresh(tmp_path, store)
+        finally:
+            tracemalloc.stop()
+
+        assert (stats.files_parsed, stats.chunks_indexed) == (20, 20)
+        assert len(store.held) == 20
+        assert max(store.held) < 1_000_000
 
 
 class SlowPdf(SlowParser):

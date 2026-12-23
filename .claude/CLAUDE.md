@@ -99,7 +99,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Domain | `src/ish/domain/match.py` | `Match`, a chunk with its score |
 | Domain | `src/ish/domain/location.py` | `Location`, where a chunk sits: lines, pages, slides, cells, sections |
 | Domain | `src/ish/domain/definition.py` | `Definition`, one meaning of an acronym and the chunk that writes it |
-| Domain | `src/ish/domain/text.py` | `decode()`, the text of a source file: a byte order mark, UTF-8, then the `encodings` option. `split_lines()`, the lines of a text split at LF alone, which every parser and every reader of the lines of a chunk use. `fences()` and `fenced_lines()`, the fenced blocks of code of a Markdown text, which the parser of a model reply, the layout of an answer, the terminal, and the window read |
+| Domain | `src/ish/domain/text.py` | `decode()`, the text of a source file: a byte order mark, UTF-8, then the `encodings` option. `split_lines()`, the lines of a text split at LF alone, which every parser uses, and `lines_of()`, the same for a few lines of a file, which every reader of the lines of a chunk uses. `fences()` and `fenced_lines()`, the fenced blocks of code of a Markdown text, which the parser of a model reply, the layout of an answer, the terminal, and the window read |
 | Domain | `src/ish/domain/address.py` | `shown_url()` and `words_of()`: the address of a source and the words of a server as a message or a listing shows them, on one line, with no control character and no user part or query of a URL |
 | Domain | `src/ish/domain/stamp.py` | `FileStamp`, one version of a file, known without reading it. A store and a file source both use it |
 | Composition | `src/ish/bootstrap.py` | Composition root — wiring, selects from the five registries |
@@ -157,7 +157,8 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Adapter | `src/ish/adapters/parser/_structured.py` | The entry splitter YAML and JSON share |
 | Adapter | `src/ish/adapters/parser/_ooxml.py` | The parts of an Office package, read within limits, and the lines of a file with none |
 | Adapter | `src/ish/adapters/parser/_tree_sitter.py` | The Tree-sitter walk, for any grammar |
-| Adapter | `src/ish/adapters/parser/_limits.py` | `SizeLimited` and `CountLimited`, the chunk size and count caps |
+| Adapter | `src/ish/adapters/parser/_limits.py` | `SizeLimited` and `CountLimited`, the chunk size and count caps, and `Names`, the bound on the names of the chunks of one file |
+| Adapter | `src/ish/adapters/parser/_lines.py` | `Lines`, the text of a run of lines, within a bound on what the chunks of one file repeat |
 | Adapter | `src/ish/adapters/parser/_plugins.py` | Parsers a user wrote |
 | Adapter | `src/ish/adapters/embedder/__init__.py` | `EMBEDDERS` — every backend, and the recipe for adding one |
 | Adapter | `src/ish/adapters/embedder/_prefixes.py` | `PrefixingEmbedder`, task prefixes, query cache |
@@ -315,6 +316,233 @@ something broke. This is that record, so a rule is never argued from taste.
 - One generated JSON register map of 26.3 MB produced 32,768 chunks in 76 s.
   One index run logged 12,795 warnings for values that could not be divided,
   which is why the parser now reports once per file.
+- A parser takes many times the memory of its text. A Python file of
+  0.5 MB in lines of one letter took 488 MB in `ast`, and one of 4 MB
+  passed 3.8 GB. A Markdown or C++ file of 64 MB of empty lines passed
+  3.7 GB. With at most 1,000,000 words and signs for `ast`, and at most
+  16 Mi characters for any parser: one chunk each, and at most 1,640 MB
+  for a text of 16 MB. The longest text in ten public trees has 3.4
+  million characters, and the longest Python file of 5,889 has 199,156
+  words and signs. Hence `MAX_SOURCE_CHARS` and `MAX_TOKENS`.
+- A YAML file of 1.1 KB, ten levels of nine aliases each, did not finish
+  in 60 s, and the same with merge keys did not in 40 s. Both stop in
+  0.01 s once the aliases are counted, each value once. Of 1,979 YAML and
+  JSON files of eight public trees, 3 repeat a value, 5 at most. A file of
+  19.5 KB just inside a bound of 100,000 takes 0.48 s and 364 MB. Inside
+  1,000,000 it took 3.4 GB. Hence `MAX_REPEATED`. The date `2024-13-45`
+  raised a ValueError in PyYAML, and a document with one now keeps its
+  chunks, because the loader converts nothing but text.
+- A Markdown title of 1 MB above 20,000 headings, a file of 1.1 MB, took
+  more than 4 GB, because each chunk carries the title in its name. So
+  did a JSON title, a C++ namespace, a Verilog module, a Python class, and
+  a Word heading, the last in a file of 7.8 KB. With the names counted as
+  they are joined, each stops in 0.04 to 2.1 s at 99 to 148 MB. Of 8,315
+  files of eight public trees, the most is 65,126 characters of names in
+  895 chunks. Hence `MAX_NAME_CHARS`, 64 Mi characters.
+- That bound is for one file. 60 Markdown files of 72 KB, each with a
+  title of 60,000 characters, took an index run past 4 GB in 2.8 s. With
+  each name cut at 2,000 characters, the run keeps their 59,460 chunks, in
+  6.6 s and 528 MB. The longest name in ten public trees is a heading path
+  of 751 characters. Hence `LONGEST_NAME`.
+- The walk of Tree-sitter gave each depth a new list of the names above.
+  33,000 namespaces in 429 KB took 3.9 GB and a MemoryError, and each
+  refresh then read the file again. With one joined name that stops at
+  `LONGEST_NAME`, 0.27 s and 83 MB. Hence `Names.under()`.
+- A definition repeats the text of each one inside it. A C++ file of
+  20 MB, 400 namespaces around its comments, took more than 4 GB in
+  11.4 s. A Python file of 50 MB in 95 nested classes and a Verilog file
+  of 33 MB in 400 modules did so too. With the text counted before it is
+  copied, each stops in 1.5 to 2.6 s. Of 7,477 text files of eight public
+  trees, the chunks of one file hold at most 1.7 million characters, and
+  at most 3.5 times its text. Hence `Lines`, with a bound of 16 times the
+  file and never less than 64 Mi characters.
+- 20,000 C++ functions on one line of 329 KB took more than 4 GB,
+  because the size cap made a copy of the line for each function. With
+  each text divided once: one chunk in 0.15 s and 57 MB. A one-line JSON
+  file of 1.2 MB with 20,000 entries took 29.0 s against 5.5 s, nearly
+  all of it the YAML reader. 900 functions on one line of 10 MB then
+  parsed in 81 MB, and the index run took more than 4 GB, because it kept
+  the text under each name. With each text held once, 900 values on one
+  line of 1.0 MB take 1.5 s and 95 MB, and of 10.0 MB 16.0 s and 671 MB,
+  because the run hashes the line for each name. A MkDocs search index of
+  113,667 bytes on one line has 612 chunks and 69.6 million characters.
+  With the bound of `Lines`, 64 Mi, it lost the name of each page. Hence
+  a bound of its own, `MAX_SHARED_CHARS` of 1 Gi.
+- A definition with no name spends nothing of `MAX_NAME_CHARS`. 30,000
+  such namespaces around 500 long lines, 4.3 MB, became 15 million pieces
+  of 190 bytes before `CountLimited` counted them, in 17.9 s and 2.8 GB.
+  Stopped at 1,000,000 pieces, 1.2 s and 219 MB. Hence `MAX_PIECES`,
+  counted before the pieces are made.
+- A text that a bound of its parser stopped gave no chunk, so no search
+  found its name. A generated file of 1,000 chunks or more already gives
+  one chunk with its name and its head. A YAML file of 1.1 KB whose aliases
+  multiply, a C++ file of 20 MB in 400 namespaces, and a Python file of
+  100,000 signs gave 0 chunks each, and give 1 each. Hence `PastBound`.
+- PyYAML makes an object for each value and each sign, about 14 us and
+  600 bytes a token. 4 MB of `[1,2],` took 61.87 s and 2,693 MB for one
+  chunk, and a GeoJSON file of 25.7 MB took 102 s and 4,070 MB. Stopped at
+  700,000 tokens: 4.23 s and 241 MB, and 5.44 s and 309 MB, the same one
+  chunk. A document just inside the bound takes 10.0 s and 453 MB. Of
+  1,979 YAML and JSON files of the public trees, the most tokens is
+  71,054. Hence `MAX_TOKENS`. 300 open keys above 4 MB of spaces took
+  39.0 s, because each key stepped back over the spaces, and take 2.12 s
+  with the answer kept for each end.
+- A docx file of 61 KB with a first row of 1 MB above 6,000 long rows, and
+  a workbook of 99 KB of the same shape, each took more than 4 GB, because
+  each piece of a table repeats the first row. With a bound, each stops
+  in 0.35 s at 258 and 303 MB. The Office file of the Apache POI test data
+  with the most text gives 2.3 million characters. Hence a bound of
+  128 Mi characters in `Rendering`.
+- A deck of 121 KB that names one slide 2,000 times took more than 4 GB,
+  and a deck of 30,000 slides ran past 60 s, because each lookup of a part
+  walked the entries. With the parts counted and found in one lookup:
+  1.5 s and 411 MB, and 1.4 s and 99 MB. A Word part of 60 MB of
+  `<a b=""/>` packs to 123 KB, and its tree took 2.5 GB. The parts
+  read of one file of the Apache POI test data hold at most 15 MB, and at
+  most 32 times the file. The largest tree has 0.9 million elements and
+  attributes. Hence `Package` and `MAX_NODES`. A deck of 149 KB lists one missing slide 3 million
+  times, under a name of 10 MB, and each lookup read the name again. It ran
+  past 60 s, and stops in 5.0 s with the length of each name counted.
+- The count of bytes does not bound the time of the parses. A workbook of
+  40 KB with 5,000 sheets on one part took 35.5 s, a deck of 23 KB with
+  4,000 slides on one part 29.1 s, and one slide of 2.4 KB with 4,000
+  frames on one diagram 23.1 s. With each part read once: 0.09, 0.02, and
+  0.42 s. Of 650 public Office files, none names a sheet, a slide, notes,
+  or a diagram twice. A program that copies a slide can leave its notes
+  or its diagram to both slides, so both keep that text. Hence
+  `Package.is_new()`, and the kept texts of `pptx.py`.
+- A Word file of 9.6 KB with a namespace address of 8 MB and 500 tags took
+  more than 4 GB, because the XML parser writes the address into each
+  different name. A part of 4 million different names took 2.2 GB. A
+  workbook of 62 KB with elements outside its rows took 1.4 GB, because
+  only `parse_part()` counted the nodes. A document type after 4,096
+  spaces was read. With the bounds of `_xml()` and `_Tree`: 45, 141, and
+  822 MB, and the document type fails. In the Apache POI test data every
+  part is UTF-8, the longest address has 73 bytes, and one part has at most
+  251 different names. The 650 Office files give the same chunks, in 4.7 s
+  against 3.7 s, because the count of the names is Python. Hence
+  `MAX_ADDRESS` and `MAX_NAMES`.
+- Of 60,000 damaged copies of three small Office files, about 18,000 raised
+  an error of zlib, and a few an error of zipfile, of zstd, or of a name
+  that is not UTF-8. Hence one `ParseError` that names the part, for each
+  error of a codec.
+- A workbook of 961 bytes with a cell in column `ZZZZZZZ`, number 8.4
+  billion, took more than 4 GB, because a row writes a cell for each column
+  up to its last. 200,000 rows with a value in the columns `A` and `XFD`
+  ran past 60 s. With `XFD` as the last column and the cells counted
+  before they are written: 0.0 s and 30 MB, and 1.2 s and 134 MB.
+- A deck of 3,314 bytes holds 20,000 paragraphs, each inside the one
+  before it, above a text of 1 MB. Each paragraph gave the text of all
+  inside it: 10.0 s, then a MemoryError at 4 GB. With each text read
+  once: 0.06 s and 1 chunk. A deck of 1,200 nested groups raised a
+  RecursionError. Hence `descend()`.
+- A Word file of 489 bytes with 1,200 nested runs, and one of 18 KB with
+  a chain of 3,000 styles, raised a RecursionError. 400 paragraphs, each
+  inside the one before it, in one table cell above a text of 10 MB gave
+  that text 400 times: a MemoryError at 4 GB from 10.8 KB. With loops and
+  each text read once: 1 chunk each, at most 0.1 s and 61 MB.
+- The effect of an included file of attributes was the difference that it
+  made to the first document that read it. An attribute that the first
+  document had already set to the same value was in no difference, so the
+  next document left `{name}` in its path and lost the include. No chunk
+  of 1,779 public AsciiDoc files moved. Hence an effect that holds the
+  value of each name the file defines.
+- Four patterns of the includes started again at each character of a long
+  run, so a line of 400,000 spaces, letters, or `tag::` was still in the
+  parser when a limit of 60 s stopped it. So was an include of 100,000
+  ranges, tested one by one against each of 100,000 lines. With patterns
+  that read a line once, and the ranges taken in order: at most 0.05 s.
+  On 300,000 random lines, option lists, and markers both readings gave
+  the same result.
+- An AsciiDoc file of 715 bytes, whose attributes each repeat the one
+  before twice, took 2,078 MB and stopped the run. Nine files that each
+  include the next one 20 times were stopped at 60 s. So was one tag of
+  a file of 200,000 lines, included 20,000 times. With a budget for each
+  expansion: 0.03 s, 4.1 s, and 2.4 s, at most 94 MB. The largest of
+  1,779 public files spends 138,649 steps and 3,129,120 characters. With
+  a budget of 16.8 million steps, five small documents that share one
+  include that fans out took a run 20.57 s, and with 1.5 Mi steps 2.03 s.
+  The slowest file built to spend that budget takes 1.6 s. Hence
+  `_Budget`, at about ten times the largest real document.
+- An AsciiDoc file of 37 bytes that includes 60 MB of empty lines took
+  6.25 s and 3,817 MB, because the list of lines was made before the
+  budget judged it. With the length and the line ends of the text judged
+  first: 0.09 s and 145 MB, and the same 2 chunks.
+- `max_chunks` does not count a `table` chunk, so an AsciiDoc file of 420
+  KB that includes one part of 930 bytes 20,000 times gave 10,847 chunks
+  within its budget. The most tables of a public file are 40, in a Word
+  file, and one specification has 966. Hence `INCLUDED_TIMES`, 10 times
+  the limit, and one chunk past it.
+- An AsciiDoc section with a large include copied the lines of the whole
+  file. 10,000 such sections in 390 KB took 19.57 s, and take 1.33 s
+  with no copy. One section of 20,000 tables tested each table for each
+  include, 7.69 s, and takes 2.60 s in one pass over both.
+- A C initializer of 1,500 terms raised RecursionError in the walk of the
+  tree, because each term nests one level. Tree-sitter finds the sibling
+  before a node from the root, so 80,000 lines of comments above one
+  function took 13.82 s in C++ and 12.53 s in SystemVerilog. With loops
+  that keep the open nodes: 0.09 s and 0.10 s, and 11 public trees gave
+  the same chunks.
+- The search for the title of an outline entry folded its page again for
+  each entry. A PDF of 507 KB with 1,000 entries on one page of 339,000
+  characters took 42.21 s in the process that indexes, and takes 0.15 s
+  with the page folded once. The blocks of 300,000 random outlines are
+  the same. Hence `Titles`. An outline built to spend `MAX_SEARCHED`
+  takes 2.17 s.
+- A PDF of 788 KB with 5,000 pages of 61,000 characters filled the memory
+  of the child while it made the JSON, after the phase that reads. The
+  parent took that for a reader that does not work. It rested every PDF
+  for an hour, so a good PDF beside it gave 0 chunks. With the JSON made
+  in the phase that reads, the file fails alone and the good PDF gives
+  its chunk.
+- A grammar that can read a text in several ways follows each of them.
+  40 KB of `a<b>::` in a C++ file took 31.79 s and 2,411 MB, and 4 MB of
+  `a<` ended the process with a segmentation fault under a limit of 4 GB.
+  With a bound on the calls that Tree-sitter makes to its progress
+  callback: 0.49 s and 78 MB, and 1.04 s and 712 MB, one `file` chunk
+  each. The most calls of 4,663 real files is 2,317, for 114,060 bytes,
+  and the most for one byte is 0.024. The callback works only with a
+  source that is a function. 3,142 files of three public trees gave the
+  same chunks, in 4.71 s against 4.51 s. Hence `_Allowance`.
+- An exception that leaves a callback of tree-sitter 0.26.0 ends the
+  process with a segmentation fault, and ctrl+c raises one in the main
+  thread. From 0.26.1, one that leaves the callback that reads arrives as
+  a `SystemError`, which counts as one file that does not parse, so the
+  run goes on past a ctrl+c. A parse in a thread of its own took 0.2 to
+  0.4 ms more a file. To hold the signals back until the parse ends takes
+  0.05 ms. Hence `_signals_held()`.
+- tree-sitter 0.26.0 passes an argument to the progress callback in a form
+  that only Python 3.14 has. On 3.12 and 3.13 the first long parse ended
+  the process with a segmentation fault. 0.26.1 and 0.27.0 pass the 875
+  parser tests on 3.12, 3.13, and 3.14. Over 6,372 files of four public
+  trees, 64,547 chunks, 0.26.1 reads 4 files in another way and 0.27.0
+  reads 6. The largest change is an assembly header read as C++, which
+  loses 26 declarations with the names of registers. 0.26.1 keeps the
+  text that the callback returns: 20 parses of 124 KB left 3.7 MB, and
+  0.27.0 left 128 bytes. docling-core of the `pdf` extra allows no
+  version from 0.27.0. Hence the floor of 0.26.1, and two versions in the
+  lock.
+- The callbacks of Tree-sitter run Python, so another thread can enter the
+  parser that is open. Two threads that read 4,000 C++ functions with one
+  parser ended the process in 3 of 3 runs. 12 changed files and two first
+  searches did so in `ish-mcp --http` and in one `Ish` session. A new
+  parser takes 0.27 us, and 3,114 files of three public trees parsed in
+  the same time with one parser and with one for each file. Hence a new
+  parser for each parse.
+- Tree-sitter also searches for a way out of an error, and on text that is
+  no code the time is the square of the length. 104 KB of plain words in a
+  C++ file took 2.55 s, 208 KB took 10.21 s, and 416 KB took 40.11 s. The
+  calls do not show it: 100 KB of plain words made 769 calls, 0.008 a
+  byte, fewer than real code. The slowest of 3,173 real files took 0.077 s
+  of processor time, and 4 to 6 MB of generated code within the bound of
+  the calls took 0.8 to 1.0 s. Stopped at 20 s, 400 KB and 1.6 MB of plain
+  words took 20.0 s, one `file` chunk each. That is tree-sitter 0.26.0.
+  From 0.26.1 the time grows with the length alone, and 400 KB of plain
+  words takes 0.9 s. With no bound on the time, 1 MB of `a?b:` in a
+  SystemVerilog file still takes 41.8 s with 0.26.1 and 12.9 s with
+  0.27.0. A look at the clock takes
+  0.22 us, at most 100,000 times a file. The clock is that of the thread,
+  so only a slow machine can give another answer. Hence `MAX_SECONDS`.
 
 - One fence pattern served Markdown and AsciiDoc, so a `----` thematic
   break or a `====` heading underline opened a code block in Markdown
@@ -375,6 +603,11 @@ something broke. This is that record, so a rule is never argued from taste.
   of address space in its child, in 1.6 s. Under a limit of 512 MB both
   bombs stop in 0.7 s, and the index process stays at 22 MB. Hence each
   reader in a child process, with a limit of address space.
+- 1,000 pages of a PDF of 157 KB share one content stream of 8,000,000
+  operators, and pdfium reads the stream again for each page: 211.6 s
+  for 12,000 characters. The run waits for it. With a limit of 60 s for
+  `text`, about 37 times the 1,000 pages of FIPS 197: the file fails at
+  60.1 s, and the run goes on. Hence `wall` in `TEXT_LIMITS`.
 - A tree of 471 files switched from `text` to `docling` with no extra
   read every file on every refresh, 0.31 s against 0.03 s, embedded
   nothing, and moved the generation each time, which drops the matrix of
@@ -409,6 +642,25 @@ something broke. This is that record, so a rule is never argued from taste.
   turned unreadable for one run silently pruned its files.
 - An unparseable file that was never stamped was read again on every
   refresh, for ever, while `files_parsed` read as a clean no-op.
+- A scan caught only the two errors of the parser port. Nine files, each
+  under 101 KB, each raised another one: a ValueError for a YAML date with
+  a month 13, a zlib error for a damaged docx, a RecursionError for 1,200
+  brackets of JSON. In a tree with 6 good files, the first one ended the
+  run with 0 chunks, and each later query of the tree failed. With each
+  error counted as one file that does not parse: 6 chunks of the 6 good
+  files, one warning with the count of 9, and the next refresh parses 0.
+  A MemoryError is no such answer. Another program can hold the memory,
+  and a good file then lost its chunks until somebody changed it.
+- `json.dumps` writes an emoji as the two escapes `\ud83d\ude80`, and
+  PyYAML reads them as two halves of a character. A title with one ended
+  the run of its tree with a UnicodeEncodeError in the hash of the chunk.
+  A file name that is not UTF-8 did the same. A tree of three files, one
+  with such a title, gave 0 chunks, and now gives 5, with the emoji in the
+  name. Hence `storable()`.
+- 1,100 nested directories ended a run with a RecursionError and 0
+  chunks. As a loop, the walk finds the file at the bottom, in 0.24 s for
+  the whole run. A directory of mode 444 ended a run on Python 3.12 with
+  a PermissionError. Hence a walk with its open directories in a list.
 - Opening an index used to write to it. A refresh of four indexes wrote to
   all four with no file changed, that write was the second writer in a stall
   that ran for minutes, and it moved `PRAGMA data_version`, which cost every
@@ -507,7 +759,29 @@ something broke. This is that record, so a rule is never argued from taste.
   waited for the slow parse. With a fake clock, a file of 1 s before a
   parse of 3000 s was written at 3001 s. Hence the `slow` hint of a
   parser, and a write before each slow parse.
+- A run kept each chunk that it parsed until it ended, and each text to
+  embed. A tree of 871 MB of Markdown, 200 files, with a stub embedder,
+  took a peak of 1,803 MB. 60 JSON files of one line each, 7 MB, gave 991
+  chunks a file with the text of the line, and each chunk had a copy of
+  it to embed: a run with no other bound ended at 4 GB. With each text
+  held once, and a write at 64 Mi characters: 186 MB in the same 13.7 s,
+  and 81 MB. The chunks of the largest of ten public trees hold 18 million
+  characters, so such a tree still embeds in one batch. Hence
+  `BATCH_CHARS`.
 
+- A sparse JSON file of 20 GB, which takes no space on the disk, ended an
+  index run with a MemoryError in 0.03 s. One of 1 GB took 2,080 MB and
+  gave no chunk. With the size asked of the open file before the read:
+  one chunk each, in 0.02 s and 31 MB. The largest file of ten public
+  trees holds 6.2 MB. Hence `MAX_FILE_BYTES`.
+- Python holds a text with one emoji in four bytes for each character. A
+  Markdown file of 250 MB with one emoji took 1,222 MB before the bound of
+  16 Mi characters applied. UTF-8 takes at most four bytes for a
+  character, so its size answers first: 32 MB. Hence `MAX_TEXT_BYTES`.
+- A preview split its whole file for the lines of one chunk. For two
+  lines of a file of 99 MB in lines of three bytes, it took 2.63 s and
+  3,660 MB. With the line ends counted and only the lines of the chunk
+  cut out: 0.16 s and 219 MB. Hence `lines_of()`.
 - One file that no encoding decodes held the new chunking stamp back, so
   each refresh read every file again. A tree of 3,318 files, 27 of them
   not in UTF-8, 13,075 chunks: a refresh of 30 s wrote about 480 MB, and

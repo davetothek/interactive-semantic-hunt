@@ -1,12 +1,16 @@
 """Test the PythonParser adapter against known source strings."""
 
+import threading
 import warnings
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
 
+from ish.adapters.parser import python
 from ish.adapters.parser.python import PythonParser
-from ish.application.ports.parser import ParseError
+from ish.application.ports.parser import ParseError, PastBound
 
 DUMMY_PATH = Path("test.py")
 
@@ -217,6 +221,94 @@ class TestSyntaxErrorHandling:
         with pytest.raises(ParseError) as exc_info:
             parser.parse(DUMMY_PATH, "def broken(:\n")
         assert isinstance(exc_info.value.__cause__, SyntaxError)
+
+
+class TestSourceThatNestsTooDeep:
+    """``ast`` gives up on source that nests deeper than its stack.
+
+    It raises a ``MemoryError`` or a ``RecursionError`` then, and neither
+    is a ``SyntaxError``. The file does not parse, as the port says.
+
+    From Python 3.14 the depth that ``ast`` reads depends on the stack of
+    the thread, and a machine can set a large one. So the parse gets a
+    thread with a stack of 1 MB.
+    """
+
+    @pytest.fixture
+    def small_stack(self) -> Iterator[ThreadPoolExecutor]:
+        before = threading.stack_size(1024 * 1024)
+        try:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                pool.submit(int).result()
+                yield pool
+        finally:
+            threading.stack_size(before)
+
+    @pytest.mark.parametrize(
+        ("source", "error"),
+        [
+            ("x = " + "-" * 100_000 + "1\n", MemoryError),
+            ("x = a" + ".b" * 100_000 + "\n", RecursionError),
+        ],
+        ids=["signs", "attributes"],
+    )
+    def test_it_raises_a_parse_error(
+        self,
+        parser: PythonParser,
+        small_stack: ThreadPoolExecutor,
+        source: str,
+        error: type[Exception],
+    ) -> None:
+        with pytest.raises(PastBound, match="Python cannot parse") as raised:
+            small_stack.submit(parser.parse, DUMMY_PATH, source).result()
+        assert isinstance(raised.value.__cause__, error)
+
+
+class TestAShortageOfMemory:
+    """A machine short of memory says nothing about the source.
+
+    ``ast`` raises a ``MemoryError`` with no words then, and one that says
+    "too complex" for a source that nests too deep.
+    """
+
+    def test_it_is_not_a_fault_of_the_source(
+        self, parser: PythonParser, monkeypatch
+    ) -> None:
+        def short(*_args: object, **_kwargs: object) -> None:
+            raise MemoryError
+
+        monkeypatch.setattr(python.ast, "parse", short)
+        with pytest.raises(MemoryError):
+            parser.parse(DUMMY_PATH, "x = 1\n")
+
+
+class TestSourceOfManyShortStatements:
+    """``ast`` takes about 1 KB of memory for each word and sign.
+
+    A source of short statements takes a thousand times its own size.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _few(self, monkeypatch) -> None:
+        monkeypatch.setattr(python, "MAX_TOKENS", 20)
+
+    @pytest.mark.parametrize("statement", ["x\n", "x;", "[],"])
+    def test_it_stops_before_the_parse(
+        self, parser: PythonParser, monkeypatch, statement: str
+    ) -> None:
+        monkeypatch.setattr(python.ast, "parse", None)
+        with pytest.raises(PastBound, match="more than 20 words"):
+            parser.parse(DUMMY_PATH, statement * 21)
+
+    def test_a_source_at_the_bound_is_parsed(self, parser: PythonParser) -> None:
+        source = "x\n" * 7 + "def f(): x"
+        (chunk,) = parser.parse(DUMMY_PATH, source)
+        assert chunk.symbol == "f"
+
+    def test_a_long_text_of_few_words_is_parsed(self, parser: PythonParser) -> None:
+        source = f"def f():\n    return '{'word' * 100}'\n"
+        (chunk,) = parser.parse(DUMMY_PATH, source)
+        assert chunk.symbol == "f"
 
 
 class TestParsedFileWarningsStayQuiet:

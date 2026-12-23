@@ -1,9 +1,20 @@
 """Test the wrapper that reads a file of thousands of chunks as one."""
 
+import json
 import logging
+from dataclasses import replace
 from pathlib import Path
 
-from ish.adapters.parser._limits import DEFAULT_MAX_CHUNKS, CountLimited
+import pytest
+
+from ish.adapters.parser import _limits
+from ish.adapters.parser._limits import (
+    DEFAULT_MAX_CHUNKS,
+    CountLimited,
+    SizeLimited,
+)
+from ish.adapters.parser.json import json_parser
+from ish.application.ports.parser import ParseError, PastBound, one_chunk
 from ish.domain.chunk import Chunk
 
 
@@ -88,6 +99,59 @@ class TestAGeneratedFileCostsOneChunk:
         assert len(chunks) == 1
 
 
+class OnOneLine(Fake):
+    """Yield chunks that each hold the whole source, as definitions on one line do."""
+
+    def parse(self, path, source):
+        return [replace(c, text=source) for c in super().parse(path, "f\n" * 8)]
+
+
+class TestChunksThatRepeatOneText:
+    """Verify that a file whose chunks repeat its text is read as one chunk.
+
+    900 functions on one line of 10 MB share that line, and an index run
+    reads it once for the name of each function, 9 GB of text.
+    """
+
+    def test_one_chunk_stands_for_the_file(
+        self, monkeypatch: pytest.MonkeyPatch, caplog
+    ) -> None:
+        monkeypatch.setattr(_limits, "MAX_SHARED_CHARS", 3_999)
+        with caplog.at_level(logging.WARNING):
+            chunks = CountLimited(OnOneLine(), head=100).parse(PATH, "x" * 500)
+        assert [(c.symbol, c.text) for c in chunks] == [(PATH.name, "x" * 100)]
+        assert len(caplog.records) == 1
+        assert "register_map.json yields 8 chunks of 4000 characters" in caplog.text
+
+    def test_a_file_within_the_bound_keeps_each_chunk(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(_limits, "MAX_SHARED_CHARS", 4_000)
+        chunks = CountLimited(OnOneLine()).parse(PATH, "x" * 500)
+        assert len(chunks) == 8
+
+
+class TestASearchIndexOnOneLine:
+    """Verify that a generated index of pages keeps the name of each page.
+
+    MkDocs writes the pages of a site as one line of JSON. One of 113,667
+    bytes gives 612 chunks, which share 69.6 million characters.
+    """
+
+    def test_each_value_keeps_its_chunk(self) -> None:
+        pages = [
+            {"location": f"page-{n}/", "text": "word " * 100, "title": f"Page {n}"}
+            for n in range(204)
+        ]
+        source = json.dumps({"config": {"lang": ["en"]}, "docs": pages})
+        assert "\n" not in source
+        parser = CountLimited(SizeLimited(json_parser()))
+        chunks = parser.parse(Path("/p/search_index.json"), source)
+        assert len(chunks) == 613
+        assert sum(len(chunk.text) for chunk in chunks) > 64 * 1024 * 1024
+        assert "search_index > docs > Page 7 > text" in {c.symbol for c in chunks}
+
+
 class TestIncludedTablesDoNotCount:
     """A specification of 39 sections and 900 includes yielded 1,005 chunks.
 
@@ -131,6 +195,24 @@ class TestIncludedTablesDoNotCount:
             )
         assert "yields 11 chunks" in caplog.text
 
+    def test_tables_past_ten_times_the_limit_collapse(self, caplog) -> None:
+        """One small document can include one part ten thousand times."""
+        parser = CountLimited(self.Spec(3, 101), limit=10)
+        with caplog.at_level(logging.WARNING):
+            chunks = parser.parse(Path("/p/spec.adoc"), "= Spec\n")
+        assert [(c.kind, c.symbol) for c in chunks] == [("file", "spec.adoc")]
+        assert "yields 101 table chunks" in caplog.text
+        assert "10 times max_chunks=10" in caplog.text
+        assert len(caplog.records) == 1
+
+    def test_tables_at_ten_times_the_limit_stay(self, caplog) -> None:
+        with caplog.at_level(logging.WARNING):
+            chunks = CountLimited(self.Spec(3, 100), limit=10).parse(
+                Path("/p/spec.adoc"), "= Spec\n"
+            )
+        assert len(chunks) == 103
+        assert not caplog.records
+
     def test_the_parser_marks_included_tables_with_the_kind_not_counted(
         self, tmp_path: Path
     ) -> None:
@@ -164,6 +246,15 @@ class TestAFileThatIsNotText:
         assert CountLimited(Binary()).binary is True
         assert CountLimited(Fake()).binary is False
 
+    def test_only_a_text_has_one_chunk_to_give(self) -> None:
+        """A file too large to read has the head of a text, or nothing."""
+        path = Path("large.x")
+        chunk = one_chunk(CountLimited(Fake(), head=3), path, "a\nb\nc\n")
+        assert chunk is not None
+        assert (chunk.kind, chunk.symbol, chunk.text) == ("file", "large.x", "a\nb")
+        assert one_chunk(CountLimited(Binary()), path, "a\n") is None
+        assert one_chunk(Fake(), path, "a\n") is None
+
     def test_a_binary_file_within_the_limit_is_untouched(self) -> None:
         data = b"line 1\nline 2\n"
         chunks = CountLimited(Binary(), limit=10).parse_bytes(PATH, data)
@@ -173,6 +264,75 @@ class TestAFileThatIsNotText:
         data = "".join(f"line {n}\n" for n in range(1, 21)).encode()
         (chunk,) = CountLimited(Binary(), limit=10, head=20).parse_bytes(PATH, data)
         assert chunk.text == "line 1line 2line 3li"
+
+
+class Costly(Fake):
+    """Stop at a bound, as a parser does for a text that costs too much."""
+
+    error: type[ParseError] = PastBound
+
+    def parse(self, path, source):
+        raise self.error("The names are too long")
+
+    def parse_bytes(self, path, data):
+        return self.parse(path, "")
+
+
+class TestATextTooLongToParse:
+    """Verify that no parser reads a text past ``MAX_SOURCE_CHARS``.
+
+    A parser takes many times the memory of its text.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _short(self, monkeypatch) -> None:
+        monkeypatch.setattr(_limits, "MAX_SOURCE_CHARS", 8)
+
+    def test_one_chunk_stands_for_the_file(self, caplog) -> None:
+        unasked = Costly()
+        unasked.error = AssertionError
+        with caplog.at_level(logging.WARNING):
+            (chunk,) = CountLimited(unasked, head=3).parse(PATH, "one\ntwo\n\n")
+        assert (chunk.kind, chunk.symbol, chunk.text) == ("file", PATH.name, "one")
+        (record,) = caplog.records
+        assert "9 characters" in record.message
+
+    def test_a_text_at_the_bound_is_parsed(self) -> None:
+        chunks = CountLimited(Fake()).parse(PATH, "one\ntwo\n")
+        assert len(chunks) == 2
+
+
+class TestATextPastABoundKeepsItsName:
+    """Verify that a text its parser stops at a bound is read as one chunk.
+
+    Refused, the file has no chunk, and no search finds its name.
+    """
+
+    def test_one_chunk_stands_for_the_file(self) -> None:
+        (chunk,) = CountLimited(Costly(), head=6).parse(PATH, "one\ntwo\nthree\n")
+        assert (chunk.kind, chunk.symbol) == ("file", PATH.name)
+        assert (chunk.text, chunk.start_line, chunk.end_line) == ("one\ntw", 1, 2)
+
+    def test_one_warning_names_the_cause(self, caplog) -> None:
+        with caplog.at_level(logging.WARNING):
+            CountLimited(Costly()).parse(PATH, "one\n")
+        (record,) = caplog.records
+        assert "The names are too long" in record.message
+        assert PATH.name in record.message
+
+    def test_a_broken_text_stays_a_failure(self) -> None:
+        broken = Costly()
+        broken.error = ParseError
+        with pytest.raises(ParseError, match="too long"):
+            CountLimited(broken).parse(PATH, "one\n")
+
+    def test_a_file_that_is_not_text_stays_a_failure(self) -> None:
+        costly = Costly()
+        costly.binary = True
+        with pytest.raises(PastBound):
+            CountLimited(costly).parse_bytes(PATH, b"one")
+        with pytest.raises(PastBound):
+            CountLimited(costly).parse(PATH, "")
 
 
 class Ahead(Fake):

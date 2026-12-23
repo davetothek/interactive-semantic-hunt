@@ -9,12 +9,34 @@ from typing import Protocol, runtime_checkable
 
 from ish.domain.chunk import Chunk
 
+# The most bytes of one file that ish reads. The whole file is in memory
+# while a parser reads it, and a sparse file names more bytes than any
+# machine holds. No file of ten public trees holds 7 MB.
+MAX_FILE_BYTES = 256 * 1024**2
+
+# The most bytes of one text file that a parser reads. UTF-8 and UTF-16
+# write a character in at most four bytes, so a larger file holds more
+# characters than a parser reads, `MAX_SOURCE_CHARS`. One wide character
+# makes a text take four bytes for each character, so refuse the file by
+# its size, before it is decoded.
+MAX_TEXT_BYTES = 64 * 1024**2
+
 
 class ParseError(Exception):
     """Raise when a source file cannot be parsed.
 
     Adapters wrap their native failure (for example ``SyntaxError``)
     in this type so the application stays free of parser internals.
+    """
+
+
+class PastBound(ParseError):
+    """Raise when a text costs its parser more than the parser may spend.
+
+    The parser could read more of the file, so the file is not broken.
+    The wrapper that caps the count of chunks then indexes a text file as
+    one chunk with the name of the file, so a search still finds it. A
+    file that is not text has no head to show, and stays a failure.
     """
 
 
@@ -37,6 +59,10 @@ class Parser(Protocol):
     take many seconds, such as docling on a PDF. An index run then
     writes the files it parsed before it starts such a parse. A parser
     that does not set ``slow`` is not slow. Read it with ``is_slow()``.
+
+    A parser of text may also offer ``whole(path, source)``, which gives
+    the one chunk of a file that is too large to read, from the start of
+    its text. Call it with ``one_chunk()``.
     """
 
     language: str
@@ -113,3 +139,13 @@ def is_binary(parser: Parser) -> bool:
 def is_slow(parser: Parser) -> bool:
     """Return True when a parse of one file by *parser* can take many seconds."""
     return bool(getattr(parser, "slow", False))
+
+
+def one_chunk(parser: Parser, path: Path, source: str) -> Chunk | None:
+    """Return the one chunk of the file at *path*, or None without one.
+
+    *source* is the start of its text. A parser of bytes has no text to
+    show, so it gives None.
+    """
+    whole = getattr(parser, "whole", None)
+    return None if whole is None or is_binary(parser) else whole(path, source)

@@ -83,6 +83,12 @@ EMBED_BATCH = 64
 # batch of vectors.
 PARSE_SECONDS = 30.0
 
+# Hold at most this many characters of parsed text before the run embeds
+# and writes them. A parser can read gigabytes in ``PARSE_SECONDS``, and a
+# run holds what it parsed until it writes it. The bound counts the text of
+# the last file only after its parse.
+BATCH_CHARS = 64 * 1024 * 1024
+
 
 def embed_text(chunk: Chunk) -> str:
     """Render a chunk as the text to embed.
@@ -120,6 +126,11 @@ def _no_windows(chunk: Chunk) -> bool:
     return False
 
 
+def _any_path(path: Path) -> bool:
+    """Store every file, for a store that holds any path."""
+    return True
+
+
 def content_hash(text: str) -> str:
     """Return a stable identity for embedded text."""
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
@@ -141,6 +152,64 @@ class IndexStats:
         return bool(self.files_parsed or self.files_removed)
 
 
+class _Batch:
+    """The files a run has parsed and not yet written.
+
+    Hold each text once. The chunks on one line share the text of that
+    line, but each has a name of its own, so each has another text to
+    embed. Keep the chunk of each hash, and render the text of a hash
+    when its vector is due.
+    """
+
+    def __init__(self, windowed: Callable[[Chunk], bool]) -> None:
+        self.files: dict[Path, list[tuple[Chunk, str]]] = {}
+        # The window hashes of each chunk hash. The file of a chunk is
+        # written only once its windows are stored too.
+        self.windows: dict[str, tuple[str, ...]] = {}
+        # The characters that the files hold: each text once, and each name.
+        self.chars = 0
+        self._windowed = windowed
+        # The chunk of each hash, and which of its windows, or None.
+        self._origins: dict[str, tuple[Chunk, int | None]] = {}
+
+    @property
+    def digests(self) -> Collection[str]:
+        """Return the hash of each text that a vector stands for."""
+        return self._origins.keys()
+
+    def add(self, path: Path, chunks: Sequence[Chunk]) -> None:
+        """Hold *chunks* as the rows of *path*, each with its content hash."""
+        entries: list[tuple[Chunk, str]] = []
+        for chunk in chunks:
+            digest = content_hash(embed_text(chunk))
+            self._origins[digest] = (chunk, None)
+            entries.append((chunk, digest))
+            if self._windowed(chunk):
+                hashes = tuple(content_hash(window) for window in window_texts(chunk))
+                self._origins.update(
+                    (window, (chunk, number)) for number, window in enumerate(hashes)
+                )
+                if hashes:
+                    self.windows[digest] = hashes
+        self.files[path] = entries
+        shared = {id(chunk.text): len(chunk.text) for chunk in chunks}
+        names = sum(len(chunk.symbol or "") for chunk in chunks)
+        self.chars += sum(shared.values()) + names
+
+    def text(self, digest: str) -> str:
+        """Render the text to embed for *digest*."""
+        chunk, window = self._origins[digest]
+        return embed_text(chunk) if window is None else window_texts(chunk)[window]
+
+    def needed(self, path: Path) -> list[str]:
+        """Return each hash the rows of *path* need: chunks and windows."""
+        digests = []
+        for _chunk, digest in self.files[path]:
+            digests.append(digest)
+            digests.extend(self.windows.get(digest, ()))
+        return digests
+
+
 class Index:
     """Keep a vector store in step with a directory tree."""
 
@@ -153,6 +222,7 @@ class Index:
         rebuild: bool = False,
         chunking: str = "",
         windowed: Callable[[Chunk], bool] = _no_windows,
+        holds: Callable[[Path], bool] = _any_path,
         after_refresh: Callable[[Path, Collection[Path]], None] | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
@@ -170,8 +240,9 @@ class Index:
         # A long section of a document stands for its topic, and a window
         # stands for one of its sentences.
         self._windowed = windowed
-        # The window hashes of each chunk hash, for the files a run writes.
-        self._windows: dict[str, tuple[str, ...]] = {}
+        # Which paths the store can hold. The path is the key of a file in
+        # the store, and a database holds no name that is not UTF-8.
+        self._holds = holds
         # Called after a refresh that changed the store, with the root and
         # every path the store holds. A parser that keeps what it read of
         # a file uses it to forget the files the store let go.
@@ -245,7 +316,7 @@ class Index:
                 files_seen=len(found),
                 files_parsed=len(parsed),
                 files_removed=removed,
-                chunks_indexed=sum(len(entries) for entries in parsed.values()),
+                chunks_indexed=sum(parsed.values()),
                 vectors_embedded=embedded,
             ),
         )
@@ -331,79 +402,62 @@ class Index:
 
     def _reindex(
         self, stale: Sequence[Path], found: dict[Path, FileStamp]
-    ) -> tuple[dict[Path, list[tuple[Chunk, str]]], int]:
+    ) -> tuple[dict[Path, int], int]:
         """Parse stale files, embed unseen texts, and write the result.
 
+        Return how many chunks each parsed file has, and how many vectors
+        the run embedded.
+
         Before each parse, embed and write the files parsed so far when
-        the run has parsed for ``PARSE_SECONDS``. Also write them before
-        the parse of a file whose parser is slow. No parse then holds
-        back a file parsed before it. A search finds each batch as it
-        lands, and a run that stops keeps every batch it wrote.
+        the run has parsed for ``PARSE_SECONDS``, or holds ``BATCH_CHARS``.
+        Also write them before the parse of a file whose parser is slow.
+        No parse then holds back a file parsed before it. A search finds
+        each batch as it lands, a run that stops keeps every batch it
+        wrote, and a run holds the text of one batch at a time.
 
         Stamp a file that yields no chunks, so that a file holding
         nothing to index is read once rather than on every refresh.
         Skip only a file that could not be read, because nothing was
-        learned about it and the next run must ask again.
+        learned about it and the next run must ask again, and a file
+        whose path the store cannot hold.
         """
-        parsed: dict[Path, list[tuple[Chunk, str]]] = {}
-        batch: dict[Path, list[tuple[Chunk, str]]] = {}
-        texts: dict[str, str] = {}
-        self._windows = {}
+        parsed: dict[Path, int] = {}
+        batch = _Batch(self._windowed)
         self._embedded = self._to_embed = self._reused = 0
         self._scanner.prepare(stale)
         began = self._clock()
 
         for number, path in enumerate(stale, 1):
-            due = self._clock() - began >= PARSE_SECONDS or self._scanner.slow(path)
-            wrote = bool(batch) and due
+            due = (
+                self._clock() - began >= PARSE_SECONDS
+                or batch.chars >= BATCH_CHARS
+                or self._scanner.slow(path)
+            )
+            wrote = bool(batch.files) and due
             if wrote:
-                self._embed_and_write(batch, texts, found)
-                batch, texts = {}, {}
+                self._embed_and_write(batch, found)
+                batch = _Batch(self._windowed)
                 began = self._clock()
             # Report a read step after each write too, so the busy line
             # does not count the next parse as time spent to embed.
             if wrote or number % 25 == 0 or number == len(stale):
                 self._report(Progress(READ, done=number, total=len(stale)))
+            if not self._holds(path):
+                self._scanner.skip_name(path)
+                continue
             chunks = self._scanner.parse_file(path)
             if chunks is not None:
-                parsed[path] = batch[path] = self._entries(chunks, texts)
+                batch.add(path, chunks)
+                parsed[path] = len(chunks)
                 found[path] = self._scanner.parsed_stamp()
 
-        if batch:
-            self._embed_and_write(batch, texts, found)
+        if batch.files:
+            self._embed_and_write(batch, found)
+        self._scanner.report_unparsed()
         self._scanner.report_refused()
         return parsed, self._embedded
 
-    def _entries(
-        self, chunks: Sequence[Chunk], texts: dict[str, str]
-    ) -> list[tuple[Chunk, str]]:
-        """Return each chunk with its content hash, and add its texts to *texts*.
-
-        Note the window hashes of each windowed chunk, so its file is
-        written only once its windows are stored too.
-        """
-        entries: list[tuple[Chunk, str]] = []
-        for chunk in chunks:
-            text = embed_text(chunk)
-            digest = content_hash(text)
-            texts[digest] = text
-            entries.append((chunk, digest))
-            if self._windowed(chunk):
-                window_digests = []
-                for window in window_texts(chunk):
-                    window_digest = content_hash(window)
-                    texts[window_digest] = window
-                    window_digests.append(window_digest)
-                if window_digests:
-                    self._windows[digest] = tuple(window_digests)
-        return entries
-
-    def _embed_and_write(
-        self,
-        parsed: Mapping[Path, list[tuple[Chunk, str]]],
-        texts: Mapping[str, str],
-        found: Mapping[Path, FileStamp],
-    ) -> None:
+    def _embed_and_write(self, files: _Batch, found: Mapping[Path, FileStamp]) -> None:
         """Embed the texts the store has never seen, and write as it goes.
 
         Store each batch of vectors as it completes, and write the rows
@@ -414,8 +468,8 @@ class Index:
         the run had earned. Count the vectors in ``_embedded``, and
         report the counts of every batch of files of the run so far.
         """
-        waiting = self._store.missing_vectors(texts.keys())
-        reused = len(texts) - len(waiting)
+        waiting = self._store.missing_vectors(files.digests)
+        reused = len(files.digests) - len(waiting)
         self._to_embed += len(waiting)
         self._reused += reused
         if waiting:
@@ -427,7 +481,7 @@ class Index:
         queued: set[str] = set()
 
         def embed(digests: list[str]) -> None:
-            vectors = self._embedder.embed_documents([texts[d] for d in digests])
+            vectors = self._embedder.embed_documents([files.text(d) for d in digests])
             self._store.add_vectors(dict(zip(digests, vectors, strict=True)))
             waiting.difference_update(digests)
             self._embedded += len(digests)
@@ -435,33 +489,26 @@ class Index:
                 log.info("  embedded %d of %d", self._embedded, self._to_embed)
             self._report(self._embed_step())
 
-        def needed(path: Path) -> list[str]:
-            """Return each hash the rows of *path* need: chunks and windows."""
-            digests = []
-            for _chunk, digest in parsed[path]:
-                digests.append(digest)
-                digests.extend(self._windows.get(digest, ()))
-            return digests
-
         def write_ready() -> None:
             still: list[Path] = []
             for path in unwritten:
-                if any(digest in waiting for digest in needed(path)):
+                if any(digest in waiting for digest in files.needed(path)):
                     still.append(path)
                     continue
+                entries = files.files[path]
                 held = {
-                    digest: self._windows[digest]
-                    for _chunk, digest in parsed[path]
-                    if digest in self._windows
+                    digest: files.windows[digest]
+                    for _chunk, digest in entries
+                    if digest in files.windows
                 }
                 if held:
-                    self._store.set_file(path, found[path], parsed[path], held)
+                    self._store.set_file(path, found[path], entries, held)
                 else:
-                    self._store.set_file(path, found[path], parsed[path])
+                    self._store.set_file(path, found[path], entries)
             unwritten[:] = still
 
-        for path in parsed:
-            for digest in needed(path):
+        for path in files.files:
+            for digest in files.needed(path):
                 if digest in waiting and digest not in queued:
                     queued.add(digest)
                     batch.append(digest)

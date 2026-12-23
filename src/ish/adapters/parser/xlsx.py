@@ -4,7 +4,8 @@ A sheet is written one row to a line, from its first used column to its
 last. Its first row that holds a value is its head. The rows divide into
 blocks under ``limit``, and each block starts with the name of the sheet
 and the head, so each reads as a table on its own. A block is located by
-its cells, such as ``'Budget'!A2:F40``.
+its cells, such as ``'Budget'!A2:F40``. A second sheet on one part gives
+nothing.
 
 A cell shows the value Excel stored, the result of a formula included.
 A number shows as stored, so a date shows as its serial number.
@@ -20,7 +21,7 @@ from pathlib import Path
 from xml.etree.ElementTree import Element
 from zipfile import ZipFile
 
-from ish.adapters.parser._limits import MAX_CHUNK_CHARS
+from ish.adapters.parser._limits import MAX_CHUNK_CHARS, short_name
 from ish.adapters.parser._ooxml import (
     MAX_PART_BYTES,
     R,
@@ -35,12 +36,16 @@ from ish.adapters.parser._ooxml import (
     relationships,
     row_line,
     row_pieces,
+    whole,
 )
 from ish.application.ports.parser import ParseError
 from ish.domain.chunk import Chunk
 from ish.domain.location import CellRange
 
-_REFERENCE = re.compile(r"([A-Z]+)([0-9]+)")
+_REFERENCE = re.compile(r"([A-Z]+)[0-9]+")
+
+_LAST_COLUMN = "XFD"
+"""The last column that a sheet of Excel has, number 16,384."""
 
 
 class XlsxParser:
@@ -71,8 +76,10 @@ class XlsxParser:
                 rel = rels.get(sheet.get(f"{R}id", ""))
                 if rel is None or not rel[0].endswith("/worksheet"):
                     continue
+                if not package.is_new(rel[1]):
+                    continue
                 rows = _rows(package, rel[1], shared, budget)
-                self._blocks(rendering, sheet.get("name", ""), rows)
+                self._blocks(rendering, short_name(sheet.get("name", "")), rows)
         return rendering.chunks
 
     def _blocks(
@@ -82,6 +89,8 @@ class XlsxParser:
             return
         first = min(min(cells) for _, cells in rows)
         last = max(max(cells) for _, cells in rows)
+        # An empty cell writes three characters, so few values can write much.
+        rendering.need(3 * len(rows) * (last - first + 1))
         lines = [
             row_line([cells.get(column, "") for column in range(first, last + 1)])
             for _, cells in rows
@@ -139,8 +148,8 @@ def _rows(
     rows: list[tuple[int, dict[int, str]]] = []
     number = 0
     for row in iter_part(package, part, f"{S}row"):
-        given = row.get("r", "")
-        number = int(given) if given.isdigit() else number + 1
+        given = whole(row.get("r", ""))
+        number = number + 1 if given is None else given
         cells: dict[int, str] = {}
         column = 0
         for cell in row.findall(f"{S}c"):
@@ -164,8 +173,8 @@ def _value(cell: Element, shared: list[str]) -> str:
     stored = cell.find(f"{S}v")
     value = (stored.text or "") if stored is not None else ""
     if kind == "s":
-        index = int(value) if value.isdigit() else len(shared)
-        return shared[index] if index < len(shared) else ""
+        index = whole(value)
+        return shared[index] if index is not None and index < len(shared) else ""
     if kind == "b":
         return "TRUE" if value == "1" else "FALSE"
     if kind == "n" and value:
@@ -184,7 +193,16 @@ def _number(value: str) -> str:
 
 
 def _index(letters: str) -> int:
-    """Return the number of a column: 1 for ``A``, 27 for ``AA``."""
+    """Return the number of a column: 1 for ``A``, 27 for ``AA``.
+
+    Raise ``ParseError`` for a column past ``_LAST_COLUMN``. The line of a
+    row has a cell for each column, so one false name can fill the memory.
+    """
+    if (len(letters), letters) > (len(_LAST_COLUMN), _LAST_COLUMN):
+        raise ParseError(
+            f"A cell is in column {letters[:8]}, past {_LAST_COLUMN}, the last "
+            "column of a sheet."
+        )
     number = 0
     for letter in letters:
         number = number * 26 + ord(letter) - ord("A") + 1

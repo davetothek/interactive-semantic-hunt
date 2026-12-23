@@ -1,12 +1,13 @@
 """Read real PDFs with pypdfium2: sections from the outline, or a chunk a page."""
 
 from pathlib import Path
+from typing import SupportsIndex
 
 import pytest
 
-from ish.adapters.parser.pdf import PdfParser
+from ish.adapters.parser.pdf import PdfParser, _text
 from ish.adapters.parser.pdf._blocks import Block, OutlineEntry
-from ish.adapters.parser.pdf._text import clean, find_title, outline, text_blocks
+from ish.adapters.parser.pdf._text import Titles, clean, outline, text_blocks
 from ish.application.ports.parser import ParseError
 from ish.domain.location import PageRange
 from tests.unit.adapters.parser.pdf.pdf_files import Entry, pdf
@@ -143,20 +144,88 @@ class TestTheOutline:
         assert self._outline(data) == [OutlineEntry(1, "Two", 2)]
 
 
+class Counted(str):
+    """The text of a page that counts how often one of its letters is read."""
+
+    reads = 0
+
+    def __getitem__(self, key: SupportsIndex | slice) -> str:
+        self.reads += 1
+        return super().__getitem__(key)
+
+
+class TestAPageWithManyEntries:
+    """A small PDF can name 1,000 titles on one page of 300 KB.
+
+    The reader folds the page once, not once for each entry.
+    """
+
+    def test_titles_the_page_shows(self) -> None:
+        page = Counted("\n".join(f"{n} Part\ntext" for n in range(200)))
+        entries = [OutlineEntry(1, f"{n} Part", 1) for n in range(200)]
+        blocks = text_blocks([page], entries)
+        assert [block.text for block in blocks[:4]] == [
+            "0 Part",
+            "text",
+            "1 Part",
+            "text",
+        ]
+        assert len(blocks) == 400
+        assert page.reads < 5 * len(page)
+
+    def test_titles_the_page_does_not_show(self) -> None:
+        page = Counted("words of a page\n" * 200)
+        entries = [OutlineEntry(1, f"Lost {n}", 1) for n in range(200)]
+        blocks = text_blocks([page], entries)
+        assert [block.text for block in blocks[:-1]] == [e.title for e in entries]
+        assert blocks[-1].text == page.strip()
+        assert page.reads < 5 * len(page)
+
+    def test_a_title_that_ends_in_f_hides_no_letter_of_the_next(self) -> None:
+        """A ligature never joins the end of one title and the start of the next."""
+        blocks = text_blocks(
+            ["1 Cutoff\nFirst\nwords"],
+            [OutlineEntry(1, "1 Cutoff", 1), OutlineEntry(2, "First", 1)],
+        )
+        assert blocks == [
+            Block("1 Cutoff", 1, 1, level=1),
+            Block("First", 1, 1, level=2),
+            Block("words", 1, 1),
+        ]
+
+    def test_many_titles_that_end_in_f(self) -> None:
+        """Only the letters up to the next one that folds the same are read again."""
+        page = Counted("f\ni\n" + "lf\ni\n" * 200)
+        entries = [OutlineEntry(1, "f", 1), *[OutlineEntry(1, "ilf", 1)] * 200]
+        blocks = text_blocks([page], entries)
+        assert [block.text for block in blocks] == ["f", *["ilf"] * 200, "i"]
+        assert page.reads < 10 * len(page)
+
+    def test_an_outline_that_searches_too_much_does_not_parse(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Each search of a page counts the letters it passes."""
+        entries = [OutlineEntry(1, "Lost", 1)] * 3
+        monkeypatch.setattr(_text, "MAX_SEARCHED", 12)
+        assert len(text_blocks(["a b c d"], entries)) == 4
+        with pytest.raises(ParseError, match="searches more than 12 letters"):
+            text_blocks(["a b c d e"], entries)
+
+
 class TestTheHelpers:
     def test_clean_joins_line_endings_and_drops_control_characters(self) -> None:
         assert clean(" a\r\n\r\nb\x02 \rc￾") == "a\nb\nc"
 
     def test_find_title_ignores_case_and_marks(self) -> None:
         text = "x\n4.1 Addition in GF(2 8 )\ny"
-        start, end = find_title("4.1 addition in gf(28)", text) or (0, 0)
+        start, end = Titles([text]).find("4.1 addition in gf(28)", 0) or (0, 0)
         assert text[start:end] == "4.1 Addition in GF(2 8 )"
 
     def test_find_title_searches_from_the_start_given(self) -> None:
-        assert find_title("a", "a b a", 1) == (4, 5)
+        assert Titles(["a b a"]).find("a", 0, 1) == (4, 5)
 
     def test_a_title_with_no_letter_is_never_found(self) -> None:
-        assert find_title("--", "-- a") is None
+        assert Titles(["-- a"]).find("--", 0) is None
 
     def test_an_entry_past_the_last_page_is_passed_over(self) -> None:
         entries = [OutlineEntry(1, "Gone", 5)]

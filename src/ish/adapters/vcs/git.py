@@ -13,6 +13,7 @@ one project share the work of embedding.
 import logging
 import os
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -62,7 +63,9 @@ def _ask(root: Path, *arguments: str) -> str | None:
 def _run(root: Path, *arguments: str, text: str | None = None) -> str | None:
     """Return what git prints for *arguments* in *root*, or None without git.
 
-    git reads *text* from its standard input.
+    git reads *text* from its standard input. A name is bytes to git, and
+    one that is not UTF-8 is still an answer. So read each name as Python
+    reads it from the disk, which fails for none and gives the same path.
     Raise ``_Failed`` when git starts and gives no answer. Every question
     about a tree goes through here, so no program that the config of the
     repository names starts.
@@ -71,7 +74,8 @@ def _run(root: Path, *arguments: str, text: str | None = None) -> str | None:
         result = programs.run(
             ["git", *_OPTIONS, "-C", str(root), *arguments],
             capture_output=True,
-            text=True,
+            encoding=sys.getfilesystemencoding(),
+            errors="surrogateescape",
             timeout=TIMEOUT_SECONDS,
             check=False,
             input=text,

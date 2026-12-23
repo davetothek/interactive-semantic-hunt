@@ -44,6 +44,16 @@ def main_rels(target: str) -> str:
     return rels(("rId1", "officeDocument", target))
 
 
+def linked(data: bytes, part: str, *, to: str) -> bytes:
+    """Return the package *data* with each relationship to *part* changed to *to*."""
+    with zipfile.ZipFile(io.BytesIO(data)) as source:
+        parts: dict[str, str | bytes] = {n: source.read(n) for n in source.namelist()}
+    for name, content in parts.items():
+        if name.endswith(".rels") and isinstance(content, bytes):
+            parts[name] = content.replace(part.encode(), to.encode())
+    return package(parts)
+
+
 def docx(body: str, styles: str | None = None) -> bytes:
     """Return a Word document whose body holds *body*."""
     parts: dict[str, str | bytes] = {

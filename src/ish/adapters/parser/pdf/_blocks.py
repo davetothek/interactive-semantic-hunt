@@ -15,6 +15,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from ish.adapters.parser._limits import Names
 from ish.adapters.parser._ooxml import Rendering, row_line, row_pieces
 from ish.domain.chunk import Chunk
 from ish.domain.location import PageRange
@@ -58,6 +59,7 @@ def chunks_of(
     """Return the chunks of *blocks*: a section for each heading, and each table."""
     rendering = Rendering(path, language)
     trail: list[str] = []
+    names = Names()
     symbol = path.stem
     kind = "document"
     body: list[Block] = []
@@ -84,7 +86,7 @@ def chunks_of(
         del trail[block.level - 1 :]
         trail.extend([""] * (block.level - 1 - len(trail)))
         trail.append(block.text)
-        symbol = " > ".join(title for title in trail if title)
+        symbol = names.join([title for title in trail if title])
         kind = "section"
         body, tables = [block], []
     close()

@@ -36,6 +36,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - A search with a narrow `under:` or `label:` filter answers faster on a
   large index, also when no file passes the filter. The results and their
   order stay the same.
+- A newer Tree-sitter finds other chunks in a few C and C++ files that are
+  full of macros. The next refresh reads every file again, and embeds only
+  a chunk whose text changed.
 
 ### Security
 
@@ -258,6 +261,100 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - The Trees view and `ish --forget` work for a folder whose name holds
   `#`, `?`, or `%`. They failed with "no such table: chunks", and could
   leave an empty file in the index directory.
+- One file that breaks its parser, such as a damaged Word file, no longer
+  stops an index run, and no longer makes each later search of the tree
+  fail. ish now counts such a file among the files that do not parse, and
+  an index run warns with the count. `-v` names each file with its error.
+  A file that the machine has no memory for now keeps its chunks, and the
+  next run reads it again.
+- A JSON or YAML file with an emoji written as an escape in a title no
+  longer stops an index run. `json.dumps` of Python writes such an escape
+  by default. The name of the chunk now shows the emoji. A file whose name
+  is not valid UTF-8 no longer stops a run either. The index skips it and
+  warns with the count, and `-v` names it.
+- A file in a git repository whose name is not valid UTF-8 no longer stops
+  each index run and each search of that repository. ish failed as it read
+  the list of files that git prints.
+- An index run over a tree of large files holds the text of at most a few
+  files at a time. A tree of 870 MB took 1.8 GB of memory, and takes
+  190 MB. A tree of generated files with one long line each could stop the
+  run at 7 MB.
+- A text file of more than 64 MB, or an Office or PDF file of more than
+  256 MB, no longer stops an index run. ish indexes the start of the text
+  file as one chunk, leaves the other file out, and names the file and its
+  size.
+- A text file of more than 16 million characters, or a Python file of more
+  than a million words and signs, no longer takes gigabytes of memory. ish
+  indexes the start of it as one chunk, and names the cause.
+- A tree with more than about 1,000 nested directories no longer stops an
+  index run. On Python 3.12 and 3.13, neither does a directory that lists
+  its names and lets nobody enter.
+- A YAML or JSON file with a date, a number, or a flag that its type does
+  not accept, such as `2024-13-45`, gives its chunks. A YAML file whose
+  aliases multiply no longer takes the memory of the machine. ish indexes
+  it as one chunk and says why.
+- A file with a very long title above many sections, or a very long class
+  name above many methods, no longer takes the memory of the machine. ish
+  cuts a name after 2,000 characters and marks the cut with `…`.
+- A large file of coordinates, such as GeoJSON, or source that nests too
+  deep for its parser, is indexed as one chunk with the name of the file.
+  ish says why.
+- A JSON or YAML file with very many short values no longer takes minutes
+  and gigabytes. Past 700,000 values and signs, ish indexes the file as
+  one chunk and says why. 4 MB of short lists took 62 s, and takes 4 s.
+- A large file of code whose definitions nest very deep no longer takes
+  the memory of the machine. ish indexes it as one chunk and says why.
+- A file with thousands of definitions that share long lines no longer
+  takes the memory of the machine. ish indexes it as one chunk and says so.
+- A small Office file whose table has a very long first row no longer takes
+  the memory of the machine. ish reports it as a file that does not parse.
+- A small Office file whose XML has a very long namespace address, or
+  millions of different names, no longer takes the memory of the machine.
+  ish reports it as a file that does not parse. So it does with an Office
+  file that hides a document type or is not UTF-8 or UTF-16.
+- A small Office file that names one sheet, slide, or diagram thousands of
+  times no longer takes half a minute. ish reads each part once. A file
+  that names a missing part many times stops at a limit. A
+  damaged Office file is reported with the part that ish cannot read.
+- A small Excel file with a cell far past the last column of Excel no
+  longer takes the memory of the machine. ish names the column and reports
+  the file as one that does not parse.
+- A PowerPoint file whose groups or paragraphs nest very deep is read, each
+  text once.
+- A Word file whose runs, content controls, or styles nest very deep is
+  read. A paragraph inside a paragraph of a table cell is read once.
+- An AsciiDoc file gets each attribute that an included file defines. A
+  value that the document read before it already had is no longer lost.
+  An included file of attributes that gets text shows that text in the
+  same session.
+- An AsciiDoc line of a megabyte, or an include with a hundred thousand
+  line ranges, no longer holds an index run for hours. A line number that
+  is no number, such as `²`, selects nothing.
+- A small AsciiDoc file can no longer take the memory of the machine
+  through attributes that double or includes that fan out, nor hold a run
+  for seconds. Past a bound ten times above the largest real document, the
+  rest of the file keeps its includes as written, and a warning names the
+  file.
+- An AsciiDoc file that includes a file of millions of short lines no
+  longer takes gigabytes of memory. The include stays as written.
+- An AsciiDoc file with thousands of large includes parses in seconds.
+- A file whose tables and included parts are more than ten times
+  `max_chunks` is indexed as one chunk, and the run says so.
+- A C, C++, or SystemVerilog file with a sum of more than about 1,000
+  terms gives its chunks, and a long run of comments no longer takes
+  minutes.
+- A small C, C++, or SystemVerilog file that its grammar can read in very
+  many ways no longer takes the memory of the machine. ish indexes it as
+  one chunk and says why. It does the same after 20 seconds of processor
+  time, for a file with one of these names that holds no code.
+- A PDF with thousands of outline entries on one long page parses in less
+  than a second.
+- A PDF with more text than its reader may hold no longer keeps ish from
+  reading the other PDF files for an hour. ish reports that file alone.
+- The `text` reader stops at a PDF that takes more than one minute, where
+  five minutes was the limit. ish reports that file and reads the others.
+- A preview, an answer, and a cited range of a file with millions of
+  short lines no longer take gigabytes of memory.
 
 ## 0.23.0 - 2026-12-22
 

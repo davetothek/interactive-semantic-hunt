@@ -1,24 +1,28 @@
 """Implement the scan use case — discover files, parse, return chunks."""
 
 import logging
+import os
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import cast
 
-from ish.application.files import Confined, Files, is_link
+from ish.application.files import Confined, Files, FileTooLarge, is_link
 from ish.application.globs import SourceGlobs, glob_pattern
 from ish.application.ports.parser import (
+    MAX_TEXT_BYTES,
     BinaryParser,
     ParseError,
     Parser,
     ParserUnavailable,
     is_binary,
     is_slow,
+    one_chunk,
 )
 from ish.domain.chunk import Chunk
 from ish.domain.stamp import FileStamp
-from ish.domain.text import check_encodings, decode
+from ish.domain.text import check_encodings, decode, storable
 
 log = logging.getLogger(__name__)
 
@@ -39,6 +43,15 @@ def _compile(patterns: Sequence[str], option: str) -> list[re.Pattern[str]]:
 
 # Directories to skip when the caller names none.
 DEFAULT_IGNORED_DIRS = frozenset({".git", ".venv", "venv", "__pycache__"})
+
+
+def _storable_chunk(chunk: Chunk) -> Chunk:
+    """Return *chunk* with a text and a symbol that UTF-8 can hold."""
+    text = storable(chunk.text)
+    symbol = None if chunk.symbol is None else storable(chunk.symbol)
+    if text is chunk.text and symbol is chunk.symbol:
+        return chunk
+    return replace(chunk, text=text, symbol=symbol)
 
 
 class Scan:
@@ -119,6 +132,7 @@ class Scan:
         self._ignored_by = ignored_by
         self._unreadable: list[Path] = []
         self._unparsed: list[Path] = []
+        self._unnamed: list[Path] = []
         self._by_suffix: dict[str, Parser] = {}
         for parser in parsers:
             for suffix in parser.suffixes:
@@ -153,18 +167,38 @@ class Scan:
         return chunks
 
     def _report_skipped(self) -> None:
-        """Say how many files were skipped, not which ones.
+        """Say how many files were skipped, not which ones."""
+        self._report_count("could not be read", self._unreadable)
+        self.report_unparsed()
+
+    def skip_name(self, path: Path) -> None:
+        """Count *path* as a file whose name an index on disk cannot hold."""
+        self._unnamed.append(path)
+        log.info("Cannot index %s: its name is not valid UTF-8", ascii(str(path)))
+
+    def report_unparsed(self) -> None:
+        """Say how many files the run left out, and start the count again.
+
+        Count apart the files that did not parse, and those with a name
+        that the index cannot hold, because the cure differs.
+
+        Call it once at the end of a run. A file that nobody could read
+        is not in the count, because the next run asks about it again and
+        would say so on each query.
+        """
+        self._report_count("could not be parsed", self._unparsed)
+        self._report_count("have a name that is not valid UTF-8", self._unnamed)
+        self._unparsed, self._unnamed = [], []
+
+    @staticmethod
+    def _report_count(label: str, paths: Sequence[Path]) -> None:
+        """Warn with the count of *paths*, unless there are none.
 
         A tree of headers holds many files that declare nothing, and one
         line each buries everything else the run has to say. Keep the
         count where it will be read and the names behind -v.
         """
-        for label, paths in (
-            ("could not be read", self._unreadable),
-            ("could not be parsed", self._unparsed),
-        ):
-            if not paths:
-                continue
+        if paths:
             log.warning(
                 "%d file(s) %s and were skipped. Run with -v to name them.",
                 len(paths),
@@ -283,8 +317,10 @@ class Scan:
         all. The two answers differ for the index: a file that yields
         nothing is described by that answer and is stamped, while a
         file nobody could read is unknown and is asked about again. A
-        parser that cannot run here now leaves the file unknown too.
-        Report the reason for either, and continue.
+        parser that cannot run here now leaves the file unknown too, and
+        so does a machine that is short of memory. Report the reason for
+        either, and continue. Any other error of a parser counts as a file
+        that does not parse, so one file never stops the run.
         """
         log.debug("Parsing %s", path)
         parser = self._by_suffix[path.suffix]
@@ -293,18 +329,27 @@ class Scan:
             self._includes.left = False
         try:
             raw, self._stamp = self._files.read_stamped(
-                path, self._walked or path.parent
+                path,
+                self._walked or path.parent,
+                None if binary else MAX_TEXT_BYTES,
             )
             source = "" if binary else decode(raw, self._encodings)
+        except FileTooLarge as exc:
+            self._stamp = exc.stamp
+            return self._too_large(path, parser, exc)
         except (OSError, UnicodeDecodeError) as exc:
             self._unreadable.append(path)
             log.info("Cannot read %s: %s", path, exc)
             return None
+        except MemoryError:
+            return self._short_of_memory(path)
 
         try:
             if binary:
-                return cast(BinaryParser, parser).parse_bytes(path, raw)
-            return parser.parse(path, source)
+                chunks = cast(BinaryParser, parser).parse_bytes(path, raw)
+            else:
+                chunks = parser.parse(path, source)
+            return [_storable_chunk(chunk) for chunk in chunks]
         except ParseError as exc:
             self._unparsed.append(path)
             log.info("Cannot parse %s: %s", path, exc)
@@ -313,6 +358,64 @@ class Scan:
             self._unreadable.append(path)
             log.info("Cannot parse %s now: %s", path, exc)
             return None
+        except OSError as exc:
+            # The parser reads a part of its own, such as the output of a
+            # child process, and that failed. It says nothing about the
+            # file, so the index keeps the chunks it has.
+            self._unreadable.append(path)
+            log.info("Cannot parse %s now: %s: %s", path, type(exc).__name__, exc)
+            return None
+        except MemoryError:
+            return self._short_of_memory(path)
+        except Exception as exc:  # noqa: BLE001 - one file never stops the run
+            # A hostile file, or a defect of a parser or of a plugin, can
+            # raise any error, a RecursionError included. The same bytes
+            # give the same error, so the file is stamped.
+            self._unparsed.append(path)
+            log.info("Cannot parse %s: %s: %s", path, type(exc).__name__, exc)
+            log.debug("The parser of %s raised", path, exc_info=True)
+            return ()
+
+    def _short_of_memory(self, path: Path) -> None:
+        """Count *path* as a file that nobody could read now.
+
+        Another program can hold the memory, so the error says nothing
+        about the file. The index keeps the chunks it has and asks again.
+        """
+        self._unreadable.append(path)
+        log.info("Cannot parse %s now: the machine is short of memory", path)
+
+    def _too_large(
+        self, path: Path, parser: Parser, large: FileTooLarge
+    ) -> Sequence[Chunk]:
+        """Return the one chunk of a file that is too large to read, or none.
+
+        The chunk holds the start of the text under the name of the file,
+        so a search still finds it. A file that is not text has none. The
+        file was judged by its size, so the caller stamps it.
+        """
+        head = self._head(large.head)
+        chunk = None if head is None else one_chunk(parser, path, head)
+        if chunk is None:
+            log.warning("%s is not indexed. %s.", path, large)
+            return ()
+        log.warning("%s is indexed as one chunk. %s.", path, large)
+        return [_storable_chunk(chunk)]
+
+    def _head(self, raw: bytes) -> str | None:
+        """Return the text of *raw*, the start of a file, or None.
+
+        The cut can divide a character, of at most four bytes. Try UTF-8
+        with each cut first, because an encoding of one byte a character
+        reads any bytes.
+        """
+        for encodings in ((), self._encodings):
+            for cut in range(4):
+                try:
+                    return decode(raw[: len(raw) - cut], encodings)
+                except UnicodeDecodeError:
+                    continue
+        return None
 
     def parsed_stamp(self) -> FileStamp:
         """Return the stamp to store for the file parsed last.
@@ -395,29 +498,50 @@ class Scan:
         self._files.prepare(paths)
 
     def _walk(self, directory: Path, result: list[Path]) -> None:
-        """Depth-first walk, pruning ignored and excluded directories.
+        """Add each accepted file below *directory*, depth first, each level sorted.
+
+        Keep the rest of each open directory in a list, so the depth of a
+        tree is not bound by the call stack. Ask ``os.path`` what an entry
+        is, because ``Path`` raises for one in a directory that lists its
+        names and lets nobody enter, on Python 3.12 and 3.13.
+        """
+        open_dirs = [self._entries_of(directory)]
+        while open_dirs:
+            for entry in open_dirs[-1]:
+                if os.path.isdir(entry):
+                    if self._enters(entry):
+                        open_dirs.append(self._entries_of(entry))
+                        break
+                elif os.path.isfile(entry) and self.accepts(entry):
+                    result.append(entry)
+            else:
+                open_dirs.pop()
+
+    @staticmethod
+    def _entries_of(directory: Path) -> Iterator[Path]:
+        """Return the sorted entries of *directory*, or none if nobody can list it."""
+        try:
+            return iter(sorted(directory.iterdir()))
+        except OSError:
+            return iter(())
+
+    def _enters(self, directory: Path) -> bool:
+        """Return True unless an ignored name or a pattern prunes *directory*.
 
         Skip a link to a directory, a junction of Windows included, to
         prevent cycles and duplicate files.
         """
-        try:
-            entries = sorted(directory.iterdir())
-        except OSError:
-            return
-        for entry in entries:
-            if entry.is_dir():
-                if is_link(entry):
-                    log.debug("Skip linked directory %s", entry)
-                elif entry.name in self._ignored_dirs:
-                    self._note_hidden(entry, "ignore", entry.name)
-                elif pattern := self._excluding(entry):
-                    self._note_hidden(entry, "exclude", pattern)
-                elif self._is_grepable_dir(entry):
-                    log.debug("Skip grepable directory %s", entry)
-                else:
-                    self._walk(entry, result)
-            elif entry.is_file() and self.accepts(entry):
-                result.append(entry)
+        if is_link(directory):
+            log.debug("Skip linked directory %s", directory)
+        elif directory.name in self._ignored_dirs:
+            self._note_hidden(directory, "ignore", directory.name)
+        elif pattern := self._excluding(directory):
+            self._note_hidden(directory, "exclude", pattern)
+        elif self._is_grepable_dir(directory):
+            log.debug("Skip grepable directory %s", directory)
+        else:
+            return True
+        return False
 
     def _excluding(self, directory: Path) -> str:
         """Return the exclude pattern that rejects the whole directory, or "".

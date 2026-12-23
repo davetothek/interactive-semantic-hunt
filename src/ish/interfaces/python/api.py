@@ -61,7 +61,7 @@ from ish.application.sources import read_sources
 from ish.domain.address import shown_url
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
-from ish.domain.text import decode, split_lines
+from ish.domain.text import decode, lines_of, split_lines
 from ish.interfaces import completion, heartbeat
 from ish.interfaces.python.session import Reach, Reread
 from ish.settings import Settings, load_settings
@@ -999,13 +999,12 @@ class Ish:
             return None
         try:
             raw = self.files.read_bytes(path)
-            lines = split_lines(decode(raw, self.settings.encodings))
+            text = lines_of(decode(raw, self.settings.encodings), first, last)
         except (OSError, UnicodeDecodeError):
             return None
-        if first > len(lines):
+        if text is None:
             return None
-        last = min(last, len(lines))
-        text = "".join(lines[first - 1 : last])
+        last = first + len(split_lines(text)) - 1
         language = self._language_of(path)
         chunk = Chunk(path, text, "lines", language, ref.strip(), first, last)
         return chunk, text

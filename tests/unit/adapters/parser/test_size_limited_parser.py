@@ -5,12 +5,16 @@ from pathlib import Path
 
 import pytest
 
+from ish.adapters.parser import _limits
 from ish.adapters.parser._limits import (
     DEFAULT_CONTEXT_TOKENS,
     MAX_CHUNK_CHARS,
+    MAX_PIECES,
+    CountLimited,
     SizeLimited,
     chars_for,
 )
+from ish.adapters.parser.cpp import cpp_parser
 from ish.domain.chunk import Chunk
 
 
@@ -101,6 +105,88 @@ class TestSplitting:
         pieces = parse([chunk(source)], limit=100)
         assert "".join(p.text for p in pieces) == source
         assert len(pieces) == 3
+
+
+class TestChunksThatShareOneText:
+    """Verify that chunks with one text are divided once.
+
+    Definitions on one line share the text of that line. 20,000 of them
+    on a line of 330 KB took 6.6 GB when each was divided on its own.
+    """
+
+    def test_one_long_line_keeps_one_text(self) -> None:
+        text = "y" * 500 + "\n"
+        pieces = parse([chunk(text, symbol=f"f{n}") for n in range(20)])
+        assert [p.symbol for p in pieces] == [f"f{n}" for n in range(20)]
+        assert {id(p.text) for p in pieces} == {id(pieces[0].text)}
+
+    def test_the_pieces_of_one_text_are_shared(self) -> None:
+        text = "0123456789\n" * 30
+        pieces = parse([chunk(text, symbol=f"f{n}") for n in range(20)])
+        first = [p.text for p in pieces if p.symbol == "f0"]
+        assert "".join(first) == text
+        assert {id(p.text) for p in pieces} == {id(piece) for piece in first}
+
+    def test_each_chunk_keeps_its_own_lines(self) -> None:
+        """Two regions of a file can hold the same text."""
+        text = "0123456789\n" * 30
+        pieces = parse([chunk(text, 1, "a"), chunk(text, 101, "b")])
+        ends = {
+            symbol: (min(p.start_line for p in own), max(p.end_line for p in own))
+            for symbol in ("a", "b")
+            for own in [[p for p in pieces if p.symbol == symbol]]
+        }
+        assert ends == {"a": (1, 30), "b": (101, 130)}
+
+
+class TestDefinitionsThatShareManyLines:
+    """Verify that the pieces of one file stop where they are made.
+
+    30,000 namespaces with no name around 500 long lines, 4.3 MB, became 15
+    million pieces, 2.8 GB, before the limit of the count read them.
+    """
+
+    LINES = "y" * 90 + "\n"
+
+    @pytest.fixture()
+    def made(self, monkeypatch: pytest.MonkeyPatch) -> list[Chunk]:
+        """Set a bound of 12 pieces, and return the pieces that are made."""
+        monkeypatch.setattr(_limits, "MAX_PIECES", 12)
+        piece, made = SizeLimited._piece, []
+
+        def recorded(*args) -> Chunk:
+            made.append(piece(*args))
+            return made[-1]
+
+        monkeypatch.setattr(SizeLimited, "_piece", staticmethod(recorded))
+        return made
+
+    def _parse(self, depth: int, *, max_chunks: int) -> list[Chunk]:
+        """Parse *depth* namespaces around three long lines."""
+        body = "namespace{" * depth + "\n" + self.LINES * 2 + "}" * depth + "\n"
+        parser = CountLimited(SizeLimited(cpp_parser(), limit=100), limit=max_chunks)
+        return list(parser.parse(Path("a.cpp"), body))
+
+    def test_a_file_past_the_bound_is_one_chunk(
+        self, made: list[Chunk], caplog: pytest.LogCaptureFixture
+    ) -> None:
+        chunks = self._parse(100, max_chunks=1_000)
+        assert [(c.kind, c.symbol) for c in chunks] == [("file", "a.cpp")]
+        assert len(made) <= 12
+        assert [r.getMessage() for r in caplog.records] == [
+            "a.cpp is indexed as one chunk. Its long definitions divide into "
+            "more than 12 chunks."
+        ]
+
+    def test_a_higher_limit_gets_every_piece_up_to_the_bound(
+        self, made: list[Chunk]
+    ) -> None:
+        assert [c.symbol for c in self._parse(4, max_chunks=12)] == [None] * 12
+        assert len(made) == 12
+
+    def test_the_largest_generated_file_fits(self) -> None:
+        """A register map of 26.3 MB gives 32,768 chunks."""
+        assert MAX_PIECES > 32_768 * 10
 
 
 class TestTheWindow:

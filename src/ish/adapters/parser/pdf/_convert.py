@@ -46,7 +46,11 @@ from ish.adapters.parser.pdf._child import (
     NO_LIMIT,
     READING,
 )
-from ish.application.ports.parser import ParseError, ParserUnavailable
+from ish.application.ports.parser import (
+    MAX_FILE_BYTES,
+    ParseError,
+    ParserUnavailable,
+)
 
 log = logging.getLogger(__name__)
 
@@ -109,8 +113,12 @@ class Limits:
     """``max_num_pages`` of docling."""
 
 
-TEXT_LIMITS = Limits(file_bytes=256 * 1024**2, memory_bytes=512 * 1024**2, wall=300)
-"""Text of 1,000 pages of FIPS 197 took 130 MB of address space in 1.6 s."""
+TEXT_LIMITS = Limits(file_bytes=MAX_FILE_BYTES, memory_bytes=512 * 1024**2, wall=60)
+"""Text of 1,000 pages of FIPS 197 took 130 MB of address space in 1.6 s.
+
+``wall`` protects the run from a small file whose pages share one long
+content stream, because pdfium reads the stream again for each page.
+"""
 
 DOCLING_LIMITS = Limits(
     file_bytes=100 * 1024**2,

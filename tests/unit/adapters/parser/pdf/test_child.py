@@ -267,3 +267,38 @@ class TestStandardOutputHoldsTheDocumentAlone:
         monkeypatch.setattr(sys, "stdin", types.SimpleNamespace(buffer=io.BytesIO(PDF)))
         assert main(["text", "0", "2", "3", "4"]) == 0
         assert json.loads(out.getvalue())["outline"] == [[1, "1 Scope", 1]]
+
+
+class TestADocumentTooLargeToWrite:
+    """The JSON holds the text a second time, so the memory can end there.
+
+    The parent rests every PDF after a failure of the environment. Such a
+    document is its own fault, so the others are still read.
+    """
+
+    def test_running_out_of_memory_is_a_failure_of_the_document(
+        self, docling, monkeypatch
+    ) -> None:
+        def grab(document):
+            raise MemoryError("when serializing dict item 'pages'")
+
+        monkeypatch.setattr(_child.json, "dumps", grab)
+        code, out, err = _run(["text", "0", "2", "3", "4"])
+        assert (code, out) == (MEMORY_ERROR, b"")
+        assert err.splitlines()[-2:] == [READING, "MemoryError"]
+
+    def test_what_json_cannot_hold_is_a_failure_of_the_document(
+        self, docling, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(_child, "_page_texts", lambda document: [object()])
+        code, out, err = _run(["text", "0", "2", "3", "4"])
+        assert (code, out) == (DOCUMENT_ERROR, b"")
+        assert err.splitlines()[-1].startswith("TypeError:")
+
+    def test_an_output_that_closed_is_no_failure_of_the_document(self, docling) -> None:
+        class Closed(io.BytesIO):
+            def write(self, data: Any) -> int:
+                raise BrokenPipeError
+
+        with pytest.raises(BrokenPipeError):
+            main(["text", "0", "2", "3", "4"], io.BytesIO(PDF), Closed(), io.StringIO())

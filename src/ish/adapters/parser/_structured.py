@@ -13,25 +13,45 @@ it drops what it cannot reach without saying so.
 
 Parse rather than merely read, so a malformed document is reported
 instead of being embedded as if it were prose.
+
+An alias names a value again, and nested aliases multiply it, so a
+kilobyte can stand for more values than a machine holds. Count what the
+aliases repeat before anything follows them.
+
+PyYAML makes an object for each value and each sign between two values.
+A long list of short numbers then takes 600 times the memory of its text.
+So stop at a number of them, and index such a document as one chunk.
 """
 
 import bisect
+import functools
 import logging
 import re
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from ish.adapters.parser._limits import MAX_CHUNK_CHARS
-from ish.application.ports.parser import ParseError
+from ish.adapters.parser._limits import MAX_CHUNK_CHARS, Names
+from ish.adapters.parser._lines import Lines
+from ish.application.ports.parser import ParseError, PastBound
 from ish.domain.chunk import Chunk
-from ish.domain.text import split_lines
 
 log = logging.getLogger(__name__)
 
 
 # Keys whose value names the document, in the order they are preferred.
 _TITLE_KEYS = ("title", "name", "description", "purpose")
+
+# How many values the aliases of one document may repeat. The bound keeps
+# the time and the memory of a split in proportion to the file. Of 1,979
+# YAML and JSON files of eight public trees, none repeats more than 5.
+MAX_REPEATED = 100_000
+
+# How many tokens PyYAML may read of one document. A token is a value, a
+# key, or a sign such as a comma. One token takes about 14 us and 600
+# bytes. The most tokens of 1,979 YAML and JSON files of the public trees
+# is 71,054, for 947,338 characters.
+MAX_TOKENS = 700_000
 
 
 class StructuredParser:
@@ -52,36 +72,48 @@ class StructuredParser:
             return []
 
         try:
-            document = yaml.safe_load(source)
+            root = yaml.compose(source, Loader=_composer())
+            repeated = _repeated(root)
+            if repeated > MAX_REPEATED:
+                raise PastBound(
+                    f"The aliases repeat {repeated} values, more than {MAX_REPEATED}"
+                )
+            # A merge key follows its aliases, so load after the count.
+            title = _name_of(_load(source), path)
+            return self._parts(path, source, root, title)
         except yaml.YAMLError as exc:
             raise ParseError(str(exc).replace("\n", " ")) from exc
-
-        lines = split_lines(source)
-        numbers = _Numbers(source)
-        title = _name_of(document, path)
-        whole = self._chunk(path, lines, 1, len(lines), title, "document")
-
-        # safe_load already parsed this text, so compose cannot fail.
-        root = yaml.compose(source)
-
-        if not _has_entries(root) and len(source) <= self.limit:
-            return [whole]
-
-        chunks: list[Chunk] = []
-        oversized: list[tuple[str, int]] = []
-        self._split(root, path, lines, numbers, [title], chunks, oversized)
-        _report_oversized(path, oversized)
-        log.debug("Split %s into %d chunks", path, len(chunks))
-        return chunks or [whole]
+        except RecursionError as exc:
+            raise PastBound("The values nest too deep to read") from exc
 
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
 
+    def _parts(self, path: Path, source: str, root: Any, title: str) -> Sequence[Chunk]:
+        """Return the document whole, or one chunk for each entry it holds."""
+        lines = Lines(source)
+        numbers = _Numbers(source)
+        entries = _Entries()
+        whole = self._chunk(path, lines, 1, len(lines), title, "document")
+        if not entries.within(root) and len(source) <= self.limit:
+            return [whole]
+
+        chunks: list[Chunk] = []
+        oversized: list[tuple[str, int]] = []
+        names = Names()
+        symbol = names.join([title])
+        self._split(
+            root, path, lines, numbers, entries, names, symbol, chunks, oversized
+        )
+        _report_oversized(path, oversized)
+        log.debug("Split %s into %d chunks", path, len(chunks))
+        return chunks or [whole]
+
     def _chunk(
         self,
         path: Path,
-        lines: list[str],
+        lines: Lines,
         start: int,
         end: int,
         symbol: str,
@@ -90,7 +122,7 @@ class StructuredParser:
         """Build one chunk from a line range."""
         return Chunk(
             path=path,
-            text="".join(lines[start - 1 : end]),
+            text=lines.text(start, end),
             kind=kind,
             language=self.language,
             symbol=symbol,
@@ -102,12 +134,15 @@ class StructuredParser:
         self,
         node: Any,
         path: Path,
-        lines: list[str],
+        lines: Lines,
         numbers: "_Numbers",
-        trail: list[str],
+        entries: "_Entries",
+        names: Names,
+        symbol: str,
         chunks: list[Chunk],
         oversized: list[tuple[str, int]],
         *,
+        kind: str = "document",
         may_split_list: bool = True,
     ) -> None:
         """Emit *node* as one chunk, or its parts when it holds several.
@@ -118,15 +153,13 @@ class StructuredParser:
         the embedding model to read.
         """
         start, end = _span(node, numbers)
-        size = sum(len(line) for line in lines[start - 1 : end])
-        symbol = " > ".join(trail)
+        size = lines.size(start, end)
 
         children = list(_children(node, numbers))
-        divisible = (may_split_list and _has_entries(node)) or size > self.limit
+        divisible = (may_split_list and entries.within(node)) or size > self.limit
         if not children or not divisible:
             if size > self.limit:
                 oversized.append((symbol, size))
-            kind = "document" if len(trail) == 1 else "section"
             chunks.append(self._chunk(path, lines, start, end, symbol, kind))
             return
 
@@ -144,9 +177,12 @@ class StructuredParser:
                 path,
                 lines,
                 numbers,
-                [*trail, name],
+                entries,
+                names,
+                names.under(symbol, name),
                 chunks,
                 oversized,
+                kind="section",
                 may_split_list=deeper,
             )
 
@@ -204,6 +240,9 @@ class _Numbers:
     def __init__(self, source: str) -> None:
         self._source = source
         self._breaks = [found.start() for found in re.finditer("\n", source)]
+        # The last line for each end, because every open node of a block
+        # ends at the same place, after the same indent.
+        self._lasts: dict[int, int] = {}
 
     def line(self, mark: Any) -> int:
         """Return the 0-based line of *mark*: the count of LF before it."""
@@ -217,10 +256,14 @@ class _Numbers:
         file with no final LF, ends on a character inside its line, and
         that line is the last one of the node.
         """
-        end = mark.index
-        while end > 0 and self._source[end - 1] in " \t":
-            end -= 1
-        return bisect.bisect_left(self._breaks, end - 1) + 1
+        known = self._lasts.get(mark.index)
+        if known is None:
+            end = mark.index
+            while end > 0 and self._source[end - 1] in " \t":
+                end -= 1
+            known = bisect.bisect_left(self._breaks, end - 1) + 1
+            self._lasts[mark.index] = known
+        return known
 
 
 def _span(node: Any, numbers: _Numbers) -> tuple[int, int]:
@@ -231,22 +274,113 @@ def _span(node: Any, numbers: _Numbers) -> tuple[int, int]:
     return start, max(start, numbers.last(node.end_mark))
 
 
-def _has_entries(node: Any) -> bool:
-    """Return True when a node holds, or leads to, a list of things.
+class _Entries:
+    """Tell which nodes hold, or lead to, a list of things.
 
     A sequence of mappings is a list of distinct things, and each
     deserves its own vector. A mapping is the attributes of one thing,
     and splitting it would scatter that thing across several vectors.
     Descend a mapping only to reach a list beneath it.
+
+    Keep the answer for each node, because the split asks at each level
+    and an alias names one node many times.
     """
-    inner = getattr(node, "node", node)
-    if inner is None:
+
+    def __init__(self) -> None:
+        self._known: dict[int, bool] = {}
+
+    def within(self, node: Any) -> bool:
+        """Return True when *node* holds, or leads to, a list of things."""
+        inner = getattr(node, "node", node)
+        if inner is None:
+            return False
+        known = self._known.get(id(inner))
+        if known is None:
+            known = self._known[id(inner)] = self._leads(inner)
+        return known
+
+    def _leads(self, node: Any) -> bool:
+        if node.id == "sequence":
+            return any(item.id == "mapping" for item in node.value)
+        if node.id == "mapping":
+            return any(self.within(value) for _key, value in node.value)
         return False
-    if inner.id == "sequence":
-        return any(item.id == "mapping" for item in inner.value)
-    if inner.id == "mapping":
-        return any(_has_entries(value) for _key, value in inner.value)
-    return False
+
+
+def _repeated(root: Any) -> int:
+    """Return how many values the aliases of a document repeat.
+
+    Compare the values of the document as it reads with the nodes that
+    PyYAML composed, one node for a value and all its aliases. Raise
+    ``ParseError`` for an alias inside the value that it names.
+    """
+    if root is None:
+        return 0
+    # None marks a node whose parts are not counted yet.
+    sizes: dict[int, int | None] = {}
+
+    def size(node: Any) -> int:
+        if id(node) in sizes:
+            known = sizes[id(node)]
+            if known is None:
+                raise ParseError("An alias names a value that holds the alias")
+            return known
+        sizes[id(node)] = None
+        parts = node.value if node.id == "sequence" else ()
+        if node.id == "mapping":
+            parts = [part for pair in node.value for part in pair]
+        total = 1 + sum(size(part) for part in parts)
+        sizes[id(node)] = total
+        return total
+
+    return size(root) - len(sizes)
+
+
+def _load(source: str) -> object:
+    """Return the values of a document, with None for each that is no text."""
+    loader = _loader()(source)
+    try:
+        return loader.get_single_data()
+    finally:
+        loader.dispose()
+
+
+@functools.cache
+def _composer() -> Any:
+    """Return the loader of PyYAML that stops past `MAX_TOKENS`."""
+    import yaml
+
+    class Composer(yaml.Loader):
+        """Ask for the count each time that the parser takes a token."""
+
+        def get_token(self) -> Any:
+            if self.tokens_taken >= MAX_TOKENS:
+                raise PastBound(f"It holds more than {MAX_TOKENS} values and signs")
+            return super().get_token()
+
+    return Composer
+
+
+@functools.cache
+def _loader() -> Any:
+    """Return the safe loader of PyYAML that reads a text and nothing else.
+
+    Only a text names a document. So convert no number, date, or flag. A
+    value that its type does not accept, such as the date ``2024-13-45``
+    or an integer of 5,000 digits, then costs its document no chunk.
+    """
+    import yaml
+
+    class Loader(yaml.SafeLoader):
+        """Read each number, date, and flag as None."""
+
+    def nothing(loader: Any, node: Any) -> None:
+        # Refuse a list or a mapping that carries the tag of a scalar.
+        loader.construct_scalar(node)
+
+    for kind in ("bool", "int", "float", "timestamp"):
+        Loader.add_constructor(f"tag:yaml.org,2002:{kind}", nothing)
+    return Loader
 
 
 def _children(node: Any, numbers: _Numbers) -> Sequence[tuple[str, Any, int]]:

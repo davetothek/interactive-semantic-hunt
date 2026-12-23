@@ -185,12 +185,12 @@ class TestALinkThatComesAfterTheGateGivesNoText:
         """A listing parses a file first, and asks the gate about it after that."""
         read_stamped = Files.read_stamped
 
-        def read(files: Files, path: Path, top: Path) -> tuple[bytes, FileStamp]:
+        def read(files: Files, path: Path, *rest) -> tuple[bytes, FileStamp]:
             if path.name != "page.md":
-                return read_stamped(files, path, top)
+                return read_stamped(files, path, *rest)
             world.swap("sub")
             try:
-                return read_stamped(files, path, top)
+                return read_stamped(files, path, *rest)
             finally:
                 world.restore("sub")
 

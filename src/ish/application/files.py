@@ -34,12 +34,60 @@ from ish.application.beneath import (
     real_path,
 )
 from ish.application.ports.file_source import FileSource
+from ish.application.ports.parser import MAX_FILE_BYTES
 from ish.domain.stamp import FileStamp
 
 log = logging.getLogger(__name__)
 
 # The stamp an index holds for a file of a source, or None for none.
 Indexed = Callable[[Path], FileStamp | None]
+
+# The bytes at the start of a file past the bound of a read that the read
+# keeps. The one chunk of such a file shows less than this.
+HEAD_BYTES = 256 * 1024
+
+
+class FileTooLarge(OSError):
+    """Report a file that holds more bytes than ish reads of one file.
+
+    The error is an ``OSError``, so each reader that goes on past a file
+    it cannot read goes on past this one.
+
+    Attributes:
+        head: The start of the file, or nothing when only its size is known.
+        stamp: The stamp of the file, which ``read_stamped()`` sets.
+    """
+
+    def __init__(self, size: int, most: int, head: bytes = b"") -> None:
+        super().__init__(
+            f"The file holds {size:,} bytes, and ish reads at most {most:,}"
+        )
+        self.head = head
+        self.stamp = FileStamp(0, 0)
+
+
+def read_all(handle: BinaryIO, most: int | None = None) -> bytes:
+    """Return the bytes of the open file *handle*, or raise ``FileTooLarge``.
+
+    *most* is the bound, and ``MAX_FILE_BYTES`` when it is None. Ask the
+    file for its size before the read. Read at most one byte past the
+    bound, because a file can grow while it is read.
+    """
+    most = most or MAX_FILE_BYTES
+    size = os.fstat(handle.fileno()).st_size
+    if size > most:
+        raise FileTooLarge(size, most, handle.read(HEAD_BYTES))
+    data = handle.read(size + 1)
+    if len(data) > size:
+        data += handle.read(most + 1 - len(data))
+    return _bounded(data, most)
+
+
+def _bounded(data: bytes, most: int) -> bytes:
+    """Return *data*, or raise ``FileTooLarge`` past *most* bytes."""
+    if len(data) > most:
+        raise FileTooLarge(len(data), most, data[:HEAD_BYTES])
+    return data
 
 
 @dataclass(frozen=True, slots=True)
@@ -300,11 +348,13 @@ class Files:
             return open_regular(path)
         return self._within.open(path)[0]
 
-    def read_bytes(self, path: Path) -> bytes:
+    def read_bytes(self, path: Path, most: int | None = None) -> bytes:
         """Return the content of *path*.
 
-        Raise ``OSError`` when the file cannot be read, and
-        ``FileNotFoundError`` when it is not there. Read a file of a
+        Raise ``OSError`` when the file cannot be read,
+        ``FileNotFoundError`` when it is not there, and ``FileTooLarge``
+        when it holds more than *most* bytes, or more than
+        ``MAX_FILE_BYTES`` when *most* is None. Read a file of a
         source at the version its index holds, when Files read that way.
         A server that no longer has that version gives the newest, with
         a warning.
@@ -312,16 +362,23 @@ class Files:
         root = self.mount_of(path)
         if root is None:
             with self.open(path) as handle:
-                return handle.read()
+                return read_all(handle, most)
         if path == root:
             raise IsADirectoryError(f"{path} is the root of a source, not a file")
+        most = most or MAX_FILE_BYTES
         source = self._mounts[root]
         name = path.relative_to(root).as_posix()
         stamp = self._indexed(path) if self._indexed is not None else None
+        # Refuse a large file before the server sends it. A stamp with a
+        # version, such as the id of a git blob, holds no count of bytes,
+        # so the read measures that file.
+        known = stamp or self._listings.get(root, {}).get(path)
+        if known and not known.version and known.size > most:
+            raise FileTooLarge(known.size, most)
         if stamp is None:
-            return source.read(name)
+            return _bounded(source.read(name), most)
         try:
-            return source.read(name, stamp)
+            data = source.read(name, stamp)
         except TimeoutError:
             # The newest version comes from the same silent server.
             raise
@@ -334,26 +391,39 @@ class Files:
                 self.name_of(path),
                 exc,
             )
-            return source.read(name)
+            data = source.read(name)
+        return _bounded(data, most)
 
-    def read_stamped(self, path: Path, top: Path) -> tuple[bytes, FileStamp]:
+    def read_stamped(
+        self, path: Path, top: Path, most: int | None = None
+    ) -> tuple[bytes, FileStamp]:
         """Return the content of *path* for an index run of *top*, and its stamp.
 
         The stamp is the stamp of the file that was read. A link that
         comes while the run reads, and goes again, then never leaves the
         text of its file under the stamp of the file of the tree. Raise
         ``OSError`` as ``read_bytes()`` does, and for a file with a link
-        to a directory on the way, because a run enters no such link.
+        to a directory on the way, because a run enters no such link. *most*
+        is the bound of ``read_bytes()``. The ``FileTooLarge`` of a large
+        file carries its stamp.
         """
         if self.mount_of(path) is not None:
-            return self.read_bytes(path), self.stamp(path)
+            try:
+                return self.read_bytes(path, most), self.stamp(path)
+            except FileTooLarge as exc:
+                exc.stamp = self.stamp(path)
+                raise
         if self._within is None:
             handle, real = open_found(top, path)
         else:
             handle, real = self._within.open(path)
         with handle:
             stamp = _stamp(os.fstat(handle.fileno()), path, real)
-            return handle.read(), stamp
+            try:
+                return read_all(handle, most), stamp
+            except FileTooLarge as exc:
+                exc.stamp = stamp
+                raise
 
     def stamp(self, path: Path) -> FileStamp:
         """Return the stamp of *path*, which changes when its content changes.

@@ -20,11 +20,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from xml.etree.ElementTree import Element
 
-from ish.adapters.parser._limits import MAX_CHUNK_CHARS
+from ish.adapters.parser._limits import MAX_CHUNK_CHARS, Names, short_name
 from ish.adapters.parser._ooxml import (
     MC,
     Rendering,
     W,
+    descend,
     main_part,
     open_package,
     parse_part,
@@ -33,6 +34,7 @@ from ish.adapters.parser._ooxml import (
     relationships,
     row_line,
     row_pieces,
+    whole,
 )
 from ish.domain.chunk import Chunk
 from ish.domain.location import Section
@@ -60,6 +62,16 @@ _SKIPPED = frozenset(
         f"{MC}Fallback",
     }
 )
+# Elements that stand for their own text, or that the parser reads apart.
+_LEAVES = _SKIPPED | {
+    f"{W}t",
+    f"{W}tab",
+    f"{W}br",
+    f"{W}cr",
+    f"{W}noBreakHyphen",
+    f"{W}txbxContent",
+}
+_CONTROLS = frozenset({f"{W}sdt", f"{W}sdtContent", f"{W}customXml"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,19 +101,21 @@ class DocxParser:
         """Return a chunk for each section of the document in *data*."""
         with open_package(data) as package:
             main = main_part(package)
+            styles = related(relationships(package, main), "/styles")
+            # A tree takes many times the memory of its part, so let the
+            # styles go before the body is read.
+            levels = _heading_levels(parse_part(package, styles[0]) if styles else None)
             body = parse_part(package, main)
-            styles_part = related(relationships(package, main), "/styles")
-            styles = parse_part(package, styles_part[0]) if styles_part else None
         found = body.find(f"{W}body") if body is not None else None
         if found is None:
             return []
-        levels = _heading_levels(styles)
         return self._sections(path, list(_blocks(found, levels)))
 
     def _sections(self, path: Path, blocks: list[_Block]) -> list[Chunk]:
         rendering = Rendering(path, self.language)
         counters: list[int] = []
         trail: list[str] = []
+        names = Names()
         place = Section("0", path.stem)
         symbol = path.stem
         lines: list[str] = []
@@ -129,8 +143,8 @@ class DocxParser:
             del trail[block.level - 1 :]
             trail.extend([""] * (block.level - 1 - len(trail)))
             trail.append(title)
-            place = Section(".".join(map(str, counters)), title)
-            symbol = " > ".join(t for t in trail if t)
+            place = Section(".".join(map(str, counters)), short_name(title))
+            symbol = names.join([t for t in trail if t])
             lines, tables = [title], []
         close()
         return rendering.chunks
@@ -165,16 +179,17 @@ def _heading_levels(styles: Element | None) -> dict[str, int]:
         parent = style.find(f"{W}basedOn")
         if parent is not None:
             based[style_id] = parent.get(f"{W}val", "")
-
-    def level_of(style_id: str, seen: frozenset[str]) -> int | None:
-        if style_id in seen or style_id not in own:
-            return None
-        found = own[style_id]
-        if found is not None:
-            return found
-        return level_of(based.get(style_id, ""), seen | {style_id})
-
-    levels = {style_id: level_of(style_id, frozenset()) for style_id in own}
+    levels = {style_id: level for style_id, level in own.items() if level is not None}
+    for style_id in own:
+        chain: list[str] = []
+        parent_id = style_id
+        while parent_id in own and parent_id not in levels:
+            # The mark ends a loop of styles, and makes each style of the
+            # chain body text until a style above it sets a level.
+            levels[parent_id] = 0
+            chain.append(parent_id)
+            parent_id = based.get(parent_id, "")
+        levels.update(dict.fromkeys(chain, levels.get(parent_id, 0)))
     return {style_id: level for style_id, level in levels.items() if level}
 
 
@@ -192,9 +207,8 @@ def _style_level(style: Element) -> int | None:
 
 def _outline_level(outline: Element) -> int:
     """Return the heading level of an outline level element, 0 for body text."""
-    value = outline.get(f"{W}val", "")
-    level = int(value) if value.isdigit() else _BODY_LEVEL
-    return 0 if level >= _BODY_LEVEL else level + 1
+    level = whole(outline.get(f"{W}val", ""))
+    return 0 if level is None or level >= _BODY_LEVEL else level + 1
 
 
 def _blocks(container: Element, levels: dict[str, int] | None) -> Iterator[_Block]:
@@ -202,21 +216,26 @@ def _blocks(container: Element, levels: dict[str, int] | None) -> Iterator[_Bloc
 
     A text box has no heading, so its paragraphs are read with no levels.
     """
-    for child in container:
-        if child.tag == f"{W}p":
+    open_: list[tuple[Iterator[Element], dict[str, int] | None]]
+    open_ = [(iter(container), levels)]
+    while open_:
+        children, known = open_[-1]
+        child = next(children, None)
+        if child is None:
+            open_.pop()
+        elif child.tag == f"{W}p":
             text, boxes = _paragraph(child)
             lines = tuple(line.rstrip() for line in text.split("\n"))
             if text.strip():
-                level = _level(child, levels) if levels is not None else None
+                level = _level(child, known) if known is not None else None
                 yield _Block(lines, level=level)
-            for box in boxes:
-                yield from _blocks(box, None)
+            open_.extend((iter(box), None) for box in reversed(boxes))
         elif child.tag == f"{W}tbl":
             rows = [row_line(_cells(row)) for row in _own(child, f"{W}tr")]
             if rows:
                 yield _Block(tuple(rows), table=True)
-        elif child.tag in (f"{W}sdt", f"{W}sdtContent", f"{W}customXml"):
-            yield from _blocks(child, levels)
+        elif child.tag in _CONTROLS:
+            open_.append((iter(child), known))
 
 
 def _level(paragraph: Element, levels: dict[str, int]) -> int | None:
@@ -228,36 +247,40 @@ def _level(paragraph: Element, levels: dict[str, int]) -> int | None:
     return levels.get(style.get(f"{W}val", "")) if style is not None else None
 
 
-def _paragraph(paragraph: Element) -> tuple[str, list[Element]]:
-    """Return the text of *paragraph*, and the text boxes it holds."""
+def _paragraph(
+    paragraph: Element, leaves: frozenset[str] = _LEAVES
+) -> tuple[str, list[Element]]:
+    """Return the text of *paragraph*, and the text boxes it holds.
+
+    Read nothing inside an element of *leaves*.
+    """
     parts: list[str] = []
     boxes: list[Element] = []
-
-    def walk(node: Element) -> None:
-        for child in node:
-            tag = child.tag
-            if tag == f"{W}t":
-                parts.append(child.text or "")
-            elif tag == f"{W}tab":
-                parts.append("\t")
-            elif tag in (f"{W}br", f"{W}cr"):
-                parts.append("\n")
-            elif tag == f"{W}noBreakHyphen":
-                parts.append("-")
-            elif tag == f"{W}txbxContent":
-                boxes.append(child)
-            elif tag not in _SKIPPED:
-                walk(child)
-
-    walk(paragraph)
+    for child in descend(paragraph, lambda tag: tag not in leaves):
+        tag = child.tag
+        if tag == f"{W}t":
+            parts.append(child.text or "")
+        elif tag == f"{W}tab":
+            parts.append("\t")
+        elif tag in (f"{W}br", f"{W}cr"):
+            parts.append("\n")
+        elif tag == f"{W}noBreakHyphen":
+            parts.append("-")
+        elif tag == f"{W}txbxContent":
+            boxes.append(child)
     return "".join(parts), boxes
 
 
 def _cells(row: Element) -> list[str]:
-    """Return the text of each cell of *row*, its paragraphs joined by a space."""
+    """Return the text of each cell of *row*, its paragraphs joined by a space.
+
+    ``iter()`` finds each paragraph of the cell, also one inside another, so
+    each gives the text that is its own.
+    """
     cells: list[str] = []
+    leaves = _LEAVES | {f"{W}p"}
     for cell in _own(row, f"{W}tc"):
-        texts = (_paragraph(p)[0] for p in cell.iter(f"{W}p"))
+        texts = (_paragraph(p, leaves)[0] for p in cell.iter(f"{W}p"))
         cells.append(" ".join(t for t in texts if t.strip()))
     return cells
 
@@ -267,8 +290,6 @@ def _own(parent: Element, tag: str) -> Iterator[Element]:
 
     Leave out a *tag* of a table nested inside.
     """
-    for child in parent:
-        if child.tag == tag:
-            yield child
-        elif child.tag in (f"{W}sdt", f"{W}sdtContent", f"{W}customXml"):
-            yield from _own(child, tag)
+    return (
+        child for child in descend(parent, _CONTROLS.__contains__) if child.tag == tag
+    )

@@ -245,3 +245,23 @@ class TestFilesWithoutADefinition:
     def test_a_file_the_grammar_cannot_read_raises(self, parser) -> None:
         with pytest.raises(ParseError):
             parser.parse(SRC, ")))) ;;;; ((((\n")
+
+
+class TestATreeOfAnyDepth:
+    """An assignment of 1,500 terms raised RecursionError and hid the module."""
+
+    DEPTH = 20_000
+
+    def test_a_long_sum_hides_no_definition(self, parser) -> None:
+        source = (
+            "module m;\nassign x = " + "1+" * self.DEPTH + "1;\n"
+            "task t; endtask\nendmodule\n"
+        )
+        assert [name for _kind, name in listed(parser, source)] == ["m", "m::t"]
+
+    def test_the_label_below_many_timing_controls(self, parser) -> None:
+        source = (
+            "module m;\ninitial " + "@(a) " * self.DEPTH + "begin : p_wait\nend\n"
+            "endmodule\n"
+        )
+        assert ("initial", "m::p_wait") in listed(parser, source)

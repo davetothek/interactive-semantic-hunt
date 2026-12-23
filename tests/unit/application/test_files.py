@@ -1,6 +1,7 @@
 """Test that a file is read from the disk, or from the source that holds it."""
 
 import contextlib
+import io
 import os
 import time
 from pathlib import Path
@@ -13,12 +14,14 @@ from ish.application.files import (
     RECENT_NS,
     Confined,
     Files,
+    FileTooLarge,
     Readable,
     Served,
     Within,
     find_served,
     held_file,
     includes_within,
+    read_all,
     readable,
     served,
 )
@@ -134,6 +137,102 @@ class TestASource:
         plain = Plain()
         Files({ROOT: plain}).prefetch([ROOT / "b.md"])
         assert plain.prefetched == [["b.md"]]
+
+
+class TestAFileThatIsTooLarge:
+    """Verify a file past the bound is refused, and its bytes stay unread."""
+
+    @pytest.fixture(autouse=True)
+    def _small(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("ish.application.files.MAX_FILE_BYTES", 100)
+        monkeypatch.setattr("ish.application.files.HEAD_BYTES", 4)
+
+    def test_a_file_at_the_bound_is_read(self, tmp_path: Path) -> None:
+        (tmp_path / "a.json").write_bytes(b"x" * 100)
+        assert Files().read_bytes(tmp_path / "a.json") == b"x" * 100
+
+    def test_a_larger_one_gives_its_size_and_its_head(self, tmp_path: Path) -> None:
+        target = tmp_path / "a.json"
+        target.write_bytes(b"head" + b"x" * 1_000)
+        with pytest.raises(FileTooLarge, match="holds 1,004 bytes.*at most 100") as at:
+            Files().read_bytes(target)
+        assert at.value.head == b"head"
+
+    def test_a_caller_can_ask_for_a_lower_bound(self, tmp_path: Path) -> None:
+        target = tmp_path / "a.md"
+        target.write_bytes(b"x" * 51)
+        source = FakeSource({"a.md": b"x" * 51})
+        files = Files({ROOT: source})
+        files.listing(ROOT)
+        for path, top in ((target, tmp_path), (ROOT / "a.md", ROOT)):
+            with pytest.raises(FileTooLarge, match="holds 51 bytes.*at most 50"):
+                files.read_stamped(path, top, 50)
+        assert source.reads == []
+        assert files.read_stamped(target, tmp_path, 51)[0] == b"x" * 51
+        assert files.read_stamped(ROOT / "a.md", ROOT, 51)[0] == b"x" * 51
+
+    def test_the_error_carries_the_stamp_for_an_index_run(self, tmp_path: Path) -> None:
+        target = tmp_path / "a.json"
+        target.write_bytes(b"x" * 101)
+        with pytest.raises(FileTooLarge) as at:
+            Files().read_stamped(target, tmp_path)
+        assert at.value.stamp == Files().stamp(target)
+
+    @pytest.mark.parametrize(("size", "read"), [(50, 50), (100, 100)])
+    def test_a_file_that_grows_is_read_up_to_the_bound(
+        self, tmp_path: Path, size: int, read: int
+    ) -> None:
+        with Grown(tmp_path, b"x" * size) as handle:
+            assert len(read_all(handle)) == read
+
+    def test_a_file_that_grows_past_the_bound_is_refused(self, tmp_path: Path) -> None:
+        with Grown(tmp_path, b"x" * 1_000) as handle:
+            with pytest.raises(FileTooLarge) as at:
+                read_all(handle)
+            assert handle.tell() == 101
+        assert at.value.head == b"xxxx"
+
+    def test_a_server_is_not_asked_for_a_large_file(self) -> None:
+        source = FakeSource({"a.json": b"x" * 101})
+        files = Files({ROOT: source})
+        files.listing(ROOT)
+        with pytest.raises(FileTooLarge, match="holds 101 bytes") as at:
+            files.read_stamped(ROOT / "a.json", ROOT)
+        assert source.reads == []
+        assert at.value.stamp == files.stamp(ROOT / "a.json")
+
+    def test_the_version_an_index_holds_is_judged_too(self) -> None:
+        source = FakeSource({"a.json": b"x" * 101})
+        stamp = source.listing()["a.json"]
+        source.put("a.json", b"short")
+        with pytest.raises(FileTooLarge):
+            Files({ROOT: source}, indexed=lambda _: stamp).read_bytes(ROOT / "a.json")
+        assert source.reads == []
+
+    def test_a_file_whose_stamp_has_no_size_is_judged_once_read(self) -> None:
+        # A stamp of git names a blob, and its size counts no bytes.
+        source = FakeSource({"a.json": b"head" + b"x" * 101})
+        stamp = FileStamp(1, 0, "blob")
+        for indexed in (None, lambda _: stamp):
+            files = Files({ROOT: source}, indexed=indexed)
+            with pytest.raises(FileTooLarge, match="holds 105 bytes") as at:
+                files.read_bytes(ROOT / "a.json")
+            assert at.value.head == b"head"
+
+
+class Grown(io.BytesIO):
+    """An open file that holds *data* now, and was empty when it was opened."""
+
+    def __init__(self, directory: Path, data: bytes) -> None:
+        super().__init__(data)
+        self._empty = (directory / "empty").open("wb")
+
+    def fileno(self) -> int:
+        return self._empty.fileno()
+
+    def close(self) -> None:
+        self._empty.close()
+        super().close()
 
 
 class TestNames:

@@ -1,5 +1,6 @@
 """Test asking git which repository a tree belongs to."""
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -65,6 +66,21 @@ class TestInsideARepository:
         found = repository_of(worktree / "sub")
         assert found is not None
         assert found.checkout == worktree.resolve()
+
+
+class TestACheckoutWhoseNameIsNotUtf8:
+    """Verify that the bytes of a directory name stop no question."""
+
+    def test_the_checkout_is_named(self, tmp_path: Path) -> None:
+        root = tmp_path / os.fsdecode(b"caf\xe9")
+        try:
+            root.mkdir()
+        except OSError:
+            pytest.skip("The file system takes no name that is not UTF-8")
+        git(root, "init", "-q")
+        found = repository_of(root)
+        assert found is not None
+        assert found.checkout == root.resolve()
 
 
 class TestOutsideARepository:

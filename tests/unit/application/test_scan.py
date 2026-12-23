@@ -1,10 +1,15 @@
 """Test the Scan use case with a fake parser."""
 
+import inspect
+import os
+import zlib
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
+from ish.application.files import Files
 from ish.application.globs import SourceGlobs
 from ish.application.ports.parser import ParseError, ParserUnavailable
 from ish.application.scan import Scan
@@ -274,6 +279,226 @@ class TestAParserThatCannotRunNow:
         assert scanner.parse_file(tmp_path / "a.py") is None
         assert scanner.run(tmp_path) == []
         assert "could not be read" in capsys.readouterr().err
+
+
+class TestAParserThatFailsInAnyWay:
+    """One file that broke its parser ended the run, and every other file with it.
+
+    A YAML date of month 13 raised ``ValueError``, a deep expression
+    raised ``RecursionError``, and a damaged package raised ``zlib.error``.
+    """
+
+    class Failing(FakeParser):
+        """Raise *error* for ``bad.py``, and parse any other file."""
+
+        def __init__(self, error: BaseException) -> None:
+            super().__init__()
+            self._error = error
+
+        def parse(self, path: Path, source: str) -> Sequence[Chunk]:
+            if path.name == "bad.py":
+                raise self._error
+            return super().parse(path, source)
+
+    @pytest.fixture()
+    def tree(self, tmp_path: Path) -> Path:
+        for name in ("aaa.py", "bad.py", "zzz.py"):
+            (tmp_path / name).write_text("x = 1\n")
+        return tmp_path
+
+    @pytest.mark.parametrize(
+        ("error", "said"),
+        [
+            (ValueError("month must be in 1..12"), "ValueError: month must be"),
+            (RecursionError("too deep"), "RecursionError: too deep"),
+            (AssertionError("a defect"), "AssertionError: a defect"),
+            (zlib.error("invalid distance"), "error: invalid distance"),
+        ],
+    )
+    def test_the_file_counts_as_unparsed_and_the_run_goes_on(
+        self, tree: Path, caplog, error: Exception, said: str
+    ) -> None:
+        scanner = Scan(parsers=[self.Failing(error)])
+        with caplog.at_level("INFO", logger="ish"):
+            chunks = scanner.run(tree)
+        assert [c.path.name for c in chunks] == ["aaa.py", "zzz.py"]
+        assert "1 file(s) could not be parsed" in caplog.text
+        assert f"Cannot parse {tree / 'bad.py'}: {said}" in caplog.text
+
+    def test_the_file_was_read_and_holds_nothing(self, tree: Path) -> None:
+        """An empty answer, not None, so the index stamps the file."""
+        scanner = Scan(parsers=[self.Failing(RecursionError())])
+        assert scanner.parse_file(tree / "bad.py") == ()
+
+    def test_the_traceback_is_kept_for_a_debug_log(self, tree: Path, caplog) -> None:
+        """A parser with a defect, such as a plugin, is found by it."""
+        scanner = Scan(parsers=[self.Failing(ValueError("x"))])
+        with caplog.at_level("DEBUG", logger="ish"):
+            scanner.parse_file(tree / "bad.py")
+        assert "Traceback" in caplog.text
+
+    def test_a_file_the_parser_could_not_open_is_asked_about_again(
+        self, tree: Path, caplog
+    ) -> None:
+        """An error of the disk or of a server says nothing about the file."""
+        scanner = Scan(parsers=[self.Failing(PermissionError("denied"))])
+        with caplog.at_level("INFO", logger="ish"):
+            assert scanner.parse_file(tree / "bad.py") is None
+        assert "Cannot parse" in caplog.text
+
+    def test_a_shortage_of_memory_says_nothing_about_the_file(
+        self, tree: Path, caplog
+    ) -> None:
+        """None, not an empty answer, so the index keeps the chunks it has."""
+        scanner = Scan(parsers=[self.Failing(MemoryError())])
+        with caplog.at_level("INFO", logger="ish"):
+            assert scanner.parse_file(tree / "bad.py") is None
+            assert [c.path.name for c in scanner.run(tree)] == ["aaa.py", "zzz.py"]
+        assert "short of memory" in caplog.text
+        assert "1 file(s) could not be read" in caplog.text
+
+    def test_a_shortage_of_memory_in_the_read_is_the_same(
+        self, tree: Path, monkeypatch
+    ) -> None:
+        scanner = Scan(parsers=[FakeParser()])
+
+        def short(*_args: object) -> None:
+            raise MemoryError
+
+        monkeypatch.setattr(Files, "read_stamped", short)
+        assert scanner.parse_file(tree / "bad.py") is None
+
+    def test_an_interrupt_stops_the_run(self, tree: Path) -> None:
+        scanner = Scan(parsers=[self.Failing(KeyboardInterrupt())])
+        with pytest.raises(KeyboardInterrupt):
+            scanner.run(tree)
+
+
+class TestAFileThatIsTooLargeToRead:
+    """Verify a file past the bound of a read keeps its name, and stops no run."""
+
+    class Whole(FakeParser):
+        """A parser that gives the one chunk of a file from its head."""
+
+        def whole(self, path: Path, source: str) -> Chunk:
+            return Chunk(path, source, "file", "python", path.name, 1, 1)
+
+    @pytest.fixture(autouse=True)
+    def _small(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("ish.application.scan.MAX_TEXT_BYTES", 100)
+        monkeypatch.setattr("ish.application.files.HEAD_BYTES", 10)
+
+    def test_it_is_one_chunk_with_the_head_of_its_text(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        (tmp_path / "large.py").write_text("0123456789" * 50)
+        (tmp_path / "small.py").write_text("x = 1\n")
+        parser = self.Whole()
+        chunks = Scan(parsers=[parser]).run(tmp_path)
+        assert [(c.symbol, c.text) for c in chunks] == [
+            ("large.py", "0123456789"),
+            (None, "x = 1\n"),
+        ]
+        assert [path.name for path, _ in parser.calls] == ["small.py"]
+        printed = capsys.readouterr().err
+        assert "large.py is indexed as one chunk. The file holds 500 bytes" in printed
+        assert "skipped" not in printed
+
+    @pytest.mark.parametrize("lead", range(4))
+    def test_a_cut_inside_a_character_leaves_the_text_before_it(
+        self, tmp_path: Path, lead: int
+    ) -> None:
+        text = "a" * lead + "\U0001f600" * 50
+        (tmp_path / "large.py").write_text(text, encoding="utf-8")
+        scan = Scan(parsers=[self.Whole()], encodings=("latin-1",))
+        (chunk,) = scan.run(tmp_path)
+        assert chunk.text == text[: lead + (10 - lead) // 4]
+
+    def test_a_text_in_another_encoding_is_read_in_it(self, tmp_path: Path) -> None:
+        (tmp_path / "large.py").write_bytes("é".encode("latin-1") * 200)
+        scan = Scan(parsers=[self.Whole()], encodings=("latin-1",))
+        (chunk,) = scan.run(tmp_path)
+        assert chunk.text == "é" * 10
+
+    @pytest.mark.parametrize("data", [b"x" * 101, b"\xff" * 101])
+    def test_a_file_with_no_text_to_show_is_named_with_its_size(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], data: bytes
+    ) -> None:
+        (tmp_path / "large.py").write_bytes(data)
+        parser = FakeParser() if data.startswith(b"x") else self.Whole()
+        assert Scan(parsers=[parser]).run(tmp_path) == []
+        assert "large.py is not indexed. The file holds 101" in capsys.readouterr().err
+
+    def test_a_text_is_never_decoded_whole(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """One emoji makes a text take four bytes for each character."""
+        (tmp_path / "large.py").write_text("\U0001f600" + "a" * 200, encoding="utf-8")
+        sizes: list[int] = []
+
+        def decode(raw: bytes, encodings: Sequence[str]) -> str:
+            sizes.append(len(raw))
+            return raw.decode()
+
+        monkeypatch.setattr("ish.application.scan.decode", decode)
+        (chunk,) = Scan(parsers=[self.Whole()]).run(tmp_path)
+        assert chunk.text == "\U0001f600aaaaaa"
+        assert max(sizes) <= 10
+
+    def test_a_file_of_bytes_has_the_bound_of_a_read(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr("ish.application.files.MAX_FILE_BYTES", 200)
+        (tmp_path / "at.pptx").write_bytes(b"x" * 200)
+        (tmp_path / "past.pptx").write_bytes(b"x" * 201)
+        parser = TestAFileThatIsNotText.Bytes()
+        Scan(parsers=[parser]).run(tmp_path)
+        assert parser.data == [b"x" * 200]
+
+    def test_it_is_stamped(self, tmp_path: Path) -> None:
+        target = tmp_path / "large.py"
+        target.write_text("x" * 101)
+        scan = Scan(parsers=[self.Whole()])
+        assert scan.parse_file(target) != ()
+        assert scan.parsed_stamp() == scan.stamps([target])[target]
+
+
+class TestHalvesOfACharacter:
+    """A title with an emoji ended the index run of its whole tree.
+
+    ``json.dumps`` writes an emoji as two escapes, and PyYAML reads them as
+    two halves that UTF-8 cannot hold. The hash of the chunk then raised
+    ``UnicodeEncodeError``.
+    """
+
+    class Halves(FakeParser):
+        """Name each chunk by a symbol with an emoji in two halves."""
+
+        def parse(self, path: Path, source: str) -> Sequence[Chunk]:
+            (chunk,) = super().parse(path, source)
+            named = replace(chunk, symbol="go \ud83d\ude80", text="half \ud83d")
+            return [chunk, named]
+
+    def test_each_chunk_can_be_stored(self, tmp_path: Path) -> None:
+        file = tmp_path / "a.py"
+        file.write_text("x = 1\n")
+        chunks = Scan(parsers=[self.Halves()]).parse_file(file)
+        assert chunks is not None
+        assert [(c.symbol, c.text) for c in chunks] == [
+            (None, "x = 1\n"),
+            ("go \N{ROCKET}", "half \N{REPLACEMENT CHARACTER}"),
+        ]
+
+    def test_a_scan_reads_a_file_whose_name_is_not_utf8(self, tmp_path: Path) -> None:
+        """A scan stores nothing, so it needs no name that a database holds."""
+        path = tmp_path / os.fsdecode(b"caf\xe9.py")
+        try:
+            path.write_text("pass\n")
+        except (OSError, UnicodeError):
+            pytest.skip("The file system takes no name that is not UTF-8")
+        parser = FakeParser()
+        assert Scan(parsers=[parser]).parse_file(path) is not None
+        assert parser.calls == [(path, "pass\n")]
 
 
 class TestParserRouting:
@@ -800,6 +1025,59 @@ class TestExcludePrunesTheWalk:
         assert [p.name for p in scanner.discover(tree)] == ["app.py"]
 
 
+class TestTheWalkOfAnyTree:
+    """Verify no directory of a tree stops the walk of the others.
+
+    A walk that calls itself for each level raises ``RecursionError``
+    on 1,100 nested directories.
+    """
+
+    def test_a_deep_file_needs_no_more_of_the_stack(self, tmp_path: Path) -> None:
+        depths: list[int] = []
+
+        def judged(path: Path) -> bool:
+            depths.append(len(inspect.stack(0)))
+            return False
+
+        deep = tmp_path.joinpath(*["d"] * 40)
+        deep.mkdir(parents=True)
+        for directory in (tmp_path, deep):
+            (directory / "a.py").write_text("pass\n")
+        found = Scan(parsers=[FakeParser()], ignored_by=judged).discover(tmp_path)
+        assert found == [tmp_path / "a.py", deep / "a.py"]
+        assert len(depths) == 2
+        assert depths[0] == depths[1]
+
+    def test_the_files_come_in_the_order_of_the_tree(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """The walk goes on with the directory above after it leaves one."""
+        for name in ("a.py", "b/c/d.py", "b/e.py", "f/g.py", "h.py"):
+            (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / name).write_text("pass\n")
+        asked: list[str] = []
+
+        def judged(path: Path) -> bool:
+            asked.append(path.relative_to(tmp_path).as_posix())
+            return False
+
+        Scan(parsers=[FakeParser()], ignored_by=judged).discover(tmp_path)
+        assert asked == ["a.py", "b/c/d.py", "b/e.py", "f/g.py", "h.py"]
+
+    def test_a_directory_nobody_may_enter_hides_no_other(self, tmp_path: Path) -> None:
+        """``Path.is_dir`` raises ``PermissionError`` in it on Python 3.12."""
+        shut = tmp_path / "shut"
+        shut.mkdir()
+        (shut / "a.py").write_text("pass\n")
+        (tmp_path / "z.py").write_text("pass\n")
+        shut.chmod(0o444)
+        try:
+            found = Scan(parsers=[FakeParser()]).discover(tmp_path)
+        finally:
+            shut.chmod(0o755)
+        assert tmp_path / "z.py" in found
+
+
 class TestUnignoreKeepsOneIgnoredTree:
     """Verify one ignored tree can join the index while git filters the rest.
 
@@ -980,6 +1258,21 @@ class TestGrepable:
         monkeypatch.setattr(scan, "_walk", recording)
         scan.discover(tree)
         assert tree / "res" / "tables" not in walked
+
+    def test_a_grepable_directory_is_never_listed(
+        self, tree: Path, monkeypatch
+    ) -> None:
+        listed: list[Path] = []
+        original = Path.iterdir
+
+        def watched(directory: Path):
+            listed.append(directory)
+            return original(directory)
+
+        monkeypatch.setattr(Path, "iterdir", watched)
+        self._scan(tree, grepable=[self.TABLES]).discover(tree)
+        assert tree / "res" in listed
+        assert tree / "res" / "tables" not in listed
 
     def test_an_ignored_name_that_hides_a_grepable_path_is_reported(
         self, tree: Path, caplog

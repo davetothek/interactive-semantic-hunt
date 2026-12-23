@@ -1,13 +1,16 @@
 """Test the YAML and JSON parser."""
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from ish.adapters.parser import _structured
+from ish.adapters.parser._limits import CountLimited
 from ish.adapters.parser._structured import StructuredParser
 from ish.adapters.parser.json import json_parser as build_json
 from ish.adapters.parser.yaml import yaml_parser as build_yaml
-from ish.application.ports.parser import ParseError, Parser
+from ish.application.ports.parser import ParseError, Parser, PastBound
 
 YML = Path("spec.yaml")
 JSN = Path("data.json")
@@ -386,3 +389,190 @@ class TestAFileWithNoFinalNewline:
         first, second = json_parser.parse(JSN, source)
         assert (first.start_line, first.end_line) == (1, 3)
         assert (second.start_line, second.end_line) == (3, 5)
+
+
+class TestAValueThatItsTypeDoesNotAccept:
+    """Verify a bad date or number costs its document no chunk.
+
+    Only a text names a document, so the parser needs no such value.
+    PyYAML raises a ValueError for the date.
+    """
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            pytest.param("2024-13-45", id="no such date"),
+            pytest.param("!!timestamp soon", id="no date"),
+            pytest.param("0x_", id="no digit"),
+            pytest.param("!!int many", id="no integer"),
+            pytest.param("!!bool perhaps", id="no flag"),
+            pytest.param("9" * 5_000, id="more digits than int reads"),
+            pytest.param("1" + ":00" * 400 + ".5", id="past a float"),
+        ],
+    )
+    def test_the_document_keeps_its_chunks_and_its_title(
+        self, yaml_parser, value: str
+    ) -> None:
+        source = (
+            f"title: Plan\nsteps:\n  - name: one\n    due: {value}\n  - name: two\n"
+        )
+        assert [c.symbol for c in yaml_parser.parse(YML, source)] == [
+            "Plan > title",
+            "Plan > steps > one",
+            "Plan > steps > two",
+        ]
+
+    def test_a_long_number_in_json(self, json_parser) -> None:
+        (chunk,) = json_parser.parse(JSN, '{"title": "T", "n": ' + "9" * 5_000 + "}")
+        assert chunk.symbol == "T"
+
+    def test_a_date_does_not_name_a_document(self, yaml_parser) -> None:
+        assert yaml_parser.parse(YML, "title: 2024-13-45\n")[0].symbol == "spec"
+
+    def test_a_list_with_the_tag_of_a_number_does_not_parse(self, yaml_parser) -> None:
+        with pytest.raises(ParseError, match="expected a scalar node"):
+            yaml_parser.parse(YML, "a: !!int [1]\n")
+
+
+class TestAValueThatNestsWithNoEnd:
+    """Verify a document no walk can finish is one that does not parse."""
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            pytest.param("&a [*a]", id="a list in itself"),
+            pytest.param("a: &a {b: {c: *a}}", id="a mapping below itself"),
+            pytest.param("&a {<<: *a}", id="a merge of itself"),
+        ],
+    )
+    def test_an_alias_that_holds_itself(self, yaml_parser, source: str) -> None:
+        with pytest.raises(ParseError, match="names a value that holds the alias"):
+            yaml_parser.parse(YML, source)
+
+    def test_brackets_past_the_recursion_limit(self, json_parser) -> None:
+        with pytest.raises(PastBound, match="nest too deep"):
+            json_parser.parse(JSN, "[" * 1_200 + "]" * 1_200)
+
+    def test_a_chain_of_aliases_keeps_its_chunk(self, yaml_parser) -> None:
+        """No line nests, and each value holds the one before it."""
+        links = "".join(f"a{n}: &a{n} {{x: *a{n - 1}}}\n" for n in range(1, 300))
+        yaml_parser.limit = 100_000
+        (chunk,) = yaml_parser.parse(YML, "a0: &a0 {x: 1}\n" + links)
+        assert chunk.end_line == 300
+
+
+class TestAliasesThatMultiply:
+    """Verify the aliases of a document cannot outgrow the machine.
+
+    Each level names the level before it several times, so a file of
+    1.1 KB stands for more values than a machine holds.
+    """
+
+    @staticmethod
+    def levels(count: int, width: int) -> str:
+        first = "a0: &a0 [{x: 1}]\n"
+        return first + "".join(
+            f"a{n}: &a{n} [{', '.join([f'*a{n - 1}'] * width)}]\n"
+            for n in range(1, count + 1)
+        )
+
+    def test_a_document_past_the_bound_does_not_parse(
+        self, yaml_parser, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(_structured, "MAX_REPEATED", 100)
+        with pytest.raises(PastBound, match="aliases repeat .* more than 100"):
+            yaml_parser.parse(YML, self.levels(6, 3))
+
+    def test_the_count_follows_no_alias_twice(self, yaml_parser) -> None:
+        """Forty levels of nine stand for 9 ** 40 values, counted at once."""
+        with pytest.raises(PastBound, match="aliases repeat"):
+            yaml_parser.parse(YML, self.levels(40, 9))
+
+    def test_merge_keys_that_multiply_do_not_parse(self, yaml_parser) -> None:
+        merges = "".join(
+            f"a{n}: &a{n} {{<<: [*a{n - 1}, *a{n - 1}]}}\n" for n in range(1, 40)
+        )
+        with pytest.raises(PastBound, match="aliases repeat"):
+            yaml_parser.parse(YML, "a0: &a0 {x: 1}\n" + merges)
+
+    def test_an_alias_of_a_real_document_keeps_its_chunks(self, yaml_parser) -> None:
+        source = (
+            "base: &base\n  image: python\n"
+            "jobs:\n  - name: test\n    <<: *base\n  - name: lint\n    <<: *base\n"
+        )
+        assert [c.symbol for c in yaml_parser.parse(YML, source)] == [
+            "spec > base",
+            "spec > jobs > test",
+            "spec > jobs > lint",
+        ]
+
+    def test_the_aliases_of_one_value_share_its_text(self, yaml_parser) -> None:
+        """5,000 aliases of 1 MB stand for 5 GB, held once."""
+        source = "a: &a\n  x: one\n  y: two\nitems:\n  - *a\n  - *a\n  - *a\n"
+        chunks = {c.symbol: c.text for c in yaml_parser.parse(YML, source)}
+        second, third = chunks["spec > items > [1]"], chunks["spec > items > [2]"]
+        assert second == "a: &a\n  x: one\n  y: two\n"
+        assert second is third
+
+
+class TestADocumentOfManyShortValues:
+    """4 MB of short lists took 61 s and 2.7 GB for one chunk."""
+
+    @pytest.fixture(autouse=True)
+    def low(self, monkeypatch) -> None:
+        monkeypatch.setattr(_structured, "MAX_TOKENS", 1_000)
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            pytest.param("[" + "1," * 2_000 + "1]", id="numbers"),
+            pytest.param("[" + "[1,2]," * 1_000 + "1]", id="pairs"),
+            pytest.param("- 1\n" * 2_000, id="lines"),
+            pytest.param("[" + "{}," * 2_000 + "1]", id="empty"),
+            pytest.param("- &a 1\n" + "- *a\n" * 2_000, id="aliases"),
+        ],
+    )
+    def test_the_document_is_past_the_bound(self, yaml_parser, source: str) -> None:
+        with pytest.raises(PastBound, match="more than 1000 values and signs"):
+            yaml_parser.parse(YML, source)
+
+    def test_the_reader_stops_at_the_bound(self, yaml_parser) -> None:
+        """The end of the document does not parse, and no one reads it."""
+        with pytest.raises(PastBound):
+            yaml_parser.parse(YML, "[" + "1," * 2_000 + "}")
+
+    def test_it_is_one_chunk_with_its_name(self, json_parser, caplog) -> None:
+        limited = CountLimited(json_parser, limit=1_000, head=8_000)
+        (chunk,) = limited.parse(JSN, "[" + "1," * 5_000 + "1]")
+        assert (chunk.kind, chunk.symbol) == ("file", "data.json")
+        assert len(chunk.text) == 8_000
+        assert "values and signs" in caplog.text
+
+    def test_a_long_document_of_few_values_keeps_its_chunks(self, yaml_parser) -> None:
+        source = "".join(f"- name: n{n}\n  text: {'x ' * 999}\n" for n in range(9))
+        assert len(yaml_parser.parse(YML, source)) == 9
+
+    def test_each_document_gets_the_whole_bound(self, yaml_parser) -> None:
+        for _ in range(3):
+            assert len(yaml_parser.parse(YML, "- a: 1\n" * 100)) == 100
+
+
+class TestSpacesAfterTheLastValue:
+    """300 open keys above 4 MB of spaces took 39 s.
+
+    Each open key ends after the spaces, and each stepped back over them.
+    """
+
+    def test_the_spaces_are_read_once(self) -> None:
+        reads: list[int] = []
+
+        class Counted(str):
+            def __getitem__(self, at) -> str:
+                reads.append(at)
+                return super().__getitem__(at)
+
+        source = Counted("a:\n  b: 1\n" + " " * 50)
+        numbers = _structured._Numbers(source)
+        end = SimpleNamespace(index=len(source))
+        assert [numbers.last(end) for _ in range(5)] == [2] * 5
+        assert len(reads) == 51

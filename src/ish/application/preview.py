@@ -18,9 +18,9 @@ from itertools import islice
 from pathlib import Path
 from typing import BinaryIO
 
-from ish.application.files import Files
+from ish.application.files import Files, read_all
 from ish.domain.chunk import Chunk
-from ish.domain.text import decode, split_lines
+from ish.domain.text import decode, lines_of
 
 log = logging.getLogger(__name__)
 
@@ -142,14 +142,10 @@ def read_lines(
     if chunk.place is not None:
         return None
     try:
-        lines = split_lines(
-            decode((files or Files()).read_bytes(chunk.path), encodings)
-        )
+        text = decode((files or Files()).read_bytes(chunk.path), encodings)
     except (OSError, UnicodeDecodeError):
         return None
-    if chunk.start_line > len(lines):
-        return None
-    return "".join(lines[chunk.start_line - 1 : chunk.end_line])
+    return lines_of(text, chunk.start_line, chunk.end_line)
 
 
 @dataclass(frozen=True, slots=True)
@@ -239,8 +235,8 @@ def read_heads(
         with (files or Files()).open(path) as handle:
             start = handle.read(LINE_END_PROBE_BYTES)
             if start.startswith(WIDE_MARKS) or _lone_cr(start):
-                whole = start + handle.read()
-                return _heads_of_text(decode(whole, encodings), heads)
+                handle.seek(0)
+                return _heads_of_text(decode(read_all(handle), encodings), heads)
             handle.seek(0)
             raw = _raw_heads(handle, heads)
     except (OSError, UnicodeDecodeError):
@@ -357,11 +353,7 @@ def _whole_characters(line: bytes) -> bytes:
 
 def _heads_of_text(text: str, heads: Sequence[tuple[int, int]]) -> list[str | None]:
     """Return the text of each head of *text*, whose lines end in LF alone."""
-    lines = split_lines(text)
-    return [
-        "".join(lines[start - 1 : start - 1 + count]) if start <= len(lines) else None
-        for start, count in heads
-    ]
+    return [lines_of(text, start, start + count - 1) for start, count in heads]
 
 
 def load_text(
@@ -376,12 +368,7 @@ def load_text(
     shows a reason rather than nothing. Read through *files*, so a tree
     from a source reads from there.
     """
-    if chunk.text:
-        return chunk.text
-    lines = _file_lines(chunk, encodings, files)
-    if isinstance(lines, str):
-        return lines
-    return "".join(lines[chunk.start_line - 1 : chunk.end_line])
+    return load_around(chunk, encodings, files, context=0).text
 
 
 @dataclass(frozen=True, slots=True)
@@ -414,36 +401,36 @@ def load_around(
     lines_of_chunk = range(chunk.start_line, chunk.end_line + 1)
     if chunk.text:
         return Around(chunk.text, chunk.start_line, lines_of_chunk)
-    lines = _file_lines(chunk, encodings, files)
-    if isinstance(lines, str):
-        return Around(lines, chunk.start_line, range(0))
+    text, problem = _file_text(chunk, encodings, files)
+    if problem:
+        return Around(problem, chunk.start_line, range(0))
     start = max(1, chunk.start_line - context)
-    text = "".join(lines[start - 1 : chunk.end_line + context])
-    return Around(text, start, lines_of_chunk)
-
-
-def _file_lines(
-    chunk: Chunk, encodings: Sequence[str], files: Files | None
-) -> list[str] | str:
-    """Return the lines of the file of *chunk*, or a message that says why not."""
-    if chunk.place is not None:
-        return (
-            f"{chunk.path}{chunk.location.render()} is in a file that is not "
-            f"text, and its text could not be read again."
-        )
-
-    try:
-        lines = split_lines(
-            decode((files or Files()).read_bytes(chunk.path), encodings)
-        )
-    except FileNotFoundError:
-        return f"{chunk.path} no longer exists.\nRe-index to drop it from results."
-    except (OSError, UnicodeDecodeError) as exc:
-        return f"Cannot read {chunk.path}: {exc}"
-
-    if chunk.start_line > len(lines):
-        return (
+    above = lines_of(text, start, chunk.start_line - 1)
+    rest = lines_of(text, chunk.start_line, chunk.end_line + context)
+    if above is None or rest is None:
+        problem = (
             f"{chunk.path} has changed since it was indexed.\n"
             f"Re-index to refresh the line numbers."
         )
-    return lines
+        return Around(problem, chunk.start_line, range(0))
+    return Around(above + rest, start, lines_of_chunk)
+
+
+def _file_text(
+    chunk: Chunk, encodings: Sequence[str], files: Files | None
+) -> tuple[str, str]:
+    """Return the text of the file of *chunk*, and a message when it has none."""
+    if chunk.place is not None:
+        return "", (
+            f"{chunk.path}{chunk.location.render()} is in a file that is not "
+            f"text, and its text could not be read again."
+        )
+    try:
+        return decode((files or Files()).read_bytes(chunk.path), encodings), ""
+    except FileNotFoundError:
+        return (
+            "",
+            f"{chunk.path} no longer exists.\nRe-index to drop it from results.",
+        )
+    except (OSError, UnicodeDecodeError) as exc:
+        return "", f"Cannot read {chunk.path}: {exc}"

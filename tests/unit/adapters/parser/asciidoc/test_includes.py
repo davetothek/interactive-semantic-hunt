@@ -6,8 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from ish.adapters.parser.asciidoc import AsciiDocParser
+from ish.adapters.parser.asciidoc import AsciiDocParser, _includes
 from ish.adapters.parser.asciidoc._includes import MAX_DEPTH, Expander
+from ish.adapters.parser.asciidoc._tables import _tables
 from ish.adapters.parser.markdown import markdown_parser
 from ish.application.files import Files
 
@@ -300,6 +301,103 @@ class TestCache:
         assert expander.expand(doc, lines) == ["new\n"]
 
 
+class TestWhatADefinitionFileSets:
+    """A file of definitions sets the same attributes for each document."""
+
+    @staticmethod
+    def _read(expander: Expander, doc: Path, text: str) -> list[str]:
+        doc.write_text(text)
+        return expander.expand(doc, text.splitlines(keepends=True))
+
+    def test_a_value_the_first_document_already_had_reaches_the_next(
+        self, tmp_path: Path
+    ) -> None:
+        (tmp_path / "paths.adoc").write_text(":part: rows.adoc\n")
+        (tmp_path / "rows.adoc").write_text("rows\n")
+        includes = "include::paths.adoc[]\ninclude::{part}[]\n"
+        expander = _expander()
+        first = self._read(
+            expander, tmp_path / "1.adoc", ":part: rows.adoc\n" + includes
+        )
+        assert first[2] == "rows\n"
+        assert self._read(expander, tmp_path / "2.adoc", includes)[1] == "rows\n"
+
+    def test_a_file_that_gets_text_shows_it(self, tmp_path: Path) -> None:
+        part = tmp_path / "part.adoc"
+        part.write_text(":x: 1\n")
+        expander = _expander()
+        body = "include::part.adoc[]\n"
+        assert self._read(expander, tmp_path / "d.adoc", body) == [""]
+        part.write_text(":x: 1\nA line of text.\n")
+        assert self._read(expander, tmp_path / "d.adoc", body) == ["A line of text.\n"]
+
+
+class TestALineThatIsHardToRead:
+    """A pattern that starts again at each character takes minutes on one line."""
+
+    # A pattern that is linear reads each line in milliseconds. One that is
+    # quadratic takes 100 seconds or more, past the time limit of a test run.
+    LONG = 200_000
+
+    def _part(self, tmp_path: Path, options: str = "", part: str = "text\n"):
+        (tmp_path / "part.adoc").write_text(part)
+        doc = tmp_path / "d.adoc"
+        doc.write_text(f"include::part.adoc[{options}]\n")
+        return _expand(doc)
+
+    def test_a_definition_with_a_long_run_of_spaces(self, tmp_path: Path) -> None:
+        gap = " " * self.LONG
+        doc = tmp_path / "d.adoc"
+        (tmp_path / "part.adoc").write_text("text\n")
+        doc.write_text(
+            f":p:{gap}part{gap}x\n:p: {gap}part{gap}\ninclude::{{p}}.adoc[]\n"
+        )
+        assert _expand(doc)[2] == "text\n"
+
+    def test_a_line_of_tags_that_never_end(self, tmp_path: Path) -> None:
+        line = "tag::" * self.LONG + "\n"
+        assert self._part(tmp_path, part=line) == [line]
+
+    def test_a_marker_after_a_tag_that_does_not_end(self, tmp_path: Path) -> None:
+        part = "tag::x[1] tag::a[]\nin\nend::a[]\nout\n"
+        assert self._part(tmp_path, "tag=a", part) == ["in\n"]
+
+    @pytest.mark.parametrize("filler", ["a", " "])
+    def test_an_option_list_with_a_long_run(self, tmp_path: Path, filler: str) -> None:
+        part = "// tag::a[]\nin\n// end::a[]\nout\n"
+        options = f"{filler * self.LONG},tag=a"
+        assert self._part(tmp_path, options, part) == ["in\n"]
+
+    def test_many_ranges_of_a_long_file(self, tmp_path: Path) -> None:
+        part = "".join(f"line {n}\n" for n in range(1, 20_001))
+        ranges = ";".join(["9..12", "11", "3..4", "10..11", "2..3"] * 4_000)
+        numbers = (2, 3, 4, 9, 10, 11, 12)
+        assert self._part(tmp_path, f"lines={ranges}", part) == [
+            "".join(f"line {n}\n" for n in numbers)
+        ]
+
+    def test_a_line_number_that_is_no_number(self, tmp_path: Path) -> None:
+        """``isdigit()`` accepts a superscript, and ``int()`` refuses it."""
+        two = "\N{SUPERSCRIPT TWO}"
+        part = "one\ntwo\nthree\n"
+        options = f"lines=2;{two};1..{two}"
+        assert self._part(tmp_path, options, part) == ["two\n"]
+
+    def test_a_line_number_past_the_digits_of_int(self, tmp_path: Path) -> None:
+        """``int()`` refuses a text of more than 4,300 digits."""
+        far = "9" * 5_000
+        part = "one\ntwo\nthree\n"
+        assert self._part(tmp_path, f"lines={far};002..{far}", part) == ["two\nthree\n"]
+
+    @pytest.mark.parametrize("step", ["a/../", "a/"])
+    def test_a_target_longer_than_any_path(self, tmp_path: Path, step: str) -> None:
+        """Each step of a path is looked up with the whole path before it."""
+        doc = tmp_path / "d.adoc"
+        line = f"include::{step * self.LONG}part.adoc[]\n"
+        doc.write_text(line)
+        assert _expand(doc) == [line]
+
+
 class MemoryReader:
     """Hold files in memory, as a tree from a source is held."""
 
@@ -456,6 +554,218 @@ class TestAnExpansionAsksForWhatItReadsNext:
         assert len(reader.prefetched) == asked
 
 
+class TestAnExpansionHasABudget:
+    """Verify a small file cannot take the memory or the time of the machine.
+
+    Fifteen lines that double an attribute, or nine files that include
+    each other, name more text than a machine holds. The tests lower the
+    bounds, so each hostile file stays small.
+    """
+
+    WARNING = "ish.adapters.parser.asciidoc._includes"
+
+    def _reader(self, **files: str) -> MemoryReader:
+        return MemoryReader({ROOT / f"{n}.adoc": t.encode() for n, t in files.items()})
+
+    def _expander(self, reader: MemoryReader) -> Expander:
+        expander = Expander()
+        expander.reader = reader
+        return expander
+
+    def _expand(self, reader: MemoryReader, name: str = "d") -> list[str]:
+        doc = f"{name}.adoc"
+        return self._expander(reader).expand(ROOT / doc, lines_of(reader, doc))
+
+    @staticmethod
+    def _asked(reader: MemoryReader, monkeypatch) -> list[Path]:
+        """Return the list that gets each file an expansion asks *reader* for."""
+        asked: list[Path] = []
+        version = reader.version
+        monkeypatch.setattr(
+            reader, "version", lambda path: asked.append(path) or version(path)
+        )
+        return asked
+
+    def test_attributes_that_double_stop_the_expansion(self, caplog) -> None:
+        doubles = "".join(f":a{n}: {{a{n - 1}}}{{a{n - 1}}}\n" for n in range(1, 60))
+        reader = self._reader(
+            d=f"include::p.adoc[]\n:a0: xx\n{doubles}include::p.adoc[]\ntext\n",
+            p="part\n",
+        )
+        lines = lines_of(reader, "d.adoc")
+        with caplog.at_level(logging.WARNING, logger=self.WARNING):
+            assert self._expand(reader) == ["part\n", *lines[1:]]
+        assert "d.adoc" in caplog.text
+        assert "1 of its includes stay as written" in caplog.text
+        assert len(caplog.records) == 1
+
+    def test_a_document_past_the_budget_keeps_its_prose(self) -> None:
+        doubles = "".join(f":a{n}: {{a{n - 1}}}{{a{n - 1}}}\n" for n in range(1, 60))
+        reader = self._reader(evil=":a0: xx\n" + doubles)
+        parser = AsciiDocParser()
+        parser.files = reader
+        source = "= Doc\n\ninclude::evil.adoc[]\n\n== Part\n\nProse of the part.\n"
+        chunks = parser.parse(ROOT / "d.adoc", source)
+        assert [c.symbol for c in chunks] == ["Doc", "Doc > Part"]
+        assert "Prose of the part.\n" in chunks[1].text
+
+    def test_includes_that_fan_out_stop(self, monkeypatch) -> None:
+        monkeypatch.setattr(_includes, "MAX_STEPS", 200 * _includes.INCLUDE_STEPS)
+        files = {f"f{n}": f"include::f{n + 1}.adoc[]\n" * 20 for n in range(8)}
+        reader = self._reader(**files, f8="leaf\n")
+        asked = self._asked(reader, monkeypatch)
+        assert self._expand(reader, "f0") == lines_of(reader, "f0.adoc")
+        assert len(asked) <= 200
+
+    def test_a_small_document_costs_about_what_the_largest_real_one_does(
+        self, monkeypatch
+    ) -> None:
+        """Many small documents can include one file that fans out.
+
+        So the budget of one document is about ten times what the largest
+        real document spends: 138,649 steps and 3,129,120 characters.
+        """
+        files = {f"f{n}": f"include::f{n + 1}.adoc[]\n" * 20 for n in range(8)}
+        reader = self._reader(**files, f8="leaf\n")
+        asked = self._asked(reader, monkeypatch)
+        assert self._expand(reader, "f0") == lines_of(reader, "f0.adoc")
+        assert len(asked) < 16_000
+        assert _includes.MAX_STEPS >= 10 * 138_649
+        assert _includes.MAX_TEXT_CHARS >= 10 * 3_129_120
+
+    def test_a_deep_path_costs_more_than_its_length(self, monkeypatch) -> None:
+        """The system reads each step of a path from the root."""
+        monkeypatch.setattr(_includes, "MAX_STEPS", 200_000)
+        reader = self._reader(d=f"include::{'a/' * 1_000}p.adoc[]\n" * 50)
+        asked = self._asked(reader, monkeypatch)
+        assert self._expand(reader) == lines_of(reader, "d.adoc")
+        assert 1 <= len(asked) <= 4
+
+    def test_the_text_of_the_includes_is_bounded(self, monkeypatch) -> None:
+        monkeypatch.setattr(_includes, "MAX_TEXT_CHARS", 1_000)
+        reader = self._reader(d="include::p.adoc[]\n" * 50, p="x" * 99 + "\n")
+        expanded = self._expand(reader)
+        assert expanded == ["x" * 99 + "\n"] * 10 + ["include::p.adoc[]\n"] * 40
+
+    def test_the_lines_of_the_includes_are_bounded(self, monkeypatch) -> None:
+        # An include also pays for the name of its file, six characters.
+        steps = 4 * (_includes.INCLUDE_STEPS + 520)
+        monkeypatch.setattr(_includes, "MAX_STEPS", steps)
+        rows = "|\n" * 499
+        reader = self._reader(d="include::p.adoc[]\n" * 9, p=rows)
+        assert self._expand(reader) == [rows] * 4 + ["include::p.adoc[]\n"] * 5
+
+    @pytest.mark.parametrize(
+        ("bound", "most", "part", "decoded"),
+        [
+            ("MAX_TEXT_CHARS", 1_000, "x" * 4_001, False),
+            ("MAX_TEXT_CHARS", 1_000, "x" * 1_001, True),
+            ("MAX_STEPS", 1_000, "\n" * 1_001, True),
+        ],
+        ids=["bytes", "characters", "lines"],
+    )
+    def test_a_file_past_the_budget_is_never_split(
+        self, monkeypatch, caplog, bound: str, most: int, part: str, decoded: bool
+    ) -> None:
+        """60 MB of empty lines take 3.8 GB as a list of lines."""
+        monkeypatch.setattr(_includes, bound, most)
+        texts: list[str] = []
+
+        def decode(raw: bytes, encodings: Sequence[str]) -> str:
+            texts.append(raw.decode())
+            return texts[-1]
+
+        def split_lines(text: str) -> list[str]:
+            raise AssertionError("The text was split")
+
+        monkeypatch.setattr(_includes, "decode", decode)
+        monkeypatch.setattr(_includes, "split_lines", split_lines)
+        reader = self._reader(d="include::p.adoc[lines=1]\ntext\n", p=part)
+        with caplog.at_level(logging.WARNING, logger=self.WARNING):
+            assert self._expand(reader) == lines_of(reader, "d.adoc")
+        assert "1 of its includes stay as written" in caplog.text
+        assert texts == [part] * decoded
+
+    def test_one_tag_of_a_large_file_costs_its_own_lines(self, monkeypatch) -> None:
+        """A specification takes hundreds of tags from one file of registers."""
+        monkeypatch.setattr(_includes, "MAX_STEPS", 100 * 2 * _includes.INCLUDE_STEPS)
+        rows = "".join(f"// tag::r{n}[]\n|R{n}\n// end::r{n}[]\n" for n in range(2_000))
+        document = "".join(f"include::p.adoc[tag=r{n}]\n" for n in range(100))
+        reader = self._reader(d=document, p=rows)
+        assert self._expand(reader) == [f"|R{n}\n" for n in range(100)]
+
+    def test_a_tag_that_nests_or_never_ends(self) -> None:
+        part = (
+            "end::a[]\n1\ntag::a[]\n2\ntag::b[]\n3\ntag::a[]\n4\n"
+            "end::a[]\n5\nend::b[]\n6\ntag::b[]\n7\n"
+        )
+        document = "include::p.adoc[tag=a]\ninclude::p.adoc[tags=b;a;b]\n"
+        reader = self._reader(d=document, p=part)
+        assert self._expand(reader) == ["2\n3\n4\n", "2\n3\n4\n5\n7\n"]
+
+    def test_the_text_does_not_depend_on_what_the_expander_keeps(
+        self, monkeypatch
+    ) -> None:
+        """An answer reads a file again, and names a chunk by its lines."""
+        definitions = "".join(f":n{n}: {{x}}{{x}}\n" for n in range(40))
+        document = "".join(
+            f":x: {n % 3}\ninclude::defs.adoc[]\ninclude::p.adoc[]\n" for n in range(9)
+        )
+        reader = self._reader(d=document, defs=definitions, p="{n3} part\n" * 3)
+        lines = lines_of(reader, "d.adoc")
+        warm = self._expander(reader)
+        whole = warm.expand(ROOT / "d.adoc", lines)
+        seen = set()
+        for bound in range(0, 6_000, 97):
+            monkeypatch.setattr(_includes, "MAX_STEPS", bound)
+            cold = self._expander(reader).expand(ROOT / "d.adoc", lines)
+            assert warm.expand(ROOT / "d.adoc", lines) == cold
+            seen.add(tuple(cold))
+        assert tuple(whole) in seen and tuple(lines) in seen
+        assert len(seen) > 10
+
+    def test_the_kept_effects_are_bounded(self, monkeypatch) -> None:
+        """Each document can give the attributes of one file other values."""
+        monkeypatch.setattr(_includes, "MAX_KEPT_CHARS", 10_000)
+        definitions = "".join(f":n{n}: {{x}}\n" for n in range(20))
+        document = "".join(
+            f":x: v{n}\ninclude::defs.adoc[]\ninclude::{{n7}}.adoc[]\n"
+            for n in range(12)
+        )
+        files = {f"v{n}": f"text {n}\n" for n in range(12)}
+        reader = self._reader(d=document * 2, defs=definitions, **files)
+        expander = self._expander(reader)
+        expanded = expander.expand(ROOT / "d.adoc", lines_of(reader, "d.adoc"))
+        assert expanded[2::3] == [f"text {n}\n" for n in range(12)] * 2
+        assert 1 <= len(expander._effects) <= 4
+
+    def test_a_hint_stops_at_attributes_that_double(self) -> None:
+        doubles = "".join(f":a{n}: {{a{n - 1}}}{{a{n - 1}}}\n" for n in range(1, 60))
+        reader = self._reader(
+            d="include::p.adoc[]\n:a0: xx\n" + doubles + "include::q.adoc[]\n",
+            p="include::r.adoc[]\n",
+            r="deep\n",
+        )
+        assert self._expand(reader)[0] == "deep\n"
+        assert reader.prefetched[0] == [ROOT / "p.adoc"]
+
+    def test_a_prefetch_goes_on_past_a_document_with_no_budget(self) -> None:
+        doubles = "".join(f":a{n}: {{a{n - 1}}}{{a{n - 1}}}\n" for n in range(1, 60))
+        reader = self._reader(
+            evil=f"include::p.adoc[]\n:a0: xx\n{doubles}include::q.adoc[]\n",
+            good="include::r.adoc[]\n",
+            p="part\n",
+            q="never asked for\n",
+            r="include::s.adoc[]\n",
+            s="deep\n",
+        )
+        self._expander(reader).prefetch([ROOT / "evil.adoc", ROOT / "good.adoc"])
+        assert reader.prefetched == [
+            [ROOT / "p.adoc", ROOT / "r.adoc"],
+            [ROOT / "s.adoc"],
+        ]
+
+
 class TestAnExpansionScansEachFileOnce:
     """Verify the hints of an expansion read each line of a file once.
 
@@ -514,6 +824,43 @@ class TestAPrefetchGetsOneLevelARequest:
                 ROOT / "parts/deep2.adoc",
             ],
         ]
+
+    @pytest.mark.parametrize(
+        ("bound", "decoded"),
+        [("MAX_TEXT_BYTES", False), ("MAX_SOURCE_CHARS", True)],
+        ids=["bytes", "characters"],
+    )
+    def test_a_document_too_large_for_a_parse_is_never_split(
+        self, monkeypatch, bound: str, decoded: bool
+    ) -> None:
+        """Its parse gives one chunk and reads no include."""
+        monkeypatch.setattr(_includes, bound, 40)
+        past = "include::a.adoc[]\n".ljust(41, "\n")
+        within = "include::b.adoc[]\n".ljust(40, "\n")
+        seen: dict[str, list[str]] = {"decode": [], "split_lines": []}
+        decode, split_lines = _includes.decode, _includes.split_lines
+
+        def decoding(raw: bytes, encodings: Sequence[str]) -> str:
+            seen["decode"].append(decode(raw, encodings))
+            return seen["decode"][-1]
+
+        def splitting(text: str) -> list[str]:
+            seen["split_lines"].append(text)
+            return split_lines(text)
+
+        monkeypatch.setattr(_includes, "decode", decoding)
+        monkeypatch.setattr(_includes, "split_lines", splitting)
+        files = {"past": past, "within": within, "a": "one\n", "b": "two\n"}
+        reader = MemoryReader(
+            {ROOT / f"{n}.adoc": t.encode() for n, t in files.items()}
+        )
+        expander = Expander()
+        expander.reader = reader
+        expander.prefetch([ROOT / "past.adoc", ROOT / "within.adoc"])
+        assert reader.prefetched == [[ROOT / "b.adoc"]]
+        assert (past in seen["decode"]) is decoded
+        assert past not in seen["split_lines"]
+        assert within in seen["split_lines"]
 
     def test_the_chunks_after_a_prefetch_are_the_chunks_without_one(self) -> None:
         names = ("a.adoc", "b.adoc")
@@ -809,3 +1156,92 @@ class TestLargeIncludesStandApart:
         assert [c.kind for c in markdown_parser().parse(doc, doc.read_text())] == [
             "document"
         ]
+
+
+class CountedLines(list):
+    """Count each line that a caller takes, by its number or in a slice."""
+
+    taken = 0
+
+    def __getitem__(self, key):
+        found = super().__getitem__(key)
+        self.taken += len(found) if isinstance(key, slice) else 1
+        return found
+
+
+class CountedTables(dict):
+    """Count each table that a caller looks at."""
+
+    seen = 0
+
+    def values(self):
+        for table in super().values():
+            self.seen += 1
+            yield table
+
+
+class TestALargeIncludeCostsItsOwnSection:
+    """Verify the time to divide a file grows with the file, not with its square.
+
+    A file of 390 KB with 10,000 sections took 19.6 s, because each
+    section with a large include copied the lines of the whole file. One
+    section with 20,000 tables looked at each table for each include.
+    """
+
+    COUNT = 60
+
+    @staticmethod
+    def _parser(source: str) -> tuple[AsciiDocParser, Path]:
+        parser = AsciiDocParser()
+        rows = "|a row of the table\n" * 40
+        doc = ROOT / "d.adoc"
+        parser.files = MemoryReader(
+            {doc: source.encode(), ROOT / "rows.adoc": rows.encode()}
+        )
+        return parser, doc
+
+    def test_a_section_reads_its_own_lines_alone(self, monkeypatch) -> None:
+        part = "== Part\n\nProse.\n\ninclude::rows.adoc[]\n"
+        source = "= Doc\n\nProse.\n\n" + part * self.COUNT
+        parser, doc = self._parser(source)
+        made: list[CountedLines] = []
+        expand = parser._expand
+
+        def counted(path: Path, lines: list[str]) -> list[str]:
+            made.append(CountedLines(expand(path, lines)))
+            return made[0]
+
+        monkeypatch.setattr(parser, "_expand", counted)
+        chunks = parser.parse(doc, source)
+        kinds = [c.kind for c in chunks]
+        assert kinds == ["document", *["section", "table"] * self.COUNT]
+        assert made[0].taken <= 8 * len(made[0])
+
+    def test_a_section_looks_at_each_table_once(self, monkeypatch) -> None:
+        table = "|===\ninclude::rows.adoc[]\n|===\n\n"
+        source = "= Doc\n\nProse.\n\n" + table * self.COUNT
+        parser, doc = self._parser(source)
+        made: list[CountedTables] = []
+
+        def counted(*args):
+            tables, open_at = _tables(*args)
+            made.append(CountedTables(tables))
+            return made[-1], open_at
+
+        monkeypatch.setattr("ish.adapters.parser.asciidoc.parser._tables", counted)
+        chunks = parser.parse(doc, source)
+        spans = [(c.start_line, c.end_line) for c in chunks if c.kind == "table"]
+        assert spans == [(n, n + 2) for n in range(5, 5 + 4 * self.COUNT, 4)]
+        assert sum(tables.seen for tables in made) <= 2 * self.COUNT
+
+    def test_an_include_between_two_tables_stands_alone(self) -> None:
+        include = "include::rows.adoc[]\n"
+        source = (
+            f"= Doc\n\nProse.\n\n{include}\n|===\n|a |b\n|===\n\n{include}\n"
+            f"|===\n{include}|===\n\n{include}"
+        )
+        parser, doc = self._parser(source)
+        chunks = parser.parse(doc, source)
+        spans = [(c.start_line, c.end_line) for c in chunks if c.kind == "table"]
+        assert spans == [(5, 5), (11, 11), (13, 15), (17, 17)]
+        assert "|a |b" in chunks[0].text and "a row of the table" not in chunks[0].text

@@ -2,6 +2,7 @@
 
 import threading
 import time
+import tracemalloc
 from pathlib import Path
 
 import pytest
@@ -14,6 +15,7 @@ from ish.application.preview import (
     load_around,
     load_text,
     read_heads,
+    read_lines,
     read_whole,
 )
 from ish.domain.chunk import Chunk
@@ -81,6 +83,22 @@ class TestTheLinesAroundAChunk:
         around = load_around(chunk(tmp_path / "gone.py", 1, 2))
         assert "no longer exists" in around.text
         assert list(around.marked) == []
+
+
+class TestAFileOfManyLines:
+    """99 MB of short lines took 3.7 GB for the preview of one chunk."""
+
+    @pytest.mark.parametrize("read", [read_lines, load_text])
+    def test_a_read_holds_no_list_of_the_lines(self, tmp_path: Path, read) -> None:
+        target = tmp_path / "a.py"
+        target.write_text("ab\n" * 200_000)
+        tracemalloc.start()
+        try:
+            assert read(chunk(target, 150_000, 150_001)) == "ab\nab\n"
+            _, most = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        assert most < 5 * target.stat().st_size
 
 
 class TestChunkThatCarriesItsText:
@@ -169,6 +187,14 @@ class TestReadHeads:
             "def b():\n    '''B.'''\n",
             "def a():\n",
         ]
+
+    def test_a_file_too_large_to_decode_whole_gives_none(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        target = tmp_path / "a.py"
+        target.write_bytes(b"def a():\r    pass\r")
+        monkeypatch.setattr("ish.application.files.MAX_FILE_BYTES", 10)
+        assert read_heads(target, [(1, 1)]) == [None]
 
     def test_a_long_line_ends_its_head(self, tmp_path: Path) -> None:
         from ish.application.preview import HEAD_LINE_BYTES

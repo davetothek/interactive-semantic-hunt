@@ -70,6 +70,23 @@ def _decode(raw: bytes, encodings: Sequence[str]) -> str:
     raise error
 
 
+def storable(text: str) -> str:
+    """Return *text* with each half of a character joined, or marked.
+
+    A JSON or a YAML text writes a character past U+FFFF as two escapes,
+    and PyYAML reads each one as a character of its own. The name of a
+    file that is not UTF-8 holds such halves too. UTF-8 holds no half, so
+    a hash, a database, and a request refuse the text. Join two halves
+    into their character, and put U+FFFD for one alone. Return *text*
+    itself when UTF-8 holds it.
+    """
+    try:
+        text.encode()
+    except UnicodeEncodeError:
+        return text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+    return text
+
+
 def split_lines(text: str) -> list[str]:
     """Return the lines of *text*, each with its newline, split on LF alone.
 
@@ -86,6 +103,37 @@ def split_lines(text: str) -> list[str]:
     if last:
         found.append(last)
     return found
+
+
+def lines_of(text: str, first: int, last: int) -> str | None:
+    """Return the lines *first* to *last* of *text*, or None with no line *first*.
+
+    The numbers start at 1, and a line ends as ``split_lines()`` ends it.
+    A line past the end of the text adds nothing. Use this function for a
+    few lines of a file, because a list of short lines takes about 37
+    times the size of the file.
+    """
+    start = _after(text, first - 1, 0)
+    if start == len(text):
+        return None
+    return text[start : _after(text, last - first + 1, start)]
+
+
+# The characters that ``_after()`` counts the lines of at once.
+_COUNTED = 64 * 1024
+
+
+def _after(text: str, lines: int, start: int) -> int:
+    """Return where *text* goes on after *lines* line ends from *start*."""
+    while start < len(text):
+        ends = text.count("\n", start, start + _COUNTED)
+        if ends >= lines:
+            for _ in range(lines):
+                start = text.index("\n", start) + 1
+            return start
+        lines -= ends
+        start += _COUNTED
+    return len(text)
 
 
 # A code span of Markdown on one line: a whole run of backticks, text

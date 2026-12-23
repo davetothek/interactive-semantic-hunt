@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from ish.adapters.parser import _tree_sitter
 from ish.adapters.parser.cpp import cpp_parser
 from ish.application.ports.parser import ParseError, Parser
 
@@ -291,10 +292,15 @@ class TestKAndRDefinitions:
 
     def test_a_clean_file_is_parsed_once(self, monkeypatch) -> None:
         fresh = cpp_parser()
-        monkeypatch.setattr(
-            fresh, "_fallback_parser", lambda suffix: pytest.fail("parsed twice")
-        )
+        build, grammars = _tree_sitter._build_parser, []
+
+        def built(grammar: object) -> object:
+            grammars.append(grammar)
+            return build(grammar)
+
+        monkeypatch.setattr(_tree_sitter, "_build_parser", built)
         assert symbols(fresh, "void f(void)\n{\n}\n", C_FILE) == ["f"]
+        assert grammars == [fresh._grammar]
 
     def test_the_cpp_reading_stays_when_the_c_grammar_reads_worse(self, parser) -> None:
         """C++ in a .c file, with an error both grammars meet."""
@@ -413,3 +419,87 @@ class TestSystemCRewrite:
 
         source = "SC_MODULE(\n  m\n) {};\n"
         assert systemc(source) == source
+
+
+DEPTH = 20_000
+"""Levels of a tree. The call stack of Python holds about 1,000."""
+
+
+class TestATreeOfAnyDepth:
+    """A long sum or a deep call nests one level for each term.
+
+    The walk used the call stack, so 1,500 terms in one initializer
+    raised RecursionError, and the file lost every definition.
+    """
+
+    def test_a_long_sum_hides_no_definition(self, parser) -> None:
+        source = "int x = " + "1+" * DEPTH + "1;\nint f() {}\n"
+        assert symbols(parser, source) == ["f"]
+
+    def test_a_deep_expression_outside_a_definition(self, parser) -> None:
+        source = "x = " + "(" * DEPTH + "1" + ")" * DEPTH + ";\nint f() {}\n"
+        assert symbols(parser, source) == ["f"]
+
+    def test_a_name_behind_many_pointers(self, parser) -> None:
+        source = "int " + "*" * DEPTH + "f() {}\n"
+        assert symbols(parser, source) == ["f"]
+
+    def test_the_errors_of_a_deep_tree_are_counted(self, parser) -> None:
+        """The C grammar reads the file again, and its errors are compared."""
+        source = KNR + "x = " + "(" * DEPTH + "1 1" + ")" * DEPTH + ";\n"
+        assert symbols(parser, source, C_FILE) == ["add"]
+
+    def test_a_function_in_many_nested_namespaces(self, parser) -> None:
+        depth = 600
+        source = "namespace a {\n" * depth + "void f() {}\n" + "}\n" * depth
+        chunks = parser.parse(SRC, source)
+        assert len(chunks) == depth + 1
+        assert chunks[-1].symbol == "::".join(["a"] * depth + ["f"])
+
+
+class DownwardNode:
+    """A node that refuses each lookup that searches the tree from its root."""
+
+    def __init__(self, node) -> None:
+        self._node = node
+
+    @property
+    def children(self) -> list["DownwardNode"]:
+        return [DownwardNode(child) for child in self._node.children]
+
+    def child_by_field_name(self, name: str) -> "DownwardNode | None":
+        child = self._node.child_by_field_name(name)
+        return child and DownwardNode(child)
+
+    def __getattr__(self, name: str):
+        assert name not in {"parent", "prev_sibling", "next_sibling"}
+        return getattr(self._node, name)
+
+
+class DownwardTree:
+    """A tree whose root is a ``DownwardNode``."""
+
+    def __init__(self, tree) -> None:
+        self.root_node = DownwardNode(tree.root_node)
+
+
+class TestALongRunOfComments:
+    """80,000 lines of comments above one function took 13.8 s.
+
+    Tree-sitter finds the sibling before a node, and the parent of a
+    node, from the root of the tree. A run of comments then costs the
+    square of its length.
+    """
+
+    def test_the_walk_only_looks_down(self, parser, monkeypatch) -> None:
+        library = _tree_sitter._build_parser(parser._grammar)
+
+        class Downward:
+            def parse(self, read, progress_callback) -> DownwardTree:
+                tree = library.parse(read, progress_callback=progress_callback)
+                return DownwardTree(tree)
+
+        monkeypatch.setattr(_tree_sitter, "_build_parser", lambda _: Downward())
+        source = "int a;\n// one\n// two\nint f() {}\n"
+        (chunk,) = parser.parse(SRC, source)
+        assert (chunk.start_line, chunk.end_line) == (2, 4)

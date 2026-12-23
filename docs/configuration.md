@@ -533,6 +533,18 @@ that yields more than `max_chunks` of them, 1000 by default, is indexed as
 one chunk under its own name, and the run says so once. A file that large is
 generated: the largest hand-written file measured split into 374 pieces, the
 register map into 32,768. Raise the limit for a tree that is different.
+The long definitions of one file divide into at most 1,000,000 chunks,
+however high you set it.
+The tables of a document, and the parts that its includes bring in, do not
+count toward the limit. A file may have ten times `max_chunks` of them.
+
+ish parses no text file of more than 64 MB, and no Office or PDF file of
+more than 256 MB. A larger text file is one chunk under its own name, with
+the start of its text. A larger Office or PDF file is left out. The run
+names the file and its size.
+
+An index on disk holds no file whose name is not valid UTF-8. Each run
+warns with the count of such files until you rename or exclude them.
 
 ish reads a source file as UTF-8. A file that starts with a UTF-16 or
 UTF-32 byte order mark is read in that encoding. A file of another
@@ -683,7 +695,7 @@ of 1 MB can expand to gigabytes as it is read:
 |---|---|---|
 | file size | 256 MB | 100 MB |
 | pages | any | 1,000 |
-| time | 5 minutes | one hour, and 10 minutes to start |
+| time | 1 minute | one hour, and 10 minutes to start |
 | address space, on Linux | 512 MB | 12 GB |
 
 macOS and Windows have no limit of the address space that holds, so

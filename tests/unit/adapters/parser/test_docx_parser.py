@@ -1,9 +1,12 @@
 """Test the Word parser against small documents built in memory."""
 
 from pathlib import Path
+from weakref import WeakSet
 
 import pytest
 
+from ish.adapters.parser import _ooxml
+from ish.adapters.parser import docx as docx_module
 from ish.adapters.parser.docx import TABLE_CHARS, DocxParser
 from ish.application.ports.parser import BinaryParser, ParseError, is_binary
 from ish.domain.location import Section
@@ -236,6 +239,110 @@ class TestTables:
 
     def test_a_table_with_no_row_gives_nothing(self, parser) -> None:
         assert parser.parse_bytes(DOC, docx("<w:tbl/>")) == []
+
+
+class TestAHeadThatEachPieceRepeats:
+    """Verify a long first row above many rows stops at a limit of text.
+
+    Each piece of a table repeats the first row. A first row of 1 MB above
+    6,000 rows that each fill a piece stands for 6 GB.
+    """
+
+    def test_a_long_first_row_above_many_rows_fails(self, parser, monkeypatch) -> None:
+        monkeypatch.setattr(_ooxml, "MAX_TEXT_CHARS", 100_000)
+        parser.limit = 1_000
+        body = table(("h" * 5_000,), *(("r" * 900,) for _ in range(40)))
+        with pytest.raises(ParseError, match="more than 100000 characters"):
+            parser.parse_bytes(Path("a.docx"), docx(body))
+
+    def test_each_piece_within_the_limit_repeats_the_first_row(self, parser) -> None:
+        parser.limit = 1_000
+        body = table(("h" * 5_000,), *(("r" * 900,) for _ in range(40)))
+        chunks = parser.parse_bytes(Path("a.docx"), docx(body))
+        tables = [chunk for chunk in chunks if chunk.kind == "table"]
+        assert len(tables) == 40
+        assert all("h" * 5_000 in chunk.text for chunk in tables)
+
+
+class TestNesting:
+    """Verify a depth that no Word file has costs no more than its text."""
+
+    DEPTH = 5000
+
+    def text(self, parser, body: str) -> str:
+        [chunk] = parser.parse_bytes(DOC, docx(body, HEADINGS))
+        return chunk.text
+
+    def test_runs_of_any_depth_are_read(self, parser) -> None:
+        run = "<w:r>" * self.DEPTH + "<w:t>Deep</w:t>" + "</w:r>" * self.DEPTH
+        assert self.text(parser, f"<w:p>{run}</w:p>") == "Deep\n"
+
+    def test_content_controls_of_any_depth_are_read(self, parser) -> None:
+        body = "<w:sdt>" * self.DEPTH + para("Deep") + "</w:sdt>" * self.DEPTH
+        assert self.text(parser, body) == "Deep\n"
+
+    def test_controls_of_any_depth_around_a_row_are_read(self, parser) -> None:
+        body = table(("Deep",))
+        body = body.replace("<w:tr>", "<w:sdt>" * self.DEPTH + "<w:tr>")
+        body = body.replace("</w:tr>", "</w:tr>" + "</w:sdt>" * self.DEPTH)
+        assert self.text(parser, body) == "| Deep |\n"
+
+    def test_boxes_inside_boxes_are_read_in_their_order(self, parser) -> None:
+        def box(inner: str) -> str:
+            return f"<w:r><w:txbxContent>{inner}</w:txbxContent></w:r>"
+
+        third = f"<w:p>{box(para('three'))}<w:r><w:t>two</w:t></w:r></w:p>"
+        body = f"<w:p><w:r><w:t>one</w:t></w:r>{box(third)}{box(para('four'))}</w:p>"
+        assert self.text(parser, body + para("five")) == "one\ntwo\nthree\nfour\nfive\n"
+
+    def test_a_paragraph_inside_one_of_a_cell_is_read_once(self, parser) -> None:
+        outer = para("CELL").replace("</w:p>", f"{para('inner')}</w:p>")
+        body = table(("x",)).replace(para("x"), outer)
+        assert self.text(parser, body) == "| CELL inner |\n"
+
+    def test_a_paragraph_inside_one_of_the_body_is_read_once(self, parser) -> None:
+        body = para("outer ").replace("</w:p>", f"{para('inner')}</w:p>")
+        assert self.text(parser, body) == "outer inner\n"
+
+    def test_a_long_chain_of_styles_is_followed(self, parser) -> None:
+        chain = "".join(
+            style(f"s{n}", "body", f'<w:basedOn w:val="s{n + 1}"/>')
+            for n in range(self.DEPTH)
+        )
+        last = style(f"s{self.DEPTH}", "heading 1")
+        body = para("Scope", "s0") + para("text")
+        assert listed(parser, body, chain + last) == [
+            ("section", "Scope", "#section=1")
+        ]
+
+    def test_the_styles_are_let_go_before_the_body_is_read(
+        self, parser, monkeypatch
+    ) -> None:
+        """A tree takes many times the size of its part."""
+        alive: WeakSet = WeakSet()
+        most = 0
+        read = docx_module.parse_part
+
+        def counted(package, name):
+            nonlocal most
+            root = read(package, name)
+            alive.add(root)
+            most = max(most, len(alive))
+            return root
+
+        monkeypatch.setattr(docx_module, "parse_part", counted)
+        assert self.text(parser, para("text")) == "text\n"
+        assert most == 1
+
+
+class TestAnOutlineLevelThatIsNoNumber:
+    """Verify a level of characters that ``int()`` refuses reads as body text."""
+
+    @pytest.mark.parametrize("value", ["²", "9" * 5000])
+    def test_the_paragraph_is_body_text(self, parser, value) -> None:
+        props = f'<w:pPr><w:outlineLvl w:val="{value}"/></w:pPr>'
+        body = para("text").replace("<w:r>", f"{props}<w:r>")
+        assert listed(parser, body) == [("document", "spec", "#section=0")]
 
 
 class TestFiles:

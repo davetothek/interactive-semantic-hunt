@@ -46,6 +46,8 @@ paths:
   `application/stored.py`. Over HTTP, the gate decides.
 - Ask git what it ignores through the `vcs` adapter. Do not reimplement
   ignore rules. Outside a repository, or without git, ignore nothing.
+  Read a name that git prints with the encoding of file names of Python.
+  So a name that is not UTF-8 stops no run.
   `unignore` lets a path git ignores in anyway, anchored like `include`.
   `exclude` still beats it.
 - A query-scope filter (`lang`, `under`, `type`) never reaches
@@ -77,9 +79,36 @@ paths:
   found. The read follows a link at the name of the file, as the walk
   does. It enters no link to a directory, because a link can replace a
   directory after the walk.
+- Read no file of more than `MAX_FILE_BYTES`. `read_all()` asks the open
+  file for its size and reads at most one byte past the bound, because a
+  file can grow. `Files` judges a file of a source by its stamp, or by its
+  bytes when the stamp holds no size. `FileTooLarge` is an `OSError`, but
+  the size answers for the file, so a scan stamps it. A text file is then
+  one chunk with the head of its text, through `one_chunk()`.
+- A scan reads no text file of more than `MAX_TEXT_BYTES`. A larger file
+  holds more than `MAX_SOURCE_CHARS` characters of UTF-8, so refuse
+  it before it is decoded. Keep the two at four bytes for each character.
 - A file that yields no chunks is stamped. A file nobody could read is not.
   `parse_file()` returns an empty sequence for the first and `None` for the
   second.
+- Any error of a parser is one file that does not parse, a RecursionError
+  included. `parse_file()` counts it, names it at INFO with the type of the
+  error, and stamps it, because the same bytes give the same error. An
+  `OSError` or a `MemoryError` of a parser says nothing about the file, so
+  the file counts as one that nobody could read. It keeps its chunks, gets
+  no stamp, and the next refresh asks again. A parser that knows that the
+  text caused a `MemoryError` raises `PastBound` instead. An error of the
+  store or of the embedder still stops the run, and so does an interrupt.
+- `parse_file()` passes the text and the symbol of each chunk through
+  `storable()` of `domain/text.py`, because a parser can give half of a
+  character, which UTF-8 cannot hold.
+- The path is the key of a file in an index on disk. An index run skips a
+  file whose name UTF-8 cannot hold, names it at INFO, and warns with the
+  count. A scan and an index in memory hold any name, so they read the
+  file.
+- The walk of a tree is a loop, not a call for each level. It asks
+  `os.path` what an entry is, because `Path.is_dir()` raises for an entry
+  of a closed directory on Python 3.12 and 3.13.
 - Vectors are keyed by `(content_hash, model_id)`, not by path.
 - The store records the chunking stamp its files were read under.
   `bootstrap.chunking_stamp()` composes it from `CHUNKING_VERSION` and the
@@ -106,8 +135,11 @@ paths:
 - Persist vectors every 64 chunks, and write the rows of every file whose
   vectors are all stored right after. A reader sees the run as it goes.
 - Embed and write the files a run parsed after each `PARSE_SECONDS` of
-  parsing, and before each parse by a parser that `is_slow()` names.
-  Never parse every stale file before the first vector.
+  parsing, when they hold `BATCH_CHARS` characters, and before each parse
+  by a parser that `is_slow()` names. Never parse every stale file before
+  the first vector.
+- A run holds the text of one batch, each text once. Render the text of a
+  vector when it is embedded. Keep no chunk after its file is written.
 - A change to the tables bumps `SCHEMA_VERSION`. The rebuild keeps the
   vectors while `VECTORS_VERSION` stays, and vacuums. Dropping a table
   without a vacuum leaves its pages readable on disk.
@@ -116,6 +148,8 @@ paths:
   `shared_name()`. Never mix vectors of two versions.
 - The index stores where a chunk is, never what it says: vectors, paths,
   line ranges, kinds, symbols. A preview reads the file.
+- Read the lines of a chunk from the text of its file with `lines_of()`.
+  Never split the whole text for them.
 - Open with `check_same_thread=False` and guard every statement with one
   lock. The TUI reaches the store from worker threads. `TestThreadSafety`
   exists for this.
