@@ -56,8 +56,9 @@ The `add-language` skill walks through it.
   `MAX_REPEATS` times its size, and never below `MAX_TEXT_CHARS`.
 - The definitions on one line share the text of that line. `SizeLimited`
   divides a text once and gives each definition the same pieces.
-  `CountLimited` reads a file whose own chunks pass the same bound as one
-  chunk, because an index run copies the text under each name.
+  `CountLimited` reads a file whose own chunks have more than
+  `MAX_SHARED_CHARS` together as one chunk, because an index run reads the
+  shared text again for each name.
 - Each piece of a long table repeats its head. `Rendering` stops a file
   of Office or PDF whose chunks hold more than `MAX_TEXT_CHARS` together.
   An AsciiDoc table repeats only a head of at most a quarter of `limit`.

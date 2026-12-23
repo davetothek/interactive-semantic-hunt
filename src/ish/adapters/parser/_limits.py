@@ -19,7 +19,6 @@ from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import replace
 from pathlib import Path
 
-from ish.adapters.parser._lines import most_text
 from ish.application.ports.parser import PastBound
 from ish.domain.chunk import Chunk
 from ish.domain.location import Location
@@ -216,6 +215,12 @@ INCLUDED_KIND = "table"
 # pieces. The generated register map yielded 32,768.
 DEFAULT_MAX_CHUNKS = 1_000
 
+# How many characters the own chunks of one file may have together, when
+# they share the text of one line. An index run holds that text once, and
+# reads it for the name of each chunk, about 1.7 seconds at this bound.
+# A MkDocs search index of 113,667 bytes on one line has 69.6 million.
+MAX_SHARED_CHARS = 1024 * 1024 * 1024
+
 
 class CountLimited:
     """Index a file that yields too many chunks as one chunk instead.
@@ -229,9 +234,9 @@ class CountLimited:
     bring in. A hand-written specification of 39 sections and 900
     includes yields about a thousand chunks, and it is not generated.
 
-    Do the same for a file whose own chunks repeat its text past
-    ``most_text()``. The definitions on one line share the text of that
-    line, but an index run keeps a copy of it under each name.
+    Do the same for a file whose own chunks have more than
+    ``MAX_SHARED_CHARS`` together. The definitions on one line share the
+    text of that line, but an index run reads it again for each name.
 
     Do the same for a text of more than ``MAX_SOURCE_CHARS``, with no
     parse, and for a text that its parser stops at a bound of its own,
@@ -304,7 +309,7 @@ class CountLimited:
                 len(own),
                 self._limit,
             )
-        elif sum(own) > most_text(len(source)):
+        elif sum(own) > MAX_SHARED_CHARS:
             log.warning(
                 "%s yields %d chunks of %d characters from a file of %d, "
                 "because many definitions share its long lines, so it is "

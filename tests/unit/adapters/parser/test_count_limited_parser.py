@@ -1,13 +1,19 @@
 """Test the wrapper that reads a file of thousands of chunks as one."""
 
+import json
 import logging
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from ish.adapters.parser import _limits, _lines
-from ish.adapters.parser._limits import DEFAULT_MAX_CHUNKS, CountLimited
+from ish.adapters.parser import _limits
+from ish.adapters.parser._limits import (
+    DEFAULT_MAX_CHUNKS,
+    CountLimited,
+    SizeLimited,
+)
+from ish.adapters.parser.json import json_parser
 from ish.application.ports.parser import ParseError, PastBound, one_chunk
 from ish.domain.chunk import Chunk
 
@@ -104,14 +110,13 @@ class TestChunksThatRepeatOneText:
     """Verify that a file whose chunks repeat its text is read as one chunk.
 
     900 functions on one line of 10 MB share that line, and an index run
-    keeps a copy of it under the name of each function, 9 GB of text.
+    reads it once for the name of each function, 9 GB of text.
     """
 
     def test_one_chunk_stands_for_the_file(
         self, monkeypatch: pytest.MonkeyPatch, caplog
     ) -> None:
-        monkeypatch.setattr(_lines, "MAX_TEXT_CHARS", 1)
-        monkeypatch.setattr(_lines, "MAX_REPEATS", 7)
+        monkeypatch.setattr(_limits, "MAX_SHARED_CHARS", 3_999)
         with caplog.at_level(logging.WARNING):
             chunks = CountLimited(OnOneLine(), head=100).parse(PATH, "x" * 500)
         assert [(c.symbol, c.text) for c in chunks] == [(PATH.name, "x" * 100)]
@@ -121,15 +126,30 @@ class TestChunksThatRepeatOneText:
     def test_a_file_within_the_bound_keeps_each_chunk(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr(_lines, "MAX_TEXT_CHARS", 1)
-        monkeypatch.setattr(_lines, "MAX_REPEATS", 8)
+        monkeypatch.setattr(_limits, "MAX_SHARED_CHARS", 4_000)
         chunks = CountLimited(OnOneLine()).parse(PATH, "x" * 500)
         assert len(chunks) == 8
 
-    def test_a_small_file_keeps_each_chunk(self) -> None:
-        """The ratio alone does not collapse a file that costs little."""
-        chunks = CountLimited(OnOneLine()).parse(PATH, "x" * 5)
-        assert len(chunks) == 8
+
+class TestASearchIndexOnOneLine:
+    """Verify that a generated index of pages keeps the name of each page.
+
+    MkDocs writes the pages of a site as one line of JSON. One of 113,667
+    bytes gives 612 chunks, which share 69.6 million characters.
+    """
+
+    def test_each_value_keeps_its_chunk(self) -> None:
+        pages = [
+            {"location": f"page-{n}/", "text": "word " * 100, "title": f"Page {n}"}
+            for n in range(204)
+        ]
+        source = json.dumps({"config": {"lang": ["en"]}, "docs": pages})
+        assert "\n" not in source
+        parser = CountLimited(SizeLimited(json_parser()))
+        chunks = parser.parse(Path("/p/search_index.json"), source)
+        assert len(chunks) == 613
+        assert sum(len(chunk.text) for chunk in chunks) > 64 * 1024 * 1024
+        assert "search_index > docs > Page 7 > text" in {c.symbol for c in chunks}
 
 
 class TestIncludedTablesDoNotCount:

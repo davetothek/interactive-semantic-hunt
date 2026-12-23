@@ -22,11 +22,6 @@ MAX_REPEATS = 16
 MAX_TEXT_CHARS = 64 * 1024 * 1024
 
 
-def most_text(size: int) -> int:
-    """Return how many characters the chunks of a file of *size* characters may hold."""
-    return max(MAX_TEXT_CHARS, MAX_REPEATS * size)
-
-
 class Lines:
     """Give the text and the size of a run of lines.
 
@@ -40,7 +35,7 @@ class Lines:
         self._lines = split_lines(source)
         self._before = [0, *accumulate(len(line) for line in self._lines)]
         self._texts: dict[tuple[int, int], str] = {}
-        self._most = most_text(len(source))
+        self._most = max(MAX_TEXT_CHARS, MAX_REPEATS * len(source))
         self._left = self._most
 
     def __len__(self) -> int:

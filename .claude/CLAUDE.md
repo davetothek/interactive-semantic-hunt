@@ -357,9 +357,13 @@ something broke. This is that record, so a rule is never argued from taste.
   each text divided once: one chunk in 0.15 s and 57 MB. A one-line JSON
   file of 1.2 MB with 20,000 entries took 29.0 s against 5.5 s, nearly
   all of it the YAML reader. 900 functions on one line of 10 MB then
-  parsed in 81 MB, and the index run took more than 4 GB, because it
-  keeps the text under each name. Hence the bound of `Lines` in
-  `CountLimited` too.
+  parsed in 81 MB, and the index run took more than 4 GB, because it kept
+  the text under each name. With each text held once, 900 values on one
+  line of 1.0 MB take 1.5 s and 95 MB, and of 10.0 MB 16.0 s and 671 MB,
+  because the run hashes the line for each name. A MkDocs search index of
+  113,667 bytes on one line has 612 chunks and 69.6 million characters.
+  With the bound of `Lines`, 64 Mi, it lost the name of each page. Hence
+  a bound of its own, `MAX_SHARED_CHARS` of 1 Gi.
 - A text that a bound of its parser stopped gave no chunk, so no search
   found its name. A generated file of 1,000 chunks or more already gives
   one chunk with its name and its head. A YAML file of 1.1 KB whose aliases
