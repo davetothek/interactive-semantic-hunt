@@ -1364,7 +1364,23 @@ Profiled against a real 7,834-chunk index across three federated indexes:
   At 128,000 the log took 854 ms and the names 11.8 s. The worst case,
   names that match many chunks, took 3.7 s at 4,000 characters, 30.8 s
   at 16,000, and 114 s at 32,000. Hence 32,000, the least that holds a
-  log of a few hundred lines. The worst case stays open.
+  log of a few hundred lines. The next item bounds a name that repeats,
+  and the worst case stays open.
+- A pasted log repeats one name hundreds of times, and each repeat was
+  one more word for BM25. On an index of this repository, 15,434 chunks,
+  warm, the lexical half for one word that matches 9,787 of them took
+  10.1 s at 800 times, 36.6 s at 1,600, and 139.9 s at 3,200, one run
+  each. With at most 8 of each word: 0.027 s at most for each, and for
+  6,400 times, median of 5. A search for each of eleven logs, tracebacks,
+  and blocks of code, 4,555 to 32,000 characters, with a stored vector in
+  place of an embedder, warm, median of 5: a pytest log took 717 ms
+  against 1,078, the output of a grep 300 against 746, and a traceback
+  10 against 55. For 7 of the 11 the ten results were the same, and the
+  others kept 6 to 9 of them. The 20 queries of the benchmark repeat no
+  word more than twice, and each gives the same expression as before.
+  Hence `MAX_REPEATS`. A query of many names stays slow. The slowest
+  found within 32,000 characters took 26.5 s on 14,745 chunks and 34.6 s
+  on 50,035, one run each, and other searches of that store wait for it.
 - On the same chunks, a `limit` of 1,000 took 83 ms as `grep` lines and
   303 ms as `text`, and 5,000 took 381 ms and 1.44 s. With a name in the
   query, 8,000 took 716 ms, and 8,200 failed: the fusion reads four times

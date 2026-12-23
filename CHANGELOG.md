@@ -152,8 +152,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   most 5000, a `query` of at most 32000 characters, and an `under` of at
   most 4000. The error of a call past a bound says what is too long and
   what the most is, and `ish remote` shows it. A query within the bound
-  that holds thousands of names can still take a minute or more. A
-  server on stdio has none of these bounds.
+  that holds many names, or a very long one, can still take half a minute
+  or more. A server on stdio has none of these bounds.
 - A server kept an index open for each directory that a call named, until
   it could open no more files. It now keeps at most 16, and opens a
   closed one again when a call names it.
@@ -355,6 +355,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   five minutes was the limit. ish reports that file and reads the others.
 - A preview, an answer, and a cited range of a file with millions of
   short lines no longer take gigabytes of memory.
+- A search for a long text that repeats one name, such as a pasted log,
+  is faster. One name repeated thousands of times held a search for
+  minutes. A name now counts at most 8 times, so the results of such a
+  search can change. A search that repeats no name more than 8 times
+  gives the same results.
 
 ## 0.23.0 - 2026-12-22
 
