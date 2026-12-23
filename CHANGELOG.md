@@ -349,6 +349,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   than a second.
 - A PDF with more text than its reader may hold no longer keeps ish from
   reading the other PDF files for an hour. ish reports that file alone.
+- The `text` reader stops at a PDF that takes more than one minute, where
+  five minutes was the limit. ish reports that file and reads the others.
 
 ## 0.23.0 - 2026-12-22
 

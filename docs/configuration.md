@@ -694,7 +694,7 @@ of 1 MB can expand to gigabytes as it is read:
 |---|---|---|
 | file size | 256 MB | 100 MB |
 | pages | any | 1,000 |
-| time | 5 minutes | one hour, and 10 minutes to start |
+| time | 1 minute | one hour, and 10 minutes to start |
 | address space, on Linux | 512 MB | 12 GB |
 
 macOS and Windows have no limit of the address space that holds, so

@@ -582,6 +582,11 @@ something broke. This is that record, so a rule is never argued from taste.
   of address space in its child, in 1.6 s. Under a limit of 512 MB both
   bombs stop in 0.7 s, and the index process stays at 22 MB. Hence each
   reader in a child process, with a limit of address space.
+- 1,000 pages of a PDF of 157 KB share one content stream of 8,000,000
+  operators, and pdfium reads the stream again for each page: 211.6 s
+  for 12,000 characters. The run waits for it. With a limit of 60 s for
+  `text`, about 37 times the 1,000 pages of FIPS 197: the file fails at
+  60.1 s, and the run goes on. Hence `wall` in `TEXT_LIMITS`.
 - A tree of 471 files switched from `text` to `docling` with no extra
   read every file on every refresh, 0.31 s against 0.03 s, embedded
   nothing, and moved the generation each time, which drops the matrix of

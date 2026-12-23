@@ -30,6 +30,7 @@ from ish.application.ports.parser import ParseError, ParserUnavailable
 from tests.unit.adapters.parser.pdf.pdf_files import pdf
 
 LIMITS = Limits(file_bytes=10**9, memory_bytes=2**34, wall=60)
+WAIT = "import sys; sys.stdin.read()"
 
 
 def _child(code: str) -> list[str]:
@@ -137,6 +138,21 @@ class TestFailuresOfTheDocument:
         hang += "time.sleep(60)\n"
         with pytest.raises(PastLimit, match="took more than 0 s, and was stopped.$"):
             read("docling", b"", Limits(10, 1, 0.5), command=_child(hang))
+
+    def test_the_text_of_a_document_takes_at_most_a_minute(self, monkeypatch) -> None:
+        """157 KB of 1,000 pages on one content stream took 212 s."""
+
+        def slow(child, data=None, timeout=None):
+            """Answer as a child that needs 61 s for its document."""
+            if timeout is not None and timeout < 61:
+                raise subprocess.TimeoutExpired(child.args, timeout)
+            child.stdin.close()
+            child.wait()
+            return b"", READING.encode()
+
+        monkeypatch.setattr(subprocess.Popen, "communicate", slow)
+        with pytest.raises(PastLimit, match="took more than 60 s, and was stopped.$"):
+            read("text", b"", TEXT_LIMITS, command=_child(WAIT))
 
     def test_a_document_the_reader_refuses_names_why(self) -> None:
         code = (
