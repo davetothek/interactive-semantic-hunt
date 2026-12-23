@@ -116,7 +116,9 @@ The `add-language` skill walks through it.
   work. The cost depends on the text alone, never on what the expander
   keeps, because an answer expands the file again and finds a chunk by
   its lines. Past the budget the rest of the file stays as written, with
-  one warning, because the document can be good and its include bad.
+  one warning, because the document can be good and its include bad. Keep
+  the budget at about ten times what the largest real document spends,
+  because many documents can include the same bad file.
 - The work for a section grows with the section, not with the file. Do not
   copy or search the lines, the tables, or the headings of the whole file
   for each one.

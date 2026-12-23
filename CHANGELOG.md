@@ -324,9 +324,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   line ranges, no longer holds an index run for hours. A line number that
   is no number, such as `²`, selects nothing.
 - A small AsciiDoc file can no longer take the memory of the machine
-  through attributes that double or includes that fan out. Past a bound
-  far above any real document, the rest of the file keeps its includes as
-  written, and a warning names the file.
+  through attributes that double or includes that fan out, nor hold a run
+  for seconds. Past a bound ten times above the largest real document, the
+  rest of the file keeps its includes as written, and a warning names the
+  file.
 - An AsciiDoc file with thousands of large includes parses in seconds.
 - A C, C++, or SystemVerilog file with a sum of more than about 1,000
   terms gives its chunks, and a long run of comments no longer takes

@@ -61,12 +61,14 @@ MAX_DEPTH = 8
 # system resolves its path. The characters are those of the lines that the
 # includes bring in, and of the values that the attributes repeat.
 #
-# The bounds protect the time and the memory of an index run. Of 1,779
-# public AsciiDoc files, the largest expands to 76,954 lines and 3.1 million
+# The bounds protect the time and the memory of an index run. Each document
+# has a budget of its own, and many documents can include one file that fans
+# out, so a budget is about ten times what a real document spends. Of 1,779
+# public AsciiDoc files, the largest spends 138,649 steps and 3,129,120
 # characters, through 443 includes.
-MAX_STEPS = 16 * 1024 * 1024
+MAX_STEPS = 1536 * 1024
 INCLUDE_STEPS = 100
-MAX_TEXT_CHARS = 64 * 1024 * 1024
+MAX_TEXT_CHARS = 32 * 1024 * 1024
 
 # What the expander keeps of the effects of definition files, in characters.
 # A name costs KEPT_NAME_CHARS, for its place in memory. The bound protects

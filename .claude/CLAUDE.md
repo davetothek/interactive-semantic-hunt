@@ -443,9 +443,11 @@ something broke. This is that record, so a rule is never argued from taste.
   include the next one 20 times were stopped at 60 s. So was one tag of
   a file of 200,000 lines, included 20,000 times. With a budget for each
   expansion: 0.03 s, 4.1 s, and 2.4 s, at most 94 MB. The largest of
-  1,779 public files spends about 121,000 of the 16.8 million steps, and
-  3.1 of the 67 million characters. The slowest file built to spend the
-  budget took 12.6 s. Hence `_Budget`.
+  1,779 public files spends 138,649 steps and 3,129,120 characters. With
+  a budget of 16.8 million steps, five small documents that share one
+  include that fans out took a run 20.57 s, and with 1.5 Mi steps 2.03 s.
+  The slowest file built to spend that budget takes 1.6 s. Hence
+  `_Budget`, at about ten times the largest real document.
 - An AsciiDoc section with a large include copied the lines of the whole
   file. 10,000 such sections in 390 KB took 19.57 s, and take 1.33 s
   with no copy. One section of 20,000 tables tested each table for each

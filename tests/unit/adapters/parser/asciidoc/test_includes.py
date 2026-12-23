@@ -617,6 +617,22 @@ class TestAnExpansionHasABudget:
         assert self._expand(reader, "f0") == lines_of(reader, "f0.adoc")
         assert len(asked) <= 200
 
+    def test_a_small_document_costs_about_what_the_largest_real_one_does(
+        self, monkeypatch
+    ) -> None:
+        """Many small documents can include one file that fans out.
+
+        So the budget of one document is about ten times what the largest
+        real document spends: 138,649 steps and 3,129,120 characters.
+        """
+        files = {f"f{n}": f"include::f{n + 1}.adoc[]\n" * 20 for n in range(8)}
+        reader = self._reader(**files, f8="leaf\n")
+        asked = self._asked(reader, monkeypatch)
+        assert self._expand(reader, "f0") == lines_of(reader, "f0.adoc")
+        assert len(asked) < 16_000
+        assert _includes.MAX_STEPS >= 10 * 138_649
+        assert _includes.MAX_TEXT_CHARS >= 10 * 3_129_120
+
     def test_a_deep_path_costs_more_than_its_length(self, monkeypatch) -> None:
         """The system reads each step of a path from the root."""
         monkeypatch.setattr(_includes, "MAX_STEPS", 200_000)
