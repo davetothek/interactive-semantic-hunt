@@ -4,7 +4,8 @@ A sheet is written one row to a line, from its first used column to its
 last. Its first row that holds a value is its head. The rows divide into
 blocks under ``limit``, and each block starts with the name of the sheet
 and the head, so each reads as a table on its own. A block is located by
-its cells, such as ``'Budget'!A2:F40``.
+its cells, such as ``'Budget'!A2:F40``. A second sheet on one part gives
+nothing.
 
 A cell shows the value Excel stored, the result of a formula included.
 A number shows as stored, so a date shows as its serial number.
@@ -74,6 +75,8 @@ class XlsxParser:
             for sheet in sheets if sheets is not None else ():
                 rel = rels.get(sheet.get(f"{R}id", ""))
                 if rel is None or not rel[0].endswith("/worksheet"):
+                    continue
+                if not package.is_new(rel[1]):
                     continue
                 rows = _rows(package, rel[1], shared, budget)
                 self._blocks(rendering, short_name(sheet.get("name", "")), rows)

@@ -7,11 +7,13 @@ from zipfile import ZipFile
 
 import pytest
 
+from ish.adapters.parser import _ooxml
 from ish.adapters.parser import pptx as pptx_module
 from ish.adapters.parser.pptx import PptxParser
 from ish.application.ports.parser import BinaryParser, ParseError
 from ish.domain.location import SlideRange
 from tests.unit.adapters.parser.ooxml_files import (
+    linked,
     main_rels,
     package,
     pptx,
@@ -212,6 +214,67 @@ class TestNesting:
         deck = pptx([shape("One"), shape("Two")], notes={1: shape("N"), 2: shape("N")})
         assert len(parser.parse_bytes(DECK, deck)) == 2
         assert most == 1
+
+
+class TestSlidesOnOnePart:
+    """Verify that a part is read once, however often a deck names it.
+
+    23 KB with 4,000 slides on one part took 29 s, and 2.4 KB with 4,000
+    frames on one diagram took 23 s.
+    """
+
+    FRAME = '<p:graphicFrame><dgm:relIds r:dm="rD"/></p:graphicFrame>'
+    NODE = "<dgm:pt><dgm:t><a:p><a:r><a:t>node</a:t></a:r></a:p></dgm:t></dgm:pt>"
+
+    @pytest.fixture(autouse=True)
+    def read(self, monkeypatch) -> list[str]:
+        """Return the name of each part that a parser reads."""
+        read: list[str] = []
+        inner = _ooxml.read_part
+        monkeypatch.setattr(
+            _ooxml,
+            "read_part",
+            lambda package, name: read.append(name) or inner(package, name),
+        )
+        return read
+
+    def test_a_second_slide_on_one_part_gives_nothing(self, parser, read) -> None:
+        deck = pptx([shape("One"), shape("Two"), shape("Three")])
+        chunks = parser.parse_bytes(DECK, linked(deck, "slide2.xml", to="slide1.xml"))
+        assert [(c.text, c.location.render()) for c in chunks] == [
+            ("One\n", "#slide=1"),
+            ("Three\n", "#slide=3"),
+        ]
+        assert len(read) == len(set(read))
+
+    def test_each_slide_shows_the_notes_it_shares(self, parser, read) -> None:
+        deck = pptx(
+            [shape("One"), shape("Two")],
+            notes={1: shape("Said", placeholder="body"), 2: shape("Unused")},
+        )
+        shared = linked(deck, "notesSlide2.xml", to="notesSlide1.xml")
+        assert texts(parser, shared) == ["One\nNotes:\nSaid\n", "Two\nNotes:\nSaid\n"]
+        assert len(read) == len(set(read))
+
+    def test_each_frame_shows_the_diagram_it_shares(self, parser, read) -> None:
+        deck = pptx(
+            [self.FRAME * 2, shape("Two") + self.FRAME],
+            diagrams={1: self.NODE, 2: self.NODE},
+        )
+        shared = linked(deck, "data2.xml", to="data1.xml")
+        assert texts(parser, shared) == ["node\nnode\n", "Two\nnode\n"]
+        assert len(read) == len(set(read))
+
+    def test_many_frames_on_one_large_diagram_fail_before_the_join(
+        self, parser, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(_ooxml, "MAX_TEXT_CHARS", 20)
+        monkeypatch.setattr(
+            _ooxml.Rendering, "add", lambda *_: pytest.fail("the text was joined")
+        )
+        deck = pptx([self.FRAME * 5], diagrams={1: self.NODE})
+        with pytest.raises(ParseError, match="hold more than 20 characters"):
+            parser.parse_bytes(DECK, deck)
 
 
 class TestFiles:

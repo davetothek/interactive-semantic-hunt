@@ -9,7 +9,13 @@ from ish.adapters.parser import xlsx as xlsx_module
 from ish.adapters.parser.xlsx import XlsxParser
 from ish.application.ports.parser import BinaryParser, ParseError
 from ish.domain.location import CellRange
-from tests.unit.adapters.parser.ooxml_files import main_rels, package, row, xlsx
+from tests.unit.adapters.parser.ooxml_files import (
+    linked,
+    main_rels,
+    package,
+    row,
+    xlsx,
+)
 
 BOOK = Path("regs.xlsx")
 
@@ -197,6 +203,23 @@ class TestAmplification:
         shared = ["<t>" + "h" * 5_000 + "</t>", "<t>" + "r" * 900 + "</t>"]
         with pytest.raises(ParseError, match="more than 100000 characters"):
             parser.parse_bytes(BOOK, xlsx([("S", rows)], shared))
+
+
+class TestSheetsOnOnePart:
+    """40 KB with 5,000 sheets on one part took 36 s, and then failed."""
+
+    def test_the_part_is_read_once(self, parser, monkeypatch) -> None:
+        read: list[str] = []
+        inner = _ooxml.read_part
+        monkeypatch.setattr(
+            _ooxml,
+            "read_part",
+            lambda package, name: read.append(name) or inner(package, name),
+        )
+        book = xlsx([("A", row(1, "a")), ("B", row(1, "b")), ("C", row(1, "c"))])
+        shared = linked(book, "sheet2.xml", to="sheet1.xml")
+        assert texts(parser, shared) == ["A\n| a |\n", "C\n| c |\n"]
+        assert len(read) == len(set(read))
 
 
 class TestReferencesNoSheetHolds:

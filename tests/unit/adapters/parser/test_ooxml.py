@@ -134,6 +134,16 @@ class TestWhatOnePackageMayCost:
         with pytest.raises(ParseError, match="The parts of the file hold more than"):
             read_part(found, "0123456789")
 
+    def test_a_part_is_new_once_under_every_spelling(self) -> None:
+        """A small file can name one sheet thousands of times."""
+        found = open_package(package({"x/a.xml": "<a/>", "x/b.xml": "<b/>"}))
+        names = ["x/a.xml", "x/a.xml", "X/A.xml", "x\\a.xml", "x/b.xml"]
+        assert [found.is_new(name) for name in names] == [True, *[False] * 3, True]
+
+    def test_the_parts_a_package_lacks_are_one_part(self) -> None:
+        found = open_package(package({"a.xml": "<a/>"}))
+        assert [found.is_new(name) for name in ("b.xml", "c.xml")] == [True, False]
+
     def test_a_large_file_may_hold_more(self, monkeypatch) -> None:
         """The limit grows with the file, so no real workbook meets it."""
         monkeypatch.setattr(_ooxml, "MAX_PACKAGE_BYTES", 0)

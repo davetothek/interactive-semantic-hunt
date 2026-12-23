@@ -6,10 +6,10 @@ then the text of each shape in the order the slide stacks them, each
 table one row to a line, the text of each SmartArt diagram, and last the
 speaker notes. Its symbol is the
 title, or ``Slide N`` for a slide with none. A slide with no text gives
-no chunk.
+no chunk, and neither does a second slide on one part.
 """
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from xml.etree.ElementTree import Element
 
@@ -42,6 +42,9 @@ _GROUPS = frozenset({f"{P}grpSp", f"{MC}AlternateContent", f"{MC}Choice"})
 # it out. Read in both places, the text of nested ones grows with their depth.
 _APART = frozenset({f"{A}tr", f"{DGM}pt"})
 
+# Return the lines of text that the root of a part holds.
+_Reader = Callable[[Element], list[str]]
+
 
 class PptxParser:
     """Read a presentation as one chunk for each slide."""
@@ -60,19 +63,44 @@ class PptxParser:
         with open_package(data) as package:
             main = main_part(package)
             rels = relationships(package, main)
+            shared = _Shared(package)
             for number, slide_id in enumerate(_slide_ids(package, main), 1):
                 rel = rels.get(slide_id)
-                found = _slide_text(package, rel[1]) if rel else None
+                if rel is None or not package.is_new(rel[1]):
+                    continue
+                found = _slide_lines(package, rel[1], shared)
                 if found is None:
                     continue
-                title, text = found
+                title, lines = found
+                # Many frames can show one diagram, so count before the join.
+                rendering.need(sum(len(line) + 1 for line in lines))
                 rendering.add(
-                    text,
+                    "\n".join(lines),
                     "slide",
                     title or f"Slide {number}",
                     SlideRange(number, number),
                 )
         return rendering.chunks
+
+
+class _Shared:
+    """The text of each part that several slides can name, read once.
+
+    A program that copies a slide can leave one diagram to both slides, so
+    each of them shows its text.
+    """
+
+    def __init__(self, package: Package) -> None:
+        self._package = package
+        self._texts: dict[tuple[str | None, _Reader], str] = {}
+
+    def text(self, name: str, read: _Reader) -> list[str]:
+        """Return what *read* finds in the part *name*, as one text or none."""
+        key = self._package.entry(name), read
+        if key not in self._texts:
+            root = parse_part(self._package, name)
+            self._texts[key] = "\n".join(read(root)) if root is not None else ""
+        return [self._texts[key]] if self._texts[key] else []
 
 
 def _slide_ids(package: Package, main: str) -> list[str]:
@@ -82,8 +110,10 @@ def _slide_ids(package: Package, main: str) -> list[str]:
     return [slide.get(f"{R}id", "") for slide in (order if order is not None else ())]
 
 
-def _slide_text(package: Package, part: str) -> tuple[str, str] | None:
-    """Return the title of the slide in *part*, and its text with the title first.
+def _slide_lines(
+    package: Package, part: str, shared: _Shared
+) -> tuple[str, list[str]] | None:
+    """Return the title of the slide in *part*, and its lines with the title first.
 
     Return None when the package has no such part. The tree of a slide is
     gone before the tree of its notes is built, because a tree takes many
@@ -93,24 +123,25 @@ def _slide_text(package: Package, part: str) -> tuple[str, str] | None:
     if slide is None:
         return None
     rels = relationships(package, part)
-    titles, body = _shown(package, slide, rels)
+    titles, body = _shown(slide, rels, shared)
     del slide
-    said = _said(package, rels)
+    notes = related(rels, "/notesSlide")
+    said = shared.text(notes[0], _said) if notes else []
     if said:
         body.extend(["Notes:", *said])
     title = " ".join(titles)
-    return title, "\n".join([*([title] if title else []), *body])
+    return title, [*([title] if title else []), *body]
 
 
 def _shown(
-    package: Package, slide: Element, rels: dict[str, tuple[str, str]]
+    slide: Element, rels: dict[str, tuple[str, str]], shared: _Shared
 ) -> tuple[list[str], list[str]]:
     """Return the lines of the title of *slide*, and the lines of the rest."""
     titles: list[str] = []
     body: list[str] = []
     for shape in _shapes(slide.find(f"{P}cSld/{P}spTree")):
         if shape.tag == f"{P}graphicFrame":
-            body.extend(_frame(package, shape, rels))
+            body.extend(_frame(shape, rels, shared))
             continue
         if _placeholder(shape) in _BOILERPLATE:
             continue
@@ -122,14 +153,11 @@ def _shown(
     return titles, body
 
 
-def _said(package: Package, rels: dict[str, tuple[str, str]]) -> list[str]:
-    """Return the lines of the speaker notes that *rels* of a slide name."""
-    part = related(rels, "/notesSlide")
-    notes = parse_part(package, part[0]) if part else None
-    tree = notes.find(f"{P}cSld/{P}spTree") if notes is not None else None
+def _said(notes: Element) -> list[str]:
+    """Return the lines of the speaker notes in the part *notes*."""
     return [
         line
-        for shape in _shapes(tree)
+        for shape in _shapes(notes.find(f"{P}cSld/{P}spTree"))
         if _placeholder(shape) == "body"
         for line in _paragraphs(shape)
     ]
@@ -143,22 +171,25 @@ def _shapes(tree: Element | None) -> Iterator[Element]:
 
 
 def _frame(
-    package: Package, frame: Element, rels: dict[str, tuple[str, str]]
+    frame: Element, rels: dict[str, tuple[str, str]], shared: _Shared
 ) -> list[str]:
     """Return the lines of a table, or of a SmartArt diagram, in *frame*.
 
-    A diagram keeps its text in a part of its own. Read the text of each
-    node, and leave out the connections between nodes.
+    A diagram keeps its text in a part of its own.
     """
     rows = frame.findall(f".//{A}tr")
     if rows:
         return [row_line(_cells(row)) for row in rows]
     diagram = frame.find(f".//{DGM}relIds")
     target = rels.get(diagram.get(f"{R}dm", "")) if diagram is not None else None
-    data = parse_part(package, target[1]) if target else None
+    return shared.text(target[1], _nodes) if target else []
+
+
+def _nodes(diagram: Element) -> list[str]:
+    """Return the lines of each node of *diagram*, with no connection between them."""
     return [
         line
-        for point in (data.iter(f"{DGM}pt") if data is not None else ())
+        for point in diagram.iter(f"{DGM}pt")
         if point.get("type", "node") in ("node", "asst")
         for line in _text_lines(point.find(f"{DGM}t"))
     ]

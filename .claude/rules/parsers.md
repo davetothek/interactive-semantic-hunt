@@ -164,7 +164,9 @@ The `add-language` skill walks through it.
   `xlsx.py`, with the standard library. `Package` finds a part in one
   lookup, and counts the bytes of every part it reads, up to `MAX_RATIO`
   times the file and never below `MAX_PACKAGE_BYTES`. The name of a
-  lookup counts too, found or not. Read XML with
+  lookup counts too, found or not. Read each part once for a file. Ask
+  `Package.is_new()` before you read a part whose second name adds
+  nothing, and keep a text by its `Package.entry()`. Read XML with
   `parse_part()` or `iter_part()`. A new reader of XML goes through
   `_xml()` and `_Tree` as they do, because these hold every bound of a
   part: its size, its encoding, a document type, the address of a
@@ -181,9 +183,12 @@ The `add-language` skill walks through it.
 - `pptx.py` makes one chunk for each slide: the title, the shapes, the
   tables, the SmartArt, then the notes. It leaves out the slide number,
   the date, and the footer. It walks the shapes with `descend()` of
-  `_ooxml.py`, which reads any depth, and reads each text once.
+  `_ooxml.py`, which reads any depth, and reads each text once. A second
+  slide on one part gives nothing. It reads notes and a diagram that
+  slides share once, and gives each slide their text.
 - `xlsx.py` divides each sheet into blocks of rows under `limit`, each
-  under the name of the sheet and its first row. It shows the value Excel
+  under the name of the sheet and its first row. A second sheet on one
+  part gives nothing. It shows the value Excel
   stored. A workbook may show no more text than one part may hold. A
   row writes a cell for each column between the first and the last in use,
   so a column past `XFD` fails the file, and `Rendering.need()` counts the

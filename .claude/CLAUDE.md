@@ -397,13 +397,20 @@ something broke. This is that record, so a rule is never argued from taste.
   and a deck of 30,000 slides ran past 60 s, because each lookup of a part
   walked the entries. With the parts counted and found in one lookup:
   1.5 s and 411 MB, and 1.4 s and 99 MB. A Word part of 60 MB of
-  `<a b=""/>` packs to 123 KB, and its tree took 2.5 GB. Of the 607 Office
-  files of the Apache POI test data, none reads one part twice. The parts
-  read of one file hold at most 15 MB, and at most 32 times the file. The
-  largest tree has 0.9 million elements and attributes. Hence `Package`
-  and `MAX_NODES`. A deck of 149 KB lists one missing slide 3 million
+  `<a b=""/>` packs to 123 KB, and its tree took 2.5 GB. The parts
+  read of one file of the Apache POI test data hold at most 15 MB, and at
+  most 32 times the file. The largest tree has 0.9 million elements and
+  attributes. Hence `Package` and `MAX_NODES`. A deck of 149 KB lists one missing slide 3 million
   times, under a name of 10 MB, and each lookup read the name again. It ran
   past 60 s, and stops in 5.0 s with the length of each name counted.
+- The count of bytes does not bound the time of the parses. A workbook of
+  40 KB with 5,000 sheets on one part took 35.5 s, a deck of 23 KB with
+  4,000 slides on one part 29.1 s, and one slide of 2.4 KB with 4,000
+  frames on one diagram 23.1 s. With each part read once: 0.09, 0.02, and
+  0.42 s. Of 650 public Office files, none names a sheet, a slide, notes,
+  or a diagram twice. A program that copies a slide can leave its notes
+  or its diagram to both slides, so both keep that text. Hence
+  `Package.is_new()`, and the kept texts of `pptx.py`.
 - A Word file of 9.6 KB with a namespace address of 8 MB and 500 tags took
   more than 4 GB, because the XML parser writes the address into each
   different name. A part of 4 million different names took 2.2 GB. A

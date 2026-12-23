@@ -4,8 +4,10 @@ A package is a zip file of XML parts, joined by relationship parts. The
 Office parsers read it with the standard library.
 
 A zip entry can declare a false size, so a part is read only up to
-``MAX_PART_BYTES``. A small file can name one part thousands of times, so
-``Package`` counts what all its parts hold. No Office part declares a
+``MAX_PART_BYTES``. A small file can hold thousands of large parts, so
+``Package`` counts what all its parts hold. It can also name one part
+thousands of times, so a parser reads each part once for a file. It asks
+``Package.is_new()`` or ``Package.entry()`` first. No Office part declares a
 document type, and the entities of a document type are how a small file
 expands into a large one, so a part that declares one is refused. Expat
 also limits the expansion of entities.
@@ -120,6 +122,7 @@ class Package(zipfile.ZipFile):
         super().__init__(io.BytesIO(data))
         self._most = max(MAX_PACKAGE_BYTES, MAX_RATIO * len(data))
         self._read = 0
+        self._named: set[str | None] = set()
         self._folded: dict[str, str] = {}
         for entry in self.namelist():
             self._folded.setdefault(_fold(entry), entry)
@@ -148,13 +151,35 @@ class Package(zipfile.ZipFile):
         self._spend(min(name.file_size, MAX_PART_BYTES))
         return super().open(name, mode, pwd, force_zip64=force_zip64)
 
+    def entry(self, name: str) -> str | None:
+        """Return the entry that holds the part *name*, or None without one.
+
+        Every spelling of the name of one part gives the same entry.
+        """
+        self._spend(len(name))
+        try:
+            return self._info(name).filename
+        except KeyError:
+            return None
+
+    def is_new(self, name: str) -> bool:
+        """Return True when no earlier call named the part *name*.
+
+        A workbook names each sheet once, and a presentation each slide. A
+        second name of one adds no text, and its read takes as long as the
+        first. All the parts that the package lacks count as one part.
+        """
+        entry = self.entry(name)
+        new = entry not in self._named
+        self._named.add(entry)
+        return new
+
     def _spend(self, size: int) -> None:
         """Take *size* bytes, or raise ``ParseError`` past the limit."""
         self._read += size
         if self._read > self._most:
             raise ParseError(
-                f"The parts of the file hold more than {self._most} bytes together. "
-                "A part that the file names twice counts twice."
+                f"The parts of the file hold more than {self._most} bytes together."
             )
 
     def _info(self, name: str) -> zipfile.ZipInfo:
