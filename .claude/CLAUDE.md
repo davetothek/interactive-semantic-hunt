@@ -357,6 +357,15 @@ something broke. This is that record, so a rule is never argued from taste.
   one chunk with its name and its head. A YAML file of 1.1 KB whose aliases
   multiply, a C++ file of 20 MB in 400 namespaces, and a Python file of
   100,000 signs gave 0 chunks each, and give 1 each. Hence `PastBound`.
+- PyYAML makes an object for each value and each sign, about 14 us and
+  600 bytes a token. 4 MB of `[1,2],` took 61.87 s and 2,693 MB for one
+  chunk, and a GeoJSON file of 25.7 MB took 102 s and 4,070 MB. Stopped at
+  700,000 tokens: 4.23 s and 241 MB, and 5.44 s and 309 MB, the same one
+  chunk. A document just inside the bound takes 10.0 s and 453 MB. Of
+  1,979 YAML and JSON files of the public trees, the most tokens is
+  71,054. Hence `MAX_TOKENS`. 300 open keys above 4 MB of spaces took
+  39.0 s, because each key stepped back over the spaces, and take 2.12 s
+  with the answer kept for each end.
 - A docx file of 61 KB with a first row of 1 MB above 6,000 long rows, and
   a workbook of 99 KB of the same shape, each took more than 4 GB, because
   each piece of a table repeats the first row. With a bound, each stops

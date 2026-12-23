@@ -75,7 +75,8 @@ The `add-language` skill walks through it.
   fields.
   It converts no number, date, or flag, because only a text names a
   document. It counts what the aliases repeat before anything follows
-  them, and stops at `MAX_REPEATED` values.
+  them, and stops at `MAX_REPEATED` values. The first reading of a
+  document stops at `MAX_TOKENS`, so it runs before any other.
 - `_sections.py` holds the section walk that `markdown.py` and `asciidoc/`
   share. A section runs to the next heading. The symbol is the heading path. Skip
   fenced blocks. Each language passes its own fence: in Markdown only

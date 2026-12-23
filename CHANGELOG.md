@@ -285,6 +285,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - A large file of coordinates, such as GeoJSON, or source that nests too
   deep for its parser, is indexed as one chunk with the name of the file.
   ish says why.
+- A JSON or YAML file with very many short values no longer takes minutes
+  and gigabytes. Past 700,000 values and signs, ish indexes the file as
+  one chunk and says why. 4 MB of short lists took 62 s, and takes 4 s.
 - A large file of code whose definitions nest very deep no longer takes
   the memory of the machine. ish indexes it as one chunk and says why.
 - A file with thousands of definitions on one long line no longer takes

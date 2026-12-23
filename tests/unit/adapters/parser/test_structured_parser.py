@@ -1,10 +1,12 @@
 """Test the YAML and JSON parser."""
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from ish.adapters.parser import _structured
+from ish.adapters.parser._limits import CountLimited
 from ish.adapters.parser._structured import StructuredParser
 from ish.adapters.parser.json import json_parser as build_json
 from ish.adapters.parser.yaml import yaml_parser as build_yaml
@@ -511,3 +513,66 @@ class TestAliasesThatMultiply:
         second, third = chunks["spec > items > [1]"], chunks["spec > items > [2]"]
         assert second == "a: &a\n  x: one\n  y: two\n"
         assert second is third
+
+
+class TestADocumentOfManyShortValues:
+    """4 MB of short lists took 61 s and 2.7 GB for one chunk."""
+
+    @pytest.fixture(autouse=True)
+    def low(self, monkeypatch) -> None:
+        monkeypatch.setattr(_structured, "MAX_TOKENS", 1_000)
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            pytest.param("[" + "1," * 2_000 + "1]", id="numbers"),
+            pytest.param("[" + "[1,2]," * 1_000 + "1]", id="pairs"),
+            pytest.param("- 1\n" * 2_000, id="lines"),
+            pytest.param("[" + "{}," * 2_000 + "1]", id="empty"),
+            pytest.param("- &a 1\n" + "- *a\n" * 2_000, id="aliases"),
+        ],
+    )
+    def test_the_document_is_past_the_bound(self, yaml_parser, source: str) -> None:
+        with pytest.raises(PastBound, match="more than 1000 values and signs"):
+            yaml_parser.parse(YML, source)
+
+    def test_the_reader_stops_at_the_bound(self, yaml_parser) -> None:
+        """The end of the document does not parse, and no one reads it."""
+        with pytest.raises(PastBound):
+            yaml_parser.parse(YML, "[" + "1," * 2_000 + "}")
+
+    def test_it_is_one_chunk_with_its_name(self, json_parser, caplog) -> None:
+        limited = CountLimited(json_parser, limit=1_000, head=8_000)
+        (chunk,) = limited.parse(JSN, "[" + "1," * 5_000 + "1]")
+        assert (chunk.kind, chunk.symbol) == ("file", "data.json")
+        assert len(chunk.text) == 8_000
+        assert "values and signs" in caplog.text
+
+    def test_a_long_document_of_few_values_keeps_its_chunks(self, yaml_parser) -> None:
+        source = "".join(f"- name: n{n}\n  text: {'x ' * 999}\n" for n in range(9))
+        assert len(yaml_parser.parse(YML, source)) == 9
+
+    def test_each_document_gets_the_whole_bound(self, yaml_parser) -> None:
+        for _ in range(3):
+            assert len(yaml_parser.parse(YML, "- a: 1\n" * 100)) == 100
+
+
+class TestSpacesAfterTheLastValue:
+    """300 open keys above 4 MB of spaces took 39 s.
+
+    Each open key ends after the spaces, and each stepped back over them.
+    """
+
+    def test_the_spaces_are_read_once(self) -> None:
+        reads: list[int] = []
+
+        class Counted(str):
+            def __getitem__(self, at) -> str:
+                reads.append(at)
+                return super().__getitem__(at)
+
+        source = Counted("a:\n  b: 1\n" + " " * 50)
+        numbers = _structured._Numbers(source)
+        end = SimpleNamespace(index=len(source))
+        assert [numbers.last(end) for _ in range(5)] == [2] * 5
+        assert len(reads) == 51

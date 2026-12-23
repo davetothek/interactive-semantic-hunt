@@ -17,6 +17,10 @@ instead of being embedded as if it were prose.
 An alias names a value again, and nested aliases multiply it, so a
 kilobyte can stand for more values than a machine holds. Count what the
 aliases repeat before anything follows them.
+
+PyYAML makes an object for each value and each sign between two values.
+A long list of short numbers then takes 600 times the memory of its text.
+So stop at a number of them, and index such a document as one chunk.
 """
 
 import bisect
@@ -43,6 +47,12 @@ _TITLE_KEYS = ("title", "name", "description", "purpose")
 # YAML and JSON files of eight public trees, none repeats more than 5.
 MAX_REPEATED = 100_000
 
+# How many tokens PyYAML may read of one document. A token is a value, a
+# key, or a sign such as a comma. One token takes about 14 us and 600
+# bytes. The most tokens of 1,979 YAML and JSON files of the public trees
+# is 71,054, for 947,338 characters.
+MAX_TOKENS = 700_000
+
 
 class StructuredParser:
     """Emit one chunk per YAML or JSON document, or per part of a large one."""
@@ -62,7 +72,7 @@ class StructuredParser:
             return []
 
         try:
-            root = yaml.compose(source)
+            root = yaml.compose(source, Loader=_composer())
             repeated = _repeated(root)
             if repeated > MAX_REPEATED:
                 raise PastBound(
@@ -229,6 +239,9 @@ class _Numbers:
     def __init__(self, source: str) -> None:
         self._source = source
         self._breaks = [found.start() for found in re.finditer("\n", source)]
+        # The last line for each end, because every open node of a block
+        # ends at the same place, after the same indent.
+        self._lasts: dict[int, int] = {}
 
     def line(self, mark: Any) -> int:
         """Return the 0-based line of *mark*: the count of LF before it."""
@@ -242,10 +255,14 @@ class _Numbers:
         file with no final LF, ends on a character inside its line, and
         that line is the last one of the node.
         """
-        end = mark.index
-        while end > 0 and self._source[end - 1] in " \t":
-            end -= 1
-        return bisect.bisect_left(self._breaks, end - 1) + 1
+        known = self._lasts.get(mark.index)
+        if known is None:
+            end = mark.index
+            while end > 0 and self._source[end - 1] in " \t":
+                end -= 1
+            known = bisect.bisect_left(self._breaks, end - 1) + 1
+            self._lasts[mark.index] = known
+        return known
 
 
 def _span(node: Any, numbers: _Numbers) -> tuple[int, int]:
@@ -325,6 +342,22 @@ def _load(source: str) -> object:
         return loader.get_single_data()
     finally:
         loader.dispose()
+
+
+@functools.cache
+def _composer() -> Any:
+    """Return the loader of PyYAML that stops past `MAX_TOKENS`."""
+    import yaml
+
+    class Composer(yaml.Loader):
+        """Ask for the count each time that the parser takes a token."""
+
+        def get_token(self) -> Any:
+            if self.tokens_taken >= MAX_TOKENS:
+                raise PastBound(f"It holds more than {MAX_TOKENS} values and signs")
+            return super().get_token()
+
+    return Composer
 
 
 @functools.cache
