@@ -2,8 +2,8 @@
 
 The server decides how long an answer is, how far a pack expands, and
 how many files a tree names. Each limit bounds the memory and the time
-that one answer can take. A repository of several million files stays
-under each of them. An answer past a limit raises ``TooLarge``, and no
+that one answer can take. A repository of a million files stays under
+each of them. An answer past a limit raises ``TooLarge``, and no
 limit shortens a listing, because the index drops a file that a listing
 leaves out.
 """
@@ -28,11 +28,13 @@ REFS_BYTES = 16 * 1024 * 1024
 # objects, each with an address and a few headers.
 BATCH_BYTES = 4 * 1024 * 1024
 # The most entries of one listing. Folders can share one tree, so the size
-# of a pack does not bound them.
-TREE_ENTRIES = 5_000_000
-# The most characters in the paths of one listing. A deep tree repeats
-# the names of its folders in each path below them.
-PATH_CHARACTERS = 1024 * 1024 * 1024
+# of a pack does not bound them. A listing takes about 300 bytes for each
+# entry beside its path.
+TREE_ENTRIES = 2_000_000
+# The most bytes that the paths of one listing take in memory. A deep tree
+# repeats the names of its folders in each path below them. One character
+# outside the basic plane makes each character of its path take 4 bytes.
+PATH_BYTES = 256 * 1024 * 1024
 # The most folders one inside another. git stops at the same depth.
 TREE_DEPTH = 2048
 

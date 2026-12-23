@@ -1,6 +1,7 @@
 """Read the files of a commit from the tree objects of a pack."""
 
 import re
+import sys
 from collections.abc import Iterator, Mapping
 from functools import lru_cache
 
@@ -27,7 +28,7 @@ def read_tree(url: str, objects: Mapping[str, GitObject], top: str) -> dict[str,
     limit.
     """
     files: dict[str, str] = {}
-    count = characters = 0
+    count = size = 0
     # The folder that the loop reads, and each folder above it, each with
     # its path and the entries that are left.
     open_folders = [("", _entries(url, objects, top))]
@@ -36,16 +37,16 @@ def read_tree(url: str, objects: Mapping[str, GitObject], top: str) -> dict[str,
         for kind, name, oid in entries:
             path = prefix + name
             count += 1
-            characters += len(path)
+            size += sys.getsizeof(path)
             if count > limits.TREE_ENTRIES:
                 raise limits.TooLarge(
                     f"{url} sent a tree of more than {limits.TREE_ENTRIES} entries, "
                     f"the most that ish lists"
                 )
-            if characters > limits.PATH_CHARACTERS:
+            if size > limits.PATH_BYTES:
                 raise limits.TooLarge(
-                    f"{url} sent a tree whose paths hold more than "
-                    f"{limits.PATH_CHARACTERS} characters, the most that ish lists"
+                    f"{url} sent a tree whose paths take more than "
+                    f"{limits.megabytes(limits.PATH_BYTES)}, the most that ish lists"
                 )
             if kind == _FOLDER:
                 if len(open_folders) > limits.TREE_DEPTH:

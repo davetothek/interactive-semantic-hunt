@@ -1,12 +1,15 @@
 """Test the reader of the trees of a commit."""
 
 import contextlib
+import sys
+import tracemalloc
 
 import pytest
 
 from ish.adapters.file_source.git import _limits as limits
 from ish.adapters.file_source.git._pack import BLOB, TREE, GitObject, object_id
 from ish.adapters.file_source.git._tree import read_tree
+from ish.adapters.file_source.git.source import stamp_of
 from ish.application.ports.file_source import FileSourceError
 from tests.unit.adapters.file_source.mutations import mutations
 
@@ -181,8 +184,42 @@ class TestATreePastALimit:
             read_tree(URL, trees.objects, top)
 
     def test_long_paths_stop_at_the_limit(self, monkeypatch) -> None:
-        monkeypatch.setattr(limits, "PATH_CHARACTERS", 100)
+        monkeypatch.setattr(limits, "PATH_BYTES", 2**20)
         trees = Trees()
-        top = trees.add((FILE, "a" * 60, BLOB_ID), (FILE, "b" * 60, BLOB_ID))
-        with pytest.raises(limits.TooLarge, match="hold more than 100 characters"):
+        name = "a" * 2**19
+        top = trees.add((FILE, name, BLOB_ID), (FILE, f"b{name}", BLOB_ID))
+        with pytest.raises(limits.TooLarge, match="whose paths take more than 1 MB"):
             read_tree(URL, trees.objects, top)
+
+    def test_a_path_counts_as_the_bytes_it_takes(self, monkeypatch) -> None:
+        """A count of characters gave such a listing four times the memory."""
+        monkeypatch.setattr(limits, "PATH_BYTES", 2**20)
+        trees = Trees()
+        plain = trees.add((FILE, "a" * 2**19, BLOB_ID))
+        assert len(read_tree(URL, trees.objects, plain)) == 1
+        wide = trees.add((FILE, "\U0001f600" + "a" * 2**19, BLOB_ID))
+        with pytest.raises(limits.TooLarge, match="whose paths take more than 1 MB"):
+            read_tree(URL, trees.objects, wide)
+
+    def test_a_small_answer_makes_no_listing_of_a_gigabyte(self) -> None:
+        """One folder that a tree names many times made a listing of gigabytes.
+
+        A listing keeps each path once, and an id and a stamp for it.
+        ``TREE_ENTRIES`` bounds what they take beside the path.
+        """
+        beside_the_path = 300
+        most = limits.TREE_ENTRIES * beside_the_path + limits.PATH_BYTES
+        assert most < 2**30
+        trees = Trees()
+        shared = trees.add(*((FILE, f"{n:04}.md", BLOB_ID) for n in range(2000)))
+        top = trees.add(*((FOLDER, f"{n:04}", shared) for n in range(10)))
+        tracemalloc.start()
+        try:
+            files = read_tree(URL, trees.objects, top)
+            stamps = {path: stamp_of(oid) for path, oid in files.items()}
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        assert len(stamps) == 20_000
+        size = sys.getsizeof("0000/0000.md")
+        assert peak < 20_000 * (beside_the_path + size)
