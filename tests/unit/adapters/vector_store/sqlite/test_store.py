@@ -736,8 +736,8 @@ class TestHybridSearch:
 class TestARepeatedWordHasABoundedCost:
     """A log that a person pastes repeats one name hundreds of times.
 
-    ``bm25()`` takes a time that grows with the square of the words that
-    match many rows, so a query keeps at most eight of each word.
+    Each repeat raises the weight of its word and adds to the work of
+    ``bm25()``, so a query keeps at most eight of each word.
     """
 
     def test_a_word_counts_eight_times_at_most(self) -> None:

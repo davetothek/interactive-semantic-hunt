@@ -36,6 +36,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - A search with a narrow `under:` or `label:` filter answers faster on a
   large index, also when no file passes the filter. The results and their
   order stay the same.
+- A search for a long text with many names is faster, on a large index
+  many times faster. The results stay the same, and on some processors two
+  results with nearly equal scores can trade places.
 - A newer Tree-sitter finds other chunks in a few C and C++ files that are
   full of macros. The next refresh reads every file again, and embeds only
   a chunk whose text changed.
@@ -151,9 +154,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   every other user waited. A search over HTTP now takes a `limit` of at
   most 5000, a `query` of at most 32000 characters, and an `under` of at
   most 4000. The error of a call past a bound says what is too long and
-  what the most is, and `ish remote` shows it. A query within the bound
-  that holds many names, or a very long one, can still take half a minute
-  or more. A server on stdio has none of these bounds.
+  what the most is, and `ish remote` shows it. A few long queries within
+  the bound can still take half a minute or more. A server on stdio has
+  none of these bounds.
 - A server kept an index open for each directory that a call named, until
   it could open no more files. It now keeps at most 16, and opens a
   closed one again when a call names it.

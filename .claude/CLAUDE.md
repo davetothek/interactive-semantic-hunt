@@ -1350,8 +1350,8 @@ Profiled against a real 7,834-chunk index across three federated indexes:
   an `ish-serve`, 0.01 s in 4 minutes. With a watch that waits for a
   call after a round with no call, 0.55 to 0.77 s, the one round after
   the last call. Hence a watch that follows the calls.
-- The lexical half of a search joins each word of a query with OR, and
-  its time grows with the square of the words that match many rows. On a
+- One FTS5 expression that joins each word of a query with OR takes a
+  time that grows with the square of the words that match many rows. On a
   copy of this repository, 13,352 chunks, one run each: 1,000 characters
   of short words took 0.18 s, 4,000 took 1.9 s, 8,000 took 7.2 s, and
   16,000 took 28 s. 8,000 characters of real code took 20 ms. FTS5 scores
@@ -1365,7 +1365,7 @@ Profiled against a real 7,834-chunk index across three federated indexes:
   names that match many chunks, took 3.7 s at 4,000 characters, 30.8 s
   at 16,000, and 114 s at 32,000. Hence 32,000, the least that holds a
   log of a few hundred lines. The next item bounds a name that repeats,
-  and the worst case stays open.
+  and the item after it cuts the time of a long query of many names.
 - A pasted log repeats one name hundreds of times, and each repeat was
   one more word for BM25. On an index of this repository, 15,434 chunks,
   warm, the lexical half for one word that matches 9,787 of them took
@@ -1378,9 +1378,41 @@ Profiled against a real 7,834-chunk index across three federated indexes:
   10 against 55. For 7 of the 11 the ten results were the same, and the
   others kept 6 to 9 of them. The 20 queries of the benchmark repeat no
   word more than twice, and each gives the same expression as before.
-  Hence `MAX_REPEATS`. A query of many names stays slow. The slowest
-  found within 32,000 characters took 26.5 s on 14,745 chunks and 34.6 s
-  on 50,035, one run each, and other searches of that store wait for it.
+  Hence `MAX_REPEATS`.
+- BM25 adds the scores of the words of a query. One search for each stem,
+  with the scores added in the order of the query, gives the order and the
+  scores of one expression, apart from rounding. The lexical half for a
+  long query of many names, warm, median of 5, one run for a time over 5 s:
+
+  | chunks | 4,000 characters | 32,000 characters |
+  |---|---|---|
+  | 12,608 | 422 ms → 22 ms | 3.02 s → 0.05 s |
+  | 32,006 | 1,089 ms → 55 ms | 8.37 s → 0.12 s |
+  | 53,744 | 1,509 ms → 79 ms | 12.3 s → 0.15 s |
+  | 70,000 | 932 ms → 48 ms | 13.5 s → 0.21 s |
+
+  32,000 characters of the names of the index of 32,006 chunks took
+  0.29 s against 2.78. A short query is faster in one expression, which
+  sorts inside SQLite and reads the first rows alone. On that index, 32
+  common words took 40 ms of CPU in one expression and 54 one stem at a
+  time. 64 words that repeat took 43 and 16, and 64 less common words 37
+  and 27. Hence `JOINED_WORDS` of 64. The cost is a query of more than 64
+  of the most common words, each once. On the first three indexes, 65 of
+  them took 1.3 to 1.5 times as long one stem at a time, 105 ms against 69
+  on 32,006 chunks. The two forms met between 160 and 256 words. With a
+  filter that rejects each chunk, 65 words took 1.4 to 1.5 times as long,
+  and the two forms met between 256 and 400. The worst case seen took
+  115 ms against 71. A few long queries still take tens of seconds, the
+  same as in one expression.
+- The scores of the two forms are the same to the last bit only where the
+  compiler of SQLite fuses no multiplication with an addition. On the
+  SQLite of this machine, 110,716 comparisons of an order and 42,181 of a
+  score found no difference. On a local x86 build with `-mfma`, the bits of
+  a score differed in 300 of 400 queries, by at most 8.5e-14. The full
+  order differed in 30, the first 200 results in 1, and the first 20 in
+  none. Only chunks with scores equal apart from rounding traded places.
+  An arm64 build can do the same, and no run tested one. Hence the probe
+  `adds_exactly()` in the tests of a long query.
 - On the same chunks, a `limit` of 1,000 took 83 ms as `grep` lines and
   303 ms as `text`, and 5,000 took 381 ms and 1.44 s. With a name in the
   query, 8,000 took 716 ms, and 8,200 failed: the fusion reads four times

@@ -28,8 +28,8 @@ READ_TOOLS = (
 
 # The longest query that a source takes, in characters. A person pastes a
 # log into a question, so it holds one of a few hundred lines. The source
-# serves every user from one index, and the lexical half of a search
-# takes a time that grows with the square of the names in the query.
+# serves every user from one index, and the time of the lexical half of a
+# search grows with the length of the query.
 MAX_QUERY_CHARS = 32_000
 
 

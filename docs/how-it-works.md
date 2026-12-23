@@ -140,11 +140,21 @@ parse_query filters   →   "parse_query" OR "filters"
 ```
 
 A word counts at most 8 times in one query. Spellings that differ only in
-case or in the number of underscores are one word. A pasted log can repeat
-one name hundreds of times, and each repeat makes the search slower.
+case or in the number of underscores are one word. Each repeat raises the
+weight of its word, and a pasted log can repeat one name hundreds of times.
 
 FTS5 orders the hits by BM25. A hit in `symbol` weighs twice as much as a
-hit in `terms`.
+hit in `terms`. The score of a chunk is the sum of the scores of the words
+that it holds. For a query of more than 64 names, ish asks FTS5 for one word
+stem at a time and adds the scores in the order of the query. This count
+takes each name at most 8 times, and `parse_query` is one name. Most long
+queries of many names take less time that way.
+
+The scores are the same as with one expression, apart from rounding. The
+compiler of SQLite can fuse the multiplication and the addition of a score,
+which leaves out one rounding. On such a build, two chunks with nearly
+equal scores can trade places. On any other build, the scores are the same
+to the last bit.
 
 ### The gate
 

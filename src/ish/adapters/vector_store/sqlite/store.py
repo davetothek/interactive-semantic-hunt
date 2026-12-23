@@ -31,6 +31,7 @@ single connection safe to share.
 
 import array
 import contextlib
+import itertools
 import json
 import logging
 import math
@@ -41,7 +42,7 @@ import stat
 import threading
 import time
 from collections import Counter
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Generator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -59,6 +60,7 @@ from ish.adapters.vector_store.sqlite._schema import (
     SCHEMA,
     SCHEMA_VERSION,
     SHARED_META_SCHEMA,
+    TOKENIZER,
     VECTORS_NAMED_FROM,
     VECTORS_SCHEMA,
     VECTORS_VERSION,
@@ -88,6 +90,10 @@ DETAIL_BATCH = 64
 # SQLite limits the variables of a statement.
 FILE_BATCH = 500
 
+# Read at most this many chunks in one statement of the lexical half, for
+# the same reason.
+ROW_BATCH = 500
+
 # How long after its last write a store waits before it writes the
 # matrix file on a cache miss. An index run commits every few seconds,
 # and a 100 MB file behind each commit would slow the picker searching
@@ -101,11 +107,18 @@ OTHERS = stat.S_IRWXG | stat.S_IRWXO
 
 _WORD_RE = re.compile(r"[A-Za-z0-9_]+")
 
-# Search for a word of a query at most this many times. bm25() takes a
-# time that grows with the square of the words that match many rows, and
-# a log that a person pastes repeats one name hundreds of times. Each
-# repeat also raises the weight of its word, so this keeps more than one.
+# Count a word of a query at most this many times. Each repeat raises the
+# weight of its word, so this keeps more than one. A log that a person
+# pastes repeats one name hundreds of times, and this bounds the weight of
+# that name against the other words.
 MAX_REPEATS = 8
+
+# Ask FTS5 for a query of at most this many words in one expression, which
+# sorts the matches inside SQLite and reads the first rows alone. The time
+# of one expression grows with the square of its words, so score a longer
+# query one stem at a time. Both give the same order, but for chunks whose
+# scores differ by rounding alone. ``_bm25`` says when.
+JOINED_WORDS = 64
 
 
 def _pack(vector: Sequence[float]) -> bytes:
@@ -123,14 +136,13 @@ def _unpack(blob: bytes) -> array.array:
     return values
 
 
-def _fts_query(text: str) -> str:
-    """Turn user text into a safe FTS5 match expression.
+def _phrases(text: str) -> list[str]:
+    """Return each word of user text as a safe FTS5 phrase, in order.
 
-    Quote every word and join them with OR, so punctuation in the query
-    cannot be read as FTS5 syntax and any single word can still match.
-    Keep the first ``MAX_REPEATS`` of each word. FTS5 ignores the case of
-    a word and reads underscores as a space, so spellings that differ only
-    in those share one count.
+    Quote every word, so punctuation in the query cannot be read as FTS5
+    syntax. Keep the first ``MAX_REPEATS`` of each word. FTS5 ignores the
+    case of a word and reads underscores as a space, so spellings that
+    differ only in those share one count.
     """
     counts: Counter[str] = Counter()
     kept = []
@@ -139,7 +151,37 @@ def _fts_query(text: str) -> str:
         counts[phrase] += 1
         if counts[phrase] <= MAX_REPEATS:
             kept.append(f'"{word}"')
-    return " OR ".join(kept)
+    return kept
+
+
+def _fts_query(text: str) -> str:
+    """Turn user text into one FTS5 match expression.
+
+    Join the phrases with OR, so any single word can match.
+    """
+    return " OR ".join(_phrases(text))
+
+
+def _stems(phrases: Sequence[str]) -> list[tuple[str, ...]]:
+    """Return the stems that the lexical index reads in each of *phrases*.
+
+    Ask the tokenizer of the index. Phrases with the same stems match the
+    same chunks with the same scores. A phrase of underscores alone has no
+    stem.
+    """
+    numbers = {phrase: number for number, phrase in enumerate(dict.fromkeys(phrases))}
+    found: list[list[str]] = [[] for _ in numbers]
+    with contextlib.closing(sqlite3.connect(":memory:")) as db:
+        db.execute(
+            f"CREATE VIRTUAL TABLE words USING fts5(word, tokenize='{TOKENIZER}')"
+        )
+        db.execute("CREATE VIRTUAL TABLE stems USING fts5vocab(words, instance)")
+        db.executemany("INSERT INTO words (word, rowid) VALUES (?, ?)", numbers.items())
+        for number, stem in db.execute(
+            "SELECT doc, term FROM stems ORDER BY doc, offset"
+        ):
+            found[number].append(stem)
+    return [tuple(found[numbers[phrase]]) for phrase in phrases]
 
 
 BUSY_SECONDS = 2.0
@@ -997,30 +1039,31 @@ class SqliteVectorStore:
         self, query_text: str, limit: int, keep: ResultFilter = None
     ) -> list[Chunk]:
         """Return the *limit* chunks *keep* allows, best BM25 match first."""
-        match = _fts_query(query_text)
-        if not match:
+        if not _fts_query(query_text) or limit <= 0:
             return []
 
         in_view = file_test(keep)
         answers: dict[str, bool] = {}
         kept: list[Chunk] = []
-        try:
-            with self._lock:
-                cursor = self._db.execute(
-                    "SELECT c.path, c.kind, c.language, c.symbol, "
-                    "       c.start_line, c.end_line, c.place "
-                    "FROM chunks_fts f JOIN chunks c ON c.id = f.rowid "
-                    "WHERE chunks_fts MATCH ? "
-                    "ORDER BY bm25(chunks_fts, 2.0, 1.0)",
-                    (match,),
-                )
-                # Read in pages and stop at the limit, so a filter that
-                # rejects most rows still finds a full page behind them.
-                while len(kept) < limit:
-                    rows = cursor.fetchmany(max(limit, DETAIL_BATCH))
-                    if not rows:
-                        break
-                    for row in rows:
+        with self._lock:
+            # Another process can commit between two statements, and a
+            # transaction gives every read one state of the index. One that
+            # is open already does too, and its owner ends it. Under WAL the
+            # open read blocks no writer, and no writer blocks it.
+            begins = not self._db.in_transaction
+            # An interrupt can arrive as BEGIN returns, or as a context
+            # manager starts or ends. So begin inside the try, and close the
+            # pages and end the transaction in a finally, with no manager.
+            try:
+                if begins:
+                    self._db.execute("BEGIN")
+                # Close the pages before the transaction ends. A statement
+                # that is still open holds the state past its end.
+                pages = self._best_first(query_text, max(limit, DETAIL_BATCH))
+                try:
+                    # Read in pages and stop at the limit, so a filter that
+                    # rejects most rows still finds a full page behind them.
+                    for row in itertools.chain.from_iterable(pages):
                         if in_view is not None:
                             name = str(row[0])
                             if name not in answers:
@@ -1032,12 +1075,100 @@ class SqliteVectorStore:
                             kept.append(chunk)
                             if len(kept) == limit:
                                 break
-        except sqlite3.OperationalError as exc:
-            # A malformed match expression must not fail the whole query.
-            log.debug("Lexical search skipped: %s", exc)
-            return []
+                finally:
+                    pages.close()
+            except sqlite3.OperationalError as exc:
+                # A damaged lexical index must not fail the whole query.
+                log.debug("Lexical search skipped: %s", exc)
+                return []
+            finally:
+                if begins:
+                    self._db.rollback()
 
         return kept
+
+    def _best_first(self, text: str, size: int) -> Generator[Sequence[Sequence[Any]]]:
+        """Read the chunks that hold a word of *text*, best first, in pages.
+
+        Give the columns that ``_to_chunk`` reads, for at most *size* chunks
+        a page. Order the chunks by BM25, and chunks of one score by their
+        ids. Call this inside one transaction.
+        """
+        phrases = _phrases(text)
+        if len(phrases) <= JOINED_WORDS:
+            found = self._db.execute(
+                "SELECT c.path, c.kind, c.language, c.symbol, "
+                "       c.start_line, c.end_line, c.place "
+                "FROM chunks_fts f JOIN chunks c ON c.id = f.rowid "
+                "WHERE chunks_fts MATCH ? "
+                "ORDER BY bm25(chunks_fts, 2.0, 1.0)",
+                (_fts_query(text),),
+            )
+            try:
+                while rows := found.fetchmany(size):
+                    yield rows
+            finally:
+                found.close()
+            return
+
+        identifiers, scores = self._bm25(phrases)
+        # The ids rise, and a stable sort keeps their order in a tie.
+        order = identifiers[scores.argsort(kind="stable")].tolist()
+        size = min(size, ROW_BATCH)
+        for start in range(0, len(order), size):
+            yield [row[1:] for row in self._rows(order[start : start + size])]
+
+    def _bm25(self, phrases: Sequence[str]) -> tuple[Any, Any]:
+        """Return the ids of the chunks that hold a phrase, and their scores.
+
+        The ids rise. The lowest score is the best match. Each score is
+        the one of all *phrases* joined with OR.
+
+        BM25 adds the scores of the phrases. Ask for one phrase at a time,
+        once for each different stem, and add the scores in the order of
+        the query, because the last bits of a sum depend on the order. The
+        memory follows the matches of the stems, not the length of the
+        query.
+
+        The sum is the same to the last bit, unless the compiler of SQLite
+        fused the multiplication and the addition of a term. That leaves out
+        one rounding, so chunks with nearly equal scores can trade places.
+        """
+        import numpy
+
+        named = [
+            (stem, phrase)
+            for stem, phrase in zip(_stems(phrases), phrases, strict=True)
+            if stem
+        ]
+        hits: dict[tuple[str, ...], Any] = {}
+        for stem, phrase in named:
+            if stem not in hits:
+                hits[stem] = numpy.fromiter(
+                    self._db.execute(
+                        "SELECT rowid, bm25(chunks_fts, 2.0, 1.0) "
+                        "FROM chunks_fts WHERE chunks_fts MATCH ?",
+                        (phrase,),
+                    ),
+                    dtype=[("id", "int64"), ("score", "float64")],
+                )
+
+        # The ids of an index can lie far apart, so size no array by an id.
+        # Give each chunk that matched a position. The empty array stands
+        # for a query with no stem.
+        identifiers = numpy.unique(
+            numpy.concatenate(
+                [numpy.empty(0, "int64"), *(found["id"] for found in hits.values())]
+            )
+        )
+        positions = {
+            stem: numpy.searchsorted(identifiers, found["id"])
+            for stem, found in hits.items()
+        }
+        scores = numpy.zeros(len(identifiers))
+        for stem, _phrase in named:
+            scores[positions[stem]] += hits[stem]["score"]
+        return identifiers, scores
 
     def _semantic(
         self, query_vector: Sequence[float], top: int, keep: ResultFilter = None
@@ -1251,6 +1382,17 @@ class SqliteVectorStore:
         """Read the chunks behind the rows at positions *best*, in that order."""
         order = [int(identifiers[index]) for index in best]
         found = {int(identifiers[index]): float(scores[index]) for index in best}
+        return [
+            Match(self._to_chunk(row), found[int(key)])
+            for key, *row in self._rows(order)
+        ]
+
+    def _rows(self, order: Sequence[int]) -> list[tuple[Any, ...]]:
+        """Read the row of each chunk that *order* names by id, in that order.
+
+        The id comes first, then the columns that ``_to_chunk`` reads. An id
+        that no chunk has gives no row.
+        """
         marks = ",".join("?" * len(order))
         with self._lock:
             rows = self._db.execute(
@@ -1258,6 +1400,5 @@ class SqliteVectorStore:
                 f"place FROM chunks WHERE id IN ({marks})",  # noqa: S608
                 order,
             ).fetchall()
-
-        by_id = {int(row[0]): self._to_chunk(row[1:]) for row in rows}
-        return [Match(by_id[key], found[key]) for key in order if key in by_id]
+        by_id = {int(row[0]): row for row in rows}
+        return [by_id[key] for key in order if key in by_id]

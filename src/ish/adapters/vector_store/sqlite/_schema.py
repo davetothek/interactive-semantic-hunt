@@ -36,7 +36,12 @@ def shared_name(digest: str, version: str = "") -> str:
     return f"{SHARED_PREFIX}v{version}-{digest}.db"
 
 
-SCHEMA = """
+# How the lexical index divides a name into words and stems each word. A
+# search reads its query with the same tokenizer. This text is part of
+# SCHEMA, so a change of it is a change of the tables.
+TOKENIZER = "porter unicode61"
+
+SCHEMA = f"""
 CREATE TABLE meta (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -76,7 +81,7 @@ CREATE VIRTUAL TABLE chunks_fts USING fts5(
     symbol, terms,
     content='chunks',
     content_rowid='id',
-    tokenize='porter unicode61'
+    tokenize='{TOKENIZER}'
 );
 
 CREATE TRIGGER chunks_fts_insert AFTER INSERT ON chunks BEGIN
