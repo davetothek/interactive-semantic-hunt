@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="https://raw.githubusercontent.com/davetothek/interactive-semantic-hunt/main/contrib/vscode/icon.png" alt="The ish icon: a magnifying glass over a tree of linked nodes" width="128">
+</p>
+
 # ish — Interactive Semantic Hunt
 
 Semantic search for code, inspired by `fzf`. Point `ish` at a directory. It parses
