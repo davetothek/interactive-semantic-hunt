@@ -16,6 +16,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from ish.domain.address import words_of
+
 OPTION = "sources"
 SEPARATOR = "="
 
@@ -96,21 +98,24 @@ def parse_sources(entries: Sequence[str]) -> tuple[NamedSource, ...]:
     the option for an entry with no name, a name that cannot name a
     directory, a name used twice, a source inside another source, a
     value that is neither a URL nor a whole path, a path with a
-    revision or a link, or a label that is not one word.
+    revision or a link, or a label that is not one word. The error shows
+    no password of a URL, wherever the entry holds that URL.
     """
     parsed: list[NamedSource] = []
     for entry in entries:
         fields = [part.strip() for part in entry.split(SEPARATOR, 3)]
         named, where, revision, link = [*fields, "", "", ""][:4]
         name, _colon, listed = named.partition(LABELS)
-        labels = _labels(name, listed)
-        if not _NAME.fullmatch(name):
+        # A URL with no name before it reads as a name and its labels.
+        if "://" in named or not _NAME.fullmatch(name):
             raise ValueError(
-                f"The {OPTION!r} option has an entry with no usable name: {entry!r}. "
+                f"The {OPTION!r} option has an entry with no usable name: "
+                f"{words_of(entry)!r}. "
                 f"A name holds letters, digits, '_', '.', and '-', and '/' puts "
                 f"the source in a folder. Write it as 'NAME{SEPARATOR}URL', "
                 f"'NAME{SEPARATOR}URL{SEPARATOR}REVISION', or 'NAME{SEPARATOR}PATH'."
             )
+        labels = _labels(name, listed)
         url = where if _scheme(where) else ""
         path = "" if url else _directory(name, where)
         if path and (revision or link):
@@ -136,16 +141,15 @@ def parse_sources(entries: Sequence[str]) -> tuple[NamedSource, ...]:
 def _labels(name: str, listed: str) -> tuple[str, ...]:
     """Return each label of *listed*, a list joined by commas, once.
 
-    Raise ``ValueError`` for a label that is not one word.
+    Raise ``ValueError`` for a label that is not one word. The error does
+    not show it, because it can be a part of a URL with a password.
     """
     labels = [label.strip() for label in listed.split(",") if label.strip()]
-    for label in labels:
-        if not _LABEL.fullmatch(label):
-            raise ValueError(
-                f"The {OPTION!r} option entry {name!r} has a label that is not "
-                f"one word: {label!r}. A label holds letters, digits, '_', "
-                f"'.', and '-'."
-            )
+    if not all(_LABEL.fullmatch(label) for label in labels):
+        raise ValueError(
+            f"The {OPTION!r} option entry {name!r} has a label that is not one "
+            f"word. A label holds letters, digits, '_', '.', and '-'."
+        )
     return tuple(dict.fromkeys(labels))
 
 
@@ -154,12 +158,13 @@ def _directory(name: str, where: str) -> str:
 
     Raise ``ValueError`` for a value that is neither a URL nor a whole
     path. A relative path would name a place that moves with the
-    directory each command starts in.
+    directory each command starts in. The error does not show the value,
+    because a URL with no scheme can hold a password too.
     """
     if where.startswith(("/", "~")):
         return str(Path(where).expanduser())
     raise ValueError(
         f"The {OPTION!r} option entry {name!r} has no URL with a scheme, "
         f"such as https:// or svn://, and no whole path that starts with "
-        f"'/' or '~': {where!r}."
+        f"'/' or '~'."
     )

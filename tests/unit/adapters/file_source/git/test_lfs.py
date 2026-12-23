@@ -5,6 +5,7 @@ import json
 
 import pytest
 
+from ish.adapters.file_source.git import _limits as limits
 from ish.adapters.file_source.git._lfs import Pointer, download, pointer_of
 from ish.application.ports.file_source import FileSourceError
 
@@ -49,16 +50,16 @@ class Answers:
     def __init__(self, *answers: bytes | Exception) -> None:
         self.pending = list(answers)
         self.sent: list[tuple[str, bytes | None, dict[str, str]]] = []
-        self.limits: list[int | None] = []
+        self.limits: list[int] = []
 
-    def __call__(
-        self, url: str, body: bytes | None, headers, limit: int | None
-    ) -> bytes:
+    def __call__(self, url: str, body: bytes | None, headers, limit: int) -> bytes:
         self.sent.append((url, body, dict(headers)))
         self.limits.append(limit)
         answer = self.pending.pop(0)
         if isinstance(answer, Exception):
             raise answer
+        if len(answer) > limit:
+            raise limits.TooLarge(f"{url} sent more than {limits.megabytes(limit)}")
         return answer
 
 
@@ -80,7 +81,16 @@ class TestDownload:
         )
         assert download(URL, [POINTER], send) == ({OID: CONTENT}, {})
         assert send.sent[1] == (href, None, {"X-Ticket": "t"})
-        assert send.limits == [None, len(CONTENT) + 1]
+        assert send.limits == [limits.BATCH_BYTES, len(CONTENT)]
+
+    def test_a_batch_answer_past_its_limit_fails(self, monkeypatch) -> None:
+        """The answer had no limit, so a server filled the memory with it."""
+        monkeypatch.setattr(limits, "BATCH_BYTES", 2**20)
+        send = Answers(b" " * (2**20 + 1))
+        assert download(URL, [POINTER], send) == (
+            {},
+            {OID: f"{URL}/info/lfs/objects/batch sent more than 1 MB"},
+        )
 
     def test_the_batch_api_sits_under_the_dot_git_address(self) -> None:
         send = Answers(batch(entry(href="https://media.example.com/o")), CONTENT)
@@ -109,6 +119,28 @@ class TestDownload:
         assert download(URL, [POINTER], send) == (
             {},
             {OID: "https://media.example.com/o answered 403 Forbidden"},
+        )
+
+    @pytest.mark.parametrize(
+        ("error", "said"),
+        [
+            (
+                {"code": 403, "message": "no \x1b[2J at https://u:pw@a.invalid/o"},
+                "403 no \N{REPLACEMENT CHARACTER}[2J at https://a.invalid/o",
+            ),
+            ({"code": "\x1b", "message": ["x"]}, "no reason given"),
+            ({"message": "Gone"}, "Gone"),
+            ({}, "no reason given"),
+        ],
+        ids=["control-character", "other-types", "no-code", "empty"],
+    )
+    def test_the_words_of_the_server_are_safe_to_show(self, error, said) -> None:
+        """A reason quoted each value of the answer as it came."""
+        answer = batch({"oid": OID, "error": error})
+        signed = URL.replace("https://", "https://user:secret@")
+        assert download(signed, [POINTER], Answers(answer)) == (
+            {},
+            {OID: f"{URL} cannot send the object: {said}"},
         )
 
     @pytest.mark.parametrize(

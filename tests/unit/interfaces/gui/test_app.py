@@ -4048,6 +4048,59 @@ class TestDefaults:
 
 
 class TestRun:
+    @pytest.fixture(autouse=True)
+    def _served(self, monkeypatch) -> None:
+        """Give each start the app of a new process."""
+        from nicegui import app as served
+
+        monkeypatch.setattr(served, "user_middleware", [])
+        monkeypatch.setattr(served, "middleware_stack", None)
+
+    def test_the_server_refuses_the_page_of_another_site(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """Another page in the browser could read the window and click in it."""
+        from nicegui import app as served
+        from nicegui import native
+
+        monkeypatch.setattr(app.ui, "run", lambda root, **kw: None)
+        monkeypatch.setattr(native, "find_open_port", lambda: 8123)
+        app.run(FakeSession(), config_path=tmp_path / "c.toml", native=False)
+        socket = "/_nicegui_ws/socket.io/"
+
+        async def status(path: str, host: str, site: str = "none") -> int:
+            sent: list[Any] = []
+
+            async def send(message: Any) -> None:
+                sent.append(message)
+
+            async def receive() -> dict:
+                return {"type": "http.request", "body": b"", "more_body": False}
+
+            scope = {
+                "type": "http",
+                "method": "GET",
+                "path": path,
+                "raw_path": path.encode(),
+                "root_path": "",
+                "query_string": b"EIO=4&transport=polling",
+                "headers": [
+                    (b"host", host.encode()),
+                    (b"sec-fetch-site", site.encode()),
+                ],
+                "server": ("127.0.0.1", 8123),
+                "client": ("127.0.0.1", 50000),
+                "scheme": "http",
+                "http_version": "1.1",
+            }
+            await served(scope, receive, send)
+            return sent[0]["status"]
+
+        assert asyncio.run(status(socket, "127.0.0.1:8123")) == 200
+        assert asyncio.run(status(socket, "other.example:8123")) == 403
+        assert asyncio.run(status("/", "other.example:8123")) == 403
+        assert asyncio.run(status("/", "127.0.0.1:8123", "cross-site")) == 403
+
     def test_the_window_listens_on_the_loopback_address(
         self, tmp_path: Path, monkeypatch
     ) -> None:

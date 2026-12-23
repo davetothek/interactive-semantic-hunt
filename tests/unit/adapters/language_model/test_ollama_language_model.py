@@ -3,10 +3,10 @@
 import io
 import json
 import urllib.error
-import urllib.request
 
 import pytest
 
+from ish.adapters import _http
 from ish.adapters.language_model import LANGUAGE_MODELS, _grounded
 from ish.adapters.language_model._prompts import load as load_prompts
 from ish.adapters.language_model.ollama import OllamaLanguageModel
@@ -72,7 +72,7 @@ class Recorder:
 @pytest.fixture()
 def recorder(monkeypatch) -> Recorder:
     rec = Recorder()
-    monkeypatch.setattr(urllib.request, "urlopen", rec)
+    monkeypatch.setattr(_http, "open_request", rec)
     monkeypatch.delenv("OLLAMA_HOST", raising=False)
     return rec
 

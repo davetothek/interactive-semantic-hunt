@@ -4,7 +4,6 @@ import io
 import subprocess
 import sys
 import urllib.error
-import urllib.request
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -13,6 +12,7 @@ from unittest.mock import MagicMock, call
 import pytest
 
 from ish import bootstrap
+from ish.adapters import _http
 from ish.adapters.parser import PARSERS
 from ish.application import stored
 from ish.application.files import Confined, Files, Within, includes_within
@@ -739,7 +739,7 @@ class TestAModelThatATreeNames:
             missing = io.BytesIO(b'{"error":"model not found"}')
             raise urllib.error.HTTPError("u", 404, "Not Found", {}, missing)
 
-        monkeypatch.setattr(urllib.request, "urlopen", daemon)
+        monkeypatch.setattr(_http, "open_request", daemon)
         (tmp_path / "ish.toml").write_text('model = "host.example.com/name"\n')
         settings = load_settings(start=tmp_path, environ={})
         with pytest.raises(RuntimeError, match="'ollama pull host.example.com/name'"):
@@ -2670,6 +2670,81 @@ class TestTreesOnAServer:
             refreshed = bootstrap.refresh_indexes(self.settings(), project, create=True)
         assert refreshed == [project]
         assert f"Cannot refresh {server.url}" in caplog.text
+
+    @pytest.fixture()
+    def repository(self, tmp_path: Path):
+        from tests.unit.adapters.file_source.git.local_server import Repository
+
+        made = Repository(tmp_path / "repository")
+        made.write("docs/spec.py", "def watchdog():\n    pass\n")
+        made.commit()
+        return made
+
+    def test_a_damaged_reply_of_one_server_skips_its_tree_alone(
+        self, project, repository, offline, monkeypatch, caplog
+    ) -> None:
+        """An IndexError on one reply stopped the refresh of each tree after it."""
+        from ish.adapters import file_source
+        from ish.adapters.file_source.git import GitSource
+        from tests.unit.adapters.file_source.git.local_server import LocalServer
+
+        server = LocalServer(repository)
+
+        def damaged(path: str, body: bytes | None, limit: int) -> bytes:
+            # A line that holds nothing starts the pack.
+            answer = server(path, body, limit)
+            return answer.replace(b"packfile\n", b"packfile\n0004", 1)
+
+        def build(url: str, revision: str) -> GitSource:
+            request = damaged if "damaged" in url else server
+            return GitSource(url, revision, request=request)
+
+        monkeypatch.setitem(file_source.FILE_SOURCES, "git", build)
+        settings = Settings(
+            git=False,
+            sources=(
+                "damaged=git+https://user:secret@git.example.invalid/damaged.git",
+                "whole=git+https://git.example.invalid/whole.git",
+            ),
+        )
+        with caplog.at_level("WARNING"):
+            refreshed = bootstrap.refresh_indexes(settings, project, create=True)
+        assert refreshed == [project, self.root().with_name("whole")]
+        assert (
+            "Cannot refresh https://git.example.invalid/damaged.git: "
+            "https://git.example.invalid/damaged.git: The server sent a line of a pack "
+            "with no band"
+        ) in caplog.text
+        assert "secret" not in caplog.text
+
+    def test_a_file_name_that_is_not_utf_8_joins_the_index(
+        self, project, repository, offline, monkeypatch
+    ) -> None:
+        """The name reached the store as a lone surrogate, and its write failed."""
+        from ish.adapters import file_source
+        from ish.adapters.file_source.git import GitSource
+        from tests.unit.adapters.file_source.git.local_server import LocalServer
+
+        # git takes the name from here, so no file system has to hold it.
+        blob = repository.git("rev-parse", "HEAD:docs/spec.py")
+        repository.git(
+            "update-index", "--add", "--cacheinfo", f"100644,{blob},caf\udce9.py"
+        )
+        repository.git("commit", "-q", "-m", "name")
+
+        def build(url: str, revision: str) -> GitSource:
+            return GitSource(url, revision, request=LocalServer(repository))
+
+        monkeypatch.setitem(file_source.FILE_SOURCES, "git", build)
+        settings = Settings(
+            git=False, sources=("specs=git+https://git.example.invalid/specs.git",)
+        )
+        refreshed = bootstrap.refresh_indexes(settings, project, create=True)
+        assert refreshed == [project, self.root()]
+        search = bootstrap.build_search(settings, self.root(), create=True)
+        paths = {c.path for c in search.all_chunks()}
+        search.close()
+        assert paths == {self.root() / "docs/spec.py", self.root() / "caf\\xe9.py"}
 
     def test_a_tree_another_process_fills_is_skipped(
         self, project, server, offline, monkeypatch, caplog

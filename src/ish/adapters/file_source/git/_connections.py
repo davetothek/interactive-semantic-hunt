@@ -23,9 +23,9 @@ from urllib.parse import urlsplit
 
 from ish.adapters import _http
 
-# Open a request with a timeout, and read at most a number of bytes of
-# the answer, or all of it for None.
-Fallback = Callable[[urllib.request.Request, float, int | None], bytes]
+# Open a request with a timeout, and return its answer of at most a number
+# of bytes. Raise ``_http.TooLarge`` for a longer one.
+Fallback = Callable[[urllib.request.Request, float, int], bytes]
 # Make a connection that is not open yet, from a scheme, a host, a port,
 # and a timeout.
 Connect = Callable[[str, str, int, float], http.client.HTTPConnection]
@@ -39,23 +39,27 @@ IDLE_SECONDS = 30.0
 # The most idle connections kept for one origin. A question and the
 # warm-up send at most two requests at one time.
 MOST_IDLE = 4
-# The most bytes read of the body of an error status. A longer body
-# closes its connection.
-ERROR_BYTES = 1 << 20
+# How long the body of one answer may take. The largest one, of 1 GB,
+# arrives in this time at 5 Mbit/s. The head of the answer has the timeout
+# of the request.
+BODY_SECONDS = 1800.0
+# How long the body of an error status may take. It is short, and only its
+# end tells whether the connection is free.
+ERROR_SECONDS = 60.0
 _PORTS = {"http": 80, "https": 443}
 
 
 class _Plain(http.client.HTTPConnection):
     def __init__(self, *args: Any, **named: Any) -> None:
         super().__init__(*args, **named)
-        self._create_connection = _http.ADDRESSES.connect
+        _http.set_up(self)
 
 
 class _Secure(http.client.HTTPSConnection):
     def __init__(self, *args: Any, **named: Any) -> None:
         # With no context, the connection checks the certificate of the host.
         super().__init__(*args, **named)
-        self._create_connection = _http.ADDRESSES.connect
+        _http.set_up(self)
 
 
 def _connect(
@@ -116,12 +120,13 @@ class Connections:
         self._lock = threading.Lock()
 
     def __call__(
-        self, request: urllib.request.Request, timeout: float, limit: int | None = None
+        self, request: urllib.request.Request, timeout: float, limit: int
     ) -> bytes:
-        """Return the body of the answer to *request*, at most *limit* bytes.
+        """Return the body of the answer to *request*, of at most *limit* bytes.
 
-        Raise ``urllib.error.HTTPError`` for a status that is not 2xx,
-        with its headers and a body to read. Follow no redirect.
+        Raise ``_http.TooLarge`` for a longer body. Raise
+        ``urllib.error.HTTPError`` for a status that is not 2xx, with its
+        headers and a body to read. Follow no redirect.
         """
         parts = urlsplit(request.full_url)
         try:
@@ -174,21 +179,27 @@ class Connections:
         connection: http.client.HTTPConnection,
         response: http.client.HTTPResponse,
         request: urllib.request.Request,
-        limit: int | None,
+        limit: int,
     ) -> bytes:
         """Read the body of *response*, and keep *connection* when it is free again."""
         ok = 200 <= response.status < 300
         try:
-            data = response.read(limit if ok else ERROR_BYTES)
+            if ok:
+                data = _http.read_within(response, limit, BODY_SECONDS)
+            else:
+                data = _http.read_error(response, ERROR_SECONDS)
         except BaseException:
+            response.close()
             connection.close()
             raise
         # A connection is free only after the whole answer is read, and
-        # only while the server keeps it open.
-        if response.isclosed() and connection.sock is not None:
+        # only while the server keeps it open. An answer that is read to its
+        # length has no byte left, but can still be open.
+        whole = response.isclosed() or response.length == 0
+        response.close()
+        if whole and connection.sock is not None:
             self._put(origin, connection)
         else:
-            response.close()
             connection.close()
         if not ok:
             raise urllib.error.HTTPError(

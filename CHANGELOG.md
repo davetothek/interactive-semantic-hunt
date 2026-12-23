@@ -159,12 +159,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   only while `auth` names its method.
 - `ish remote` read a reply of a server with no bound, so a server could
   fill the memory of the machine that asks. It now reads at most 128 MiB,
-  and waits at most 10 minutes for the text of the reply. That time does
-  not cover the headers, nor the size lines and the trailers of a reply
-  in chunks, so a server that sends those slowly can still hold the
-  client. A reply that breaks off, that has more than 100 headers, or
-  that nests too deep to read gives an error of one line. The question to
-  PyPI for a newer version reads at most 4 MiB.
+  and waits at most 10 minutes for the text of the reply. A reply that
+  breaks off, that has more than 100 headers, or that nests too deep to
+  read gives an error of one line. The question to PyPI for a newer
+  version reads at most 4 MiB.
 - A web page of another site could post a sign-in to a server that the
   browser of a user reaches. A POST of `/login` now needs
   `Content-Type: application/json`, which `ish remote login` sends in
@@ -174,6 +172,49 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   show it. The window now opens a text source with Notepad on Windows and
   with the default text editor on macOS. A PDF or an Office file still
   opens in its own program.
+- A git server decided how much memory a refresh takes. A small answer
+  could expand to gigabytes, and an answer could be as long as the server
+  liked. ish now stops at a limit for each answer, each file, and each
+  list of files, and the error names the limit. The start of one answer,
+  up to the end of its headers, gets 10 minutes to arrive, and the rest
+  gets 30 minutes. The work to unpack it has a limit too. The limits hold
+  a repository of 2 million files. A file of more than 512 MB does not
+  read, as with Git LFS, and the files that come in one request with it
+  still do. A tree of a server that fills the memory stops alone, and the
+  refresh goes on with the other trees.
+- A Subversion server could fill the memory too, because nothing limited
+  what `svn` writes. ish now stops `svn` past 512 MB, for one file and for
+  one listing. Such a file fails alone, and the limit holds a tree of
+  2 million files. When ish stops `svn`, it also stops the `ssh` that
+  `svn` started. That `ssh` can no longer ask for a password on the
+  terminal, so add its key to an agent first.
+- A git or Subversion server that listed its tree and then stopped held
+  a refresh for hours, because each file waited for its whole timeout. ish
+  now asks such a server no more after one timeout, until the next refresh
+  or for 5 minutes. The index keeps what it has of those files, and one
+  warning names the source.
+- A server that sent its status line or its headers a byte at a time
+  could hold `ish remote` and `ish remote login` with no end. They now
+  arrive within the timeout of the request, or the command fails. The
+  same holds for each request to an embedder, to a language model, and to
+  PyPI.
+- A damaged answer of a git or Subversion server stopped the refresh of
+  every tree after it. It now stops the tree of that server alone, and the
+  other trees come up to date. The warning names the server, and it shows
+  no user part and no query of a URL, and no control character that the
+  server sent. A file of a git tree also joins the index when its name is
+  not UTF-8, or when its mode is one that git does not write.
+- A page of another site in the browser could read and use an open window
+  of `ish gui`. The window now answers its own address alone, as
+  `127.0.0.1` or as `localhost`, and refuses any other page. A link to the
+  window in another page does not open it, but the address does. An SSH
+  tunnel to the window needs the same port at both ends.
+- The list of sources gave the address of each source as the configuration
+  has it, with a password that a person wrote in the URL. An agent reads
+  that list. It now has no user part and no query. A traceback in a debug
+  log also showed that password, or the raw words of a server, and now
+  shows neither. The error for an entry of `sources` that ish cannot read
+  shows no password either.
 
 ### Fixed
 

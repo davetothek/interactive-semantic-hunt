@@ -963,6 +963,21 @@ class TestAReadAtTheIndexedVersion:
         assert indexed.read_bytes(ROOT / "docs/a.adoc") == b"= A, again\n"
         assert "Cannot read specs/docs/a.adoc as the index holds it" in caplog.text
 
+    def test_a_silent_server_is_asked_once(self, source, caplog, monkeypatch) -> None:
+        """The newest version comes from the same server, which would wait again."""
+        asked: list[str] = []
+
+        def slow(path: str, stamp: FileStamp | None = None) -> bytes:
+            asked.append(path)
+            raise TimeoutError("no answer in 600 s")
+
+        monkeypatch.setattr(source, "read", slow)
+        indexed = self._indexed(source, {ROOT / "docs/a.adoc": FileStamp(1, 4)})
+        with pytest.raises(TimeoutError, match="no answer"):
+            indexed.read_bytes(ROOT / "docs/a.adoc")
+        assert asked == ["docs/a.adoc"]
+        assert caplog.records == []
+
     def test_a_prefetch_asks_for_the_versions_the_index_holds(self, source) -> None:
         held = {ROOT / "docs/a.adoc": FileStamp(1, 4)}
         self._indexed(source, held).prefetch([ROOT / "docs/a.adoc", ROOT / "b.md"])

@@ -5,13 +5,19 @@ import http.client
 import json
 import logging
 import threading
+from concurrent.futures import ThreadPoolExecutor
+from functools import cache
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
 
+from ish.adapters import _http
+from ish.adapters.file_source._silence import SILENT_SECONDS, SourceTimeout
 from ish.adapters.file_source.git import GitSource
+from ish.adapters.file_source.git import _limits as limits
 from ish.adapters.file_source.git import source as source_module
+from ish.adapters.file_source.git._pack import GitObject, object_id
 from ish.adapters.file_source.git._protocol import pkt
 from ish.adapters.file_source.git._transport import AGENT, HttpGit
 from ish.application.ports.file_source import FileSource, FileSourceError
@@ -19,6 +25,7 @@ from ish.domain.stamp import FileStamp
 from tests.unit.adapters.file_source.git.local_server import LocalServer, Repository
 from tests.unit.adapters.file_source.git.test_pack import pack_of_objects
 from tests.unit.adapters.file_source.git.test_transport import basic, refusal
+from tests.unit.adapters.file_source.mutations import mutations
 
 URL = "https://git.example.invalid/hw/specs.git"
 
@@ -46,6 +53,7 @@ class TestListing:
         made = opened(repository)
         assert isinstance(made, FileSource)
         assert made.url == URL
+        assert GitSource(SIGNED_URL).url == URL
 
     def test_each_file_is_listed_and_a_link_is_left_out(self, repository) -> None:
         made = opened(repository)
@@ -348,12 +356,130 @@ class TestServers:
         made = GitSource(URL, request=server)
         made.listing()
 
-        def empty(path: str, body: bytes | None) -> bytes:
+        def empty(path: str, body: bytes | None, limit: int) -> bytes:
             return _packfile(pack_of_objects([]))
 
         made._request = empty
         with pytest.raises(FileSourceError, match="sent no content for b.md"):
             made.read("b.md")
+
+    def test_a_server_that_allows_no_filter_fails_each_time(self, repository) -> None:
+        """The second call took the answer that the first call refused."""
+        made = GitSource(URL, request=LocalServer(repository, partial=False))
+        for _ in range(2):
+            with pytest.raises(FileSourceError, match="does not allow a partial clone"):
+                made.listing()
+
+    @pytest.mark.parametrize("oid", ["", "main", "a" * 39, "z" * 40, "a" * 41])
+    def test_a_branch_with_no_object_id_fails(self, repository, oid) -> None:
+        server = LocalServer(repository)
+
+        def answer(path: str, body: bytes | None, limit: int) -> bytes:
+            if body is None:
+                return server(path, body, limit)
+            return pkt(f"{oid} HEAD") + b"0000"
+
+        with pytest.raises(FileSourceError) as caught:
+            GitSource(URL, request=answer).listing()
+        assert str(caught.value) == f"{URL} sent no object id for HEAD"
+
+    @pytest.mark.parametrize("kind", [1, 4], ids=["commit", "tag"])
+    @pytest.mark.parametrize("data", [b"", b"tree", b"tree main\n", b"\xff\xfe\n"])
+    def test_a_damaged_commit_or_tag_fails(self, repository, kind, data) -> None:
+        """A first line that is not text raised a UnicodeDecodeError."""
+        oid = object_id(GitObject(kind, data))
+        pack = pack_of_objects([(kind, data)])
+        made = GitSource(URL, oid, request=_answers(repository, pack))
+        with pytest.raises(FileSourceError) as caught:
+            made.listing()
+        assert str(caught.value) == f"{URL} sent a damaged commit or tag"
+
+
+SIGNED_URL = URL.replace("https://", "https://user:secret@")
+
+
+class TestADamagedReplyFailsOneTree:
+    """A damaged reply of a server stopped every tree after its own.
+
+    A refresh goes on past an OSError alone, which a ``FileSourceError``
+    is. git names an object by the hash of its content, so a reply gives
+    the right files or that error, and never a wrong or a short listing.
+    """
+
+    FILES = {"b.md": b"# B\n", "docs/a.adoc": b"= A\n", "tools/run.sh": b"echo run\n"}
+
+    def check_error(self, exc: Exception) -> None:
+        """Verify the text of *exc* names the server, and is safe to show."""
+        said = str(exc)
+        assert "https://git.example.invalid/hw/specs.git" in said
+        assert "secret" not in said
+        assert said.isprintable()
+
+    @pytest.mark.parametrize("damaged", range(4), ids=["info", "refs", "tree", "blobs"])
+    def test_a_mutated_reply_gives_the_files_or_the_error(
+        self, repository, damaged
+    ) -> None:
+        server = LocalServer(repository)
+        replies: list[bytes] = []
+
+        def record(path: str, body: bytes | None, limit: int) -> bytes:
+            replies.append(server(path, body, limit))
+            return replies[-1]
+
+        def files_of(made: GitSource) -> dict[str, bytes]:
+            names = list(made.listing())
+            made.prepare(names)
+            return {name: made.read(name) for name in names}
+
+        assert files_of(GitSource(SIGNED_URL, request=record)) == self.FILES
+        assert len(replies) == 4
+
+        failed = 0
+        for reply in mutations(replies[damaged], 1000):
+            answers = [*replies[:damaged], reply, *replies[damaged + 1 :]]
+
+            def replay(path: str, body: bytes | None, limit: int) -> bytes:
+                # A read of a blob that did not come asks once more.
+                return answers.pop(0) if len(answers) > 1 else answers[0]  # noqa: B023
+
+            try:
+                assert files_of(GitSource(SIGNED_URL, request=replay)) == self.FILES
+            except FileSourceError as exc:
+                self.check_error(exc)
+                failed += 1
+        assert failed > 100
+
+    def test_a_mutated_batch_answer_gives_the_object_or_the_error(self, kept) -> None:
+        server = cache(LocalServer(kept))
+        lfs = LfsServer({hashlib.sha256(SLIDES).hexdigest(): SLIDES})
+        whole: list[bytes] = []
+
+        def record(url: str, body: bytes | None, headers, limit: int) -> bytes:
+            answer = lfs(url, body, headers, limit)
+            whole.append(answer)
+            return answer
+
+        made = GitSource(SIGNED_URL, request=server, send=record)
+        assert made.read("deck.pptx") == SLIDES
+
+        failed = 0
+        for reply in mutations(whole[0], 1000):
+
+            def answer(request, timeout: float, limit: int) -> bytes:
+                if request.full_url.endswith("/info/lfs/objects/batch"):
+                    return reply  # noqa: B023
+                if hashlib.sha256(SLIDES).hexdigest() in request.full_url:
+                    return SLIDES
+                raise refusal(404, "Not Found")
+
+            sender = HttpGit(SIGNED_URL, credentials=lambda _url: None, opener=answer)
+            made = GitSource(SIGNED_URL, request=server, send=sender.send)
+            try:
+                assert made.read("deck.pptx") == SLIDES
+            except FileSourceError as exc:
+                self.check_error(exc)
+                failed += 1
+        assert failed > 100
 
 
 def _packfile(pack: bytes) -> bytes:
@@ -365,12 +491,211 @@ def _answers(repository: Repository, pack: bytes):
     """Return a server that advertises from *repository* and fetches *pack*."""
     real = LocalServer(repository)
 
-    def answer(path: str, body: bytes | None) -> bytes:
+    def answer(path: str, body: bytes | None, limit: int) -> bytes:
         if body is None:
-            return real(path, body)
+            return real(path, body, limit)
         return _packfile(pack)
 
     return answer
+
+
+class TestAFetchPastItsLimit:
+    """A server decided how much memory a fetch takes. Each fetch now has a limit.
+
+    A batch of large files can pass a limit that each file is under, so
+    such a batch must get smaller, and every file must still read.
+    """
+
+    @pytest.fixture()
+    def large(self, tmp_path: Path, monkeypatch) -> Repository:
+        made = Repository(tmp_path / "large")
+        for name in "abcde":
+            made.write(f"{name}.md", name * 1000)
+        made.commit()
+        monkeypatch.setattr(limits, "PACK_BYTES", 2500)
+        return made
+
+    def test_each_request_carries_its_limit(self, repository) -> None:
+        asked: list[int] = []
+        server = LocalServer(repository)
+
+        def request(path: str, body: bytes | None, limit: int) -> bytes:
+            asked.append(limit)
+            return server(path, body, limit)
+
+        GitSource(URL, request=request).listing()
+        assert asked == [limits.REFS_BYTES, limits.REFS_BYTES, limits.PACK_BYTES]
+
+    def test_a_batch_that_is_too_large_gets_smaller(self, large) -> None:
+        server = LocalServer(large)
+        made = GitSource(URL, request=server)
+        names = sorted(made.listing())
+        made.prepare(names)
+        server.requests.clear()
+        assert [made.read(name) for name in names] == [
+            name[0].encode() * 1000 for name in names
+        ]
+        # The batch of five fails, then two come at a time, then the last.
+        assert server.requests == ["fetch"] * 4
+
+    def test_a_prefetch_that_is_too_large_gets_smaller(self, large) -> None:
+        server = LocalServer(large)
+        made = GitSource(URL, request=server)
+        names = sorted(made.listing())
+        made.prefetch(names)
+        assert made.read("e.md") == b"e" * 1000
+
+    def test_a_file_past_the_limit_fails_and_names_it(self, large, monkeypatch) -> None:
+        monkeypatch.setattr(limits, "OBJECT_BYTES", 900)
+        made = opened(large)
+        made.listing()
+        with pytest.raises(FileSourceError, match="holds an object of 1000 bytes"):
+            made.read("a.md")
+
+
+class TestOneFileOverTheLimit:
+    """One file past a limit made the small files beside it fail.
+
+    Each read that waited for the batch got the error of the large file.
+    Then each request fetched one file until the source ended, so a tree
+    of 300 files took a request for nearly each of them.
+    """
+
+    SMALL = [f"{n:03}.md" for n in range(300)]
+    LARGE = "150-large.md"
+
+    @pytest.fixture()
+    def mixed(self, tmp_path: Path, monkeypatch) -> Repository:
+        made = Repository(tmp_path / "mixed")
+        for name in self.SMALL:
+            made.write(name, f"{name}\n")
+        made.write(self.LARGE, "x" * 5000)
+        made.commit()
+        monkeypatch.setattr(limits, "OBJECT_BYTES", 4000)
+        return made
+
+    def opened(self, repository: Repository) -> tuple[GitSource, "Recording"]:
+        """Return a source that listed *repository* before the limit counts."""
+        server = Recording(repository)
+        made = GitSource(URL, request=server)
+        with pytest.MonkeyPatch.context() as patch:
+            # The tree of the many files is one object past the lowered limit.
+            patch.setattr(limits, "OBJECT_BYTES", 1 << 20)
+            made.listing()
+        return made, server
+
+    def fetches_of_small(self, repository: Repository) -> int:
+        """Return how many requests get the small files with no large one."""
+        made, server = self.opened(repository)
+        made.prepare(self.SMALL)
+        for name in self.SMALL:
+            made.read(name)
+        return len(server.fetches)
+
+    @pytest.mark.parametrize("threads", [1, 4])
+    def test_only_the_large_file_fails(self, mixed, threads) -> None:
+        plain = self.fetches_of_small(mixed)
+        assert plain == 5
+        made, server = self.opened(mixed)
+        names = sorted([*self.SMALL, self.LARGE])
+        made.prepare(names)
+
+        def outcome(name: str) -> bytes | str:
+            try:
+                return made.read(name)
+            except FileSourceError as exc:
+                return str(exc)
+
+        with ThreadPoolExecutor(threads) as pool:
+            read = dict(zip(names, pool.map(outcome, names), strict=True))
+        assert "holds an object of 5000 bytes" in str(read.pop(self.LARGE))
+        assert read == {name: f"{name}\n".encode() for name in self.SMALL}
+        # A batch that fails gets smaller three times, and the files that each
+        # smaller batch leaves out come in batches of its size.
+        assert len(server.fetches) <= plain + 15
+        assert made._pending == {}
+
+    def test_a_read_that_waits_beside_the_large_file_gets_its_own(
+        self, mixed, monkeypatch
+    ) -> None:
+        """The wait for a small file ended with the error of the large one."""
+        waits = threading.Event()
+        parked_waits(monkeypatch, waits)
+        server = LocalServer(mixed)
+        entered = threading.Event()
+
+        def request(path: str, body: bytes | None, limit: int) -> bytes:
+            if fetches_blobs(body):
+                entered.set()
+                assert waits.wait(WAIT_SECONDS)
+            return server(path, body, limit)
+
+        made = GitSource(URL, request=request)
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(limits, "OBJECT_BYTES", 1 << 20)
+            made.listing()
+        made.prepare([self.LARGE, *self.SMALL])
+
+        large = Reading(made, self.LARGE)
+        assert entered.wait(WAIT_SECONDS)
+        small = Reading(made, "062.md")
+        with pytest.raises(FileSourceError, match="holds an object of 5000 bytes"):
+            large.result()
+        assert small.result() == b"062.md\n"
+
+    def test_the_batch_grows_again(self, mixed) -> None:
+        made, server = self.opened(mixed)
+        made.prepare([self.LARGE, *self.SMALL])
+        with pytest.raises(FileSourceError, match="holds an object of 5000 bytes"):
+            made.read(self.LARGE)
+        for name in self.SMALL:
+            made.read(name)
+        sizes = [len(fetch) for fetch in server.fetches]
+        assert sizes == [64, 16, 4, 1, 64, 64, 64, 64, 44]
+
+    def test_a_large_file_is_fetched_alone_after_it_failed(self, mixed) -> None:
+        made, server = self.opened(mixed)
+        made.prepare([self.LARGE, *self.SMALL])
+        for _ in range(2):
+            with pytest.raises(FileSourceError, match="holds an object of 5000"):
+                made.read(self.LARGE)
+        assert [len(fetch) for fetch in server.fetches] == [64, 16, 4, 1, 1]
+        # A new run asks again, because a server can change its answer.
+        made.prepare([self.LARGE, *self.SMALL])
+        with pytest.raises(FileSourceError, match="holds an object of 5000"):
+            made.read(self.LARGE)
+        assert len(server.fetches[5]) == 64
+
+    def test_a_prefetch_goes_on_past_the_large_file(self, mixed, caplog) -> None:
+        caplog.set_level(logging.DEBUG, logger=source_module.__name__)
+        made, server = self.opened(mixed)
+        made.prefetch([self.LARGE, *self.SMALL])
+        asked = len(server.fetches)
+        assert asked == 9
+        assert [made.read(name) for name in self.SMALL] == [
+            f"{name}\n".encode() for name in self.SMALL
+        ]
+        assert len(server.fetches) == asked
+        assert "Cannot prefetch a file of" in caplog.text
+
+    def test_large_files_that_fit_come_in_smaller_batches(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        """The size of the last files sets how many the next request fetches."""
+        repository = Repository(tmp_path / "even")
+        names = [f"{n:03}.md" for n in range(200)]
+        for name in names:
+            repository.write(name, name * 100)
+        repository.commit()
+        made, server = self.opened(repository)
+        monkeypatch.setattr(limits, "PACK_BYTES", 40 * 600)
+        made.prepare(names)
+        for name in names:
+            made.read(name)
+        sizes = [len(fetch) for fetch in server.fetches]
+        # The first batch of 64 is too large. 40 files fill one fetch, so 20
+        # fill the half of it that a batch aims at.
+        assert sizes == [64, 16, 16, 16, 16, 20, 20, 20, 20, 20, 20, 16]
 
 
 class TestDefaults:
@@ -425,11 +750,9 @@ class LfsServer:
         self.objects = objects
         self.errors = errors or {}
         self.requests: list[tuple[str, bytes | None, dict[str, str]]] = []
-        self.limits: list[int | None] = []
+        self.limits: list[int] = []
 
-    def __call__(
-        self, url: str, body: bytes | None, headers, limit: int | None
-    ) -> bytes:
+    def __call__(self, url: str, body: bytes | None, headers, limit: int) -> bytes:
         self.requests.append((url, body, dict(headers)))
         self.limits.append(limit)
         if url.endswith("/info/lfs/objects/batch"):
@@ -447,7 +770,9 @@ class LfsServer:
             return json.dumps({"transfer": "basic", "objects": answers}).encode()
         oid = urlsplit(url).path.rsplit("/", 1)[1]
         data = self.objects[oid]
-        return data if limit is None else data[:limit]
+        if len(data) > limit:
+            raise limits.TooLarge(f"{url} sent more than {limit} bytes")
+        return data
 
     @property
     def batches(self) -> list[dict]:
@@ -767,21 +1092,23 @@ def batch_answer(href: object = HREF, oid: object = None) -> bytes:
 class Opener:
     """Answer each request of HttpGit at its opener, and record each request.
 
-    *answers* gives the answers to each address in turn. The answer to a
-    request with a limit holds no more bytes than the limit.
+    *answers* gives the answers to each address in turn. An answer past the
+    limit of its request fails, as at the real opener.
     """
 
     def __init__(self, answers: dict[str, list[bytes | Exception]]) -> None:
         self.answers = answers
-        self.requests: list[tuple[str, str, dict[str, str], int | None]] = []
+        self.requests: list[tuple[str, str, dict[str, str], int]] = []
 
-    def __call__(self, request, timeout: float, limit: int | None) -> bytes:
+    def __call__(self, request, timeout: float, limit: int) -> bytes:
         headers = dict(request.header_items())
         self.requests.append((request.get_method(), request.full_url, headers, limit))
         answer = self.answers[request.full_url].pop(0)
         if isinstance(answer, Exception):
             raise answer
-        return answer if limit is None else answer[:limit]
+        if len(answer) > limit:
+            raise _http.TooLarge(limit)
+        return answer
 
 
 def through_http(monkeypatch, repository: Repository, opener: Opener) -> GitSource:
@@ -814,7 +1141,7 @@ class TestLfsThroughTheTransport:
                 "POST",
                 BATCH_URL,
                 {"Accept": lfs_type, "Content-type": lfs_type, "User-agent": AGENT},
-                None,
+                limits.BATCH_BYTES,
             ),
             (
                 "POST",
@@ -825,19 +1152,19 @@ class TestLfsThroughTheTransport:
                     "User-agent": AGENT,
                     "Authorization": basic("u", "p"),
                 },
-                None,
+                limits.BATCH_BYTES,
             ),
             (
                 "GET",
                 HREF,
                 {"Authorization": "RemoteAuth t", "User-agent": AGENT},
-                len(SLIDES) + 1,
+                len(SLIDES),
             ),
         ]
 
 
 class TestLfsBodyLongerThanPointer:
-    """Verify a download reads one byte past the size, and fails when it gets it."""
+    """Verify a download of more bytes than the pointer gives fails."""
 
     def test_a_longer_body_fails(self, kept, monkeypatch) -> None:
         opener = Opener({BATCH_URL: [batch_answer()], HREF: [SLIDES + b"x" * 100_000]})
@@ -847,7 +1174,7 @@ class TestLfsBodyLongerThanPointer:
         assert str(caught.value).endswith(
             f"{URL} sent an object longer than its pointer"
         )
-        assert opener.requests[-1][3] == len(SLIDES) + 1
+        assert opener.requests[-1][3] == len(SLIDES)
 
 
 class TestLfsBadAnswerFailsOneFile:
@@ -951,7 +1278,7 @@ class Reading:
 def held_lfs(gate: Gate, lfs: LfsServer):
     """Return a send that holds the first batch request of Git LFS at *gate*."""
 
-    def send(url: str, body: bytes | None, headers, limit: int | None) -> bytes:
+    def send(url: str, body: bytes | None, headers, limit: int) -> bytes:
         if url.endswith("/info/lfs/objects/batch"):
             gate.hold(url)
         return lfs(url, body, headers, limit)
@@ -1076,10 +1403,10 @@ class TestTwoThreadsReadOneSource:
         lfs = LfsServer({slides: SLIDES, sheet: SHEET})
         server = LocalServer(kept)
 
-        def request(path: str, body: bytes | None) -> bytes:
+        def request(path: str, body: bytes | None, limit: int) -> bytes:
             if fetches_blobs(body):
                 gate.hold(path)
-            return server(path, body)
+            return server(path, body, limit)
 
         made = GitSource(URL, request=request, send=lfs)
         made.listing()
@@ -1110,13 +1437,13 @@ class TestTwoThreadsReadOneSource:
         server = LocalServer(repository)
         stopped: list[str] = []
 
-        def request(path: str, body: bytes | None) -> bytes:
+        def request(path: str, body: bytes | None, limit: int) -> bytes:
             if fetches_blobs(body):
                 gate.hold(path)
                 if not stopped:
                     stopped.append(path)
                     raise Stop
-            return server(path, body)
+            return server(path, body, limit)
 
         made = GitSource(URL, request=request)
         made.listing()
@@ -1156,10 +1483,10 @@ class TestTwoThreadsReadOneSource:
         monkeypatch.setattr(source_module, "Lock", Noting)
         server = LocalServer(repository)
 
-        def request(path: str, body: bytes | None) -> bytes:
+        def request(path: str, body: bytes | None, limit: int) -> bytes:
             if body is None:
                 gate.hold(path)
-            return server(path, body)
+            return server(path, body, limit)
 
         made = GitSource(URL, request=request)
         first = Reading(made, "b.md")
@@ -1192,13 +1519,13 @@ class TestWaitersShareAFailure:
         entered = threading.Event()
         asked: list[str] = []
 
-        def request(path: str, body: bytes | None) -> bytes:
+        def request(path: str, body: bytes | None, limit: int) -> bytes:
             if fetches_blobs(body):
                 asked.append(path)
                 entered.set()
                 assert three_wait.wait(WAIT_SECONDS)
                 raise FileSourceError(f"Cannot reach {URL}: timed out")
-            return server(path, body)
+            return server(path, body, limit)
 
         made = GitSource(URL, request=request)
         made.listing()
@@ -1214,6 +1541,191 @@ class TestWaitersShareAFailure:
         assert made._pending == {}
 
 
+class Silent:
+    """Answer from a repository, and time out at each fetch of blobs.
+
+    Hold each such fetch until *hold* of them wait, so they time out
+    together.
+    """
+
+    def __init__(self, repository: Repository, hold: int = 1) -> None:
+        self.server = LocalServer(repository)
+        self.together = threading.Barrier(hold)
+        self.fetches = 0
+        self.silent = True
+
+    def __call__(self, path: str, body: bytes | None, limit: int) -> bytes:
+        if self.silent and fetches_blobs(body):
+            self.fetches += 1
+            number = self.fetches
+            self.together.wait(WAIT_SECONDS)
+            raise SourceTimeout(f"Cannot reach {URL}: timed out, {number}")
+        return self.server(path, body, limit)
+
+
+class TestASilentServer:
+    """A server listed its tree and then sent nothing more.
+
+    Each file waited for ``REQUEST_SECONDS``, one after another, and held
+    every later tree.
+    """
+
+    NAMES = ("b.md", "docs/a.adoc", "tools/run.sh")
+
+    def test_one_read_waits_and_the_others_fail_at_once(
+        self, repository, caplog
+    ) -> None:
+        server = Silent(repository)
+        made = GitSource(URL, request=server)
+        made.listing()
+        for name in self.NAMES:
+            with pytest.raises(SourceTimeout, match="timed out"):
+                made.read(name)
+        assert server.fetches == 1
+        assert len(caplog.records) == 1
+
+    def test_the_next_run_asks_again(self, repository) -> None:
+        server = Silent(repository)
+        made = GitSource(URL, request=server)
+        made.listing()
+        with pytest.raises(SourceTimeout):
+            made.read("b.md")
+        server.silent = False
+        with pytest.raises(SourceTimeout):
+            made.read("b.md")
+        made.prepare(["b.md"])
+        assert made.read("b.md") == b"# B\n"
+
+    def test_five_minutes_later_a_read_asks_again(self, repository) -> None:
+        """A server of ish reads files for an answer, and starts no run."""
+        clock = [0.0]
+        server = Silent(repository)
+        made = GitSource(URL, request=server, clock=lambda: clock[0])
+        listed = made.listing()
+        with pytest.raises(SourceTimeout):
+            made.read("b.md", listed["b.md"])
+        server.silent = False
+        clock[0] = SILENT_SECONDS - 1
+        with pytest.raises(SourceTimeout):
+            made.read("b.md", listed["b.md"])
+        clock[0] = SILENT_SECONDS
+        assert made.read("b.md", listed["b.md"]) == b"# B\n"
+
+    def test_each_waiting_read_ends_with_one_warning(
+        self, repository, monkeypatch, caplog
+    ) -> None:
+        """Two fetches time out together, and a read waits for each."""
+        monkeypatch.setattr(source_module, "BATCH", 1)
+        two_wait = threading.Event()
+        parked_waits(monkeypatch, two_wait, readers=2)
+        server = Silent(repository, hold=3)
+        made = GitSource(URL, request=server)
+        made.listing()
+        readings = [Reading(made, name) for name in self.NAMES[:2] * 2]
+        assert two_wait.wait(WAIT_SECONDS)
+        server.together.wait(WAIT_SECONDS)
+        said = set()
+        for reading in readings:
+            with pytest.raises(SourceTimeout) as caught:
+                reading.result()
+            said.add(str(caught.value))
+        assert server.fetches == 2
+        assert len(said) == 1
+        assert len(caplog.records) == 1
+        assert made._pending == {}
+
+    def test_a_listing_that_times_out_logs_no_warning(self, caplog) -> None:
+        """The refresh names the source that it cannot list, once."""
+        asked: list[str] = []
+
+        def request(path: str, body: bytes | None, limit: int) -> bytes:
+            asked.append(path)
+            raise SourceTimeout("timed out")
+
+        made = GitSource(URL, request=request)
+        for _ in range(2):
+            with pytest.raises(SourceTimeout):
+                made.listing()
+        assert len(asked) == 1
+        assert caplog.records == []
+
+
+class SilentLfs(LfsServer):
+    """Time out at each request of Git LFS while *silent*."""
+
+    silent = True
+
+    def __call__(self, url: str, body: bytes | None, headers, limit: int) -> bytes:
+        if self.silent:
+            self.requests.append((url, body, dict(headers)))
+            raise SourceTimeout("Cannot reach https://media.example.com: timed out")
+        return super().__call__(url, body, headers, limit)
+
+
+class TestASilentServerOfGitLfs:
+    """Verify the objects of Git LFS have a silence of their own.
+
+    They can come from another server than the files of git, so the files
+    of git still read.
+    """
+
+    @pytest.fixture()
+    def lfs(self) -> SilentLfs:
+        contents = (SLIDES, SHEET)
+        return SilentLfs({hashlib.sha256(data).hexdigest(): data for data in contents})
+
+    def test_one_request_waits_and_the_files_of_git_read(
+        self, kept, lfs, monkeypatch, caplog
+    ) -> None:
+        monkeypatch.setattr(source_module, "BATCH", 1)
+        made = GitSource(URL, request=LocalServer(kept), send=lfs)
+        made.listing()
+        for name in ("deck.pptx", "sheet.xlsx", "deck.pptx"):
+            with pytest.raises(SourceTimeout, match=f"keeps {name} in Git LFS"):
+                made.read(name)
+        assert len(lfs.requests) == 1
+        assert made.read("b.md") == b"# B\n"
+        (warning,) = [record.getMessage() for record in caplog.records]
+        assert "no more of the other files that" in warning
+
+    def test_a_download_that_times_out_ends_the_others(self, kept, lfs, caplog) -> None:
+        def send(url: str, body: bytes | None, headers, limit: int) -> bytes:
+            lfs.silent = body is None
+            return lfs(url, body, headers, limit)
+
+        made = GitSource(URL, request=LocalServer(kept), send=send)
+        made.listing()
+        made.prepare(["deck.pptx", "sheet.xlsx"])
+        for name in ("deck.pptx", "sheet.xlsx"):
+            with pytest.raises(SourceTimeout):
+                made.read(name)
+        assert [body is None for _url, body, _headers in lfs.requests] == [False, True]
+        assert len(caplog.records) == 1
+
+    def test_the_next_run_asks_again(self, kept, lfs) -> None:
+        made = GitSource(URL, request=LocalServer(kept), send=lfs)
+        made.listing()
+        made.prepare(["deck.pptx"])
+        with pytest.raises(SourceTimeout):
+            made.read("deck.pptx")
+        lfs.silent = False
+        made.prepare(["deck.pptx"])
+        assert made.read("deck.pptx") == SLIDES
+
+    def test_five_minutes_later_a_lost_file_reads(self, kept, lfs) -> None:
+        clock = [0.0]
+        made = GitSource(
+            URL, request=LocalServer(kept), send=lfs, clock=lambda: clock[0]
+        )
+        listed = made.listing()
+        made.prepare(["deck.pptx", "sheet.xlsx"], listed)
+        with pytest.raises(SourceTimeout):
+            made.read("deck.pptx", listed["deck.pptx"])
+        lfs.silent = False
+        clock[0] = SILENT_SECONDS
+        assert made.read("sheet.xlsx", listed["sheet.xlsx"]) == SHEET
+
+
 def wanted_ids(body: bytes | None) -> list[str]:
     """Return the blob ids that the body of a fetch asks for."""
     lines = (body or b"").split(b"want ")[1:]
@@ -1227,10 +1739,10 @@ class Recording:
         self.server = LocalServer(repository)
         self.fetches: list[list[str]] = []
 
-    def __call__(self, path: str, body: bytes | None) -> bytes:
+    def __call__(self, path: str, body: bytes | None, limit: int) -> bytes:
         if fetches_blobs(body):
             self.fetches.append(wanted_ids(body))
-        return self.server(path, body)
+        return self.server(path, body, limit)
 
 
 class TestAPrefetch:
@@ -1328,11 +1840,11 @@ class TestAFailedPrefetch:
         server = LocalServer(repository)
         failed: list[str] = []
 
-        def request(path: str, body: bytes | None) -> bytes:
+        def request(path: str, body: bytes | None, limit: int) -> bytes:
             if fetches_blobs(body) and not failed:
                 failed.append(path)
                 raise FileSourceError(f"Cannot reach {URL}: timed out")
-            return server(path, body)
+            return server(path, body, limit)
 
         made = GitSource(URL, request=request)
         made.listing()
@@ -1350,13 +1862,13 @@ class TestAFailedPrefetch:
         entered = threading.Event()
         asked: list[str] = []
 
-        def request(path: str, body: bytes | None) -> bytes:
+        def request(path: str, body: bytes | None, limit: int) -> bytes:
             if fetches_blobs(body):
                 asked.append(path)
                 entered.set()
                 assert reader_waits.wait(WAIT_SECONDS)
                 raise FileSourceError(f"Cannot reach {URL}: timed out")
-            return server(path, body)
+            return server(path, body, limit)
 
         made = GitSource(URL, request=request)
         made.listing()
@@ -1384,10 +1896,10 @@ class TestAReadWaitsForThePrefetch:
         parked_waits(monkeypatch, gate.moved)
         server = Recording(repository)
 
-        def request(path: str, body: bytes | None) -> bytes:
+        def request(path: str, body: bytes | None, limit: int) -> bytes:
             if fetches_blobs(body):
                 gate.hold(path)
-            return server(path, body)
+            return server(path, body, limit)
 
         made = GitSource(URL, request=request)
         made.listing()

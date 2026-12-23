@@ -100,6 +100,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Domain | `src/ish/domain/location.py` | `Location`, where a chunk sits: lines, pages, slides, cells, sections |
 | Domain | `src/ish/domain/definition.py` | `Definition`, one meaning of an acronym and the chunk that writes it |
 | Domain | `src/ish/domain/text.py` | `decode()`, the text of a source file: a byte order mark, UTF-8, then the `encodings` option. `split_lines()`, the lines of a text split at LF alone, which every parser and every reader of the lines of a chunk use. `fences()` and `fenced_lines()`, the fenced blocks of code of a Markdown text, which the parser of a model reply, the layout of an answer, the terminal, and the window read |
+| Domain | `src/ish/domain/address.py` | `shown_url()` and `words_of()`: the address of a source and the words of a server as a message or a listing shows them, on one line, with no control character and no user part or query of a URL |
 | Domain | `src/ish/domain/stamp.py` | `FileStamp`, one version of a file, known without reading it. A store and a file source both use it |
 | Composition | `src/ish/bootstrap.py` | Composition root — wiring, selects from the five registries |
 | Composition | `src/ish/settings.py` | Option set — one source of truth for CLI flags and TOML keys |
@@ -184,8 +185,10 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Adapter | `src/ish/adapters/vector_store/_words.py` | The words of a name that the lexical index holds |
 | Adapter | `src/ish/adapters/vector_store/_catalog.py` | Which index file describes which tree |
 | Adapter | `src/ish/adapters/file_source/__init__.py` | `FILE_SOURCES` — every server a tree is read from, and the recipe for adding one |
+| Adapter | `src/ish/adapters/file_source/_names.py` | `is_name()`: whether a name that a server gives can name a file in its folder |
+| Adapter | `src/ish/adapters/file_source/_silence.py` | `Silence`: after one timeout, fail each later request to that server at once. `SourceTimeout`, the error that starts one |
 | Adapter | `src/ish/adapters/file_source/svn.py` | A tree of a Subversion repository, through `svn list` and `svn cat` |
-| Adapter | `src/ish/adapters/file_source/git/` | A tree of a git repository over HTTP, as a partial clone in memory: `source.py`, the protocol in `_protocol.py`, packs in `_pack.py`, requests and credentials in `_transport.py`, the kept connections in `_connections.py` |
+| Adapter | `src/ish/adapters/file_source/git/` | A tree of a git repository over HTTP, as a partial clone in memory: `source.py`, the protocol in `_protocol.py`, packs in `_pack.py`, trees in `_tree.py`, the limits on what a server sends in `_limits.py`, requests and credentials in `_transport.py`, the kept connections in `_connections.py` |
 | Adapter | `src/ish/adapters/vcs/git.py` | Ask git what it ignores |
 | Interface | `src/ish/interfaces/python/api.py` | `Ish`, the session every interface shares |
 | Interface | `src/ish/interfaces/python/remote.py` | `RemoteIsh`, the session for the tree of a server |
@@ -243,6 +246,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/worker.py` | `DaemonWorker`, the one search thread of the TUI and the GUI |
 | Interface | `src/ish/interfaces/refresher.py` | `Refresher`, the refresh of the index on a thread behind the field of the picker, the chat of the terminal, the line chat, and the GUI |
 | Interface | `src/ish/interfaces/gui/app.py` | NiceGUI window (`ish gui`): the rail of three places, Settings behind the gear, the Setup flow, the status line with its freshness pill and the keys of Search, the theme, and the state the views share |
+| Interface | `src/ish/interfaces/gui/guard.py` | `OwnWindowOnly`, which refuses each request and each socket that the window did not send, by its `Host`, its `Origin`, and its `Sec-Fetch-Site` |
 | Interface | `src/ish/interfaces/gui/home.py` | `Home`, what a view of the window may read and call, `View`, what the window asks of each view, and `dialog_open()` and `reveal()`, which every view shares |
 | Interface | `src/ish/interfaces/gui/search.py` | The Search view: a query with its filters as chips, the switch of the side, the results by file with facets of their types, a preview that marks the hits, the keys of the picker, and the queries searched last |
 | Interface | `src/ish/interfaces/gui/chat.py` | The Chat view, the one place of the window that asks: the kept chats, the chat with a chip for each citation, and the sources of one answer |
@@ -541,6 +545,76 @@ something broke. This is that record, so a rule is never argued from taste.
   listing and 20 reads of one file each, median of 5: 23 connections
   and 5.97 s with urllib, 1 connection and 4.02 s with the connections
   kept. Hence `_connections.py`.
+- Nothing bounded an answer of a git server, what a pack expands to, or
+  the files of a listing. With a limit on each, the 352 files and 175
+  reads of the asciidoctor tree, replayed with no network, median of 5:
+  a listing takes 0.72 ms against 0.66, and the reads 8.9 ms against
+  10.9. The largest public tree tried, chromium, lists 526,157 files in
+  4.4 s with a peak of 280 MB, a quarter of the limit of entries. Hence
+  `_limits.py`.
+- An answer of 14 KB that names one folder 4,990 times listed 4,990,000
+  files at a peak of 1,672 MB, below a limit of 5,000,000 entries. An
+  emoji in each path made each of its characters 4 bytes, which a limit
+  on characters does not see. A listing of 100,000 files with paths of 55
+  characters peaks at 66 MB, 25 MB of it the listing, and 9 MB the paths.
+  With 2,000,000 entries and 256 MB of paths, a listing just below both
+  peaks at 872 MB. Hence `TREE_ENTRIES` and `PATH_BYTES`.
+- One fetch of 960 MB, 15 objects with no compression, peaked at 2,904
+  MB: the answer, the pack joined from its lines, and a copy of the pack
+  as `bytes`. With the joined pack itself read, 2,010 MB. Hence a
+  `pack_of()` that returns a `bytearray`.
+- A git pack of 63 KB whose deltas copy one byte at a time, 33,554,432
+  instructions, took 11.7 s to read. The 1 GB limit of a pack alone
+  allows about ten times as many. The whole history of this repository,
+  12,193 objects and 9,239 deltas, holds 107,402. With a limit of
+  10,000,000, the hostile pack stops after 3.9 s. The pack of this
+  history takes 262 ms against 252, median of 9. Hence
+  `DELTA_INSTRUCTIONS`.
+- http.client reads a chunk whose size is not valid with no end. On
+  this machine, `read(1000)` then gave 64 MB, all that the server sent,
+  and `read1(1000)` gave 32 KB. The MemoryError of such a read ended the
+  refresh of the trees after it. Hence `read_within()` for each body, and
+  a refresh that goes on past a MemoryError of a tree on a server.
+- http.client reads the status line, each header, each size line of a
+  body in chunks, and each trailer as one line, and the timeout of a
+  socket limits one packet. A server on this machine that sent one of
+  them a byte each 0.1 s held a request with a limit of 2 s until the
+  server stopped, after 12 s, on a kept connection and through urllib
+  alike. With every read through a reader that knows a deadline: 2.0 s
+  for each. A body of 400 MB takes 0.35 s over http with it and without
+  it, and 0.54 s against 0.52 over https. One TLS record or one handshake
+  that arrives a byte at a time ends at the timeout of the socket as a
+  whole, on Python 3.12 to 3.15. Hence `set_up()` in `_http.py`.
+- A server listed its tree and then stayed silent, and each changed file
+  waited for its whole timeout, one after another. With 40 such files and
+  a timeout of 0.5 s, a refresh took 20.2 s for git and 20.1 s for svn.
+  With the real 600 s and 300 s, that is 6.7 and 3.3 hours before the next
+  tree. With each request after the first timeout failed at once: 0.6 s
+  and 0.5 s, all 40 chunks kept, and 1 warning. A process that reads files
+  for an answer never calls `prepare()`, so a time ends the silence too.
+  Hence `Silence`.
+- `subprocess.run()` keeps all that a command writes. A program in the
+  place of `svn` that wrote a file of 1,200 MB took a peak of 2,431 MB.
+  Stopped past 512 MB, 537 MB. A listing of 2,000,000 files with paths of
+  70 characters, about 460 MB of XML, peaked at 3,405 MB as one tree of
+  elements and at 1,067 MB with each element emptied after its use, in
+  14.2 and 12.5 s. A real `svn list` wrote 225 bytes a file with such
+  paths. One `svn cat` takes 8 ms either way. Hence `OUTPUT_BYTES`. A
+  kill of `svn` alone left the `ssh` that it started, which held the
+  pipes. Hence a session for each command, and its end at the exit of ish.
+- One file past a limit fails the whole batch it comes in. 300 small
+  files and one such file, with one reader: 87 fetches, against 5 with
+  no such file, because the batch stayed small. A read that waited for a
+  small file of the batch got the error of the large one. With each blob
+  of a failed batch asked for in smaller batches, and the others at full
+  size: 13 fetches, 9 to 17 by the place of the file, and it fails alone.
+  Hence `_share` in `source.py`.
+- A refresh goes on past an `OSError` of a server alone. One damaged line
+  of a pack raised an IndexError, and no tree after it was refreshed. A
+  file name that is not UTF-8 raised a UnicodeEncodeError in the store. A
+  tree entry with a mode that git does not write was left out of the
+  listing, so its file was pruned. Hence a source that raises
+  `FileSourceError` alone, and the tests with mutated replies.
 
 ### Answering
 
@@ -930,6 +1004,16 @@ Profiled against a real 7,834-chunk index across three federated indexes:
   three places would have left the next interface to find the fault
   again. Hence `interfaces/copies.py`, where `opening()` decides for
   every interface, and the rule to generalize, then extend.
+- `ish gui` listens on the loopback address, and NiceGUI judges neither
+  the `Host` nor the `Origin` of a request. Its page, its polling, and
+  its WebSocket answered each of five foreign combinations of the two,
+  and a socket of such a page read the window and clicked in it. With
+  `OwnWindowOnly`, each of the 15 gives 403, and the window at
+  `127.0.0.1` and at `localhost` works as before. Hence `gui/guard.py`.
+- A browser sends no `Origin` with most requests with GET. One such
+  request of another site built the window again, and the open window
+  lost its widgets. `Sec-Fetch-Site` tells the two apart, so
+  `OwnWindowOnly` judges it too.
 - The Python that uv installs builds readline on libedit, which ignores
   the GNU binding "tab: complete". In a pseudo-terminal, "/mo" and Tab
   gave the line '/mo\t', and with "bind ^I rl_complete", '/more'.

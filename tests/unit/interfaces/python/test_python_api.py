@@ -366,6 +366,17 @@ class TestListing:
             "chunks": 3,
         }
 
+    def test_a_source_on_a_server_gives_its_address_with_no_secret(
+        self, project: Path, offline
+    ) -> None:
+        """The listing gave a model the password that a person wrote in the URL."""
+        entry = "specs=https://user:secret@git.example.invalid/specs.git?secret=main"
+        settings = Settings(no_cache=True, git=False, sources=(entry,))
+        with Ish(project, settings=settings) as ish:
+            [found] = ish.listing("sources")
+        assert found["where"] == "https://git.example.invalid/specs.git"
+        assert (found["server"], found["revision"]) == ("git", "main")
+
     def test_a_filter_narrows_the_count(
         self, project: Path, settings: Settings, offline
     ) -> None:

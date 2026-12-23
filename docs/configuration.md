@@ -430,6 +430,14 @@ ish lists the tree with `svn list` and reads each file with `svn cat`.
 It runs `svn` with `--non-interactive`. Save the credentials of the
 server with `svn` first. ish keeps none.
 
+- One read of a file gets 5 minutes, and one listing 30 minutes.
+- One file and one listing hold at most 512 MB each, so a server cannot
+  fill the memory. A larger file fails alone, and the index keeps what
+  it has of it. A listing of 2 million files fits, and takes about 1 GB
+  of memory.
+- The `ssh` of an `svn+ssh://` URL has no terminal, so it cannot ask for
+  a password. Add its key to an agent first.
+
 ### git
 
 ish speaks version 2 of the git protocol over HTTP, as `git` does. It
@@ -457,6 +465,27 @@ that does not allow one gives an error that says so.
   object that is too large names its size, so each such file gets a
   warning of its own. The read of each such file fails with a message
   that names the file, Git LFS, and the reason.
+- ish limits what it reads from a git server, so a server cannot fill
+  the memory. One fetch holds at most 1 GB, as the server sends it and
+  as its files expand, and one file at most 512 MB. A fetch at that limit
+  takes about 2 GB of memory for a short time. One listing holds at
+  most 2,000,000 files and folders, whose paths take at most 256 MB, with
+  at most 2,048 folders one inside another. Such a listing takes less
+  than 1 GB of memory. The status line and the headers of one answer get
+  10 minutes to arrive. Its body then gets 30 minutes, which is 1 GB at
+  5 Mbit/s. The deltas of one fetch hold at most 10,000,000 instructions,
+  so a small answer cannot keep ish busy for minutes. The error names the
+  limit that stopped the read. A listing past a limit fails, and the
+  index keeps what it has.
+
+### A server that stops
+
+When a server of git or Subversion does not answer in time, ish asks it
+no more for the other files of that tree. Each read of them fails at
+once, until the next refresh or for 5 minutes. The index keeps what it
+has of those files, the refresh goes on with the other trees, and one
+warning names the source. A file that always takes longer than its limit
+stops the files after it in the same way.
 
 A file in a tree cannot set `sources`, because a tree that names a server
 chooses where the credentials of the user go. Name trees in the user

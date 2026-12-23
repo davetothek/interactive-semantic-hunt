@@ -9,6 +9,8 @@ The HTTP client costs 20 ms to import, which a search never pays, so the
 imports run inside the call.
 """
 
+import functools
+import io
 import socket
 import threading
 import time
@@ -64,6 +66,83 @@ MAX_ERROR_BYTES = 64 * 1024
 _READ_BYTES = 64 * 1024
 
 
+class _TimedReader(io.RawIOBase):
+    """Read one answer from its socket, and end each read at a deadline.
+
+    http.client reads the status line, the headers, the size lines of a
+    body in chunks, and the trailers one line at a time. The timeout of
+    the socket limits one packet, so a line that arrives a byte at a
+    time never meets it. Every byte of the answer comes through this
+    reader, so the deadline counts each of those lines too.
+    """
+
+    def __init__(self, sock: socket.socket, raw: io.RawIOBase) -> None:
+        self._sock = sock
+        self._raw = raw
+        # The timeout of the request, which each packet gets.
+        self._step: Any = sock.gettimeout()
+        self.give(self._step)
+
+    def give(self, seconds: float) -> None:
+        """Give the reads from now on *seconds* in all."""
+        self._seconds = seconds
+        self._end = time.monotonic() + seconds
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer: Any) -> int | None:
+        """Read one packet into *buffer*. Raise TimeoutError at the deadline."""
+        self._sock.settimeout(min(self._step, self._left()))
+        try:
+            return self._raw.readinto(buffer)
+        except TimeoutError:
+            # Name the deadline when it is the cause.
+            self._left()
+            raise
+        finally:
+            # A TLS handshake in a tunnel, and the next request of a kept
+            # connection, use the timeout of the request.
+            self._sock.settimeout(self._step)
+
+    def close(self) -> None:
+        self._raw.close()
+        super().close()
+
+    def _left(self) -> float:
+        """Return the seconds before the deadline. Raise TimeoutError for none."""
+        left = self._end - time.monotonic()
+        if left <= 0:
+            raise TimeoutError(f"The reply did not arrive within {self._seconds:g} s.")
+        return left
+
+
+def _timed_response(sock: socket.socket, *args: Any, **named: Any) -> Any:
+    """Return the answer that *sock* brings, with a deadline for its head.
+
+    http.client makes the answer after it sends the request. The head,
+    with each interim answer before it, gets the timeout of the request.
+    ``read_within()`` then gives the body its own time.
+    """
+    import http.client
+
+    response: Any = http.client.HTTPResponse(sock, *args, **named)
+    response.timed = _TimedReader(sock, response.fp.detach())
+    response.fp = io.BufferedReader(response.timed)
+    return response
+
+
+def set_up(connection: Any) -> None:
+    """Make *connection*, of http.client, connect and read as each one of ish does.
+
+    Connect through the addresses that the process remembers. The TLS of
+    https still names the host, so its certificate is checked. Read each
+    answer to a deadline.
+    """
+    connection._create_connection = ADDRESSES.connect
+    connection.response_class = _timed_response
+
+
 def read_within(
     response: Any,
     most: int,
@@ -73,16 +152,18 @@ def read_within(
     """Return the body of *response*, of at most *most* bytes.
 
     The timeout of a request limits one read, so a body that arrives a
-    byte at a time never meets it. Give the whole body *seconds*.
+    byte at a time never meets it. Give the whole body *seconds*, with
+    the size lines and the trailers of a body in chunks. An answer that
+    did not come through ``set_up()`` has no reader that keeps the
+    deadline, so read the clock after each part of the body too.
     Raise TooLarge for a longer body, TimeoutError for a slower
     one, and ConnectionError when the connection ends in the body.
-
-    The clock is read after each part of the body. The headers, the size
-    lines of a reply in chunks, and its trailers are no part of the body,
-    so only the timeout of the request limits each read of those.
     """
     import http.client
 
+    timed = getattr(response, "timed", None)
+    if timed is not None:
+        timed.give(seconds)
     end = clock() + seconds
     body = bytearray()
     try:
@@ -136,9 +217,9 @@ def post_json(
 ) -> dict:
     """Post *payload* as JSON to *url* and return the decoded reply.
 
-    The body of the reply gets *timeout* seconds in all. Raise
-    ``Timeout``, ``Refused``, ``Unreachable``, or ``NotJson``. Each that
-    stands for another error carries it as its cause.
+    The head of the reply gets *timeout* seconds in all, and so does its
+    body. Raise ``Timeout``, ``Refused``, ``Unreachable``, or ``NotJson``.
+    Each that stands for another error carries it as its cause.
     """
     import http.client
     import json
@@ -151,7 +232,7 @@ def post_json(
         headers={"Content-Type": "application/json", **(headers or {})},
     )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with open_request(request, timeout) as response:
             body = read_within(response, MAX_REPLY_BYTES, timeout)
     except TimeoutError as exc:
         raise Timeout(str(exc)) from exc
@@ -239,6 +320,56 @@ ADDRESSES = Addresses()
 """The addresses every request of this process shares."""
 
 
+def _handlers() -> list[Any]:
+    """Return the handlers of http and https that use ``set_up()``."""
+    import http.client
+    import urllib.request
+
+    class _Plain(http.client.HTTPConnection):
+        def __init__(self, *args: Any, **named: Any) -> None:
+            super().__init__(*args, **named)
+            set_up(self)
+
+    class _Secure(http.client.HTTPSConnection):
+        def __init__(self, *args: Any, **named: Any) -> None:
+            super().__init__(*args, **named)
+            set_up(self)
+
+    class _OpenPlain(urllib.request.HTTPHandler):
+        def http_open(self, req):
+            return self.do_open(_Plain, req)
+
+    class _OpenSecure(urllib.request.HTTPSHandler):
+        def https_open(self, req):
+            # With no context, the connection checks the certificate.
+            return self.do_open(_Secure, req)
+
+    return [_OpenPlain, _OpenSecure]
+
+
+@functools.cache
+def _opener() -> Any:
+    """Return the opener of ``open_request()``.
+
+    Each new opener reads the certificates of the machine, 4 ms, so keep
+    one for the process, as ``urlopen()`` does.
+    """
+    import urllib.request
+
+    return urllib.request.build_opener(*_handlers())
+
+
+def open_request(request: Any, timeout: float) -> Any:
+    """Open *request* and return the response, as ``urlopen()`` of urllib.
+
+    Follow a redirect, and use the proxy of the environment. Send a
+    token or a password that only one address may get through
+    ``open_without_redirects()``. Both give the head of the answer
+    *timeout* in all, and raise the same errors.
+    """
+    return _opener().open(request, timeout=timeout)
+
+
 def open_without_redirects(request: Any, timeout: float) -> Any:
     """Open *request* and return the response. Follow no redirect.
 
@@ -253,39 +384,20 @@ def open_without_redirects(request: Any, timeout: float) -> Any:
     goes over plain http only to this machine. An https request may use
     a proxy, which then carries the TLS of the server unread.
 
+    The head of the answer gets *timeout* in all. Read the body with
+    ``read_within()``, which gives it its own time.
+
     Raise ``OSError`` when no reply comes, and ``http.client.HTTPException``
     for a reply that breaks HTTP, such as one of more than 100 headers.
     A caller handles both.
     """
-    import http.client
     import urllib.request
 
     class _Stay(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, req, fp, code, msg, headers, newurl):
             return None
 
-    # Connect through the addresses the process remembers. The TLS of
-    # https still names the host, so its certificate is checked as before.
-    class _Plain(http.client.HTTPConnection):
-        def __init__(self, *args: Any, **named: Any) -> None:
-            super().__init__(*args, **named)
-            self._create_connection = ADDRESSES.connect
-
-    class _Secure(http.client.HTTPSConnection):
-        def __init__(self, *args: Any, **named: Any) -> None:
-            super().__init__(*args, **named)
-            self._create_connection = ADDRESSES.connect
-
-    class _OpenPlain(urllib.request.HTTPHandler):
-        def http_open(self, req):
-            return self.do_open(_Plain, req)
-
-    class _OpenSecure(urllib.request.HTTPSHandler):
-        def https_open(self, req):
-            # With no context, the connection checks the certificate.
-            return self.do_open(_Secure, req)
-
-    handlers: list[Any] = [_Stay, _OpenPlain, _OpenSecure]
+    handlers: list[Any] = [_Stay, *_handlers()]
     if request.type == "http":
         handlers.append(urllib.request.ProxyHandler({}))
     return urllib.request.build_opener(*handlers).open(request, timeout=timeout)

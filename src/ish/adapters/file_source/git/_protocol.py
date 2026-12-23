@@ -7,12 +7,16 @@ section, each led by a band byte: 1 for data, 2 for progress, and 3 for
 an error.
 """
 
+import re
 from collections.abc import Iterator, Sequence
 
 from ish.application.ports.file_source import FileSourceError
+from ish.domain.address import words_of
 
 FLUSH = b"0000"
 DELIM = b"0001"
+
+_LENGTH = re.compile(rb"[0-9a-fA-F]{4}")
 
 
 def pkt(line: str) -> bytes:
@@ -25,12 +29,10 @@ def lines(message: bytes) -> Iterator[bytes | None]:
     """Yield each line of *message*. Yield None for each flush or delimiter."""
     offset = 0
     while offset < len(message):
-        try:
-            length = int(message[offset : offset + 4], 16)
-        except ValueError as exc:
-            raise FileSourceError(
-                "The server sent a line that is not a pkt-line"
-            ) from exc
+        head = message[offset : offset + 4]
+        if not _LENGTH.fullmatch(head):
+            raise FileSourceError("The server sent a line that is not a pkt-line")
+        length = int(head, 16)
         if length < 4:
             yield None
             offset += 4
@@ -89,9 +91,11 @@ def refs(answer: bytes) -> dict[str, tuple[str, str | None]]:
     return found
 
 
-def pack_of(answer: bytes) -> bytes:
+def pack_of(answer: bytes) -> bytearray:
     """Return the pack of a ``fetch`` answer, from the data band of its section.
 
+    A pack can be as long as a fetch may be. Return the bytes as they were
+    joined, because a copy of them adds the size of the pack once more.
     Raise ``FileSourceError`` with the words of the server when it sends
     an error, or when the answer holds no pack.
     """
@@ -104,16 +108,22 @@ def pack_of(answer: bytes) -> bytes:
         if section != "packfile":
             name = text(line)
             if name.startswith("ERR "):
-                raise FileSourceError(f"The server refused the fetch: {name[4:]}")
+                raise FileSourceError(
+                    f"The server refused the fetch: {words_of(name[4:])}"
+                )
             if name in ("shallow-info", "acknowledgments", "wanted-refs", "packfile"):
                 section = name
                 seen = seen or name == "packfile"
             continue
+        if not line:
+            raise FileSourceError("The server sent a line of a pack with no band")
         band, data = line[0], line[1:]
         if band == 1:
             pack += data
         elif band == 3:
-            raise FileSourceError(f"The server stopped the fetch: {text(data)}")
+            raise FileSourceError(
+                f"The server stopped the fetch: {words_of(text(data))}"
+            )
     if not seen:
         raise FileSourceError("The server sent no pack")
-    return bytes(pack)
+    return pack

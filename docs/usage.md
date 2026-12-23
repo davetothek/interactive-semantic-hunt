@@ -1398,6 +1398,12 @@ dark preference of the desktop from `GTK_THEME`, gsettings, or the GTK
 settings file, so it follows the desktop under a window manager such as
 sway too.
 
+The window answers only at its own address on this machine, as
+`127.0.0.1` or as `localhost`. It refuses the page of any other site, and
+a click on a link to the window in such a page. Type or paste the address
+of the window. To open the tab through an SSH tunnel, give both ends of
+the tunnel the port of the window.
+
 Copy and Copy path in the desktop window put the text on the clipboard
 through a command of the system, not through the page:
 

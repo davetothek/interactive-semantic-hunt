@@ -1,23 +1,28 @@
 """Test the pack reader against packs git writes and packs a test writes."""
 
+import contextlib
 import hashlib
 import subprocess
+import tracemalloc
 import zlib
 from pathlib import Path
 
 import pytest
 
+from ish.adapters.file_source.git import _limits as limits
 from ish.adapters.file_source.git._pack import (
     BLOB,
     COMMIT,
     TREE,
     GitObject,
+    Room,
     apply_delta,
     object_id,
     read_pack,
 )
 from ish.application.ports.file_source import FileSourceError
 from tests.unit.adapters.file_source.git.local_server import Repository
+from tests.unit.adapters.file_source.mutations import mutations
 
 OFS_DELTA, REF_DELTA = 6, 7
 
@@ -79,6 +84,11 @@ def raw_entry(raw: bytes) -> bytes:
 def delta(base: bytes, result_size: int, ops: bytes) -> bytes:
     """Return a delta from *base* to an object of *result_size* by *ops*."""
     return size_field(len(base)) + size_field(result_size) + ops
+
+
+def applied(base: bytes, change: bytes) -> bytes:
+    """Return what *change* makes of *base*, as the only delta of a pack."""
+    return apply_delta(base, change, Room())
 
 
 def blob_id(data: bytes) -> str:
@@ -173,7 +183,7 @@ class TestDeltas:
 
     def test_a_copy_with_no_length_copies_65536_bytes(self) -> None:
         base = bytes(range(256)) * 256
-        assert apply_delta(base, delta(base, 0x10000, bytes([0x80]))) == base
+        assert applied(base, delta(base, 0x10000, bytes([0x80]))) == base
 
 
 class TestBrokenPacks:
@@ -211,4 +221,145 @@ class TestBrokenPacks:
     )
     def test_the_delta_fails(self, base, change, words) -> None:
         with pytest.raises(FileSourceError, match=words):
-            apply_delta(base, change)
+            applied(base, change)
+
+
+class TestMutatedPacks:
+    """Verify a damaged pack or delta raises no error of another kind."""
+
+    BASE = bytes(range(256)) * 4
+
+    def test_a_mutated_pack(self) -> None:
+        change = delta(self.BASE, 12, b"\x90\x08" + b"\x04new\n")
+        first = entry(BLOB, self.BASE)
+        whole = pack_of_entries(
+            [
+                first,
+                entry(OFS_DELTA, change, distance_field(len(first))),
+                entry(REF_DELTA, change, bytes.fromhex(blob_id(self.BASE))),
+            ]
+        )
+        assert blob_id(self.BASE[:8] + b"new\n") in read_pack(whole)
+        for pack in mutations(whole, 3000):
+            with contextlib.suppress(FileSourceError):
+                read_pack(pack)
+
+    def test_a_mutated_delta(self) -> None:
+        whole = delta(self.BASE, 312, b"\xb3\x10\x01\x2c\x01" + b"\x0c" + b"x" * 12)
+        assert len(applied(self.BASE, whole)) == 312
+        for change in mutations(whole, 3000):
+            with contextlib.suppress(FileSourceError):
+                applied(self.BASE, change)
+
+
+def peak_of(run) -> int:
+    """Return the most memory that *run* holds, which must fail as the source."""
+    tracemalloc.start()
+    try:
+        with pytest.raises(FileSourceError):
+            run()
+        return tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+
+
+class TestAPackThatExpands:
+    """A small pack could expand to gigabytes, and a chain of deltas to more.
+
+    The header of each object declares its size, so the reader checks the
+    size against the limits before it makes a byte, and stops at the
+    first byte past the size.
+    """
+
+    def test_an_object_larger_than_it_declares_stops_early(self) -> None:
+        raw = zlib.compress(bytes(64 * 2**20))
+        pack = pack_of_entries([header(BLOB, 10) + raw])
+        with pytest.raises(FileSourceError, match="larger than the 10 bytes"):
+            read_pack(pack)
+        assert peak_of(lambda: read_pack(pack)) < 2**20
+
+    def test_an_object_smaller_than_it_declares_fails(self) -> None:
+        pack = pack_of_entries([header(BLOB, 10) + zlib.compress(b"short")])
+        with pytest.raises(FileSourceError, match="smaller than the 10 bytes"):
+            read_pack(pack)
+
+    def test_an_object_past_the_limit_fails_before_it_is_made(self) -> None:
+        size = limits.OBJECT_BYTES + 1
+        pack = pack_of_entries([header(BLOB, size) + zlib.compress(b"x")])
+        with pytest.raises(limits.TooLarge) as caught:
+            read_pack(pack)
+        assert str(caught.value) == (
+            f"The git pack holds an object of {size} bytes, more than the 512 MB "
+            f"that ish reads of one object"
+        )
+
+    def test_the_objects_of_one_pack_share_a_limit(self, monkeypatch) -> None:
+        monkeypatch.setattr(limits, "PACK_BYTES", 2**20)
+        half = bytes(2**19)
+        assert len(read_pack(pack_of_objects([(BLOB, half), (BLOB, half)]))) == 1
+        with pytest.raises(limits.TooLarge, match="hold more than 1 MB, the most"):
+            read_pack(pack_of_objects([(BLOB, half), (BLOB, half), (BLOB, b"x")]))
+
+    def test_a_chain_of_deltas_shares_the_limit(self, monkeypatch) -> None:
+        """Each delta of this chain makes an object twice as large as its base."""
+        monkeypatch.setattr(limits, "PACK_BYTES", 2**20)
+        size, entries = 1000, [entry(BLOB, bytes(1000))]
+        for _ in range(12):
+            whole = bytes([0xB0, size & 0xFF, size >> 8])
+            change = size_field(size) + size_field(2 * size) + 2 * whole
+            distance = len(entries[-1])
+            entries.append(entry(OFS_DELTA, change, distance_field(distance)))
+            size *= 2
+            if size >= 2**16:
+                break
+        assert len(read_pack(pack_of_entries(entries))) == len(entries)
+        monkeypatch.setattr(limits, "PACK_BYTES", 2**16)
+        with pytest.raises(limits.TooLarge, match="the most that ish reads in one"):
+            read_pack(pack_of_entries(entries))
+
+    def test_a_delta_that_makes_more_than_it_declares_stops_early(self) -> None:
+        base = bytes(0x10000)
+        change = delta(base, 10, bytes([0x80]) * 1000)
+        with pytest.raises(FileSourceError, match="another size"):
+            applied(base, change)
+        assert peak_of(lambda: applied(base, change)) < 2**20
+
+    @pytest.mark.parametrize("op", [b"\x90\x01", b"\x01a"], ids=["copy", "insert"])
+    def test_the_deltas_of_one_pack_share_a_limit(self, monkeypatch, op) -> None:
+        """A pack of 63 KB took 11.6 s, one byte for each instruction."""
+        monkeypatch.setattr(limits, "DELTA_INSTRUCTIONS", 100)
+        base = bytes(16)
+        first = entry(BLOB, base)
+
+        def deltas(*counts: int) -> bytes:
+            made = [entry(REF_DELTA, delta(base, n, op * n), oid) for n in counts]
+            return pack_of_entries([first, *made])
+
+        oid = bytes.fromhex(blob_id(base))
+        assert len(read_pack(deltas(60, 40))) == 3
+        with pytest.raises(limits.TooLarge) as caught:
+            read_pack(deltas(60, 41))
+        assert str(caught.value) == (
+            "The deltas of the git pack hold more than 100 instructions, the most "
+            "that ish reads in one fetch"
+        )
+
+    def test_a_pack_of_too_many_objects_fails_before_it_is_read(self) -> None:
+        count = limits.PACK_OBJECTS + 1
+        pack = b"PACK" + (2).to_bytes(4, "big") + count.to_bytes(4, "big")
+        with pytest.raises(limits.TooLarge, match=f"holds {count} objects, more than"):
+            read_pack(pack)
+
+    def test_a_size_that_never_ends_fails(self) -> None:
+        with pytest.raises(FileSourceError, match="a size of more than 63 bits"):
+            read_pack(raw_entry(bytes([0xB0]) + bytes([0xFF]) * 100))
+        with pytest.raises(FileSourceError, match="a size of more than 63 bits"):
+            applied(b"", bytes([0xFF]) * 100)
+
+    def test_a_base_before_the_pack_fails(self) -> None:
+        far = bytes([(OFS_DELTA << 4) | 1]) + bytes([0xFF]) * 100
+        with pytest.raises(FileSourceError, match="names a base before the pack"):
+            read_pack(raw_entry(far))
+        near = entry(OFS_DELTA, delta(b"", 0, b""), distance_field(100))
+        with pytest.raises(FileSourceError, match="whose base it lacks"):
+            read_pack(pack_of_entries([near]))

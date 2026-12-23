@@ -45,7 +45,7 @@ class LocalServer:
         self.partial = partial
         self.requests: list[str] = []
 
-    def __call__(self, path: str, body: bytes | None) -> bytes:
+    def __call__(self, path: str, body: bytes | None, limit: int) -> bytes:
         self.requests.append(path if body is None else _command(body))
         options = ["-c", "uploadpack.allowAnySHA1InWant=true"]
         if self.partial:

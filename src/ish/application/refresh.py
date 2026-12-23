@@ -93,9 +93,10 @@ def refresh_trees(
 
     Visit no tree of *kept*: another process keeps it current, and a
     second walk beside it would embed the same files again. A server
-    that is down, or an index another process fills, stops the tree of
-    that server alone, and the other trees still come up to date. Leave
-    out of the result such a tree, and a place that is not there.
+    that is down, one that sends more than the memory holds, or an index
+    another process fills, stops the tree of that server alone, and the
+    other trees still come up to date. Leave out of the result such a
+    tree, and a place that is not there.
     """
     left = [tree for tree in trees if tree in kept]
     if left:
@@ -125,6 +126,12 @@ def refresh_trees(
             if not on_a_server:
                 raise
             log.warning("Cannot refresh %s: %s", files.url_of(tree), exc)
+            continue
+        except MemoryError:
+            # The error often has no text of its own.
+            if not on_a_server:
+                raise
+            log.warning("Cannot refresh %s: out of memory", files.url_of(tree))
             continue
         finally:
             search.close()

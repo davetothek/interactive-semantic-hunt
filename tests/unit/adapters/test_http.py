@@ -10,11 +10,13 @@ import urllib.request
 from collections.abc import Iterator
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from types import SimpleNamespace
 from typing import cast
 
 import pytest
 
 from ish.adapters import _http
+from tests.unit.adapters.slow_server import BODIES, HEADS, LIMIT, LONG, slow_server
 
 
 class _Reply(io.BytesIO):
@@ -93,13 +95,13 @@ def replying(*parts: bytes) -> Iterator[tuple[str, list[int]]]:
 def _serve(monkeypatch: pytest.MonkeyPatch, outcome: object) -> list:
     sent: list = []
 
-    def urlopen(request, timeout):
+    def answer(request, timeout):
         sent.append((request, timeout))
         if isinstance(outcome, BaseException):
             raise outcome
         return _Reply(outcome)
 
-    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(_http, "open_request", answer)
     return sent
 
 
@@ -171,7 +173,7 @@ class TestPostJson:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         response = _response(b"Content-Length: 90", b'{"ok"')
-        monkeypatch.setattr(urllib.request, "urlopen", lambda *_, **__: response)
+        monkeypatch.setattr(_http, "open_request", lambda *_, **__: response)
         with pytest.raises(_http.Unreachable, match="ended in the reply"):
             _http.post_json("http://x", {}, timeout=1)
 
@@ -251,6 +253,129 @@ class TestReadWithin:
         assert str(refused.value) == said[refused.type]
         # The buffers of the connection hold a few parts that no one read.
         assert len(sent) < len(stream) / 2
+
+
+class TestASlowPartOfAnAnswer:
+    """The clock was read only between the parts of a body.
+
+    The socket limits one packet, so a server that sent the status line,
+    a header, a size line, or a trailer a byte at a time held the
+    refresh until the server stopped.
+    """
+
+    @pytest.mark.parametrize("part", HEADS)
+    def test_the_head_ends_at_the_timeout_of_the_request(self, part: str) -> None:
+        with slow_server(*HEADS[part]) as url:
+            request = urllib.request.Request(url)
+            with pytest.raises(TimeoutError, match=f"within {LIMIT:g} s"):
+                _http.open_without_redirects(request, LIMIT)
+
+    @pytest.mark.parametrize("part", HEADS)
+    def test_the_head_of_a_reply_in_json_ends_at_the_timeout(
+        self, part: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("no_proxy", "*")
+        with (
+            slow_server(*HEADS[part]) as url,
+            pytest.raises(_http.Timeout, match=f"within {LIMIT:g} s"),
+        ):
+            _http.post_json(url, {}, timeout=LIMIT)
+
+    @pytest.mark.parametrize("part", BODIES)
+    def test_the_body_ends_at_its_own_limit(self, part: str) -> None:
+        with slow_server(*BODIES[part]) as url:
+            request = urllib.request.Request(url)
+            with (
+                _http.open_without_redirects(request, LONG) as response,
+                pytest.raises(TimeoutError, match=f"within {LIMIT:g} s"),
+            ):
+                _http.read_within(response, 1000, LIMIT)
+
+    def test_the_answer_of_a_proxy_ends_at_the_timeout(self, monkeypatch) -> None:
+        with slow_server(*HEADS["status line"]) as url:
+            monkeypatch.setenv("https_proxy", url)
+            monkeypatch.delenv("no_proxy", raising=False)
+            monkeypatch.delenv("NO_PROXY", raising=False)
+            request = urllib.request.Request("https://git.example.invalid/")
+            with pytest.raises(urllib.error.URLError, match=f"within {LIMIT:g} s"):
+                _http.open_without_redirects(request, LIMIT)
+
+
+class TestTheTimeOfAnAnswer:
+    """The head and the body of an answer each have a deadline."""
+
+    HEAD = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n"
+
+    @pytest.fixture
+    def ends(self):
+        near, far = socket.socketpair()
+        with near, far:
+            yield near, far
+
+    def test_the_body_gets_its_own_time(self, ends, monkeypatch) -> None:
+        near, far = ends
+        now = [0.0]
+        monkeypatch.setattr(_http, "time", SimpleNamespace(monotonic=lambda: now[0]))
+        near.settimeout(10)
+        response = _http._timed_response(near)
+        far.sendall(self.HEAD)
+        response.begin()
+        now[0] = 1000.0
+        far.sendall(b"ok")
+        with response:
+            assert _http.read_within(response, 2, 5.0) == b"ok"
+
+    @pytest.mark.parametrize(
+        ("step", "seconds", "message"),
+        [(0.05, LONG, "timed out"), (LONG, 0.05, "within 0.05 s")],
+        ids=["the request", "the body"],
+    )
+    def test_the_first_limit_ends_a_silent_body(
+        self, ends, step: float, seconds: float, message: str
+    ) -> None:
+        near, far = ends
+        near.settimeout(step)
+        response = _http._timed_response(near)
+        far.sendall(self.HEAD)
+        response.begin()
+        with response, pytest.raises(TimeoutError, match=message):
+            _http.read_within(response, 2, seconds)
+        # The next request on this connection has its whole timeout.
+        assert near.gettimeout() == step
+
+
+class TestOpenRequest:
+    """A request with no secret of a server goes where urllib sends it."""
+
+    OK = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
+
+    @pytest.fixture(autouse=True)
+    def new_opener(self) -> Iterator[None]:
+        """Read the proxy of the environment again, here and in the next test."""
+        _http._opener.cache_clear()
+        yield
+        _http._opener.cache_clear()
+
+    def test_a_redirect_is_followed(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("no_proxy", "*")
+        with replying(self.OK) as (there, _sent):
+            moved = f"HTTP/1.1 302 Found\r\nLocation: {there}\r\n\r\n".encode()
+            with (
+                replying(moved) as (here, _sent),
+                _http.open_request(urllib.request.Request(here), LONG) as response,
+            ):
+                assert _http.read_within(response, 2, LONG) == b"ok"
+
+    def test_the_proxy_of_the_environment_gets_the_request(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        for name in ("no_proxy", "NO_PROXY"):
+            monkeypatch.delenv(name, raising=False)
+        with replying(self.OK) as (proxy, _sent):
+            monkeypatch.setenv("http_proxy", proxy)
+            request = urllib.request.Request("http://model.invalid/")
+            with _http.open_request(request, LONG) as response:
+                assert _http.read_within(response, 2, LONG) == b"ok"
 
 
 class TestNoRedirect:

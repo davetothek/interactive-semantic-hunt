@@ -287,7 +287,18 @@ class TestRefreshTrees:
         assert caplog.text.count("Cannot refresh svn+https://") == 2
         assert opener.searches[BASE / "sys"].closed
 
-    @pytest.mark.parametrize("error", [StoreBusy("held"), OSError("disk")])
+    def test_a_server_that_fills_the_memory_stops_its_tree_alone(self, caplog) -> None:
+        """A MemoryError ended the refresh, so no tree after it came up to date."""
+        files = Files({SPECS: FakeSource()}, base=BASE)
+        opener = Opener(specs=MemoryError())
+        assert refresh_trees([SPECS, REPO], {}, files, opener) == [REPO]
+        assert "Cannot refresh svn+https://" in caplog.text
+        assert "out of memory" in caplog.text
+        assert opener.searches[SPECS].closed
+
+    @pytest.mark.parametrize(
+        "error", [StoreBusy("held"), OSError("disk"), MemoryError()]
+    )
     def test_a_tree_of_this_machine_that_fails_raises(self, error) -> None:
         with pytest.raises(type(error)):
             refresh_trees([REPO / "a"], {}, Files(), Opener(a=error))

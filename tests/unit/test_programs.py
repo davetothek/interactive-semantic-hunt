@@ -4,6 +4,7 @@ A test named for Windows also runs there, in the ``platforms`` job.
 """
 
 import ast
+import io
 import os
 import subprocess
 import sys
@@ -238,7 +239,18 @@ class TestEachCaller:
                 words, 0, *(("", "") if text else (b"", b""))
             )
 
+        class Process:
+            """A program that wrote nothing and ended."""
+
+            def __init__(self, words, **_options) -> None:
+                asked.append(words[0])
+                self.stdout, self.stderr = io.BytesIO(), io.BytesIO()
+
+            def wait(self, _timeout=None) -> int:
+                return 0
+
         monkeypatch.setattr(subprocess, "run", run)
+        monkeypatch.setattr(subprocess, "Popen", Process)
         call(windows_tree)
         assert asked == [str(wanted)]
 

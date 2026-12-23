@@ -287,9 +287,9 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   ish, and reads the version. `extras.py` and `updates.py` call it.
 - Ask PyPI at most once a day, and never on the way to a search, an
   answer, or a tool call. The window and the picker ask on a thread.
-  `ish --version` reads only what is kept. Read the reply through
+  `ish --version` reads only what is kept. Send the question through
   `bootstrap.read_json()`, with a bound in bytes and an end in time for
-  the body.
+  the head and the body of the reply.
 - Run an update only when a person asks: `ish update`, or the button of
   the window. Show the command before it runs.
 - Run a command only for a tool that installed ish from PyPI. For any
@@ -319,6 +319,10 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 - Every color is a role of a palette in `src/ish/interfaces/gui/theme.py`. A
   view names no color.
 - No link in a reply leads the window away. A source shows in a dialog.
+- The server of the window answers its own window alone. Each request and
+  each socket goes through `OwnWindowOnly` of
+  `src/ish/interfaces/gui/guard.py`, because a page of another site in the
+  browser reaches the loopback address too.
 - Test with NiceGUI's simulated user against a page. The GUI is not
   excluded from coverage.
 
@@ -485,7 +489,8 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   `ish remote` sends `ISH_MCP_TOKEN`, or else the login token of the URL.
 - A client of a server reads each reply through `read_within()` and
   `decoded()` of `adapters/_http.py`, with a bound in bytes and an end in
-  time for the body. A tool whose largest reply grows needs room in
+  time for the body. `open_without_redirects()` gives the head of the
+  reply an end in time too. A tool whose largest reply grows needs room in
   `MAX_REPLY_BYTES`. Keep `REPLY_SECONDS` of the client longer than
   `SOCKET_SECONDS` of the server, so a slow link ends on one side only.
 - A server with a sign-in method listens on a loopback address only.

@@ -1,0 +1,74 @@
+"""Write what a server says, and its address, into a message that is safe to show.
+
+A message of a source reaches a terminal, a log, and the reply of a tool.
+A server chooses its own words, so they can hold control characters. They
+can also quote the address of a request, and an address can hold a
+password or a token.
+
+A person can write a password with any character in it, so no rule finds
+its end in each address. Where two readings are possible, these functions
+cut too much. The mark ``...`` shows such a cut.
+"""
+
+import re
+
+# The most characters of the words of a server in one message. It holds
+# each error of a real server that names what to do.
+WORDS = 500
+
+# The start of a word that holds a URL. The words after it can be a part
+# of its password, up to the next such word.
+_URL = re.compile(r"(?<= )(?=[^ ]*://)")
+# The scheme of an address and the slashes after it.
+_START = re.compile(r"(?:[A-Za-z][A-Za-z0-9+.-]*:)?[/\\]*")
+# The query or the fragment of a URL, up to the end of its word. A query
+# can hold a token.
+_QUERY = re.compile(r"[?#][^ ]*")
+_WORD = re.compile(r"[^ ]*")
+
+
+def words_of(text: str) -> str:
+    """Return *text* on one line, with no control character and no secret of a URL.
+
+    Take the user, the query, and the fragment out of each URL. Cut a text
+    of more than ``WORDS`` characters.
+    """
+    found = []
+    for part in _URL.split(" ".join(text.split())):
+        scheme, mark, rest = part.partition("://")
+        found.append(scheme + mark + _open_part(rest))
+    return _plain("".join(found))
+
+
+def shown_url(url: str) -> str:
+    """Return *url* with no user, no query, and no fragment.
+
+    Write ``%20`` for each space, so all of *url* reads as one address.
+    """
+    address = "%20".join(url.split())
+    rest = _START.sub("", address, count=1)
+    return _plain(address.removesuffix(rest) + _open_part(rest))
+
+
+def _open_part(rest: str) -> str:
+    """Return *rest*, the text after the scheme of a URL, with no secret.
+
+    The user part ends at the last "@", because a password can hold one.
+    That "@" can also be a part of the path, of the query, or of the words
+    after the URL.
+    """
+    user, _at, place = rest.rpartition("@")
+    if _QUERY.search(user):
+        # The "@" can be in a query, and then a token goes on after it.
+        return "..." + _WORD.sub("", place, count=1)
+    mark = "...@" if "/" in user or " " in user else ""
+    return mark + _QUERY.sub("", place)
+
+
+def _plain(line: str) -> str:
+    """Return *line*, cut to ``WORDS``, with a mark for each control character."""
+    if len(line) > WORDS:
+        line = f"{line[:WORDS]}..."
+    return "".join(
+        char if char.isprintable() else "\N{REPLACEMENT CHARACTER}" for char in line
+    )

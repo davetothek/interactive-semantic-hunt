@@ -12,7 +12,9 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from typing import NamedTuple
 
+from ish.adapters.file_source.git import _limits as limits
 from ish.application.ports.file_source import FileSourceError
+from ish.domain.address import shown_url, words_of
 
 # The specification of Git LFS keeps a pointer under 1024 bytes.
 POINTER_BYTES = 1024
@@ -21,9 +23,9 @@ _SPEC = b"version https://git-lfs.github.com/spec/v1\n"
 _OID = re.compile(rb"sha256:([0-9a-f]{64})")
 _SIZE = re.compile(rb"[0-9]+")
 
-# Send a request to an address with headers, and read at most a number
-# of bytes of the answer, or all of it for None.
-Send = Callable[[str, bytes | None, Mapping[str, str], int | None], bytes]
+# Send a request to an address with headers, and return its answer of at
+# most a number of bytes. Raise ``TooLarge`` for a longer one.
+Send = Callable[[str, bytes | None, Mapping[str, str], int], bytes]
 
 
 class Pointer(NamedTuple):
@@ -59,6 +61,7 @@ def download(
     its end, as git-lfs finds it. GitHub and GitLab refuse the address
     with no ``.git``.
     """
+    shown = shown_url(url)
     body = {
         "operation": "download",
         "transfers": ["basic"],
@@ -67,13 +70,14 @@ def download(
     headers = {"Accept": MEDIA_TYPE, "Content-Type": MEDIA_TYPE}
     batch = f"{url if url.endswith('.git') else url + '.git'}/info/lfs/objects/batch"
     try:
-        answer = json.loads(send(batch, json.dumps(body).encode(), headers, None))
+        text = send(batch, json.dumps(body).encode(), headers, limits.BATCH_BYTES)
+        answer = json.loads(text)
     except FileSourceError as exc:
         return {}, {oid: str(exc) for oid, _size in pointers}
     except (ValueError, RecursionError):
         # A JSON text nested deep enough stops the decoder with a RecursionError.
         return {}, {
-            oid: f"{url} sent a batch answer that is not JSON" for oid, _ in pointers
+            oid: f"{shown} sent a batch answer that is not JSON" for oid, _ in pointers
         }
     given = answer.get("objects") if isinstance(answer, dict) else None
     entries = {
@@ -85,21 +89,26 @@ def download(
     failed: dict[str, str] = {}
     for pointer in pointers:
         try:
-            found[pointer.oid] = _object(url, pointer, entries.get(pointer.oid), send)
+            found[pointer.oid] = _object(shown, pointer, entries.get(pointer.oid), send)
         except FileSourceError as exc:
             failed[pointer.oid] = str(exc)
     return found, failed
 
 
 def _object(url: str, pointer: Pointer, entry: object, send: Send) -> bytes:
-    """Return the object that the batch answer *entry* gives an address for."""
+    """Return the object that the batch answer *entry* gives an address for.
+
+    Name the server as *url* in an error.
+    """
     if not isinstance(entry, dict):
         raise FileSourceError(f"{url} sent no batch answer for the object")
     error = entry.get("error")
     if isinstance(error, dict):
-        raise FileSourceError(
-            f"{url} cannot send the object: {error.get('code')} {error.get('message')}"
-        )
+        # The specification gives a number and a sentence. Show no other value.
+        code, message = error.get("code"), error.get("message")
+        said = f"{code} " if isinstance(code, int) else ""
+        said += message if isinstance(message, str) else "no reason given"
+        raise FileSourceError(f"{url} cannot send the object: {words_of(said)}")
     actions = entry.get("actions")
     action = actions.get("download") if isinstance(actions, dict) else None
     href = action.get("href") if isinstance(action, dict) else None
@@ -111,11 +120,10 @@ def _object(url: str, pointer: Pointer, entry: object, send: Send) -> bytes:
         for name, value in (header.items() if isinstance(header, dict) else ())
         if isinstance(name, str) and isinstance(value, str)
     }
-    # Read one byte past the size, to find an answer that is too long
-    # without reading all of it.
-    data = send(href, None, named, pointer.size + 1)
-    if len(data) > pointer.size:
-        raise FileSourceError(f"{url} sent an object longer than its pointer")
+    try:
+        data = send(href, None, named, pointer.size)
+    except limits.TooLarge:
+        raise FileSourceError(f"{url} sent an object longer than its pointer") from None
     if len(data) != pointer.size or hashlib.sha256(data).hexdigest() != pointer.oid:
         raise FileSourceError(
             f"{url} sent an object that does not agree with its pointer"
