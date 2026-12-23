@@ -554,6 +554,7 @@ them, for a new reply and for a reply of a kept chat.
 | ctrl+n | start the chat again |
 | ctrl+t | the next theme, as in the picker |
 | alt+j, alt+k | move the view of the marked source down or up |
+| drag, ctrl+c | select a part of the marked source with the mouse, and copy it. See [Copy a part of the preview](#copy-a-part-of-the-preview) |
 | F1, ctrl+/ | list the keys |
 | F2 | the settings, as in the picker. See [Change the settings of the picker and the chat](#change-the-settings-of-the-picker-and-the-chat) |
 | ctrl+q | end the chat |
@@ -1061,9 +1062,10 @@ groups the results by file. A resize lays the picker out again.
 | `alt+p` | hide the preview, so that the list gets every row, or show it again |
 | `ctrl+t` | step to the next theme |
 | `alt+j`, `alt+k` | move the view of the preview down or up |
+| drag, `ctrl+c` | select a part of the preview with the mouse, and copy it. See [Copy a part of the preview](#copy-a-part-of-the-preview) |
 | `F1`, `ctrl+/` | list the keys. `ctrl+/` works where the terminal keeps F1, such as GNOME Terminal and the terminal of VS Code |
 | `F2` | the settings. See [Change the settings of the picker and the chat](#change-the-settings-of-the-picker-and-the-chat) |
-| `esc`, `ctrl+q`, `ctrl+c` | quit |
+| `esc`, `ctrl+q`, `ctrl+c` | quit. With text selected, `ctrl+c` copies it |
 
 `ctrl+k` moves up, so it no longer deletes to the end of the query
 field. Every other key of the field works as before.
@@ -1115,6 +1117,20 @@ tag = "m"
 ```
 
 On the command line: `--tui-kind-style nerd --tui-kinds function=λ`.
+
+### Copy a part of the preview
+
+Drag with the mouse over the source in the preview of the picker or of
+the chat, then press `ctrl+c`. The copy is the text of the file, without
+the line numbers, and a tab stays a tab. When the selection reaches the
+`…` of a cut line, the copy holds the rest of that line. A double click
+selects the whole text of the preview, and a click ends the selection.
+The selection stays on its text while `alt+j` and `alt+k` move the view.
+
+The copy goes to the terminal as an OSC 52 sequence. See
+[Act on an answer](#act-on-an-answer) for the terminals that accept it.
+To use the selection of the terminal itself, hold Shift while you drag,
+or Option in iTerm2.
 
 ## Theme the picker
 

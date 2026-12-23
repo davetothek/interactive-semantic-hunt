@@ -53,6 +53,7 @@ from ish.interfaces.tui.rows import (
     kind_tag,
     result_line,
 )
+from ish.interfaces.tui.source import SourcePane
 from ish.interfaces.worker import DaemonWorker
 
 # The frame holds these three. The picker reads them here too.
@@ -239,7 +240,7 @@ class IshApp(Framed[Match | None]):
             yield Static("", id="filters")
         with Container(id="main"):
             yield ResultList(id="results-list", classes="box")
-            yield Static("Opening the index...", id="preview-pane", classes="box")
+            yield SourcePane("Opening the index...", id="preview-pane", classes="box")
         yield Static("", id="keys")
 
     def on_mount(self) -> None:

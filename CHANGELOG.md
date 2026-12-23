@@ -360,6 +360,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   minutes. A name now counts at most 8 times, so the results of such a
   search can change. A search that repeats no name more than 8 times
   gives the same results.
+- A drag in the source preview of the picker and of `ish chat` selects
+  the text under the mouse, and `ctrl+c` copies it without the line
+  numbers. Before, the drag marked the same columns on each line, and
+  the copy was empty. The selected text now reads in every theme.
 
 ## 0.23.0 - 2026-12-22
 

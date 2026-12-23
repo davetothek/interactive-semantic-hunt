@@ -51,6 +51,17 @@ Screen {
     layout: vertical;
     background: $background;
 }
+/* A theme of Textual selects with a half-clear tint, on which a color of
+   code can vanish. Draw a selected text in one color. An ANSI theme has a
+   pair of its own. */
+Screen > .screen--selection {
+    background: $primary;
+    color: $background;
+}
+Screen:ansi > .screen--selection {
+    background: $screen-selection-background;
+    color: $screen-selection-foreground;
+}
 #status {
     padding: 0 1;
 }
@@ -645,6 +656,7 @@ def show_source(
 # The keys both windows share, under each keymap.
 SHARED_KEYS = (
     ("alt+j, alt+k", "move the view of the preview"),
+    ("drag, ctrl+c", "select text in the preview, and copy it"),
     ("ctrl+t", "the next theme"),
     ("f1, ctrl+/", "these keys"),
     ("f2", "settings"),
