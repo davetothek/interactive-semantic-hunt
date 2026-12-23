@@ -9,8 +9,9 @@ from contextlib import contextmanager
 # How long the client waits for the slow part, and for each other part.
 LIMIT = 0.3
 LONG = 30.0
-# How long the server goes on, when the client does not leave.
-SECONDS = 2.0
+# How long the server goes on, when the client does not leave. It is far past
+# LIMIT, so a stall of the machine cannot end the answer before the client does.
+SECONDS = 30.0
 STEP = 0.01
 
 _LONG_LINE = b"a" * 10_000
