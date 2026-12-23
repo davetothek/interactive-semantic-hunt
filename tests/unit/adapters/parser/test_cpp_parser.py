@@ -489,8 +489,11 @@ class TestALongRunOfComments:
         library = parser._ensure_parser()
 
         class Downward:
-            def parse(self, data: bytes) -> DownwardTree:
-                return DownwardTree(library.parse(data))
+            reset = library.reset
+
+            def parse(self, read, progress_callback) -> DownwardTree:
+                tree = library.parse(read, progress_callback=progress_callback)
+                return DownwardTree(tree)
 
         monkeypatch.setattr(parser, "_parser", Downward())
         source = "int a;\n// one\n// two\nint f() {}\n"

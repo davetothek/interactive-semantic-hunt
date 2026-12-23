@@ -119,8 +119,10 @@ The `add-language` skill walks through it.
   one level for each term, and the call stack holds about 1,000. In a
   Tree-sitter tree only look down: `parent` and `prev_sibling` search
   from the root.
-- Pass no progress callback to Tree-sitter. An exception in one, a ctrl+c
-  too, ends the process with a segmentation fault.
+- Parse with Tree-sitter only through `_Allowance` of `_tree_sitter.py`.
+  It bounds the steps of a file, one bound for every grammar that reads
+  the file, and it holds the signals back. Never let an exception leave a
+  callback of Tree-sitter.
 - `ask` reads a chunk through `build_reader()`, which parses the file again,
   so a model reads the text the index embedded, includes resolved. It keeps
   the parsers and the parsed files of one `Within` apart from each other.

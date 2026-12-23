@@ -28,20 +28,45 @@ nests one level. So each walk here is a loop, and not a function that
 calls itself. A walk only looks down: Tree-sitter finds the parent of a
 node, and the sibling before it, from the root of the tree. A run of
 comments would then cost the square of its length.
+
+A grammar that can read a text in several ways follows each of them, and
+a few kilobytes can then take gigabytes. So one file may take a number
+of steps that its size sets. A file past that is one chunk.
 """
 
 import logging
-from collections.abc import Callable, Mapping, Sequence
+import signal
+import threading
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from ish.adapters.parser._limits import Names
 from ish.adapters.parser._lines import Lines
-from ish.application.ports.parser import ParseError
+from ish.application.ports.parser import ParseError, PastBound
 from ish.domain.chunk import Chunk
 
 log = logging.getLogger(__name__)
+
+# The calls that Tree-sitter may make to its progress callback while it
+# reads one file. It makes one call for each 100 steps. So the bound is a
+# count of work, and one file gives one answer on every machine. The most
+# calls of a file of the public trees is 2,317, for 114,060 bytes. The
+# most for one byte is 0.024.
+BASE_CALLS = 10_000
+CALLS_PER_BYTE = 0.05
+# Where the calls that the bytes of a file add end. A call can hold 40 KB
+# of the readings that a grammar still follows, so this is 4 GB at worst.
+# A file of 4.4 MB of ordinary C++ makes 70,017 calls.
+MAX_CALLS = 100_000
+
+# The bytes that Tree-sitter gets at a time.
+_SLICE = 16 * 1024
+
+# Every signal of this machine. The set takes 30 us to make.
+_SIGNALS = tuple(signal.valid_signals())
 
 # Node types that carry the name of the definition they belong to.
 _NAME_TYPES = frozenset(
@@ -76,6 +101,63 @@ class _Open:
 
     at: int = -1
     """The place of the child that the walk is at."""
+
+
+class _Allowance:
+    """The calls that every grammar together may make for one file."""
+
+    def __init__(self) -> None:
+        self._calls = 0
+        # The bytes that the grammars before this one read.
+        self._read = 0
+
+    def parse(self, parser: Any, data: bytes) -> Any:
+        """Return the tree of *data*, or raise `PastBound`."""
+
+        def read(offset: int, _point: Any) -> bytes:
+            return data[offset : offset + _SLICE]
+
+        try:
+            with _signals_held():
+                tree = parser.parse(read, progress_callback=self._stop)
+        except ValueError:
+            raise PastBound("Its grammar takes too many steps to read it") from None
+        finally:
+            # A parser that stopped goes on with its old text otherwise.
+            parser.reset()
+        self._read += len(data)
+        return tree
+
+    def _stop(self, offset: int, _has_error: bool) -> bool:
+        """Count one call, and return True when the parse must stop."""
+        self._calls += 1
+        most = BASE_CALLS + CALLS_PER_BYTE * (self._read + offset)
+        return self._calls > min(most, MAX_CALLS)
+
+
+@contextmanager
+def _signals_held() -> Iterator[None]:
+    """Hold each signal back while the block runs, and send it at the end.
+
+    An exception that leaves a callback of Tree-sitter ends the process
+    with a segmentation fault. The handler of a signal, such as ctrl+c,
+    can raise in any Python code of the main thread, a callback too.
+    """
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    came: list[int] = []
+    handlers = {number: signal.getsignal(number) for number in _SIGNALS}
+    handlers = {number: does for number, does in handlers.items() if callable(does)}
+    try:
+        for number in handlers:
+            signal.signal(number, lambda number, _frame: came.append(number))
+        yield
+    finally:
+        for number, handler in handlers.items():
+            signal.signal(number, handler)
+        for number in came:
+            signal.raise_signal(number)
 
 
 class TreeSitterParser:
@@ -147,15 +229,21 @@ class TreeSitterParser:
         read = self._rewrite(source) if self._rewrite is not None else source
         data = read.encode("utf-8")
         lines = Lines(source)
-        tree, chunks = self._read(self._ensure_parser(), path, lines, data)
+        allowance = _Allowance()
+        tree, chunks = self._read(self._ensure_parser(), path, lines, data, allowance)
 
         suffix = path.suffix.lower()
         if tree.root_node.has_error and suffix in self._fallbacks:
-            other = self._read(self._fallback_parser(suffix), path, lines, data)
-            if _errors(other[0].root_node) < _errors(tree.root_node) and len(
-                other[1]
-            ) >= len(chunks):
-                tree, chunks = other
+            fallback = self._fallback_parser(suffix)
+            try:
+                other = self._read(fallback, path, lines, data, allowance)
+            except PastBound as exc:
+                log.debug("%s keeps its first reading. %s", path, exc)
+            else:
+                if _errors(other[0].root_node) < _errors(tree.root_node) and len(
+                    other[1]
+                ) >= len(chunks):
+                    tree, chunks = other
 
         if not chunks and self._whole_file and self._holds_code(tree.root_node):
             return [
@@ -181,10 +269,15 @@ class TreeSitterParser:
         )
 
     def _read(
-        self, parser: Any, path: Path, lines: Lines, data: bytes
+        self,
+        parser: Any,
+        path: Path,
+        lines: Lines,
+        data: bytes,
+        allowance: _Allowance,
     ) -> tuple[Any, list[Chunk]]:
         """Parse *data* with *parser* and return the tree and its chunks."""
-        tree = parser.parse(data)
+        tree = allowance.parse(parser, data)
         chunks = self._visit(tree.root_node, path, lines, data)
         return tree, _drop_redundant_declarations(chunks)
 

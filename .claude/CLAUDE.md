@@ -447,13 +447,27 @@ something broke. This is that record, so a rule is never argued from taste.
   for an hour, so a good PDF beside it gave 0 chunks. With the JSON made
   in the phase that reads, the file fails alone and the good PDF gives
   its chunk.
-- Tree-sitter searches for a way out of an error, and on text that is no
-  code the time is the square of the length. 104 KB of plain words in a
+- A grammar that can read a text in several ways follows each of them.
+  40 KB of `a<b>::` in a C++ file took 31.79 s and 2,411 MB, and 4 MB of
+  `a<` ended the process with a segmentation fault under a limit of 4 GB.
+  With a bound on the calls that Tree-sitter makes to its progress
+  callback: 0.49 s and 78 MB, and 1.04 s and 712 MB, one `file` chunk
+  each. The most calls of 4,663 real files is 2,317, for 114,060 bytes,
+  and the most for one byte is 0.024. The callback works only with a
+  source that is a function. 3,142 files of three public trees gave the
+  same chunks, in 4.71 s against 4.51 s. Hence `_Allowance`.
+- An exception that leaves a callback of Tree-sitter ends the process with
+  a segmentation fault, and ctrl+c raises one in the main thread. A parse
+  in a thread of its own took 0.2 to 0.4 ms more a file. To hold the
+  signals back until the parse ends takes 0.05 ms. Hence
+  `_signals_held()`.
+- Tree-sitter also searches for a way out of an error, and on text that is
+  no code the time is the square of the length. 104 KB of plain words in a
   C++ file took 2.55 s, 208 KB took 10.21 s, and 416 KB took 40.11 s. The
-  slowest of 4,674 real files took 0.077 s. No limit stops it: the
-  progress callback of tree-sitter 0.26.0 has no effect on a source of
-  bytes, and an exception in it ends the process with a segmentation
-  fault. Hence no callback.
+  slowest of 4,674 real files took 0.077 s. The calls do not show it:
+  100 KB of plain words made 769 calls, 0.008 a byte, fewer than real
+  code. Only a limit of time can stop it, and a slow machine then gives
+  another answer than a fast one.
 
 - One fence pattern served Markdown and AsciiDoc, so a `----` thematic
   break or a `====` heading underline opened a code block in Markdown

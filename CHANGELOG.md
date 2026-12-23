@@ -320,6 +320,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - A C, C++, or SystemVerilog file with a sum of more than about 1,000
   terms gives its chunks, and a long run of comments no longer takes
   minutes.
+- A small C, C++, or SystemVerilog file that its grammar can read in very
+  many ways no longer takes the memory of the machine. ish indexes it as
+  one chunk and says why.
 - A PDF with thousands of outline entries on one long page parses in less
   than a second.
 - A PDF with more text than its reader may hold no longer keeps ish from
