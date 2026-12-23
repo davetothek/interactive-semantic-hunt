@@ -17,6 +17,7 @@ from pathlib import Path
 
 from ish import programs
 from ish.interfaces.log import resolve_color, setup_logging
+from ish.interfaces.plain import plain_line
 from ish.interfaces.python.api import Ish
 from ish.interfaces.threads import cap_blas_threads
 from ish.settings import user_config_path
@@ -100,7 +101,7 @@ def _install_launcher(tree: Path) -> int:
     except launcher.LauncherError as exc:
         log.error("%s", exc)
         return 1
-    sys.stdout.write(f"{written}\n")
+    sys.stdout.write(f"{plain_line(str(written))}\n")
     return 0
 
 

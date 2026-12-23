@@ -21,12 +21,17 @@ from ish.settings import ConfigError, Settings, load_settings, user_config_path
 Ask = Callable[[str], str]
 
 
+def _show(text: str) -> None:
+    """Print *text*, which can name a model of the daemon or a path."""
+    print(plain(text))
+
+
 def run_step(
     step: setup.Step,
     settings: Settings,
     *,
     ask: Ask = input,
-    write: Callable[[str], object] = print,
+    write: Callable[[str], object] = _show,
 ) -> bool:
     """Ask one *step*, and apply the answer. Return True when it changed something."""
     choices = step.offer(settings)
@@ -62,7 +67,7 @@ def take_default(
     settings: Settings,
     *,
     url: str = "",
-    write: Callable[[str], object] = print,
+    write: Callable[[str], object] = _show,
 ) -> bool:
     """Apply the recommended choice of *step*, or *url* for the server step.
 
@@ -94,7 +99,7 @@ def walk(
     load: Callable[[], Settings],
     *,
     ask: Ask = input,
-    write: Callable[[str], object] = print,
+    write: Callable[[str], object] = _show,
     defaults: bool = False,
     url: str = "",
     login: Callable[[], int] | None = None,

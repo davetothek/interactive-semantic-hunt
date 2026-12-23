@@ -290,3 +290,23 @@ def test_no_text_of_a_config_file_steers_the_terminal(monkeypatch, capsys) -> No
     monkeypatch.setattr(program, "load_settings", broken)
     assert program.main(["--status"], steps=[]) == 1
     assert capsys.readouterr().err == "ish setup: bad[2J toml\n"
+
+
+@pytest.mark.parametrize("flags", [[], ["--ask"]])
+def test_no_text_of_a_choice_steers_the_terminal(
+    flags: list[str], monkeypatch, capsys
+) -> None:
+    odd = setup.Choice("m", "model\x1b[2J", "note\x9b2J", recommended=True)
+    step = setup.Step(
+        "answers",
+        "Answers",
+        "Which?",
+        lambda s: setup.Standing(False, "none\x1b[2J"),
+        lambda s: [odd],
+        lambda s, choice, typed: ["wrote /odd\x1b[2J"],
+    )
+    monkeypatch.setattr(program, "load_settings", Settings)
+    assert program.main(flags, steps=[step], ask=lambda prompt: "") == 0
+    out = capsys.readouterr().out
+    assert "model[2J" in out and "wrote /odd[2J" in out
+    assert out.replace("\n", "").isprintable()

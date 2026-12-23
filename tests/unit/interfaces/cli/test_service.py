@@ -174,6 +174,21 @@ class TestControlCharacters:
         assert lines[0] == "service: \x1b[32minstalled, running\x1b[0m"
         assert lines[1].isprintable() and "odd[2J" in lines[1]
 
+    @pytest.mark.parametrize("action", ["add", "refresh", "remove"])
+    def test_a_line_that_names_a_tree(self, home, capsys, action: str) -> None:
+        trees = [home / "odd\x1b[2J\nname", home / "other\x9b2J"]
+        for tree in trees:
+            tree.mkdir()
+        if action == "remove":
+            program.main(["add", *map(str, trees)], Manager(NONE))
+            capsys.readouterr()
+            trees = trees[:1]
+        assert program.main([action, *map(str, trees)], Manager(NONE)) == 0
+        out = capsys.readouterr().out
+        assert "odd[2J name" in out or "other2J" in out
+        assert out.replace("\n", "").isprintable()
+        assert out.count("\n") == (1 if action == "remove" else 2)
+
     def test_the_text_of_an_error(self, home, capsys) -> None:
         assert program.main(["start"], Manager(STOPPED, fail="no\x1b[2J")) == 1
         assert capsys.readouterr().err == "ish service: no[2J\n"

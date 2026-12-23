@@ -79,7 +79,8 @@ def main(argv: list[str] | None = None, manager: services.Manager | None = None)
         elif args.action in ("install", "uninstall"):
             # Both are targets of ish install, which this spelling still runs.
             target = installs.Service(manager)
-            write("".join(f"{line}\n" for line in getattr(target, args.action)()))
+            lines = getattr(target, args.action)()
+            write("".join(f"{plain_line(line)}\n" for line in lines))
             verb = args.action
             sys.stderr.write(f"ish service {verb} is also: ish {verb} service\n")
         elif args.action in ("start", "stop", "restart"):
@@ -88,13 +89,14 @@ def main(argv: list[str] | None = None, manager: services.Manager | None = None)
             named = [Path(p).expanduser().resolve() for p in args.paths]
             for tree in named or served():
                 heartbeat.nudge(tree)
-                write(f"Asked {tree} to refresh.\n")
+                write(f"{plain_line(f'Asked {tree} to refresh.')}\n")
         else:
             if not args.paths:
                 sys.stderr.write(f"Name a tree: ish service {args.action} PATH\n")
                 return 2
             trees = change_trees(**{args.action: args.paths})
-            write("".join(f"{tree}\n" for tree in trees) or "serve_trees is empty.\n")
+            kept = "".join(f"{plain_line(str(tree))}\n" for tree in trees)
+            write(kept or "serve_trees is empty.\n")
             if manager.state().installed:
                 manager.restart()
                 write("The service starts again, and reads the trees.\n")

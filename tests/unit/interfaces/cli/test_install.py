@@ -97,6 +97,20 @@ class TestInstall:
         assert world.asked[-1] == (tmp_path.resolve(), "bash")
 
 
+class TestControlCharacters:
+    """A line names the path of a file, and a home can have any name."""
+
+    def test_a_line_of_a_target(self, capsys) -> None:
+        world = World()
+        world.nvim.name = "/odd\x1b[2J\nname"
+        assert program.main(["nvim"], targets=world) == 0
+        assert capsys.readouterr().out == "installed /odd[2J name\n"
+
+    def test_the_text_of_an_error(self, capsys) -> None:
+        assert program.main(["nvim"], targets=World(fail="no\x1b[2J")) == 1
+        assert capsys.readouterr().err == "ish install nvim: no[2J\n"
+
+
 class TestUninstall:
     def test_it_removes_each_target_named(self, capsys) -> None:
         world = World()
