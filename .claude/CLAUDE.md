@@ -157,7 +157,8 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Adapter | `src/ish/adapters/parser/_structured.py` | The entry splitter YAML and JSON share |
 | Adapter | `src/ish/adapters/parser/_ooxml.py` | The parts of an Office package, read within limits, and the lines of a file with none |
 | Adapter | `src/ish/adapters/parser/_tree_sitter.py` | The Tree-sitter walk, for any grammar |
-| Adapter | `src/ish/adapters/parser/_limits.py` | `SizeLimited` and `CountLimited`, the chunk size and count caps |
+| Adapter | `src/ish/adapters/parser/_limits.py` | `SizeLimited` and `CountLimited`, the chunk size and count caps, and `Names`, the bound on the names of the chunks of one file |
+| Adapter | `src/ish/adapters/parser/_lines.py` | `Lines`, the text of a run of lines, within a bound on what the chunks of one file repeat |
 | Adapter | `src/ish/adapters/parser/_plugins.py` | Parsers a user wrote |
 | Adapter | `src/ish/adapters/embedder/__init__.py` | `EMBEDDERS` — every backend, and the recipe for adding one |
 | Adapter | `src/ish/adapters/embedder/_prefixes.py` | `PrefixingEmbedder`, task prefixes, query cache |
