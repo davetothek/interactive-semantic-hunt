@@ -1,14 +1,23 @@
 """Test the Subversion file source, against a fake command and a real repository."""
 
 import contextlib
+import fcntl
+import io
 import shutil
+import signal
 import subprocess
+import sys
+import time
 import traceback
-from collections.abc import Sequence
+import tracemalloc
+from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 
 import pytest
 
+from ish.adapters.file_source import svn as module
 from ish.adapters.file_source._silence import SILENT_SECONDS, SourceTimeout
 from ish.adapters.file_source.svn import SvnSource
 from ish.application.ports.file_source import FileSource, FileSourceError
@@ -299,6 +308,19 @@ class TestTheCommand:
             made.read("a.md")
         assert not isinstance(caught.value, FileNotFoundError)
 
+    def test_a_missing_command_on_windows_is_the_source_failing(
+        self, monkeypatch, tmp_path: Path
+    ) -> None:
+        """The starter of programs raises the error there, and not the system."""
+        monkeypatch.setattr(sys, "platform", "win32")
+        monkeypatch.setenv("PATH", "")
+        monkeypatch.setenv("SYSTEMROOT", str(tmp_path))
+        with pytest.raises(
+            FileSourceError, match="Cannot run svn: .*svn.exe"
+        ) as caught:
+            SvnSource(URL).read("a.md")
+        assert not isinstance(caught.value, FileNotFoundError)
+
     def test_a_command_that_runs_too_long_fails(self) -> None:
         def slow(argv, timeout):
             raise subprocess.TimeoutExpired(argv, timeout)
@@ -398,6 +420,266 @@ class TestASilentServer:
         with pytest.raises(SourceTimeout):
             SvnSource(URL, run=slow).listing()
         assert caplog.records == []
+
+
+def program(code: str, *args: object) -> list[str]:
+    """Return the command line of a program that runs *code*."""
+    return [sys.executable, "-c", code, *map(str, args)]
+
+
+class TestWhatACommandWrites:
+    """One file of 1.2 GB took 2.4 GB of memory, and nothing limited a listing."""
+
+    @pytest.fixture(autouse=True)
+    def limit(self, monkeypatch) -> None:
+        monkeypatch.setattr(module, "OUTPUT_BYTES", 2**20)
+
+    @pytest.fixture()
+    def command(self, tmp_path: Path) -> str:
+        """Return a program in the place of svn, whose large file has no end."""
+        fake = tmp_path / "svn"
+        fake.write_text(
+            f"#!{sys.executable}\n"
+            "import sys\n"
+            "sys.stdout.write('small')\n"
+            "while 'large' in sys.argv[-1] or sys.argv[2] == 'info':\n"
+            "    sys.stdout.write('x' * 65536)\n"
+        )
+        fake.chmod(0o755)
+        return str(fake)
+
+    def test_a_file_past_the_limit_fails_alone(self, command) -> None:
+        made = SvnSource(URL, command=command)
+        for _ in range(2):
+            with pytest.raises(FileSourceError) as caught:
+                made.read("large.bin")
+            assert not isinstance(caught.value, SourceTimeout)
+            assert str(caught.value) == (
+                f"svn cat of {URL} wrote more than 1 MB, the most that ish reads "
+                f"of one command"
+            )
+            assert made.read("a.md") == b"small"
+
+    def test_a_listing_past_the_limit_fails(self, command) -> None:
+        with pytest.raises(FileSourceError, match="svn info of .* wrote more than 1"):
+            SvnSource(URL, command=command).listing()
+
+    def test_a_file_that_the_listing_gives_as_too_large_is_not_asked_for(self) -> None:
+        """Each refresh reads such a file again, and got 512 MB of it each time."""
+        answer = listed(
+            listed_file("a.md", size=str(2**20)),
+            listed_file("b c.bin", size=str(2**20 + 1)),
+        )
+        made, fake = source(list=(0, answer, b""), cat=(0, b"x", b""))
+        stamps = made.listing()
+        assert made.read("a.md") == made.read("a.md", stamps["a.md"]) == b"x"
+        ran = len(fake.calls)
+        for stamp in (None, stamps["b c.bin"]):
+            with pytest.raises(FileSourceError) as caught:
+                made.read("b c.bin", stamp)
+            assert str(caught.value) == (
+                f"{URL}/b%20c.bin is larger than 1 MB, the most that ish reads of "
+                f"one file"
+            )
+        assert len(fake.calls) == ran
+
+    def test_a_command_at_the_limit_reads_whole(self) -> None:
+        code = "import sys; sys.stdout.write('x' * int(sys.argv[1]))"
+        assert module._run(program(code, 2**20), 60).stdout == b"x" * 2**20
+        with pytest.raises(module._PastLimit):
+            module._run(program(code, 2**20 + 1), 60)
+
+    def test_only_the_start_of_the_errors_is_kept(self) -> None:
+        """A full pipe of errors never stops a command that writes to the other."""
+        code = (
+            "import sys\n"
+            "sys.stderr.write('start')\n"
+            "for _ in range(8):\n"
+            "    sys.stderr.write('e' * 131072)\n"
+            "    sys.stdout.write('x' * 131072)\n"
+            "sys.exit(3)\n"
+        )
+        done = module._run(program(code), 60)
+        assert done.returncode == 3
+        assert done.stdout == b"x" * 2**20
+        assert done.stderr == b"start" + b"e" * (module.ERROR_BYTES - 5)
+
+    def test_an_answer_that_fits_no_memory_is_no_short_file(self, monkeypatch) -> None:
+        """The thread that reads ended early, and the command had written all."""
+
+        class Full(io.BytesIO):
+            def write(self, part) -> int:
+                raise MemoryError
+
+        monkeypatch.setattr(module.io, "BytesIO", Full)
+        with pytest.raises(MemoryError):
+            module._run(program("print('x')"), 60)
+
+    def test_a_listing_takes_little_more_than_its_text(self, monkeypatch) -> None:
+        """The elements of a listing took seven times the memory of its text."""
+        monkeypatch.setattr(module, "OUTPUT_BYTES", 2**29)
+        count = 20_000
+        answer = listed(*(listed_file(f"docs/{n:05}.md") for n in range(count)))
+        made, _fake = source(list=(0, answer, b""))
+        tracemalloc.start()
+        try:
+            assert len(made.listing()) == count
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        assert peak < count * 400
+
+
+# Start a process that holds the pipes and the lock, as svn starts an ssh.
+STARTS_ANOTHER = """
+import fcntl, subprocess, sys, time
+from pathlib import Path
+held = open(sys.argv[1], "w")
+fcntl.flock(held, fcntl.LOCK_EX)
+wait = [sys.executable, "-c", "import time; time.sleep(60)"]
+if sys.argv[3] != "alone":
+    subprocess.Popen(wait, pass_fds=[held.fileno()])
+Path(sys.argv[2]).touch()
+while sys.argv[3] == "writes":
+    sys.stdout.write("x" * 65536)
+if sys.argv[3] != "ends":
+    time.sleep(60)
+"""
+
+
+def until(is_done: Callable[[], bool]) -> bool:
+    """Return True once *is_done* gives True, and False after 20 seconds."""
+    end = time.monotonic() + 20
+    while not is_done():
+        if time.monotonic() > end:
+            return False
+        time.sleep(0.005)
+    return True
+
+
+class TestNoProcessStaysBehind:
+    """A stopped svn left the ssh that it had started.
+
+    Each process of the command holds one lock, so a free lock proves that
+    all of them ended.
+    """
+
+    @pytest.fixture()
+    def ready(self, tmp_path: Path) -> Path:
+        return tmp_path / "ready"
+
+    @pytest.fixture()
+    def argv(self, tmp_path: Path, ready: Path) -> Callable[[str], list[str]]:
+        """Return the command line of ``STARTS_ANOTHER`` for one way to go on."""
+        return lambda way: program(STARTS_ANOTHER, tmp_path / "lock", ready, way)
+
+    @pytest.fixture()
+    def is_free(self, tmp_path: Path) -> Callable[[], bool]:
+        """Return a call that tells whether no process holds the lock."""
+
+        def ask() -> bool:
+            with (tmp_path / "lock").open("w") as lock:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    return False
+            return True
+
+        return ask
+
+    @pytest.fixture()
+    def when_ready(self, ready: Path, monkeypatch) -> Callable[..., None]:
+        """Return a call that ends the wait for a command once all of it runs."""
+
+        def end_with(error: type[BaseException] | None = None) -> None:
+            def join(reader, timeout: float) -> None:
+                assert until(ready.exists)
+                if error is not None:
+                    raise error
+
+            monkeypatch.setattr(module._Reader, "join", join)
+
+        return end_with
+
+    @pytest.mark.parametrize("way", ["waits", "ends"])
+    def test_after_the_timeout(self, way, argv, when_ready, is_free) -> None:
+        when_ready()
+        with pytest.raises(subprocess.TimeoutExpired):
+            module._run(argv(way), 300)
+        assert until(is_free)
+
+    def test_after_the_limit(self, argv, ready, is_free, monkeypatch) -> None:
+        monkeypatch.setattr(module, "OUTPUT_BYTES", 2**20)
+        with pytest.raises(module._PastLimit):
+            module._run(argv("writes"), 60)
+        assert ready.exists()
+        assert until(is_free)
+
+    def test_after_an_interrupt(self, argv, when_ready, is_free) -> None:
+        when_ready(KeyboardInterrupt)
+        with pytest.raises(KeyboardInterrupt):
+            module._run(argv("waits"), 300)
+        assert until(is_free)
+
+    def test_on_a_platform_with_no_session(
+        self, argv, when_ready, is_free, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(module, "_POSIX", False)
+        when_ready()
+        started = []
+
+        class Recorded(subprocess.Popen):
+            def __init__(self, *args, **options) -> None:
+                super().__init__(*args, **options)
+                started.append(self)
+
+        monkeypatch.setattr(module.subprocess, "Popen", Recorded)
+        with pytest.raises(subprocess.TimeoutExpired):
+            module._run(argv("alone"), 300)
+        assert [child.returncode for child in started] == [-signal.SIGKILL]
+        assert until(is_free)
+
+    def test_a_process_that_ended_needs_no_kill(self) -> None:
+        with subprocess.Popen(program(""), start_new_session=True) as child:
+            child.wait()
+            module._stop(child)
+        assert child.returncode == 0
+
+    def test_at_the_exit_of_ish(self, argv, ready, is_free) -> None:
+        """A thread that waits for a command does not hold the exit."""
+        code = (
+            "import sys, threading, time\n"
+            "from pathlib import Path\n"
+            "from ish.adapters.file_source import svn\n"
+            "run = threading.Thread(\n"
+            "    target=svn._run, args=(sys.argv[2:], 300), daemon=True\n"
+            ")\n"
+            "run.start()\n"
+            "while not Path(sys.argv[1]).exists():\n"
+            "    time.sleep(0.005)\n"
+        )
+        done = subprocess.run(
+            program(code, ready, *argv("waits")), capture_output=True, timeout=60
+        )
+        assert done.returncode == 0, done.stderr
+        assert until(is_free)
+
+    def test_no_command_starts_after_the_exit(
+        self, argv, ready, is_free, monkeypatch
+    ) -> None:
+        """A thread went on to the next file, with a new command."""
+        monkeypatch.setattr(module, "_running", set())
+        monkeypatch.setattr(module, "_exiting", Event())
+        with ThreadPoolExecutor(1) as pool:
+            running = pool.submit(module._run, argv("waits"), 300)
+            assert until(ready.exists)
+            module._stop_all()
+            assert running.result(20).returncode == -signal.SIGKILL
+        made = SvnSource(URL, command=sys.executable)
+        with pytest.raises(FileSourceError, match="Cannot run .*: ish exits"):
+            made.read("a.md")
+        assert until(is_free)
+        assert module._running == set()
 
 
 @pytest.mark.skipif(shutil.which("svnadmin") is None, reason="svn is not installed")

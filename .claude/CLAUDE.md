@@ -593,6 +593,15 @@ something broke. This is that record, so a rule is never argued from taste.
   and 0.5 s, all 40 chunks kept, and 1 warning. A process that reads files
   for an answer never calls `prepare()`, so a time ends the silence too.
   Hence `Silence`.
+- `subprocess.run()` keeps all that a command writes. A program in the
+  place of `svn` that wrote a file of 1,200 MB took a peak of 2,431 MB.
+  Stopped past 512 MB, 537 MB. A listing of 2,000,000 files with paths of
+  70 characters, about 460 MB of XML, peaked at 3,405 MB as one tree of
+  elements and at 1,067 MB with each element emptied after its use, in
+  14.2 and 12.5 s. A real `svn list` wrote 225 bytes a file with such
+  paths. One `svn cat` takes 8 ms either way. Hence `OUTPUT_BYTES`. A
+  kill of `svn` alone left the `ssh` that it started, which held the
+  pipes. Hence a session for each command, and its end at the exit of ish.
 - One file past a limit fails the whole batch it comes in. 300 small
   files and one such file, with one reader: 87 fetches, against 5 with
   no such file, because the batch stayed small. A read that waited for a

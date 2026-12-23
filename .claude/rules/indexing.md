@@ -184,6 +184,10 @@ paths:
 - Give each connection to a server to `set_up()` of `adapters/_http.py`,
   and read each body through `read_within()`, so every byte of an answer
   has a deadline.
+- Limit what one reply of a server can make ish hold: each answer, each
+  file, each listing, and the output of each command. The limit of a
+  listing holds 2 million files. The error names the limit. Stop every
+  process that a source starts, after an error and at the exit of ish.
 - Run each request of a source inside `guard()` of a `Silence`. Raise
   `SourceTimeout` for no answer in time, a timeout to connect too, and
   `FileSourceError` for every other failure. End the silence in

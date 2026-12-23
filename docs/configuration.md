@@ -430,7 +430,13 @@ ish lists the tree with `svn list` and reads each file with `svn cat`.
 It runs `svn` with `--non-interactive`. Save the credentials of the
 server with `svn` first. ish keeps none.
 
-One read of a file gets 5 minutes, and one listing 30 minutes.
+- One read of a file gets 5 minutes, and one listing 30 minutes.
+- One file and one listing hold at most 512 MB each, so a server cannot
+  fill the memory. A larger file fails alone, and the index keeps what
+  it has of it. A listing of 2 million files fits, and takes about 1 GB
+  of memory.
+- The `ssh` of an `svn+ssh://` URL has no terminal, so it cannot ask for
+  a password. Add its key to an agent first.
 
 ### git
 

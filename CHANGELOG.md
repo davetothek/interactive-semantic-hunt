@@ -182,6 +182,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   read, as with Git LFS, and the files that come in one request with it
   still do. A tree of a server that fills the memory stops alone, and the
   refresh goes on with the other trees.
+- A Subversion server could fill the memory too, because nothing limited
+  what `svn` writes. ish now stops `svn` past 512 MB, for one file and for
+  one listing. Such a file fails alone, and the limit holds a tree of
+  2 million files. When ish stops `svn`, it also stops the `ssh` that
+  `svn` started. That `ssh` can no longer ask for a password on the
+  terminal, so add its key to an agent first.
 - A git or Subversion server that listed its tree and then stopped held
   a refresh for hours, because each file waited for its whole timeout. ish
   now asks such a server no more after one timeout, until the next refresh
