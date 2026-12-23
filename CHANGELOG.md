@@ -285,6 +285,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   the memory of the machine. ish indexes it as one chunk and says so.
 - A small Office file whose table has a very long first row no longer takes
   the memory of the machine. ish reports it as a file that does not parse.
+- A small Office file whose XML has a very long namespace address, or
+  millions of different names, no longer takes the memory of the machine.
+  ish reports it as a file that does not parse. So it does with an Office
+  file that hides a document type or is not UTF-8 or UTF-16.
 - An Office file that names one large part many times stops at a limit. A
   damaged Office file is reported with the part that ish cannot read.
 - A small Excel file with a cell far past the last column of Excel no

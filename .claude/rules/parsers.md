@@ -141,14 +141,15 @@ The `add-language` skill walks through it.
   A file of parameters and macros and no definition is one `file` chunk,
   named after the file.
 - `_ooxml.py` reads an Office package for `docx.py`, `pptx.py`, and
-  `xlsx.py`, with the standard library. Read each part through
-  `read_part()`, which stops at `MAX_PART_BYTES` and refuses a document
-  type. `Package` finds a part in one lookup, and counts the bytes of
-  every part it reads, up to `MAX_RATIO` times the file and never below
-  `MAX_PACKAGE_BYTES`. `parse_part()` refuses a part of more than
-  `MAX_NODES` tags and attributes. A chunk of an Office file sets `place`. `Rendering` gives it the
-  next lines of the text its parser writes, so its lines are unique in
-  the file and match its text.
+  `xlsx.py`, with the standard library. `Package` finds a part in one
+  lookup, and counts the bytes of every part it reads, up to `MAX_RATIO`
+  times the file and never below `MAX_PACKAGE_BYTES`. Read XML with
+  `parse_part()` or `iter_part()`. A new reader of XML goes through
+  `_xml()` and `_Tree` as they do, because these hold every bound of a
+  part: its size, its encoding, a document type, the address of a
+  namespace, and its nodes and names. A chunk of an Office file sets
+  `place`. `Rendering` gives it the next lines of the text its parser
+  writes, so its lines are unique in the file and match its text.
 - `docx.py` divides at each heading, by the outline level of the style or
   of the paragraph, and numbers each section by its place in the outline.
   It walks runs, controls, boxes, and the chain of the styles with a loop,

@@ -366,8 +366,19 @@ something broke. This is that record, so a rule is never argued from taste.
   `<a b=""/>` packs to 123 KB, and its tree took 2.5 GB. Of the 607 Office
   files of the Apache POI test data, none reads one part twice. The parts
   read of one file hold at most 15 MB, and at most 32 times the file. The
-  largest tree has 1 million tags and attributes. Hence `Package` and
-  `MAX_NODES`.
+  largest tree has 0.9 million elements and attributes. Hence `Package`
+  and `MAX_NODES`.
+- A Word file of 9.6 KB with a namespace address of 8 MB and 500 tags took
+  more than 4 GB, because the XML parser writes the address into each
+  different name. A part of 4 million different names took 2.2 GB. A
+  workbook of 62 KB with elements outside its rows took 1.4 GB, because
+  only `parse_part()` counted the nodes. A document type after 4,096
+  spaces was read. With the bounds of `_xml()` and `_Tree`: 45, 141, and
+  822 MB, and the document type fails. In the Apache POI test data every
+  part is UTF-8, the longest address has 73 bytes, and one part has at most
+  251 different names. The 650 Office files give the same chunks, in 4.7 s
+  against 3.7 s, because the count of the names is Python. Hence
+  `MAX_ADDRESS` and `MAX_NAMES`.
 - Of 60,000 damaged copies of three small Office files, about 18,000 raised
   an error of zlib, and a few an error of zipfile, of zstd, or of a name
   that is not UTF-8. Hence one `ParseError` that names the part, for each

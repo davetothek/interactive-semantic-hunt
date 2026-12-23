@@ -130,7 +130,7 @@ class TestWhatOnePackageMayCost:
         found = opened({"a.xml": "<a>" + "x" * 1_000 + "</a>"})
         assert len(read_part(found, "a.xml") or b"") == 1_007
 
-    @pytest.mark.parametrize("xml", ["<a><b/><b/></a>", '<a c="1" d="2" e="3"/>'])
+    @pytest.mark.parametrize("xml", ["<a><b/><b/><b/></a>", '<a c="1" d="2" e="3"/>'])
     def test_a_tree_of_too_many_nodes_fails(self, monkeypatch, xml: str) -> None:
         """An element of 4 bytes takes 95 bytes of memory, an attribute more."""
         monkeypatch.setattr(_ooxml, "MAX_NODES", 3)
@@ -151,8 +151,124 @@ class TestWhatOnePackageMayCost:
         assert read_part(found, "c.xml") is None
 
 
+def tree(package: zipfile.ZipFile) -> list[str]:
+    """Return each tag of the part ``s.xml``, read as one tree."""
+    root = parse_part(package, "s.xml")
+    return [node.tag for node in root.iter()] if root is not None else []
+
+
+def rows(package: zipfile.ZipFile) -> list[str]:
+    """Return the tag of each row of the part ``s.xml``, read a row at a time."""
+    return [row.tag for row in iter_part(package, "s.xml", "row")]
+
+
+@pytest.mark.parametrize("read", [tree, rows])
+class TestXmlThatCostsTooMuch:
+    """Verify each reader of a part stops at the bounds of a part.
+
+    A few kilobytes of XML can take gigabytes in the parser.
+    """
+
+    @pytest.mark.parametrize(
+        "xml",
+        [
+            '<s xmlns:x="12345678901"><row/></s>',
+            "<s xmlns='12345678901'><row/></s>",
+            '<s xmlns:x\n=\n"12345678901"><row/></s>',
+            '<s xmlns:x="1" xmlns:y="12345678901"><row/></s>',
+        ],
+    )
+    @pytest.mark.parametrize("encoding", ["utf-8", "utf-16"])
+    def test_a_long_namespace_address_fails(
+        self, monkeypatch, read, xml: str, encoding: str
+    ) -> None:
+        """The parser writes the address into each name under it."""
+        monkeypatch.setattr(_ooxml, "MAX_ADDRESS", 10)
+        with pytest.raises(ParseError, match="an address of more than 10 bytes"):
+            read(opened({"s.xml": xml.encode(encoding)}))
+
+    def test_an_address_in_the_limit_and_a_text_about_one_are_read(
+        self, monkeypatch, read
+    ) -> None:
+        monkeypatch.setattr(_ooxml, "MAX_ADDRESS", 10)
+        xml = '<s xmlns:x="1234567890"><row>xmlns="1</row><row>2345678901</row></s>'
+        assert "row" in read(opened({"s.xml": xml}))
+
+    @pytest.mark.parametrize("encoding", ["utf-8", "utf-16", "utf-16-be"])
+    def test_a_document_type_after_white_space_fails(self, read, encoding: str) -> None:
+        bomb = " " * 5_000 + '<!DOCTYPE s [<!ENTITY x "xx">]><s><row>&x;</row></s>'
+        data = bomb.encode(encoding)
+        if encoding == "utf-16-be":
+            data = b"\xfe\xff" + data
+        with pytest.raises(ParseError, match="declares a document type"):
+            read(opened({"s.xml": data}))
+
+    @pytest.mark.parametrize(
+        "xml",
+        [
+            "<s><b/><b/><b/></s>",
+            '<s><row a="" b="" c=""/></s>',
+        ],
+    )
+    def test_too_many_nodes_at_once_fail(self, monkeypatch, read, xml: str) -> None:
+        monkeypatch.setattr(_ooxml, "MAX_NODES", 3)
+        with pytest.raises(ParseError, match="more than 3 elements and attributes"):
+            read(opened({"s.xml": xml}))
+
+    @pytest.mark.parametrize(
+        "xml",
+        [
+            "<s><a/><b/><c/></s>",
+            '<s a="" b=""><row c=""/></s>',
+            '<s xmlns:x="1"><x:a/><a xmlns="2"/><a/></s>',
+        ],
+    )
+    def test_too_many_different_names_fail(self, monkeypatch, read, xml: str) -> None:
+        """The parser keeps each name with its address for the whole part."""
+        monkeypatch.setattr(_ooxml, "MAX_NAMES", 3)
+        with pytest.raises(ParseError, match="more than 3 different names"):
+            read(opened({"s.xml": xml}))
+
+    def test_a_tag_of_too_many_attributes_fails(self, monkeypatch, read) -> None:
+        """The parser builds every attribute of a tag before it gives the tag."""
+        monkeypatch.setattr(_ooxml, "MAX_NAMES", 4)
+        wide = " " * 65_536
+        few = f'<s{wide}a="" b=""><row/></s>'
+        assert "row" in read(opened({"s.xml": few}))
+        many = f'<s{wide}a="" b="" c="" d="" e=""><row/></s>'
+        with pytest.raises(ParseError, match="has more than 4 attributes"):
+            read(opened({"s.xml": many}))
+
+
+class TestTheEncodingOfAPart:
+    """Verify a part is read as UTF-8 or UTF-16, the two that OPC allows."""
+
+    def test_a_part_in_utf_16_is_read(self) -> None:
+        xml = '<?xml version="1.0" encoding="UTF-16"?><s><row>\u00e9</row></s>'
+        found = opened({"s.xml": xml.encode("utf-16")})
+        assert [row.text for row in iter_part(found, "s.xml", "row")] == ["\u00e9"]
+
+    def test_a_part_that_is_not_utf_16_fails(self) -> None:
+        with pytest.raises(ParseError, match="is not UTF-16"):
+            parse_part(opened({"s.xml": b"\xff\xfe<"}), "s.xml")
+
+    @pytest.mark.parametrize("name", ["latin-1", "cp037"])
+    def test_a_part_in_another_encoding_fails(self, name: str) -> None:
+        """Another encoding can hide a document type from the search for one."""
+        xml = f'<?xml version="1.0" encoding="{name}"?><s>\u00e9</s>'
+        with pytest.raises(ParseError, match="is not XML"):
+            parse_part(opened({"s.xml": xml.encode(name)}), "s.xml")
+
+
 class TestIteratingAPart:
     """Verify a large part is read one element at a time."""
+
+    def test_a_row_that_was_read_no_longer_counts(self, monkeypatch) -> None:
+        """A sheet of 64 MB has more nodes than one tree may hold."""
+        monkeypatch.setattr(_ooxml, "MAX_NODES", 12)
+        monkeypatch.setattr(_ooxml, "_SLICE", 8)
+        xml = "<s>" + "<row><a/><b><row/></b><c/></row>" * 4 + "</s>"
+        assert len(list(iter_part(opened({"s.xml": xml}), "s.xml", "row"))) == 8
 
     def test_each_element_of_the_tag_is_yielded(self) -> None:
         found = opened({"s.xml": "<s><row>1</row><other/><row>2</row></s>"})

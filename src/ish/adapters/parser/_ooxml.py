@@ -10,12 +10,17 @@ document type, and the entities of a document type are how a small file
 expands into a large one, so a part that declares one is refused. Expat
 also limits the expansion of entities.
 
+``_xml()`` reads the bytes of each part that is XML, and ``_Tree`` builds
+its elements. Every reader of a part goes through both, so each bound of a
+part holds for all of them.
+
 A file of slides or sheets has no lines. Each parser writes its file as
 text, chunk by chunk, and ``Rendering`` gives each chunk the next lines
 of that text. The lines tell the chunks of one file apart, and the
 reader finds a chunk again by them.
 """
 
+import codecs
 import io
 import posixpath
 import re
@@ -33,12 +38,28 @@ MAX_PART_BYTES = 64 * 1024 * 1024
 """The most bytes read from one part. A larger part fails the file."""
 
 MAX_NODES = 8 * 1024 * 1024
-"""The most tags and attributes of a part that is read as one tree.
+"""The most elements and attributes that the tree of one part holds at once.
 
 A tag of 4 bytes takes about 100 bytes in the tree, and a tag with an
 attribute 350, so a part of 64 MB can take 2.5 GB. The Word file with the
-most in the test data of Apache POI has 1 million, 13 bytes for each. At
-that rate a part of the largest size has 5 million.
+most in the test data of Apache POI has 0.9 million, 15 bytes for each. At
+that rate a part of the largest size has 5 million. A worksheet can have
+more, but its tree holds a few rows at a time.
+"""
+
+MAX_ADDRESS = 1_000
+"""The most bytes in the address of an XML namespace.
+
+The parser writes the address into the name of each tag and attribute under
+it. The longest in the test data of Apache POI has 73 bytes.
+"""
+
+MAX_NAMES = 10_000
+"""The most different names of the tags and attributes of one part.
+
+The parser keeps each name with its address, once as bytes and once as text,
+so a part of different names takes many times its size. The Word file with
+the most in the test data of Apache POI has 251.
 """
 
 MAX_PACKAGE_BYTES = 256 * 1024 * 1024
@@ -61,7 +82,10 @@ one part holds, and its lines add a mark between the cells. The Office file
 with the most text in the test data of Apache POI holds 2.3 million.
 """
 
-_DOCTYPE_WINDOW = 4096
+_SLICE = 64 * 1024
+_ADDRESS = re.compile(rb"xmlns[^=]*=?\s*([\"']?)")
+_LONG_TAG = re.compile(rb"<[^<]{%d,}" % _SLICE)
+_WIDE = (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)
 _WHOLE = re.compile(r"[0-9]{1,10}")
 
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
@@ -148,8 +172,8 @@ def open_package(data: bytes) -> Package:
 def read_part(package: zipfile.ZipFile, name: str) -> bytes | None:
     """Return the bytes of the part *name*, or None when the package has none.
 
-    Raise ``ParseError`` for a part larger than ``MAX_PART_BYTES``, for a
-    part that declares a document type, and for a part that cannot be read.
+    Raise ``ParseError`` for a part larger than ``MAX_PART_BYTES``, and for a
+    part that cannot be read.
     """
     try:
         with package.open(name) as stream:
@@ -164,28 +188,125 @@ def read_part(package: zipfile.ZipFile, name: str) -> bytes | None:
         raise ParseError(
             f"The part {name} holds more than {MAX_PART_BYTES // (1024 * 1024)} MB."
         )
-    if b"<!DOCTYPE" in data[:_DOCTYPE_WINDOW]:
-        raise ParseError(f"The part {name} declares a document type.")
     return data
+
+
+def _xml(package: zipfile.ZipFile, name: str) -> bytes | None:
+    """Return the XML of the part *name* in UTF-8, or None when there is none.
+
+    An Office part is UTF-8 or UTF-16. Written in one encoding, the text has
+    no second spelling of a document type or of a namespace.
+
+    Raise ``ParseError`` for what costs the parser too much before it gives
+    an element: a document type, an address longer than ``MAX_ADDRESS``, and
+    a tag with more than ``MAX_NAMES`` attributes.
+    """
+    data = read_part(package, name)
+    if data is None:
+        return None
+    if data.startswith(_WIDE):
+        try:
+            data = data.decode("utf-16").encode()
+        except UnicodeDecodeError as exc:
+            raise ParseError(f"The part {name} is not UTF-16: {exc.reason}.") from exc
+    if b"<!DOCTYPE" in data:
+        raise ParseError(f"The part {name} declares a document type.")
+    for found in _ADDRESS.finditer(data):
+        value = data[found.end() : found.end() + MAX_ADDRESS + 1]
+        # A value holds no "<", so a text that only writes "xmlns" passes.
+        ends = found[1] in value or b"<" in value
+        if found[1] and len(value) > MAX_ADDRESS and not ends:
+            raise ParseError(
+                f"A namespace of the part {name} has an address of more than "
+                f"{MAX_ADDRESS} bytes."
+            )
+    for found in _LONG_TAG.finditer(data):
+        if data.count(b"=", *found.span()) > MAX_NAMES:
+            raise ParseError(
+                f"A tag of the part {name} has more than {MAX_NAMES} attributes."
+            )
+    return data
+
+
+class _Tree(ElementTree.TreeBuilder):
+    """Build the elements of the part *name*, and stop at the bounds of a part.
+
+    Set aside each element *tag* for the reader, which clears it. What such
+    an element holds then no longer counts.
+    """
+
+    def __init__(self, name: str, tag: str | None = None) -> None:
+        super().__init__()
+        self._name = name
+        self._tag = tag
+        self._nodes = 0
+        self._names: set[str] = set()
+        self._before: list[int] = []
+        self._ready: list[ElementTree.Element] = []
+
+    def start(self, tag: str, attrs: dict[str, str], /) -> ElementTree.Element:
+        """Add an element, or raise ``ParseError`` when the part holds too much."""
+        if tag == self._tag:
+            self._before.append(self._nodes)
+        self._nodes += 1 + len(attrs)
+        self._names.add(tag)
+        self._names.update(attrs)
+        if self._nodes > MAX_NODES:
+            raise ParseError(
+                f"The part {self._name} holds more than {MAX_NODES} elements and "
+                "attributes."
+            )
+        if len(self._names) > MAX_NAMES:
+            raise ParseError(
+                f"The part {self._name} has more than {MAX_NAMES} different names."
+            )
+        return super().start(tag, attrs)
+
+    def end(self, tag: str, /) -> ElementTree.Element:
+        """End an element, and set it aside when the reader takes its tag."""
+        element = super().end(tag)
+        if tag == self._tag:
+            self._nodes = self._before.pop() + 1
+            self._ready.append(element)
+        return element
+
+    def ready(self) -> Iterator[ElementTree.Element]:
+        """Yield each element set aside since the last call, then clear it."""
+        ready, self._ready = self._ready, []
+        for element in ready:
+            yield element
+            element.clear()
+
+
+def _feed(name: str, data: bytes, tree: _Tree) -> Iterator[None]:
+    """Give *data* to *tree* a slice at a time, with a stop after each slice.
+
+    Name the encoding, so no declaration in the part can choose another one.
+    """
+    parser = ElementTree.XMLParser(target=tree, encoding="utf-8")
+    try:
+        for start in range(0, len(data), _SLICE):
+            parser.feed(data[start : start + _SLICE])
+            yield
+        parser.close()
+        yield
+    except ElementTree.ParseError as exc:
+        raise ParseError(f"The part {name} is not XML: {exc}") from exc
 
 
 def parse_part(package: zipfile.ZipFile, name: str) -> ElementTree.Element | None:
     """Return the root element of the part *name*, or None when there is none.
 
-    Raise ``ParseError`` for a part that is not XML, and for one of more than
-    ``MAX_NODES`` tags and attributes.
+    Raise ``ParseError`` for a part that is not XML, and for one past a bound
+    of a part.
     """
-    data = read_part(package, name)
+    data = _xml(package, name)
     if data is None:
         return None
-    if data.count(b"<") + data.count(b"=") > MAX_NODES:
-        raise ParseError(
-            f"The part {name} holds more than {MAX_NODES} elements and attributes."
-        )
-    try:
-        return ElementTree.fromstring(data)
-    except ElementTree.ParseError as exc:
-        raise ParseError(f"The part {name} is not XML: {exc}") from exc
+    tree = _Tree(name)
+    for _slice in _feed(name, data, tree):
+        pass
+    return tree.close()
 
 
 def iter_part(
@@ -194,17 +315,14 @@ def iter_part(
     """Yield each element *tag* of the part *name*, then clear it.
 
     Read a large part, such as a worksheet, without a tree of all of it.
+    Raise ``ParseError`` as ``parse_part()`` does.
     """
-    data = read_part(package, name)
+    data = _xml(package, name)
     if data is None:
         return
-    try:
-        for _event, element in ElementTree.iterparse(io.BytesIO(data)):
-            if element.tag == tag:
-                yield element
-                element.clear()
-    except ElementTree.ParseError as exc:
-        raise ParseError(f"The part {name} is not XML: {exc}") from exc
+    tree = _Tree(name, tag)
+    for _slice in _feed(name, data, tree):
+        yield from tree.ready()
 
 
 def relationships(package: zipfile.ZipFile, part: str) -> dict[str, tuple[str, str]]:
