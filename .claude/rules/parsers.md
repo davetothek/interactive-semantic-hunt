@@ -143,7 +143,8 @@ The `add-language` skill walks through it.
 - `_ooxml.py` reads an Office package for `docx.py`, `pptx.py`, and
   `xlsx.py`, with the standard library. `Package` finds a part in one
   lookup, and counts the bytes of every part it reads, up to `MAX_RATIO`
-  times the file and never below `MAX_PACKAGE_BYTES`. Read XML with
+  times the file and never below `MAX_PACKAGE_BYTES`. The name of a
+  lookup counts too, found or not. Read XML with
   `parse_part()` or `iter_part()`. A new reader of XML goes through
   `_xml()` and `_Tree` as they do, because these hold every bound of a
   part: its size, its encoding, a document type, the address of a

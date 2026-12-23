@@ -134,17 +134,24 @@ class Package(zipfile.ZipFile):
         Match such an entry when no entry has the exact name. Raise
         ``ParseError`` when the parts read then hold too much.
 
+        A lookup reads the whole name, so its length counts, found or not.
         ``ZipExtFile`` returns no byte past the size that the entry
         declares, so that size counts, up to the most that is read.
         """
-        info = name if isinstance(name, zipfile.ZipInfo) else self._info(name)
-        self._read += min(info.file_size, MAX_PART_BYTES)
+        if isinstance(name, str):
+            self._spend(len(name))
+            name = self._info(name)
+        self._spend(min(name.file_size, MAX_PART_BYTES))
+        return super().open(name, mode, pwd, force_zip64=force_zip64)
+
+    def _spend(self, size: int) -> None:
+        """Take *size* bytes, or raise ``ParseError`` past the limit."""
+        self._read += size
         if self._read > self._most:
             raise ParseError(
                 f"The parts of the file hold more than {self._most} bytes together. "
                 "A part that the file names twice counts twice."
             )
-        return super().open(info, mode, pwd, force_zip64=force_zip64)
 
     def _info(self, name: str) -> zipfile.ZipInfo:
         try:

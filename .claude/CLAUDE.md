@@ -367,7 +367,9 @@ something broke. This is that record, so a rule is never argued from taste.
   files of the Apache POI test data, none reads one part twice. The parts
   read of one file hold at most 15 MB, and at most 32 times the file. The
   largest tree has 0.9 million elements and attributes. Hence `Package`
-  and `MAX_NODES`.
+  and `MAX_NODES`. A deck of 149 KB lists one missing slide 3 million
+  times, under a name of 10 MB, and each lookup read the name again. It ran
+  past 60 s, and stops in 5.0 s with the length of each name counted.
 - A Word file of 9.6 KB with a namespace address of 8 MB and 500 tags took
   more than 4 GB, because the XML parser writes the address into each
   different name. A part of 4 million different names took 2.2 GB. A

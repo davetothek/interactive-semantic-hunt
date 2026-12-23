@@ -289,7 +289,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   millions of different names, no longer takes the memory of the machine.
   ish reports it as a file that does not parse. So it does with an Office
   file that hides a document type or is not UTF-8 or UTF-16.
-- An Office file that names one large part many times stops at a limit. A
+- An Office file that names one large part many times stops at a limit. So
+  does one that names a part it does not have. A
   damaged Office file is reported with the part that ish cannot read.
 - A small Excel file with a cell far past the last column of Excel no
   longer takes the memory of the machine. ish names the column and reports

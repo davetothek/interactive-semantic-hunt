@@ -117,12 +117,22 @@ class TestWhatOnePackageMayCost:
     """
 
     def test_a_part_read_many_times_counts_each_time(self, monkeypatch) -> None:
-        monkeypatch.setattr(_ooxml, "MAX_PACKAGE_BYTES", 25)
+        monkeypatch.setattr(_ooxml, "MAX_PACKAGE_BYTES", 35)
         monkeypatch.setattr(_ooxml, "MAX_RATIO", 0)
         found = opened({"a.xml": "<a>12345</a>"})
         assert read_part(found, "a.xml") == read_part(found, "a.xml")
         with pytest.raises(ParseError, match="The parts of the file hold more than"):
             read_part(found, "a.xml")
+
+    def test_a_part_the_package_lacks_counts_its_name(self, monkeypatch) -> None:
+        """A deck can list one missing slide with a name of 10 MB many times."""
+        monkeypatch.setattr(_ooxml, "MAX_PACKAGE_BYTES", 25)
+        monkeypatch.setattr(_ooxml, "MAX_RATIO", 0)
+        found = opened({"a.xml": "<a/>"})
+        assert read_part(found, "0123456789") is None
+        assert read_part(found, "0123456789") is None
+        with pytest.raises(ParseError, match="The parts of the file hold more than"):
+            read_part(found, "0123456789")
 
     def test_a_large_file_may_hold_more(self, monkeypatch) -> None:
         """The limit grows with the file, so no real workbook meets it."""
