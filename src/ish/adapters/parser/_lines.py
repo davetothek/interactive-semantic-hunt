@@ -8,7 +8,7 @@ while the parser builds it.
 
 from itertools import accumulate
 
-from ish.application.ports.parser import ParseError
+from ish.application.ports.parser import PastBound
 from ish.domain.text import split_lines
 
 # How often the chunks of one file may repeat its text. A definition
@@ -56,13 +56,13 @@ class Lines:
     def text(self, first: int, last: int) -> str:
         """Return the text from line *first* to line *last*.
 
-        Raise ``ParseError`` when the texts of the file pass the bound.
+        Raise ``PastBound`` when the texts of the file pass the bound.
         """
         text = self._texts.get((first, last))
         if text is None:
             self._left -= self.size(first, last)
             if self._left < 0:
-                raise ParseError(
+                raise PastBound(
                     f"Its chunks hold more than {self._most} characters of "
                     "text, because a definition repeats the ones inside it"
                 )

@@ -29,7 +29,7 @@ from typing import Any
 
 from ish.adapters.parser._limits import MAX_CHUNK_CHARS, Names
 from ish.adapters.parser._lines import Lines
-from ish.application.ports.parser import ParseError
+from ish.application.ports.parser import ParseError, PastBound
 from ish.domain.chunk import Chunk
 
 log = logging.getLogger(__name__)
@@ -65,7 +65,7 @@ class StructuredParser:
             root = yaml.compose(source)
             repeated = _repeated(root)
             if repeated > MAX_REPEATED:
-                raise ParseError(
+                raise PastBound(
                     f"The aliases repeat {repeated} values, more than {MAX_REPEATED}"
                 )
             # A merge key follows its aliases, so load after the count.
@@ -74,7 +74,7 @@ class StructuredParser:
         except yaml.YAMLError as exc:
             raise ParseError(str(exc).replace("\n", " ")) from exc
         except RecursionError as exc:
-            raise ParseError("The values nest too deep to read") from exc
+            raise PastBound("The values nest too deep to read") from exc
 
     # ------------------------------------------------------------------
     # Internal helpers

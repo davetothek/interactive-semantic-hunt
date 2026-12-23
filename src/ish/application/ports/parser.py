@@ -18,6 +18,16 @@ class ParseError(Exception):
     """
 
 
+class PastBound(ParseError):
+    """Raise when a text costs its parser more than the parser may spend.
+
+    The parser could read more of the file, so the file is not broken.
+    The wrapper that caps the count of chunks then indexes a text file as
+    one chunk with the name of the file, so a search still finds it. A
+    file that is not text has no head to show, and stays a failure.
+    """
+
+
 class ParserUnavailable(Exception):
     """Raise when a parser cannot run here now, whatever the file holds.
 

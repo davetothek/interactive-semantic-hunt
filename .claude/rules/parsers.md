@@ -40,6 +40,10 @@ The `add-language` skill walks through it.
   the `context_tokens` setting, and `build_parsers()` hands the result to
   the wrappers. A parser that divides by size itself exposes `limit`, which
   `build_parsers()` sets the same way.
+- Raise `PastBound` when a text costs its parser more than a bound allows.
+  `CountLimited` then indexes a text file as one `file` chunk with the name
+  of the file, and warns with the cause. A file of Office or PDF stays a
+  `ParseError`. Raise a plain `ParseError` for a text that is broken.
 - Join the name of a chunk through one `Names` a file. A name holds the
   names above it, so `Names` stops the file at `MAX_NAME_CHARS`.
 - Take the text of a definition from one `Lines` a file. A definition
@@ -69,7 +73,7 @@ The `add-language` skill walks through it.
   fields.
   It converts no number, date, or flag, because only a text names a
   document. It counts what the aliases repeat before anything follows
-  them, and more than `MAX_REPEATED` values are a `ParseError`.
+  them, and stops at `MAX_REPEATED` values.
 - `_sections.py` holds the section walk that `markdown.py` and `asciidoc/`
   share. A section runs to the next heading. The symbol is the heading path. Skip
   fenced blocks. Each language passes its own fence: in Markdown only

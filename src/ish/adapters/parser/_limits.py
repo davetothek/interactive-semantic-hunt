@@ -19,7 +19,7 @@ from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 from ish.adapters.parser._lines import most_text
-from ish.application.ports.parser import ParseError
+from ish.application.ports.parser import PastBound
 from ish.domain.chunk import Chunk
 from ish.domain.location import Location
 from ish.domain.text import split_lines
@@ -52,10 +52,10 @@ class Names:
         return separator.join(parts)
 
     def spend(self, size: int) -> None:
-        """Count *size* characters, or raise ``ParseError`` past the limit."""
+        """Count *size* characters, or raise ``PastBound`` past the limit."""
         self._left -= size
         if self._left < 0:
-            raise ParseError(
+            raise PastBound(
                 f"The names of its chunks hold more than {MAX_NAME_CHARS} "
                 "characters, because a long name repeats in each chunk below it"
             )
@@ -199,6 +199,9 @@ class CountLimited:
     Do the same for a file whose own chunks repeat its text past
     ``most_text()``. The definitions on one line share the text of that
     line, but an index run keeps a copy of it under each name.
+
+    Do the same for a text that its parser stops at a bound of its own,
+    which ``PastBound`` reports.
     """
 
     def __init__(
@@ -221,7 +224,14 @@ class CountLimited:
 
     def parse(self, path: Path, source: str) -> Sequence[Chunk]:
         """Parse, and collapse a file that yields more than the limit."""
-        return self._collapse(path, self._inner.parse(path, source), source)
+        try:
+            chunks = self._inner.parse(path, source)
+        except PastBound as exc:
+            if self.binary:
+                raise
+            log.warning("%s is indexed as one chunk. %s.", path, exc)
+            return [self._whole(path, source)]
+        return self._collapse(path, chunks, source)
 
     def parse_bytes(self, path: Path, data: bytes) -> Sequence[Chunk]:
         """Parse a binary file, and collapse it when it yields more than the limit.
@@ -268,15 +278,17 @@ class CountLimited:
             )
         else:
             return chunks
+        return [self._whole(path, source)]
+
+    def _whole(self, path: Path, source: str) -> Chunk:
+        """Return the one chunk of a file: its name, and the head of its text."""
         text = source[: self._head]
-        return [
-            Chunk(
-                path=path,
-                text=text,
-                kind="file",
-                language=self.language,
-                symbol=path.name,
-                start_line=1,
-                end_line=max(1, text.count("\n") + (0 if text.endswith("\n") else 1)),
-            )
-        ]
+        return Chunk(
+            path=path,
+            text=text,
+            kind="file",
+            language=self.language,
+            symbol=path.name,
+            start_line=1,
+            end_line=max(1, text.count("\n") + (0 if text.endswith("\n") else 1)),
+        )

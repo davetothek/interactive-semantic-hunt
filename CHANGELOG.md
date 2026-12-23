@@ -273,13 +273,14 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   its names and lets nobody enter.
 - A YAML or JSON file with a date, a number, or a flag that its type does
   not accept, such as `2024-13-45`, gives its chunks. A YAML file whose
-  aliases multiply no longer takes the memory of the machine. ish reports
-  it as a file that does not parse.
+  aliases multiply no longer takes the memory of the machine. ish indexes
+  it as one chunk and says why.
 - A file with a very long title above many sections, or a very long class
   name above many methods, no longer takes the memory of the machine. ish
-  reports it as a file that does not parse.
+  indexes it as one chunk, with the name of the file, and says why. So it
+  does with source that nests too deep for its parser.
 - A large file of code whose definitions nest very deep no longer takes
-  the memory of the machine. ish reports it as a file that does not parse.
+  the memory of the machine. ish indexes it as one chunk and says why.
 - A file with thousands of definitions on one long line no longer takes
   the memory of the machine. ish indexes it as one chunk and says so.
 - A small Office file whose table has a very long first row no longer takes

@@ -10,7 +10,7 @@ from pathlib import Path
 
 from ish.adapters.parser._limits import Names
 from ish.adapters.parser._lines import Lines
-from ish.application.ports.parser import ParseError
+from ish.application.ports.parser import ParseError, PastBound
 from ish.domain.chunk import Chunk
 
 
@@ -23,8 +23,9 @@ class PythonParser:
     def parse(self, path: Path, source: str) -> Sequence[Chunk]:
         """Parse *source* and return chunks for every recognized definition.
 
-        Raise ``ParseError`` when *source* cannot be parsed. The caller
-        decides how to report the failure.
+        Raise ``ParseError`` when *source* cannot be parsed, and
+        ``PastBound`` when it nests too deep. The caller decides how to
+        report the failure.
         """
         try:
             # A SyntaxWarning in the parsed file is for its author, not
@@ -36,7 +37,7 @@ class PythonParser:
             raise ParseError(str(exc)) from exc
         except (RecursionError, MemoryError) as exc:
             # ``ast`` raises these for source that nests past its stack.
-            raise ParseError(f"Python cannot parse the source: {exc}") from exc
+            raise PastBound(f"Python cannot parse the source: {exc}") from exc
         lines = Lines(source)
         chunks: list[Chunk] = []
         self._visit_body(

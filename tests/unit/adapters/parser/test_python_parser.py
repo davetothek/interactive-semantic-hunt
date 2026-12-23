@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from ish.adapters.parser.python import PythonParser
-from ish.application.ports.parser import ParseError
+from ish.application.ports.parser import ParseError, PastBound
 
 DUMMY_PATH = Path("test.py")
 
@@ -237,7 +237,7 @@ class TestSourceThatNestsTooDeep:
     def test_it_raises_a_parse_error(
         self, parser: PythonParser, source: str, error: type[Exception]
     ) -> None:
-        with pytest.raises(ParseError, match="Python cannot parse") as raised:
+        with pytest.raises(PastBound, match="Python cannot parse") as raised:
             parser.parse(DUMMY_PATH, source)
         assert isinstance(raised.value.__cause__, error)
 

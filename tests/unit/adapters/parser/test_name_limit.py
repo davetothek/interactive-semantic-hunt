@@ -5,7 +5,12 @@ from pathlib import Path
 import pytest
 
 from ish.adapters.parser import _limits
-from ish.adapters.parser._limits import MAX_NAME_CHARS, Names, SizeLimited
+from ish.adapters.parser._limits import (
+    MAX_NAME_CHARS,
+    CountLimited,
+    Names,
+    SizeLimited,
+)
 from ish.adapters.parser.asciidoc import AsciiDocParser
 from ish.adapters.parser.cpp import cpp_parser
 from ish.adapters.parser.docx import DocxParser
@@ -65,6 +70,12 @@ class TestALongNameAboveManyChunks:
         build, source = TEXTS[language]
         chunks = build().parse(Path("/p/m"), source.replace(LONG, "short"))
         assert len(chunks) >= MANY
+
+    @pytest.mark.parametrize("language", TEXTS)
+    def test_the_file_is_one_chunk_with_its_name(self, language: str) -> None:
+        build, source = TEXTS[language]
+        chunks = CountLimited(SizeLimited(build())).parse(Path("/p/m"), source)
+        assert [(c.kind, c.symbol) for c in chunks] == [("file", "m")]
 
     def test_a_word_document_does_not_parse(self) -> None:
         body = office.para(LONG, "Heading1") + office.para("t", "Heading2") * MANY

@@ -8,6 +8,7 @@ import pytest
 
 from ish.adapters.parser import _lines
 from ish.adapters.parser._limits import DEFAULT_MAX_CHUNKS, CountLimited
+from ish.application.ports.parser import ParseError, PastBound
 from ish.domain.chunk import Chunk
 
 
@@ -216,6 +217,51 @@ class TestAFileThatIsNotText:
         data = "".join(f"line {n}\n" for n in range(1, 21)).encode()
         (chunk,) = CountLimited(Binary(), limit=10, head=20).parse_bytes(PATH, data)
         assert chunk.text == "line 1line 2line 3li"
+
+
+class Costly(Fake):
+    """Stop at a bound, as a parser does for a text that costs too much."""
+
+    error: type[ParseError] = PastBound
+
+    def parse(self, path, source):
+        raise self.error("The names are too long")
+
+    def parse_bytes(self, path, data):
+        return self.parse(path, "")
+
+
+class TestATextPastABoundKeepsItsName:
+    """Verify that a text its parser stops at a bound is read as one chunk.
+
+    Refused, the file has no chunk, and no search finds its name.
+    """
+
+    def test_one_chunk_stands_for_the_file(self) -> None:
+        (chunk,) = CountLimited(Costly(), head=6).parse(PATH, "one\ntwo\nthree\n")
+        assert (chunk.kind, chunk.symbol) == ("file", PATH.name)
+        assert (chunk.text, chunk.start_line, chunk.end_line) == ("one\ntw", 1, 2)
+
+    def test_one_warning_names_the_cause(self, caplog) -> None:
+        with caplog.at_level(logging.WARNING):
+            CountLimited(Costly()).parse(PATH, "one\n")
+        (record,) = caplog.records
+        assert "The names are too long" in record.message
+        assert PATH.name in record.message
+
+    def test_a_broken_text_stays_a_failure(self) -> None:
+        broken = Costly()
+        broken.error = ParseError
+        with pytest.raises(ParseError, match="too long"):
+            CountLimited(broken).parse(PATH, "one\n")
+
+    def test_a_file_that_is_not_text_stays_a_failure(self) -> None:
+        costly = Costly()
+        costly.binary = True
+        with pytest.raises(PastBound):
+            CountLimited(costly).parse_bytes(PATH, b"one")
+        with pytest.raises(PastBound):
+            CountLimited(costly).parse(PATH, "")
 
 
 class Ahead(Fake):

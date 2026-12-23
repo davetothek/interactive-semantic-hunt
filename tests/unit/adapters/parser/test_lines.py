@@ -9,7 +9,7 @@ from ish.adapters.parser._lines import MAX_REPEATS, MAX_TEXT_CHARS, Lines
 from ish.adapters.parser.cpp import cpp_parser
 from ish.adapters.parser.python import PythonParser
 from ish.adapters.parser.systemverilog import systemverilog_parser
-from ish.application.ports.parser import ParseError
+from ish.application.ports.parser import ParseError, PastBound
 
 DEPTH = 20
 
@@ -103,7 +103,7 @@ class TestDefinitionsThatRepeatTheirLines:
         monkeypatch.setattr(_lines, "MAX_TEXT_CHARS", 1)
         monkeypatch.setattr(_lines, "MAX_REPEATS", 4)
         build, source = NESTED[language]
-        with pytest.raises(ParseError, match="text"):
+        with pytest.raises(PastBound, match="text"):
             build().parse(Path("/p/m"), source)
 
     @pytest.mark.parametrize("language", NESTED)

@@ -347,6 +347,12 @@ something broke. This is that record, so a rule is never argued from taste.
   parsed in 81 MB, and the index run took more than 4 GB, because it
   keeps the text under each name. Hence the bound of `Lines` in
   `CountLimited` too.
+- A text that a bound of its parser stopped gave no chunk, so no search
+  found its name. A generated file of 1,000 chunks or more already gives
+  one chunk with its name and its head. A YAML file of 1.1 KB whose aliases
+  multiply, a Markdown file of 1.1 MB with a title of 1 MB, and a Python
+  file of 100,000 signs gave 0 chunks each, and give 1 each. Hence
+  `PastBound`.
 - A docx file of 61 KB with a first row of 1 MB above 6,000 long rows, and
   a workbook of 99 KB of the same shape, each took more than 4 GB, because
   each piece of a table repeats the first row. With a bound, each stops

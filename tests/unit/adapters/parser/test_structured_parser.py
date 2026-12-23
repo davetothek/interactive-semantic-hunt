@@ -8,7 +8,7 @@ from ish.adapters.parser import _structured
 from ish.adapters.parser._structured import StructuredParser
 from ish.adapters.parser.json import json_parser as build_json
 from ish.adapters.parser.yaml import yaml_parser as build_yaml
-from ish.application.ports.parser import ParseError, Parser
+from ish.application.ports.parser import ParseError, Parser, PastBound
 
 YML = Path("spec.yaml")
 JSN = Path("data.json")
@@ -448,7 +448,7 @@ class TestAValueThatNestsWithNoEnd:
             yaml_parser.parse(YML, source)
 
     def test_brackets_past_the_recursion_limit(self, json_parser) -> None:
-        with pytest.raises(ParseError, match="nest too deep"):
+        with pytest.raises(PastBound, match="nest too deep"):
             json_parser.parse(JSN, "[" * 1_200 + "]" * 1_200)
 
     def test_a_chain_of_aliases_keeps_its_chunk(self, yaml_parser) -> None:
@@ -478,19 +478,19 @@ class TestAliasesThatMultiply:
         self, yaml_parser, monkeypatch
     ) -> None:
         monkeypatch.setattr(_structured, "MAX_REPEATED", 100)
-        with pytest.raises(ParseError, match="aliases repeat .* more than 100"):
+        with pytest.raises(PastBound, match="aliases repeat .* more than 100"):
             yaml_parser.parse(YML, self.levels(6, 3))
 
     def test_the_count_follows_no_alias_twice(self, yaml_parser) -> None:
         """Forty levels of nine stand for 9 ** 40 values, counted at once."""
-        with pytest.raises(ParseError, match="aliases repeat"):
+        with pytest.raises(PastBound, match="aliases repeat"):
             yaml_parser.parse(YML, self.levels(40, 9))
 
     def test_merge_keys_that_multiply_do_not_parse(self, yaml_parser) -> None:
         merges = "".join(
             f"a{n}: &a{n} {{<<: [*a{n - 1}, *a{n - 1}]}}\n" for n in range(1, 40)
         )
-        with pytest.raises(ParseError, match="aliases repeat"):
+        with pytest.raises(PastBound, match="aliases repeat"):
             yaml_parser.parse(YML, "a0: &a0 {x: 1}\n" + merges)
 
     def test_an_alias_of_a_real_document_keeps_its_chunks(self, yaml_parser) -> None:
