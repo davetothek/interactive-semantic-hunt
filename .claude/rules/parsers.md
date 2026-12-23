@@ -175,9 +175,10 @@ The `add-language` skill walks through it.
   with the entries and with the length of a page has a bound of its own,
   as `MAX_SEARCHED` is for the titles of an outline.
 - The phase of a failure in the child says whose it is. A failure while
-  the child reads the document is a `DocumentFailed`, a `ParseError`
-  logged at WARNING with the file, and `PastLimit` when the memory or
-  the time ran out. A failure in the setup, an import or a model that
+  the child reads the document, or makes the JSON of it, is a
+  `DocumentFailed`, a `ParseError` logged at WARNING with the file, and
+  `PastLimit` when the memory or the time ran out. A failure in the
+  setup, an import or a model that
   did not load, and a missing extra, are a `ParserUnavailable`. The
   child writes `READING` when its setup ends, so a signal or a timeout
   before that line is the setup's. The scan leaves such a file for a later refresh.

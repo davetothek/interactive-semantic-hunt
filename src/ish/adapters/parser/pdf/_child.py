@@ -16,10 +16,10 @@ The child works in two phases, and the phase of a failure says whose
 failure it is. The setup imports the reader and loads its models. It
 does not depend on the document, so a failure there is a failure of the
 environment, and the child exits with the status of the error. A
-failure while the child reads the document is a failure of the
-document: ``MEMORY_ERROR`` when the memory ran out, ``DOCUMENT_ERROR``
-for any other error. The last line on standard error says why. After a
-success, it is the status of the conversion.
+failure while the child reads the document, or makes the JSON of it, is
+a failure of the document: ``MEMORY_ERROR`` when the memory ran out,
+``DOCUMENT_ERROR`` for any other error. The last line on standard error
+says why. After a success, it is the status of the conversion.
 """
 
 import io
@@ -94,13 +94,16 @@ def main(
     print(READING, file=stderr, flush=True)
     try:
         status, document = reader(data)
+        # The JSON holds the text of the document a second time, so the
+        # memory can run out here too.
+        found = json.dumps(document).encode("utf-8")
     except MemoryError:
         print("MemoryError", file=stderr)
         return MEMORY_ERROR
     except Exception as exc:
         print(f"{type(exc).__name__}: {exc}".replace("\n", " "), file=stderr)
         return DOCUMENT_ERROR
-    stdout.write(json.dumps(document).encode("utf-8"))
+    stdout.write(found)
     stdout.flush()
     print(f"status {status}", file=stderr)
     return 0

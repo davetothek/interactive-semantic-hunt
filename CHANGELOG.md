@@ -310,6 +310,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   minutes.
 - A PDF with thousands of outline entries on one long page parses in less
   than a second.
+- A PDF with more text than its reader may hold no longer keeps ish from
+  reading the other PDF files for an hour. ish reports that file alone.
 
 ## 0.23.0 - 2026-12-22
 

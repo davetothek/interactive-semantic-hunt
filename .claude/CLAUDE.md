@@ -417,6 +417,12 @@ something broke. This is that record, so a rule is never argued from taste.
   with the page folded once. The blocks of 300,000 random outlines are
   the same. Hence `Titles`. An outline built to spend `MAX_SEARCHED`
   takes 2.17 s.
+- A PDF of 788 KB with 5,000 pages of 61,000 characters filled the memory
+  of the child while it made the JSON, after the phase that reads. The
+  parent took that for a reader that does not work. It rested every PDF
+  for an hour, so a good PDF beside it gave 0 chunks. With the JSON made
+  in the phase that reads, the file fails alone and the good PDF gives
+  its chunk.
 - Tree-sitter searches for a way out of an error, and on text that is no
   code the time is the square of the length. 104 KB of plain words in a
   C++ file took 2.55 s, 208 KB took 10.21 s, and 416 KB took 40.11 s. The
