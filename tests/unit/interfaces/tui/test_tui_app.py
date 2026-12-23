@@ -546,20 +546,29 @@ class TestInlineFilters:
 
         assert run(body()) == ["alpha_doc"]
 
-    def test_the_filter_is_stripped_before_searching(self) -> None:
-        """The embedder must see the words, not the narrowing."""
+    def test_the_filter_is_stripped_before_searching(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The embedder must see the words, not the narrowing.
+
+        Hold the debounce until the last key has arrived, so a slow key
+        cannot start a search for a prefix.
+        """
         fake = self._mixed()
         app = IshApp(fake, Path("."))
+        debounce = hold_debounce(monkeypatch, app)
+        asked = record_searches(app, monkeypatch)
+        typed = "lang:markdown alpha"
 
         async def body():
             async with app.run_test() as pilot:
                 await _ready(app, pilot)
-                await pilot.press(*"lang:markdown alpha")
-                await asyncio.sleep(SETTLE)
+                await pilot.press(*typed)
+                await _until(lambda: asked[-1:] == [typed])
+                debounce.gate.set()
+                await asyncio.wait_for(app.workers.wait_for_complete(), 5.0)
 
         run(body())
-        # A slow keystroke may let the debounce fire on a prefix, so judge
-        # every search that ran rather than how many there were.
         assert fake.queries[-1] == "alpha"
         assert all("lang:" not in query for query in fake.queries)
 
@@ -1760,18 +1769,25 @@ class TestPaintBeforeTheScan:
 
         assert run(body()) == ["alpha", "beta"]
 
-    def test_a_query_is_answered_from_the_stored_index(self) -> None:
+    def test_a_query_is_answered_from_the_stored_index(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """The refresh stays open until the test has seen the stored answer.
 
-        It ended on a clock of 1.5 s, and a slow runner typed after it.
+        The debounce stays open until the last key has arrived, so a slow
+        key cannot start a search for a prefix.
         """
         session = self.Stored(delay=30)
         app = IshApp(session, Path("."), limit=5, debounce_ms=400)
+        debounce = hold_debounce(monkeypatch, app)
+        asked = record_searches(app, monkeypatch)
 
         async def body():
             async with app.run_test() as pilot:
                 await pilot.pause()
                 await pilot.press(*"alpha")
+                await _until(lambda: asked[-1:] == ["alpha"])
+                debounce.gate.set()
                 for _ in range(150):
                     await asyncio.sleep(0.02)
                     if session.queries:
