@@ -17,6 +17,7 @@ from pathlib import Path
 from ish.interfaces.cli import PROGRAMS
 from ish.interfaces.cli.args import COMMANDS, LISTED
 from ish.interfaces.completion import KEYS, candidates, complete
+from ish.interfaces.log import setup_logging
 from ish.interfaces.plain import plain_line
 from ish.settings import REMOTE_COMMANDS, Settings, load_settings, user_config_path
 
@@ -36,6 +37,7 @@ def main(argv: list[str] | None = None) -> int:
     text = rest[0] if rest else ""
     root = Path(rest[1]).expanduser().resolve() if len(rest) > 1 else Path.cwd()
 
+    setup_logging(color=False)
     try:
         settings = load_settings(start=root)
         offered = _offered if listing else complete

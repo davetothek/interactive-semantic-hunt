@@ -704,10 +704,11 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser(command).parse_intermixed_args(words)
     overrides = {name: getattr(args, name) for name in OPTIONS}
     overrides[CONFIG_OPTION] = args.config
+    setup_logging(color=False)
     try:
         settings = load_settings(overrides, start=Path.cwd())
     except Exception as exc:
-        # Logging is not configured yet, so report and stop.
+        # The settings did not say how to log, so report and stop.
         print(plain(f"ish: {exc}"), file=sys.stderr)
         return 1
     setup_logging(verbosity=settings.verbosity, color=resolve_color(settings.color))

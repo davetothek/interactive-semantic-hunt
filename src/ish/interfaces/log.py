@@ -163,7 +163,13 @@ def setup_logging(
     verbosity: int = 0,
     color: bool = True,
 ) -> None:
-    """Configure the ish logger. Call once at startup."""
+    """Configure the ish logger to write each record without control characters.
+
+    A program calls this before it reads its settings, with no color. A
+    warning about a config file names its path, and any tree can choose
+    that path. The program calls this again when the settings say how much
+    to log, and whether to color it.
+    """
     level = _VERBOSITY_MAP.get(verbosity, TRACE)
 
     handler = _StderrHandler()

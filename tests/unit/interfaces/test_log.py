@@ -1,12 +1,17 @@
 """Test logging configuration and the formatter."""
 
+import contextlib
 import logging
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
+from ish.interfaces import daemon
+from ish.interfaces.cli import complete, main, remote, setup
 from ish.interfaces.log import _Ansi, _DeltaFormatter, resolve_color, setup_logging
+from ish.interfaces.mcp import server
 
 
 def record(level: int, message: str) -> logging.LogRecord:
@@ -75,6 +80,39 @@ class TestSetup:
         monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
         assert resolve_color("auto") is False
         assert resolve_color("always") is True
+
+
+# Each program that reads its settings before they say how to log, with a
+# line that ends the program soon after.
+PROGRAMS: dict[str, tuple[Callable[[list[str]], int], list[str]]] = {
+    "ish": (main.main, ["query", "no-such-directory"]),
+    "ish --version": (main.main, ["--version"]),
+    "ish remote": (remote.main, ["query"]),
+    "ish setup": (setup.main, ["--status"]),
+    "ish-complete": (complete.main, ["lang:"]),
+    "ish-serve": (daemon.main, ["no-such-directory"]),
+    "ish-mcp": (server.main, ["--http", "no-port"]),
+}
+
+
+class TestAWarningAboutAConfigFile:
+    @pytest.mark.parametrize("name", PROGRAMS)
+    def test_each_program_cleans_the_path_of_the_file(
+        self, monkeypatch, tmp_path: Path, capsys, name: str
+    ) -> None:
+        """The settings warn while they load, and a tree can choose its path."""
+        tree = tmp_path / "tree\x1b]52;c;QQ==\x07\x9b2J"
+        (tree / ".ish").mkdir(parents=True)
+        (tree / ".ish" / "config.toml").write_text('editor = "x"\n')
+        monkeypatch.chdir(tree)
+        # A new process has no handler.
+        monkeypatch.setattr(logging.getLogger("ish"), "handlers", [])
+        program, line = PROGRAMS[name]
+        with contextlib.suppress(SystemExit):
+            program(line)
+        said = capsys.readouterr().err
+        assert "A file in a tree may not set such an option" in said
+        assert not {"\x1b", "\x07", "\x9b"} & set(said)
 
 
 class TestFormatter:

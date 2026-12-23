@@ -130,7 +130,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   characters, and ish wrote them to the terminal. Such a text could
   clear the screen or set the clipboard. The CLI, the picker, the chat,
   `ish remote`, and the log now leave each control character out, except
-  a line break and a tab. JSON output, a reply of MCP, and
+  a line break and a tab. This includes a warning about a config file,
+  which now starts with the time and the level as each other warning
+  does. JSON output, a reply of MCP, and
   `--format grep` in a pipe keep the exact text, so a program can open
   the path. A completion of a filter offers no value that holds a control
   character.

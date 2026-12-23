@@ -49,7 +49,9 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   a terminal. Clean the text before ish adds a color, and before Rich or
   Textual gets it. `plain_line()` is for a text that must stay on one
   line, such as a path. A log message needs no call, because
-  `interfaces/log.py` cleans each argument.
+  `interfaces/log.py` cleans each argument. Each entry point calls
+  `setup_logging()` before it reads its settings, because the settings
+  warn while they load.
 - A program opens the path that it reads, so give it the exact text: JSON
   output, each reply of MCP, and the grep shape and a selection in a pipe.
   The functions of `interfaces/format.py` that write a result give the

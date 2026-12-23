@@ -2395,9 +2395,9 @@ def main(argv: list[str] | None = None, prog: str = "ish-mcp") -> int:
     # Load numpy now with the count of threads, before any search does.
     cap_blas_threads()
     root = Path.cwd()
-    settings = load_settings(start=root)
-
     # stdout carries the protocol, so every log line must go to stderr.
+    setup_logging(color=False)
+    settings = load_settings(start=root)
     setup_logging(verbosity=settings.verbosity, color=False)
 
     if args.http:

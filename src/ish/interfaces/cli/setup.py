@@ -15,6 +15,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from ish.interfaces import setup
+from ish.interfaces.log import resolve_color, setup_logging
 from ish.interfaces.plain import plain
 from ish.settings import ConfigError, Settings, load_settings, user_config_path
 
@@ -205,6 +206,7 @@ def main(
         help="Take this step alone.",
     )
     args = parser.parse_args(argv)
+    setup_logging(color=resolve_color("auto"))
     path = user_config_path()
     chosen = steps or setup.steps(path=path)
     try:

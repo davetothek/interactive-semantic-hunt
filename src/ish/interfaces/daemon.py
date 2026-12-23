@@ -313,6 +313,7 @@ def main(argv: list[str] | None = None, prog: str = "ish-serve") -> int:
     this server as well.
     """
     args = _parse(argv, prog)
+    setup_logging(color=False)
     configured = list(load_settings().serve_trees)
     if args.service and not configured:
         # A service starts in the home directory, and keeping that would

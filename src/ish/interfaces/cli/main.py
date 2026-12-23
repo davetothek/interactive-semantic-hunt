@@ -727,10 +727,11 @@ def main(argv: list[str] | None = None) -> int:
 
     Accept *argv* for testability. Default to ``sys.argv[1:]``.
     """
+    setup_logging(color=False)
     try:
         args = CliArgs.from_args(argv)
     except Exception as exc:
-        # Logging is not configured yet, so report and stop.
+        # The settings did not say how to log, so report and stop.
         print(plain(f"ish: {exc}"), file=sys.stderr)
         return 1
 
