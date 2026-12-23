@@ -489,6 +489,13 @@ something broke. This is that record, so a rule is never argued from taste.
   in a thread of its own took 0.2 to 0.4 ms more a file. To hold the
   signals back until the parse ends takes 0.05 ms. Hence
   `_signals_held()`.
+- The callbacks of Tree-sitter run Python, so another thread can enter the
+  parser that is open. Two threads that read 4,000 C++ functions with one
+  parser ended the process in 3 of 3 runs. 12 changed files and two first
+  searches did so in `ish-mcp --http` and in one `Ish` session. A new
+  parser takes 0.27 us, and 3,114 files of three public trees parsed in
+  the same time with one parser and with one for each file. Hence a new
+  parser for each parse.
 - Tree-sitter also searches for a way out of an error, and on text that is
   no code the time is the square of the length. 104 KB of plain words in a
   C++ file took 2.55 s, 208 KB took 10.21 s, and 416 KB took 40.11 s. The

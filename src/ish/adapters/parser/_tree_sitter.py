@@ -32,6 +32,10 @@ comments would then cost the square of its length.
 A grammar that can read a text in several ways follows each of them, and
 a few kilobytes can then take gigabytes. So one file may take a number
 of steps that its size sets. A file past that is one chunk.
+
+Tree-sitter calls Python while it reads, so another thread can run inside
+a parse. Two parses in one parser of the library end the process. So each
+parse gets a parser of its own.
 """
 
 import logging
@@ -111,8 +115,9 @@ class _Allowance:
         # The bytes that the grammars before this one read.
         self._read = 0
 
-    def parse(self, parser: Any, data: bytes) -> Any:
-        """Return the tree of *data*, or raise `PastBound`."""
+    def parse(self, grammar: Any, data: bytes) -> Any:
+        """Return the tree of *data* under *grammar*, or raise `PastBound`."""
+        parser = _build_parser(grammar)
 
         def read(offset: int, _point: Any) -> bytes:
             return data[offset : offset + _SLICE]
@@ -122,9 +127,6 @@ class _Allowance:
                 tree = parser.parse(read, progress_callback=self._stop)
         except ValueError:
             raise PastBound("Its grammar takes too many steps to read it") from None
-        finally:
-            # A parser that stopped goes on with its old text otherwise.
-            parser.reset()
         self._read += len(data)
         return tree
 
@@ -191,11 +193,9 @@ class TreeSitterParser:
         self._member_kinds = dict(member_kinds or {})
         self._separator = separator
         self._grammar = grammar
-        self._parser: Any = None
         # Suffix -> a grammar to read a file again with, when the main
         # grammar leaves an error in its tree.
         self._fallbacks = dict(fallbacks or {})
-        self._fallback_parsers: dict[str, Any] = {}
         # A grammar that keeps the name of a definition somewhere other
         # than the name and declarator fields gives a function that
         # finds it. It returns an empty string for a node with no name.
@@ -212,29 +212,17 @@ class TreeSitterParser:
         # The source as the grammar reads it, with the same line breaks.
         self._rewrite = rewrite
 
-    def _ensure_parser(self) -> Any:
-        """Build the underlying parser on first use."""
-        if self._parser is None:
-            self._parser = _build_parser(self._grammar)
-        return self._parser
-
-    def _fallback_parser(self, suffix: str) -> Any:
-        """Build the parser of the fallback grammar for *suffix* on first use."""
-        if suffix not in self._fallback_parsers:
-            self._fallback_parsers[suffix] = _build_parser(self._fallbacks[suffix])
-        return self._fallback_parsers[suffix]
-
     def parse(self, path: Path, source: str) -> Sequence[Chunk]:
         """Return a chunk for every recognized definition."""
         read = self._rewrite(source) if self._rewrite is not None else source
         data = read.encode("utf-8")
         lines = Lines(source)
         allowance = _Allowance()
-        tree, chunks = self._read(self._ensure_parser(), path, lines, data, allowance)
+        tree, chunks = self._read(self._grammar, path, lines, data, allowance)
 
         suffix = path.suffix.lower()
         if tree.root_node.has_error and suffix in self._fallbacks:
-            fallback = self._fallback_parser(suffix)
+            fallback = self._fallbacks[suffix]
             try:
                 other = self._read(fallback, path, lines, data, allowance)
             except PastBound as exc:
@@ -270,14 +258,14 @@ class TreeSitterParser:
 
     def _read(
         self,
-        parser: Any,
+        grammar: Any,
         path: Path,
         lines: Lines,
         data: bytes,
         allowance: _Allowance,
     ) -> tuple[Any, list[Chunk]]:
-        """Parse *data* with *parser* and return the tree and its chunks."""
-        tree = allowance.parse(parser, data)
+        """Parse *data* with *grammar* and return the tree and its chunks."""
+        tree = allowance.parse(grammar, data)
         chunks = self._visit(tree.root_node, path, lines, data)
         return tree, _drop_redundant_declarations(chunks)
 
@@ -390,7 +378,10 @@ class TreeSitterParser:
 
 
 def _build_parser(grammar: Any) -> Any:
-    """Return a parser for *grammar*. The library loads on first use."""
+    """Return a new parser for *grammar*, for one parse.
+
+    It takes less than a microsecond. The library loads on first use.
+    """
     from tree_sitter import Language, Parser
 
     return Parser(Language(grammar))

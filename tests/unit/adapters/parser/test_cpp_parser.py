@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from ish.adapters.parser import _tree_sitter
 from ish.adapters.parser.cpp import cpp_parser
 from ish.application.ports.parser import ParseError, Parser
 
@@ -291,10 +292,15 @@ class TestKAndRDefinitions:
 
     def test_a_clean_file_is_parsed_once(self, monkeypatch) -> None:
         fresh = cpp_parser()
-        monkeypatch.setattr(
-            fresh, "_fallback_parser", lambda suffix: pytest.fail("parsed twice")
-        )
+        build, grammars = _tree_sitter._build_parser, []
+
+        def built(grammar: object) -> object:
+            grammars.append(grammar)
+            return build(grammar)
+
+        monkeypatch.setattr(_tree_sitter, "_build_parser", built)
         assert symbols(fresh, "void f(void)\n{\n}\n", C_FILE) == ["f"]
+        assert grammars == [fresh._grammar]
 
     def test_the_cpp_reading_stays_when_the_c_grammar_reads_worse(self, parser) -> None:
         """C++ in a .c file, with an error both grammars meet."""
@@ -486,16 +492,14 @@ class TestALongRunOfComments:
     """
 
     def test_the_walk_only_looks_down(self, parser, monkeypatch) -> None:
-        library = parser._ensure_parser()
+        library = _tree_sitter._build_parser(parser._grammar)
 
         class Downward:
-            reset = library.reset
-
             def parse(self, read, progress_callback) -> DownwardTree:
                 tree = library.parse(read, progress_callback=progress_callback)
                 return DownwardTree(tree)
 
-        monkeypatch.setattr(parser, "_parser", Downward())
+        monkeypatch.setattr(_tree_sitter, "_build_parser", lambda _: Downward())
         source = "int a;\n// one\n// two\nint f() {}\n"
         (chunk,) = parser.parse(SRC, source)
         assert (chunk.start_line, chunk.end_line) == (2, 4)

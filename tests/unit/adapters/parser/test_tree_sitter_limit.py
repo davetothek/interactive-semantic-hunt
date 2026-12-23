@@ -2,6 +2,8 @@
 
 import logging
 import signal
+import subprocess
+import sys
 import threading
 from pathlib import Path
 
@@ -84,7 +86,7 @@ class TestBothGrammarsShareTheBound:
         self, parser, monkeypatch
     ) -> None:
         first = _tree_sitter._Allowance()
-        first.parse(parser._ensure_parser(), OLD_STYLE.encode())
+        first.parse(parser._grammar, OLD_STYLE.encode())
         assert first._calls > 1
         monkeypatch.setattr(_tree_sitter, "MAX_CALLS", first._calls)
         assert symbols(parser, C_FILE, OLD_STYLE) == {"f"}
@@ -98,18 +100,16 @@ class TestASignalDuringAParse:
     """
 
     def test_the_handler_runs_after_the_parse(self, parser, monkeypatch) -> None:
-        library = parser._ensure_parser()
+        library = _tree_sitter._build_parser(parser._grammar)
         trees: list[object] = []
 
         class Interrupted:
-            reset = library.reset
-
             def parse(self, read, progress_callback) -> object:
                 signal.raise_signal(signal.SIGINT)
                 trees.append(library.parse(read, progress_callback=progress_callback))
                 return trees[0]
 
-        monkeypatch.setattr(parser, "_parser", Interrupted())
+        monkeypatch.setattr(_tree_sitter, "_build_parser", lambda _: Interrupted())
         before = signal.getsignal(signal.SIGINT)
         with pytest.raises(KeyboardInterrupt):
             parser.parse(SRC, FUNCTION)
@@ -130,3 +130,42 @@ class TestASignalDuringAParse:
         thread.start()
         thread.join()
         assert found == [{"f"}]
+
+
+# Two threads that read a C++ and a C file with one parser. The short
+# interval makes Python change the thread inside the callbacks.
+THREADS = f"""
+import sys, threading
+from pathlib import Path
+from ish.adapters.parser.cpp import cpp_parser
+
+sys.setswitchinterval(1e-6)
+parser = cpp_parser()
+files = [(Path("a.cpp"), {FUNCTION!r} * 500), (Path("a.c"), {OLD_STYLE!r})]
+found = []
+
+def read():
+    for path, source in files * 5:
+        found.append(len(parser.parse(path, source)))
+
+threads = [threading.Thread(target=read) for _ in range(4)]
+for thread in threads:
+    thread.start()
+for thread in threads:
+    thread.join()
+print(sorted(found))
+"""
+
+
+def test_threads_can_share_one_parser() -> None:
+    """A second parse inside a parser of Tree-sitter ends the process.
+
+    Each callback runs Python, so another thread can start a parse while
+    the first one is open. The threads run in a child, because the
+    failure is a segmentation fault.
+    """
+    done = subprocess.run(
+        [sys.executable, "-c", THREADS], capture_output=True, text=True
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == str([61] * 20 + [500] * 20)

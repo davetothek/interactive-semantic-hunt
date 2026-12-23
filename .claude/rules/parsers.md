@@ -63,6 +63,9 @@ The `add-language` skill walks through it.
 - Each piece of a long table repeats its head. `Rendering` stops a file
   of Office or PDF whose chunks hold more than `MAX_TEXT_CHARS` together.
   An AsciiDoc table repeats only a head of at most a quarter of `limit`.
+- Two threads can parse with one parser at once. Keep no state of one parse
+  on `self`: a budget, a count, a name, or a parser of a library. What a
+  parser keeps for the next file is a whole entry that one step sets.
 - Import a grammar or a library inside the method that needs it. Listing the
   registry must cost nothing.
 - Raise `ParseError` when nothing parses. A parser that recognizes part of a
@@ -128,6 +131,7 @@ The `add-language` skill walks through it.
   Tree-sitter tree only look down: `parent` and `prev_sibling` search
   from the root.
 - Parse with Tree-sitter only through `_Allowance` of `_tree_sitter.py`.
+  It makes a parser of the library for each parse.
   It bounds the steps of a file, one bound for every grammar that reads
   the file, and it holds the signals back. Never let an exception leave a
   callback of Tree-sitter.

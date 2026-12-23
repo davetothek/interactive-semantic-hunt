@@ -256,6 +256,9 @@ class Expander:
         self._files: dict[Path, _File] = {}
         # What including a file of definitions sets, for the values it reads.
         self._effects: dict[tuple, _Effect] = {}
+        # Two threads can expand at once. Each gets or sets a whole entry in
+        # one step. The count can miss what one of them adds while the other
+        # clears, until the next clear.
         self._kept_chars = 0
 
     def expand(self, path: Path, lines: list[str]) -> list[str]:
