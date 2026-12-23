@@ -125,8 +125,11 @@ The `add-language` skill walks through it.
   keeps, because an answer expands the file again and finds a chunk by
   its lines. Past the budget the rest of the file stays as written, with
   one warning, because the document can be good and its include bad. Keep
-  the budget at about ten times what the largest real document spends,
-  because many documents can include the same bad file.
+  each bound of the budget at four times or more what the largest real
+  document spends, a private tree included, because a real document past it
+  loses text. The steps of a file of definitions have a bound of their own.
+  What one expansion keeps has a bound too, above what the largest real
+  document keeps. A drop follows from the text alone.
 - Judge the text of an included file against the budget before you split
   it into lines.
 - The work for a section grows with the section, not with the file. Do not

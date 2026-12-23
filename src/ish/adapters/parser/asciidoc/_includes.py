@@ -62,20 +62,30 @@ MAX_DEPTH = 8
 # system resolves its path. The characters are those of the lines that the
 # includes bring in, and of the values that the attributes repeat.
 #
-# The bounds protect the time and the memory of an index run. Each document
-# has a budget of its own, and many documents can include one file that fans
-# out, so a budget is about ten times what a real document spends. Of 1,779
-# public AsciiDoc files, the largest spends 138,649 steps and 3,129,120
-# characters, through 443 includes.
-MAX_STEPS = 1536 * 1024
+# The bounds protect the time and the memory of an index run. A real
+# document must fit, because one that does not loses text. The largest one
+# known spends 472,357 steps. The most characters are 3,129,120, in a
+# public manual. Each document has a budget of its own, and many documents
+# can include one file that fans out, so a larger budget costs time.
+#
+# A file of definitions has steps of its own. A specification can set large
+# files of attributes again in each chapter: the largest one known spends
+# 3,222,732 of these steps. They pay for no path and no line of text, so
+# this bound can be larger.
+MAX_STEPS = 2 * 1024 * 1024
+MAX_DEFINING_STEPS = 16 * 1024 * 1024
 INCLUDE_STEPS = 100
 MAX_TEXT_CHARS = 32 * 1024 * 1024
 
-# What the expander keeps of the effects of definition files, in characters.
-# A name costs KEPT_NAME_CHARS, for its place in memory. The bound protects
-# the memory of a run over documents that each give a file other values.
-MAX_KEPT_CHARS = 256 * 1024 * 1024
-KEPT_NAME_CHARS = 128
+# What the expander keeps of the effects of definition files, in bytes, and
+# what one expansion keeps of the effects it paid for. A name costs
+# NAME_BYTES, for its place in memory. The first bound protects the memory
+# of a run over documents that each give a file other values. The second
+# protects it from one document that does so in each include. The largest
+# real document keeps 38,971,711 bytes.
+MAX_KEPT_BYTES = 256 * 1024 * 1024
+MAX_APPLIED_BYTES = 64 * 1024 * 1024
+NAME_BYTES = 128
 
 # No system opens a longer path.
 _MAX_PATH_CHARS = 4096
@@ -123,6 +133,7 @@ class _PastBudget(Exception):
 class _Budget:
     """Hold the steps and the characters that one expansion may still spend.
 
+    The steps of the files of definitions count apart from the others.
     What a text costs depends on the text alone, never on what the
     expander keeps. An answer expands a file again and finds a chunk by
     its lines, so both expansions stop at the same line.
@@ -130,16 +141,19 @@ class _Budget:
 
     def __init__(self) -> None:
         self.steps = MAX_STEPS
+        self.defining = MAX_DEFINING_STEPS
         self.chars = MAX_TEXT_CHARS
 
-    def spend(self, steps: int = 0, chars: int = 0) -> None:
-        """Take *steps* and *chars*, or raise ``_PastBudget`` when too few are left.
+    def spend(self, steps: int = 0, defining: int = 0, chars: int = 0) -> None:
+        """Take each cost, or raise ``_PastBudget`` when too little is left.
 
-        Call it before the work, so a text past the budget is never made.
+        *defining* is the steps of an included file of definitions. Call
+        it before the work, so a text past the budget is never made.
         """
         self.steps -= steps
+        self.defining -= defining
         self.chars -= chars
-        if self.steps < 0 or self.chars < 0:
+        if self.steps < 0 or self.defining < 0 or self.chars < 0:
             raise _PastBudget
 
 
@@ -187,13 +201,16 @@ class _Definitions:
 
 @dataclass(frozen=True)
 class _Effect:
-    """Hold the value that a file of definitions gives each name it defines.
+    """Hold the names that a file of definitions sets, and those it unsets.
 
-    None unsets a name. *chars* is what the values repeat of others.
+    *chars* is what the values repeat of others. *size* is about what the
+    effect and its key take in memory, in bytes.
     """
 
-    values: dict[str, str | None]
+    values: dict[str, str]
+    unset: tuple[str, ...]
     chars: int
+    size: int
 
 
 @dataclass(frozen=True)
@@ -230,8 +247,9 @@ class _Context:
     scanned: set[Path] = field(default_factory=set)
     noted: dict[Path, None] | None = None
     fetched: set[Path] = field(default_factory=set)
-    # The effects this expansion has paid for.
+    # The effects this expansion has paid for, and their size together.
     applied: dict[tuple, _Effect] = field(default_factory=dict)
+    applied_bytes: int = 0
     budget: _Budget = field(default_factory=_Budget)
     # A hint spends a budget of its own, because it changes no text.
     ahead: _Budget = field(default_factory=_Budget)
@@ -260,7 +278,7 @@ class Expander:
         # Two threads can expand at once. Each gets or sets a whole entry in
         # one step. The count can miss what one of them adds while the other
         # clears, until the next clear.
-        self._kept_chars = 0
+        self._kept_bytes = 0
 
     def expand(self, path: Path, lines: list[str]) -> list[str]:
         """Return the text each line of *path* stands for, one entry a line.
@@ -278,11 +296,9 @@ class Expander:
             rest = lines[len(expanded) :]
             expanded += rest
             log.warning(
-                "%s: the includes bring in more than %d lines or %d characters. "
+                "%s: the includes cost more than one document may spend. "
                 "%d of its includes stay as written",
                 path,
-                MAX_STEPS,
-                MAX_TEXT_CHARS,
                 sum(line.startswith("include::") for line in rest),
             )
         if context.missing:
@@ -411,49 +427,66 @@ class Expander:
         To set the names again costs an eighth of reading the file. The
         first use in an expansion costs four times the reading, for the
         time and for the memory of the effect, also when another document
-        has paid for it.
+        has paid for it. An expansion that holds too many effects drops
+        them all, and pays for the next use of each one again. That count
+        depends on the text alone, as each cost does.
         """
         budget = context.budget
-        budget.spend(steps=definitions.steps // 8)
+        budget.spend(defining=definitions.steps // 8)
         read = tuple(context.attributes.get(name) for name in definitions.reads)
         key = (file, kept.stamp, read)
         effect = context.applied.get(key)
         if effect is None:
-            budget.spend(steps=4 * definitions.steps)
+            budget.spend(defining=4 * definitions.steps)
             effect = self._effects.get(key)
             if effect is None:
-                effect = self._effect(kept, definitions, context)
+                effect = self._effect(kept, definitions, read, context)
                 self._keep(key, effect)
             else:
                 budget.spend(chars=effect.chars)
+            if context.applied_bytes + effect.size > MAX_APPLIED_BYTES:
+                context.applied.clear()
+                context.applied_bytes = 0
             context.applied[key] = effect
-        for name, value in effect.values.items():
-            if value is None:
-                context.attributes.pop(name, None)
-            else:
-                context.attributes[name] = value
+            context.applied_bytes += effect.size
+        context.attributes.update(effect.values)
+        for name in effect.unset:
+            context.attributes.pop(name, None)
 
     def _effect(
-        self, kept: _File, definitions: _Definitions, context: _Context
+        self,
+        kept: _File,
+        definitions: _Definitions,
+        read: tuple[str | None, ...],
+        context: _Context,
     ) -> _Effect:
-        """Read each definition of *kept*, and return what they set."""
+        """Read each definition of *kept*, and return what they set.
+
+        *read* holds the values that they read. The key of the effect keeps
+        these in memory, so they count in its size.
+        """
         before = context.budget.chars
         for raw in kept.lines:
             definition = _definition(raw)
             if definition:
                 self._define(*definition, context)
-        values = {name: context.attributes.get(name) for name in definitions.names}
-        return _Effect(values, before - context.budget.chars)
+        known = context.attributes
+        values = {name: known[name] for name in definitions.names if name in known}
+        unset = tuple(name for name in definitions.names if name not in known)
+        # Python takes up to four bytes for each character of a text that
+        # is not ASCII.
+        texts = [*values.values(), *(value for value in read if value)]
+        size = sum(len(v) if v.isascii() else 4 * len(v) for v in texts)
+        size += NAME_BYTES * (len(definitions.names) + len(read))
+        return _Effect(values, unset, before - context.budget.chars, size)
 
     def _keep(self, key: tuple, effect: _Effect) -> None:
         """Keep *effect* for the next document, and drop the others when full."""
-        size = sum(len(value or "") for value in effect.values.values())
-        size += KEPT_NAME_CHARS * len(effect.values)
-        if self._kept_chars + size > MAX_KEPT_CHARS:
+        if self._kept_bytes + effect.size > MAX_KEPT_BYTES:
             self._effects.clear()
-            self._kept_chars = 0
+            self._kept_bytes = 0
         self._effects[key] = effect
-        self._kept_chars += size
+        self._kept_bytes += effect.size
 
     def _hint(self, path: Path, rest: list[str], context: _Context) -> None:
         """Ask the reader for each file that the includes of *rest* name.
@@ -577,7 +610,8 @@ def _definitions(lines: list[str]) -> _Definitions | None:
             return None
         name, value = definition
         found = _REFERENCE.findall(value or "")
-        steps += len(found)
+        # The pattern starts at each brace, also at one that closes nothing.
+        steps += (value or "").count("{")
         reads.update((r, None) for r in found if r not in defined)
         defined[name] = None
     return _Definitions(tuple(reads), tuple(defined), steps)
