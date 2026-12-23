@@ -459,11 +459,35 @@ something broke. This is that record, so a rule is never argued from taste.
   include the next one 20 times were stopped at 60 s. So was one tag of
   a file of 200,000 lines, included 20,000 times. With a budget for each
   expansion: 0.03 s, 4.1 s, and 2.4 s, at most 94 MB. The largest of
-  1,779 public files spends 138,649 steps and 3,129,120 characters. With
-  a budget of 16.8 million steps, five small documents that share one
-  include that fans out took a run 20.57 s, and with 1.5 Mi steps 2.03 s.
-  The slowest file built to spend that budget takes 1.6 s. Hence
-  `_Budget`, at about ten times the largest real document.
+  1,779 public files spends 138,649 steps and 3,129,120 characters. Hence
+  `_Budget`.
+- A budget of 1.5 Mi steps, ten times the largest public file, took text
+  from real specifications. In a private tree of 2,781 AsciiDoc files, 76
+  spend more, and the largest spends 3,695,089 steps, because it sets
+  files of attributes with about 430,000 lines together again in each
+  chapter. Over the 2,851 files that the tree gives the parsers, 25 files
+  changed, and 48 `table` chunks were lost. With one budget of 16 Mi
+  steps, no chunk was lost, but five small documents that share one
+  include that fans out took 61.9 s of processor time against 5.8. Of the
+  steps of a real document, at most 472,357 are not for a file of
+  attributes, and at most 3,222,732 are. With 2 Mi steps for the first
+  kind and 16 Mi for the second, all 14,048 chunks are the ones that a
+  parser with no budget gives, and the five documents take 7.7 s. The
+  slowest of 26 hostile shapes of at most 32 MB sets 1 million names
+  again, 9.0 s against 1.4. Hence `MAX_DEFINING_STEPS`.
+- A step for each 256 characters of a definition did not pay for the
+  search for its references, which starts again at each brace. A file of
+  1.5 MB, in five documents of 1,100 includes each, took 66.4 s within
+  16 Mi steps, and takes 0.2 s with a step for each brace. Hence the
+  braces in the steps of `_definitions()`.
+- One expansion kept each effect that it paid for. A file of 1 MB with one
+  emoji, included 1,000 times with another value each time, took 3,855 MB
+  within 16 Mi steps, and takes 298 MB with a bound on what it keeps. The
+  largest real document keeps 39 MB. Hence `MAX_APPLIED_BYTES`, which
+  counts four bytes for each character of a text that is not ASCII.
+- The size of an effect left out the values that it reads, which its key
+  keeps. A run over 160 documents, 0.06 MB together, took 5,183 MB, and
+  takes 318 MB with these counted. Hence the key in the size of `_Effect`.
 - An AsciiDoc file of 37 bytes that includes 60 MB of empty lines took
   6.25 s and 3,817 MB, because the list of lines was made before the
   budget judged it. With the length and the line ends of the text judged

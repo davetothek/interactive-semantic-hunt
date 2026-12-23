@@ -622,16 +622,32 @@ class TestAnExpansionHasABudget:
     ) -> None:
         """Many small documents can include one file that fans out.
 
-        So the budget of one document is about ten times what the largest
-        real document spends: 138,649 steps and 3,129,120 characters.
+        So the budget of one document is a small multiple of what the
+        largest real document spends: 472,357 steps, 3,222,732 steps of
+        definitions, and 3,129,120 characters.
         """
         files = {f"f{n}": f"include::f{n + 1}.adoc[]\n" * 20 for n in range(8)}
         reader = self._reader(**files, f8="leaf\n")
         asked = self._asked(reader, monkeypatch)
         assert self._expand(reader, "f0") == lines_of(reader, "f0.adoc")
-        assert len(asked) < 16_000
-        assert _includes.MAX_STEPS >= 10 * 138_649
+        assert len(asked) < 21_000
+        assert _includes.MAX_STEPS >= 4 * 472_357
+        assert _includes.MAX_DEFINING_STEPS >= 4 * 3_222_732
+        assert _includes.MAX_APPLIED_BYTES >= 1.5 * 38_971_711
         assert _includes.MAX_TEXT_CHARS >= 10 * 3_129_120
+
+    def test_chapters_that_each_include_a_large_attribute_file(self, caplog) -> None:
+        """A specification sets its attributes again in each chapter.
+
+        The largest real document known includes files of attributes with
+        about 430,000 lines together, 28 times.
+        """
+        names = "".join(f":n{n}: v{n}\n" for n in range(60_000))
+        chapters = "include::names.adoc[]\ninclude::p.adoc[]\n" * 220
+        reader = self._reader(d=chapters, names=names, p="{n7} part\n")
+        with caplog.at_level(logging.WARNING, logger=self.WARNING):
+            assert self._expand(reader) == ["", "{n7} part\n"] * 220
+        assert not caplog.records
 
     def test_a_deep_path_costs_more_than_its_length(self, monkeypatch) -> None:
         """The system reads each step of a path from the root."""
@@ -703,10 +719,12 @@ class TestAnExpansionHasABudget:
         reader = self._reader(d=document, p=part)
         assert self._expand(reader) == ["2\n3\n4\n", "2\n3\n4\n5\n7\n"]
 
+    @pytest.mark.parametrize("applied", [64 * 1024 * 1024, 6_000, 0])
     def test_the_text_does_not_depend_on_what_the_expander_keeps(
-        self, monkeypatch
+        self, monkeypatch, applied: int
     ) -> None:
         """An answer reads a file again, and names a chunk by its lines."""
+        monkeypatch.setattr(_includes, "MAX_APPLIED_BYTES", applied)
         definitions = "".join(f":n{n}: {{x}}{{x}}\n" for n in range(40))
         document = "".join(
             f":x: {n % 3}\ninclude::defs.adoc[]\ninclude::p.adoc[]\n" for n in range(9)
@@ -716,17 +734,40 @@ class TestAnExpansionHasABudget:
         warm = self._expander(reader)
         whole = warm.expand(ROOT / "d.adoc", lines)
         seen = set()
-        for bound in range(0, 6_000, 97):
-            monkeypatch.setattr(_includes, "MAX_STEPS", bound)
-            cold = self._expander(reader).expand(ROOT / "d.adoc", lines)
-            assert warm.expand(ROOT / "d.adoc", lines) == cold
-            seen.add(tuple(cold))
+        for name in ("MAX_STEPS", "MAX_DEFINING_STEPS"):
+            with monkeypatch.context() as patch:
+                for bound in range(0, 6_000, 97):
+                    patch.setattr(_includes, name, bound)
+                    cold = self._expander(reader).expand(ROOT / "d.adoc", lines)
+                    assert warm.expand(ROOT / "d.adoc", lines) == cold
+                    seen.add(tuple(cold))
         assert tuple(whole) in seen and tuple(lines) in seen
         assert len(seen) > 10
 
+    def test_a_kept_effect_costs_its_characters_again(self, monkeypatch) -> None:
+        """An expansion pays for an effect, also when another one made it.
+
+        The expander refuses a file by its length when it reads the file. So
+        read each file under the bound that the expansion has.
+        """
+        document = "".join(
+            f":x: {n}{'x' * 200}\ninclude::defs.adoc[]\ninclude::p.adoc[]\n"
+            for n in range(9)
+        )
+        reader = self._reader(d=document, defs=":k: {x}{x}\n", p="part\n")
+        lines = lines_of(reader, "d.adoc")
+        seen = set()
+        for bound in range(20, 5_000, 97):
+            monkeypatch.setattr(_includes, "MAX_TEXT_CHARS", bound)
+            expander = self._expander(reader)
+            cold = expander.expand(ROOT / "d.adoc", lines)
+            assert expander.expand(ROOT / "d.adoc", lines) == cold
+            seen.add(tuple(cold))
+        assert len(seen) == 10
+
     def test_the_kept_effects_are_bounded(self, monkeypatch) -> None:
         """Each document can give the attributes of one file other values."""
-        monkeypatch.setattr(_includes, "MAX_KEPT_CHARS", 10_000)
+        monkeypatch.setattr(_includes, "MAX_KEPT_BYTES", 10_000)
         definitions = "".join(f":n{n}: {{x}}\n" for n in range(20))
         document = "".join(
             f":x: v{n}\ninclude::defs.adoc[]\ninclude::{{n7}}.adoc[]\n"
@@ -738,6 +779,66 @@ class TestAnExpansionHasABudget:
         expanded = expander.expand(ROOT / "d.adoc", lines_of(reader, "d.adoc"))
         assert expanded[2::3] == [f"text {n}\n" for n in range(12)] * 2
         assert 1 <= len(expander._effects) <= 4
+
+    def test_the_values_that_an_effect_reads_count(self, monkeypatch) -> None:
+        """The key of an effect holds these values, also when no name keeps one.
+
+        A run over 160 small documents took 5.2 GB.
+        """
+        monkeypatch.setattr(_includes, "MAX_KEPT_BYTES", 10_000)
+        reader = self._reader(defs=":k: {x}\n:k: 1\n")
+        expander = self._expander(reader)
+        for n in range(12):
+            value = "\N{ROCKET}" * 1_000 + str(n)
+            expander.expand(
+                ROOT / "d.adoc", [f":x: {value}\n", "include::defs.adoc[]\n"]
+            )
+            assert 1 <= len(expander._effects) <= 2
+
+    def test_a_brace_that_closes_nothing_costs_a_step(self, monkeypatch) -> None:
+        """The search for a reference starts again at each brace."""
+        monkeypatch.setattr(_includes, "MAX_DEFINING_STEPS", 50_000)
+        document = "".join(
+            f":x: {n}\ninclude::defs.adoc[]\ninclude::p.adoc[]\n" for n in range(9)
+        )
+        reader = self._reader(
+            d=document, defs=":k: {x}\n:n: " + "{a" * 5_000 + "\n", p="part\n"
+        )
+        shown = self._expand(reader)[2::3]
+        assert shown == ["part\n"] * 2 + ["include::p.adoc[]\n"] * 7
+
+    def test_the_effects_of_one_expansion_are_bounded(self, monkeypatch) -> None:
+        """One document can give a file another value in each include.
+
+        A file of 1 MB, included 1,000 times, took 3.9 GB. The expansion
+        drops the effects it holds, and pays for the next use of each.
+        """
+        monkeypatch.setattr(_includes, "MAX_APPLIED_BYTES", 10_000)
+        held: list[int] = []
+        apply = Expander._apply
+
+        def watched(self, file, kept, definitions, context) -> None:
+            apply(self, file, kept, definitions, context)
+            held.append(sum(e.size for e in context.applied.values()))
+            assert held[-1] == context.applied_bytes
+
+        monkeypatch.setattr(Expander, "_apply", watched)
+        emoji = "\N{ROCKET}" * 1_000
+        document = "".join(
+            f":x: v{n}\ninclude::defs.adoc[]\ninclude::{{k}}.adoc[]\n"
+            for n in range(12)
+        )
+        files = {f"v{n}": f"text {n}\n" for n in range(12)}
+        reader = self._reader(d=document, defs=f":k: {{x}}\n:e: {emoji}\n", **files)
+        assert self._expand(reader)[2::3] == [f"text {n}\n" for n in range(12)]
+        assert max(held) <= 10_000
+        # Each emoji takes four bytes, so two effects fit and three do not.
+        assert held[:3] == [held[0], 2 * held[0], held[0]]
+
+    def test_a_file_of_definitions_unsets_a_name_from_the_cache(self) -> None:
+        document = ":a: v\ninclude::defs.adoc[]\ninclude::{a}.adoc[]\n" * 2
+        reader = self._reader(d=document, defs=":a!:\n:b: 1\n", v="wrong\n")
+        assert self._expand(reader)[2::3] == ["include::{a}.adoc[]\n"] * 2
 
     def test_a_hint_stops_at_attributes_that_double(self) -> None:
         doubles = "".join(f":a{n}: {{a{n - 1}}}{{a{n - 1}}}\n" for n in range(1, 60))

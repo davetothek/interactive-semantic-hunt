@@ -8,6 +8,16 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Fixed
+
+- A large AsciiDoc specification keeps the text of all its includes. 0.24.0
+  set a limit on what the includes of one document cost. A document that
+  sets large files of attributes again in each chapter passed that limit,
+  and its last includes stayed as `include::` lines, so a search did not
+  find their tables. Files of attributes now have a limit of their own,
+  about ten times as high. The next refresh reads each file again, and
+  embeds only the text that is new.
+
 ## 0.24.0 - 2026-12-23
 
 ### Added
