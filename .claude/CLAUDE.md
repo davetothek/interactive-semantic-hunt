@@ -555,6 +555,13 @@ something broke. This is that record, so a rule is never argued from taste.
   and `read1(1000)` gave 32 KB. The MemoryError of such a read ended the
   refresh of the trees after it. Hence `read_within()` for each body, and
   a refresh that goes on past a MemoryError of a tree on a server.
+- One file past a limit fails the whole batch it comes in. 300 small
+  files and one such file, with one reader: 87 fetches, against 5 with
+  no such file, because the batch stayed small. A read that waited for a
+  small file of the batch got the error of the large one. With each blob
+  of a failed batch asked for in smaller batches, and the others at full
+  size: 13 fetches, 9 to 17 by the place of the file, and it fails alone.
+  Hence `_share` in `source.py`.
 - A refresh goes on past an `OSError` of a server alone. One damaged line
   of a pack raised an IndexError, and no tree after it was refreshed. A
   file name that is not UTF-8 raised a UnicodeEncodeError in the store. A

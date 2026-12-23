@@ -19,7 +19,7 @@ import logging
 import re
 import time
 from collections import Counter, OrderedDict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from threading import Event, Lock
 
 from ish.adapters.file_source._words import shown_url, words_of
@@ -127,9 +127,14 @@ class GitSource:
         # The commit, its files by path to blob id, and when it was settled.
         self._settled: tuple[str, dict[str, str], float] | None = None
         self._listed = False
-        # How many files one request fetches. A batch that is too large for
-        # one fetch makes it smaller, so the next batches do not fail too.
+        # How many files the next request fetches, from the size of the files
+        # of the last one.
         self._batch = BATCH
+        # The most files of one request that fetches a blob, for each blob of
+        # a batch that was too large.
+        self._share: dict[str, int] = {}
+        # The blobs that were too large with no other blob beside them.
+        self._large: set[str] = set()
         self._queue: list[str] = []
         self._place: dict[str, int] = {}
         # The blob id of each queued path, for a read of the indexed version.
@@ -181,7 +186,8 @@ class GitSource:
                 raise FileNotFoundError(f"{words_of(path)} is not in {self._shown}")
             oid = found_id
         # Ask again after a fetch that gave this read nothing: it left the
-        # object of Git LFS for the read that asks for it, or it stopped.
+        # blob or the object of Git LFS for the read that asks for it, or it
+        # stopped.
         while True:
             # The waits of the blobs that this read fetches.
             waits: dict[str, _Wait] = {}
@@ -242,10 +248,13 @@ class GitSource:
 
         Keep the blob id of each stamp too, so the reads of the versions
         an index holds come in batches as well. Forget each object of
-        Git LFS that failed, so a new run asks the server again.
+        Git LFS that failed and each blob that was too large, so a new
+        run asks the server again.
         """
         with self._lock:
             self._lost.clear()
+            self._share.clear()
+            self._large.clear()
             self._queue = list(paths)
             self._place = {path: n for n, path in enumerate(self._queue)}
             self._queued = {
@@ -266,7 +275,8 @@ class GitSource:
         that *paths* do not name, and at most ``BATCH`` blobs in one
         request. A read of one of these blobs waits for this fetch, and
         fails with it. A read after a failed fetch asks the server
-        again, so log the error and raise none.
+        again, so log the error and raise none. Go on past a blob that
+        is too large, because the others can still come.
         """
         given = stamps or {}
         try:
@@ -281,31 +291,33 @@ class GitSource:
                     wanted[oid] = None
             order = list(wanted)
             while order:
-                batch, order = order[: self._batch], order[self._batch :]
-                self._fetch_named(batch)
+                order = self._fetch_next(order)
         except OSError as exc:
             log.debug(
                 "Cannot prefetch %d files of %s: %s", len(paths), self._shown, exc
             )
 
-    def _fetch_named(self, ids: Sequence[str]) -> None:
-        """Fetch each blob of *ids* that no fetch brings and the cache does not hold.
+    def _fetch_next(self, ids: Sequence[str]) -> list[str]:
+        """Fetch one batch of *ids*, and return the ids that are left to fetch.
 
-        End each wait after any exception too, so no read waits for ever.
+        Leave out a blob that another fetch brings, and one that the
+        cache holds. End each wait after any exception too, so no read
+        waits for ever.
         """
         waits: dict[str, _Wait] = {}
         try:
             with self._lock:
-                for oid in ids:
-                    if (
-                        oid not in self._blobs
-                        and oid not in self._lost
-                        and oid not in self._pending
-                    ):
-                        waits[oid] = _Wait()
+                missing = [oid for oid in ids if self._is_missing(oid)]
+                if not missing:
+                    return []
+                batch = self._batch_of(missing[0], missing[1:])
+                waits.update((oid, _Wait()) for oid in batch)
                 self._pending.update(waits)
-            if waits:
+            try:
                 self._fetch_ids(waits)
+            except limits.TooLarge as exc:
+                log.debug("Cannot prefetch a file of %s: %s", self._shown, exc)
+            return [oid for oid in missing if oid not in waits]
         finally:
             if waits:
                 with self._lock:
@@ -352,42 +364,62 @@ class GitSource:
     ) -> None:
         """Add to *waits* a wait for the blob *oid* of *path*, and for the next blobs.
 
-        *ids* gives the blob id of each queued path. Leave out a blob
-        this source holds, and a blob that another fetch brings. Hold
-        ``_lock`` for the call. Fill *waits* before ``_pending``, so the
-        caller can end each wait that ``_pending`` holds after any
-        exception.
+        *ids* gives the blob id of each queued path. Hold ``_lock`` for
+        the call. Fill *waits* before ``_pending``, so the caller can end
+        each wait that ``_pending`` holds after any exception.
         """
-        wanted = [oid]
         place = self._place.get(path)
         later_paths = self._queue[place + 1 :] if place is not None else []
-        for later in later_paths:
-            later_id = ids.get(later)
-            if later_id is not None and later_id not in wanted:
-                if (
-                    later_id not in self._blobs
-                    and later_id not in self._lost
-                    and later_id not in self._pending
-                ):
-                    wanted.append(later_id)
-            if len(wanted) >= self._batch:
-                break
-        waits.update((wanted_id, _Wait()) for wanted_id in wanted)
+        later = (ids[name] for name in later_paths if name in ids)
+        waits.update((wanted, _Wait()) for wanted in self._batch_of(oid, later))
         self._pending.update(waits)
 
-    def _fetch_ids(self, waits: Mapping[str, _Wait]) -> None:
+    def _is_missing(self, oid: str) -> bool:
+        """Return True for a blob to fetch. Hold ``_lock`` for the call."""
+        return (
+            oid not in self._blobs
+            and oid not in self._lost
+            and oid not in self._pending
+        )
+
+    def _batch_of(self, oid: str, later: Iterable[str]) -> list[str]:
+        """Return the blob *oid*, and the blobs of *later* to fetch with it.
+
+        Leave out a blob that is not missing. Fetch a blob that is too
+        large alone with no other. Fetch a blob of a batch that was too
+        large only with others of such a batch, so the file that made it
+        too large holds back no file outside it. Hold ``_lock`` for the
+        call.
+        """
+        share = self._share.get(oid)
+        most = 1 if oid in self._large else share or self._batch
+        batch = {oid: None}
+        for blob in later:
+            if len(batch) >= most:
+                break
+            if (
+                self._share.get(blob) == share
+                and blob not in self._large
+                and self._is_missing(blob)
+            ):
+                batch[blob] = None
+        return list(batch)
+
+    def _fetch_ids(self, waits: dict[str, _Wait]) -> None:
         """Fetch the blobs of *waits*, and keep them within ``CACHE_BYTES``.
 
         Give each wait its content or the reason it failed. Give each
         open wait the error of a failed fetch, so each read that waits
         fails at once and none asks the server again. The caller ends
-        each wait. Run no request under ``_lock``.
+        each wait. Take a wait out of *waits* when the fetch leaves out
+        its blob. Run no request under ``_lock``.
         """
         # The blobs this fetch adds, which the reads after it are about to use.
         added: set[str] = set()
         try:
-            objects = self._objects_of(list(waits))
+            objects = self._objects_of(waits)
             with self._lock:
+                self._measure(objects, waits)
                 chosen, lost = self._take(objects, waits, added)
             if chosen:
                 unique = list(dict.fromkeys(chosen.values()))
@@ -416,22 +448,46 @@ class GitSource:
                     wait.error = exc
             raise
 
-    def _objects_of(self, ids: Sequence[str]) -> dict[str, GitObject]:
-        """Fetch the blobs *ids*, or the first of them when all are too large.
+    def _objects_of(self, waits: dict[str, _Wait]) -> dict[str, GitObject]:
+        """Fetch the blobs of *waits*, or the first of them when all are too large.
 
         A batch of large files can pass a limit that each file is under,
-        so ask again for a quarter of it. The read of a blob that this
-        fetch leaves out asks for it again.
+        and one file past a limit makes its whole batch fail. So ask
+        again for a quarter of the batch. Take the other waits out of
+        *waits*, and end each with nothing, so the read that waits asks
+        for its blob again. Only a blob that is too large alone gives its
+        error. The other blobs of its batches are then free of blame.
         """
         while True:
+            ids = list(waits)
             try:
                 return self._fetch([f"want {oid}" for oid in ids])
             except limits.TooLarge as exc:
-                if len(ids) == 1:
-                    raise
-                ids = ids[: (len(ids) + 3) // 4]
-                self._batch = len(ids)
-                log.debug("Fetch %d files of %s: %s", len(ids), self._shown, exc)
+                with self._lock:
+                    if len(ids) == 1:
+                        self._large.update(ids)
+                        self._share.clear()
+                        raise
+                    share = (len(ids) + 3) // 4
+                    self._share.update(dict.fromkeys(ids, share))
+                    for oid in ids[share:]:
+                        self._end(oid, waits[oid])
+                        del waits[oid]
+                log.debug("Fetch %d files of %s: %s", share, self._shown, exc)
+
+    def _measure(
+        self, objects: Mapping[str, GitObject], fetched: Mapping[str, _Wait]
+    ) -> None:
+        """Set how many files the next request fetches, from the size of these.
+
+        Aim at half of ``PACK_BYTES``, because the next files can be
+        larger. Hold ``_lock`` for the call.
+        """
+        size = sum(len(made.data) for made in objects.values())
+        fits = len(fetched) * limits.PACK_BYTES // (2 * size or 1)
+        self._batch = max(1, min(BATCH, fits))
+        for oid in fetched:
+            self._share.pop(oid, None)
 
     def _take(
         self,

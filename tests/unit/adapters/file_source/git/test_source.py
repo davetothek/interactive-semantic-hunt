@@ -5,6 +5,7 @@ import http.client
 import json
 import logging
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from functools import cache
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -549,6 +550,151 @@ class TestAFetchPastItsLimit:
         made.listing()
         with pytest.raises(FileSourceError, match="holds an object of 1000 bytes"):
             made.read("a.md")
+
+
+class TestOneFileOverTheLimit:
+    """One file past a limit made the small files beside it fail.
+
+    Each read that waited for the batch got the error of the large file.
+    Then each request fetched one file until the source ended, so a tree
+    of 300 files took a request for nearly each of them.
+    """
+
+    SMALL = [f"{n:03}.md" for n in range(300)]
+    LARGE = "150-large.md"
+
+    @pytest.fixture()
+    def mixed(self, tmp_path: Path, monkeypatch) -> Repository:
+        made = Repository(tmp_path / "mixed")
+        for name in self.SMALL:
+            made.write(name, f"{name}\n")
+        made.write(self.LARGE, "x" * 5000)
+        made.commit()
+        monkeypatch.setattr(limits, "OBJECT_BYTES", 4000)
+        return made
+
+    def opened(self, repository: Repository) -> tuple[GitSource, "Recording"]:
+        """Return a source that listed *repository* before the limit counts."""
+        server = Recording(repository)
+        made = GitSource(URL, request=server)
+        with pytest.MonkeyPatch.context() as patch:
+            # The tree of the many files is one object past the lowered limit.
+            patch.setattr(limits, "OBJECT_BYTES", 1 << 20)
+            made.listing()
+        return made, server
+
+    def fetches_of_small(self, repository: Repository) -> int:
+        """Return how many requests get the small files with no large one."""
+        made, server = self.opened(repository)
+        made.prepare(self.SMALL)
+        for name in self.SMALL:
+            made.read(name)
+        return len(server.fetches)
+
+    @pytest.mark.parametrize("threads", [1, 4])
+    def test_only_the_large_file_fails(self, mixed, threads) -> None:
+        plain = self.fetches_of_small(mixed)
+        assert plain == 5
+        made, server = self.opened(mixed)
+        names = sorted([*self.SMALL, self.LARGE])
+        made.prepare(names)
+
+        def outcome(name: str) -> bytes | str:
+            try:
+                return made.read(name)
+            except FileSourceError as exc:
+                return str(exc)
+
+        with ThreadPoolExecutor(threads) as pool:
+            read = dict(zip(names, pool.map(outcome, names), strict=True))
+        assert "holds an object of 5000 bytes" in str(read.pop(self.LARGE))
+        assert read == {name: f"{name}\n".encode() for name in self.SMALL}
+        # A batch that fails gets smaller three times, and the files that each
+        # smaller batch leaves out come in batches of its size.
+        assert len(server.fetches) <= plain + 15
+        assert made._pending == {}
+
+    def test_a_read_that_waits_beside_the_large_file_gets_its_own(
+        self, mixed, monkeypatch
+    ) -> None:
+        """The wait for a small file ended with the error of the large one."""
+        waits = threading.Event()
+        parked_waits(monkeypatch, waits)
+        server = LocalServer(mixed)
+        entered = threading.Event()
+
+        def request(path: str, body: bytes | None, limit: int) -> bytes:
+            if fetches_blobs(body):
+                entered.set()
+                assert waits.wait(WAIT_SECONDS)
+            return server(path, body, limit)
+
+        made = GitSource(URL, request=request)
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(limits, "OBJECT_BYTES", 1 << 20)
+            made.listing()
+        made.prepare([self.LARGE, *self.SMALL])
+
+        large = Reading(made, self.LARGE)
+        assert entered.wait(WAIT_SECONDS)
+        small = Reading(made, "062.md")
+        with pytest.raises(FileSourceError, match="holds an object of 5000 bytes"):
+            large.result()
+        assert small.result() == b"062.md\n"
+
+    def test_the_batch_grows_again(self, mixed) -> None:
+        made, server = self.opened(mixed)
+        made.prepare([self.LARGE, *self.SMALL])
+        with pytest.raises(FileSourceError, match="holds an object of 5000 bytes"):
+            made.read(self.LARGE)
+        for name in self.SMALL:
+            made.read(name)
+        sizes = [len(fetch) for fetch in server.fetches]
+        assert sizes == [64, 16, 4, 1, 64, 64, 64, 64, 44]
+
+    def test_a_large_file_is_fetched_alone_after_it_failed(self, mixed) -> None:
+        made, server = self.opened(mixed)
+        made.prepare([self.LARGE, *self.SMALL])
+        for _ in range(2):
+            with pytest.raises(FileSourceError, match="holds an object of 5000"):
+                made.read(self.LARGE)
+        assert [len(fetch) for fetch in server.fetches] == [64, 16, 4, 1, 1]
+        # A new run asks again, because a server can change its answer.
+        made.prepare([self.LARGE, *self.SMALL])
+        with pytest.raises(FileSourceError, match="holds an object of 5000"):
+            made.read(self.LARGE)
+        assert len(server.fetches[5]) == 64
+
+    def test_a_prefetch_goes_on_past_the_large_file(self, mixed, caplog) -> None:
+        caplog.set_level(logging.DEBUG, logger=source_module.__name__)
+        made, server = self.opened(mixed)
+        made.prefetch([self.LARGE, *self.SMALL])
+        asked = len(server.fetches)
+        assert asked == 9
+        assert [made.read(name) for name in self.SMALL] == [
+            f"{name}\n".encode() for name in self.SMALL
+        ]
+        assert len(server.fetches) == asked
+        assert "Cannot prefetch a file of" in caplog.text
+
+    def test_large_files_that_fit_come_in_smaller_batches(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        """The size of the last files sets how many the next request fetches."""
+        repository = Repository(tmp_path / "even")
+        names = [f"{n:03}.md" for n in range(200)]
+        for name in names:
+            repository.write(name, name * 100)
+        repository.commit()
+        made, server = self.opened(repository)
+        monkeypatch.setattr(limits, "PACK_BYTES", 40 * 600)
+        made.prepare(names)
+        for name in names:
+            made.read(name)
+        sizes = [len(fetch) for fetch in server.fetches]
+        # The first batch of 64 is too large. 40 files fill one fetch, so 20
+        # fill the half of it that a batch aims at.
+        assert sizes == [64, 16, 16, 16, 16, 20, 20, 20, 20, 20, 20, 16]
 
 
 class TestDefaults:
