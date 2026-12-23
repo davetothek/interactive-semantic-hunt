@@ -36,6 +36,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - A search with a narrow `under:` or `label:` filter answers faster on a
   large index, also when no file passes the filter. The results and their
   order stay the same.
+- A newer Tree-sitter finds other chunks in a few C and C++ files that are
+  full of macros. The next refresh reads every file again, and embeds only
+  a chunk whose text changed.
 
 ### Security
 

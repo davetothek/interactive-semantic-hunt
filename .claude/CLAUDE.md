@@ -504,11 +504,24 @@ something broke. This is that record, so a rule is never argued from taste.
   and the most for one byte is 0.024. The callback works only with a
   source that is a function. 3,142 files of three public trees gave the
   same chunks, in 4.71 s against 4.51 s. Hence `_Allowance`.
-- An exception that leaves a callback of Tree-sitter ends the process with
-  a segmentation fault, and ctrl+c raises one in the main thread. A parse
-  in a thread of its own took 0.2 to 0.4 ms more a file. To hold the
-  signals back until the parse ends takes 0.05 ms. Hence
-  `_signals_held()`.
+- An exception that leaves a callback of tree-sitter 0.26.0 ends the
+  process with a segmentation fault, and ctrl+c raises one in the main
+  thread. From 0.26.1, one that leaves the callback that reads arrives as
+  a `SystemError`, which counts as one file that does not parse, so the
+  run goes on past a ctrl+c. A parse in a thread of its own took 0.2 to
+  0.4 ms more a file. To hold the signals back until the parse ends takes
+  0.05 ms. Hence `_signals_held()`.
+- tree-sitter 0.26.0 passes an argument to the progress callback in a form
+  that only Python 3.14 has. On 3.12 and 3.13 the first long parse ended
+  the process with a segmentation fault. 0.26.1 and 0.27.0 pass the 875
+  parser tests on 3.12, 3.13, and 3.14. Over 6,372 files of four public
+  trees, 64,547 chunks, 0.26.1 reads 4 files in another way and 0.27.0
+  reads 6. The largest change is an assembly header read as C++, which
+  loses 26 declarations with the names of registers. 0.26.1 keeps the
+  text that the callback returns: 20 parses of 124 KB left 3.7 MB, and
+  0.27.0 left 128 bytes. docling-core of the `pdf` extra allows no
+  version from 0.27.0. Hence the floor of 0.26.1, and two versions in the
+  lock.
 - The callbacks of Tree-sitter run Python, so another thread can enter the
   parser that is open. Two threads that read 4,000 C++ functions with one
   parser ended the process in 3 of 3 runs. 12 changed files and two first
@@ -523,7 +536,11 @@ something broke. This is that record, so a rule is never argued from taste.
   byte, fewer than real code. The slowest of 3,173 real files took 0.077 s
   of processor time, and 4 to 6 MB of generated code within the bound of
   the calls took 0.8 to 1.0 s. Stopped at 20 s, 400 KB and 1.6 MB of plain
-  words took 20.0 s, one `file` chunk each. A look at the clock takes
+  words took 20.0 s, one `file` chunk each. That is tree-sitter 0.26.0.
+  From 0.26.1 the time grows with the length alone, and 400 KB of plain
+  words takes 0.9 s. With no bound on the time, 1 MB of `a?b:` in a
+  SystemVerilog file still takes 41.8 s with 0.26.1 and 12.9 s with
+  0.27.0. A look at the clock takes
   0.22 us, at most 100,000 times a file. The clock is that of the thread,
   so only a slow machine can give another answer. Hence `MAX_SECONDS`.
 

@@ -59,7 +59,9 @@ dependencies = [
     "rich>=13.3.3",
     "textual>=0.70.0",
     "tomlkit>=0.13",
-    "tree-sitter>=0.26.0",
+    # The bound on the steps of a parse needs 0.26.1 on Python 3.12 and 3.13.
+    # The pdf extra allows no version from 0.27.0.
+    "tree-sitter>=0.26.1",
     "tree-sitter-c>=0.24.2",
     "tree-sitter-cpp>=0.23.4",
     "tree-sitter-systemverilog>=0.5.0",

@@ -95,7 +95,7 @@ class TestBothGrammarsShareTheBound:
 
 
 class TestATextThatIsNoCode:
-    """416 KB of plain words in a C++ file took 40 s, with few calls."""
+    """With no bound, 1 MB of ``a?b:`` in a SystemVerilog file takes 42 s."""
 
     @pytest.fixture
     def each_look(self, monkeypatch) -> Callable[[float], None]:
@@ -136,15 +136,15 @@ class TestATextThatIsNoCode:
             assert symbols(parser, SRC, FUNCTION * 20) == {"f"}
 
     def test_the_slowest_real_file_is_far_below(self) -> None:
-        """One header of a public tree takes 0.077 s."""
-        assert 10 * 0.077 < _tree_sitter.MAX_SECONDS <= 60
+        """One header of a public tree takes 0.124 s."""
+        assert 10 * 0.124 < _tree_sitter.MAX_SECONDS <= 60
 
 
 class TestASignalDuringAParse:
-    """An exception that leaves a callback of Tree-sitter ends the process.
+    """Tree-sitter hides an exception of the callback that reads.
 
-    The handler of ctrl+c raised in the callback, and the process ended
-    with a segmentation fault in place of a clean stop.
+    A handler of ctrl+c that raises there gives a ``SystemError``. The file
+    then counts as one that does not parse, and the run does not stop.
     """
 
     def test_the_handler_runs_after_the_parse(self, parser, monkeypatch) -> None:
@@ -206,7 +206,7 @@ print(sorted(found))
 
 
 def test_threads_can_share_one_parser() -> None:
-    """A second parse inside a parser of Tree-sitter ends the process.
+    """A second parse inside a parser of Tree-sitter can end the process.
 
     Each callback runs Python, so another thread can start a parse while
     the first one is open. The threads run in a child, because the

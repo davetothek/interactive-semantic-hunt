@@ -35,8 +35,8 @@ of steps that its size sets, and a processor time. A file past either is
 one chunk.
 
 Tree-sitter calls Python while it reads, so another thread can run inside
-a parse. Two parses in one parser of the library end the process. So each
-parse gets a parser of its own.
+a parse. Two parses in one parser of the library can end the process. So
+each parse gets a parser of its own.
 """
 
 import logging
@@ -70,9 +70,9 @@ MAX_CALLS = 100_000
 
 # The processor time that all grammars together may take for one file, in
 # seconds. A count of calls does not bound the search for a way out of an
-# error: for text that is no code, its time is the square of the length,
-# with fewer calls than code makes. The slowest file of the public trees
-# takes 0.077 seconds, and generated code that makes `MAX_CALLS` about 1.5.
+# error: for text that is no code, a call can take 80 times as long as one
+# for code. The slowest file of the public trees takes 0.124 seconds, and
+# generated code that makes `MAX_CALLS` about 2.
 # This is the one bound whose answer can depend on the machine. The time is
 # that of the thread, so other programs do not change it.
 MAX_SECONDS = 20
@@ -164,9 +164,10 @@ class _Allowance:
 def _signals_held() -> Iterator[None]:
     """Hold each signal back while the block runs, and send it at the end.
 
-    An exception that leaves a callback of Tree-sitter ends the process
-    with a segmentation fault. The handler of a signal, such as ctrl+c,
-    can raise in any Python code of the main thread, a callback too.
+    The handler of a signal, such as ctrl+c, can raise in any Python code of
+    the main thread, a callback of Tree-sitter too. The library turns an
+    exception of the callback that reads into a ``SystemError``. The file
+    then counts as one that does not parse, and the run does not stop.
     """
     if threading.current_thread() is not threading.main_thread():
         yield
