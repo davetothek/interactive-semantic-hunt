@@ -87,11 +87,13 @@ paths:
   `parse_file()` returns an empty sequence for the first and `None` for the
   second.
 - Any error of a parser is one file that does not parse, a RecursionError
-  and a MemoryError included. `parse_file()` counts it, names it at INFO
-  with the type of the error, and stamps it, because the same bytes give
-  the same error. An `OSError` of a parser says nothing about the file, so
-  the file counts as one that nobody could read. An error of the store or
-  of the embedder still stops the run, and so does an interrupt.
+  included. `parse_file()` counts it, names it at INFO with the type of the
+  error, and stamps it, because the same bytes give the same error. An
+  `OSError` or a `MemoryError` of a parser says nothing about the file, so
+  the file counts as one that nobody could read. It keeps its chunks, gets
+  no stamp, and the next refresh asks again. A parser that knows that the
+  text caused a `MemoryError` raises `PastBound` instead. An error of the
+  store or of the embedder still stops the run, and so does an interrupt.
 - `parse_file()` passes the text and the symbol of each chunk through
   `storable()` of `domain/text.py`, because a parser can give half of a
   character, which UTF-8 cannot hold.

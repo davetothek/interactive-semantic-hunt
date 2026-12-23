@@ -56,7 +56,10 @@ class PythonParser:
         except SyntaxError as exc:
             raise ParseError(str(exc)) from exc
         except (RecursionError, MemoryError) as exc:
-            # ``ast`` raises these for source that nests past its stack.
+            # ``ast`` raises either for source that nests past its stack, and
+            # says so. A MemoryError with no words is a shortage of memory.
+            if isinstance(exc, MemoryError) and not exc.args:
+                raise
             raise PastBound(f"Python cannot parse the source: {exc}") from exc
         lines = Lines(source)
         chunks: list[Chunk] = []

@@ -1328,6 +1328,43 @@ def _generation(db_path: Path) -> int:
     return int(row[0])
 
 
+class TestAShortageOfMemoryKeepsTheChunks:
+    """A short shortage of memory dropped the chunks of a good file.
+
+    The file then held a stamp, so no refresh read it again until somebody
+    changed it.
+    """
+
+    class Short(LineParser):
+        """Run out of memory while ``now`` is set."""
+
+        now = False
+
+        def parse(self, path: Path, source: str) -> Sequence[Chunk]:
+            if self.now:
+                raise MemoryError
+            return super().parse(path, source)
+
+    def test_the_next_refresh_reads_the_file(
+        self, embedder, store, tmp_path: Path
+    ) -> None:
+        parser = self.Short()
+        index = Index(
+            scan=Scan(parsers=[parser]), embedder=embedder, vector_store=store
+        )
+        (tmp_path / "a.py").write_text("alpha\n")
+        index.refresh(tmp_path)
+
+        (tmp_path / "a.py").write_text("alpha\nbeta\n")
+        parser.now = True
+        assert index.refresh(tmp_path).files_parsed == 0
+        assert len(store.chunks()) == 1
+
+        parser.now = False
+        assert index.refresh(tmp_path).files_parsed == 1
+        assert len(store.chunks()) == 2
+
+
 class Blockable(Files):
     """Files where one name cannot be read while it is blocked."""
 

@@ -586,6 +586,8 @@ something broke. This is that record, so a rule is never argued from taste.
   run with 0 chunks, and each later query of the tree failed. With each
   error counted as one file that does not parse: 6 chunks of the 6 good
   files, one warning with the count of 9, and the next refresh parses 0.
+  A MemoryError is no such answer. Another program can hold the memory,
+  and a good file then lost its chunks until somebody changed it.
 - `json.dumps` writes an emoji as the two escapes `\ud83d\ude80`, and
   PyYAML reads them as two halves of a character. A title with one ended
   the run of its tree with a UnicodeEncodeError in the hash of the chunk.

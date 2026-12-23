@@ -306,10 +306,10 @@ class Scan:
         all. The two answers differ for the index: a file that yields
         nothing is described by that answer and is stamped, while a
         file nobody could read is unknown and is asked about again. A
-        parser that cannot run here now leaves the file unknown too.
-        Report the reason for either, and continue. Any other error of a
-        parser counts as a file that does not parse, so one file never
-        stops the run.
+        parser that cannot run here now leaves the file unknown too, and
+        so does a machine that is short of memory. Report the reason for
+        either, and continue. Any other error of a parser counts as a file
+        that does not parse, so one file never stops the run.
         """
         log.debug("Parsing %s", path)
         parser = self._by_suffix[path.suffix]
@@ -328,6 +328,8 @@ class Scan:
             self._unreadable.append(path)
             log.info("Cannot read %s: %s", path, exc)
             return None
+        except MemoryError:
+            return self._short_of_memory(path)
 
         try:
             if binary:
@@ -350,14 +352,25 @@ class Scan:
             self._unreadable.append(path)
             log.info("Cannot parse %s now: %s: %s", path, type(exc).__name__, exc)
             return None
+        except MemoryError:
+            return self._short_of_memory(path)
         except Exception as exc:  # noqa: BLE001 - one file never stops the run
             # A hostile file, or a defect of a parser or of a plugin, can
-            # raise any error: RecursionError and MemoryError included.
-            # The same bytes give the same error, so the file is stamped.
+            # raise any error, a RecursionError included. The same bytes
+            # give the same error, so the file is stamped.
             self._unparsed.append(path)
             log.info("Cannot parse %s: %s: %s", path, type(exc).__name__, exc)
             log.debug("The parser of %s raised", path, exc_info=True)
             return ()
+
+    def _short_of_memory(self, path: Path) -> None:
+        """Count *path* as a file that nobody could read now.
+
+        Another program can hold the memory, so the error says nothing
+        about the file. The index keeps the chunks it has and asks again.
+        """
+        self._unreadable.append(path)
+        log.info("Cannot parse %s now: the machine is short of memory", path)
 
     def _too_large(
         self, path: Path, parser: Parser, large: FileTooLarge

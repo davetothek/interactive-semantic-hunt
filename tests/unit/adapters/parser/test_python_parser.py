@@ -243,6 +243,24 @@ class TestSourceThatNestsTooDeep:
         assert isinstance(raised.value.__cause__, error)
 
 
+class TestAShortageOfMemory:
+    """A machine short of memory says nothing about the source.
+
+    ``ast`` raises a ``MemoryError`` with no words then, and one that says
+    "too complex" for a source that nests too deep.
+    """
+
+    def test_it_is_not_a_fault_of_the_source(
+        self, parser: PythonParser, monkeypatch
+    ) -> None:
+        def short(*_args: object, **_kwargs: object) -> None:
+            raise MemoryError
+
+        monkeypatch.setattr(python.ast, "parse", short)
+        with pytest.raises(MemoryError):
+            parser.parse(DUMMY_PATH, "x = 1\n")
+
+
 class TestSourceOfManyShortStatements:
     """``ast`` takes about 1 KB of memory for each word and sign.
 

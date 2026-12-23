@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from ish.application.files import Files
 from ish.application.globs import SourceGlobs
 from ish.application.ports.parser import ParseError, ParserUnavailable
 from ish.application.scan import Scan
@@ -310,7 +311,7 @@ class TestAParserThatFailsInAnyWay:
         [
             (ValueError("month must be in 1..12"), "ValueError: month must be"),
             (RecursionError("too deep"), "RecursionError: too deep"),
-            (MemoryError(), "MemoryError"),
+            (AssertionError("a defect"), "AssertionError: a defect"),
             (zlib.error("invalid distance"), "error: invalid distance"),
         ],
     )
@@ -326,7 +327,7 @@ class TestAParserThatFailsInAnyWay:
 
     def test_the_file_was_read_and_holds_nothing(self, tree: Path) -> None:
         """An empty answer, not None, so the index stamps the file."""
-        scanner = Scan(parsers=[self.Failing(MemoryError())])
+        scanner = Scan(parsers=[self.Failing(RecursionError())])
         assert scanner.parse_file(tree / "bad.py") == ()
 
     def test_the_traceback_is_kept_for_a_debug_log(self, tree: Path, caplog) -> None:
@@ -344,6 +345,28 @@ class TestAParserThatFailsInAnyWay:
         with caplog.at_level("INFO", logger="ish"):
             assert scanner.parse_file(tree / "bad.py") is None
         assert "Cannot parse" in caplog.text
+
+    def test_a_shortage_of_memory_says_nothing_about_the_file(
+        self, tree: Path, caplog
+    ) -> None:
+        """None, not an empty answer, so the index keeps the chunks it has."""
+        scanner = Scan(parsers=[self.Failing(MemoryError())])
+        with caplog.at_level("INFO", logger="ish"):
+            assert scanner.parse_file(tree / "bad.py") is None
+            assert [c.path.name for c in scanner.run(tree)] == ["aaa.py", "zzz.py"]
+        assert "short of memory" in caplog.text
+        assert "1 file(s) could not be read" in caplog.text
+
+    def test_a_shortage_of_memory_in_the_read_is_the_same(
+        self, tree: Path, monkeypatch
+    ) -> None:
+        scanner = Scan(parsers=[FakeParser()])
+
+        def short(*_args: object) -> None:
+            raise MemoryError
+
+        monkeypatch.setattr(Files, "read_stamped", short)
+        assert scanner.parse_file(tree / "bad.py") is None
 
     def test_an_interrupt_stops_the_run(self, tree: Path) -> None:
         scanner = Scan(parsers=[self.Failing(KeyboardInterrupt())])

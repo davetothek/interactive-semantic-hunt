@@ -262,7 +262,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   longer makes each later search of the tree fail. A damaged Word file, a
   YAML date such as `2024-13-45`, or source that nests very deep did so.
   ish now counts such a file among the files that do not parse, and an
-  index run warns with the count. `-v` names each file with its error.
+  index run warns with the count. `-v` names each file with its error. A
+  file that the machine has no memory for now keeps its chunks, and the
+  next run reads it again.
 - A JSON or YAML file with an emoji written as an escape in a title no
   longer stops an index run. `json.dumps` of Python writes such an escape
   by default. The name of the chunk now shows the emoji. A file whose name
