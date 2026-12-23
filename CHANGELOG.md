@@ -196,7 +196,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   tunnel to the window needs the same port at both ends.
 - The list of sources gave the address of each source as the configuration
   has it, with a password that a person wrote in the URL. An agent reads
-  that list. It now has no user part and no query.
+  that list. It now has no user part and no query. A traceback in a debug
+  log also showed that password, or the raw words of a server, and now
+  shows neither.
 
 ### Fixed
 

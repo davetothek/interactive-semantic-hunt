@@ -15,6 +15,10 @@ A download of a Git LFS object follows a redirect, as git-lfs does,
 because a server can send the object from another place, such as object
 storage. The transport follows each redirect itself, so it decides the
 headers of each request.
+
+An error of the transport has no cause. A traceback shows the cause, and
+the cause holds the raw words of the server, or an address with a
+password or a token.
 """
 
 import base64
@@ -127,7 +131,7 @@ class HttpGit:
             return self._exchange(f"{self._url}/{path}", body, headers, limit)
         except urllib.error.HTTPError as exc:
             exc.close()
-            raise self._failure(path, exc) from exc
+            raise self._failure(path, exc) from None
 
     def send(
         self,
@@ -162,7 +166,7 @@ class HttpGit:
                     said = words_of(str(exc.reason))
                     raise FileSourceError(
                         f"{shown_url(url)} answered {exc.code} {said}"
-                    ) from exc
+                    ) from None
             url, sent = _redirected(url, location, sent)
         raise FileSourceError(
             f"{shown_url(first)} sends more than {MOST_REDIRECTS} redirects"
@@ -225,19 +229,19 @@ class HttpGit:
             # a lost connection, so it comes here first.
             raise FileSourceError(
                 f"Cannot reach {self._named(url)}: {words_of(str(exc))}"
-            ) from exc
+            ) from None
         except http.client.HTTPException as exc:
             # An answer that breaks off raises IncompleteRead, which is no
             # OSError. Name the type alone, as its text can quote the body.
             raise FileSourceError(
                 f"{self._named(url)} sent a broken answer: {type(exc).__name__}"
-            ) from exc
-        except ValueError as exc:
+            ) from None
+        except ValueError:
             # The text of the error can quote a header, and a header can
             # hold a token, so name only the address.
             raise FileSourceError(
                 f"Cannot reach {self._named(url)}: the request is not valid"
-            ) from exc
+            ) from None
 
     def _named(self, url: str) -> str:
         """Return the repository for its own address, and the origin for another."""
@@ -264,8 +268,8 @@ def _check(url: str, sender: str) -> None:
     """Refuse *url*, which *sender* gave, when it cannot be read or is not HTTP."""
     try:
         scheme = urlsplit(url).scheme
-    except ValueError as exc:
-        raise FileSourceError(f"{sender} sent an address that is not valid") from exc
+    except ValueError:
+        raise FileSourceError(f"{sender} sent an address that is not valid") from None
     if scheme not in _PORTS:
         raise FileSourceError(f"{sender} sent an address that is not HTTP")
 
@@ -283,8 +287,8 @@ def _redirected(
     sender = shown_url(url)
     try:
         target = urljoin(url, location)
-    except ValueError as exc:
-        raise FileSourceError(f"{sender} sent an address that is not valid") from exc
+    except ValueError:
+        raise FileSourceError(f"{sender} sent an address that is not valid") from None
     _check(target, sender)
     if urlsplit(url).scheme == "https" and urlsplit(target).scheme == "http":
         raise FileSourceError(f"{sender} redirects from https to plain http")

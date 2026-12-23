@@ -3,6 +3,7 @@
 import contextlib
 import shutil
 import subprocess
+import traceback
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -229,6 +230,25 @@ class TestAFailureIsSafeToShow:
         with pytest.raises(FileNotFoundError) as caught:
             SvnSource(self.SIGNED_URL, run=fake).read("a.md")
         assert str(caught.value) == f"{URL}/a.md@HEAD is not in the repository"
+
+    def test_a_traceback_of_a_slow_command_holds_no_password(self) -> None:
+        """The cause held the command line, and a log can write the cause."""
+
+        def slow(argv, timeout):
+            raise subprocess.TimeoutExpired(argv, timeout)
+
+        with pytest.raises(FileSourceError) as caught:
+            SvnSource(self.SIGNED_URL, run=slow).listing()
+        lines = traceback.format_exception(caught.value, limit=0)
+        assert "took more than" in "".join(lines)
+        assert "secret" not in "".join(lines)
+
+    def test_a_traceback_of_a_damaged_answer_holds_no_raw_words(self) -> None:
+        damaged = b"<?xml version='1.0' encoding='secret'?><info/>"
+        with pytest.raises(FileSourceError) as caught:
+            SvnSource(URL, run=source(info=(0, damaged, b""))[1]).listing()
+        assert caught.value.__suppress_context__
+        assert caught.value.__cause__ is None
 
 
 class TestRead:

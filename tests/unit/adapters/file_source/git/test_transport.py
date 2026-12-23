@@ -4,6 +4,7 @@ import base64
 import http.client
 import io
 import subprocess
+import traceback
 import urllib.error
 import urllib.request
 from email.message import Message
@@ -244,6 +245,56 @@ class TestAFailureIsSafeToShow:
         with pytest.raises(FileSourceError) as caught:
             made.send("https://a.invalid/o", None, {}, 100)
         assert str(caught.value) == "https://a.invalid/o answered 403 No\ufffd[2J"
+
+
+class TestATracebackIsSafeToShow:
+    """The cause of an error held the raw words of the server, or an address.
+
+    A log at the debug level writes the traceback, and a traceback shows
+    each cause.
+    """
+
+    def shown(self, caught: pytest.ExceptionInfo[FileSourceError]) -> str:
+        lines = traceback.format_exception(caught.value, limit=0)
+        return "".join(lines)
+
+    @pytest.mark.parametrize(
+        "failure",
+        [
+            refusal(404, "secret"),
+            refusal(302, "secret"),
+            refusal(500, "see https://a.invalid/?token=secret"),
+            OSError("no route to https://user:secret@a.invalid/"),
+            http.client.BadStatusLine("secret"),
+            ValueError("secret"),
+        ],
+        ids=["missing", "moved", "refused", "unreachable", "broken", "not-valid"],
+    )
+    def test_a_failed_request(self, failure) -> None:
+        with pytest.raises(FileSourceError) as caught:
+            HttpGit(SIGNED_URL, opener=Server(failure))("info/refs", None)
+        assert "FileSourceError" in self.shown(caught)
+        assert "secret" not in self.shown(caught)
+
+    def test_a_refused_object(self) -> None:
+        answer = refusal(403, "see https://a.invalid/?token=secret")
+        with pytest.raises(FileSourceError) as caught:
+            HttpGit(URL, opener=Server(answer)).send(
+                "https://a.invalid/o?token=secret", None, {}, 9
+            )
+        assert "secret" not in self.shown(caught)
+
+    def test_an_address_that_cannot_be_read(self) -> None:
+        with pytest.raises(FileSourceError) as caught:
+            HttpGit(URL, opener=Server()).send("https://[secret]/o", None, {}, 9)
+        assert "secret" not in self.shown(caught)
+
+    def test_a_redirect_to_an_address_that_cannot_be_read(self) -> None:
+        with pytest.raises(FileSourceError) as caught:
+            HttpGit(URL, opener=Server(moved("https://[secret]/o"))).send(
+                f"{URL}/o", None, {}, 9
+            )
+        assert "secret" not in self.shown(caught)
 
 
 class TestARequestOutsideTheProtocol:

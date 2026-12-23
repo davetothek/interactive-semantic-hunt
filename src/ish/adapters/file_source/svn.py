@@ -174,11 +174,12 @@ class SvnSource:
             return ET.fromstring(done.stdout)
         except (ET.ParseError, LookupError, ValueError) as exc:
             # An encoding that the parser does not know raises one of the
-            # last two.
+            # last two. A traceback shows the cause, which quotes the
+            # server, so leave the cause out.
             raise FileSourceError(
                 f"svn {args[0]} of {self._shown} wrote XML that does not parse: "
                 f"{words_of(str(exc))}"
-            ) from exc
+            ) from None
 
     def _svn(self, *args: str, timeout: float) -> subprocess.CompletedProcess[bytes]:
         """Run one svn command. Raise ``FileSourceError`` when it cannot run.
@@ -190,9 +191,11 @@ class SvnSource:
         argv = [self._command, "--non-interactive", *args]
         try:
             return self._run(argv, timeout)
-        except subprocess.TimeoutExpired as exc:
+        except subprocess.TimeoutExpired:
+            # The cause holds the command line, with the password that a
+            # URL can have.
             raise FileSourceError(
                 f"svn {args[0]} of {self._shown} took more than {timeout:.0f} s"
-            ) from exc
+            ) from None
         except OSError as exc:
             raise FileSourceError(f"Cannot run {self._command}: {exc}") from exc
