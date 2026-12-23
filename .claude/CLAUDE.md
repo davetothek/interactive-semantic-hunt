@@ -574,6 +574,16 @@ something broke. This is that record, so a rule is never argued from taste.
   and `read1(1000)` gave 32 KB. The MemoryError of such a read ended the
   refresh of the trees after it. Hence `read_within()` for each body, and
   a refresh that goes on past a MemoryError of a tree on a server.
+- http.client reads the status line, each header, each size line of a
+  body in chunks, and each trailer as one line, and the timeout of a
+  socket limits one packet. A server on this machine that sent one of
+  them a byte each 0.1 s held a request with a limit of 2 s until the
+  server stopped, after 12 s, on a kept connection and through urllib
+  alike. With every read through a reader that knows a deadline: 2.0 s
+  for each. A body of 400 MB takes 0.35 s over http with it and without
+  it, and 0.54 s against 0.52 over https. One TLS record or one handshake
+  that arrives a byte at a time ends at the timeout of the socket as a
+  whole, on Python 3.12 to 3.15. Hence `set_up()` in `_http.py`.
 - One file past a limit fails the whole batch it comes in. 300 small
   files and one such file, with one reader: 87 fetches, against 5 with
   no such file, because the batch stayed small. A read that waited for a

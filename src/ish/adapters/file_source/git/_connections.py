@@ -40,7 +40,8 @@ IDLE_SECONDS = 30.0
 # warm-up send at most two requests at one time.
 MOST_IDLE = 4
 # How long the body of one answer may take. The largest one, of 1 GB,
-# arrives in this time at 5 Mbit/s.
+# arrives in this time at 5 Mbit/s. The head of the answer has the timeout
+# of the request.
 BODY_SECONDS = 1800.0
 # How long the body of an error status may take. It is short, and only its
 # end tells whether the connection is free.
@@ -51,14 +52,14 @@ _PORTS = {"http": 80, "https": 443}
 class _Plain(http.client.HTTPConnection):
     def __init__(self, *args: Any, **named: Any) -> None:
         super().__init__(*args, **named)
-        self._create_connection = _http.ADDRESSES.connect
+        _http.set_up(self)
 
 
 class _Secure(http.client.HTTPSConnection):
     def __init__(self, *args: Any, **named: Any) -> None:
         # With no context, the connection checks the certificate of the host.
         super().__init__(*args, **named)
-        self._create_connection = _http.ADDRESSES.connect
+        _http.set_up(self)
 
 
 def _connect(

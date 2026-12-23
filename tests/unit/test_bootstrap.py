@@ -4,7 +4,6 @@ import io
 import subprocess
 import sys
 import urllib.error
-import urllib.request
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -13,6 +12,7 @@ from unittest.mock import MagicMock, call
 import pytest
 
 from ish import bootstrap
+from ish.adapters import _http
 from ish.adapters.parser import PARSERS
 from ish.application import stored
 from ish.application.files import Confined, Files, Within, includes_within
@@ -739,7 +739,7 @@ class TestAModelThatATreeNames:
             missing = io.BytesIO(b'{"error":"model not found"}')
             raise urllib.error.HTTPError("u", 404, "Not Found", {}, missing)
 
-        monkeypatch.setattr(urllib.request, "urlopen", daemon)
+        monkeypatch.setattr(_http, "open_request", daemon)
         (tmp_path / "ish.toml").write_text('model = "host.example.com/name"\n')
         settings = load_settings(start=tmp_path, environ={})
         with pytest.raises(RuntimeError, match="'ollama pull host.example.com/name'"):

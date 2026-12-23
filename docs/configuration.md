@@ -463,11 +463,12 @@ that does not allow one gives an error that says so.
   takes about 2 GB of memory for a short time. One listing holds at
   most 2,000,000 files and folders, whose paths take at most 256 MB, with
   at most 2,048 folders one inside another. Such a listing takes less
-  than 1 GB of memory. The body of one answer gets 30 minutes to arrive,
-  which is 1 GB at 5 Mbit/s. The deltas of one fetch hold at most
-  10,000,000 instructions, so a small answer cannot keep ish busy for
-  minutes. The error names the limit that stopped the read. A listing
-  past a limit fails, and the index keeps what it has.
+  than 1 GB of memory. The status line and the headers of one answer get
+  10 minutes to arrive. Its body then gets 30 minutes, which is 1 GB at
+  5 Mbit/s. The deltas of one fetch hold at most 10,000,000 instructions,
+  so a small answer cannot keep ish busy for minutes. The error names the
+  limit that stopped the read. A listing past a limit fails, and the
+  index keeps what it has.
 
 A file in a tree cannot set `sources`, because a tree that names a server
 chooses where the credentials of the user go. Name trees in the user

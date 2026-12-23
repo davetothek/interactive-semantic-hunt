@@ -136,8 +136,7 @@ def pypi_version(timeout: float = TIMEOUT_SECONDS) -> str | None:
 
     request = urllib.request.Request(PYPI_URL, headers={"Accept": "application/json"})
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as reply:
-            found = read_json(reply, MAX_REPLY_BYTES, timeout)["info"]["version"]
+        found = read_json(request, MAX_REPLY_BYTES, timeout)["info"]["version"]
     except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
         return None
     return found if isinstance(found, str) else None

@@ -7,6 +7,7 @@ import urllib.request
 
 import pytest
 
+from ish.adapters import _http
 from ish.adapters.language_model import LANGUAGE_MODELS, _grounded
 from ish.adapters.language_model._prompts import load as load_prompts
 from ish.adapters.language_model.anthropic import (
@@ -88,7 +89,7 @@ class Recorder:
 @pytest.fixture()
 def recorder(monkeypatch: pytest.MonkeyPatch) -> Recorder:
     rec = Recorder()
-    monkeypatch.setattr(urllib.request, "urlopen", rec)
+    monkeypatch.setattr(_http, "open_request", rec)
     monkeypatch.setenv(KEY_VARIABLE, "sk-ant-EXAMPLE")
     return rec
 
@@ -230,7 +231,7 @@ class TestFailures:
 
             return _Resp(b"<html>")
 
-        monkeypatch.setattr(urllib.request, "urlopen", garbage)
+        monkeypatch.setattr(_http, "open_request", garbage)
         with pytest.raises(LanguageModelError, match="not JSON"):
             _model().answer("q", SOURCES)
 

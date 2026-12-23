@@ -141,13 +141,13 @@ class TestPypi:
     def real(monkeypatch, reply):
         calls: list = []
 
-        def urlopen(request, timeout):
+        def answer(request, timeout):
             calls.append((request.full_url, timeout))
             if isinstance(reply, Exception):
                 raise reply
             return io.BytesIO(reply)
 
-        monkeypatch.setattr("urllib.request.urlopen", urlopen)
+        monkeypatch.setattr("ish.adapters._http.open_request", answer)
         return REAL_PYPI, calls
 
     def test_the_version_comes_from_the_json_of_pypi(self, monkeypatch) -> None:

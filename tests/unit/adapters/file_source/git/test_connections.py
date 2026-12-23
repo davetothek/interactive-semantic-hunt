@@ -10,6 +10,7 @@ import warnings
 from collections.abc import Callable
 from email.message import Message
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 
 import pytest
 
@@ -17,6 +18,7 @@ from ish.adapters import _http
 from ish.adapters.file_source.git import _connections as pool
 from ish.adapters.file_source.git import _transport as transport
 from ish.adapters.file_source.git._connections import Connections
+from tests.unit.adapters.slow_server import BODIES, HEADS, LIMIT, LONG, slow_server
 
 URL = "https://git.example.invalid/hw/specs.git/info/refs"
 
@@ -689,6 +691,40 @@ class TestARealServer:
         assert server.ask("/two") == b"two"
         assert len(server.accepted) == 2
         assert server.served == ["/one", "/two"]
+
+
+class TestASlowPartOfAnAnswer:
+    """A status line, a header, a size line, or a trailer had no limit in all."""
+
+    @staticmethod
+    def ask(url: str, timeout: float) -> None:
+        """Ask *url*, and check that no connection stays after the error."""
+        connections = Connections(transport._open)
+        with pytest.raises(TimeoutError, match=f"within {LIMIT:g} s"):
+            connections(urllib.request.Request(url), timeout, 1000)
+        assert connections._idle == {}
+
+    @pytest.mark.parametrize("part", HEADS)
+    def test_the_head_ends_at_the_timeout_of_the_request(self, part: str) -> None:
+        with slow_server(*HEADS[part]) as url:
+            self.ask(url, LIMIT)
+
+    @pytest.mark.parametrize("part", BODIES)
+    def test_the_body_ends_at_its_own_limit(self, part: str, monkeypatch) -> None:
+        monkeypatch.setattr(pool, "BODY_SECONDS", LIMIT)
+        with slow_server(*BODIES[part]) as url:
+            self.ask(url, LONG)
+
+    def test_each_request_of_a_kept_connection_has_a_new_deadline(
+        self, local, monkeypatch
+    ) -> None:
+        server = local({"/a": sized(b"a"), "/b": sized(b"b")})
+        now = [0.0]
+        monkeypatch.setattr(_http, "time", SimpleNamespace(monotonic=lambda: now[0]))
+        assert server.ask("/a") == b"a"
+        now[0] = 1000.0
+        assert server.ask("/b") == b"b"
+        assert len(server.accepted) == 1
 
 
 class TestAForkKeepsNoConnection:

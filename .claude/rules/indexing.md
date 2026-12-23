@@ -181,6 +181,9 @@ paths:
   `tests/unit/adapters/file_source/mutations.py`. A message shows the
   words of a server through `words_of()`, and its address through
   `shown_url()`.
+- Give each connection to a server to `set_up()` of `adapters/_http.py`,
+  and read each body through `read_within()`, so every byte of an answer
+  has a deadline.
 - Every search reads the index of each source beside its own, through
   `sources_beside()`, except a named directory that holds the path the
   search asked about. A search never asks a server. `refresh_indexes()`

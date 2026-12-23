@@ -159,12 +159,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   only while `auth` names its method.
 - `ish remote` read a reply of a server with no bound, so a server could
   fill the memory of the machine that asks. It now reads at most 128 MiB,
-  and waits at most 10 minutes for the text of the reply. That time does
-  not cover the headers, nor the size lines and the trailers of a reply
-  in chunks, so a server that sends those slowly can still hold the
-  client. A reply that breaks off, that has more than 100 headers, or
-  that nests too deep to read gives an error of one line. The question to
-  PyPI for a newer version reads at most 4 MiB.
+  and waits at most 10 minutes for the text of the reply. A reply that
+  breaks off, that has more than 100 headers, or that nests too deep to
+  read gives an error of one line. The question to PyPI for a newer
+  version reads at most 4 MiB.
 - A web page of another site could post a sign-in to a server that the
   browser of a user reaches. A POST of `/login` now needs
   `Content-Type: application/json`, which `ish remote login` sends in
@@ -177,12 +175,18 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - A git server decided how much memory a refresh takes. A small answer
   could expand to gigabytes, and an answer could be as long as the server
   liked. ish now stops at a limit for each answer, each file, and each
-  list of files, and the error names the limit. The body of one answer
-  gets 30 minutes to arrive, and the work to unpack it has a limit too.
-  The limits hold a repository of 2 million files. A file of more than
-  512 MB does not read, as with Git LFS, and the files that come in one
-  request with it still do. A tree of a server that fills the memory
-  stops alone, and the refresh goes on with the other trees.
+  list of files, and the error names the limit. The start of one answer,
+  up to the end of its headers, gets 10 minutes to arrive, and the rest
+  gets 30 minutes. The work to unpack it has a limit too. The limits hold
+  a repository of 2 million files. A file of more than 512 MB does not
+  read, as with Git LFS, and the files that come in one request with it
+  still do. A tree of a server that fills the memory stops alone, and the
+  refresh goes on with the other trees.
+- A server that sent its status line or its headers a byte at a time
+  could hold `ish remote` and `ish remote login` with no end. They now
+  arrive within the timeout of the request, or the command fails. The
+  same holds for each request to an embedder, to a language model, and to
+  PyPI.
 - A damaged answer of a git or Subversion server stopped the refresh of
   every tree after it. It now stops the tree of that server alone, and the
   other trees come up to date. The warning names the server, and it shows

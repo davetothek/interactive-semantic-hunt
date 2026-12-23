@@ -4,12 +4,12 @@ import io
 import json
 import logging
 import urllib.error
-import urllib.request
 from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
 
+from ish.adapters import _http
 from ish.adapters.embedder import ollama
 from ish.adapters.embedder._turn import Turn
 from ish.adapters.embedder.ollama import DEFAULT_MODEL, OllamaEmbedder
@@ -44,7 +44,7 @@ class Recorder:
 
 
 def _response(payload: dict):
-    """Build a context-manager response like urlopen returns."""
+    """Build a context-manager response like open_request returns."""
 
     class _Resp(io.BytesIO):
         def __enter__(self):
@@ -59,7 +59,7 @@ def _response(payload: dict):
 @pytest.fixture()
 def recorder(monkeypatch: pytest.MonkeyPatch) -> Recorder:
     rec = Recorder()
-    monkeypatch.setattr(urllib.request, "urlopen", rec)
+    monkeypatch.setattr(_http, "open_request", rec)
     return rec
 
 
@@ -134,7 +134,7 @@ class TestEmbed:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         rec = Recorder()
-        monkeypatch.setattr(urllib.request, "urlopen", rec)
+        monkeypatch.setattr(_http, "open_request", rec)
         texts = [f"{'x' * n}" for n in range(1, 6)]
 
         result = OllamaEmbedder("all-minilm", batch_size=2).embed_documents(texts)
@@ -144,7 +144,7 @@ class TestEmbed:
     def test_batches_are_split(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """A large index must not go out as one enormous request."""
         rec = Recorder()
-        monkeypatch.setattr(urllib.request, "urlopen", rec)
+        monkeypatch.setattr(_http, "open_request", rec)
 
         OllamaEmbedder(batch_size=2).embed_documents(["a", "b", "c", "d", "e"])
 
@@ -183,7 +183,7 @@ class TestWaiting:
 
     def _record(self, monkeypatch) -> "TestWaiting.TimingRecorder":
         rec = self.TimingRecorder()
-        monkeypatch.setattr(urllib.request, "urlopen", rec)
+        monkeypatch.setattr(_http, "open_request", rec)
         return rec
 
     def test_a_query_waits_less_than_a_stored_text(
@@ -204,7 +204,7 @@ class TestWaiting:
         def boom(request, timeout=None):  # noqa: ARG001
             raise TimeoutError("timed out")
 
-        monkeypatch.setattr(urllib.request, "urlopen", boom)
+        monkeypatch.setattr(_http, "open_request", boom)
 
         with pytest.raises(RuntimeError) as exc_info:
             OllamaEmbedder().embed_query("anything")
@@ -233,7 +233,7 @@ class TestRetry:
 
     def _flaky(self, monkeypatch, failures: int, error=None) -> "TestRetry.Flaky":
         rec = self.Flaky(failures, error or TimeoutError("timed out"))
-        monkeypatch.setattr(urllib.request, "urlopen", rec)
+        monkeypatch.setattr(_http, "open_request", rec)
         return rec
 
     def test_a_timeout_is_sent_again(self, monkeypatch, caplog, no_sleep) -> None:
@@ -291,7 +291,7 @@ class TestFailures:
         def boom(request, timeout=None):  # noqa: ARG001
             raise error
 
-        monkeypatch.setattr(urllib.request, "urlopen", boom)
+        monkeypatch.setattr(_http, "open_request", boom)
 
     def test_an_installed_daemon_that_does_not_run_is_told_to_start(
         self, monkeypatch: pytest.MonkeyPatch
@@ -404,14 +404,14 @@ class TestFailures:
         def garbage(request, timeout=None):  # noqa: ARG001
             return _response_raw(b"<html>not json</html>")
 
-        monkeypatch.setattr(urllib.request, "urlopen", garbage)
+        monkeypatch.setattr(_http, "open_request", garbage)
         with pytest.raises(RuntimeError, match="not JSON"):
             OllamaEmbedder().embed_documents(["a"])
 
     def test_wrong_vector_count(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """A generation model returns no embeddings. Say so plainly."""
         rec = Recorder(embeddings_for=[])
-        monkeypatch.setattr(urllib.request, "urlopen", rec)
+        monkeypatch.setattr(_http, "open_request", rec)
 
         with pytest.raises(RuntimeError, match="is an embedding model"):
             OllamaEmbedder().embed_documents(["a", "b"])
@@ -420,7 +420,7 @@ class TestFailures:
         def empty(request, timeout=None):  # noqa: ARG001
             return _response({})
 
-        monkeypatch.setattr(urllib.request, "urlopen", empty)
+        monkeypatch.setattr(_http, "open_request", empty)
         with pytest.raises(RuntimeError, match="returned 0 vectors"):
             OllamaEmbedder().embed_documents(["a"])
 
@@ -596,7 +596,7 @@ class TestPull:
 
     def _daemon(self, monkeypatch, **named) -> Daemon:
         daemon = Daemon(**named)
-        monkeypatch.setattr(urllib.request, "urlopen", daemon)
+        monkeypatch.setattr(_http, "open_request", daemon)
         return daemon
 
     def test_a_missing_model_is_pulled_and_then_embeds(

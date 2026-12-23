@@ -681,18 +681,21 @@ def build_chunk_source(settings: Settings) -> ChunkSource:
     )
 
 
-def read_json(response: Any, most: int, seconds: float) -> Any:
-    """Return the JSON of *response*, a reply over HTTP.
+def read_json(request: Any, most: int, seconds: float) -> Any:
+    """Send *request* over HTTP and return the JSON of its reply.
 
-    An interface that asks a service of its own reads the reply here, with
-    the bounds that every adapter has. Read at most *most* bytes, and give
-    the body *seconds*. Raise ``OSError`` when the body does not arrive,
-    and ``ValueError`` for a body that is too long or no JSON.
+    An interface that asks a service of its own sends the request here,
+    with the bounds that every adapter has. Read at most *most* bytes. Give
+    the head of the reply *seconds*, and its body the same time again.
+    Raise ``OSError`` when no whole reply arrives,
+    ``http.client.HTTPException`` for a reply that breaks HTTP, and
+    ``ValueError`` for a body that is too long or no JSON.
     """
-    from ish.adapters._http import NotJson, decoded, read_within
+    from ish.adapters._http import NotJson, decoded, open_request, read_within
 
     try:
-        return decoded(read_within(response, most, seconds))
+        with open_request(request, seconds) as response:
+            return decoded(read_within(response, most, seconds))
     except NotJson as exc:
         raise ValueError(str(exc)) from exc
 
