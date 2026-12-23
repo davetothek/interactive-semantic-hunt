@@ -322,6 +322,9 @@ class Files:
             return source.read(name)
         try:
             return source.read(name, stamp)
+        except TimeoutError:
+            # The newest version comes from the same silent server.
+            raise
         except OSError as exc:
             # Newer text beats none, and the next refresh brings the
             # index to it.

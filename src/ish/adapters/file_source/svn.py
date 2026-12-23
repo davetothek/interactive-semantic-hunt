@@ -12,12 +12,14 @@ fails at once rather than waiting on a prompt nobody sees.
 import logging
 import re
 import subprocess
+import time
 import xml.etree.ElementTree as ET
 from collections.abc import Callable, Mapping, Sequence
 from urllib.parse import quote, unquote
 
 from ish import programs
 from ish.adapters.file_source._names import is_name
+from ish.adapters.file_source._silence import Silence, SourceTimeout
 from ish.application.ports.file_source import FileSourceError
 from ish.domain.address import shown_url, words_of
 from ish.domain.stamp import FileStamp
@@ -31,6 +33,15 @@ READ_SECONDS = 300
 
 # The codes of a path the revision does not hold.
 _NOT_FOUND = ("W160013", "E160013", "E200009", "W200009")
+
+# The words of svn, and of the ssh that it starts, for a server that did not
+# answer in time. E175012 is the code of svn, for a silent HTTP server too.
+# The others are ETIMEDOUT of Linux, macOS, and Windows.
+_TIMED_OUT = re.compile(
+    rb"^(?:svn: E(?:175012|000110|000060|730060|731460): |"
+    rb"ssh: connect to host .*: (?:Connection|Operation) timed out)",
+    re.MULTILINE,
+)
 
 # A revision or a size. The index holds an integer of 64 bits.
 _NUMBER = re.compile(r"[0-9]{1,18}")
@@ -47,7 +58,13 @@ class SvnSource:
     """List and read the files of one Subversion URL at one revision."""
 
     def __init__(
-        self, url: str, revision: str = "", *, command: str = "svn", run: Run = _run
+        self,
+        url: str,
+        revision: str = "",
+        *,
+        command: str = "svn",
+        run: Run = _run,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._url = url.rstrip("/")
         # The address in a message.
@@ -57,6 +74,7 @@ class SvnSource:
         self._revision = revision or "HEAD"
         self._command = command
         self._run = run
+        self._silence = Silence(f"the other files of {self._shown}", clock)
         # The revision of the last listing, a number. Reads use it, so a
         # run reads every file at the revision it listed.
         self._settled: str | None = None
@@ -115,7 +133,11 @@ class SvnSource:
         revision = self._settled or self._revision
         place = f"{quote(path)}@{revision}"
         back = ["-r", str(stamp.mtime_ns)] if stamp is not None else []
-        done = self._svn("cat", *back, f"{self._url}/{place}", timeout=READ_SECONDS)
+        try:
+            done = self._svn("cat", *back, f"{self._url}/{place}", timeout=READ_SECONDS)
+        except SourceTimeout:
+            self._silence.warn()
+            raise
         if done.returncode != 0:
             error = done.stderr.decode("utf-8", "replace").strip()
             if any(code in error for code in _NOT_FOUND):
@@ -130,7 +152,11 @@ class SvnSource:
     def prepare(
         self, paths: Sequence[str], stamps: Mapping[str, FileStamp] | None = None
     ) -> None:
-        """Do nothing. ``svn cat`` reads one file a call."""
+        """End a silence, so a new run asks the server again.
+
+        Fetch nothing. ``svn cat`` reads one file a call.
+        """
+        self._silence.end()
 
     def prefetch(
         self, paths: Sequence[str], stamps: Mapping[str, FileStamp] | None = None
@@ -184,18 +210,32 @@ class SvnSource:
     def _svn(self, *args: str, timeout: float) -> subprocess.CompletedProcess[bytes]:
         """Run one svn command. Raise ``FileSourceError`` when it cannot run.
 
-        A command that is not installed raises ``FileNotFoundError``,
-        which would read as a file that is gone. Report it as the source
-        failing instead.
+        Raise ``SourceTimeout`` when the server does not answer in time,
+        and at once during a silence. A command that is not installed
+        raises ``FileNotFoundError``, which would read as a file that is
+        gone. Report it as the source failing instead.
         """
+        with self._silence.guard():
+            return self._timed(args, timeout)
+
+    def _timed(
+        self, args: Sequence[str], timeout: float
+    ) -> subprocess.CompletedProcess[bytes]:
+        """Run one svn command, and tell a timeout from another failure."""
         argv = [self._command, "--non-interactive", *args]
         try:
-            return self._run(argv, timeout)
+            done = self._run(argv, timeout)
         except subprocess.TimeoutExpired:
             # The cause holds the command line, with the password that a
             # URL can have.
-            raise FileSourceError(
+            raise SourceTimeout(
                 f"svn {args[0]} of {self._shown} took more than {timeout:.0f} s"
             ) from None
         except OSError as exc:
             raise FileSourceError(f"Cannot run {self._command}: {exc}") from exc
+        if done.returncode != 0 and _TIMED_OUT.search(done.stderr):
+            error = done.stderr.decode("utf-8", "replace").strip()
+            raise SourceTimeout(
+                f"svn {args[0]} of {self._shown} failed: {words_of(error)}"
+            )
+        return done

@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from ish.adapters import _http
+from ish.adapters.file_source._silence import SourceTimeout
 from ish.adapters.file_source.git import _transport as transport
 from ish.adapters.file_source.git._limits import PACK_BYTES, TooLarge
 from ish.adapters.file_source.git._transport import HttpGit, git_credentials
@@ -178,6 +179,21 @@ class TestFailures:
     def test_the_request_fails(self, failure, words) -> None:
         with pytest.raises(FileSourceError, match=words):
             HttpGit(URL, opener=Server(failure))("info/refs", None)
+
+    @pytest.mark.parametrize(
+        ("failure", "slow"),
+        [
+            (TimeoutError("The read operation timed out"), True),
+            (urllib.error.URLError(TimeoutError("timed out")), True),
+            (urllib.error.URLError(ConnectionRefusedError("refused")), False),
+            (ConnectionResetError("reset"), False),
+        ],
+    )
+    def test_a_timeout_differs_from_another_failure(self, failure, slow) -> None:
+        """A source leaves a server alone after a timeout, to connect too."""
+        with pytest.raises(FileSourceError, match="Cannot reach") as caught:
+            HttpGit(URL, opener=Server(failure))("info/refs", None)
+        assert isinstance(caught.value, SourceTimeout) == slow
 
 
 SIGNED_URL = "https://user:secret@git.example.invalid/hw/specs.git"

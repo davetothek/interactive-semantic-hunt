@@ -1,0 +1,97 @@
+"""Leave a server that sent no answer in time alone for a while.
+
+A server can list its tree and then send nothing more. Each read of a
+file then waits for its whole timeout, one after another, and a tree of
+many files holds every tree that a refresh visits after it. So one
+timeout makes each later request of that source fail at once.
+"""
+
+import logging
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from threading import Lock
+
+from ish.application.ports.file_source import FileSourceError
+
+log = logging.getLogger(__name__)
+
+# How long a source leaves its server alone after a timeout. A process
+# that only reads files starts no new run, so the time alone ends the
+# silence there.
+SILENT_SECONDS = 300
+
+
+class SourceTimeout(FileSourceError, TimeoutError):
+    """The server of a tree sent no answer in time."""
+
+
+class Silence:
+    """Fail each request to a server at once after one that timed out.
+
+    A silence ends after ``SILENT_SECONDS``, or at ``end()``, whichever
+    is first. Any number of threads can ask at one time. A request that
+    waits already ends at its own timeout.
+    """
+
+    def __init__(self, files: str, clock: Callable[[], float] = time.monotonic) -> None:
+        # The files that a silence leaves unread, for the warning.
+        self._files = files
+        self._clock = clock
+        self._since: float | None = None
+        self._warned = False
+        # The text of the last timeout, which each later error repeats.
+        self._reason = ""
+        self._lock = Lock()
+
+    @contextmanager
+    def guard(self) -> Iterator[None]:
+        """Guard one request, which raises ``SourceTimeout`` for no answer in time.
+
+        Raise ``SourceTimeout`` before the request during a silence.
+        Start a silence when the request raises it. Each error of one
+        silence has the same text, so a caller can count it once.
+        """
+        with self._lock:
+            if self._is_silent():
+                raise SourceTimeout(self._reason)
+        try:
+            yield
+        except SourceTimeout as exc:
+            with self._lock:
+                if self._is_silent():
+                    raise SourceTimeout(self._reason) from None
+                self._since, self._warned = self._clock(), False
+                self._reason = str(exc)
+            raise
+
+    def warn(self) -> None:
+        """Log the timeout once in a silence, not once for each file."""
+        with self._lock:
+            if self._warned:
+                return
+            self._warned = True
+        log.warning(
+            "%s. ish reads no more of %s for %d minutes, or until the next refresh.",
+            self._reason.rstrip("."),
+            self._files,
+            SILENT_SECONDS // 60,
+        )
+
+    def caused(self, reason: str) -> bool:
+        """Return True when *reason* is the text of the last timeout."""
+        return reason == self._reason
+
+    def is_past(self, reason: str) -> bool:
+        """Return True when *reason* is of a silence that ended."""
+        with self._lock:
+            return self.caused(reason) and not self._is_silent()
+
+    def end(self) -> None:
+        """End a silence, so a new run asks the server again."""
+        with self._lock:
+            self._since = None
+
+    def _is_silent(self) -> bool:
+        """Return True during a silence. Hold ``_lock`` for the call."""
+        return self._since is not None and self._clock() - self._since < SILENT_SECONDS

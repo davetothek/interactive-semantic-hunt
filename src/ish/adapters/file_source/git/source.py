@@ -22,6 +22,7 @@ from collections import Counter, OrderedDict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from threading import Event, Lock
 
+from ish.adapters.file_source._silence import Silence, SourceTimeout
 from ish.adapters.file_source.git import _lfs as lfs
 from ish.adapters.file_source.git import _limits as limits
 from ish.adapters.file_source.git import _protocol as protocol
@@ -93,13 +94,6 @@ class _Wait:
         self.error: Exception | None = None
 
 
-def _unreadable(url: str, path: str, reason: str) -> FileSourceError:
-    """Return the error of a read of *path*, whose object of Git LFS failed."""
-    return FileSourceError(
-        f"{url} keeps {words_of(path)} in Git LFS, and ish cannot read it: {reason}"
-    )
-
-
 class GitSource:
     """List and read the files of one git repository at one commit."""
 
@@ -123,6 +117,12 @@ class GitSource:
         # Send a request outside the git protocol, for the objects of Git LFS.
         self._send = send or transport.send
         self._clock = clock
+        # The objects of Git LFS can come from another server than the files
+        # of git, so each has a silence of its own.
+        self._silence = Silence(f"the other files of {self._shown}", clock)
+        self._lfs_silence = Silence(
+            f"the other files that {self._shown} keeps in Git LFS", clock
+        )
         self._offered: dict[str, str] | None = None
         # The commit, its files by path to blob id, and when it was settled.
         self._settled: tuple[str, dict[str, str], float] | None = None
@@ -198,9 +198,10 @@ class GitSource:
                         self._blobs.move_to_end(oid)
                         return found
                     # Forget the reason, so the next read asks the server again.
+                    # Ask it now when the reason is a silence that ended.
                     reason = self._lost.pop(oid, None)
-                    if reason is not None:
-                        raise _unreadable(self._shown, path, reason)
+                    if reason is not None and not self._lfs_silence.is_past(reason):
+                        raise self._unreadable(path, reason)
                     waiting = self._pending.get(oid)
                     if waiting is None:
                         queued = self._queued if ids is None else ids
@@ -236,10 +237,21 @@ class GitSource:
         if wait.reason is not None:
             with self._lock:
                 self._lost.pop(oid, None)
-            raise _unreadable(self._shown, path, wait.reason)
+            raise self._unreadable(path, wait.reason)
         if wait.error is not None:
-            raise FileSourceError(str(wait.error)) from wait.error
+            slow = isinstance(wait.error, SourceTimeout)
+            made = SourceTimeout if slow else FileSourceError
+            raise made(str(wait.error)) from wait.error
         return None
+
+    def _unreadable(self, path: str, reason: str) -> FileSourceError:
+        """Return the error of a read of *path*, whose object of Git LFS failed."""
+        slow = self._lfs_silence.caused(reason)
+        made = SourceTimeout if slow else FileSourceError
+        return made(
+            f"{self._shown} keeps {words_of(path)} in Git LFS, and ish cannot read "
+            f"it: {reason}"
+        )
 
     def prepare(
         self, paths: Sequence[str], stamps: Mapping[str, FileStamp] | None = None
@@ -248,9 +260,11 @@ class GitSource:
 
         Keep the blob id of each stamp too, so the reads of the versions
         an index holds come in batches as well. Forget each object of
-        Git LFS that failed and each blob that was too large, so a new
-        run asks the server again.
+        Git LFS that failed and each blob that was too large, and end a
+        silence, so a new run asks the server again.
         """
+        self._silence.end()
+        self._lfs_silence.end()
         with self._lock:
             self._lost.clear()
             self._share.clear()
@@ -423,7 +437,7 @@ class GitSource:
                 chosen, lost = self._take(objects, waits, added)
             if chosen:
                 unique = list(dict.fromkeys(chosen.values()))
-                found, failed = lfs.download(self._url, unique, self._send)
+                found, failed = lfs.download(self._url, unique, self._ask_lfs)
                 with self._lock:
                     for oid, pointer in chosen.items():
                         if pointer.oid in found:
@@ -436,6 +450,9 @@ class GitSource:
             # A scan reports each file it cannot read at INFO. Warn once for
             # each reason, so the reader learns that the files are in Git LFS.
             for reason, count in Counter(lost.values()).items():
+                if self._lfs_silence.caused(reason):
+                    self._lfs_silence.warn()
+                    continue
                 log.warning(
                     "%d file(s) of %s are in Git LFS and ish cannot read them: %s",
                     count,
@@ -446,6 +463,8 @@ class GitSource:
             for wait in waits.values():
                 if not wait.done.is_set():
                     wait.error = exc
+            if isinstance(exc, SourceTimeout):
+                self._silence.warn()
             raise
 
     def _objects_of(self, waits: dict[str, _Wait]) -> dict[str, GitObject]:
@@ -574,7 +593,7 @@ class GitSource:
     def _offers(self) -> dict[str, str]:
         """Return what the server can do, asked once."""
         if self._offered is None:
-            answer = self._request(
+            answer = self._ask(
                 "info/refs?service=git-upload-pack", None, limits.REFS_BYTES
             )
             offered = self._read(protocol.capabilities, answer)
@@ -602,7 +621,7 @@ class GitSource:
         else:
             candidates = ["HEAD"]
         arguments += [f"ref-prefix {name}" for name in candidates]
-        answer = self._request(
+        answer = self._ask(
             "git-upload-pack",
             protocol.command("ls-refs", arguments),
             limits.REFS_BYTES,
@@ -646,9 +665,21 @@ class GitSource:
             read_pack,
             self._read(
                 protocol.pack_of,
-                self._request("git-upload-pack", body, limits.PACK_BYTES),
+                self._ask("git-upload-pack", body, limits.PACK_BYTES),
             ),
         )
+
+    def _ask(self, path: str, body: bytes | None, limit: int) -> bytes:
+        """Send a request of the git protocol, or fail at once during a silence."""
+        with self._silence.guard():
+            return self._request(path, body, limit)
+
+    def _ask_lfs(
+        self, url: str, body: bytes | None, headers: Mapping[str, str], limit: int
+    ) -> bytes:
+        """Send a request of Git LFS, or fail at once during a silence."""
+        with self._lfs_silence.guard():
+            return self._send(url, body, headers, limit)
 
     def _read[A, T](self, parse: Callable[[A], T], answer: A) -> T:
         """Return what *parse* makes of *answer*, and name the server in an error."""

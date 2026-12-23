@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 import pytest
 
 from ish.adapters import _http
+from ish.adapters.file_source._silence import SILENT_SECONDS, SourceTimeout
 from ish.adapters.file_source.git import GitSource
 from ish.adapters.file_source.git import _limits as limits
 from ish.adapters.file_source.git import source as source_module
@@ -1538,6 +1539,191 @@ class TestWaitersShareAFailure:
             assert str(caught.value) == f"Cannot reach {URL}: timed out"
         assert asked == ["git-upload-pack"]
         assert made._pending == {}
+
+
+class Silent:
+    """Answer from a repository, and time out at each fetch of blobs.
+
+    Hold each such fetch until *hold* of them wait, so they time out
+    together.
+    """
+
+    def __init__(self, repository: Repository, hold: int = 1) -> None:
+        self.server = LocalServer(repository)
+        self.together = threading.Barrier(hold)
+        self.fetches = 0
+        self.silent = True
+
+    def __call__(self, path: str, body: bytes | None, limit: int) -> bytes:
+        if self.silent and fetches_blobs(body):
+            self.fetches += 1
+            number = self.fetches
+            self.together.wait(WAIT_SECONDS)
+            raise SourceTimeout(f"Cannot reach {URL}: timed out, {number}")
+        return self.server(path, body, limit)
+
+
+class TestASilentServer:
+    """A server listed its tree and then sent nothing more.
+
+    Each file waited for ``REQUEST_SECONDS``, one after another, and held
+    every later tree.
+    """
+
+    NAMES = ("b.md", "docs/a.adoc", "tools/run.sh")
+
+    def test_one_read_waits_and_the_others_fail_at_once(
+        self, repository, caplog
+    ) -> None:
+        server = Silent(repository)
+        made = GitSource(URL, request=server)
+        made.listing()
+        for name in self.NAMES:
+            with pytest.raises(SourceTimeout, match="timed out"):
+                made.read(name)
+        assert server.fetches == 1
+        assert len(caplog.records) == 1
+
+    def test_the_next_run_asks_again(self, repository) -> None:
+        server = Silent(repository)
+        made = GitSource(URL, request=server)
+        made.listing()
+        with pytest.raises(SourceTimeout):
+            made.read("b.md")
+        server.silent = False
+        with pytest.raises(SourceTimeout):
+            made.read("b.md")
+        made.prepare(["b.md"])
+        assert made.read("b.md") == b"# B\n"
+
+    def test_five_minutes_later_a_read_asks_again(self, repository) -> None:
+        """A server of ish reads files for an answer, and starts no run."""
+        clock = [0.0]
+        server = Silent(repository)
+        made = GitSource(URL, request=server, clock=lambda: clock[0])
+        listed = made.listing()
+        with pytest.raises(SourceTimeout):
+            made.read("b.md", listed["b.md"])
+        server.silent = False
+        clock[0] = SILENT_SECONDS - 1
+        with pytest.raises(SourceTimeout):
+            made.read("b.md", listed["b.md"])
+        clock[0] = SILENT_SECONDS
+        assert made.read("b.md", listed["b.md"]) == b"# B\n"
+
+    def test_each_waiting_read_ends_with_one_warning(
+        self, repository, monkeypatch, caplog
+    ) -> None:
+        """Two fetches time out together, and a read waits for each."""
+        monkeypatch.setattr(source_module, "BATCH", 1)
+        two_wait = threading.Event()
+        parked_waits(monkeypatch, two_wait, readers=2)
+        server = Silent(repository, hold=3)
+        made = GitSource(URL, request=server)
+        made.listing()
+        readings = [Reading(made, name) for name in self.NAMES[:2] * 2]
+        assert two_wait.wait(WAIT_SECONDS)
+        server.together.wait(WAIT_SECONDS)
+        said = set()
+        for reading in readings:
+            with pytest.raises(SourceTimeout) as caught:
+                reading.result()
+            said.add(str(caught.value))
+        assert server.fetches == 2
+        assert len(said) == 1
+        assert len(caplog.records) == 1
+        assert made._pending == {}
+
+    def test_a_listing_that_times_out_logs_no_warning(self, caplog) -> None:
+        """The refresh names the source that it cannot list, once."""
+        asked: list[str] = []
+
+        def request(path: str, body: bytes | None, limit: int) -> bytes:
+            asked.append(path)
+            raise SourceTimeout("timed out")
+
+        made = GitSource(URL, request=request)
+        for _ in range(2):
+            with pytest.raises(SourceTimeout):
+                made.listing()
+        assert len(asked) == 1
+        assert caplog.records == []
+
+
+class SilentLfs(LfsServer):
+    """Time out at each request of Git LFS while *silent*."""
+
+    silent = True
+
+    def __call__(self, url: str, body: bytes | None, headers, limit: int) -> bytes:
+        if self.silent:
+            self.requests.append((url, body, dict(headers)))
+            raise SourceTimeout("Cannot reach https://media.example.com: timed out")
+        return super().__call__(url, body, headers, limit)
+
+
+class TestASilentServerOfGitLfs:
+    """Verify the objects of Git LFS have a silence of their own.
+
+    They can come from another server than the files of git, so the files
+    of git still read.
+    """
+
+    @pytest.fixture()
+    def lfs(self) -> SilentLfs:
+        contents = (SLIDES, SHEET)
+        return SilentLfs({hashlib.sha256(data).hexdigest(): data for data in contents})
+
+    def test_one_request_waits_and_the_files_of_git_read(
+        self, kept, lfs, monkeypatch, caplog
+    ) -> None:
+        monkeypatch.setattr(source_module, "BATCH", 1)
+        made = GitSource(URL, request=LocalServer(kept), send=lfs)
+        made.listing()
+        for name in ("deck.pptx", "sheet.xlsx", "deck.pptx"):
+            with pytest.raises(SourceTimeout, match=f"keeps {name} in Git LFS"):
+                made.read(name)
+        assert len(lfs.requests) == 1
+        assert made.read("b.md") == b"# B\n"
+        (warning,) = [record.getMessage() for record in caplog.records]
+        assert "no more of the other files that" in warning
+
+    def test_a_download_that_times_out_ends_the_others(self, kept, lfs, caplog) -> None:
+        def send(url: str, body: bytes | None, headers, limit: int) -> bytes:
+            lfs.silent = body is None
+            return lfs(url, body, headers, limit)
+
+        made = GitSource(URL, request=LocalServer(kept), send=send)
+        made.listing()
+        made.prepare(["deck.pptx", "sheet.xlsx"])
+        for name in ("deck.pptx", "sheet.xlsx"):
+            with pytest.raises(SourceTimeout):
+                made.read(name)
+        assert [body is None for _url, body, _headers in lfs.requests] == [False, True]
+        assert len(caplog.records) == 1
+
+    def test_the_next_run_asks_again(self, kept, lfs) -> None:
+        made = GitSource(URL, request=LocalServer(kept), send=lfs)
+        made.listing()
+        made.prepare(["deck.pptx"])
+        with pytest.raises(SourceTimeout):
+            made.read("deck.pptx")
+        lfs.silent = False
+        made.prepare(["deck.pptx"])
+        assert made.read("deck.pptx") == SLIDES
+
+    def test_five_minutes_later_a_lost_file_reads(self, kept, lfs) -> None:
+        clock = [0.0]
+        made = GitSource(
+            URL, request=LocalServer(kept), send=lfs, clock=lambda: clock[0]
+        )
+        listed = made.listing()
+        made.prepare(["deck.pptx", "sheet.xlsx"], listed)
+        with pytest.raises(SourceTimeout):
+            made.read("deck.pptx", listed["deck.pptx"])
+        lfs.silent = False
+        clock[0] = SILENT_SECONDS
+        assert made.read("sheet.xlsx", listed["sheet.xlsx"]) == SHEET
 
 
 def wanted_ids(body: bytes | None) -> list[str]:

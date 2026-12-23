@@ -430,6 +430,8 @@ ish lists the tree with `svn list` and reads each file with `svn cat`.
 It runs `svn` with `--non-interactive`. Save the credentials of the
 server with `svn` first. ish keeps none.
 
+One read of a file gets 5 minutes, and one listing 30 minutes.
+
 ### git
 
 ish speaks version 2 of the git protocol over HTTP, as `git` does. It
@@ -469,6 +471,15 @@ that does not allow one gives an error that says so.
   so a small answer cannot keep ish busy for minutes. The error names the
   limit that stopped the read. A listing past a limit fails, and the
   index keeps what it has.
+
+### A server that stops
+
+When a server of git or Subversion does not answer in time, ish asks it
+no more for the other files of that tree. Each read of them fails at
+once, until the next refresh or for 5 minutes. The index keeps what it
+has of those files, the refresh goes on with the other trees, and one
+warning names the source. A file that always takes longer than its limit
+stops the files after it in the same way.
 
 A file in a tree cannot set `sources`, because a tree that names a server
 chooses where the credentials of the user go. Name trees in the user

@@ -186,6 +186,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Adapter | `src/ish/adapters/vector_store/_catalog.py` | Which index file describes which tree |
 | Adapter | `src/ish/adapters/file_source/__init__.py` | `FILE_SOURCES` — every server a tree is read from, and the recipe for adding one |
 | Adapter | `src/ish/adapters/file_source/_names.py` | `is_name()`: whether a name that a server gives can name a file in its folder |
+| Adapter | `src/ish/adapters/file_source/_silence.py` | `Silence`: after one timeout, fail each later request to that server at once. `SourceTimeout`, the error that starts one |
 | Adapter | `src/ish/adapters/file_source/svn.py` | A tree of a Subversion repository, through `svn list` and `svn cat` |
 | Adapter | `src/ish/adapters/file_source/git/` | A tree of a git repository over HTTP, as a partial clone in memory: `source.py`, the protocol in `_protocol.py`, packs in `_pack.py`, trees in `_tree.py`, the limits on what a server sends in `_limits.py`, requests and credentials in `_transport.py`, the kept connections in `_connections.py` |
 | Adapter | `src/ish/adapters/vcs/git.py` | Ask git what it ignores |
@@ -584,6 +585,14 @@ something broke. This is that record, so a rule is never argued from taste.
   it, and 0.54 s against 0.52 over https. One TLS record or one handshake
   that arrives a byte at a time ends at the timeout of the socket as a
   whole, on Python 3.12 to 3.15. Hence `set_up()` in `_http.py`.
+- A server listed its tree and then stayed silent, and each changed file
+  waited for its whole timeout, one after another. With 40 such files and
+  a timeout of 0.5 s, a refresh took 20.2 s for git and 20.1 s for svn.
+  With the real 600 s and 300 s, that is 6.7 and 3.3 hours before the next
+  tree. With each request after the first timeout failed at once: 0.6 s
+  and 0.5 s, all 40 chunks kept, and 1 warning. A process that reads files
+  for an answer never calls `prepare()`, so a time ends the silence too.
+  Hence `Silence`.
 - One file past a limit fails the whole batch it comes in. 300 small
   files and one such file, with one reader: 87 fetches, against 5 with
   no such file, because the batch stayed small. A read that waited for a

@@ -182,6 +182,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   read, as with Git LFS, and the files that come in one request with it
   still do. A tree of a server that fills the memory stops alone, and the
   refresh goes on with the other trees.
+- A git or Subversion server that listed its tree and then stopped held
+  a refresh for hours, because each file waited for its whole timeout. ish
+  now asks such a server no more after one timeout, until the next refresh
+  or for 5 minutes. The index keeps what it has of those files, and one
+  warning names the source.
 - A server that sent its status line or its headers a byte at a time
   could hold `ish remote` and `ish remote login` with no end. They now
   arrive within the timeout of the request, or the command fails. The

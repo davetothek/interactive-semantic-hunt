@@ -33,6 +33,7 @@ from urllib.parse import urljoin, urlsplit
 from ish import programs
 from ish.adapters import _http
 from ish.adapters._http import REDIRECTS, open_without_redirects
+from ish.adapters.file_source._silence import SourceTimeout
 from ish.adapters.file_source.git import _limits as limits
 from ish.adapters.file_source.git._connections import BODY_SECONDS, Connections
 from ish.application.ports.file_source import FileSourceError
@@ -226,8 +227,12 @@ class HttpGit:
             ) from None
         except OSError as exc:
             # RemoteDisconnected is an OSError and an HTTPException. It is
-            # a lost connection, so it comes here first.
-            raise FileSourceError(
+            # a lost connection, so it comes here first. urllib puts the
+            # error of a connect in a URLError.
+            cause = exc.reason if isinstance(exc, urllib.error.URLError) else exc
+            slow = isinstance(cause, TimeoutError)
+            made = SourceTimeout if slow else FileSourceError
+            raise made(
                 f"Cannot reach {self._named(url)}: {words_of(str(exc))}"
             ) from None
         except http.client.HTTPException as exc:

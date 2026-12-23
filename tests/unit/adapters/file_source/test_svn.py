@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from ish.adapters.file_source._silence import SILENT_SECONDS, SourceTimeout
 from ish.adapters.file_source.svn import SvnSource
 from ish.application.ports.file_source import FileSource, FileSourceError
 from ish.domain.stamp import FileStamp
@@ -304,6 +305,99 @@ class TestTheCommand:
 
         with pytest.raises(FileSourceError, match="took more than"):
             SvnSource(URL, run=slow).listing()
+
+
+# What svn 1.14 writes on Linux when a server does not answer in time.
+UNREACHED = (
+    b"svn: E170013: Unable to connect to a repository at URL "
+    b"'svn://svn.example.invalid/hw/trunk/b.md'\n"
+)
+
+
+class TestASilentServer:
+    """A server listed its tree and then sent nothing more.
+
+    Each ``svn cat`` waited for its whole timeout, one after another.
+    """
+
+    def slow(self, clock: list[float]) -> tuple[SvnSource, list[str]]:
+        """Return a source whose reads time out, and the command of each call."""
+        answer = source()[1]
+        calls: list[str] = []
+
+        def run(argv: Sequence[str], timeout: float):
+            calls.append(argv[2])
+            if argv[2] == "cat":
+                raise subprocess.TimeoutExpired(argv, timeout)
+            return answer(argv, timeout)
+
+        return SvnSource(URL, run=run, clock=lambda: clock[0]), calls
+
+    def test_one_read_waits_and_the_others_fail_at_once(self, caplog) -> None:
+        made, calls = self.slow([0.0])
+        for name in ("a.md", "b.md", "c.md"):
+            with pytest.raises(SourceTimeout, match="took more than 300 s"):
+                made.read(name)
+        assert calls == ["cat"]
+        assert len(caplog.records) == 1
+
+    def test_five_minutes_later_a_read_asks_again(self) -> None:
+        clock = [0.0]
+        made, calls = self.slow(clock)
+        for now in (0.0, SILENT_SECONDS - 1, SILENT_SECONDS):
+            clock[0] = now
+            with pytest.raises(SourceTimeout):
+                made.read("a.md")
+        assert calls == ["cat", "cat"]
+
+    def test_the_next_run_asks_again(self) -> None:
+        made, calls = self.slow([0.0])
+        for _ in range(2):
+            made.prepare(["a.md"])
+            with pytest.raises(SourceTimeout):
+                made.read("a.md")
+        assert calls == ["cat", "cat"]
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            UNREACHED + b"svn: E000110: Can't connect to host: Connection timed out\n",
+            UNREACHED + b"svn: E175012: Connection timed out\n",
+            b"ssh: connect to host svn.example.invalid port 22: Connection timed out\n"
+            b"svn: E170013: Unable to connect to a repository\n",
+        ],
+    )
+    def test_a_connect_that_times_out_counts(self, error) -> None:
+        made, fake = source(cat=(1, b"", error))
+        for name in ("a.md", "b.md"):
+            with pytest.raises(SourceTimeout, match="Unable to connect"):
+                made.read(name)
+        assert len(fake.calls) == 1
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            UNREACHED + b"svn: E000111: Can't connect to host: Connection refused\n",
+            b"svn: warning: W160013: 'svn: E175012: a.md' path not found\n",
+        ],
+    )
+    def test_another_failure_does_not(self, error) -> None:
+        made, fake = source(cat=(1, b"", error))
+        for name in ("a.md", "b.md"):
+            with pytest.raises(OSError) as caught:
+                made.read(name)
+            assert not isinstance(caught.value, SourceTimeout)
+        assert len(fake.calls) == 2
+
+    def test_a_listing_that_times_out_logs_no_warning(self, caplog) -> None:
+        """The refresh names the source that it cannot list, once."""
+
+        def slow(argv, timeout):
+            raise subprocess.TimeoutExpired(argv, timeout)
+
+        with pytest.raises(SourceTimeout):
+            SvnSource(URL, run=slow).listing()
+        assert caplog.records == []
 
 
 @pytest.mark.skipif(shutil.which("svnadmin") is None, reason="svn is not installed")
