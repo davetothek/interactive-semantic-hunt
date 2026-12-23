@@ -1,6 +1,9 @@
 """Test the PythonParser adapter against known source strings."""
 
+import threading
 import warnings
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -225,7 +228,21 @@ class TestSourceThatNestsTooDeep:
 
     It raises a ``MemoryError`` or a ``RecursionError`` then, and neither
     is a ``SyntaxError``. The file does not parse, as the port says.
+
+    From Python 3.14 the depth that ``ast`` reads depends on the stack of
+    the thread, and a machine can set a large one. So the parse gets a
+    thread with a stack of 1 MB.
     """
+
+    @pytest.fixture
+    def small_stack(self) -> Iterator[ThreadPoolExecutor]:
+        before = threading.stack_size(1024 * 1024)
+        try:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                pool.submit(int).result()
+                yield pool
+        finally:
+            threading.stack_size(before)
 
     @pytest.mark.parametrize(
         ("source", "error"),
@@ -236,10 +253,14 @@ class TestSourceThatNestsTooDeep:
         ids=["signs", "attributes"],
     )
     def test_it_raises_a_parse_error(
-        self, parser: PythonParser, source: str, error: type[Exception]
+        self,
+        parser: PythonParser,
+        small_stack: ThreadPoolExecutor,
+        source: str,
+        error: type[Exception],
     ) -> None:
         with pytest.raises(PastBound, match="Python cannot parse") as raised:
-            parser.parse(DUMMY_PATH, source)
+            small_stack.submit(parser.parse, DUMMY_PATH, source).result()
         assert isinstance(raised.value.__cause__, error)
 
 
