@@ -98,7 +98,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - On Windows, a program such as `git.exe` in the folder that ish runs in
   started in place of the one of `PATH`. ish now starts a program only
   from a full directory that `PATH` names, or from the system directory of
-  Windows. The program that opens a source is not part of this change.
+  Windows. The same holds for the program that opens a source: the one of
+  `editor`, or Notepad.
 - Every user of a machine could read an index, which names the files and
   the symbols of a tree. On Linux and macOS, only you can now read the
   files of an index. The next run that writes to an index you have sets

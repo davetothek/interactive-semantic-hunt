@@ -1045,6 +1045,27 @@ of `spec/a.adoc` under the tree links to
 a `file://` URI. In a config file of a tree, the base must start with
 `http://` or `https://`. Your user config file takes any scheme.
 
+## Choose the program that opens a source
+
+`editor` is the command that opens a source at its line, in the window, in
+the chat, and after an answer of `ish ask`. ish fills in `{file}` and
+`{line}`:
+
+```toml
+editor = "subl {file}:{line}"
+```
+
+With no `editor`, a terminal uses `$VISUAL` or `$EDITOR`. The window opens
+a text file in Notepad on Windows, in the default text editor on macOS,
+and in the default application on Linux. A PDF, Word, PowerPoint, or Excel
+file always opens in the program that the system gives it.
+
+On Windows, ish starts a program that you name with no directory only from
+a full directory that `PATH` names, or from the system directory. So it
+starts no program of the tree by its name. Set `editor` in the user config
+file. A file in a tree cannot set it. See
+[open the window](usage.md#open-the-window) for more commands.
+
 ## Name one config file
 
 Point ish at a file with `--config PATH`, its short form `-c`, or the

@@ -8,6 +8,9 @@ TUI, and the GUI. ``copies.opening`` says where a source opens, and
 The ``editor`` setting is empty, or a command with ``{file}`` and
 ``{line}``, such as ``code -g {file}:{line}``, or a script of the
 person that finds the editor they have open.
+
+``start`` asks ``programs.started`` where the program is, so Windows never
+starts one that it finds by its name in the tree.
 """
 
 import os
@@ -21,6 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO
 
+from ish import programs
 from ish.interfaces.copies import Opening
 
 NO_EDITOR = "Set $EDITOR, or the editor setting, to open a source."
@@ -243,7 +247,8 @@ def start(
     starts opens in that tree. Return at once with a ``Started``, whose
     ``failure()`` says whether the program ended with an error soon
     after. Return None where ``os.startfile`` opened the file. Raise
-    ``EditorError`` with the command that failed to run.
+    ``EditorError`` with *words* when Windows finds no such program, or
+    when it does not run.
     """
     if words is None:
         # Only Windows defines it.
@@ -252,7 +257,7 @@ def start(
     errors = tempfile.TemporaryFile()
     try:
         process = subprocess.Popen(
-            words,
+            programs.started(words),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=errors,
