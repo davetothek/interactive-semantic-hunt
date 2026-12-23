@@ -224,6 +224,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The picker no longer ends with a traceback when the refresh of the index
+  lands as you quit. With a query in the field, that refresh started one
+  more search, which then drew on a window that was gone.
 - The Neovim picker opens a PDF, Word, PowerPoint, or Excel result with
   the system opener, as the links of an answer do. It opened the file in
   a buffer, as text. A text file still opens at its line, and the
