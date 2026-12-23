@@ -1105,6 +1105,40 @@ class TestQuittingIsImmediate:
         assert app._leaving.is_set()
         assert not app._still_here()
 
+    def test_a_search_that_ends_after_the_widgets_went_draws_nothing(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Hold a search until the window has removed its widgets."""
+        gate = threading.Event()
+
+        class Held(FakeSession):
+            def search(self, query: str, limit: int = 5) -> list[Match]:
+                found = super().search(query, limit)
+                gate.wait(timeout=5)
+                return found
+
+        session = Held()
+        app = IshApp(session, Path("."), debounce_ms=0)
+        remove_widgets = app._close_all
+
+        async def close_all() -> None:
+            searches = list(app.workers)
+            await remove_widgets()
+            assert not app.query("#search-box")
+            gate.set()
+            await _until(lambda: all(search.is_finished for search in searches))
+
+        monkeypatch.setattr(app, "_close_all", close_all)
+
+        async def body() -> None:
+            async with app.run_test() as pilot:
+                await _ready(app, pilot)
+                await pilot.press("a")
+                await _until(lambda: session.queries)
+
+        run(body())
+        assert gate.is_set()
+
     def test_quit_is_bound_to_the_usual_keys(self) -> None:
         keys = {
             binding.key if isinstance(binding, Binding) else binding[0]
