@@ -1071,7 +1071,7 @@ class TestQuittingIsImmediate:
 
         async def body() -> None:
             async with app.run_test() as pilot:
-                assert blocking.entered.wait(5.0)
+                await _until(blocking.entered.is_set)
                 await pilot.pause()
 
         run(body())
@@ -1085,7 +1085,7 @@ class TestQuittingIsImmediate:
 
         async def body() -> None:
             async with app.run_test() as pilot:
-                assert blocking.entered.wait(5.0)
+                await _until(blocking.entered.is_set)
                 await pilot.pause()
 
         started = time.monotonic()
@@ -1099,7 +1099,7 @@ class TestQuittingIsImmediate:
 
         async def body() -> None:
             async with app.run_test() as pilot:
-                assert blocking.entered.wait(5.0)
+                await _until(blocking.entered.is_set)
                 await pilot.pause()
 
         run(body())
