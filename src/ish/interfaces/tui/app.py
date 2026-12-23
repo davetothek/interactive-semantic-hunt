@@ -652,6 +652,12 @@ class IshApp(Framed[Match | None]):
     @work(exclusive=True)
     async def do_search(self, query: str) -> None:
         """Perform semantic search with debounce."""
+        # A refresh can land while the interface closes, after Textual has
+        # cancelled the workers. A search that starts then outlives the
+        # widgets it draws on.
+        if not self.is_running:
+            return
+
         # Wait out the debounce. Typing again cancels this task, since
         # the worker is exclusive.
         await asyncio.sleep(self.debounce)

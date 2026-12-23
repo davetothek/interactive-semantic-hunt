@@ -18,6 +18,7 @@ import pytest
 from pygments.styles import get_style_by_name
 from textual.binding import Binding
 from textual.filter import Monochrome, NoColor
+from textual.pilot import Pilot
 from textual.widgets import Input, OptionList, Static
 
 from ish.application.files import Files
@@ -1070,7 +1071,7 @@ class TestQuittingIsImmediate:
 
         async def body() -> None:
             async with app.run_test() as pilot:
-                assert blocking.entered.wait(5.0)
+                await _until(blocking.entered.is_set)
                 await pilot.pause()
 
         run(body())
@@ -1084,7 +1085,7 @@ class TestQuittingIsImmediate:
 
         async def body() -> None:
             async with app.run_test() as pilot:
-                assert blocking.entered.wait(5.0)
+                await _until(blocking.entered.is_set)
                 await pilot.pause()
 
         started = time.monotonic()
@@ -1098,7 +1099,7 @@ class TestQuittingIsImmediate:
 
         async def body() -> None:
             async with app.run_test() as pilot:
-                assert blocking.entered.wait(5.0)
+                await _until(blocking.entered.is_set)
                 await pilot.pause()
 
         run(body())
@@ -1832,6 +1833,54 @@ class TestPaintBeforeTheScan:
                 return list(session.queries)
 
         assert run(body()) == [("alpha", True)]
+
+    @pytest.mark.parametrize("quits", [False, True], ids=["test", "person"])
+    def test_a_refresh_that_lands_as_the_window_closes_draws_nothing(
+        self, monkeypatch: pytest.MonkeyPatch, quits: bool
+    ) -> None:
+        """Land the refresh after the cancel of the workers, before the widgets go.
+
+        The picker asks the typed query again when the refresh lands. The
+        debounce of that search ends once the widgets are gone. A test and
+        a person leave the window in two ways, and both close it this way.
+        """
+        session = self.Stored(delay=30)
+        app = IshApp(session, Path("."), limit=5)
+        debounce = hold_debounce(monkeypatch, app)
+        asked = record_searches(app, monkeypatch)
+        remove_widgets = app._close_all
+
+        async def close_all() -> None:
+            session.release.set()
+            await _until(lambda: asked == ["a", "a"])
+            searches = list(app.workers)
+            await remove_widgets()
+            assert not app.query("#filters")
+            debounce.gate.set()
+            await _until(lambda: all(search.is_finished for search in searches))
+
+        monkeypatch.setattr(app, "_close_all", close_all)
+
+        async def type_a_query(pilot: Pilot) -> None:
+            await _until(lambda: app._current_results)
+            await pilot.press("a")
+            await _until(lambda: asked == ["a"])
+
+        async def quit_as_a_person(pilot: Pilot) -> None:
+            await type_a_query(pilot)
+            app.exit()
+
+        async def body() -> None:
+            if quits:
+                await app.run_async(headless=True, auto_pilot=quit_as_a_person)
+                return
+            async with app.run_test() as pilot:
+                await type_a_query(pilot)
+
+        run(body())
+        assert app._exception is None
+        assert asked == ["a", "a"]
+        assert session.queries == []
 
     def test_a_query_typed_before_the_stored_index_lands_is_answered(self) -> None:
         """The stored read may lose the race with the first keystroke."""
