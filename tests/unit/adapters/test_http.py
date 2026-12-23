@@ -230,16 +230,25 @@ class TestReadWithin:
             _http.read_within(_response(headers, body), 9, 1)
 
     def test_a_chunk_of_a_negative_size(self) -> None:
-        """A chunk of size -1 makes ``read()`` take all that the server sends."""
+        """A chunk of size -1 makes ``read()`` take all that the server sends.
+
+        A version of ``http.client`` can refuse such a size. The reply then
+        ends there, with the error of a connection that ends.
+        """
         head = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n-1\r\n"
         stream = [b"x" * 1_000_000] * 64
         with replying(head, *stream) as (url, sent):
             request = urllib.request.Request(url)
             with (
                 _http.open_without_redirects(request, 10) as response,
-                pytest.raises(_http.TooLarge, match="longer than 100,000 bytes"),
+                pytest.raises((_http.TooLarge, ConnectionError)) as refused,
             ):
                 _http.read_within(response, 100_000, 10)
+        said = {
+            _http.TooLarge: "The reply is longer than 100,000 bytes.",
+            ConnectionError: "The connection ended in the reply.",
+        }
+        assert str(refused.value) == said[refused.type]
         # The buffers of the connection hold a few parts that no one read.
         assert len(sent) < len(stream) / 2
 
