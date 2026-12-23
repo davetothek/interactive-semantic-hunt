@@ -647,6 +647,15 @@ connection. The time that a tool takes to answer does not count. A
 connection from outside `trusted_proxy` takes none of the 64. The server
 answers 8 of those at once, and closes any more with no reply.
 
+These limits end a slow request. They do not stop a client that opens the
+next slow connection at once. Many slow connections can still take all
+64, and other requests are then late or lose their connection. They count
+from an address in `trusted_proxy`, and from any address with no
+`trusted_proxy`. Put a reverse proxy in front of a server that many people
+reach, and set its own limits on the connections of one client and on the
+time of a request. nginx reads a whole request before it sends it on, and
+has `limit_conn`, `client_header_timeout`, and `client_body_timeout`.
+
 Five failed sign-ins for one user name in 15 minutes stop more attempts
 for that name for 15 minutes. A sign-in still in flight counts, so
 guesses sent at once do not pass the limit. The server answers 429 and

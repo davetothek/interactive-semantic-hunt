@@ -135,7 +135,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - Clients that sent a request a few bytes at a time could hold every
   connection of a server over HTTP, so no user got an answer. A client
   now has 30 s to send a request. A connection from an address outside
-  `trusted_proxy` no longer takes the place of a user.
+  `trusted_proxy` no longer takes the place of a user. The limit does not
+  stop a client that opens slow connections again and again. From an
+  address in `trusted_proxy`, or from any address with no
+  `trusted_proxy`, many of them can still delay requests. A reverse proxy
+  in front, with its own limits, prevents that.
 - One call to a server over HTTP could hold the index with no end, and
   every other user waited. A search over HTTP now takes a `limit` of at
   most 5000, a `query` of at most 32000 characters, and an `under` of at
