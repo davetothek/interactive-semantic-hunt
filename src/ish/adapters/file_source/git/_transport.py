@@ -27,20 +27,21 @@ from collections.abc import Callable, Mapping
 from urllib.parse import urljoin, urlsplit
 
 from ish import programs
+from ish.adapters import _http
 from ish.adapters._http import REDIRECTS, open_without_redirects
 from ish.adapters.file_source._words import shown_url, words_of
 from ish.adapters.file_source.git import _limits as limits
-from ish.adapters.file_source.git._connections import Connections, body_of
+from ish.adapters.file_source.git._connections import BODY_SECONDS, Connections
 from ish.application.ports.file_source import FileSourceError
 
-# How long one request may take. A pack of every tree of a large
-# repository takes minutes on a slow link.
+# How long one step of a request may take, such as the start of its
+# answer. A server takes minutes to pack every tree of a large repository.
 REQUEST_SECONDS = 600
 AGENT = "git/ish"
 
 Credentials = Callable[[str], tuple[str, str] | None]
-# Open a request with a timeout, and read at most a number of bytes of
-# the answer.
+# Open a request with a timeout, and return its answer of at most a number
+# of bytes. Raise ``_http.TooLarge`` for a longer one.
 Opener = Callable[[urllib.request.Request, float, int], bytes]
 _PORTS = {"http": 80, "https": 443}
 # The most redirects one download follows. A longer chain is most likely
@@ -50,7 +51,7 @@ MOST_REDIRECTS = 5
 
 def _open(request: urllib.request.Request, timeout: float, limit: int) -> bytes:
     with open_without_redirects(request, timeout) as answer:
-        return body_of(answer, limit)
+        return _http.read_within(answer, limit, BODY_SECONDS)
 
 
 # The connections that every repository of this process shares, by origin.
@@ -123,18 +124,10 @@ class HttpGit:
             headers["Content-Type"] = "application/x-git-upload-pack-request"
             headers["Accept"] = "application/x-git-upload-pack-result"
         try:
-            # Read one byte past the limit, to find an answer that is too long
-            # without reading all of it.
-            answer = self._exchange(f"{self._url}/{path}", body, headers, limit + 1)
+            return self._exchange(f"{self._url}/{path}", body, headers, limit)
         except urllib.error.HTTPError as exc:
             exc.close()
             raise self._failure(path, exc) from exc
-        if len(answer) > limit:
-            raise limits.TooLarge(
-                f"{self._shown} sent an answer of more than {limits.megabytes(limit)}, "
-                f"the most that ish reads of it"
-            )
-        return answer
 
     def send(
         self,
@@ -145,10 +138,10 @@ class HttpGit:
     ) -> bytes:
         """Return the answer to a request of the full *url*, with *headers*.
 
-        Read at most *limit* bytes of the answer. Add the credential only
-        when *url* has the scheme, host, and port of the repository, and
-        *headers* hold no ``Authorization``. A message names *url* with no
-        query, because a query can hold a token.
+        Raise ``TooLarge`` for an answer of more than *limit* bytes. Add the
+        credential only when *url* has the scheme, host, and port of the
+        repository, and *headers* hold no ``Authorization``. A message names
+        *url* with no query, because a query can hold a token.
 
         A GET follows up to ``MOST_REDIRECTS`` redirects. A POST follows
         none, because a redirect can change its method or send its body
@@ -222,6 +215,11 @@ class HttpGit:
             return self._opener(request, REQUEST_SECONDS, limit)
         except urllib.error.HTTPError:
             raise
+        except _http.TooLarge:
+            raise limits.TooLarge(
+                f"{self._named(url)} sent an answer of more than "
+                f"{limits.megabytes(limit)}, the most that ish reads of it"
+            ) from None
         except OSError as exc:
             # RemoteDisconnected is an OSError and an HTTPException. It is
             # a lost connection, so it comes here first.

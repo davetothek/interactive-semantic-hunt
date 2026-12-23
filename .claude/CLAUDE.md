@@ -550,6 +550,11 @@ something broke. This is that record, so a rule is never argued from taste.
   10.9. The largest public tree tried, chromium, lists 526,157 files in
   4.4 s with a peak of 280 MB, a tenth of the limit of entries. Hence
   `_limits.py`.
+- http.client reads a chunk whose size is not valid with no end. On
+  this machine, `read(1000)` then gave 64 MB, all that the server sent,
+  and `read1(1000)` gave 32 KB. The MemoryError of such a read ended the
+  refresh of the trees after it. Hence `read_within()` for each body, and
+  a refresh that goes on past a MemoryError of a tree on a server.
 - A refresh goes on past an `OSError` of a server alone. One damaged line
   of a pack raised an IndexError, and no tree after it was refreshed. A
   file name that is not UTF-8 raised a UnicodeEncodeError in the store. A

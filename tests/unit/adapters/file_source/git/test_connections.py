@@ -45,7 +45,7 @@ class FakeResponse:
         self.length = missing
         self.closed = False
 
-    def read(self, amount: int | None = None) -> bytes:
+    def read1(self, amount: int) -> bytes:
         if self._broken is not None:
             raise self._broken
         return self._body.read(amount)
@@ -200,11 +200,12 @@ class TestAConnectionIsKept:
         connections(get("https://media.example.invalid:8443/o"), 5, 100)
         assert [port for _, _, port, _ in asked] == [443, 8443]
 
-    def test_an_answer_read_in_part_closes_its_connection(self) -> None:
+    def test_an_answer_past_its_limit_closes_its_connection(self) -> None:
         first = FakeConnection("first", FakeResponse(b"content"))
         second = FakeConnection("second", FakeResponse(b"more"))
         connections, asked, _ = made(first, second)
-        assert connections(get(), 5, 3) == b"con"
+        with pytest.raises(_http.TooLarge):
+            connections(get(), 5, 3)
         assert first.closed
         assert connections(get(), 5, 100) == b"more"
         assert len(asked) == 2
@@ -221,7 +222,7 @@ class TestAConnectionIsKept:
         broken = http.client.IncompleteRead(b"")
         first = FakeConnection("first", FakeResponse(broken=broken))
         connections, _, _ = made(first)
-        with pytest.raises(http.client.IncompleteRead):
+        with pytest.raises(ConnectionError):
             connections(get(), 5, 100)
         assert first.closed
 
@@ -229,9 +230,20 @@ class TestAConnectionIsKept:
         """A read of a number of bytes gives such a body with no error."""
         first = FakeConnection("first", FakeResponse(b"half", missing=4))
         connections, _, _ = made(first)
-        with pytest.raises(http.client.IncompleteRead):
+        with pytest.raises(ConnectionError):
             connections(get(), 5, 100)
         assert first.closed
+
+    def test_an_answer_read_to_its_length_keeps_its_connection(self) -> None:
+        """Python 3.12 leaves such an answer open, and it has no byte left."""
+        whole = FakeResponse(b"whole", missing=0)
+        whole.isclosed = lambda: False
+        first = FakeConnection("first", whole, FakeResponse(b"next"))
+        connections, asked, _ = made(first)
+        assert connections(get(), 5, 100) == b"whole"
+        assert whole.closed
+        assert connections(get(), 5, 100) == b"next"
+        assert len(asked) == 1
 
     def test_at_most_a_few_idle_connections_stay_for_one_origin(self) -> None:
         connections, _, _ = made()
@@ -270,12 +282,12 @@ class TestAnErrorStatus:
         assert len(asked) == 1
 
     def test_a_long_error_body_closes_its_connection(self) -> None:
-        body = b"x" * (pool.ERROR_BYTES + 1)
+        body = b"x" * (_http.MAX_ERROR_BYTES + 2)
         first = FakeConnection("first", FakeResponse(body, 500))
         connections, _, _ = made(first)
         with pytest.raises(urllib.error.HTTPError) as caught:
             connections(get(), 5, 100)
-        assert len(caught.value.read()) == pool.ERROR_BYTES
+        assert caught.value.read() == b""
         assert first.closed
 
 
@@ -653,13 +665,14 @@ class TestARealServer:
 
     def test_a_read_shorter_than_the_body_drops_its_connection(self, local) -> None:
         server = local({"/long": sized(b"x" * 100), "/next": sized(b"next")})
-        assert server.ask("/long", 10) == b"x" * 10
+        with pytest.raises(_http.TooLarge):
+            server.ask("/long", 10)
         assert server.ask("/next") == b"next"
         assert len(server.accepted) == 2
 
     def test_a_body_that_ends_early_fails(self, local) -> None:
         server = local({"/s": short(b"half", 8), "/next": sized(b"next")})
-        with pytest.raises(http.client.IncompleteRead):
+        with pytest.raises(ConnectionError):
             server.ask("/s")
         assert server.ask("/next") == b"next"
 
@@ -667,7 +680,7 @@ class TestARealServer:
         server = local({"/s": short(b"half", 8)})
         port = server.http.server_address[1]
         request = urllib.request.Request(f"http://127.0.0.1:{port}/s")
-        with pytest.raises(http.client.IncompleteRead):
+        with pytest.raises(ConnectionError):
             transport._open(request, 5, 100)
 
     def test_a_connection_the_server_closed_is_sent_again(self, local) -> None:

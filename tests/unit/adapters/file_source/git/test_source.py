@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
+from ish.adapters import _http
 from ish.adapters.file_source.git import GitSource
 from ish.adapters.file_source.git import _limits as limits
 from ish.adapters.file_source.git import source as source_module
@@ -622,7 +623,9 @@ class LfsServer:
             return json.dumps({"transfer": "basic", "objects": answers}).encode()
         oid = urlsplit(url).path.rsplit("/", 1)[1]
         data = self.objects[oid]
-        return data[:limit]
+        if len(data) > limit:
+            raise limits.TooLarge(f"{url} sent more than {limit} bytes")
+        return data
 
     @property
     def batches(self) -> list[dict]:
@@ -942,8 +945,8 @@ def batch_answer(href: object = HREF, oid: object = None) -> bytes:
 class Opener:
     """Answer each request of HttpGit at its opener, and record each request.
 
-    *answers* gives the answers to each address in turn. The answer to a
-    request with a limit holds no more bytes than the limit.
+    *answers* gives the answers to each address in turn. An answer past the
+    limit of its request fails, as at the real opener.
     """
 
     def __init__(self, answers: dict[str, list[bytes | Exception]]) -> None:
@@ -956,7 +959,9 @@ class Opener:
         answer = self.answers[request.full_url].pop(0)
         if isinstance(answer, Exception):
             raise answer
-        return answer[:limit]
+        if len(answer) > limit:
+            raise _http.TooLarge(limit)
+        return answer
 
 
 def through_http(monkeypatch, repository: Repository, opener: Opener) -> GitSource:
@@ -989,7 +994,7 @@ class TestLfsThroughTheTransport:
                 "POST",
                 BATCH_URL,
                 {"Accept": lfs_type, "Content-type": lfs_type, "User-agent": AGENT},
-                limits.BATCH_BYTES + 1,
+                limits.BATCH_BYTES,
             ),
             (
                 "POST",
@@ -1000,19 +1005,19 @@ class TestLfsThroughTheTransport:
                     "User-agent": AGENT,
                     "Authorization": basic("u", "p"),
                 },
-                limits.BATCH_BYTES + 1,
+                limits.BATCH_BYTES,
             ),
             (
                 "GET",
                 HREF,
                 {"Authorization": "RemoteAuth t", "User-agent": AGENT},
-                len(SLIDES) + 1,
+                len(SLIDES),
             ),
         ]
 
 
 class TestLfsBodyLongerThanPointer:
-    """Verify a download reads one byte past the size, and fails when it gets it."""
+    """Verify a download of more bytes than the pointer gives fails."""
 
     def test_a_longer_body_fails(self, kept, monkeypatch) -> None:
         opener = Opener({BATCH_URL: [batch_answer()], HREF: [SLIDES + b"x" * 100_000]})
@@ -1022,7 +1027,7 @@ class TestLfsBodyLongerThanPointer:
         assert str(caught.value).endswith(
             f"{URL} sent an object longer than its pointer"
         )
-        assert opener.requests[-1][3] == len(SLIDES) + 1
+        assert opener.requests[-1][3] == len(SLIDES)
 
 
 class TestLfsBadAnswerFailsOneFile:

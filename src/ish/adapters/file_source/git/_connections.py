@@ -23,8 +23,8 @@ from urllib.parse import urlsplit
 
 from ish.adapters import _http
 
-# Open a request with a timeout, and read at most a number of bytes of
-# the answer.
+# Open a request with a timeout, and return its answer of at most a number
+# of bytes. Raise ``_http.TooLarge`` for a longer one.
 Fallback = Callable[[urllib.request.Request, float, int], bytes]
 # Make a connection that is not open yet, from a scheme, a host, a port,
 # and a timeout.
@@ -39,24 +39,13 @@ IDLE_SECONDS = 30.0
 # The most idle connections kept for one origin. A question and the
 # warm-up send at most two requests at one time.
 MOST_IDLE = 4
-# The most bytes read of the body of an error status. A longer body
-# closes its connection.
-ERROR_BYTES = 1 << 20
+# How long the body of one answer may take. The largest one, of 1 GB,
+# arrives in this time at 5 Mbit/s.
+BODY_SECONDS = 1800.0
+# How long the body of an error status may take. It is short, and only its
+# end tells whether the connection is free.
+ERROR_SECONDS = 60.0
 _PORTS = {"http": 80, "https": 443}
-
-
-def body_of(response: Any, limit: int) -> bytes:
-    """Return the body of *response*, at most *limit* bytes.
-
-    Raise ``http.client.IncompleteRead`` for a body that ends before the
-    length its header gives. A read of a number of bytes returns such a
-    body with no error.
-    """
-    data = response.read(limit)
-    missing = getattr(response, "length", None)
-    if missing and len(data) < limit:
-        raise http.client.IncompleteRead(data, missing)
-    return data
 
 
 class _Plain(http.client.HTTPConnection):
@@ -132,10 +121,11 @@ class Connections:
     def __call__(
         self, request: urllib.request.Request, timeout: float, limit: int
     ) -> bytes:
-        """Return the body of the answer to *request*, at most *limit* bytes.
+        """Return the body of the answer to *request*, of at most *limit* bytes.
 
-        Raise ``urllib.error.HTTPError`` for a status that is not 2xx,
-        with its headers and a body to read. Follow no redirect.
+        Raise ``_http.TooLarge`` for a longer body. Raise
+        ``urllib.error.HTTPError`` for a status that is not 2xx, with its
+        headers and a body to read. Follow no redirect.
         """
         parts = urlsplit(request.full_url)
         try:
@@ -193,16 +183,22 @@ class Connections:
         """Read the body of *response*, and keep *connection* when it is free again."""
         ok = 200 <= response.status < 300
         try:
-            data = body_of(response, limit) if ok else response.read(ERROR_BYTES)
+            if ok:
+                data = _http.read_within(response, limit, BODY_SECONDS)
+            else:
+                data = _http.read_error(response, ERROR_SECONDS)
         except BaseException:
+            response.close()
             connection.close()
             raise
         # A connection is free only after the whole answer is read, and
-        # only while the server keeps it open.
-        if response.isclosed() and connection.sock is not None:
+        # only while the server keeps it open. An answer that is read to its
+        # length has no byte left, but can still be open.
+        whole = response.isclosed() or response.length == 0
+        response.close()
+        if whole and connection.sock is not None:
             self._put(origin, connection)
         else:
-            response.close()
             connection.close()
         if not ok:
             raise urllib.error.HTTPError(

@@ -461,8 +461,9 @@ that does not allow one gives an error that says so.
   the memory. One fetch holds at most 1 GB, as the server sends it and
   as its files expand, and one file at most 512 MB. One listing holds at
   most 5,000,000 files and folders, at most 2,048 folders one inside
-  another. The error names the limit that stopped the read. A listing
-  past a limit fails, and the index keeps what it has.
+  another. The body of one answer gets 30 minutes to arrive, which is
+  1 GB at 5 Mbit/s. The error names the limit that stopped the read. A
+  listing past a limit fails, and the index keeps what it has.
 
 A file in a tree cannot set `sources`, because a tree that names a server
 chooses where the credentials of the user go. Name trees in the user

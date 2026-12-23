@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from ish.adapters import _http
 from ish.adapters.file_source.git import _transport as transport
 from ish.adapters.file_source.git._limits import PACK_BYTES, TooLarge
 from ish.adapters.file_source.git._transport import HttpGit, git_credentials
@@ -39,6 +40,8 @@ class Server:
         answer = self.answers.pop(0)
         if isinstance(answer, Exception):
             raise answer
+        if len(answer) > limit:
+            raise _http.TooLarge(limit)
         return answer
 
 
@@ -74,8 +77,9 @@ class TestRequests:
         page = tmp_path / "page"
         page.write_bytes(b"content")
         request = urllib.request.Request(page.as_uri())
-        assert transport._open(request, 5, 100) == b"content"
-        assert transport._open(request, 5, 3) == b"con"
+        assert transport._open(request, 5, 7) == b"content"
+        with pytest.raises(_http.TooLarge):
+            transport._open(request, 5, 6)
 
 
 class TestAnAnswerPastItsLimit:
@@ -92,12 +96,21 @@ class TestAnAnswerPastItsLimit:
     def test_an_answer_at_the_limit_is_returned(self) -> None:
         assert HttpGit(URL, opener=Server(b"12345"))("info/refs", None, 5) == b"12345"
 
-    def test_the_opener_reads_one_byte_past_the_limit(self) -> None:
+    def test_the_answer_of_another_host_names_that_host(self) -> None:
+        made = HttpGit(URL, opener=Server(b"x" * (2**20 + 1)))
+        with pytest.raises(TooLarge) as caught:
+            made.send("https://media.example.com/o?token=secret", None, {}, 2**20)
+        assert str(caught.value) == (
+            "https://media.example.com sent an answer of more than 1 MB, the most "
+            "that ish reads of it"
+        )
+
+    def test_the_limit_of_a_request_reaches_the_opener(self) -> None:
         server = Server(refusal(401), b"answer", b"pack")
         made = HttpGit(URL, credentials=lambda url: ("u", "p"), opener=server)
         made("info/refs", None, 9)
         made("git-upload-pack", b"body")
-        assert server.limits == [10, 10, PACK_BYTES + 1]
+        assert server.limits == [9, 9, PACK_BYTES]
 
 
 class TestSignIn:

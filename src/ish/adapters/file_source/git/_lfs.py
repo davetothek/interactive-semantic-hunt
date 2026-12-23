@@ -23,8 +23,8 @@ _SPEC = b"version https://git-lfs.github.com/spec/v1\n"
 _OID = re.compile(rb"sha256:([0-9a-f]{64})")
 _SIZE = re.compile(rb"[0-9]+")
 
-# Send a request to an address with headers, and read at most a number
-# of bytes of the answer.
+# Send a request to an address with headers, and return its answer of at
+# most a number of bytes. Raise ``TooLarge`` for a longer one.
 Send = Callable[[str, bytes | None, Mapping[str, str], int], bytes]
 
 
@@ -70,14 +70,7 @@ def download(
     headers = {"Accept": MEDIA_TYPE, "Content-Type": MEDIA_TYPE}
     batch = f"{url if url.endswith('.git') else url + '.git'}/info/lfs/objects/batch"
     try:
-        # Read one byte past the limit, to find an answer that is too long
-        # without reading all of it.
-        text = send(batch, json.dumps(body).encode(), headers, limits.BATCH_BYTES + 1)
-        if len(text) > limits.BATCH_BYTES:
-            raise limits.TooLarge(
-                f"{shown} sent a batch answer of more than "
-                f"{limits.megabytes(limits.BATCH_BYTES)}, the most that ish reads of it"
-            )
+        text = send(batch, json.dumps(body).encode(), headers, limits.BATCH_BYTES)
         answer = json.loads(text)
     except FileSourceError as exc:
         return {}, {oid: str(exc) for oid, _size in pointers}
@@ -127,11 +120,10 @@ def _object(url: str, pointer: Pointer, entry: object, send: Send) -> bytes:
         for name, value in (header.items() if isinstance(header, dict) else ())
         if isinstance(name, str) and isinstance(value, str)
     }
-    # Read one byte past the size, to find an answer that is too long
-    # without reading all of it.
-    data = send(href, None, named, pointer.size + 1)
-    if len(data) > pointer.size:
-        raise FileSourceError(f"{url} sent an object longer than its pointer")
+    try:
+        data = send(href, None, named, pointer.size)
+    except limits.TooLarge:
+        raise FileSourceError(f"{url} sent an object longer than its pointer") from None
     if len(data) != pointer.size or hashlib.sha256(data).hexdigest() != pointer.oid:
         raise FileSourceError(
             f"{url} sent an object that does not agree with its pointer"
