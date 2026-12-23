@@ -505,7 +505,8 @@ class Expander:
 
         A file whose version is unknown keeps the lines read first. For
         an expansion that notes files, note a file that is not kept and
-        not fetched, and return None.
+        not fetched, and return None. Raise ``_PastBudget`` for a file
+        that holds more text than one expansion may bring in.
         """
         try:
             stamp = self.reader.version(file)
@@ -520,10 +521,19 @@ class Expander:
             return None
         try:
             raw = self.reader.read_bytes(file)
-            lines = split_lines(decode(raw, self.encodings))
+            # UTF-8 takes at most four bytes a character, so a larger file holds
+            # too many characters. Refuse it before the decoder makes them.
+            if len(raw) > 4 * MAX_TEXT_CHARS:
+                raise _PastBudget
+            text = decode(raw, self.encodings)
         except (OSError, UnicodeDecodeError):
             context.missing.add(file)
             return None
+        # A list of short lines takes many times the memory of their text,
+        # so judge the text before it is split.
+        if len(text) > MAX_TEXT_CHARS or text.count("\n") > MAX_STEPS:
+            raise _PastBudget
+        lines = split_lines(text)
         kept = _File(stamp, lines, _definitions(lines), *_tags(lines))
         self._files[file] = kept
         return kept

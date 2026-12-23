@@ -127,6 +127,8 @@ The `add-language` skill walks through it.
   one warning, because the document can be good and its include bad. Keep
   the budget at about ten times what the largest real document spends,
   because many documents can include the same bad file.
+- Judge the text of an included file against the budget before you split
+  it into lines.
 - The work for a section grows with the section, not with the file. Do not
   copy or search the lines, the tables, or the headings of the whole file
   for each one.

@@ -655,6 +655,37 @@ class TestAnExpansionHasABudget:
         reader = self._reader(d="include::p.adoc[]\n" * 9, p=rows)
         assert self._expand(reader) == [rows] * 4 + ["include::p.adoc[]\n"] * 5
 
+    @pytest.mark.parametrize(
+        ("bound", "most", "part", "decoded"),
+        [
+            ("MAX_TEXT_CHARS", 1_000, "x" * 4_001, False),
+            ("MAX_TEXT_CHARS", 1_000, "x" * 1_001, True),
+            ("MAX_STEPS", 1_000, "\n" * 1_001, True),
+        ],
+        ids=["bytes", "characters", "lines"],
+    )
+    def test_a_file_past_the_budget_is_never_split(
+        self, monkeypatch, caplog, bound: str, most: int, part: str, decoded: bool
+    ) -> None:
+        """60 MB of empty lines take 3.8 GB as a list of lines."""
+        monkeypatch.setattr(_includes, bound, most)
+        texts: list[str] = []
+
+        def decode(raw: bytes, encodings: Sequence[str]) -> str:
+            texts.append(raw.decode())
+            return texts[-1]
+
+        def split_lines(text: str) -> list[str]:
+            raise AssertionError("The text was split")
+
+        monkeypatch.setattr(_includes, "decode", decode)
+        monkeypatch.setattr(_includes, "split_lines", split_lines)
+        reader = self._reader(d="include::p.adoc[lines=1]\ntext\n", p=part)
+        with caplog.at_level(logging.WARNING, logger=self.WARNING):
+            assert self._expand(reader) == lines_of(reader, "d.adoc")
+        assert "1 of its includes stay as written" in caplog.text
+        assert texts == [part] * decoded
+
     def test_one_tag_of_a_large_file_costs_its_own_lines(self, monkeypatch) -> None:
         """A specification takes hundreds of tags from one file of registers."""
         monkeypatch.setattr(_includes, "MAX_STEPS", 100 * 2 * _includes.INCLUDE_STEPS)

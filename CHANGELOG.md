@@ -334,6 +334,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   for seconds. Past a bound ten times above the largest real document, the
   rest of the file keeps its includes as written, and a warning names the
   file.
+- An AsciiDoc file that includes a file of millions of short lines no
+  longer takes gigabytes of memory. The include stays as written.
 - An AsciiDoc file with thousands of large includes parses in seconds.
 - A file whose tables and included parts are more than ten times
   `max_chunks` is indexed as one chunk, and the run says so.

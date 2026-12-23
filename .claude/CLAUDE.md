@@ -464,6 +464,10 @@ something broke. This is that record, so a rule is never argued from taste.
   include that fans out took a run 20.57 s, and with 1.5 Mi steps 2.03 s.
   The slowest file built to spend that budget takes 1.6 s. Hence
   `_Budget`, at about ten times the largest real document.
+- An AsciiDoc file of 37 bytes that includes 60 MB of empty lines took
+  6.25 s and 3,817 MB, because the list of lines was made before the
+  budget judged it. With the length and the line ends of the text judged
+  first: 0.09 s and 145 MB, and the same 2 chunks.
 - `max_chunks` does not count a `table` chunk, so an AsciiDoc file of 420
   KB that includes one part of 930 bytes 20,000 times gave 10,847 chunks
   within its budget. The most tables of a public file are 40, in a Word
