@@ -123,6 +123,46 @@ class TestAPath:
             parse_sources(["hwe=https://x/a.git", "hwe/local=/srv/a"])
 
 
+class TestAnErrorShowsNoPassword:
+    """An error quoted the entry as the configuration has it."""
+
+    @pytest.mark.parametrize(
+        ("entry", "shown"),
+        [
+            ("my fw=https://me:hunter2@x/fw.git", "my fw=https://x/fw.git"),
+            ("=https://me:hunter2@x/fw.git", "=https://x/fw.git"),
+            ("https://me:hunter2@x/fw.git", "https://x/fw.git"),
+            ("https://me:hunter2,a@x/fw.git=main", "https://x/fw.git=main"),
+            ("https://me:hunter2=a@x/fw.git", "https://x/fw.git"),
+            ("https://x/fw.git?token=hunter2", "https://x/fw.git"),
+            ("fw:https://me:hunter2@x/fw.git", "fw:https://x/fw.git"),
+            ("a b=https://x/a.git=main=https://x/{path}?t=hunter2", "a b=https://x/"),
+        ],
+    )
+    def test_an_entry_with_no_usable_name(self, entry: str, shown: str) -> None:
+        with pytest.raises(ValueError, match="no usable name") as caught:
+            parse_sources([entry])
+        assert "hunter2" not in str(caught.value)
+        assert shown in str(caught.value)
+
+    @pytest.mark.parametrize(
+        ("entry", "reason"),
+        [
+            ("fw=me:hunter2@x/fw.git", "no URL with a scheme"),
+            ("fw=https:/me:hunter2@x/fw.git", "no URL with a scheme"),
+            ("fw=me:hunter2=a@x/fw.git", "no URL with a scheme"),
+            ("fw:me:hunter2@x/fw.git", "not one word"),
+            ("fw:me:hunter2,b@x/fw.git", "not one word"),
+            ("me:hunter2@x/fw.git", "not one word"),
+        ],
+    )
+    def test_a_value_that_reads_as_no_url(self, entry: str, reason: str) -> None:
+        with pytest.raises(ValueError, match=reason) as caught:
+            parse_sources([entry])
+        assert "hunter2" not in str(caught.value)
+        assert repr(entry.partition("=")[0].partition(":")[0]) in str(caught.value)
+
+
 class TestLabels:
     """Verify the labels an entry gives after its name."""
 

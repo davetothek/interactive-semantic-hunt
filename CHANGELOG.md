@@ -213,7 +213,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   has it, with a password that a person wrote in the URL. An agent reads
   that list. It now has no user part and no query. A traceback in a debug
   log also showed that password, or the raw words of a server, and now
-  shows neither.
+  shows neither. The error for an entry of `sources` that ish cannot read
+  shows no password either.
 
 ### Fixed
 
