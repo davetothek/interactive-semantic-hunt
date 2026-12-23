@@ -1503,6 +1503,29 @@ async def _system_folder(start: Path) -> Path | None:
     return Path(chosen[0]) if chosen else None
 
 
+# The variable that keeps the working directory out of the path of Python.
+SAFE_PATH = "PYTHONSAFEPATH"
+
+
+def _guard_children() -> Callable[[], None]:
+    """Let no Python child process run a module of the working directory.
+
+    NiceGUI starts the process of the window, and multiprocessing its
+    resource tracker, with ``python -c``. That looks for each module in
+    the working directory first, which is often the tree. Return a
+    function that ends the guard, so a terminal or an editor that the
+    window opens does not inherit it.
+    """
+    if os.environ.get(SAFE_PATH):
+        return lambda: None
+    os.environ[SAFE_PATH] = "1"
+
+    def end() -> None:
+        os.environ.pop(SAFE_PATH, None)
+
+    return end
+
+
 def run(session: Any, *, config_path: Path, native: bool) -> None:
     """Show the window of *session* until the person closes it.
 
@@ -1525,15 +1548,21 @@ def run(session: Any, *, config_path: Path, native: bool) -> None:
         desktop_dark=theme.desktop_prefers_dark(),
         native=native,
     )
-    ui.run(
-        window.build,
-        title=f"ish — {session.path.name}",
-        favicon=ICON,
-        dark=theme.dark_of(window.mode, window.desktop_dark),
-        native=native,
-        host="127.0.0.1",
-        port=natively.find_open_port(),
-        reload=False,
-        show_welcome_message=False,
-        window_size=(1280, 800) if native else None,
-    )
+    # NiceGUI starts its processes before it calls a startup hook.
+    end_guard = _guard_children()
+    served.on_startup(end_guard)
+    try:
+        ui.run(
+            window.build,
+            title=f"ish — {session.path.name}",
+            favicon=ICON,
+            dark=theme.dark_of(window.mode, window.desktop_dark),
+            native=native,
+            host="127.0.0.1",
+            port=natively.find_open_port(),
+            reload=False,
+            show_welcome_message=False,
+            window_size=(1280, 800) if native else None,
+        )
+    finally:
+        end_guard()

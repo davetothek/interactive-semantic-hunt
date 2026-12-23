@@ -1325,7 +1325,8 @@ field. On macOS, `cmd+k` opens it, and `ctrl+k` keeps its own work in
 a text field. See [the command palette](#the-command-palette).
 
 The window opens a result in the default application of the system, at
-no line. Set `editor` to open it with a command of your own. ish fills
+no line. Set `editor` in the user config file to open it with a command
+of your own. A config file in a tree cannot set it. ish fills
 in `{file}` and `{line}`. The chat, `/open N`, and `o N` after an answer
 use the same setting, and run its command in the terminal:
 
@@ -1710,7 +1711,7 @@ shows a button with the new version, the picker shows a notice, and
 `ish doctor` and `ish --version` name it. A search and a tool call of
 an agent never wait for the answer. A network with no way to PyPI gives
 no notice and no error. Turn the question off with
-`check_updates = false`.
+`check_updates = false` in `~/.config/ish/config.toml`.
 
 `ish update` asks PyPI at once, and installs the newest ish with the
 tool that installed this one. It shows the command before it runs it:

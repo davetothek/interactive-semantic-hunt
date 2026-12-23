@@ -77,6 +77,7 @@ from ish.settings import (
     LDAP_PASSWORD_ENV_VAR,
     LDAP_PASSWORD_FILE_ENV_VAR,
     MCP_TOKEN_ENV_VAR,
+    ModelOfATree,
     Settings,
     config_names,
     include_root,
@@ -405,7 +406,11 @@ def chunking_stamp(settings: Settings) -> str:
 
 
 def build_embedder(settings: Settings) -> Embedder:
-    """Construct the selected embedding backend."""
+    """Construct the selected embedding backend.
+
+    A model has to be on the machine already when only a file of a tree
+    names it or its backend, so a tree does not choose what ish downloads.
+    """
     try:
         backend = EMBEDDERS[settings.embedder]
     except KeyError:
@@ -414,11 +419,13 @@ def build_embedder(settings: Settings) -> Embedder:
             f"Unknown embedder {settings.embedder!r}. Valid backends: {valid}"
         ) from None
 
+    of_a_tree = isinstance(settings.model, ModelOfATree)
     return backend.from_option(
         settings.model,
         context_tokens=context_window(settings),
         pull=settings.ollama_pull,
         runtime=runtime_dir(),
+        **({"local_only": True} if of_a_tree else {}),
     )
 
 
@@ -526,8 +533,8 @@ def login_file() -> Path:
     """Return the file where a server keeps the logins it gave.
 
     Keep it in the data directory of the user that runs the server. A
-    `cache_dir` that a config file sets moves the indexes and never the
-    logins, so no file in a tree decides where they are read from.
+    `cache_dir` that the user sets moves the indexes and never the
+    logins.
     """
     return data_dir() / LOGIN_FILE
 
@@ -1294,6 +1301,9 @@ def refresh_indexes(
         )
         if files.mount_of(tree) is None:
             return build_search(per_tree, tree, identity=identity, create=create)
+        from ish.adapters.vector_store.sqlite import make_directory
+
+        make_directory(index_dir(per_tree))
         tree.mkdir(parents=True, exist_ok=True)
         return build_search(per_tree, tree, files=files, create=create)
 

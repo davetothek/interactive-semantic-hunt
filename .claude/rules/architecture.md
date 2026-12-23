@@ -18,6 +18,8 @@ interfaces → application → domain
   implement.
 - `src/ish/bootstrap.py` is the only module that imports both application
   code and a concrete adapter. Nothing outside it constructs an adapter.
+- A program that ish starts by its name goes through `run()` or `started()`
+  of `src/ish/programs.py`. Adapters and interfaces may import that module.
 - Python `ast` is used only in the Python parser adapter.
 - Terminal and argument handling belong only in the CLI interface. Window
   handling belongs only in the GUI interface.

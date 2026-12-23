@@ -2,12 +2,9 @@
 
 Every command-line option is also a key in the config file, under the same
 name. The one exception is `--config` itself: a file cannot name where to
-find itself. A config file in a tree cannot set `remote`, the server of `ish
-remote`, because a tree you cloned would choose where your token goes. It
-also cannot set `prompt_dir`, `answer_notes`, or `rerank_notes`, because
-a tree you cloned would choose what the model is told. Set them in the
-user config file, `~/.config/ish/config.toml`, or in a file you name with
-`--config`. `ish --help-all` lists every option, grouped as the help shows
+find itself. A file in a tree cannot set every option either. See
+[what a file in a tree cannot set](#what-a-file-in-a-tree-cannot-set).
+`ish --help-all` lists every option, grouped as the help shows
 them. Put project settings in `.ish/config.toml` at the root
 of your repository:
 
@@ -44,6 +41,59 @@ that belongs in the index with `unignore`, anchored at the root like
 ```toml
 unignore = ["vendor_spec/"]   # a checkout of another system, hidden from git
 ```
+
+ish lets git fetch nothing, because the config of a repository can name
+the program that fetches. A sparse partial clone can lack a `.gitignore`,
+and git then cannot apply its rules. A damaged index or a listing that
+takes too long has the same effect. ish warns once for the checkout and
+also indexes the files that git ignores. If you trust the repository, run
+`git status` in it. It shows what is wrong, and it fetches what a partial
+clone lacks.
+
+## What a file in a tree cannot set
+
+You may run ish in a tree that you cloned and do not trust. So a config
+file in a tree cannot set an option that runs a program, deletes what is
+stored, or chooses where a text or a secret of yours goes. An option
+that concerns your machine, and not the one tree, is yours too:
+
+| option | what the tree would choose |
+|---|---|
+| `editor`, `claude_command` | the program that ish starts |
+| `forget`, `sweep`, `refresh`, `reindex` | to delete an index, or to embed it again, on a plain query |
+| `remote`, `sources`, `source_include`, `source_exclude`, `source_about` | the server that gets your token or your credentials, and what ish reads from it |
+| `prompt_dir`, `answer_notes`, `rerank_notes` | what the model is told |
+| `language_model`, `allowed_language_models`, `answer_model`, `rerank_model`, `check_model`, `claude_fallback_model` | the model that gets the text of the tree |
+| `answer_tools` | to let the model read the files of the tree |
+| `cache_dir` | the stored index that a search and an answer read |
+| `ask_trace` | the file that gets the text of each prompt |
+| `auth`, `login_days`, `trusted_proxy`, each `ldap_*` option | how a server signs its users in |
+| `serve_trees` | which folders `ish serve` reads and keeps an index of |
+| `ollama_pull`, `check_updates`, `plugins` | whether ish pulls a model, asks PyPI for a newer version, and loads your parsers |
+
+ish ignores such an option, and prints one warning that names the file and
+the options. Set them in the user config file, `~/.config/ish/config.toml`,
+in a file you name with `--config`, in an `ISH_*` variable, or on the
+command line.
+
+A tree may set `link_base` only to an `http` or `https` address, because
+you open the links of an answer. ish ignores any other scheme with a
+warning.
+
+A tree can set every other option. These five do more than describe the
+tree:
+
+- `keep_chats` decides whether ish keeps your chats about the tree on
+  this machine. It can turn on what you turned off.
+- `mcp_source` decides whether a tool of `ish mcp` reads the tree or the
+  server when a call does not say. The server is the one that you name
+  in `remote`.
+- `about` puts a sentence of the tree in what an agent reads.
+- `grepable` puts the `holds` texts of the tree in what an agent and the
+  answering model read. It also keeps the paths out of the index.
+- `pdf_parser` can choose `docling`, which downloads its own models on
+  the first conversion. It does so only when you installed the `pdf`
+  extra.
 
 ## Keep generated code out
 
@@ -396,7 +446,9 @@ that does not allow one gives an error that says so.
   for the credential git keeps for the URL. A credential helper, a
   store, or a keychain that `git` already uses serves ish too. ish runs
   it with no prompt, so a missing credential fails at once. Save one
-  with `git` first, such as with a clone over HTTP.
+  with `git` first, such as with a clone over HTTP. git then reads the
+  config of the user and of the system, and never the config of the
+  repository that ish runs in.
 - ish reads a file that the repository keeps in Git LFS through the LFS
   batch API of the server, with the same credential. It does not read
   an object larger than 512 MB, the size of the cache of fetched files.
@@ -513,7 +565,12 @@ defaults
   the new directory does not exist. An earlier release kept its files
   there, so you lose no config and no index. Move the folder to start
   using the new place.
-- `cache_dir` moves the indexes and never the logins.
+- `cache_dir` moves the indexes and never the logins. A config file in
+  a tree cannot set it.
+- On Linux and macOS, only you can read an index. ish makes its files
+  with mode 0600, and a new directory with mode 0700. The next run that
+  writes to an index of an earlier release sets the mode of its files.
+  ish never changes the mode of a directory that is there.
 - On Windows, ish cannot check who may read the file of login tokens.
   It sits in your profile, which only you can read.
 
@@ -627,15 +684,42 @@ does, and embeds only the text it has never seen.
 The Ollama daemon serves only the models that it has pulled. When it does
 not have the embedding model, ish pulls it. The first search or index run
 waits for the pull, and a model of a few hundred MB can take minutes.
-To stop ish and get the command to run instead:
+To stop ish and get the command to run instead, write this in
+`~/.config/ish/config.toml`:
 
 ```toml
 ollama_pull = false
 ```
 
-ish pulls on the daemon that `OLLAMA_HOST`
-names, which can be another machine. The `llama.cpp` and `st` backends
-download their models themselves, so the option does not apply to them.
+ish does not pull a model that only a config file in a tree names. The
+name of a model can hold the host that it comes from, and you may not
+trust the tree. The error then gives the command, so you decide:
+
+```sh
+ollama pull NAME
+```
+
+To let ish pull that model, set `model` in your user config file, in
+`ISH_MODEL`, or with `--model`. `ish setup` offers a pull only when
+ish may pull the model.
+
+One name is another model for another backend. So when only a config file
+in the tree chooses the backend, with `embedder`, ish also treats a model
+that you name as one of the tree. Then set `embedder` in the same way as
+`model`. When you name no model, the backend takes its default model.
+
+ish pulls on the daemon that `OLLAMA_HOST` names, which can be another
+machine. The `llama.cpp` and `st` backends download their models
+themselves, so the option does not apply to them. They too download no
+model that only a config file in a tree names. They load it when it is on
+this machine already. If it is not, the error gives the command that
+downloads it.
+
+The `st` backend can also load a model from a folder. Loading it can run
+code that the folder holds, so ish loads one only when you name it, and
+write it as a path: `./NAME`, `../NAME`, `~/NAME`, or a full path. When
+the working directory holds a folder with the name of a Hugging Face
+model, ish stops with an error, because the folder can come from the tree.
 
 ## Find one sentence of a long section
 
@@ -675,8 +759,8 @@ or off reads every file again, and embeds only the windows.
 ## Answer questions
 
 `ish ask` and the `ask` MCP tool send the text of the chunks a search
-finds to a language model. Nothing is sent until the configuration names a
-backend and allows it:
+finds to a language model. Nothing is sent until your user config file
+names a backend and allows it:
 
 ```toml
 language_model = "anthropic"
@@ -688,11 +772,17 @@ allowed_language_models = ["anthropic"]
 never built, even when `language_model` names it. There is no default
 backend and no fallback: when the backend fails, the answer fails.
 
+The gate is yours alone. A config file in a tree cannot set
+`language_model`, `allowed_language_models`, or an option that names a
+model that answers, reranks, or checks. So no tree that you cloned
+chooses who gets the text. Set them in `~/.config/ish/config.toml`.
+
 The `anthropic` and `ollama` backends need `answer_model`. The `claude-cli`
 backend runs `sonnet` when `answer_model` is empty. claude resolves that
 alias to its newest Sonnet, so the model changes when a new one is
-released. Set a full ID, such as `claude-sonnet-5-5`, to keep one model. No call can change
-these three options, because they decide where the text of a document goes.
+released. Set a full ID, such as `claude-sonnet-5-5`, to keep one model.
+No call can change these three options either, because they decide where
+the text of a document goes.
 
 | Backend | Where the text goes | Citations | Use it for |
 |---|---|---|---|
@@ -952,7 +1042,8 @@ uv run python scripts/replay_call.py trace/q07/005-check.json \
 `link_base = "https://docs.example.com/tree"`, a chunk at lines 120 to 164
 of `spec/a.adoc` under the tree links to
 `https://docs.example.com/tree/spec/a.adoc#L120-164`. Without it, a link is
-a `file://` URI.
+a `file://` URI. In a config file of a tree, the base must start with
+`http://` or `https://`. Your user config file takes any scheme.
 
 ## Name one config file
 

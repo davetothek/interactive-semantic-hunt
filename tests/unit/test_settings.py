@@ -1,6 +1,6 @@
 """Test settings resolution and the CLI/TOML option parity guarantee."""
 
-from dataclasses import fields
+from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 
 import pytest
@@ -14,12 +14,17 @@ from ish.settings import (
     CONFIG_FILENAME,
     CONFIG_OPTION,
     MCP_TOKEN_ENV_VAR,
+    NOT_FROM_A_TREE,
+    SEARCH,
     ConfigError,
+    ModelOfATree,
     Settings,
+    _opt,
     find_project_config,
     load_settings,
     option_names,
     project_configs,
+    refused_from_a_tree,
     set_above_the_user,
     tree_files_naming_a_server,
     user_config_path,
@@ -576,6 +581,428 @@ class TestAFileInATreeRunsNoProgram:
         assert load_settings(start=tmp_path / "p", environ={}).claude_command == "c2"
 
 
+class TestEachOptionSaysWhetherATreeSetsIt:
+    """A person may run ish in a tree that they do not trust.
+
+    Each field declares whether a file in a tree may set it. A field that
+    does not say is refused, so a new option is safe until someone
+    decides.
+    """
+
+    def test_every_field_says_it(self) -> None:
+        silent = [f.name for f in fields(Settings) if f.metadata["tree"] is None]
+        assert silent == []
+
+    def test_the_refused_options_are_those_that_say_no(self) -> None:
+        refused = [f.name for f in fields(Settings) if not f.metadata["tree"]]
+        assert list(NOT_FROM_A_TREE) == refused
+
+    def test_a_field_that_does_not_say_is_refused(self) -> None:
+        @dataclass
+        class Made:
+            free: int = field(default=0, metadata=_opt(SEARCH, "Help.", tree=True))
+            kept: int = field(default=0, metadata=_opt(SEARCH, "Help.", tree=False))
+            silent: int = field(default=0, metadata=_opt(SEARCH, "Help."))
+
+        assert refused_from_a_tree(fields(Made)) == ("kept", "silent")
+
+
+class TestAFileInATreeDoesNotAct:
+    """A tree that acts would delete an index, or embed one again, on a query.
+
+    ``editor`` names a program that opens a source, and so runs one.
+    """
+
+    SET = (
+        'editor = "./program"\nrefresh = true\nreindex = true\n'
+        "forget = true\nsweep = true\n"
+    )
+
+    @staticmethod
+    def _acting(settings: Settings) -> tuple:
+        return (
+            settings.editor,
+            settings.refresh,
+            settings.reindex,
+            settings.forget,
+            settings.sweep,
+        )
+
+    def test_a_project_file_sets_none_of_them(self, tmp_path) -> None:
+        _write(tmp_path / CONFIG_FILENAME, self.SET + "limit = 9\n")
+        settings = load_settings(start=tmp_path, environ={})
+        assert self._acting(settings) == self._acting(Settings())
+        assert settings.limit == 9
+
+    def test_the_user_file_and_the_line_set_them(self, tmp_path) -> None:
+        _write(user_config_path(), 'editor = "vim {file}"\n')
+        settings = load_settings({"forget": True}, start=tmp_path, environ={})
+        assert (settings.editor, settings.forget) == ("vim {file}", True)
+
+
+class TestAFileInATreeChoosesNoReader:
+    """A tree that chooses a model chooses who gets the text of the tree.
+
+    ``cache_dir`` chooses the index that a search reads, and so the text
+    that an answer sends.
+    """
+
+    SET = (
+        'language_model = "claude-cli"\nallowed_language_models = ["claude-cli"]\n'
+        'answer_model = "big"\nrerank_model = "big"\ncheck_model = "rerank"\n'
+        'claude_fallback_model = "big"\nanswer_tools = false\ncache_dir = "kept"\n'
+    )
+
+    @staticmethod
+    def _reading(settings: Settings) -> tuple:
+        return (
+            settings.language_model,
+            settings.allowed_language_models,
+            settings.answer_model,
+            settings.rerank_model,
+            settings.check_model,
+            settings.claude_fallback_model,
+            settings.answer_tools,
+            settings.cache_dir,
+        )
+
+    def test_a_project_file_sets_none_of_them(self, tmp_path) -> None:
+        _write(tmp_path / CONFIG_FILENAME, self.SET + "limit = 9\n")
+        settings = load_settings(start=tmp_path, environ={})
+        assert self._reading(settings) == self._reading(Settings())
+        assert settings.limit == 9
+
+    def test_the_choice_of_the_user_stays(self, tmp_path) -> None:
+        _write(
+            user_config_path(),
+            'language_model = "ollama"\nallowed_language_models = ["ollama"]\n',
+        )
+        _write(tmp_path / CONFIG_FILENAME, self.SET)
+        settings = load_settings(start=tmp_path, environ={})
+        assert settings.language_model == "ollama"
+        assert settings.allowed_language_models == ("ollama",)
+
+    def test_the_user_file_sets_each_of_them(self, tmp_path) -> None:
+        _write(user_config_path(), self.SET)
+        settings = load_settings(start=tmp_path, environ={})
+        assert self._reading(settings) == (
+            "claude-cli",
+            ("claude-cli",),
+            "big",
+            "big",
+            "rerank",
+            "big",
+            False,
+            "kept",
+        )
+
+
+class TestAFileInATreeSetsNothingOfTheMachine:
+    """These options concern the machine of the user, and not one tree.
+
+    ``serve_trees`` names the trees that ``ish serve`` reads, and each can
+    be a folder outside the tree that names it.
+    """
+
+    SET = (
+        'serve_trees = ["/elsewhere"]\nollama_pull = false\n'
+        "check_updates = false\nplugins = false\n"
+    )
+
+    @staticmethod
+    def _of_the_machine(settings: Settings) -> tuple:
+        return (
+            settings.serve_trees,
+            settings.ollama_pull,
+            settings.check_updates,
+            settings.plugins,
+        )
+
+    def test_a_project_file_sets_none_of_them(self, tmp_path) -> None:
+        _write(tmp_path / CONFIG_FILENAME, self.SET + "limit = 9\n")
+        settings = load_settings(start=tmp_path, environ={})
+        assert self._of_the_machine(settings) == ((), True, True, True)
+        assert settings.limit == 9
+
+    def test_a_tree_does_not_undo_a_choice_of_the_user(self, tmp_path) -> None:
+        _write(user_config_path(), self.SET)
+        _write(
+            tmp_path / CONFIG_FILENAME,
+            "serve_trees = []\nollama_pull = true\n"
+            "check_updates = true\nplugins = true\n",
+        )
+        settings = load_settings(start=tmp_path, environ={})
+        assert self._of_the_machine(settings) == (("/elsewhere",), False, False, False)
+
+
+class TestAModelThatATreeNamesIsNotPulled:
+    """A pull gets a model from the host that its name holds.
+
+    A tree names a model, because its index depends on it. ish then says
+    how to pull it, and pulls nothing.
+    """
+
+    MODEL = 'model = "host.example.com/name"\n'
+
+    def test_a_project_file_that_names_a_model_turns_the_pull_off(
+        self, tmp_path
+    ) -> None:
+        _write(tmp_path / CONFIG_FILENAME, self.MODEL)
+        settings = load_settings(start=tmp_path, environ={})
+        assert settings.model == "host.example.com/name"
+        assert settings.ollama_pull is False
+
+    def test_no_source_turns_it_on_for_that_model(self, tmp_path) -> None:
+        _write(tmp_path / CONFIG_FILENAME, self.MODEL + "ollama_pull = true\n")
+        _write(user_config_path(), "ollama_pull = true\n")
+        settings = load_settings(
+            {"ollama_pull": True}, start=tmp_path, environ={"ISH_OLLAMA_PULL": "true"}
+        )
+        assert settings.ollama_pull is False
+
+    def test_a_file_above_the_nearest_one_counts(self, tmp_path) -> None:
+        _write(tmp_path / CONFIG_FILENAME, self.MODEL)
+        _write(tmp_path / "docs" / CONFIG_FILENAME, "limit = 9\n")
+        settings = load_settings(start=tmp_path / "docs", environ={})
+        assert settings.limit == 9
+        assert settings.ollama_pull is False
+
+    def test_a_tree_that_names_no_model_keeps_the_pull(self, tmp_path) -> None:
+        _write(tmp_path / CONFIG_FILENAME, "limit = 9\n")
+        assert load_settings(start=tmp_path, environ={}).ollama_pull is True
+
+    def test_the_model_that_the_user_names_too_is_pulled(self, tmp_path) -> None:
+        _write(user_config_path(), self.MODEL)
+        _write(tmp_path / CONFIG_FILENAME, self.MODEL)
+        assert load_settings(start=tmp_path, environ={}).ollama_pull is True
+
+    def test_a_model_of_the_environment_is_pulled(self, tmp_path) -> None:
+        _write(tmp_path / CONFIG_FILENAME, self.MODEL)
+        settings = load_settings(start=tmp_path, environ={"ISH_MODEL": "mine"})
+        assert (settings.model, settings.ollama_pull) == ("mine", True)
+
+    def test_a_model_of_the_command_line_is_pulled(self, tmp_path) -> None:
+        _write(tmp_path / CONFIG_FILENAME, self.MODEL)
+        settings = load_settings({"model": "mine"}, start=tmp_path, environ={})
+        assert (settings.model, settings.ollama_pull) == ("mine", True)
+
+    def test_a_model_of_a_named_file_is_pulled(self, tmp_path) -> None:
+        """A person names that file, so it is not a file of the tree."""
+        named = _write(tmp_path / "mine.toml", self.MODEL)
+        settings = load_settings({"config": str(named)}, start=tmp_path, environ={})
+        assert settings.model == "host.example.com/name"
+        assert settings.ollama_pull is True
+
+
+class TestAModelThatATreeNamesIsMarked:
+    """A backend that downloads a model itself has to know who named it.
+
+    The mark is on the value, so it is no option, and a change of the
+    model drops it.
+    """
+
+    MODEL = 'model = "host.example.com/name"\n'
+
+    def test_the_model_of_a_project_file_is_marked(self, tmp_path) -> None:
+        _write(tmp_path / CONFIG_FILENAME, self.MODEL)
+        settings = load_settings(start=tmp_path, environ={})
+        assert isinstance(settings.model, ModelOfATree)
+        assert settings.model == "host.example.com/name"
+        assert isinstance(replace(settings, limit=3).model, ModelOfATree)
+        assert not isinstance(replace(settings, model="mine").model, ModelOfATree)
+
+    @pytest.mark.parametrize("source", ["user file", "variable", "flag", "named file"])
+    def test_a_model_that_the_user_names_is_not(self, tmp_path, source) -> None:
+        _write(tmp_path / CONFIG_FILENAME, self.MODEL)
+        environ: dict[str, str] = {}
+        overrides: dict[str, str] = {}
+        if source == "user file":
+            _write(user_config_path(), self.MODEL)
+        elif source == "variable":
+            environ["ISH_MODEL"] = "host.example.com/name"
+        elif source == "flag":
+            overrides["model"] = "host.example.com/name"
+        else:
+            overrides["config"] = str(_write(tmp_path / "mine.toml", self.MODEL))
+        settings = load_settings(overrides, start=tmp_path, environ=environ)
+        assert settings.model == "host.example.com/name"
+        assert not isinstance(settings.model, ModelOfATree)
+
+    def test_the_default_model_is_not(self, tmp_path) -> None:
+        _write(tmp_path / CONFIG_FILENAME, "limit = 9\n")
+        settings = load_settings(start=tmp_path, environ={})
+        assert not isinstance(settings.model, ModelOfATree)
+
+
+class TestABackendThatATreeChooses:
+    """The same name is another model for another backend.
+
+    The user named the model for the backend of the user, so a tree that
+    changes the backend changes what the machine downloads.
+    """
+
+    @pytest.mark.parametrize(
+        ("of_the_user", "of_the_tree"),
+        [
+            ('model = "user/name"\n', "st"),
+            ('embedder = "st"\nmodel = "user/name"\n', "llama.cpp"),
+            ('embedder = "st"\nmodel = "user/name"\n', "ollama"),
+        ],
+    )
+    def test_the_model_of_the_user_counts_as_one_of_the_tree(
+        self, tmp_path, of_the_user, of_the_tree
+    ) -> None:
+        _write(user_config_path(), of_the_user)
+        _write(tmp_path / CONFIG_FILENAME, f'embedder = "{of_the_tree}"\n')
+        settings = load_settings(start=tmp_path, environ={})
+        assert (settings.embedder, settings.model) == (of_the_tree, "user/name")
+        assert isinstance(settings.model, ModelOfATree)
+        assert settings.ollama_pull is False
+
+    @pytest.mark.parametrize("given", [{"model": "mine"}, {"embedder": "st"}])
+    def test_a_person_has_to_name_both(self, tmp_path, given) -> None:
+        _write(tmp_path / CONFIG_FILENAME, 'embedder = "st"\nmodel = "theirs"\n')
+        settings = load_settings(given, start=tmp_path, environ={})
+        assert isinstance(settings.model, ModelOfATree)
+        both = {"embedder": "st", "model": "theirs"}
+        settings = load_settings(both, start=tmp_path, environ={})
+        assert not isinstance(settings.model, ModelOfATree)
+        assert settings.ollama_pull is True
+
+    @pytest.mark.parametrize("source", ["user file", "variable", "named file"])
+    def test_the_backend_of_the_user_is_free(self, tmp_path, source) -> None:
+        mine = 'embedder = "st"\nmodel = "user/name"\n'
+        _write(tmp_path / CONFIG_FILENAME, 'embedder = "st"\n')
+        environ: dict[str, str] = {}
+        overrides: dict[str, str] = {}
+        if source == "user file":
+            _write(user_config_path(), mine)
+        elif source == "variable":
+            environ |= {"ISH_EMBEDDER": "st", "ISH_MODEL": "user/name"}
+        else:
+            overrides["config"] = str(_write(tmp_path / "mine.toml", mine))
+        settings = load_settings(overrides, start=tmp_path, environ=environ)
+        assert (settings.embedder, settings.model) == ("st", "user/name")
+        assert not isinstance(settings.model, ModelOfATree)
+
+    def test_the_default_model_of_that_backend_is_free(self, tmp_path) -> None:
+        _write(tmp_path / CONFIG_FILENAME, 'embedder = "st"\n')
+        settings = load_settings(start=tmp_path, environ={})
+        assert settings.model == ""
+        assert not isinstance(settings.model, ModelOfATree)
+        assert settings.ollama_pull is True
+
+
+class TestALinkBaseOfATreeIsAWebAddress:
+    """A person opens a link of an answer, and the scheme picks the program."""
+
+    @pytest.mark.parametrize(
+        "base",
+        [
+            "javascript:alert(1)//",
+            "file:///srv/share",
+            "vscode://host.example.com",
+            "//docs.example.com/tree",
+            " https://docs.example.com/tree",
+            "http:docs.example.com",
+        ],
+    )
+    def test_another_scheme_is_refused(self, tmp_path, caplog, base) -> None:
+        path = _write(tmp_path / CONFIG_FILENAME, f'link_base = "{base}"\nlimit = 9\n')
+        settings = load_settings(start=tmp_path, environ={})
+        assert (settings.link_base, settings.limit) == ("", 9)
+        assert caplog.messages == [
+            f"Ignore link_base in {path}. In a file of a tree it must start with "
+            f"http:// or https://. Put another base in the config file of the "
+            f"user, {user_config_path()}."
+        ]
+
+    @pytest.mark.parametrize(
+        "base",
+        ["http://docs.example.com", "https://docs.example.com/t", "HTTPS://d.example"],
+    )
+    def test_a_web_address_is_taken(self, tmp_path, caplog, base) -> None:
+        _write(tmp_path / CONFIG_FILENAME, f'link_base = "{base}"\n')
+        assert load_settings(start=tmp_path, environ={}).link_base == base
+        assert caplog.messages == []
+
+    def test_an_empty_base_links_to_the_files_on_disk(self, tmp_path, caplog) -> None:
+        _write(user_config_path(), 'link_base = "https://docs.example.com"\n')
+        _write(tmp_path / CONFIG_FILENAME, 'link_base = ""\n')
+        assert load_settings(start=tmp_path, environ={}).link_base == ""
+        assert caplog.messages == []
+
+    def test_the_base_of_the_user_stays(self, tmp_path) -> None:
+        _write(user_config_path(), 'link_base = "file:///srv/share"\n')
+        _write(tmp_path / CONFIG_FILENAME, 'link_base = "javascript:"\n')
+        settings = load_settings(start=tmp_path, environ={})
+        assert settings.link_base == "file:///srv/share"
+
+    def test_the_file_is_named_once(self, tmp_path, caplog) -> None:
+        _write(tmp_path / CONFIG_FILENAME, 'link_base = "javascript:"\n')
+        load_settings(start=tmp_path, environ={})
+        load_settings(start=tmp_path, environ={})
+        assert len(caplog.messages) == 1
+
+    def test_a_refused_option_beside_it_has_a_line_of_its_own(
+        self, tmp_path, caplog
+    ) -> None:
+        _write(tmp_path / CONFIG_FILENAME, 'link_base = "javascript:"\nforget = true\n')
+        load_settings(start=tmp_path, environ={})
+        load_settings(start=tmp_path, environ={})
+        assert [m.split(" in ")[0] for m in caplog.messages] == [
+            "Ignore forget",
+            "Ignore link_base",
+        ]
+
+
+class TestARefusedOptionIsNamed:
+    """The person learns once why an option of the tree has no effect."""
+
+    def test_one_line_names_the_file_and_its_options(self, tmp_path, caplog) -> None:
+        path = _write(
+            tmp_path / CONFIG_FILENAME, 'forget = true\neditor = "x"\nlimit = 2\n'
+        )
+        load_settings(start=tmp_path, environ={})
+        assert caplog.messages == [
+            f"Ignore editor, forget in {path}. A file in a tree may not set such "
+            f"an option. Put it in the config file of the user, {user_config_path()}."
+        ]
+
+    def test_each_file_gets_a_line_of_its_own(self, tmp_path, caplog) -> None:
+        outer = _write(tmp_path / CONFIG_FILENAME, "forget = true\n")
+        inner = _write(tmp_path / "docs" / CONFIG_FILENAME, "sweep = true\n")
+        load_settings(start=tmp_path / "docs", environ={})
+        assert [m.split(". ")[0] for m in caplog.messages] == [
+            f"Ignore forget in {outer}",
+            f"Ignore sweep in {inner}",
+        ]
+
+    def test_a_file_read_again_is_named_once(self, tmp_path, caplog) -> None:
+        # A refresh reads the file beside each tree again.
+        _write(tmp_path / CONFIG_FILENAME, "forget = true\n")
+        load_settings(start=tmp_path, environ={})
+        _write(tmp_path / CONFIG_FILENAME, "forget = true\nlimit = 3\n")
+        load_settings(start=tmp_path, environ={})
+        assert len(caplog.messages) == 1
+
+    def test_a_file_that_sets_another_one_is_named_again(
+        self, tmp_path, caplog
+    ) -> None:
+        _write(tmp_path / CONFIG_FILENAME, "forget = true\n")
+        load_settings(start=tmp_path, environ={})
+        _write(tmp_path / CONFIG_FILENAME, "sweep = true\n")
+        load_settings(start=tmp_path, environ={})
+        assert len(caplog.messages) == 2
+
+    def test_a_named_file_gets_no_line(self, tmp_path, caplog) -> None:
+        _write(tmp_path / CONFIG_FILENAME, "forget = true\n")
+        named = _write(tmp_path / "mine.toml", 'editor = "x"\n')
+        settings = load_settings({"config": str(named)}, start=tmp_path, environ={})
+        assert settings.editor == "x"
+        assert caplog.messages == []
+
+
 class TestAFileInATreeTrustsNoProxy:
     """A tree that names a trusted proxy would let a password come from a network."""
 
@@ -602,9 +1029,9 @@ class TestAFileInATreeNamesNoServer:
         assert settings.remote == ""
         # The other options of the file still apply.
         assert settings.limit == 9
-        # A local command prints what it printed before. `ish remote` names
-        # the file, through `tree_files_naming_a_server`.
-        assert caplog.messages == []
+        assert [m.split(". ")[0] for m in caplog.messages] == [
+            f"Ignore remote in {tmp_path / CONFIG_FILENAME}"
+        ]
 
     def test_each_file_that_names_a_server_is_listed(self, tmp_path) -> None:
         outer = _write(tmp_path / CONFIG_FILENAME, f'remote = "{self.URL}"\n')
@@ -785,6 +1212,13 @@ class TestSetAboveTheUser:
     def test_a_tree_cannot_set_what_it_may_not(self, tmp_path) -> None:
         _write(tmp_path / ".ish" / "config.toml", "remote = 'https://x'\n")
         assert set_above_the_user("remote", start=tmp_path, environ={}) is None
+
+    def test_a_base_that_a_tree_may_not_set_is_not_above_it(self, tmp_path) -> None:
+        path = _write(tmp_path / CONFIG_FILENAME, 'link_base = "javascript:"\n')
+        above = set_above_the_user("link_base", start=tmp_path, environ={})
+        assert above is None
+        above = set_above_the_user("link_base", start=tmp_path, named=path, environ={})
+        assert above == str(path)
 
     def test_a_file_that_cannot_be_read_sets_nothing(self, tmp_path) -> None:
         _write(tmp_path / ".ish" / "config.toml", "= nonsense\n")

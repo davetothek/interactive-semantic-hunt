@@ -24,6 +24,7 @@ from pygments.formatters.html import HtmlFormatter
 from pygments.style import Style
 from pygments.styles import get_all_styles
 
+from ish import programs
 from ish.interfaces.palettes import INK, PAPER, Palette, readable
 
 MODES = ("system", "dark", "light")
@@ -323,7 +324,7 @@ def dark_of(mode: str, system: bool | None = None) -> bool | None:
 def desktop_prefers_dark(
     platform: str = sys.platform,
     environ: Mapping[str, str] | None = None,
-    run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+    run: Callable[..., subprocess.CompletedProcess] = programs.run,
 ) -> bool | None:
     """Return True when a Linux desktop prefers dark, False for light, None if unsure.
 

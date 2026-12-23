@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ish import paths
+from ish import paths, programs
 from ish.interfaces.installed import (
     MISE,
     PACKAGE,
@@ -201,14 +201,17 @@ def notice(update: Update) -> str:
 
 
 def apply(update: Update, run: Run | None = None) -> bool:
-    """Run the command of *update*, and show its output. Return True when it worked."""
-    import subprocess
+    """Run the command of *update*, and show its output. Return True when it worked.
 
+    Run it outside every tree. pipx starts pip with ``python -m``, which
+    looks for pip in the working directory first.
+    """
     if not update.command:
         return False
     try:
-        return (run or subprocess.run)(
-            list(update.command), check=False
-        ).returncode == 0
+        done = (run or programs.run)(
+            list(update.command), check=False, cwd=programs.outside_every_tree()
+        )
+        return done.returncode == 0
     except OSError:
         return False

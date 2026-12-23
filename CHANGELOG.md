@@ -39,6 +39,70 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Security
 
+- The config of a git repository can name a program that git starts. ish
+  asks git which files a tree ignores, and git then started such a program
+  of the tree. ish now asks with these programs turned off. The credential
+  of a tree on a server comes from the config of the user, and no longer
+  from the config of the repository that ish runs in. git also fetches
+  nothing for ish. In a sparse partial clone that lacks a `.gitignore`,
+  git then cannot apply its rules. When git cannot apply them, for this or
+  another reason, ish also indexes the files that git ignores. One warning
+  for each checkout says so. If you trust the repository, run `git status`
+  in it. It shows what is wrong, and it fetches what a partial clone lacks.
+- A config file in a tree could set `editor`, and so name the program that
+  opens a source. It could also set `forget`, `sweep`, `refresh`, or
+  `reindex`, so a plain query deleted the index or embedded it again. ish
+  now ignores these options in a file of a tree. One warning names the
+  file and each option that it may not set. Put them in
+  `~/.config/ish/config.toml`.
+- A config file in a tree could name the language model that gets the text
+  of the tree, and allow it. It could also set the index that a search
+  reads. ish now ignores `language_model`, `allowed_language_models`,
+  `answer_model`, `rerank_model`, `check_model`, `claude_fallback_model`,
+  `answer_tools`, and `cache_dir` in a file of a tree. When a repository
+  of yours sets one, move it to `~/.config/ish/config.toml`.
+- A config file in a tree could name an embedding model of another host,
+  and a plain query then downloaded it into Ollama. ish now pulls a
+  model only when it is the default or when you name it: in
+  `~/.config/ish/config.toml`, in `ISH_MODEL`, or with `--model`. For a
+  model that only the tree names, the error gives the `ollama pull`
+  command. `ish setup` pulls no model when `ollama_pull` is off. The same
+  holds for the `st` and `llama.cpp` backends, which download from
+  Hugging Face: they load a model that only the tree names when it is on
+  this machine already. When the tree chooses another backend with
+  `embedder`, the model you name for your own backend counts as a model of
+  the tree. Name both `embedder` and `model` to download it.
+- A config file in a tree could name a folder outside the tree in
+  `serve_trees`. `ish serve` then indexed that folder, and `ish service
+  add` copied the list to your config file. ish now ignores `serve_trees`,
+  `ollama_pull`, `check_updates`, and `plugins` in a file of a tree. When
+  a repository of yours sets one, move it to `~/.config/ish/config.toml`.
+- A config file in a tree could name a folder of the tree as the model of
+  the `st` backend, and loading a model folder can run code that it holds.
+  The backend also took a folder of the working directory in place of the
+  Hugging Face model of that name, the default model included. ish now
+  loads a folder only when you name it and write it as a path, such as
+  `./NAME`, `~/NAME`, or a full path. If your own config names a folder as
+  `NAME`, write `./NAME`. The `st` extra now asks for sentence-transformers
+  6.0 or newer, because an earlier version runs the Python code in a folder.
+- A config file in a tree could give the links of an answer any scheme,
+  through `link_base`. ish now takes only an `http` or `https` address
+  from a file of a tree, and ignores any other with a warning.
+- `ish gui` in a tree with a file such as `multiprocessing.py` ran that
+  file. So did a repair of the Health card, the Windows shortcut, the
+  installer of an extra, and `ish update`. The Python processes that ish
+  starts now load no module of the working directory. The installer also
+  reads no `uv.toml` of the tree. Run `ish install service` or
+  `ish install launcher` again to renew a service or a Windows shortcut
+  from an earlier version.
+- On Windows, a program such as `git.exe` in the folder that ish runs in
+  started in place of the one of `PATH`. ish now starts a program only
+  from a full directory that `PATH` names, or from the system directory of
+  Windows. The program that opens a source is not part of this change.
+- Every user of a machine could read an index, which names the files and
+  the symbols of a tree. On Linux and macOS, only you can now read the
+  files of an index. The next run that writes to an index you have sets
+  the mode of its files.
 - An `include::` of an AsciiDoc file could bring the text of any file that
   ish can read into the index, and into the replies of a server over HTTP.
   An include now reads only a file in the tree of the index, in a

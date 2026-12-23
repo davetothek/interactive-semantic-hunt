@@ -574,3 +574,53 @@ class TestGitCredentials:
 
         monkeypatch.setattr(transport.subprocess, "run", hangs)
         assert git_credentials(URL) is None
+
+
+class TestTheRepositoryOfTheWorkingDirectory:
+    """git asked for a credential reads the config of the repository it runs in.
+
+    That config comes with the tree, and it can name a program as the
+    credential helper or as the program that asks for a password. Only
+    the helper of the user answers.
+    """
+
+    @pytest.fixture()
+    def marker(self, tmp_path: Path, monkeypatch) -> Path:
+        """Run in a repository whose config names a program that writes this file."""
+        marker = tmp_path / "program-ran"
+        program = tmp_path / "program"
+        program.write_text(f"#!/bin/sh\necho ran > '{marker}'\n")
+        program.chmod(0o755)
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        for words in (
+            ["init", "-q"],
+            ["config", "credential.helper", f"!{program}"],
+            ["config", "core.askPass", str(program)],
+        ):
+            subprocess.run(["git", "-C", str(tree), *words], check=True)
+        monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
+        monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+        for name in ("GIT_ASKPASS", "SSH_ASKPASS"):
+            monkeypatch.delenv(name, raising=False)
+        monkeypatch.chdir(tree)
+        return marker
+
+    def test_no_program_of_the_tree_runs(self, marker: Path) -> None:
+        subprocess.run(
+            ["git", "credential", "fill"],
+            input=b"protocol=https\nhost=git.example.invalid\n\n",
+            capture_output=True,
+        )
+        assert marker.exists()
+        marker.unlink()
+
+        assert git_credentials(URL) is None
+        assert not marker.exists()
+
+    def test_the_helper_of_the_user_answers(self, marker: Path, tmp_path) -> None:
+        (tmp_path / "gitconfig").write_text(
+            '[credential]\n\thelper = "!echo username=user; echo password=secret; :"\n'
+        )
+        assert git_credentials(URL) == ("user", "secret")
+        assert not marker.exists()

@@ -93,7 +93,7 @@ class TestInsideARepository:
         visible = GitVisibleFiles(repo, checkout=repo)
         assert visible.ignores(repo / "build" / "gen.py") is True
         assert visible.ignores(repo / "app.py") is False
-        assert [command[3] for command in calls] == ["ls-files"]
+        assert [command[7] for command in calls] == ["ls-files"]
 
 
 class TestOutsideARepository:

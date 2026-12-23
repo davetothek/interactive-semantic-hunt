@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ish import programs
 from ish.interfaces import service as services
 
 CLIENTS = Path(__file__).parent / "clients"
@@ -211,7 +212,7 @@ class Completion(Files):
     ) -> None:
         self._environ = os.environ if environ is None else environ
         self._home = home or Path.home()
-        self._run = run or subprocess.run
+        self._run = run or programs.run
         self.shell = shell or Path(self._environ.get("SHELL", "")).name
 
     def reads(self, folder: Path) -> bool | None:
@@ -533,8 +534,8 @@ class Vscode(Target):
         which: Callable[[str], str | None] | None = None,
         run: Run | None = None,
     ) -> None:
-        self._which = which or shutil.which
-        self._run = run or subprocess.run
+        self._which = which or programs.find
+        self._run = run or programs.run
 
     def _code(self, *arguments: str, seconds: int) -> str:
         """Run the ``code`` command of VS Code, and return what it printed."""

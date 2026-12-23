@@ -199,7 +199,7 @@ class TestOffer:
         return asked
 
     @staticmethod
-    def worked(words, check):
+    def worked(words, check, cwd):
         return subprocess.CompletedProcess(words, 0)
 
     @pytest.mark.parametrize(
@@ -258,7 +258,7 @@ class TestOffer:
     def test_an_install_that_fails_gives_the_command_to_run(self, planned) -> None:
         asked = Asked("1")
 
-        def failed(words, check):
+        def failed(words, check, cwd):
             return subprocess.CompletedProcess(words, 1)
 
         assert (
@@ -323,7 +323,8 @@ class TestStartAgain:
         )
         assert code == 0
         assert offered == [False]
-        assert started == [[sys.executable, "-m", gui.MODULE, str(tmp_path)]]
+        words = [sys.executable, "-P", "-m", gui.MODULE, str(tmp_path)]
+        assert started == [words]
 
     def test_with_no_library_a_refusal_names_the_extra(
         self, tmp_path: Path, monkeypatch, caplog

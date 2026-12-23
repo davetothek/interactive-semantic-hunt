@@ -24,6 +24,14 @@ MATRIX_SUFFIX = "-matrix"
 MATRIX_FORMAT = 1
 MATRIX_HEADER_BYTES = 4096
 
+# Who may read a file of an index: the user alone.
+FILE_MODE = 0o600
+
+
+def _private(path: str, flags: int) -> int:
+    """Open a new file of an index, for ``open()``."""
+    return os.open(path, flags, FILE_MODE)
+
 
 class MatrixFile:
     """Map and write the matrix file of one index, for one model."""
@@ -112,7 +120,9 @@ class MatrixFile:
         path = self.path
         partial = path.with_name(f"{path.name}.{os.getpid()}.partial")
         try:
-            with partial.open("wb") as handle:
+            # A part that a stopped process left would keep its own mode.
+            partial.unlink(missing_ok=True)
+            with open(partial, "xb", opener=_private) as handle:
                 handle.write(header.ljust(MATRIX_HEADER_BYTES))
                 # Write the memory of each array. A copy of the matrix as
                 # bytes costs as much again as the write itself.

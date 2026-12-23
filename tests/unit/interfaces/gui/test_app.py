@@ -10,6 +10,7 @@ import asyncio
 import contextlib
 import json
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -4108,6 +4109,85 @@ class TestRun:
         assert len(inspect.signature(hook).parameters) == 0
         hook()
         assert closed == ["closed"]
+
+    @pytest.mark.parametrize("native", [True, False])
+    def test_a_child_process_runs_no_module_of_the_tree(
+        self, tmp_path: Path, native: bool
+    ) -> None:
+        """The process of the window ran a module of the tree it opened in."""
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        marker = tmp_path / "marker"
+        (tree / "multiprocessing.py").write_text(f"open({str(marker)!r}, 'w')\n")
+        script = tmp_path / "start.py"
+        script.write_text(
+            "import os, sys\n"
+            "from pathlib import Path\n"
+            "from types import SimpleNamespace\n"
+            "from nicegui.run import SPAWN_CONTEXT\n"
+            "from ish.interfaces.gui import app\n"
+            "def started(root, **options):\n"
+            "    child = SPAWN_CONTEXT.Process(target=os.getpid)\n"
+            "    child.start()\n"
+            "    child.join()\n"
+            "    sys.exit(child.exitcode)\n"
+            "if __name__ == '__main__':\n"
+            "    app.ui.run = started\n"
+            "    app.Window = lambda *a, **k: SimpleNamespace(\n"
+            "        build=None, mode='light', desktop_dark=False\n"
+            "    )\n"
+            "    session = SimpleNamespace(path=Path('tree'))\n"
+            f"    app.run(session, config_path=Path('c.toml'), native={native})\n"
+        )
+        environ = {k: v for k, v in os.environ.items() if k != "PYTHONSAFEPATH"}
+        done = subprocess.run(
+            [sys.executable, str(script)],
+            cwd=tree,
+            env=environ,
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        assert (done.returncode, marker.exists()) == (0, False), done.stderr
+
+    def test_a_program_the_window_starts_later_sees_no_change(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """A terminal that the window opens runs Python the way of the user."""
+        from nicegui import app as served
+
+        monkeypatch.delenv("PYTHONSAFEPATH", raising=False)
+        hooks: list = []
+        seen: list[str | None] = []
+
+        def ran(root, **options) -> None:
+            seen.append(os.environ.get("PYTHONSAFEPATH"))
+            hooks[0]()
+            seen.append(os.environ.get("PYTHONSAFEPATH"))
+
+        monkeypatch.setattr(app.ui, "run", ran)
+        monkeypatch.setattr(served, "on_startup", hooks.append)
+        app.run(FakeSession(), config_path=tmp_path / "c.toml", native=True)
+        assert seen == ["1", None]
+
+    def test_a_window_that_cannot_start_leaves_no_change(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        def refuse(root, **options) -> None:
+            raise OSError("no port")
+
+        monkeypatch.delenv("PYTHONSAFEPATH", raising=False)
+        monkeypatch.setattr(app.ui, "run", refuse)
+        with pytest.raises(OSError, match="no port"):
+            app.run(FakeSession(), config_path=tmp_path / "c.toml", native=True)
+        assert "PYTHONSAFEPATH" not in os.environ
+
+    def test_the_safe_path_of_the_user_stays(self, tmp_path: Path, monkeypatch) -> None:
+        monkeypatch.setenv("PYTHONSAFEPATH", "yes")
+        monkeypatch.setattr(app.ui, "run", lambda root, **kw: None)
+        app.run(FakeSession(), config_path=tmp_path / "c.toml", native=True)
+        assert os.environ["PYTHONSAFEPATH"] == "yes"
 
     def test_closing_stops_each_child_process(self) -> None:
         class Child:

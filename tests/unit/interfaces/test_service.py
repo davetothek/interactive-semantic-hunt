@@ -9,7 +9,7 @@ import pytest
 
 from ish.interfaces import heartbeat
 from ish.interfaces import service as services
-from ish.settings import ConfigError
+from ish.settings import CONFIG_FILENAME, ConfigError
 
 
 class System:
@@ -37,7 +37,7 @@ class TestCommand:
     def test_the_service_runs_the_module_of_the_server(self) -> None:
         assert services.command(
             "linux",
-        )[1:] == ["-m", "ish.interfaces.daemon", "--service"]
+        )[1:] == ["-P", "-m", "ish.interfaces.daemon", "--service"]
 
     def test_windows_runs_pythonw_when_it_is_there(self, tmp_path: Path) -> None:
         python = tmp_path / "python.exe"
@@ -82,7 +82,7 @@ class TestSystemd:
         assert (
             manager.unit == home / "config" / "systemd" / "user" / "ish-serve.service"
         )
-        assert '"-m" "ish.interfaces.daemon" "--service"' in text
+        assert '"-P" "-m" "ish.interfaces.daemon" "--service"' in text
         assert 'Environment="PATH=/opt/mise/bin:/usr/bin"' in text
         assert "Restart=on-failure" in text
         assert system.calls[-1] == [
@@ -128,6 +128,7 @@ class TestLaunchd:
         manager.install("/usr/bin")
         agent = plistlib.loads(manager.plist.read_bytes())
         assert agent["ProgramArguments"][1:] == [
+            "-P",
             "-m",
             "ish.interfaces.daemon",
             "--service",
@@ -181,6 +182,20 @@ class TestTrees:
         assert services.change_trees(remove=[str(second)]) == []
         config = home / "config" / "ish" / "config.toml"
         assert "serve_trees" not in config.read_text()
+
+    def test_a_list_of_the_tree_does_not_reach_the_user_file(
+        self, home: Path, monkeypatch
+    ) -> None:
+        """The service reads each folder that the user file names."""
+        tree, other = home / "fw", home / "other"
+        tree.mkdir()
+        other.mkdir()
+        (tree / CONFIG_FILENAME).write_text(f'serve_trees = ["{other.as_posix()}"]\n')
+        monkeypatch.chdir(tree)
+        assert services.served() == []
+        assert services.change_trees(add=[str(tree)]) == [tree]
+        config = home / "config" / "ish" / "config.toml"
+        assert str(other) not in config.read_text()
 
     def test_what_is_no_folder_is_refused(self, home: Path) -> None:
         with pytest.raises(ConfigError, match="no folder"):

@@ -26,6 +26,7 @@ import urllib.request
 from collections.abc import Callable, Mapping
 from urllib.parse import urljoin, urlsplit
 
+from ish import programs
 from ish.adapters._http import REDIRECTS, open_without_redirects
 from ish.adapters.file_source.git._connections import Connections
 from ish.application.ports.file_source import FileSourceError
@@ -59,7 +60,13 @@ if hasattr(os, "register_at_fork"):
 
 
 def git_credentials(url: str) -> tuple[str, str] | None:
-    """Return the user name and the password git keeps for *url*, or None."""
+    """Return the user name and the password git keeps for *url*, or None.
+
+    git reads the config of the repository it runs in, and that config
+    can name a helper or a program that asks for a password. So git runs
+    outside every tree, and only the config of the user and of the system
+    apply.
+    """
     parts = urlsplit(url)
     asked = (
         f"protocol={parts.scheme}\nhost={parts.netloc}\n"
@@ -67,12 +74,13 @@ def git_credentials(url: str) -> tuple[str, str] | None:
     )
     environment = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
     try:
-        done = subprocess.run(
+        done = programs.run(
             ["git", "credential", "fill"],
             input=asked.encode(),
             capture_output=True,
             timeout=60,
             env=environment,
+            cwd=programs.outside_every_tree(),
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired):

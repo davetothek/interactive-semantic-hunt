@@ -75,7 +75,7 @@ Changelog = "https://github.com/davetothek/interactive-semantic-hunt/blob/main/C
 [project.optional-dependencies]
 # Runs the model in this process. It builds llama.cpp on install.
 llama = ["llama-cpp-python>=0.2.75", "huggingface-hub>=0.23.0"]
-st = ["sentence-transformers"]
+st = ["sentence-transformers>=6.0"]
 # Signs users in to a server against an LDAP directory.
 ldap = ["python-ldap>=3.4"]
 # A desktop window on macOS and Windows. On Linux it needs Qt or GTK as

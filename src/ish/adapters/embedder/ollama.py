@@ -10,6 +10,7 @@ import time
 from collections.abc import Sequence
 from pathlib import Path
 
+from ish import programs
 from ish.adapters import _http
 from ish.adapters._ollama import error_text, is_loopback, resolve_host
 from ish.adapters.embedder._prefixes import PrefixingEmbedder
@@ -101,6 +102,7 @@ class OllamaEmbedder(PrefixingEmbedder):
         *,
         pull: bool = False,
         runtime: Path | None = None,
+        local_only: bool = False,  # *pull* alone lets the daemon download.
     ) -> "OllamaEmbedder":
         """Build the backend the ``model`` option names. Empty means the default.
 
@@ -185,10 +187,7 @@ class OllamaEmbedder(PrefixingEmbedder):
                 "there and accepts a remote connection. To embed on this "
                 "machine instead, unset OLLAMA_HOST."
             )
-        # Only the error path calls this, so pay the import here.
-        import shutil
-
-        if shutil.which("ollama"):
+        if programs.find("ollama"):
             return (
                 "Ollama is installed, but its daemon does not run. Start it "
                 "with 'ollama serve', or start the service of Ollama."
@@ -245,7 +244,8 @@ class OllamaEmbedder(PrefixingEmbedder):
             if exc.code == 404:
                 hint = (
                     f"Pull it with 'ollama pull {self.model_name}', or set "
-                    f"ollama_pull to let ish pull it."
+                    f"ollama_pull to let ish pull it. ish does not pull a model "
+                    f"when only a config file in the tree names it or its backend."
                 )
             else:
                 hint = (

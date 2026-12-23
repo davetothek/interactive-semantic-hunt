@@ -15,6 +15,7 @@ import xml.etree.ElementTree as ET
 from collections.abc import Callable, Mapping, Sequence
 from urllib.parse import quote, unquote
 
+from ish import programs
 from ish.application.ports.file_source import FileSourceError
 from ish.domain.stamp import FileStamp
 
@@ -33,7 +34,7 @@ Run = Callable[[Sequence[str], float], subprocess.CompletedProcess[bytes]]
 
 def _run(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[bytes]:
     """Run *argv* and return what it wrote. Raise ``OSError`` when it cannot start."""
-    return subprocess.run(list(argv), capture_output=True, timeout=timeout, check=False)
+    return programs.run(argv, capture_output=True, timeout=timeout, check=False)
 
 
 class SvnSource:

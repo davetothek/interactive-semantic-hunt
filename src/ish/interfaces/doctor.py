@@ -18,7 +18,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from ish import bootstrap
+from ish import bootstrap, programs
 from ish.interfaces import heartbeat, processes, updates
 from ish.interfaces import install as installs
 from ish.interfaces import service as services
@@ -80,10 +80,13 @@ Run = Callable[..., subprocess.CompletedProcess]
 
 
 def repair(words: Sequence[str], run: Run | None = None) -> bool:
-    """Run ``ish`` with *words*, with no input. Return True when it worked."""
+    """Run ``ish`` with *words*, with no input. Return True when it worked.
+
+    ``-P`` runs no module of the working directory, which can be a tree.
+    """
     try:
-        done = (run or subprocess.run)(
-            [sys.executable, "-c", _ISH, *words],
+        done = (run or programs.run)(
+            [sys.executable, "-P", "-c", _ISH, *words],
             stdin=subprocess.DEVNULL,
             check=False,
         )
@@ -189,7 +192,8 @@ def check_language_model(
                 "Language model",
                 INFO,
                 "None is set, so ish answers no question.",
-                "Set language_model and allowed_language_models.",
+                "Set language_model and allowed_language_models "
+                "in the config file of the user.",
             )
         ]
     try:

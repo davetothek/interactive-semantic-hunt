@@ -13,10 +13,11 @@ macOS, and ``clip`` on Windows.
 """
 
 import os
-import shutil
 import subprocess
 import sys
 from collections.abc import Callable, Mapping
+
+from ish import programs
 
 # The longest wait for a command. A command of the clipboard returns at
 # once: it starts a child that keeps the text, and exits.
@@ -46,7 +47,7 @@ def missing(environ: Mapping[str, str] = os.environ) -> str:
 def command(
     platform: str = sys.platform,
     environ: Mapping[str, str] = os.environ,
-    which: Callable[[str], str | None] = shutil.which,
+    which: Callable[[str], str | None] = programs.find,
 ) -> list[str] | None:
     """Return the command that puts its standard input on the clipboard.
 
@@ -72,8 +73,8 @@ def copy(
     *,
     platform: str = sys.platform,
     environ: Mapping[str, str] = os.environ,
-    which: Callable[[str], str | None] = shutil.which,
-    run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+    which: Callable[[str], str | None] = programs.find,
+    run: Callable[..., subprocess.CompletedProcess] = programs.run,
 ) -> None:
     """Put *text* on the clipboard of the desktop.
 

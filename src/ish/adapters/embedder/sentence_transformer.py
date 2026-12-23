@@ -8,25 +8,70 @@ missing module into a line that names the extra to install.
 import contextlib
 import logging
 import os
+import shlex
 from collections.abc import Sequence
 from pathlib import Path
 
-from ish.adapters.embedder._hub import quiet_hub
+from ish.adapters.embedder._hub import not_on_this_machine, quiet_hub
 from ish.adapters.embedder._prefixes import PrefixingEmbedder
 
 log = logging.getLogger(__name__)
 
 DEFAULT_MODEL = "all-MiniLM-L6-v2"
+# The library puts this before a name that holds no organization.
+ORGANIZATION = "sentence-transformers"
+
+
+def _name_to_load(model: str, *, of_a_tree: bool) -> str:
+    """Return the name that the library gets for *model*, or refuse a folder.
+
+    The library loads a folder of that name before a model of the hub, and
+    looks for it from the working directory. That is often a tree that a
+    person did not write, and a model folder can hold a file that runs code
+    as torch loads it. So ish loads a folder only when a person names it,
+    and writes the name as a path.
+    """
+    name = os.path.expanduser(model)  # The library does not expand it.
+    first, *_ = name.replace(os.sep, "/").split("/")
+    if os.path.isabs(name) or first in (".", ".."):
+        if of_a_tree:
+            raise _folder_of_a_tree(model)
+        return name
+    for folder in [name] if "/" in name else [name, f"{ORGANIZATION}/{name}"]:
+        if not os.path.exists(folder):
+            continue
+        if of_a_tree:
+            raise _folder_of_a_tree(f"./{folder}")
+        raise RuntimeError(
+            f"The working directory holds {folder!r}, and the st backend loads "
+            "a folder before a model of Hugging Face. To load the folder, give "
+            f"the model as {f'./{folder}'!r}. To load the model of Hugging "
+            "Face, run ish in another directory."
+        )
+    return name
+
+
+def _folder_of_a_tree(path: str) -> RuntimeError:
+    """Return the error for the folder *path* that a person did not name."""
+    return RuntimeError(
+        f"The st backend does not load the folder {path!r}, because only a "
+        "config file in the tree names it or the backend. If you trust the "
+        f"folder, run ish with {f'--embedder st --model {shlex.quote(path)}'!r}."
+    )
 
 
 class SentenceTransformerEmbedder(PrefixingEmbedder):
     """Generate embeddings with the sentence-transformers library.
 
-    Fetch the model from the Hugging Face hub on the first run.
+    Fetch the model from the Hugging Face hub on the first run. With
+    *local_only*, load only a model of the hub that this machine holds.
     """
 
-    def __init__(self, model_name: str = DEFAULT_MODEL) -> None:
+    def __init__(
+        self, model_name: str = DEFAULT_MODEL, *, local_only: bool = False
+    ) -> None:
         super().__init__(model_name)
+        name = _name_to_load(model_name, of_a_tree=local_only)
         quiet_hub()
         # A forked tokenizer warns about parallelism on every run.
         os.environ["TOKENIZERS_PARALLELISM"] = "false"
@@ -35,7 +80,13 @@ class SentenceTransformerEmbedder(PrefixingEmbedder):
         with open(os.devnull, "w") as null_file, contextlib.redirect_stderr(null_file):
             from sentence_transformers import SentenceTransformer
 
-            self._model = SentenceTransformer(model_name)
+            if local_only:
+                try:
+                    self._model = SentenceTransformer(name, local_files_only=True)
+                except OSError as exc:
+                    raise not_on_this_machine("st", model_name) from exc
+            else:
+                self._model = SentenceTransformer(name)
 
     @classmethod
     def from_option(
@@ -45,6 +96,7 @@ class SentenceTransformerEmbedder(PrefixingEmbedder):
         *,
         pull: bool = False,  # The library downloads the model itself.
         runtime: Path | None = None,  # The model runs in this process.
+        local_only: bool = False,
     ) -> "SentenceTransformerEmbedder":
         """Build the backend the ``model`` option names. Empty means the default.
 
@@ -58,7 +110,7 @@ class SentenceTransformerEmbedder(PrefixingEmbedder):
                 "context_tokens=%d sets only the chunk cap.",
                 context_tokens,
             )
-        return cls(model) if model else cls()
+        return cls(model or DEFAULT_MODEL, local_only=local_only)
 
     def _embed(self, texts: Sequence[str]) -> Sequence[Sequence[float]]:
         """Encode texts into vectors and return them as plain floats."""

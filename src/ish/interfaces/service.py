@@ -26,6 +26,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from ish import programs
 from ish.interfaces import heartbeat
 from ish.settings import ConfigError, load_settings, user_config_path
 
@@ -62,15 +63,16 @@ def command(platform: str = sys.platform) -> list[str]:
     """Return the command line of the service.
 
     ``--service`` keeps the trees of ``serve_trees`` alone. A service
-    starts in the home directory, which it must never keep.
+    starts in the home directory, which it must never keep. ``-P`` runs
+    no module of that directory.
     """
-    return [python(platform), "-m", MODULE, "--service"]
+    return [python(platform), "-P", "-m", MODULE, "--service"]
 
 
 class Manager:
     """Install, start, stop, and read one service, the way one system does."""
 
-    def __init__(self, run: Run = subprocess.run, home: Path | None = None) -> None:
+    def __init__(self, run: Run = programs.run, home: Path | None = None) -> None:
         self._run = run
         self._home = home or Path.home()
 
@@ -270,7 +272,7 @@ class TaskScheduler(Manager):
 
 
 def manager(
-    platform: str = sys.platform, run: Run = subprocess.run, home: Path | None = None
+    platform: str = sys.platform, run: Run = programs.run, home: Path | None = None
 ) -> Manager:
     """Return the manager of services of *platform*."""
     if platform == "win32":

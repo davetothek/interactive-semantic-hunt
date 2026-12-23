@@ -1,9 +1,14 @@
 """Test the composition root."""
 
+import io
 import subprocess
+import sys
+import urllib.error
+import urllib.request
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import MagicMock, call
 
 import pytest
 
@@ -721,6 +726,56 @@ class TestContextWindow:
         bootstrap.build_embedder(replace(Settings(), model="m", context_tokens=8192))
         bootstrap.build_embedder(replace(Settings(), model="m"))
         assert asked == [("m", 8192), ("m", None)]
+
+
+class TestAModelThatATreeNames:
+    """A query in a tree that names a missing model starts no download."""
+
+    def test_the_daemon_gets_no_pull(self, monkeypatch, tmp_path: Path) -> None:
+        asked: list[str] = []
+
+        def daemon(request, timeout=None):
+            asked.append(request.full_url.rsplit("/", 1)[-1])
+            missing = io.BytesIO(b'{"error":"model not found"}')
+            raise urllib.error.HTTPError("u", 404, "Not Found", {}, missing)
+
+        monkeypatch.setattr(urllib.request, "urlopen", daemon)
+        (tmp_path / "ish.toml").write_text('model = "host.example.com/name"\n')
+        settings = load_settings(start=tmp_path, environ={})
+        with pytest.raises(RuntimeError, match="'ollama pull host.example.com/name'"):
+            bootstrap.build_embedder(settings).embed_query("where")
+        assert asked == ["embed"]
+
+    def test_a_backend_that_downloads_reads_the_disk_alone(
+        self, monkeypatch, tmp_path: Path
+    ) -> None:
+        """The st backend gets its model by itself, so no pull holds it back."""
+        library = MagicMock()
+        monkeypatch.setitem(sys.modules, "sentence_transformers", library)
+        (tmp_path / "ish.toml").write_text('embedder = "st"\nmodel = "org/name"\n')
+        for named in ({}, {"embedder": "st", "model": "org/name"}):
+            settings = load_settings(named, start=tmp_path, environ={})
+            bootstrap.build_embedder(settings)
+        assert library.SentenceTransformer.call_args_list == [
+            call("org/name", local_files_only=True),
+            call("org/name"),
+        ]
+
+    def test_a_backend_of_a_tree_downloads_no_model_of_the_user(
+        self, monkeypatch, tmp_path: Path
+    ) -> None:
+        """The user named that model for Ollama, not for Hugging Face."""
+        library = MagicMock()
+        library.SentenceTransformer.side_effect = OSError("not in the cached files")
+        monkeypatch.setitem(sys.modules, "sentence_transformers", library)
+        (tmp_path / "ish.toml").write_text('embedder = "st"\n')
+        settings = load_settings(start=tmp_path, environ={"ISH_MODEL": "user/name"})
+        with pytest.raises(RuntimeError) as failure:
+            bootstrap.build_embedder(settings)
+        assert "'--embedder st --model user/name'" in str(failure.value)
+        library.SentenceTransformer.assert_called_once_with(
+            "user/name", local_files_only=True
+        )
 
 
 class TestChunkingStamp:

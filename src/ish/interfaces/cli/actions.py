@@ -19,6 +19,7 @@ from collections.abc import Callable, Sequence
 from types import FrameType
 from typing import Any
 
+from ish import programs
 from ish.domain.chunk import Chunk
 from ish.interfaces.log import resolve_color
 from ish.interfaces.python.session import Session
@@ -281,7 +282,7 @@ def open_source(session: Session, settings: Settings, chunk: Chunk) -> None:
         return
     try:
         if plan.foreground and plan.words:
-            subprocess.run(plan.words, check=False)
+            subprocess.run(programs.started(plan.words), check=False)
         else:
             started = editor.start(plan.words, plan.file)
             if started is not None:
