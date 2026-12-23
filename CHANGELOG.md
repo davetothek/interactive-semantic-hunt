@@ -8,6 +8,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.24.1 - 2026-12-23
+
 ### Fixed
 
 - A large AsciiDoc specification keeps the text of all its includes. 0.24.0
