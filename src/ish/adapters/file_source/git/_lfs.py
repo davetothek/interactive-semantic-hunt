@@ -12,9 +12,9 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from typing import NamedTuple
 
-from ish.adapters.file_source._words import shown_url, words_of
 from ish.adapters.file_source.git import _limits as limits
 from ish.application.ports.file_source import FileSourceError
+from ish.domain.address import shown_url, words_of
 
 # The specification of Git LFS keeps a pointer under 1024 bytes.
 POINTER_BYTES = 1024

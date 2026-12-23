@@ -5,10 +5,11 @@ import sys
 from collections.abc import Iterator, Mapping
 from functools import lru_cache
 
-from ish.adapters.file_source._words import is_name, words_of
+from ish.adapters.file_source._names import is_name
 from ish.adapters.file_source.git import _limits as limits
 from ish.adapters.file_source.git._pack import TREE, GitObject
 from ish.application.ports.file_source import FileSourceError
+from ish.domain.address import words_of
 
 # The kinds of an entry, as the first digits of its mode give them. git reads
 # the kind alone. A repository can hold a mode that git itself does not

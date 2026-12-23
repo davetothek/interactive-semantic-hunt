@@ -22,7 +22,6 @@ from collections import Counter, OrderedDict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from threading import Event, Lock
 
-from ish.adapters.file_source._words import shown_url, words_of
 from ish.adapters.file_source.git import _lfs as lfs
 from ish.adapters.file_source.git import _limits as limits
 from ish.adapters.file_source.git import _protocol as protocol
@@ -36,6 +35,7 @@ from ish.adapters.file_source.git._pack import (
 from ish.adapters.file_source.git._transport import HttpGit
 from ish.adapters.file_source.git._tree import read_tree
 from ish.application.ports.file_source import FileSourceError
+from ish.domain.address import shown_url, words_of
 from ish.domain.stamp import FileStamp
 
 log = logging.getLogger(__name__)

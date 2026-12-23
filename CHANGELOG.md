@@ -186,14 +186,17 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - A damaged answer of a git or Subversion server stopped the refresh of
   every tree after it. It now stops the tree of that server alone, and the
   other trees come up to date. The warning names the server, and it shows
-  no password of a URL and no control character that the server sent. A
-  file of a git tree also joins the index when its name is not UTF-8, or
-  when its mode is one that git does not write.
+  no user part and no query of a URL, and no control character that the
+  server sent. A file of a git tree also joins the index when its name is
+  not UTF-8, or when its mode is one that git does not write.
 - A page of another site in the browser could read and use an open window
   of `ish gui`. The window now answers its own address alone, as
   `127.0.0.1` or as `localhost`, and refuses any other page. A link to the
   window in another page does not open it, but the address does. An SSH
   tunnel to the window needs the same port at both ends.
+- The list of sources gave the address of each source as the configuration
+  has it, with a password that a person wrote in the URL. An agent reads
+  that list. It now has no user part and no query.
 
 ### Fixed
 

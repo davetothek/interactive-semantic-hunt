@@ -17,8 +17,9 @@ from collections.abc import Callable, Mapping, Sequence
 from urllib.parse import quote, unquote
 
 from ish import programs
-from ish.adapters.file_source._words import is_name, shown_url, words_of
+from ish.adapters.file_source._names import is_name
 from ish.application.ports.file_source import FileSourceError
+from ish.domain.address import shown_url, words_of
 from ish.domain.stamp import FileStamp
 
 log = logging.getLogger(__name__)

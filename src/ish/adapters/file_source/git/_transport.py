@@ -29,10 +29,10 @@ from urllib.parse import urljoin, urlsplit
 from ish import programs
 from ish.adapters import _http
 from ish.adapters._http import REDIRECTS, open_without_redirects
-from ish.adapters.file_source._words import shown_url, words_of
 from ish.adapters.file_source.git import _limits as limits
 from ish.adapters.file_source.git._connections import BODY_SECONDS, Connections
 from ish.application.ports.file_source import FileSourceError
+from ish.domain.address import shown_url, words_of
 
 # How long one step of a request may take, such as the start of its
 # answer. A server takes minutes to pack every tree of a large repository.
@@ -249,7 +249,8 @@ class HttpGit:
         if exc.code == 404:
             return FileSourceError(f"{self._shown} is not a git repository")
         if exc.code in REDIRECTS:
-            moved = shown_url(exc.headers.get("Location", "another address"))
+            location = exc.headers.get("Location")
+            moved = shown_url(location) if location else "another address"
             return FileSourceError(
                 f"{self._shown} moved to {moved}. Name that address in the url of "
                 f"the tree."

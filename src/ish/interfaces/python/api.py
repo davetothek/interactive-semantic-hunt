@@ -58,6 +58,7 @@ from ish.application.preview import Reader, Whole, load_text, read_whole
 from ish.application.progress import ProgressCallback
 from ish.application.search import Search
 from ish.application.sources import read_sources
+from ish.domain.address import shown_url
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 from ish.domain.text import decode, split_lines
@@ -1555,7 +1556,8 @@ class Ish:
                     "name": tree.name,
                     "about": abouts.get(tree.name, ""),
                     "server": tree.kind if tree.url else "disk",
-                    "where": tree.url or tree.path,
+                    # A URL can hold a password, and a model reads the entry.
+                    "where": shown_url(tree.url) if tree.url else tree.path,
                     "revision": tree.revision,
                     "labels": list(tree.labels),
                     "chunks": sum(1 for name in named if name.startswith(inside)),

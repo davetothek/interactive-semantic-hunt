@@ -10,8 +10,8 @@ an error.
 import re
 from collections.abc import Iterator, Sequence
 
-from ish.adapters.file_source._words import words_of
 from ish.application.ports.file_source import FileSourceError
+from ish.domain.address import words_of
 
 FLUSH = b"0000"
 DELIM = b"0001"
