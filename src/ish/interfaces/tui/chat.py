@@ -134,6 +134,7 @@ from ish.interfaces.tui.frame import (
 )
 from ish.interfaces.tui.rows import Row, command_line, question_heading, source_line
 from ish.interfaces.tui.screens import ChatsScreen
+from ish.interfaces.tui.source import SourcePane
 from ish.interfaces.worker import DaemonWorker, in_thread
 
 if TYPE_CHECKING:
@@ -568,7 +569,7 @@ class ChatApp(Framed[None]):
                         )
                 with Vertical(id="sources-box", classes="box"):
                     yield ResultList(id="sources")
-                yield Static("", id="preview", classes="box")
+                yield SourcePane("", id="preview", classes="box")
         yield ResultList(id="slash")
         with Horizontal(id="ask-box", classes="field"):
             yield Static(self.modes.glyph, id="prompt")
