@@ -81,6 +81,23 @@ def offline_pypi(monkeypatch):
     monkeypatch.setattr(updates, "pypi_version", lambda timeout=0: None)
 
 
+def _record_made(monkeypatch: pytest.MonkeyPatch, cls: type) -> list:
+    """Return a list that gets each instance of *cls* the test makes.
+
+    The recorder wraps ``__init__`` until *monkeypatch* undoes it.
+    """
+    made: list = []
+    begin = cls.__init__
+
+    @functools.wraps(begin)
+    def recorded(self, *args, **named):
+        begin(self, *args, **named)
+        made.append(self)
+
+    monkeypatch.setattr(cls, "__init__", recorded)
+    return made
+
+
 def _threads_of(servers: list) -> list[threading.Thread]:
     """Return each thread that runs a method of one of *servers* now."""
     return [
@@ -106,15 +123,7 @@ def closed_servers(monkeypatch):
     """
     from ish.interfaces.mcp.server import IshTools
 
-    made: list[IshTools] = []
-    begin = IshTools.__init__
-
-    @functools.wraps(begin)
-    def recorded(self, *args, **named):
-        begin(self, *args, **named)
-        made.append(self)
-
-    monkeypatch.setattr(IshTools, "__init__", recorded)
+    made = _record_made(monkeypatch, IshTools)
     yield
     for server in made:
         server.close()
@@ -122,3 +131,31 @@ def closed_servers(monkeypatch):
         thread.join(5)
     left = sorted(thread.name for thread in _threads_of(made))
     assert not left, f"The test left threads of a server alive: {left}"
+
+
+@pytest.fixture(autouse=True)
+def stopped_workers(monkeypatch):
+    """Stop each worker that a test makes, and see that its thread ended.
+
+    A worker thread is a daemon that waits on its queue for ever. A window
+    of the GUI makes about ten, so a full run makes thousands. Threads that
+    stay alive slow each garbage collection until a key of a picker test
+    takes longer than the debounce. ``stop()`` is safe to call twice, so a
+    test can also stop its own worker. A worker that is busy ends after its
+    call, so a test must release a call that waits. A fixture of a module stops the
+    workers that its tests share after the last of them, and this fixture
+    does not see those.
+
+    Ask for *monkeypatch*, so the workers stop before the fakes of their
+    test go.
+    """
+    from ish.interfaces.worker import DaemonWorker
+
+    made = _record_made(monkeypatch, DaemonWorker)
+    yield
+    for worker in made:
+        worker.stop()
+    for worker in made:
+        worker._thread.join(5)
+    left = sorted(w._thread.name for w in made if w._thread.is_alive())
+    assert not left, f"The test left worker threads alive: {left}"
