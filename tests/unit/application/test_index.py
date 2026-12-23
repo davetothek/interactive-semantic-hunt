@@ -1,6 +1,7 @@
 """Test the incremental index use case."""
 
 import os
+import tracemalloc
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -1797,6 +1798,125 @@ class TestARunWritesWhatItParsedAfterEachBound:
         embeds = [(s.done, s.total) for s in steps if s.stage == EMBED]
         assert embeds == [(0, 2), (2, 2), (2, 3), (3, 3)]
         assert stats.vectors_embedded == 3
+
+
+class OneLineParser(LineParser):
+    """Give one chunk for each word, all with the text of the whole file.
+
+    A parser gives the definitions on one line of a generated file so.
+    """
+
+    def parse(self, path: Path, source: str) -> list[Chunk]:
+        return [
+            Chunk(path, source, "function", self.language, word, 1, 1)
+            for word in source.split()
+        ]
+
+
+class WeighedStore(EventStore):
+    """Note the memory in use at each ask for vectors, and keep no chunk."""
+
+    def __init__(self) -> None:
+        super().__init__([])
+        self.held: list[int] = []
+
+    def missing_vectors(self, hashes):
+        self.held.append(tracemalloc.get_traced_memory()[0])
+        return super().missing_vectors(hashes)
+
+    def set_file(self, path, stamp, chunks):
+        self.events.append(f"file:{path.name}")
+
+
+class ForgetfulEmbedder(RecordingEmbedder):
+    """Keep no text that it embedded."""
+
+    def embed_documents(self, texts: Sequence[str]) -> Sequence[Sequence[float]]:
+        return [[float(len(text))] for text in texts]
+
+
+class TestARunHoldsTheTextOfOneBatch:
+    """A run writes what it parsed when the characters it holds pass a bound.
+
+    A parser can read gigabytes inside ``PARSE_SECONDS``, and a run holds
+    each chunk that it parsed until it writes it.
+    """
+
+    def _refresh(self, tree: Path, store, parser=None) -> IndexStats:
+        """Refresh *tree* on a clock that stands still."""
+        parser = parser or SlowParser(FakeClock(), 0, store.events)
+        return Index(
+            scan=Scan(parsers=[parser]),
+            embedder=ForgetfulEmbedder(),
+            vector_store=store,
+            clock=FakeClock(),
+        ).refresh(tree)
+
+    def test_a_batch_past_the_characters_is_written_before_the_next_parse(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        monkeypatch.setattr("ish.application.index.BATCH_CHARS", 20)
+        for name in ("a", "b", "c"):
+            (tmp_path / f"{name}.py").write_text(name * 12 + "\n")
+        store = EventStore([])
+        stats = self._refresh(tmp_path, store)
+
+        assert store.events == [
+            "parse:a.py",
+            "vectors:1",
+            "file:a.py",
+            "parse:b.py",
+            "vectors:1",
+            "file:b.py",
+            "parse:c.py",
+            "vectors:1",
+            "file:c.py",
+        ]
+        assert (stats.files_parsed, stats.chunks_indexed) == (3, 3)
+
+    def test_a_text_that_chunks_share_counts_once(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """Two files of 100 characters, each with 20 chunks of the whole line."""
+        monkeypatch.setattr("ish.application.index.BATCH_CHARS", 1_000)
+        for name in ("a", "b"):
+            words = (f"{name}{number:03}" for number in range(20))
+            (tmp_path / f"{name}.py").write_text(" ".join(words) + "\n")
+        store = EventStore([])
+        self._refresh(tmp_path, store, OneLineParser())
+
+        assert store.events == ["vectors:40", "file:a.py", "file:b.py"]
+
+    def test_the_chunks_of_one_line_hold_its_text_once(self, tmp_path: Path) -> None:
+        """200 chunks on a line of 100,000 characters are 20 MB as 200 texts."""
+        words = " ".join(f"{number:0499}" for number in range(200))
+        (tmp_path / "a.py").write_text(words + "\n")
+        store = WeighedStore()
+        tracemalloc.start()
+        try:
+            stats = self._refresh(tmp_path, store, OneLineParser())
+        finally:
+            tracemalloc.stop()
+
+        assert stats.vectors_embedded == 200
+        assert max(store.held) < 2_000_000
+
+    def test_a_run_keeps_no_text_that_it_wrote(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        monkeypatch.setattr("ish.application.index.BATCH_CHARS", 1)
+        for number in range(20):
+            (tmp_path / f"{number:02}.py").write_text(f"{number:0100000}\n")
+        store = WeighedStore()
+        tracemalloc.start()
+        try:
+            stats = self._refresh(tmp_path, store)
+        finally:
+            tracemalloc.stop()
+
+        assert (stats.files_parsed, stats.chunks_indexed) == (20, 20)
+        assert len(store.held) == 20
+        assert max(store.held) < 1_000_000
 
 
 class SlowPdf(SlowParser):

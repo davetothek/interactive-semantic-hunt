@@ -659,6 +659,15 @@ something broke. This is that record, so a rule is never argued from taste.
   waited for the slow parse. With a fake clock, a file of 1 s before a
   parse of 3000 s was written at 3001 s. Hence the `slow` hint of a
   parser, and a write before each slow parse.
+- A run kept each chunk that it parsed until it ended, and each text to
+  embed. A tree of 871 MB of Markdown, 200 files, with a stub embedder,
+  took a peak of 1,803 MB. 60 JSON files of one line each, 7 MB, gave 991
+  chunks a file with the text of the line, and each chunk had a copy of
+  it to embed: a run with no other bound ended at 4 GB. With each text
+  held once, and a write at 64 Mi characters: 186 MB in the same 13.7 s,
+  and 81 MB. The chunks of the largest of ten public trees hold 18 million
+  characters, so such a tree still embeds in one batch. Hence
+  `BATCH_CHARS`.
 
 - One file that no encoding decodes held the new chunking stamp back, so
   each refresh read every file again. A tree of 3,318 files, 27 of them

@@ -268,6 +268,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   by default. The name of the chunk now shows the emoji. A file whose name
   is not valid UTF-8 no longer stops a run either. The index skips it, and
   `-v` names it.
+- An index run over a tree of large files holds the text of at most a few
+  files at a time. A tree of 870 MB took 1.8 GB of memory, and takes
+  190 MB. A tree of generated files with one long line each could stop the
+  run at 7 MB.
 - A tree with more than about 1,000 nested directories no longer stops an
   index run. On Python 3.12 and 3.13, neither does a directory that lists
   its names and lets nobody enter.
