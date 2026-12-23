@@ -8,6 +8,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.24.0 - 2026-12-23
+
 ### Added
 
 - The list of chats and the panel of sources in Chat resize. Drag the
