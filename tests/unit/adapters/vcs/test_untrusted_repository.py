@@ -4,8 +4,14 @@ Each program leaves a marker file. Each test first shows that plain git
 starts the program there, so a marker that stays away proves the point.
 """
 
+import http.server
 import logging
+import os
+import runpy
+import shutil
 import subprocess
+import threading
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -53,7 +59,38 @@ def plain(root: Path) -> None:
         ["git", "-C", str(root), "ls-files", "--cached", "--others"],
         capture_output=True,
         check=False,
+        # Ask no person for a password, and reach 127.0.0.1 with no proxy.
+        env={
+            **os.environ,
+            "GIT_ASKPASS": "true",
+            "GIT_TERMINAL_PROMPT": "0",
+            "no_proxy": "127.0.0.1",
+        },
     )
+
+
+class AsksForAPassword(http.server.BaseHTTPRequestHandler):
+    """Refuse each request, so git asks its credential helper."""
+
+    def do_GET(self) -> None:
+        self.send_response(401)
+        self.send_header("WWW-Authenticate", 'Basic realm="test"')
+        self.end_headers()
+
+    def log_message(self, *args) -> None:
+        """Write no line for a request."""
+
+
+@pytest.fixture()
+def server() -> Iterator[str]:
+    """The address of a server of this machine that asks for a password."""
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), AsksForAPassword) as web:
+        threading.Thread(target=web.serve_forever, args=(0.01,), daemon=True).start()
+        yield f"http://127.0.0.1:{web.server_port}/repo"
+        web.shutdown()
+
+
+EVERY_PROTOCOL = {"protocol.allow": "always", "protocol.ext.allow": "always"}
 
 
 class TestAFileSystemMonitorOfTheRepository:
@@ -86,7 +123,9 @@ class TestARemoteOfTheRepository:
     """A partial clone fetches an absent object, and its config names the program.
 
     A sparse index names a directory by its tree. A listing reads the
-    tree, and git fetches one that is absent.
+    tree, and git fetches one that is absent. Two guards stop the fetch,
+    and a git before 2.45 can know the second alone. So each row also
+    runs with the first one taken out.
     """
 
     @pytest.fixture()
@@ -119,15 +158,99 @@ class TestARemoteOfTheRepository:
                 "remote.origin.url": "ssh://git.example.invalid/repo",
                 "core.sshCommand": "{program}",
             },
+            {"remote.origin.url": "ext::sh -c {escaped}", **EVERY_PROTOCOL},
+            {
+                "remote.origin.vcs": "ext",
+                "remote.origin.url": "sh -c {escaped}",
+                **EVERY_PROTOCOL,
+            },
+            {
+                "remote.origin.vcs": "own",
+                "alias.remote-own": "!{program}",
+                **EVERY_PROTOCOL,
+            },
+            {
+                "remote.origin.url": "{server}",
+                "credential.helper": "!{program}",
+                **EVERY_PROTOCOL,
+            },
+            {"remote.origin.uploadpack": "{program}", **EVERY_PROTOCOL},
+            {
+                "remote.origin.url": "git://127.0.0.1:1/repo",
+                "core.gitProxy": "{script}",
+                **EVERY_PROTOCOL,
+            },
+            {
+                "remote.origin.url": "/absent",
+                "remote.other.url": "{source}",
+                "remote.other.promisor": "true",
+                "remote.other.uploadpack": "{program}",
+            },
+            {"remote.origin.url": "::x", "alias.remote-": "!{program}"},
+            {"remote.origin.vcs": "", "alias.remote-": "!{program}"},
+            {
+                "fetch.bundleURI": "{server}",
+                "credential.helper": "!{program}",
+                **EVERY_PROTOCOL,
+            },
+            {
+                "fetch.bundleURI": "{server}",
+                "http.proxy": "http://user@127.0.0.1:1",
+                "credential.helper": "!{program}",
+            },
+            {
+                "fetch.bundleURI": "https://127.0.0.1:1/repo",
+                "http.sslCert": "/dev/null",
+                "http.sslCertPasswordProtected": "true",
+                "credential.helper": "!{program}",
+            },
         ],
-        ids=["upload-pack", "ssh"],
+        ids=[
+            "upload-pack",
+            "ssh",
+            "ext",
+            "helper-ext",
+            "helper-alias",
+            "http-credential",
+            "upload-pack-every-protocol",
+            "git-proxy",
+            "second-promisor",
+            "empty-protocol",
+            "empty-helper",
+            "bundle-credential",
+            "bundle-proxy",
+            "bundle-certificate",
+        ],
     )
+    @pytest.mark.parametrize("guards", ["both", "second-alone"])
     def test_the_listing_starts_no_program(
-        self, repo: Path, marker: Path, names: dict[str, str], caplog
+        self,
+        repo: Path,
+        marker: Path,
+        names: dict[str, str],
+        guards: str,
+        server: str,
+        tmp_path: Path,
+        monkeypatch,
+        caplog,
     ) -> None:
+        monkeypatch.delenv("GIT_NO_LAZY_FETCH", raising=False)
+        if guards == "second-alone":
+            monkeypatch.delitem(adapter._ENVIRONMENT, "GIT_NO_LAZY_FETCH")
+        script = tmp_path / "script"
+        script.write_text(f"#!/bin/sh\n{program(marker)}\n")
+        script.chmod(0o755)
         for name, value in names.items():
-            git(repo, "config", name, value.format(program=program(marker)))
-        plain(repo)
+            text = value.format(
+                program=program(marker),
+                escaped=program(marker).replace(" ", "% "),
+                script=script,
+                server=server,
+                source=(tmp_path / "source").as_uri(),
+            )
+            git(repo, "config", name, text)
+        # List a copy, because a fetch that succeeds adds the absent tree.
+        plain(shutil.copytree(repo, tmp_path / "copy", symlinks=True))
         assert marker.exists()
         marker.unlink()
 
@@ -144,6 +267,12 @@ class TestARemoteOfTheRepository:
         )
         assert visible.ignores(repo / "notes.log") or warned
         assert not marker.exists()
+
+    def test_a_config_cannot_know_the_allowed_protocol(self) -> None:
+        """A config can give a program to each protocol whose name it knows."""
+        again = runpy.run_path(adapter.__file__)["_ENVIRONMENT"]
+        name = "GIT_ALLOW_PROTOCOL"
+        assert again[name] != adapter._ENVIRONMENT[name]
 
 
 class TestAListingThatFailsIsReported:

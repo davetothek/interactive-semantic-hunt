@@ -23,14 +23,22 @@ log = logging.getLogger(__name__)
 TIMEOUT_SECONDS = 10
 
 # A repository config can name a program, and a tree brings its config
-# along. These two settings keep git from starting one for the commands
-# below. git asks the program of core.fsmonitor what changed.
-_OPTIONS = ("-c", "core.fsmonitor=false")
-# A partial clone fetches an object that is absent, through the ssh
-# command, the upload pack, or the credential helper of its config. No
-# protocol is allowed, so no fetch starts any of them. A git from 2.45
-# on starts no fetch at all.
-_ENVIRONMENT = {"GIT_ALLOW_PROTOCOL": "", "GIT_NO_LAZY_FETCH": "1"}
+# along. These settings keep git from starting one for the commands
+# below. git asks the program of core.fsmonitor what changed. A partial
+# clone fetches an object that is absent, and a fetch starts programs of
+# the config, such as the ssh command or the credential helper.
+# GIT_NO_LAZY_FETCH stops each such fetch.
+#
+# A git before 2.45 can lack that variable, so the fetch it starts must
+# reach no program. It first gets a bundle, and no rule on protocols holds
+# for that, so the address of the bundle is empty. Then it needs a protocol
+# that is allowed. A config can give a program to each protocol whose name
+# it knows, also to the empty name. So the one allowed name is random.
+_OPTIONS = ("-c", "core.fsmonitor=false", "-c", "fetch.bundleURI=")
+_ENVIRONMENT = {
+    "GIT_NO_LAZY_FETCH": "1",
+    "GIT_ALLOW_PROTOCOL": os.urandom(16).hex(),
+}
 
 # The checkouts whose failed listing this process reported. A search
 # builds one filter for each index it refreshes, and several indexes can
