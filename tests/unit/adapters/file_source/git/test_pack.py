@@ -15,6 +15,7 @@ from ish.adapters.file_source.git._pack import (
     COMMIT,
     TREE,
     GitObject,
+    Room,
     apply_delta,
     object_id,
     read_pack,
@@ -83,6 +84,11 @@ def raw_entry(raw: bytes) -> bytes:
 def delta(base: bytes, result_size: int, ops: bytes) -> bytes:
     """Return a delta from *base* to an object of *result_size* by *ops*."""
     return size_field(len(base)) + size_field(result_size) + ops
+
+
+def applied(base: bytes, change: bytes) -> bytes:
+    """Return what *change* makes of *base*, as the only delta of a pack."""
+    return apply_delta(base, change, Room())
 
 
 def blob_id(data: bytes) -> str:
@@ -177,7 +183,7 @@ class TestDeltas:
 
     def test_a_copy_with_no_length_copies_65536_bytes(self) -> None:
         base = bytes(range(256)) * 256
-        assert apply_delta(base, delta(base, 0x10000, bytes([0x80]))) == base
+        assert applied(base, delta(base, 0x10000, bytes([0x80]))) == base
 
 
 class TestBrokenPacks:
@@ -215,7 +221,7 @@ class TestBrokenPacks:
     )
     def test_the_delta_fails(self, base, change, words) -> None:
         with pytest.raises(FileSourceError, match=words):
-            apply_delta(base, change)
+            applied(base, change)
 
 
 class TestMutatedPacks:
@@ -240,10 +246,10 @@ class TestMutatedPacks:
 
     def test_a_mutated_delta(self) -> None:
         whole = delta(self.BASE, 312, b"\xb3\x10\x01\x2c\x01" + b"\x0c" + b"x" * 12)
-        assert len(apply_delta(self.BASE, whole)) == 312
+        assert len(applied(self.BASE, whole)) == 312
         for change in mutations(whole, 3000):
             with contextlib.suppress(FileSourceError):
-                apply_delta(self.BASE, change)
+                applied(self.BASE, change)
 
 
 def peak_of(run) -> int:
@@ -315,8 +321,28 @@ class TestAPackThatExpands:
         base = bytes(0x10000)
         change = delta(base, 10, bytes([0x80]) * 1000)
         with pytest.raises(FileSourceError, match="another size"):
-            apply_delta(base, change)
-        assert peak_of(lambda: apply_delta(base, change)) < 2**20
+            applied(base, change)
+        assert peak_of(lambda: applied(base, change)) < 2**20
+
+    @pytest.mark.parametrize("op", [b"\x90\x01", b"\x01a"], ids=["copy", "insert"])
+    def test_the_deltas_of_one_pack_share_a_limit(self, monkeypatch, op) -> None:
+        """A pack of 63 KB took 11.6 s, one byte for each instruction."""
+        monkeypatch.setattr(limits, "DELTA_INSTRUCTIONS", 100)
+        base = bytes(16)
+        first = entry(BLOB, base)
+
+        def deltas(*counts: int) -> bytes:
+            made = [entry(REF_DELTA, delta(base, n, op * n), oid) for n in counts]
+            return pack_of_entries([first, *made])
+
+        oid = bytes.fromhex(blob_id(base))
+        assert len(read_pack(deltas(60, 40))) == 3
+        with pytest.raises(limits.TooLarge) as caught:
+            read_pack(deltas(60, 41))
+        assert str(caught.value) == (
+            "The deltas of the git pack hold more than 100 instructions, the most "
+            "that ish reads in one fetch"
+        )
 
     def test_a_pack_of_too_many_objects_fails_before_it_is_read(self) -> None:
         count = limits.PACK_OBJECTS + 1
@@ -328,7 +354,7 @@ class TestAPackThatExpands:
         with pytest.raises(FileSourceError, match="a size of more than 63 bits"):
             read_pack(raw_entry(bytes([0xB0]) + bytes([0xFF]) * 100))
         with pytest.raises(FileSourceError, match="a size of more than 63 bits"):
-            apply_delta(b"", bytes([0xFF]) * 100)
+            applied(b"", bytes([0xFF]) * 100)
 
     def test_a_base_before_the_pack_fails(self) -> None:
         far = bytes([(OFS_DELTA << 4) | 1]) + bytes([0xFF]) * 100

@@ -562,6 +562,13 @@ something broke. This is that record, so a rule is never argued from taste.
   MB: the answer, the pack joined from its lines, and a copy of the pack
   as `bytes`. With the joined pack itself read, 2,010 MB. Hence a
   `pack_of()` that returns a `bytearray`.
+- A git pack of 63 KB whose deltas copy one byte at a time, 33,554,432
+  instructions, took 11.7 s to read. The 1 GB limit of a pack alone
+  allows about ten times as many. The whole history of this repository,
+  12,193 objects and 9,239 deltas, holds 107,402. With a limit of
+  10,000,000, the hostile pack stops after 3.9 s. The pack of this
+  history takes 262 ms against 252, median of 9. Hence
+  `DELTA_INSTRUCTIONS`.
 - http.client reads a chunk whose size is not valid with no end. On
   this machine, `read(1000)` then gave 64 MB, all that the server sent,
   and `read1(1000)` gave 32 KB. The MemoryError of such a read ended the

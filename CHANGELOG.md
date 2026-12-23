@@ -178,11 +178,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   could expand to gigabytes, and an answer could be as long as the server
   liked. ish now stops at a limit for each answer, each file, and each
   list of files, and the error names the limit. The body of one answer
-  gets 30 minutes to arrive. The limits hold a repository of 2 million
-  files. A file of more than 512 MB does not read, as with Git LFS, and
-  the files that come in one request with it still do. A tree
-  of a server that fills the memory stops alone, and the refresh goes on
-  with the other trees.
+  gets 30 minutes to arrive, and the work to unpack it has a limit too.
+  The limits hold a repository of 2 million files. A file of more than
+  512 MB does not read, as with Git LFS, and the files that come in one
+  request with it still do. A tree of a server that fills the memory
+  stops alone, and the refresh goes on with the other trees.
 - A damaged answer of a git or Subversion server stopped the refresh of
   every tree after it. It now stops the tree of that server alone, and the
   other trees come up to date. The warning names the server, and it shows

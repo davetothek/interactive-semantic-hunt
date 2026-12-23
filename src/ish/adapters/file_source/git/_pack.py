@@ -31,11 +31,13 @@ class GitObject:
     data: bytes
 
 
-class _Room:
-    """What the objects of one pack may still expand to."""
+class Room:
+    """What one pack may still take: the bytes it makes, and the work of its deltas."""
 
     def __init__(self) -> None:
         self._left = limits.PACK_BYTES
+        # How many instructions the deltas may still hold.
+        self.instructions = limits.DELTA_INSTRUCTIONS
 
     def take(self, size: int) -> None:
         """Make room for an object of *size* bytes, before any byte of it is made."""
@@ -70,7 +72,7 @@ def read_pack(pack: bytes | bytearray) -> dict[str, GitObject]:
             f"The git pack holds {count} objects, more than the "
             f"{limits.PACK_OBJECTS} that ish reads in one fetch"
         )
-    room = _Room()
+    room = Room()
     made: list[tuple[int, GitObject]] = []
     # The deltas on each base, by the offset or the id of the base, each
     # with its own offset. A base finds its deltas here, so the time stays
@@ -102,7 +104,8 @@ def read_pack(pack: bytes | bytearray) -> dict[str, GitObject]:
         objects[oid] = found
         for at, delta in [*deltas.pop(start, ()), *deltas.pop(oid, ())]:
             room.take(_made_size(delta))
-            made.append((at, GitObject(found.kind, apply_delta(found.data, delta))))
+            data = apply_delta(found.data, delta, room)
+            made.append((at, GitObject(found.kind, data)))
     if deltas:
         raise FileSourceError("The git pack holds a delta whose base it lacks")
     return objects
@@ -190,19 +193,28 @@ def _byte(pack: bytes | bytearray, offset: int) -> int:
     return pack[offset]
 
 
-def apply_delta(base: bytes, delta: bytes) -> bytes:
+def apply_delta(base: bytes, delta: bytes, room: Room) -> bytes:
     """Return the object that *delta* makes from *base*.
 
     A delta names the size of its base and of its result, then copies
     ranges of the base and inserts new bytes. Stop once the object is
-    larger than the delta says.
+    larger than the delta says. Take each instruction out of *room*, and
+    raise ``TooLarge`` when it has none left.
     """
     size, offset = _size(delta, 0)
     if size != len(base):
         raise FileSourceError("A git delta names a base of another size")
     size, offset = _size(delta, offset)
     out = bytearray()
+    left = room.instructions
     while offset < len(delta) and len(out) <= size:
+        if not left:
+            raise limits.TooLarge(
+                f"The deltas of the git pack hold more than "
+                f"{limits.DELTA_INSTRUCTIONS} instructions, the most that ish reads "
+                f"in one fetch"
+            )
+        left -= 1
         op = delta[offset]
         offset += 1
         if op & 0x80:
@@ -226,6 +238,7 @@ def apply_delta(base: bytes, delta: bytes) -> bytes:
             offset += op
         else:
             raise FileSourceError("A git delta holds an instruction of 0")
+    room.instructions = left
     if len(out) != size:
         raise FileSourceError("A git delta makes an object of another size")
     return bytes(out)

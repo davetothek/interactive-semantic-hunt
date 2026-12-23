@@ -21,6 +21,10 @@ PACK_BYTES = 2 * OBJECT_BYTES
 # The most objects of one pack. Python spends about 500 bytes on each
 # object, even on an empty one, so the size of the pack does not bound them.
 PACK_OBJECTS = 1_000_000
+# The most instructions of the deltas of one pack. An instruction can make
+# one byte, and Python spends about the same time on it as on one that
+# makes many, so the size of the objects does not bound the time.
+DELTA_INSTRUCTIONS = 10_000_000
 # The most bytes of the abilities of a server, and of its list of refs.
 # It holds about 200,000 refs, and ish asks only for those of one name.
 REFS_BYTES = 16 * 1024 * 1024
