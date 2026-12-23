@@ -351,6 +351,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   reading the other PDF files for an hour. ish reports that file alone.
 - The `text` reader stops at a PDF that takes more than one minute, where
   five minutes was the limit. ish reports that file and reads the others.
+- A preview, an answer, and a cited range of a file with millions of
+  short lines no longer take gigabytes of memory.
 
 ## 0.23.0 - 2026-12-22
 

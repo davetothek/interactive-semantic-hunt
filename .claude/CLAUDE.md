@@ -99,7 +99,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Domain | `src/ish/domain/match.py` | `Match`, a chunk with its score |
 | Domain | `src/ish/domain/location.py` | `Location`, where a chunk sits: lines, pages, slides, cells, sections |
 | Domain | `src/ish/domain/definition.py` | `Definition`, one meaning of an acronym and the chunk that writes it |
-| Domain | `src/ish/domain/text.py` | `decode()`, the text of a source file: a byte order mark, UTF-8, then the `encodings` option. `split_lines()`, the lines of a text split at LF alone, which every parser and every reader of the lines of a chunk use. `fences()` and `fenced_lines()`, the fenced blocks of code of a Markdown text, which the parser of a model reply, the layout of an answer, the terminal, and the window read |
+| Domain | `src/ish/domain/text.py` | `decode()`, the text of a source file: a byte order mark, UTF-8, then the `encodings` option. `split_lines()`, the lines of a text split at LF alone, which every parser uses, and `lines_of()`, the same for a few lines of a file, which every reader of the lines of a chunk uses. `fences()` and `fenced_lines()`, the fenced blocks of code of a Markdown text, which the parser of a model reply, the layout of an answer, the terminal, and the window read |
 | Domain | `src/ish/domain/address.py` | `shown_url()` and `words_of()`: the address of a source and the words of a server as a message or a listing shows them, on one line, with no control character and no user part or query of a URL |
 | Domain | `src/ish/domain/stamp.py` | `FileStamp`, one version of a file, known without reading it. A store and a file source both use it |
 | Composition | `src/ish/bootstrap.py` | Composition root — wiring, selects from the five registries |
@@ -753,6 +753,10 @@ something broke. This is that record, so a rule is never argued from taste.
   gave no chunk. With the size asked of the open file before the read:
   one chunk each, in 0.02 s and 31 MB. The largest file of ten public
   trees holds 6.2 MB. Hence `MAX_FILE_BYTES`.
+- A preview split its whole file for the lines of one chunk. For two
+  lines of a file of 99 MB in lines of three bytes, it took 2.63 s and
+  3,660 MB. With the line ends counted and only the lines of the chunk
+  cut out: 0.16 s and 219 MB. Hence `lines_of()`.
 - One file that no encoding decodes held the new chunking stamp back, so
   each refresh read every file again. A tree of 3,318 files, 27 of them
   not in UTF-8, 13,075 chunks: a refresh of 30 s wrote about 480 MB, and

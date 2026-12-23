@@ -10,6 +10,7 @@ from ish.domain.text import (
     decode,
     fenced_lines,
     fences,
+    lines_of,
     split_lines,
     storable,
 )
@@ -135,6 +136,23 @@ class TestSplitLines:
     def test_does_not_break_at_the_other_line_separators(self) -> None:
         text = "a\x0cb\x0bc\x1cd\x1de\x1ef\x85g\u2028h\u2029i\n"
         assert split_lines(text) == [text]
+
+
+class TestLinesOf:
+    """Verify that a few lines of a text read as ``split_lines()`` gives them."""
+
+    @pytest.mark.parametrize("counted", [1, 2, 3, 64])
+    @pytest.mark.parametrize(
+        "text", ["", "\n", "a", "a\n", "a\nb", "a\n\nbc\n\n", "ab\x0cc\u2028\nd\ne"]
+    )
+    def test_gives_the_same_lines(self, monkeypatch, text: str, counted: int) -> None:
+        monkeypatch.setattr("ish.domain.text._COUNTED", counted)
+        lines = split_lines(text)
+        for first in range(1, 7):
+            for last in range(first - 1, 8):
+                expected = "".join(lines[first - 1 : last])
+                found = lines_of(text, first, last)
+                assert found == (expected if first <= len(lines) else None)
 
 
 class TestFencedLines:

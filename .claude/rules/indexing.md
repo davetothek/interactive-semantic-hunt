@@ -145,6 +145,8 @@ paths:
   `shared_name()`. Never mix vectors of two versions.
 - The index stores where a chunk is, never what it says: vectors, paths,
   line ranges, kinds, symbols. A preview reads the file.
+- Read the lines of a chunk from the text of its file with `lines_of()`.
+  Never split the whole text for them.
 - Open with `check_same_thread=False` and guard every statement with one
   lock. The TUI reaches the store from worker threads. `TestThreadSafety`
   exists for this.

@@ -105,6 +105,37 @@ def split_lines(text: str) -> list[str]:
     return found
 
 
+def lines_of(text: str, first: int, last: int) -> str | None:
+    """Return the lines *first* to *last* of *text*, or None with no line *first*.
+
+    The numbers start at 1, and a line ends as ``split_lines()`` ends it.
+    A line past the end of the text adds nothing. Use this function for a
+    few lines of a file, because a list of short lines takes about 37
+    times the size of the file.
+    """
+    start = _after(text, first - 1, 0)
+    if start == len(text):
+        return None
+    return text[start : _after(text, last - first + 1, start)]
+
+
+# The characters that ``_after()`` counts the lines of at once.
+_COUNTED = 64 * 1024
+
+
+def _after(text: str, lines: int, start: int) -> int:
+    """Return where *text* goes on after *lines* line ends from *start*."""
+    while start < len(text):
+        ends = text.count("\n", start, start + _COUNTED)
+        if ends >= lines:
+            for _ in range(lines):
+                start = text.index("\n", start) + 1
+            return start
+        lines -= ends
+        start += _COUNTED
+    return len(text)
+
+
 # A code span of Markdown on one line: a whole run of backticks, text
 # that neither starts nor ends with a backtick, and a run of the same
 # length. Join it to another pattern as one alternative. It holds one

@@ -2,6 +2,7 @@
 
 import threading
 import time
+import tracemalloc
 from pathlib import Path
 
 import pytest
@@ -14,6 +15,7 @@ from ish.application.preview import (
     load_around,
     load_text,
     read_heads,
+    read_lines,
     read_whole,
 )
 from ish.domain.chunk import Chunk
@@ -81,6 +83,22 @@ class TestTheLinesAroundAChunk:
         around = load_around(chunk(tmp_path / "gone.py", 1, 2))
         assert "no longer exists" in around.text
         assert list(around.marked) == []
+
+
+class TestAFileOfManyLines:
+    """99 MB of short lines took 3.7 GB for the preview of one chunk."""
+
+    @pytest.mark.parametrize("read", [read_lines, load_text])
+    def test_a_read_holds_no_list_of_the_lines(self, tmp_path: Path, read) -> None:
+        target = tmp_path / "a.py"
+        target.write_text("ab\n" * 200_000)
+        tracemalloc.start()
+        try:
+            assert read(chunk(target, 150_000, 150_001)) == "ab\nab\n"
+            _, most = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        assert most < 5 * target.stat().st_size
 
 
 class TestChunkThatCarriesItsText:
