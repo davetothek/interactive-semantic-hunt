@@ -36,6 +36,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   Enabled (ON)` gave the term `ON: OFF), 1d: Enabled`. Now `ON` has no
   meaning, because no text spells it out.
 
+### Changed
+
+- `ish-complete` answers a `type:`, `under:`, or `label:` word, or a filter
+  key, in about 58 ms. It took about 103 ms. The output is the same.
+
 ## 0.24.1 - 2026-12-23
 
 ### Fixed
