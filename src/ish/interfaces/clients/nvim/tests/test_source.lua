@@ -250,7 +250,7 @@ package.loaded['fzf-lua'].utils.ansi_codes = { yellow = function(t) return t end
 package.loaded['fzf-lua'].make_entry.file = function(t) return t end
 ish._pick(server, { use_local = true, use_remote = false }, { cwd = '/tree' })
 check('a partial answer: the results alone in the list', #written, 1)
-check('a partial answer: the row opens at its place', ish._internal.unrender(written[1]), 'w.py:1:1:')
+check('a partial answer: the row opens at its place', ish._internal.unrender(written[1]), 'w.py:1:1:function  walrus')
 vim.notify = notify
 server.search, server.ensure = saved_search, saved_ensure
 
@@ -436,23 +436,33 @@ package.loaded['fzf-lua.path'] = nil
 
 -- ---------------------------------------------------------------------
 -- The row of the list.
+-- A clipboard that holds the text, so no program of the desktop runs.
+local held = {}
+vim.g.clipboard = {
+  name = 'test',
+  copy = { ['+'] = function(lines) held = lines end, ['*'] = function(lines) held = lines end },
+  paste = { ['+'] = function() return held end, ['*'] = function() return held end },
+}
 local SEP = '\t'
 local row = ish._internal.row
 local unrender = ish._internal.unrender
+local place_of = ish._internal.place_of
 local function field(text, n)
   return vim.split(text, SEP, { plain = true })[n]
 end
-local laid = row(
-  'src/app.py:12:1:[0.71] function  parse_config',
-  { ['src/app.py:12'] = { first = 12, last = 27 } }
-)
+local function lines_entry(path, first, last)
+  return { path = path, location = { kind = 'lines', start = first, ['end'] = last } }
+end
+local laid = row('src/app.py:12:1:[0.71] function  parse_config', lines_entry('src/app.py', 12, 27))
 local shown = field(laid, 1)
 local at = {
   shown:find('fn', 1, true), shown:find('parse_config', 1, true), shown:find('12-27', 1, true),
   shown:find('━', 1, true), shown:find('src/app.py', 1, true),
 }
 check('a row shows kind, name, lines, score, and path in that order', at[1] < at[2] and at[2] < at[3] and at[3] < at[4] and at[4] < at[5], true)
-check('a row keeps the place after the mark', unrender(laid), 'src/app.py:12:1:')
+check('a row holds the number of its place after one tab', { #vim.split(laid, SEP, { plain = true }), field(laid, 2):match('^%d+$') ~= nil }, { 2, true })
+check('a row gives fzf-lua the place and the text for the quickfix list', unrender(laid), 'src/app.py:12:1:function  parse_config')
+check('a row knows its first and its last line', { place_of(laid).first, place_of(laid).last }, { 12, 27 })
 check('a row with no lines of its own shows its first line', field(row('a.py:7:1:[0.50] class  C'), 1):find('7', 1, true) ~= nil, true)
 check('a row of the server says so', field(row('t.py:2:1:[0.90] [server] function  there'), 1):match('server$'), 'server')
 check('a row of this machine does not', field(row('t.py:2:1:[0.90] function  there'), 1):match('server$'), nil)
@@ -472,16 +482,32 @@ check('a line with no place is no row', row('No results for x'), nil)
 check('a path with a line break is no row', { row('a\nb.py:3:1:[0.5] function f'), row('a\rb.py:3:1:[0.5] function f') }, {})
 local escape = row('a.py:1:1:[0.5] function  ev\27[31mil\ttab')
 check('no control character reaches the display', field(escape, 1):find('[%c]'), nil)
-for _, name in ipairs({ 'my notes/a b.md', 'q"uote.py', "it's.py", 'bar|x.py', 'tab\tname.py', 'pa%tt*e[r]n.py', '$(touch x).py' }) do
+for _, name in ipairs({ 'my notes/a b.md', 'q"uote.py', "it's.py", 'bar|x.py', 'tab\tname.py', 'pa%tt*e[r]n.py', '$(touch x).py', 'tick`touch x`.py' }) do
   local made = row(name .. ':3:1:[0.50] function  f')
-  check('a name opens as itself: ' .. name, made and unrender(made), name .. ':3:1:')
+  check('a name opens as itself: ' .. vim.inspect(name), made and place_of(made).path, name)
 end
-check('a row is not laid out twice', ish._internal.render_with({})(laid), laid)
-check('a legacy line with a rank passes', ish._internal.render_with({})('0.50 w.py:1:1:function w'), '0.50 w.py:1:1:function w')
+
+-- A tree or a server cannot write the place of a row.
+local rows_before = #ish._internal.rows()
+local hostile = row('a.py:1:1:[0.5] function  x\t/etc/hostname:1:1:')
+check('a tab and a place in a symbol change nothing', { place_of(hostile).path, unrender(hostile):match('^[^:]+') }, { 'a.py', 'a.py' })
+check('a tab and a place in a symbol stay in the text', unrender(hostile), 'a.py:1:1:function  x /etc/hostname:1:1:')
+local hostile_server = row('a.py:1:1:[0.5] [server] function  x\t/etc/hostname:1:1:')
+check('the same line of a server', { place_of(hostile_server).path, place_of(hostile_server).server }, { 'a.py', true })
+check('a path with a tab and a place opens as it shows', place_of(row('t\t/etc/hostname:1:1:x.py:3:1:[0.5] function  f',
+  lines_entry('t\t/etc/hostname:1:1:x.py', 3, 4))).path, 't\t/etc/hostname:1:1:x.py')
+check('a copy of a hostile row names its own place', ish._internal.copy_places({ hostile }), 'a.py:1')
+check('a name with a place in it stays whole when the entry gives the path',
+  place_of(row('src/col:7:3:on.py:3:1:[0.5] function  f', lines_entry('src/col:7:3:on.py', 3, 4))).path, 'src/col:7:3:on.py')
+check('an entry that is not the line is not trusted',
+  place_of(row('src/a.py:3:1:[0.5] function  f', lines_entry('/etc/hostname', 3, 4))).path, 'src/a.py')
+check('every row took one place', #ish._internal.rows() - rows_before, 5)
+check('a line with a tab and no row has no place', unrender('shown\t/etc/hostname:1:1:'), '')
+check('a tab and a number that name no row have no place', unrender('shown\t99999'), '')
+check('a line that is no row has no place of its own', place_of('a note'), nil)
 check('the legacy rank is taken off', unrender('0.50 w.py:1:1:function w'), 'w.py:1:1:function w')
-check('a line that is no result is dropped by the render', ish._internal.render_with({})('a note'), nil)
 local entry_path, entry_line, entry_column = ish._internal.location_of('C:\\a b.py:3:2:x')
-check('the place of an entry', { entry_path, entry_line, entry_column }, { 'C:\\a b.py', 3, 2 })
+check('the place of a plain entry', { entry_path, entry_line, entry_column }, { 'C:\\a b.py', 3, 2 })
 check('a name with a colon', { ish._internal.location_of('a:b.py:3:1:') }, { 'a:b.py', 3, 1 })
 check('a note has no place', ish._internal.location_of('No results'), nil)
 check('the header names this machine and the keys', ish._internal.header_of({ use_local = true }),
@@ -495,17 +521,23 @@ check('the header colors the side', ish._internal.header_of({ use_remote = true 
 local colors = ish._internal.painters()
 check('a painter that fzf-lua cannot supply keeps the text', colors.server('x'), 'x')
 
--- ---------------------------------------------------------------------
+-- The shell fallback runs ish with an argument list.
+check('the fallback is an argument list with no shell', ish._internal.argv('how it works', {
+  cwd = '/tree', limit = 7, lang = { 'cpp', 'x;touch y' }, type = { '$(id)' }, under = "it's|here",
+}), { 'ish', '--format', 'grep', '--limit', '7', '--lang', 'cpp', 'x;touch y', '--type', '$(id)',
+  '--under', "it's|here", '--', 'how it works', '/tree' })
+check('a query that starts with a hyphen is no flag', ish._internal.argv('-x', { cwd = '/t' }),
+  { 'ish', '--format', 'grep', '--limit', '40', '--', '-x', '/t' })
+check('the bind of Tab holds no folder', {
+  ish._internal.complete_bind():find('execute', 1, true), ish._internal.complete_bind():find('$ISH_COMPLETE_DIR', 1, true) ~= nil,
+}, { nil, true })
+
 -- The entries of the reply, and the lines they give.
 local mark = require('utils.ish_mark')
-check('the entries give the lines by place', mark.ranges({
-  { path = 'a.py', location = { kind = 'lines', start = 4, ['end'] = 9 } },
-  { path = 'deck.pptx', location = { kind = 'slide', start = 2, ['end'] = 2 } },
-  { path = 'b.py', location = { kind = 'lines', start = 1 } },
-  { location = { kind = 'lines', start = 1, ['end'] = 2 } },
-  7,
-}), { ['a.py:4'] = { first = 4, last = 9 } })
-check('no entries, no lines', { mark.ranges(nil), mark.ranges('x') }, { {}, {} })
+check('an entry gives its lines', mark.span(lines_entry('a.py', 4, 9)), { first = 4, last = 9 })
+check('a slide has no lines', mark.span({ path = 'deck.pptx', location = { kind = 'slide', start = 2, ['end'] = 2 } }), nil)
+check('an entry with no end has no lines', mark.span({ path = 'b.py', location = { kind = 'lines', start = 1 } }), nil)
+check('what is no entry has no lines', { mark.span(7), mark.span(nil), mark.span('x') }, {})
 local function with_entries(result)
   local made, reply, restore = fake_server()
   local got
@@ -524,16 +556,24 @@ check('the server hands over the entries of _meta', with_entries({
 check('an old server gives no entries', with_entries({
   content = { { type = 'text', text = 'w.py:1:1:[0.50] function w' } },
 })[3], {})
-local ranged
+local listed_both
 ish._internal.search_all({
   search = function(_, _, cb)
-    cb({ 'a.py:4:1:[0.5] function a' }, nil, { { path = 'a.py', location = { kind = 'lines', start = 4, ['end'] = 9 } } })
+    cb({ 'a.py:4:1:[0.5] function a' }, nil, { lines_entry('a.py', 4, 9) })
   end,
   remote = { search = function(_, _, cb)
-    cb({ 'b.py:1:1:[0.5] function b' }, nil, { { path = 'b.py', location = { kind = 'lines', start = 1, ['end'] = 2 } } })
+    cb({ 'a.py:4:1:[0.5] function a' }, nil, { lines_entry('a.py', 4, 5) })
   end },
-}, { use_local = true, use_remote = true }, 'q', {}, function(_, _, found) ranged = found end)
-check('both servers give their lines', ranged, { ['a.py:4'] = { first = 4, last = 9 }, ['b.py:1'] = { first = 1, last = 2 } })
+}, { use_local = true, use_remote = true }, 'q', {}, function(_, _, listed) listed_both = listed end)
+check('each line keeps the entry of its own server', listed_both, { lines_entry('a.py', 4, 9), lines_entry('a.py', 4, 5) })
+ish._internal.search_all({
+  search = function(_, _, cb) cb({ 'a.py:4:1:[0.5] function a', 'b.py:1:1:[0.5] function b' }, nil, { lines_entry('a.py', 4, 9) }) end,
+}, { use_local = true, use_remote = false }, 'q', {}, function(_, _, listed) listed_both = listed end)
+check('entries that do not match the lines are not used', listed_both, { false, false })
+ish._internal.search_all({
+  search = function(_, _, cb) cb({ 'a.py:4:1:[0.5] function a' }) end,
+}, { use_local = true, use_remote = false }, 'q', {}, function(_, _, listed) listed_both = listed end)
+check('no entries, no lines', listed_both, { false })
 
 -- ---------------------------------------------------------------------
 -- The mark.
@@ -622,13 +662,6 @@ hooked.enter.fn({ 'a note' }, {})
 flush(function() return after_seen ~= nil end)
 check('the hook does not run for a note', after_seen, nil)
 
--- A clipboard that holds the text, so no program of the desktop runs.
-local held = {}
-vim.g.clipboard = {
-  name = 'test',
-  copy = { ['+'] = function(lines) held = lines end, ['*'] = function(lines) held = lines end },
-  paste = { ['+'] = function() return held end, ['*'] = function() return held end },
-}
 local saved_notify = vim.notify
 local told_copy = {}
 vim.notify = function(message) table.insert(told_copy, message) end
@@ -686,6 +719,152 @@ ask_module.ask = keep_ask
 server.search = keep_search
 vim.notify = saved_notify
 mark.clear()
+
+-- ---------------------------------------------------------------------
+-- Text of a tree, a server, or a person never runs.
+local function pick(opts, choice, search)
+  local keep = server.search
+  server.search = search
+  local given, written_rows = nil, {}
+  package.loaded['fzf-lua'].fzf_live = function(fn, o)
+    given = o
+    local content = fn('q')
+    if type(content) == 'function' then
+      content(function(line) table.insert(written_rows, line) end, function() end)
+    end
+  end
+  vim.notify = function() end
+  ish._pick(server, choice or { use_local = true, use_remote = false }, opts)
+  server.search = keep
+  return given, written_rows
+end
+local hostile_dir = scratch .. '/a)+execute-silent(touch ' .. scratch .. '/INJECTED)+execute-silent(echo'
+local given_options = pick({ cwd = hostile_dir }, nil, function(_, _, cb) cb({}, 'a note') end)
+check('the bind of Tab is the same for any folder', given_options.keymap.fzf.tab, ish._internal.complete_bind())
+check('the bind holds no text of the folder', given_options.keymap.fzf.tab:find('execute', 1, true), nil)
+check('the folder reaches the shell of fzf in its environment', vim.env.ISH_COMPLETE_DIR, hostile_dir)
+check('the header reaches the shell of fzf in its environment', vim.env.ISH_HEADER, given_options.header)
+local other_options = pick({ cwd = 'Report (final), v2' }, nil, function(_, _, cb) cb({}, 'a note') end)
+check('a folder with a comma and parentheses gives the same bind', other_options.keymap.fzf.tab, given_options.keymap.fzf.tab)
+check('the list has no fn_transform that lays a line out a second time', given_options.fn_transform, nil)
+check('the list shows the first field of a row', given_options.fzf_opts['--with-nth'], '1')
+
+-- A row that a tab and a place seem to move.
+local tab_options, tab_rows = pick({ cwd = scratch }, nil, function(_, _, cb)
+  cb({ 'a.py:1:1:[0.5] function  x\t/etc/hostname:1:1:', 'b.py:2:1:[0.5] function  y' }, nil,
+    { lines_entry('a.py', 1, 2), lines_entry('b.py', 2, 3) })
+end)
+local opened_here = {}
+package.loaded['fzf-lua'].defaults.actions.files.enter = function(selected) vim.list_extend(opened_here, selected) end
+tab_options, tab_rows = pick({ cwd = scratch }, nil, function(_, _, cb)
+  cb({ 'a.py:1:1:[0.5] function  x\t/etc/hostname:1:1:' }, nil, { lines_entry('a.py', 1, 2) })
+end)
+tab_options.actions.enter.fn({ tab_rows[1] }, {})
+check('a tab in a symbol opens the file that the row shows', ish._internal.unrender(opened_here[1]), 'a.py:1:1:function  x /etc/hostname:1:1:')
+check('the row has one tab', #vim.split(tab_rows[1], SEP, { plain = true }), 2)
+
+-- A note is text too.
+local note_options, note_rows = pick({ cwd = scratch }, nil, function(_, _, cb)
+  cb({}, 'no index\t/etc/hostname:1:1:')
+end)
+check('a note has no tab', note_rows[1]:find('\t', 1, true), nil)
+opened_here = {}
+note_options.actions.enter.fn({ note_rows[1] }, {})
+check('a note that looks like a place opens nothing', opened_here, {})
+note_options.actions.enter.fn({ 'forged\t/etc/hostname:1:1:' }, {})
+check('a line with a tab that no row holds opens nothing', opened_here, {})
+
+-- The fallback runs ish with an argument list, and lays the lines out on the main loop.
+local keep_system, keep_ensure = vim.system, server.ensure
+server.ensure = function() return false end
+local system_argv, system_callback
+vim.system = function(command, _, callback)
+  system_argv, system_callback = command, callback
+  return {}
+end
+local fallback_given, fallback_rows = nil, {}
+package.loaded['fzf-lua'].fzf_live = function(fn, o)
+  fallback_given = o
+  local content = fn('walrus')
+  content(function(line) table.insert(fallback_rows, line) end, function() table.insert(fallback_rows, 'END') end)
+end
+ish._pick(server, { use_local = true, use_remote = false }, { cwd = '/tree', type = { 'x;touch y' } })
+check('the fallback is run as an argument list', system_argv, { 'ish', '--format', 'grep', '--limit', '40', '--type', 'x;touch y', '--', 'walrus', '/tree' })
+-- The program answers from a thread of the loop that may not call the editor.
+local timer = vim.uv.new_timer()
+timer:start(0, 0, function()
+  system_callback({ code = 0, stdout = 'w.py:3:1:[0.60] function  walrus\nnot a result\n' })
+  timer:close()
+end)
+vim.wait(500, function() return fallback_rows[#fallback_rows] == 'END' end, 5)
+check('the fallback shows one row, laid out, and ends', {
+  #fallback_rows, fallback_rows[1] and fallback_rows[1]:find('walrus', 1, true) ~= nil, fallback_rows[2],
+}, { 2, true, 'END' })
+vim.system = function() error('ish is not executable') end
+fallback_rows = {}
+ish._pick(server, { use_local = true, use_remote = false }, { cwd = '/tree' })
+check('a fallback that cannot start says why in the list', { #fallback_rows, fallback_rows[2] }, { 2, 'END' })
+check('the reason is a note that opens nothing', fallback_rows[1]:find('ish is not executable', 1, true) ~= nil, true)
+vim.system, server.ensure = keep_system, keep_ensure
+
+-- The preview never gives a backtick to the shell.
+local canary = scratch .. '/canary'
+local function fake_builtin()
+  local Base = {}
+  Base.__index = Base
+  function Base:extend()
+    local class = setmetatable({}, { __index = self })
+    class.__index = class
+    class.super = self
+    return class
+  end
+  -- The builtin previewer gives the path to `expand`, which runs a backtick pair.
+  function Base:parse_entry(entry)
+    vim.fn.expand(ish._internal.unrender(entry):match('^(.-):%d+:%d+:'))
+    return { path = 'read' }
+  end
+  return { buffer_or_file = Base }
+end
+local ticked = row('x`touch ' .. canary .. '`.py:3:1:[0.5] function  f')
+local safe_class = ish._internal.safe_previewer(fake_builtin(), scratch)
+local base_only = fake_builtin().buffer_or_file
+check('the builtin previewer, alone, runs the backtick', (function()
+  base_only:parse_entry(ticked)
+  local ran = vim.uv.fs_stat(canary) ~= nil
+  os.remove(canary)
+  return ran
+end)(), true)
+local previewed = setmetatable({}, safe_class):parse_entry(ticked)
+check('a name with a backtick pair runs nothing in the preview', vim.uv.fs_stat(canary), nil)
+check('a name with a backtick gets a line of text', previewed.content[1][1][1]:find('backtick', 1, true) ~= nil, true)
+check('a folder with a backtick gets the same', setmetatable({}, ish._internal.safe_previewer(fake_builtin(), scratch .. '/`x`')):parse_entry(row('a.py:3:1:[0.5] function  f')).content ~= nil, true)
+check('a backtick in the symbol is no reason', setmetatable({}, safe_class):parse_entry(row('a.py:3:1:[0.5] function  f`x`')).path, 'read')
+check('any other row previews as before', setmetatable({}, safe_class):parse_entry(row('a b.py:3:1:[0.5] function  f')).path, 'read')
+
+-- Without fzf-lua the list says so, and a failure inside the list is told.
+local keep_fzf, keep_loaded = package.loaded['fzf-lua'], package.preload['fzf-lua']
+package.loaded['fzf-lua'] = nil
+package.preload['fzf-lua'] = function() error("module 'fzf-lua' not found") end
+local told_error = {}
+vim.notify = function(message, level) table.insert(told_error, { message, level }) end
+local chose = false
+local keep_choose = server.choose
+server.choose = function() chose = true end
+ish.search({ cwd = scratch })
+check('with no fzf-lua the search says so as an error', { #told_error, told_error[1] and told_error[1][2], chose },
+  { 1, vim.log.levels.ERROR, false })
+check('the message names fzf-lua', told_error[1][1]:find('fzf-lua', 1, true) ~= nil, true)
+package.loaded['fzf-lua'], package.preload['fzf-lua'] = keep_fzf, keep_loaded
+told_error = {}
+server.choose = function(_, _, callback) callback({ use_local = true, use_remote = false }) end
+local keep_pick = ish._pick
+ish._pick = function() error('the list broke') end
+ish.search({ cwd = scratch })
+check('an error inside the list is told as an error', { #told_error, told_error[1] and told_error[1][2] }, { 1, vim.log.levels.ERROR })
+check('the text names the error', told_error[1][1]:find('the list broke', 1, true) ~= nil, true)
+ish._pick = keep_pick
+server.choose = keep_choose
+vim.notify = saved_notify
 
 -- ---------------------------------------------------------------------
 -- The command.

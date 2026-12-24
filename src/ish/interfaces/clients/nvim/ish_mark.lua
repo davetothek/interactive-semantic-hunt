@@ -117,21 +117,17 @@ function M.here(path, cwd, first, last)
   end
 end
 
---- Read `_meta.entries` of `search_code` into a table that gives the
---- first and the last line of a result by its place, `path:line`. An
---- entry with no lines, such as a page or a slide, has no range and is
---- left out. Anything that is not an entry is left out too.
-function M.ranges(entries)
-  local found = {}
-  for _, entry in ipairs(type(entries) == 'table' and entries or {}) do
-    local place = type(entry) == 'table' and entry.location
-    if type(entry) == 'table' and type(entry.path) == 'string' and type(place) == 'table'
-      and place.kind == 'lines' and type(place.start) == 'number' and type(place['end']) == 'number'
-    then
-      found[('%s:%d'):format(entry.path, place.start)] = { first = place.start, last = place['end'] }
-    end
+--- Read the first and the last line of one entry of `_meta.entries` of
+--- `search_code`, as { first, last }. An entry with no lines, such as a
+--- page or a slide, has no span. Anything that is not such an entry has
+--- none either.
+function M.span(entry)
+  local place = type(entry) == 'table' and entry.location
+  if type(place) == 'table' and place.kind == 'lines' and type(place.start) == 'number'
+    and type(place['end']) == 'number'
+  then
+    return { first = place.start, last = place['end'] }
   end
-  return found
 end
 
 return M

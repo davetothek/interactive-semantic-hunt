@@ -10,6 +10,9 @@ local M = {}
 -- Exposed for testing the pieces this module builds.
 local _internal = {}
 
+-- Loading it defines the highlight groups before the first list opens.
+local mark = require('utils.ish_mark')
+
 -- A rank as it is printed at the head of a line, for example "0.71 ".
 local RANK = '^%s*%d+%.%d+%s+'
 
@@ -27,38 +30,41 @@ local function query_text(query)
   return type(query) == 'string' and query or ''
 end
 
--- Build the command that runs ish directly, for when the server cannot
--- be reached.
-local function command(query, opts)
-  local parts = {
-    'ish',
-    vim.fn.shellescape(query_text(query)),
-    vim.fn.shellescape(opts.cwd or root()),
-    '--format grep',
-    '--limit ' .. (opts.limit or 40),
-  }
+-- Build the argument list that runs ish directly, for when the server
+-- cannot be reached. No shell reads it, so no word of the query, the
+-- folder, or a filter can run as a command. The query follows `--`, so
+-- one that starts with a hyphen is not a flag.
+local function argv(query, opts)
+  local args = { 'ish', '--format', 'grep', '--limit', tostring(opts.limit or 40) }
   if opts.lang and #opts.lang > 0 then
-    table.insert(parts, '--lang ' .. table.concat(opts.lang, ' '))
+    table.insert(args, '--lang')
+    vim.list_extend(args, opts.lang)
   end
   if opts.type and #opts.type > 0 then
-    table.insert(parts, '--type ' .. table.concat(opts.type, ' '))
+    table.insert(args, '--type')
+    vim.list_extend(args, opts.type)
   end
   if opts.under and opts.under ~= '' then
-    table.insert(parts, '--under ' .. vim.fn.shellescape(opts.under))
+    vim.list_extend(args, { '--under', opts.under })
   end
-  -- ish reports progress on stderr; the picker wants only results.
-  return table.concat(parts, ' ') .. ' 2>/dev/null'
+  vim.list_extend(args, { '--', query_text(query), opts.cwd or root() })
+  return args
 end
 
 -- The hidden part of a row starts here. A row reads as the picker of the
--- terminal reads, and the place that fzf-lua opens follows the mark:
+-- terminal reads:
 --
---   fn  parse_config           12-27  ━━━━━  src/app.py<TAB>src/app.py:12:1:
+--   fn  parse_config           12-27  ━━━━━  src/app.py<TAB>7
 --
--- fzf shows the first field only (`--with-nth 1`). Every action and the
--- previewer of fzf-lua get the whole line, and `unrender` hands them the
--- field after the mark, which is the `path:line:column:` they read.
+-- fzf shows the first field only (`--with-nth 1`). The field after the
+-- tab is the number of the row in `ROWS`, which the client keeps. The
+-- place of a result never travels as text, so no tree and no server can
+-- write a place that a row does not show. Every action and the previewer
+-- of fzf-lua get the whole line, and `unrender` gives them the place.
 local SEP = '\t'
+
+-- The places of the rows laid out so far, by the number in the row.
+local ROWS = {}
 
 -- The tag of each kind, as the picker of the terminal writes it. Any
 -- other kind keeps its first three letters.
@@ -77,7 +83,7 @@ local function identity(text)
 end
 
 -- Replace each control character of a text from a tree or a server, so
--- no text can start an escape sequence or split a row.
+-- no text can start an escape sequence, hold a tab, or split a row.
 local function clean(text)
   return (text:gsub('[%c\127]', ' '))
 end
@@ -95,18 +101,28 @@ local function shorten(text, cells)
 end
 
 -- Read a result in the grep shape, `path:line:column:[score] kind  symbol`,
--- with the `[server]` mark that `mark_remote` may add. Return nil for a
--- line that is no result, or that holds a line break, which no row of
--- fzf can carry.
-local function parse_result(line)
+-- with the `[server]` mark that `mark_remote` may add. *entry* is the
+-- result as data from `_meta.entries`, when the server sent it. Its path
+-- wins when the line starts with it, so a file name that holds `:7:3:`
+-- stays whole. Return nil for a line that is no result, or that holds a
+-- line break, which no row of fzf can carry.
+local function parse_result(line, entry)
   if line:find('[\r\n]') then
     return nil
   end
   local head, rest = line:match('^(.-:%d+:%d+:)(.*)$')
+  local known = type(entry) == 'table' and type(entry.path) == 'string' and entry.path or nil
+  if known and line:sub(1, #known + 1) == known .. ':' then
+    local number, column, after = line:sub(#known + 2):match('^(%d+):(%d+):(.*)$')
+    if number then
+      head, rest = ('%s:%s:%s:'):format(known, number, column), after
+    end
+  end
   if not head then
     return nil
   end
-  local result = { head = head, path = head:match('^(.-):%d+:%d+:$'), line = tonumber(head:match(':(%d+):%d+:$')) }
+  local result = { path = head:match('^(.-):%d+:%d+:$'), line = tonumber(head:match(':(%d+):%d+:$')) }
+  result.column = tonumber(head:match(':(%d+):$'))
   local rank, tail = rest:match('^%[([%d%.]+)%]%s*(.*)$')
   if not rank then
     tail = rest
@@ -121,13 +137,13 @@ local function parse_result(line)
   return result
 end
 
---- Lay out one result as a row of the list, and keep the place after
---- the mark. *ranges* gives the lines of a result by `path:line`, and
---- *paint* the function of each part: `kind`, `dim`, `score`, `server`,
---- and `path`. A part with no function stays plain. Return nil for a
---- line that is no result.
-local function row(line, ranges, paint)
-  local result = parse_result(line)
+--- Lay out one result as a row of the list, and keep its place in
+--- `ROWS`. *entry* is the result as data, which gives its first and last
+--- line. *paint* holds the function of each part: `kind`, `dim`,
+--- `score`, `server`, and `path`. A part with no function stays plain.
+--- Return nil for a line that is no result.
+local function row(line, entry, paint)
+  local result = parse_result(line, entry)
   if not result then
     return nil
   end
@@ -135,8 +151,19 @@ local function row(line, ranges, paint)
   local function colored(part, text)
     return (paint[part] or identity)(text)
   end
-  local span = (ranges or {})[('%s:%d'):format(result.path, result.line)]
-  local lines = span and ('%d-%d'):format(span.first, span.last) or tostring(result.line)
+  -- The text after the place is what the quickfix list shows.
+  local shown = clean(('%s  %s'):format(result.kind, result.name))
+  local span = type(entry) == 'table' and entry.path == result.path and mark.span(entry) or nil
+  local place = {
+    path = result.path,
+    line = result.line,
+    column = result.column,
+    first = span and span.first or result.line,
+    last = span and span.last or result.line,
+    server = result.server,
+  }
+  place.text = ('%s:%d:%d:%s'):format(result.path, result.line, result.column, shown)
+  local lines = place.last > place.first and ('%d-%d'):format(place.first, place.last) or tostring(place.first)
   local filled = result.score and math.floor(math.max(0, math.min(1, result.score)) * BAR_CELLS + 0.5) or 0
   local bar = result.score
       and (colored('score', string.rep('━', filled)) .. colored('dim', string.rep('━', BAR_CELLS - filled)))
@@ -152,7 +179,8 @@ local function row(line, ranges, paint)
   if result.server then
     table.insert(parts, colored('server', 'server'))
   end
-  return table.concat(parts, ' ') .. SEP .. result.head
+  table.insert(ROWS, place)
+  return table.concat(parts, ' ') .. SEP .. #ROWS
 end
 
 -- The functions that color the parts of a row, from fzf-lua.
@@ -177,21 +205,6 @@ local function painters()
   }
 end
 
--- Make the function that lays out a line, with the lines of each result
--- of the answers so far, by `path:line`.
-local function render_with(ranges)
-  return function(line)
-    local fzf = require('fzf-lua')
-    -- A row that is already laid out, or one of the legacy shape that
-    -- opens with a rank, passes unchanged.
-    local plain = fzf.utils.strip_ansi_coloring(line)
-    if plain:find(SEP, 1, true) or plain:match(RANK) then
-      return line
-    end
-    return row(line, ranges, painters())
-  end
-end
-
 -- Mark a line of the server in its text, after the location, so the
 -- actions that read the path out of a line read it as before.
 local SERVER_MARK = '[server] '
@@ -210,8 +223,8 @@ end
 -- Ask each chosen server for *text*, and hand the lines to *done* when
 -- all have answered: the lines of this tree first, then the server's.
 -- The second argument of *done* holds the note of each server that gave
--- one, in the same order. The third holds the lines of each result by
--- `path:line`, from the entries of both servers.
+-- one, in the same order. The third holds the result as data of each
+-- line, in the order of the lines, or false where a server sent none.
 local function search_all(server, choice, text, opts, done)
   local wanted = (choice.use_local and 1 or 0) + (choice.use_remote and 1 or 0)
   local found = { here = {}, there = {} }
@@ -222,9 +235,15 @@ local function search_all(server, choice, text, opts, done)
     if wanted > 0 then
       return
     end
-    local lines = vim.list_extend({}, found.here)
-    for _, line in ipairs(found.there) do
-      table.insert(lines, mark_remote(line))
+    local lines = {}
+    local listed = {}
+    for _, side in ipairs({ 'here', 'there' }) do
+      -- The entries belong to the lines only when there is one for each.
+      local aligned = #entries[side] == #found[side]
+      for index, line in ipairs(found[side]) do
+        table.insert(lines, side == 'there' and mark_remote(line) or line)
+        table.insert(listed, aligned and entries[side][index] or false)
+      end
     end
     local notes = {}
     for _, side in ipairs({ 'here', 'there' }) do
@@ -232,22 +251,17 @@ local function search_all(server, choice, text, opts, done)
         table.insert(notes, said[side])
       end
     end
-    local ranges = vim.tbl_extend(
-      'force',
-      require('utils.ish_mark').ranges(entries.here),
-      require('utils.ish_mark').ranges(entries.there)
-    )
-    done(lines, notes, ranges)
+    done(lines, notes, listed)
   end
   if choice.use_local then
     server.search(text, opts, function(lines, note, listed)
-      found.here, said.here, entries.here = lines, note, listed
+      found.here, said.here, entries.here = lines, note, listed or {}
       answered()
     end)
   end
   if choice.use_remote then
     server.remote.search(text, opts, function(lines, note, listed)
-      found.there, said.there, entries.there = lines, note, listed
+      found.there, said.there, entries.there = lines, note, listed or {}
       answered()
     end)
   end
@@ -271,14 +285,26 @@ local function noter()
   end
 end
 
--- Give fzf-lua the place of a row. The previewer and every action parse
--- the entry through this hook, so one place covers them all. A row keeps
--- its place after the mark. A line of the legacy shape loses its rank.
-local function unrender(entry)
+-- Return the place of a row that the client laid out, or nil. Only the
+-- text after the one tab that `row` wrote can be a number of a row,
+-- because `clean` took each tab out of the text before it.
+local function row_of(entry)
   local plain = require('fzf-lua.utils').strip_ansi_coloring(entry)
-  local at = plain:find(SEP, 1, true)
-  if at then
-    return plain:sub(at + 1)
+  local number = plain:match('^[^\t]*\t(%d+)$')
+  return number and ROWS[tonumber(number)] or nil, plain
+end
+
+-- Give fzf-lua the place of a row, as `path:line:column:text`. The
+-- previewer and every action parse the entry through this hook, so one
+-- place covers them all. A line of the legacy shape loses its rank. A
+-- line with a tab that no row of the client holds has no place.
+local function unrender(entry)
+  local place, plain = row_of(entry)
+  if place then
+    return place.text
+  end
+  if plain:find('\t', 1, true) then
+    return ''
   end
   return (plain:gsub(RANK, ''))
 end
@@ -373,19 +399,30 @@ local function location_of(entry)
   end
 end
 
+-- Return the place of *entry* of the list: the first and the last line
+-- of a row that the client laid out, or the line of a plain entry.
+local function place_of(entry)
+  local place = row_of(entry)
+  if place then
+    return place
+  end
+  local path, line, column = location_of(unrender(entry))
+  if path then
+    return { path = path, line = line, column = column, first = line, last = line }
+  end
+end
+
 -- Mark the lines of each result that an action opened in a buffer, from
 -- the first line to the last. A result that opened in no buffer, as one
 -- sent to the quickfix list, gets no mark. *cwd* is the tree that the
 -- paths of the results are relative to.
-local function mark_opened(entries, cwd, ranges)
-  local mark = require('utils.ish_mark')
+local function mark_opened(entries, cwd)
   mark.clear()
   for _, entry in ipairs(entries) do
-    local path, line = location_of(unrender(entry))
-    local buffer = path and mark.buffer_of(path, cwd)
+    local place = place_of(entry)
+    local buffer = place and mark.buffer_of(place.path, cwd)
     if buffer then
-      local span = ranges[('%s:%d'):format(path, line)] or { first = line, last = line }
-      mark.place(buffer, span.first, span.last)
+      mark.place(buffer, place.first, place.last)
     end
   end
 end
@@ -395,9 +432,9 @@ end
 local function copy_places(entries)
   local places = {}
   for _, entry in ipairs(entries) do
-    local path, line = location_of(unrender(entry))
-    if path then
-      table.insert(places, ('%s:%d'):format(path, line))
+    local place = place_of(entry)
+    if place then
+      table.insert(places, ('%s:%d'):format(place.path, place.line))
     end
   end
   if #places == 0 then
@@ -562,11 +599,15 @@ end
 
 -- Bind Tab to the completer, which reads the query and returns it
 -- finished. Ask twice: once for the query, once for the choices to show
--- beside it when the word is still ambiguous.
-local function complete_bind(cwd)
-  local where = vim.fn.shellescape(cwd)
-  return ('transform-query(ish-complete {q} %s)+transform-header(ish-complete --candidates {q} %s)')
-    :format(where, where)
+-- beside it when the word is still ambiguous. The text is a constant.
+-- The folder and the header reach the shell of fzf as the variables
+-- `ISH_COMPLETE_DIR` and `ISH_HEADER`, because a folder name that is
+-- written into a bind can end the action and add another.
+local COMPLETE_BIND = 'transform-query(ish-complete {q} "$ISH_COMPLETE_DIR")'
+  .. '+transform-header(printf \'%s\\n\' "$ISH_HEADER"; ish-complete --candidates {q} "$ISH_COMPLETE_DIR")'
+
+local function complete_bind()
+  return COMPLETE_BIND
 end
 
 --- Search the whole project by meaning.
@@ -584,15 +625,52 @@ end
 function M.search(opts)
   opts = opts or {}
   opts.cwd = opts.cwd or root()
+  if not pcall(require, 'fzf-lua') then
+    vim.notify('ish: the list needs the plugin fzf-lua, which is not on the runtime path', vim.log.levels.ERROR)
+    return
+  end
   local server = require('utils.ish_server')
 
   -- Choose this tree, the server, or both, before the picker opens. With
   -- no index and no server, the choice asks before it builds an index.
   server.choose(opts.cwd, opts.source, function(choice)
-    if choice then
-      M._pick(server, choice, opts)
+    if not choice then
+      return
+    end
+    -- The server calls this from a protected call, so an error would
+    -- vanish. Say it.
+    local ok, err = pcall(M._pick, server, choice, opts)
+    if not ok then
+      vim.notify('ish: ' .. tostring(err), vim.log.levels.ERROR)
     end
   end)
+end
+
+-- Return the previewer class of the list, from the module *builtin* of
+-- fzf-lua. The builtin previewer hands the path of a file to
+-- `vim.fn.expand`, and a backtick pair in a path starts a shell there.
+-- So a path that holds a backtick, or a folder that does, gets a line of
+-- text in the preview and no read. Any other row previews as before.
+local function safe_previewer(builtin, cwd)
+  local Safe = builtin.buffer_or_file:extend()
+  function Safe:parse_entry(entry, callback)
+    local place = place_of(entry)
+    local path = place and place.path or unrender(entry)
+    if path:find('`', 1, true) or (cwd or ''):find('`', 1, true) then
+      return { content = { { { 'No preview: the name of the file holds a backtick.', 'Comment' } } } }
+    end
+    return Safe.super.parse_entry(self, entry, callback)
+  end
+  return Safe
+end
+_internal.safe_previewer = safe_previewer
+
+-- Write one note as a line of the list. A note is text of a tree or a
+-- server, so it passes through `clean` and holds no tab.
+local function write_note(write_line, prose, note)
+  local line = clean(note)
+  prose[line] = true
+  write_line(line)
 end
 
 -- Open the picker on the servers that *choice* names.
@@ -607,11 +685,11 @@ function M._pick(server, choice, opts)
 
   local tell = noter()
   local prose = {}
-  local ranges = {}
-  local render = render_with(ranges)
+  ROWS = {}
   local fzf = require('fzf-lua')
+  local paint = painters()
   local actions = results_only(fzf.defaults.actions.files, prose, function(kept)
-    mark_opened(kept, opts.cwd, ranges)
+    mark_opened(kept, opts.cwd)
   end)
   actions['ctrl-y'] = results_only({ ['ctrl-y'] = { fn = copy_places, desc = 'copy place' } }, prose)['ctrl-y']
   -- The question needs no selection, so no wrapper judges it.
@@ -622,28 +700,44 @@ function M._pick(server, choice, opts)
     end,
     desc = 'ask',
   }
+  -- The shell of fzf reads these in the bind of Tab.
+  local header = header_of(choice, paint)
+  vim.env.ISH_COMPLETE_DIR = opts.cwd
+  vim.env.ISH_HEADER = header
   fzf.fzf_live(function(query)
     local text = query_text(query)
     if text == '' then
       return nil
     end
     if choice.use_local and not choice.use_remote and not server.ensure() then
-      return command(text, opts)
+      -- Run ish itself, with an argument list. The lines come back on
+      -- the main loop, where the row can use the functions of the editor.
+      return function(write_line, write)
+        local started, err = pcall(vim.system, argv(text, opts), { text = true }, vim.schedule_wrap(function(result)
+          for line in (result.stdout or ''):gmatch('[^\n]+') do
+            local laid = row(line, nil, paint)
+            if laid then
+              write_line(laid)
+            end
+          end
+          write(nil)
+        end))
+        if not started then
+          write_note(write_line, prose, tostring(err))
+          write(nil)
+        end
+      end
     end
     -- Hand fzf-lua a function rather than a list. It calls this with a
     -- pair of write callbacks, so the answer can arrive whenever it
     -- arrives. Waiting for it here would stop Neovim redrawing for the
     -- length of a round trip, which is what made typing feel heavy.
     return function(write_line, write)
-      search_all(server, choice, text, opts, function(lines, notes, found)
+      search_all(server, choice, text, opts, function(lines, notes, listed)
         tell(notes)
-        -- The lines of the results, for the rows and for the mark.
-        for key, span in pairs(found or {}) do
-          ranges[key] = span
-        end
         local shown = 0
-        for _, line in ipairs(lines) do
-          local laid = render(line)
+        for index, line in ipairs(lines) do
+          local laid = row(line, listed[index] or nil, paint)
           if laid then
             write_line(laid)
             shown = shown + 1
@@ -653,8 +747,7 @@ function M._pick(server, choice, opts)
         -- index, rather than a list that looks like no match.
         if shown == 0 then
           for _, note in ipairs(notes) do
-            prose[note] = true
-            write_line(note)
+            write_note(write_line, prose, note)
           end
         end
         write(nil)
@@ -663,16 +756,19 @@ function M._pick(server, choice, opts)
   end, {
     prompt = opts.prompt or 'Semantic❯ ',
     query = opts.query,
-    header = header_of(choice, painters()),
-    previewer = 'builtin',
-    fn_transform = render,
+    header = header,
+    previewer = {
+      _ctor = function()
+        return safe_previewer(require('fzf-lua.previewer.builtin'), opts.cwd)
+      end,
+    },
     _fmt = { from = unrender },
     actions = actions,
     fzf_opts = { ['--delimiter'] = '\\t', ['--with-nth'] = '1' },
     -- Tab finishes a filter word the way a shell does, and names the
     -- choices when it cannot finish one. The values are not guessable:
     -- `lang:` takes a parser name or an alias, `under:` takes a path.
-    keymap = { fzf = { ['tab'] = complete_bind(opts.cwd) } },
+    keymap = { fzf = { ['tab'] = complete_bind() } },
   })
 end
 
@@ -760,9 +856,11 @@ vim.api.nvim_create_autocmd('BufWritePost', {
 })
 
 _internal.query_text = query_text
-_internal.command = command
+_internal.argv = argv
 _internal.row = row
-_internal.render_with = render_with
+_internal.row_of = row_of
+_internal.place_of = place_of
+_internal.rows = function() return ROWS end
 _internal.parse_result = parse_result
 _internal.painters = painters
 _internal.location_of = location_of
