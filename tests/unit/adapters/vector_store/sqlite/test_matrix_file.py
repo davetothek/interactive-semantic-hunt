@@ -141,7 +141,9 @@ class TestWriting:
 
         reader = SqliteVectorStore(db_path, model_id="model-a", ranker=rank)
         try:
-            identifiers, _matrix = reader._matrix_file.map(2, reader._stamp())
+            mapped = reader._matrix_file.map(2, reader._stamp())
+            assert mapped is not None
+            identifiers = mapped.identifiers
             assert len(identifiers) == 3
         finally:
             reader.close()

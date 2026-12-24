@@ -50,8 +50,10 @@ from ish.adapters.vector_store._words import split_identifier
 from ish.adapters.vector_store.sqlite._matrix import (
     FILE_MODE,
     MATRIX_SUFFIX,
+    Matrix,
     MatrixFile,
     joined,
+    updated,
 )
 from ish.adapters.vector_store.sqlite._schema import (
     FILE_VERSIONS_SCHEMA,
@@ -286,6 +288,14 @@ def _busy(path: Path, exc: sqlite3.OperationalError) -> Exception:
     )
 
 
+def _wrong_width(found: int, width: int) -> ValueError:
+    """Return the error for a vector of *found* dimensions in a query of *width*."""
+    return ValueError(
+        f"The index holds {found}-dimension vectors but the query "
+        f"has {width}. Re-index with the current model."
+    )
+
+
 def make_directory(path: Path) -> None:
     """Make a directory of indexes for the user alone, unless it is there."""
     mode = DIRECTORY_MODE if MODE_BITS else 0o777
@@ -358,7 +368,11 @@ class SqliteVectorStore:
         # The scored matrix, kept between queries. Reading every vector
         # out of SQLite and joining it cost more than the arithmetic:
         # measured on 23,215 chunks, 118 ms a query against 2 ms.
-        self._matrix_cache: tuple[tuple[int, int], Sequence[int], Any] | None = None
+        # The proof is the state of the store of vectors the matrix was
+        # read under. While it stays, a hash names the vector it named.
+        self._matrix_cache: tuple[tuple[int, int], Matrix, tuple[int, int]] | None = (
+            None
+        )
         # One Path for each file, shared by its chunks. A filtered search
         # builds a chunk for each row it walks, tens of thousands, and
         # parsing a path again for each cost more than the filter itself.
@@ -367,6 +381,9 @@ class SqliteVectorStore:
         # When this store last wrote, and the index state the matrix
         # file beside it was last read or written under.
         self._last_write = 0.0
+        # Whether a query brought the matrix up to date from the rows that
+        # changed. Such a matrix waits for close to reach the file.
+        self._brought_up_to_date = False
         # A second close finds the connection gone, so it does nothing.
         self._closed = False
         self._matrix_file = MatrixFile(
@@ -794,7 +811,12 @@ class SqliteVectorStore:
         return found
 
     def add_vectors(self, vectors: Mapping[str, Sequence[float]]) -> None:
-        """Store vectors by content hash, at unit length."""
+        """Store vectors by content hash, at unit length.
+
+        Keep a vector that is stored already. A hash and a model name one
+        vector, and a reader that holds a matrix keeps the row of each
+        hash it holds. A stored vector goes away only through a prune.
+        """
         if not vectors:
             return
         rows = [
@@ -804,7 +826,7 @@ class SqliteVectorStore:
         with self._lock, self._db:
             self._mark_written()
             self._db.executemany(
-                f"INSERT OR REPLACE INTO {self._vectors} "  # noqa: S608
+                f"INSERT OR IGNORE INTO {self._vectors} "  # noqa: S608
                 "(content_hash, model_id, dim, data) VALUES (?, ?, ?, ?)",
                 rows,
             )
@@ -920,6 +942,14 @@ class SqliteVectorStore:
             cursor = self._db.execute(
                 f"DELETE FROM {self._vectors} WHERE content_hash NOT IN "  # noqa: S608
                 "(SELECT content_hash FROM kept)"
+            )
+            # Count the prune beside the vectors, for every index that
+            # reads them. A reader then reads its matrix again, because a
+            # hash that comes back can come back with another vector.
+            self._db.execute(
+                f"INSERT INTO {self._vectors_schema()}.meta (key, value) "  # noqa: S608
+                "VALUES ('pruned', '1') ON CONFLICT(key) "
+                "DO UPDATE SET value = CAST(value AS INTEGER) + 1"
             )
         return cursor.rowcount
 
@@ -1274,61 +1304,173 @@ class SqliteVectorStore:
         """Return the chunk ids and their vectors as one matrix.
 
         Build it once and keep it, because a query changes only the
-        vector it is multiplied by. Rebuild when this store has written
-        since, or when another connection has committed. Map the file
-        beside the index when it describes the index as it is, and
-        read the blobs out of SQLite otherwise.
+        vector it is multiplied by. Build it again when this store has
+        written since, or when another connection has committed. Map the
+        file beside the index when it describes the index as it is.
+        Otherwise bring the kept matrix up to date from the rows that
+        changed, or read the blobs out of SQLite.
         """
-        import numpy
-
         with self._lock:
             token = (self._writes, self._data_version())
-            if self._matrix_cache is not None and self._matrix_cache[0] == token:
-                return self._matrix_cache[1], self._matrix_cache[2]
+            cache = self._matrix_cache
+            if cache is not None and cache[0] == token:
+                return cache[1].identifiers, cache[1].vectors
 
-            stamp = self._stamp()
-            mapped = self._matrix_file.map(width, stamp)
-            if mapped is not None:
-                self._matrix_cache = (token, *mapped)
-                return mapped
+            # Read the stamp, the proof, and the rows in one state of the
+            # index. Begin inside the try, as ``_lexical`` does.
+            begins = not self._db.in_transaction
+            held = None
+            read = False
+            try:
+                if begins:
+                    self._db.execute("BEGIN")
+                stamp = self._stamp()
+                proof = self._proof()
+                found = self._matrix_file.map(width, stamp)
+                if found is None:
+                    held = self._updatable(width, proof)
+                if held is not None:
+                    found = self._updated(held, width)
+                elif found is None:
+                    found = self._read(width)
+                    read = True
+            finally:
+                if begins:
+                    self._db.rollback()
 
-            rows = self._vector_rows()
-            if not rows:
-                self._matrix_cache = (token, [], numpy.empty((0, width), "float32"))
-                return self._matrix_cache[1], self._matrix_cache[2]
-
-            wrong = next((dim for _i, dim, _d in rows if dim != width), None)
-            if wrong is not None:
-                raise ValueError(
-                    f"The index holds {wrong}-dimension vectors but the query "
-                    f"has {width}. Re-index with the current model."
-                )
-
-            identifiers, matrix = joined(rows, width)
             settled = time.monotonic() - self._last_write > SETTLE_SECONDS
-            if self._writes == 0 or settled:
-                self._matrix_file.save(stamp, identifiers, matrix)
-            self._matrix_cache = (token, identifiers, matrix)
-            return identifiers, matrix
+            # A matrix read from the blobs is written to the file at once,
+            # so the next process maps it. A matrix brought up to date
+            # waits for close, because a write of the whole file costs
+            # more than the update itself.
+            if held is not None:
+                self._brought_up_to_date = True
+            elif read and len(found.identifiers) and (self._writes == 0 or settled):
+                self._matrix_file.save(stamp, found)
+            self._matrix_cache = (token, found, proof)
+            return found.identifiers, found.vectors
 
-    def _vector_rows(self) -> list[tuple[int, int, bytes]]:
-        """Read the id, the width, and the vector of every chunk and every window.
+    def _updatable(self, width: int | None, proof: tuple[int, int]) -> Matrix | None:
+        """Return the kept matrix when it can be brought up to date, or None.
 
-        A window row carries the id of its chunk, so a chunk with windows
-        has several rows, and a search takes the best of them.
+        *proof* must show that no stored vector changed or went away since
+        the kept matrix was read. The width must be *width*, when one is
+        named.
         """
-        return self._db.execute(
-            "SELECT c.id, v.dim, v.data "
+        cache = self._matrix_cache
+        if cache is None or cache[2] != proof:
+            return None
+        held = cache[1]
+        if width is not None and width != int(held.vectors.shape[1]):
+            return None
+        return held
+
+    def _read(self, width: int | None) -> Matrix:
+        """Return the matrix of every blob, of vectors of *width*.
+
+        With no *width*, take the width of the vectors. Raise ValueError
+        for a vector of another width. Call this inside one transaction.
+        """
+        rows = self._vector_rows()
+        if width is None:
+            width = rows[0][2] if rows else 0
+        wrong = next((row[2] for row in rows if row[2] != width), None)
+        if wrong is not None:
+            raise _wrong_width(wrong, width)
+        return joined(rows, width)
+
+    def _updated(self, held: Matrix, width: int) -> Matrix:
+        """Return *held* brought up to date, with the vectors of new hashes read.
+
+        Read the id and the hash of each row, and the vector of each hash
+        that *held* does not have. A hash that *held* has stands for the
+        same vector, because the caller proved that no vector changed.
+        """
+        keys = self._row_keys()
+        where = {key: row for row, key in enumerate(held.key_list())}
+        fetched = self._vectors_of({key for _id, key in keys if key not in where})
+        wrong = next((dim for dim, _data in fetched.values() if dim != width), None)
+        if wrong is not None:
+            raise _wrong_width(wrong, width)
+        vectors = {key: data for key, (_dim, data) in fetched.items()}
+        return updated(held, where, keys, vectors)
+
+    def _vector_rows(self) -> list[tuple[int, bytes, int, bytes]]:
+        """Read the id, the hash, the width, and the vector of every row.
+
+        Give a row for each chunk, in the order of the ids, then a row
+        for each window, in the order of the table. A window row carries
+        the id of its chunk, so a chunk with windows has several rows,
+        and a search takes the best of them. Name the order, so that a
+        matrix brought up to date has the rows of one read from the
+        blobs. Call this inside one transaction.
+        """
+        rows = self._db.execute(
+            "SELECT c.id, CAST(c.content_hash AS BLOB), v.dim, v.data "
             "FROM main.chunks c "
-            f"JOIN {self._vectors} v ON v.content_hash = c.content_hash "  # noqa: S608
-            "WHERE v.model_id = ? "
-            "UNION ALL "
-            "SELECT w.chunk_id, v.dim, v.data "
-            "FROM main.windows w "
-            f"JOIN {self._vectors} v ON v.content_hash = w.content_hash "  # noqa: S608
-            "WHERE v.model_id = ?",
-            (self._model_id, self._model_id),
+            f"CROSS JOIN {self._vectors} v "  # noqa: S608
+            "ON v.content_hash = c.content_hash AND v.model_id = ? "
+            "ORDER BY c.id",
+            (self._model_id,),
         ).fetchall()
+        rows += self._db.execute(
+            "SELECT w.chunk_id, CAST(w.content_hash AS BLOB), v.dim, v.data "
+            "FROM main.windows w "
+            f"CROSS JOIN {self._vectors} v "  # noqa: S608
+            "ON v.content_hash = w.content_hash AND v.model_id = ? "
+            "ORDER BY w.rowid",
+            (self._model_id,),
+        ).fetchall()
+        return rows
+
+    def _row_keys(self) -> list[tuple[int, bytes]]:
+        """Read the id and the hash of every row, in the order of ``_vector_rows``.
+
+        Read no vector. A row whose hash has no vector is here too.
+        """
+        keys = self._db.execute(
+            "SELECT id, CAST(content_hash AS BLOB) FROM main.chunks ORDER BY id"
+        ).fetchall()
+        keys += self._db.execute(
+            "SELECT chunk_id, CAST(content_hash AS BLOB) FROM main.windows "
+            "ORDER BY rowid"
+        ).fetchall()
+        return keys
+
+    def _vectors_of(self, keys: Collection[bytes]) -> dict[bytes, tuple[int, bytes]]:
+        """Return the width and the vector of each of *keys* this model has."""
+        ordered = [key.decode("utf-8") for key in keys]
+        found: dict[bytes, tuple[int, bytes]] = {}
+        for start in range(0, len(ordered), ROW_BATCH):
+            batch = ordered[start : start + ROW_BATCH]
+            marks = ",".join("?" * len(batch))
+            rows = self._db.execute(
+                "SELECT CAST(content_hash AS BLOB), dim, data "
+                f"FROM {self._vectors} "  # noqa: S608
+                f"WHERE model_id = ? AND content_hash IN ({marks})",
+                [self._model_id, *batch],
+            ).fetchall()
+            found.update({key: (dim, data) for key, dim, data in rows})
+        return found
+
+    def _vectors_schema(self) -> str:
+        """Return the name of the database that holds the vectors."""
+        return self._vectors.split(".")[0]
+
+    def _proof(self) -> tuple[int, int]:
+        """Return the state of the store of vectors that a kept matrix needs.
+
+        A vector of a hash changes only when its table is made again,
+        which moves the schema cookie, or when a prune deletes it, which
+        ``prune_vectors`` counts. While both stay, each hash names the
+        vector it named.
+        """
+        schema = self._vectors_schema()
+        cookie = self._db.execute(f"PRAGMA {schema}.schema_version").fetchone()
+        row = self._db.execute(
+            f"SELECT value FROM {schema}.meta WHERE key = 'pruned'"  # noqa: S608
+        ).fetchone()
+        return int(cookie[0]), 0 if row is None else int(row[0])
 
     def _data_version(self) -> int:
         """Return SQLite's counter of commits made by other connections."""
@@ -1353,28 +1495,44 @@ class SqliteVectorStore:
 
         A store that wrote within the settle time kept the file back on
         each miss, and an index run never scores a matrix at all.
-        Closing is when nothing waits on it. Read the vectors again when
-        the kept matrix is stale or absent, so the first query of the
-        next process maps the file and does not read the blobs.
+        Closing is when nothing waits on it. Build the matrix again when
+        the kept one is stale or absent, so the first query of the next
+        process maps the file and does not read the blobs. Leave the
+        file current as well when a query brought the matrix up to date
+        and the matrix is still current.
         """
-        if not self._writes:
-            return
-        stamp = self._stamp()
-        if stamp == self._matrix_file.saved:
+        if not self._writes and not self._brought_up_to_date:
             return
         cache = self._matrix_cache
-        if cache is not None and cache[0] == (self._writes, self._data_version()):
-            self._matrix_file.save(stamp, cache[1], cache[2])
-            return
-        rows = self._vector_rows()
-        if not rows:
-            return
-        width = rows[0][1]
-        # A query names the width it reads, and refuses another. Here
-        # nothing names one, so vectors of two widths leave no file.
-        if any(dim != width for _i, dim, _d in rows):
-            return
-        self._matrix_file.save(stamp, *joined(rows, width))
+        begins = not self._db.in_transaction
+        try:
+            if begins:
+                self._db.execute("BEGIN")
+            stamp = self._stamp()
+            if stamp == self._matrix_file.saved:
+                return
+            if cache is not None and cache[0] == (self._writes, self._data_version()):
+                found = cache[1]
+            elif not self._writes:
+                # A store that only read leaves a stale matrix alone.
+                return
+            else:
+                # A query names the width it reads, and refuses another.
+                # Here nothing names one, so vectors of two widths leave
+                # no file.
+                try:
+                    held = self._updatable(None, self._proof())
+                    if held is None:
+                        found = self._read(None)
+                    else:
+                        found = self._updated(held, int(held.vectors.shape[1]))
+                except ValueError:
+                    return
+        finally:
+            if begins:
+                self._db.rollback()
+        if len(found.identifiers):
+            self._matrix_file.save(stamp, found)
 
     def _details(
         self, identifiers: Sequence[int], scores: Any, best: Any

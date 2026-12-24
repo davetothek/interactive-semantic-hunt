@@ -8,6 +8,15 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Changed
+
+- A search after a change to a few files no longer reads every vector of
+  the index again. It updates the vectors it holds from the rows that
+  changed. After one changed file in an index of 50,000 chunks, the next
+  query takes 72 ms against 343 ms, and 72 ms against 470 ms in another
+  process that holds the index open. That process writes the matrix file
+  when it closes, not on the query.
+
 ### Fixed
 
 - A git server with no Git LFS no longer gets a failing request for each

@@ -153,16 +153,24 @@ paths:
 - Open with `check_same_thread=False` and guard every statement with one
   lock. The TUI reaches the store from worker threads. `TestThreadSafety`
   exists for this.
-- The scored matrix cache is dropped when this store writes, and when
-  `PRAGMA data_version` shows another connection committed.
+- The scored matrix is built again when this store writes, and when
+  `PRAGMA data_version` shows another connection committed. Bring the
+  kept matrix up to date from the rows that changed only while `_proof()`
+  stays: the schema cookie and the prune count of the database that holds
+  the vectors. Otherwise read every blob.
+- The rows of a matrix are the chunks in the order of their ids, then the
+  windows in the order of their table. Name that order in SQL.
+- `add_vectors` never replaces a stored vector. Only a prune deletes one,
+  and `prune_vectors` counts each prune in the `meta` of that database.
 - Every write transaction goes through `_mark_written()`, which bumps the
   `generation` row in `meta`. The matrix file beside the index is stamped
   with that generation and the chunk count, and a file whose stamp differs
   is read past and written again.
 - The matrix file is a cache. SQLite stays the source of truth, and the
-  file holds ids and vectors only. Write it under a temporary name and
-  rename it into place, and never on a miss within `SETTLE_SECONDS` of a
-  write by this store.
+  file holds ids, vectors, and the content hash of each row. Write it
+  under a temporary name and rename it into place, and never on a miss
+  within `SETTLE_SECONDS` of a write by this store. A matrix brought up
+  to date waits for close to reach the file.
 - The user alone reads a file of an index: mode 0600, and 0700 for a
   directory that ish makes. The first write of a store sets the mode of
   an index that is there. Opening one changes no mode.
