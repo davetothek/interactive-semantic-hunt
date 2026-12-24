@@ -59,6 +59,29 @@ def terminal(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TERM", "xterm-256color")
 
 
+class TestASourceNameWithBracketsInTheFullList:
+    """A source whose file name holds ``]`` stays a linked item of the list."""
+
+    MARKDOWN = (
+        "Text [^1].\n\n## Sources\n\n"
+        "[^1]: [f[1].md:3](file:///d/f%5B1%5D.md)\n    docs/\n"
+        "[^2]: [b.md:3](file:///d/b.md)\n    docs/\n"
+    )
+
+    def test_each_source_keeps_its_own_line_and_link(self) -> None:
+        out = rendered(self.MARKDOWN, width=80, color=True, grey_sources=True)
+        lines = [line for line in out.split("\n") if "docs/" not in line]
+        assert "file:///d/f%5B1%5D.md" in lines[-2]
+        assert "f[1].md:3" in lines[-2]
+        assert "b.md:3" in lines[-1]
+
+    def test_the_url_of_each_number_is_found(self) -> None:
+        assert term._urls(self.MARKDOWN.split("\n")) == {
+            "1": "file:///d/f%5B1%5D.md",
+            "2": "file:///d/b.md",
+        }
+
+
 class TestRenderedWithoutColor:
     """The layout alone, with no escape code."""
 

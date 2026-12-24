@@ -20,6 +20,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - A file that a git server keeps in Git LFS reads as its object when its
   pointer has CRLF line endings or the older `hawser` spec line. Before,
   such a file read as the text of the pointer.
+- A `[` or `]` in a file name no longer breaks `--source-list full` on a
+  terminal. The source kept its own line and its link, as before.
 - The footer and the `Follow up:` line of `ish ask` fit a narrow terminal.
   The footer drops the model name before it loses the cost, and the
   `Follow up:` line stops at the edge. A cost below $0.0005 shows as

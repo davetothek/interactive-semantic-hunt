@@ -42,7 +42,7 @@ _STAND_IN = "ish-file://"
 
 # A source of an answer: a footnote definition, or an item of a numbered
 # list of sources, that holds one link.
-_SOURCE = re.compile(r"^(?:\[\^(\d+)\]:|(\d+)\.) (\[[^\]\n]+\]\((\S+)\))$")
+_SOURCE = re.compile(r"^(?:\[\^(\d+)\]:|(\d+)\.) (\[[^\n]+\]\((\S+)\))$")
 
 # Spaces in a style at the end of a line, which Rich adds to fill the
 # width. A copied line would keep them.
