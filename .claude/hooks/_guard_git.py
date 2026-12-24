@@ -37,7 +37,8 @@ to get past it can do so. The git hooks of ``.githooks`` and the
   unfinished rewrite with ``git checkout -- file``.
 - A ``gh api`` call that writes the refs, a merge, or a branch
   protection. Such a call can move ``main`` with no push.
-- A ``gh repo edit`` with ``--visibility public``, and a ``gh api`` call
+- A ``gh repo edit`` with ``--visibility public``, a ``gh repo create``
+  with ``--public``, and a ``gh api`` call
   with the parameter ``private=false`` or ``visibility=public``. Only the
   user makes the repository public. The guard reads the plain form.
 
@@ -655,8 +656,14 @@ _PUBLIC_PARAMETERS = {"private": "false", "visibility": "public"}
 
 
 def _makes_public(words: list[str]) -> bool:
-    """Return True for ``gh repo edit --visibility public`` and a ``gh api``
-    call that sets ``private=false`` or ``visibility=public``."""
+    """Return True for a ``gh`` command that makes a repository public.
+
+    These are ``gh repo edit --visibility public``, ``gh repo create
+    --public``, and a ``gh api`` call that sets ``private=false`` or
+    ``visibility=public``.
+    """
+    if words[:3] == ["gh", "repo", "create"]:
+        return any(word.lower() == "--public" for word in words[3:])
     if words[:3] == ["gh", "repo", "edit"]:
         for index, word in enumerate(words[3:], start=3):
             if word == "--visibility":

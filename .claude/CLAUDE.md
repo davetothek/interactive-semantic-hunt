@@ -29,8 +29,8 @@ tag push other than one merged release, a push whose new commits add a
 secret or a word of `~/.config/ish/private-words`, a commit that skips the
 git hooks below, `git checkout -- <path>`, `git restore <path>`,
 `git reset --hard`, `git stash drop`, `git clean -f`, and a `gh api` write
-to the refs, a merge, or a branch protection, and a `gh repo edit` or
-`gh api` call that makes the repository public. It asks before
+to the refs, a merge, or a branch protection, and a `gh repo edit`,
+`gh repo create`, or `gh api` call that makes a repository public. It asks before
 `--force-with-lease`. It reads the plain form of each command. It is not a
 sandbox, and a command that tries to get past it can.
 `poe hooks` tests the hooks. The git hooks below scan each commit, and the

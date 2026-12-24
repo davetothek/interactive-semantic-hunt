@@ -134,6 +134,8 @@ or rebase a release. Never pass `--admin`.
 
 ## 8. Publish
 
+Run `uv run poe scan-all --github` first. On a non-zero exit, stop, report, and push no tag.
+
 ```
 git fetch origin main
 git push origin vX.Y.Z
