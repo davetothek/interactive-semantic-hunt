@@ -1200,8 +1200,10 @@ class TestTypingBeforeTheIndexOpens:
         app = IshApp(self.Slow(), Path("."), limit=5)
 
         async def body() -> None:
-            async with app.run_test() as pilot:
-                await pilot.pause()
+            async with app.run_test():
+                # A typed word starts a search worker. Let it end before
+                # the screen closes, so it never draws on a closed screen.
+                await _idle(app)
                 field = app.query_one(Input)
                 assert field.disabled is False
                 assert field.has_focus
@@ -1704,7 +1706,9 @@ class TestTabCompletes:
                 await _ready(app, pilot)
                 for key in keys.split():
                     await pilot.press(key)
-                await pilot.pause()
+                # A typed word starts a search worker. Let it end before
+                # the screen closes, so it never draws on a closed screen.
+                await _idle(app)
                 field = app.query_one(Input)
                 return field.value, field.cursor_position, field.has_focus, said
 
