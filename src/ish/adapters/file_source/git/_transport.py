@@ -235,6 +235,12 @@ class HttpGit:
             raise made(
                 f"Cannot reach {self._named(url)}: {words_of(str(exc))}"
             ) from None
+        except http.client.InvalidURL:
+            # The client refuses the address before it sends a byte, such
+            # as a port that is not a number. The server said nothing.
+            raise FileSourceError(
+                f"{self._named(url)} is not a valid address"
+            ) from None
         except http.client.HTTPException as exc:
             # An answer that breaks off raises IncompleteRead, which is no
             # OSError. Name the type alone, as its text can quote the body.

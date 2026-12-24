@@ -250,6 +250,13 @@ class TestAFailureIsSafeToShow:
             "Cannot reach git.example.invalid/hw: the request is not valid"
         )
 
+    def test_a_port_that_is_not_a_number_is_an_address_that_is_not_valid(self) -> None:
+        """The client raised InvalidURL, which read as a broken answer."""
+        failure = http.client.InvalidURL("nonnumeric port: 'x'")
+        with pytest.raises(FileSourceError) as caught:
+            HttpGit(SIGNED_URL, opener=Server(failure))("info/refs", None)
+        assert str(caught.value) == f"{URL} is not a valid address"
+
     def test_the_host_of_an_object_is_safe_to_show(self) -> None:
         made = HttpGit(URL, opener=Server(OSError("no")))
         with pytest.raises(FileSourceError) as caught:

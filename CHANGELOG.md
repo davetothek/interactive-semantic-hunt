@@ -10,6 +10,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A repository URL with a port that is not a number now fails with "is not
+  a valid address". Before, the message said that the server sent a broken
+  answer, but the server sent nothing.
 - A file that a git server keeps in Git LFS reads as its object when its
   pointer has CRLF line endings or the older `hawser` spec line. Before,
   such a file read as the text of the pointer.
