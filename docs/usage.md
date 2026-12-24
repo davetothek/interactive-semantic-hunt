@@ -146,6 +146,9 @@ starting a second index of the same files.
 nvim $(ish -i src/)
 ```
 
+In a pipe such as this, enter ends the picker and prints the selection.
+On a terminal, enter opens the result in that terminal instead.
+
 ### A tree with no index
 
 A search, a question, and a chat read an index, and build none. Run
@@ -1056,7 +1059,7 @@ groups the results by file. A resize lays the picker out again.
 | key | does |
 |---|---|
 | `up`, `down`, `ctrl+n`, `ctrl+p`, `ctrl+j`, `ctrl+k` | move the highlight |
-| `enter` | open the highlighted result |
+| `enter` | open the highlighted result in this terminal: the `editor` setting, or `$VISUAL` or `$EDITOR` at its line. A PDF, Word, PowerPoint, or Excel file opens in its own program. The picker comes back with its query and its list. When output is not a terminal, enter ends the picker and prints `path:line` |
 | `tab` | finish a filter word |
 | `ctrl+g` | group the results by file, or list them flat |
 | `alt+p` | hide the preview, so that the list gets every row, or show it again |

@@ -2745,3 +2745,189 @@ class TestControlCharacters:
         shown = run(body())
         assert all("a[2Jb" in text for text in shown)
         assert not [text for text in shown if "\x1b" in text or "\x9b" in text]
+
+
+class OpenEditor:
+    """Stand in for the editor, and record the words it ran."""
+
+    def __init__(self) -> None:
+        self.calls: list[list[str]] = []
+
+    def __call__(self, words, **_kw) -> subprocess.CompletedProcess:
+        self.calls.append(words)
+        return subprocess.CompletedProcess(words, 0)
+
+
+async def _opened(app: IshApp) -> None:
+    """Wait until each Open of the picker ended."""
+    await app.workers.wait_for_complete([w for w in app.workers if w.group == "open"])
+
+
+class OpeningSession(FakeSession):
+    """A fake session that opens a chunk as the real session does."""
+
+    def opening(self, chunk: Chunk, sent: str | None = None):
+        from ish.interfaces.python.api import Ish
+
+        return Ish.opening(self, chunk, sent)  # type: ignore[arg-type]
+
+
+class TestEnterOpensInThisTerminal:
+    """Enter opens the highlighted result in the terminal of the picker."""
+
+    def test_enter_gives_the_terminal_to_the_editor_at_the_line(self) -> None:
+        editor = OpenEditor()
+        events: list[str] = []
+
+        class Leave:
+            def __enter__(self) -> None:
+                events.append("suspend")
+
+            def __exit__(self, *_exc) -> None:
+                events.append("resume")
+
+        app = IshApp(
+            OpeningSession(),
+            Path("."),
+            opens=True,
+            environ={"EDITOR": "nvim -R"},
+            run=lambda words, **kw: (events.append(" ".join(words)), editor(words))[1],
+            leave=Leave,
+        )
+
+        async def body():
+            async with app.run_test() as pilot:
+                await _ready(app, pilot)
+                await pilot.press("down")
+                await pilot.press("enter")
+                await _opened(app)
+                # The picker is still there, on the row it had.
+                assert app.is_running
+                assert app.query_one(ResultList).highlighted == 1
+                assert app.query_one(Input).value == ""
+
+        run(body())
+        assert events == ["suspend", "nvim -R +5 src/mod.py", "resume"]
+        assert editor.calls == [["nvim", "-R", "+5", "src/mod.py"]]
+        assert app.return_value is None
+
+    def test_the_picker_keeps_its_query_and_its_row_after_the_editor(self) -> None:
+        editor = OpenEditor()
+        app = IshApp(
+            OpeningSession(),
+            Path("."),
+            opens=True,
+            environ={"EDITOR": "vi"},
+            run=lambda words, **kw: editor(words),
+            leave=nullcontext,
+        )
+
+        async def body():
+            async with app.run_test() as pilot:
+                await _ready(app, pilot)
+                field = app.query_one(Input)
+                field.value = "bet"
+                await _until(lambda: len(app._current_results) == 1)
+                await pilot.press("enter")
+                await _opened(app)
+                assert field.value == "bet"
+                assert [m.chunk.symbol for m in app._current_results] == ["beta"]
+                assert app.query_one(ResultList).highlighted is not None
+
+        run(body())
+        assert editor.calls == [["vi", "+5", "src/mod.py"]]
+
+    def test_a_document_goes_to_the_opener_of_the_system(self, tmp_path) -> None:
+        from ish.domain.location import PageRange
+
+        pdf = replace(chunk("spec"), path=tmp_path / "fips.pdf", place=PageRange(4, 5))
+        editor = OpenEditor()
+        opened: list[tuple] = []
+        app = IshApp(
+            OpeningSession(chunks=[pdf]),
+            Path("."),
+            opens=True,
+            environ={"VISUAL": "nvim"},
+            run=lambda words, **kw: editor(words),
+            leave=nullcontext,
+            open_default=lambda words, file: opened.append((words, file)),
+        )
+
+        async def body():
+            async with app.run_test() as pilot:
+                await _ready(app, pilot)
+                await pilot.press("enter")
+                await _opened(app)
+
+        run(body())
+        assert editor.calls == []
+        assert opened == [(["xdg-open", str(pdf.path)], pdf.path)]
+
+    def test_with_no_editor_the_picker_says_what_to_set(self) -> None:
+        editor = OpenEditor()
+        app = IshApp(
+            OpeningSession(),
+            Path("."),
+            opens=True,
+            environ={},
+            run=lambda words, **kw: editor(words),
+            leave=nullcontext,
+        )
+
+        async def body():
+            async with app.run_test() as pilot:
+                await _ready(app, pilot)
+                await pilot.press("enter")
+                await _opened(app)
+                said = [str(n.message) for n in app._notifications]
+                assert "Set $EDITOR, or the editor setting, to open a source." in said
+
+        run(body())
+        assert editor.calls == []
+
+    def test_a_second_enter_of_a_source_that_still_reads_opens_nothing_more(
+        self,
+    ) -> None:
+        editor = OpenEditor()
+        gate = threading.Event()
+        reading = threading.Event()
+
+        class Slow(OpeningSession):
+            def opening(self, chunk, sent=None):
+                reading.set()
+                gate.wait(5)
+                return super().opening(chunk, sent)
+
+        app = IshApp(
+            Slow(),
+            Path("."),
+            opens=True,
+            environ={"EDITOR": "vi"},
+            run=lambda words, **kw: editor(words),
+            leave=nullcontext,
+        )
+
+        async def body():
+            async with app.run_test() as pilot:
+                await _ready(app, pilot)
+                await pilot.press("enter")
+                await _until(reading.is_set)
+                await pilot.press("enter")
+                await pilot.pause()
+                gate.set()
+                await _opened(app)
+
+        run(body())
+        assert len(editor.calls) == 1
+
+    def test_enter_with_nothing_highlighted_opens_nothing(self) -> None:
+        app = IshApp(FakeSession(chunks=[]), Path("."), opens=True)
+
+        async def body():
+            async with app.run_test() as pilot:
+                await _until(lambda: "No results" in preview_text(app))
+                await pilot.press("enter")
+                await pilot.pause()
+                assert app.is_running
+
+        run(body())
