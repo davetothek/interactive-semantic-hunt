@@ -935,6 +935,42 @@ ish._pick = keep_pick
 server.choose = keep_choose
 vim.notify = saved_notify
 
+-- The next result that opens takes the mark of the earlier one away.
+local first_open = make_buffer('sub/first open.lua', 20)
+local second_open = make_buffer('sub/second open.lua', 20)
+local turn_options, turn_rows = pick({ cwd = scratch }, nil, function(_, _, cb)
+  cb({ 'sub/first open.lua:3:1:[0.9] function  one', 'sub/second open.lua:6:1:[0.8] function  two' }, nil,
+    { lines_entry('sub/first open.lua', 3, 5), lines_entry('sub/second open.lua', 6, 9) })
+end)
+turn_options.actions.enter.fn({ turn_rows[1] }, {})
+flush(function() return #covered(first_open) > 0 end)
+check('the first result is marked', { covered(first_open), covered(second_open) }, { { { 3, 5 } }, {} })
+turn_options.actions.enter.fn({ turn_rows[2] }, {})
+flush(function() return #covered(second_open) > 0 end)
+check('the second result takes the first mark away', { covered(first_open), covered(second_open) }, { {}, { { 6, 9 } } })
+turn_options.actions['ctrl-y'].fn({ turn_rows[1] }, {})
+flush(function() return false end)
+check('a copy marks nothing and clears nothing', { covered(first_open), covered(second_open) }, { {}, { { 6, 9 } } })
+mark.clear()
+
+-- Neovim starts with the package on its path and no call of setup.
+local package_dir = vim.fn.tempname()
+vim.fn.mkdir(package_dir .. '/pack/ish/start/ish/lua/utils', 'p')
+vim.fn.mkdir(package_dir .. '/pack/ish/start/ish/plugin', 'p')
+for _, name in ipairs({ 'ish', 'ish_server', 'ish_link', 'ish_ask', 'ish_mark', 'ish_commands' }) do
+  assert(vim.uv.fs_copyfile(here .. '/' .. name .. '.lua', package_dir .. '/pack/ish/start/ish/lua/utils/' .. name .. '.lua'))
+end
+assert(vim.uv.fs_copyfile(here .. '/plugin/ish.lua', package_dir .. '/pack/ish/start/ish/plugin/ish.lua'))
+local started = vim.system({
+  vim.v.progpath, '--headless', '--clean', '--cmd', 'set packpath^=' .. package_dir,
+  '+Ish side server',
+  '+lua io.stdout:write(vim.fn.exists(":Ish") .. " " .. vim.fn.maparg("<Plug>(ish-search)", "n") .. " "'
+    .. ' .. vim.fn.maparg("<Plug>(ish-ask)", "x") .. " " .. tostring(vim.g.ish_source) .. " " .. tostring(vim.g.loaded_ish))',
+  '+qa',
+}, { text = true }):wait()
+check('a start of Neovim with the package defines the command and the mappings', { started.code, started.stdout },
+  { 0, '2 <Cmd>Ish search<CR> :Ish ask<CR> remote true' })
+
 -- ---------------------------------------------------------------------
 -- The command.
 local commands = require('utils.ish_commands')
