@@ -12,7 +12,6 @@ from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
-from ish import bootstrap
 from ish.settings import (
     CONFIG_OPTION,
     SECTIONS,
@@ -110,14 +109,23 @@ _EPILOG = (
 
 # Options whose accepted values come from a registry rather than a literal.
 _DYNAMIC_CHOICES = {
-    "embedder": lambda: sorted(bootstrap.EMBEDDERS),
+    "embedder": lambda: _embedder_choices(),
     "languages": lambda: _language_choices(),
     "lang": lambda: _language_choices(),
 }
 
 
+def _embedder_choices() -> list[str]:
+    """Return the names of the embedding backends."""
+    from ish import bootstrap
+
+    return sorted(bootstrap.EMBEDDERS)
+
+
 def _language_choices() -> list[str]:
     """Return the language names a flag accepts, aliases included."""
+    from ish import bootstrap
+
     return list(bootstrap.build_vocabulary(Settings()).spellings)
 
 

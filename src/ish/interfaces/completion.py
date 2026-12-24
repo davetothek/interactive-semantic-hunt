@@ -14,7 +14,6 @@ import unicodedata
 from collections.abc import Sequence
 from pathlib import Path
 
-from ish import bootstrap
 from ish.application.beneath import directories_in
 from ish.application.categories import known_types
 from ish.application.files import Served
@@ -91,6 +90,8 @@ def _values_for(
     if key == "label:":
         return [label for label in labels(settings) if _shown_whole(label)]
     if key == "lang:":
+        from ish import bootstrap
+
         return bootstrap.build_vocabulary(settings).spellings
     # Each source joins every search, and `under` matches a file of one
     # by its name, so offer each name, and each folder of names too.
