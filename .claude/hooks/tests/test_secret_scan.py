@@ -339,6 +339,177 @@ class TestMergeUnderWay:
         _stage(repo, "config.py", f"{FAKE_PASSWORD}\n")
         _denied(_git(repo, "commit", "-q", "-m", "Add the config"), "pre-commit")
 
+    def test_a_line_that_neither_parent_holds_is_denied(self, merging: Path) -> None:
+        with (merging / "b.py").open("a") as handle:
+            handle.write(f"{FAKE_PASSWORD}\n")
+        _ok(merging, "add", "b.py")
+        found = _git(merging, "commit", "-q", "-m", "Merge the config")
+        assert "to b.py" in _denied(found, "pre-commit")
+        assert (merging / ".git" / "MERGE_HEAD").exists()
+
+    def test_a_file_that_neither_parent_holds_is_denied(self, merging: Path) -> None:
+        _stage(merging, f"{PRIVATE_WORD}.txt", "x\n")
+        found = _git(merging, "commit", "-q", "-m", "Merge the config")
+        assert "in the name of a file" in _denied(found, "pre-commit")
+
+
+class TestConflictUnderWay:
+    """A person resolves a conflict, and the hook reads only what the person adds."""
+
+    @pytest.fixture
+    def conflict(self, repo: Path) -> Path:
+        (repo / "c.txt").write_text("one\nbase\n")
+        _ok(repo, "add", "c.txt")
+        _ok(repo, "commit", "-q", "-m", "Add c")
+        _ok(repo, "switch", "-q", "-c", "other")
+        (repo / "c.txt").write_text(f"one\n{FAKE_PASSWORD}\n")
+        _ok(repo, "commit", "-q", "--no-verify", "-am", "Change c on other")
+        _ok(repo, "switch", "-q", "main")
+        (repo / "c.txt").write_text("one\nmain side\n")
+        _ok(repo, "commit", "-q", "-am", "Change c on main")
+        assert _git(repo, "merge", "-q", "--no-ff", "other").returncode != 0
+        assert (repo / ".git" / "MERGE_HEAD").exists()
+        return repo
+
+    def test_a_resolution_that_keeps_a_line_of_a_parent_is_allowed(
+        self, conflict: Path
+    ) -> None:
+        (conflict / "c.txt").write_text(f"one\nmain side\n{FAKE_PASSWORD}\n")
+        _ok(conflict, "add", "c.txt")
+        found = _git(conflict, "commit", "-q", "-m", "Merge other")
+        assert found.returncode == 0, found.stderr
+
+    def test_a_resolution_that_adds_a_secret_is_denied(self, conflict: Path) -> None:
+        (conflict / "c.txt").write_text(f"one\n{FAKE_TOKEN}\n")
+        _ok(conflict, "add", "c.txt")
+        found = _git(conflict, "commit", "-q", "-m", "Merge other")
+        assert "to c.txt" in _denied(found, "pre-commit")
+
+    def test_a_resolution_that_adds_a_private_word_is_denied(
+        self, conflict: Path
+    ) -> None:
+        (conflict / "c.txt").write_text(f"one\nmain side\n{PRIVATE_WORD}\n")
+        _ok(conflict, "add", "c.txt")
+        _denied(_git(conflict, "commit", "-q", "-m", "Merge other"), "pre-commit")
+
+    def test_a_merge_of_more_than_one_commit_is_not_read(self, conflict: Path) -> None:
+        heads = conflict / ".git" / "MERGE_HEAD"
+        heads.write_text(heads.read_text() * 2)
+        (conflict / "c.txt").write_text(f"one\n{FAKE_TOKEN}\n")
+        _ok(conflict, "add", "c.txt")
+        assert secret_scan.staged_finding() is None
+
+    def test_a_merge_that_git_cannot_do_allows(
+        self, conflict: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        (conflict / "c.txt").write_text(f"one\n{FAKE_TOKEN}\n")
+        _ok(conflict, "add", "c.txt")
+        monkeypatch.chdir(conflict)
+
+        def missing(*args, **kwargs):
+            raise OSError("no git")
+
+        monkeypatch.setattr(secret_scan.subprocess, "run", missing)
+        assert secret_scan.staged_finding() is None
+
+    def test_a_merge_with_no_head_file_allows(self, conflict: Path) -> None:
+        assert secret_scan.merged_tree(str(conflict), secret_scan.Deadline(5)) is None
+
+    def test_a_merge_that_exits_with_an_error_allows(
+        self, conflict: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        heads = conflict / ".git" / "MERGE_HEAD"
+        heads.write_text("0" * 40 + "\n")
+        monkeypatch.chdir(conflict)
+        found = secret_scan.merged_tree(str(conflict / ".git"), secret_scan.Deadline(5))
+        assert found is None
+
+
+class TestMergeCommitInAPush:
+    """The push scan reads the lines that a merge commit adds beyond its parents."""
+
+    def _branches(self, repo: Path) -> None:
+        (repo / "c.txt").write_text("one\nbase\n")
+        _ok(repo, "add", "c.txt")
+        _ok(repo, "commit", "-q", "-m", "Add c")
+        _ok(repo, "switch", "-q", "-c", "other")
+        (repo / "c.txt").write_text("one\nother side\n")
+        _ok(repo, "commit", "-q", "-am", "Change c on other")
+        _ok(repo, "switch", "-q", "main")
+
+    def test_a_resolution_that_adds_a_word_is_found(self, repo: Path) -> None:
+        self._branches(repo)
+        (repo / "c.txt").write_text("one\nmain side\n")
+        _ok(repo, "commit", "-q", "-am", "Change c on main")
+        base = _ok(repo, "rev-parse", "HEAD").strip()
+        assert _git(repo, "merge", "-q", "--no-ff", "other").returncode != 0
+        (repo / "c.txt").write_text(f"one\n{PRIVATE_WORD}\n")
+        _ok(repo, "add", "c.txt")
+        _ok(repo, "commit", "-q", "--no-verify", "-m", "Merge other")
+        found = secret_scan.push_finding(str(repo), f"{base}..HEAD")
+        assert found is not None
+        assert found[0] == _ok(repo, "rev-parse", "--short", "HEAD").strip()
+        assert "of the private list" in found[1]
+
+    def test_a_resolution_that_keeps_the_lines_of_a_parent_is_allowed(
+        self, repo: Path
+    ) -> None:
+        self._branches(repo)
+        (repo / "c.txt").write_text("one\nmain side\n")
+        _ok(repo, "commit", "-q", "-am", "Change c on main")
+        base = _ok(repo, "rev-parse", "HEAD").strip()
+        assert _git(repo, "merge", "-q", "--no-ff", "other").returncode != 0
+        (repo / "c.txt").write_text("one\nmain side\nother side\n")
+        _ok(repo, "add", "c.txt")
+        _ok(repo, "commit", "-q", "-m", "Merge other")
+        assert secret_scan.push_finding(str(repo), f"{base}..HEAD") is None
+        assert "Merge other" in _ok(repo, "log", "-1", "--format=%s")
+
+    def _clean_merge(self, repo: Path, line: str) -> str:
+        """Merge a branch that adds *line* with no conflict. Return the base."""
+        self._branches(repo)
+        _ok(repo, "switch", "-q", "other")
+        (repo / "d.txt").write_text(f"{line}\n")
+        _ok(repo, "add", "d.txt")
+        _ok(repo, "commit", "-q", "--no-verify", "-m", "Add d on other")
+        _ok(repo, "switch", "-q", "main")
+        (repo / "e.txt").write_text("fine\n")
+        _ok(repo, "add", "e.txt")
+        _ok(repo, "commit", "-q", "-m", "Add e on main")
+        base = _ok(repo, "rev-parse", "HEAD").strip()
+        _ok(repo, "merge", "-q", "--no-ff", "-m", "Merge other", "other")
+        return base
+
+    def test_a_clean_merge_of_public_lines_is_allowed(self, repo: Path) -> None:
+        base = self._clean_merge(repo, "public line")
+        assert _ok(repo, "rev-list", "--merges", f"{base}..HEAD").strip()
+        assert secret_scan.push_finding(str(repo), f"{base}..HEAD") is None
+
+    def test_a_clean_merge_is_not_blamed_for_the_lines_of_a_parent(
+        self, repo: Path
+    ) -> None:
+        base = self._clean_merge(repo, PRIVATE_WORD)
+        merge = _ok(repo, "rev-parse", "--short", "HEAD").strip()
+        found = secret_scan.push_finding(str(repo), f"{base}..HEAD")
+        assert found is not None
+        assert found[0] != merge
+        assert found[0] == _ok(repo, "rev-parse", "--short", "other").strip()
+
+    def test_a_git_without_remerge_diff_still_reads_each_commit(
+        self, repo: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        (repo / "d.txt").write_text(f"{PRIVATE_WORD}\n")
+        _ok(repo, "add", "d.txt")
+        _ok(repo, "commit", "-q", "--no-verify", "-m", "Add d")
+        real = secret_scan.git
+
+        def old(args, deadline, where=None):
+            return None if "--remerge-diff" in args else real(args, deadline, where)
+
+        monkeypatch.setattr(secret_scan, "git", old)
+        found = secret_scan.push_finding(str(repo), "HEAD~1..HEAD")
+        assert found is not None
+
 
 class TestInProcess:
     """The scan allows past each cap, and on each error."""
@@ -395,7 +566,7 @@ class TestInProcess:
         assert "in the name of a file" in reason
 
     @pytest.mark.parametrize("marker", secret_scan.IN_PROGRESS)
-    def test_a_merge_pick_or_revert_under_way_skips_the_index(
+    def test_a_pick_or_revert_under_way_skips_the_index(
         self, staged: Path, marker: str
     ) -> None:
         (staged / ".git" / marker).write_text(_ok(staged, "rev-parse", "HEAD"))

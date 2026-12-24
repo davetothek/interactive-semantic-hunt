@@ -45,7 +45,10 @@ when it makes a worktree. git then runs the scan of the main checkout,
 which can differ from the scan on the branch of the worktree.
 `guard_git` accepts that path in each worktree when the main checkout
 holds both git hooks and `.claude/hooks/secret_scan.py`. `pre-commit` reads the
-name and the added lines of each staged file. `commit-msg` reads each
+name and the added lines of each staged file. While a merge is under
+way, it reads the lines that the index adds beyond the automatic merge
+of the two parents, and the push scan reads the same lines in each merge
+commit. `commit-msg` reads each
 line of the message, except a line that starts with the comment
 character of git. Each stops a commit that adds a secret or a private
 word. `commit-msg` also stops a subject over 72 characters, a subject
