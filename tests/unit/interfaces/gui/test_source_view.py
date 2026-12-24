@@ -485,3 +485,133 @@ class TestTheLookOfTheMark:
         rule = css[css.index(".ish-view-code .ish-code .linenos") :]
         rule = rule[: rule.index("}")]
         assert "user-select: none" in rule
+
+
+class TestCopyLines:
+    """The view copies the text of the marked lines, with no line number."""
+
+    def _copying(self, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+        from ish.interfaces import clipboard
+
+        system: list[str] = []
+        monkeypatch.setattr(clipboard, "copy", system.append)
+        return system
+
+    def test_the_button_copies_the_marked_lines_alone(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        system = self._copying(monkeypatch)
+        session = reading(SMALL)
+
+        async def test(user: User, window: app.Window) -> None:
+            await read_beta(user, window, session)
+            user.find(marker="view-copy").click()
+            await user.should_see(source_view.COPIED)
+            assert system == ["    x = 1\n    y = 2\n"]
+
+        simulate(session, test, tmp_path, native=True)
+
+    def test_a_document_copies_the_text_of_the_result(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        system = self._copying(monkeypatch)
+        session = FakeSession()
+        session.whole = lambda _chunk: Whole(None, "x is a document.", document=True)  # type: ignore[method-assign]
+
+        async def test(user: User, window: app.Window) -> None:
+            await every_chunk(window)
+            user.find(marker="read-file").click()
+            await view_read()
+            user.find(marker="view-copy").click()
+            await user.should_see(source_view.COPIED)
+            assert system == ["def alpha():\n    pass\n"]
+
+        simulate(session, test, tmp_path, native=True)
+
+    def test_a_file_that_does_not_read_copies_the_lines_of_the_result(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        system = self._copying(monkeypatch)
+        session = FakeSession()
+        session.whole = lambda _chunk: Whole(None, "alpha.py is too large.")  # type: ignore[method-assign]
+
+        async def test(user: User, window: app.Window) -> None:
+            await every_chunk(window)
+            user.find(marker="read-file").click()
+            await view_read()
+            user.find(marker="view-copy").click()
+            await user.should_see(source_view.COPIED)
+            assert system == ["def alpha():\n    pass\n"]
+
+        simulate(session, test, tmp_path, native=True)
+
+    def test_the_button_waits_for_the_text(self, tmp_path: Path) -> None:
+        hold = threading.Event()
+        session = FakeSession()
+
+        def slow(_chunk: Chunk) -> Whole:
+            hold.wait(5)
+            return Whole(SMALL)
+
+        session.whole = slow  # type: ignore[method-assign]
+
+        async def test(user: User, window: app.Window) -> None:
+            await every_chunk(window)
+            user.find(marker="read-file").click()
+            (button,) = user.find(marker="view-copy").elements
+            assert not button.enabled
+            hold.set()
+            await view_read()
+            assert button.enabled
+
+        simulate(session, test, tmp_path)
+
+    def test_a_view_with_no_text_keeps_the_button_off(self, tmp_path: Path) -> None:
+        session = FakeSession()
+
+        def broken(_chunk: Chunk) -> Whole:
+            raise RuntimeError("gone")
+
+        session.whole = broken  # type: ignore[method-assign]
+        session.preview = lambda _chunk, _sent=None: ""  # type: ignore[method-assign]
+
+        async def test(user: User, window: app.Window) -> None:
+            await every_chunk(window)
+            user.find(marker="read-file").click()
+            await view_read()
+            (button,) = user.find(marker="view-copy").elements
+            assert not button.enabled
+
+        simulate(session, test, tmp_path)
+
+
+class TestTheFileGoesOnAboveTheFirstMarkedLine:
+    def test_the_view_scrolls_to_three_lines_above_the_mark(self) -> None:
+        assert source_view.LINES_ABOVE == 3
+        script = source_view.SCROLL_SCRIPT
+        assert "ABOVE * line.offsetHeight" in script
+        assert "Math.max(0," in script
+
+    def test_the_script_the_page_gets_names_the_box_and_the_lines(
+        self, tmp_path: Path
+    ) -> None:
+        session = reading(SMALL)
+        sent: list[str] = []
+
+        async def test(user: User, window: app.Window) -> None:
+            await every_chunk(window)
+            client = window.search_view.listing.client
+            original = client.run_javascript
+            client.run_javascript = lambda script, *a, **k: (
+                sent.append(script),
+                original(script, *a, **k),
+            )[1]
+            user.find(marker="result-1").click()
+            user.find(marker="result-1").click()
+            await view_read()
+            ours = [s for s in sent if "querySelector" in s]
+            assert ours
+            assert "3 * line.offsetHeight" in ours[-1]
+            assert "ABOVE" not in ours[-1]
+
+        simulate(session, test, tmp_path)

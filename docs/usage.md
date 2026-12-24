@@ -1470,7 +1470,9 @@ reads it. A file of more than 2,000 lines shows 2,000 lines around the
 result, and the view says so. A document that is not text, such as a PDF,
 shows the text of the result, and the button Open the document opens it in
 its own program. A file that does not read shows the lines of the result
-and the reason. Open in editor is a button of the view. Esc closes the
+and the reason. The view starts three lines above the first marked line,
+when the file has them. Copy lines copies the text of the marked lines,
+with no line numbers. Open in editor is a button of the view. Esc closes the
 view, and the keys of Search work again.
 
 A filter word turns into a chip when you type a space after it, such as

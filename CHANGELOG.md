@@ -30,7 +30,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   tree on a server shows the text that the server gives. A long file shows
   2,000 lines around the result and says so. A document that is not text
   shows the text of the result, and a button opens it in its own program.
-  Esc closes the view. Open in editor stays a button of the view. A click on
+  The view starts three lines above the first marked line. Copy lines
+  copies the marked lines with no line numbers. Esc closes the view. Open in
+  editor stays a button of the view. A click on
   the marked result no longer starts the editor, and `o` and Enter still do.
 
 ### Fixed

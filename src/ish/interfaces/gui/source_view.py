@@ -63,13 +63,24 @@ DOCUMENT_NOTE = (
     "Open the document in its own program to read all of it."
 )
 
-# Scroll the first marked line to the top of the box that holds the code.
+# The lines of the file that show above the first marked line, so a
+# reader sees that the file goes on above it.
+LINES_ABOVE = 3
+
+# What the notice says after Copy lines.
+COPIED = "Copied the lines."
+
+# Scroll the first marked line to the top of the box that holds the code,
+# with ``LINES_ABOVE`` lines of the file above it when the file has them.
 # The delay lets the page draw the new text first.
 SCROLL_SCRIPT = """
 setTimeout(() => {
   const box = getHtmlElement(ID);
   const line = box && box.querySelector(".hll");
-  if (line) box.scrollTop = line.offsetTop - box.offsetTop;
+  if (line) {
+    const above = ABOVE * line.offsetHeight;
+    box.scrollTop = Math.max(0, line.offsetTop - box.offsetTop - above);
+  }
 }, 60);
 """
 
@@ -174,6 +185,12 @@ class SourceView:
                     "outline no-caps"
                 )
                 button.mark("view-edit")
+                lines = [""]
+                copy = ui.button(
+                    "Copy lines", on_click=lambda: home.copy(lines[0], COPIED)
+                )
+                copy.props("outline no-caps").mark("view-copy")
+                copy.disable()
                 ui.button(icon="close", on_click=dialog.close).props(
                     "flat round dense aria-label=Close"
                 ).mark("view-close")
@@ -186,7 +203,7 @@ class SourceView:
         self.dialog = dialog
         dialog.open()
         background_tasks.create(
-            self._read(chunk, whole, text, button, spinner, note, code),
+            self._read(chunk, whole, text, (button, copy, lines), spinner, note, code),
             name=VIEW_TASK,
         )
 
@@ -195,12 +212,17 @@ class SourceView:
         chunk: Chunk,
         whole: Callable[[], Whole],
         text: Callable[[], str],
-        button: Any,
+        buttons: tuple[Any, Any, list[str]],
         spinner: Any,
         note: Any,
         code: Any,
     ) -> None:
-        """Read the file on the thread of the lists, and draw it in the view."""
+        """Read the file on the thread of the lists, and draw it in the view.
+
+        *buttons* are the button that opens the source, the button that
+        copies the lines, and the one-item list that holds their text.
+        """
+        button, copy, lines = buttons
 
         def read() -> tuple[Whole, str]:
             found = whole()
@@ -224,6 +246,8 @@ class SourceView:
             ]
             html = self.home.marked_html(part.text, chunk.language, part.first, marked)
             note.set_text(part_note(part))
+            shown = split_lines(part.text)
+            lines[0] = "".join(shown[n - 1] for n in marked)
         else:
             if found.document:
                 button.set_text("Open the document")
@@ -234,5 +258,9 @@ class SourceView:
                 [] if found.document else list(range(1, len(split_lines(said)) + 1))
             )
             html = self.home.marked_html(said, chunk.language, chunk.start_line, marked)
+            lines[0] = said
+        if lines[0]:
+            copy.enable()
         code.set_content(html)
-        code.client.run_javascript(SCROLL_SCRIPT.replace("ID", str(code.id)))
+        script = SCROLL_SCRIPT.replace("ID", str(code.id))
+        code.client.run_javascript(script.replace("ABOVE", str(LINES_ABOVE)))
