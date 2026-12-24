@@ -1213,7 +1213,9 @@ class TestTheLayout:
                 assert app.query_one("#ask-box").border_title == "Ask"
                 assert app.query_one("#ask-box").border_subtitle == "↵ send"
                 bar = str(app.query_one("#keys", Static).content)
-                assert bar.startswith("↵ send  ^s sources  ^o open")
+                assert bar.startswith(
+                    "^o open  ^y copy  enter ask  f1 ^/ keys  ^s sources"
+                )
                 assert lines(app, ".who") == ["you", "ish"]
 
         run(body)

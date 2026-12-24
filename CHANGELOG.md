@@ -23,6 +23,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   copies the marked lines with no line numbers. Esc closes the view. Open in
   editor stays a button of the view. A click on
   the marked result no longer starts the editor, and `o` and Enter still do.
+- `ctrl+y` copies `path:line` in the picker and in the chat of the terminal,
+  under every keymap. The picker copies the highlighted result, and the chat
+  copies the marked source. `yy` of the vim keymap still works. In the
+  window, F1 shows the keys of Search and Chat, and `y` still copies the path.
 
 ### Changed
 
@@ -48,6 +52,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   the name of the server. The window says "Up to date" where it said
   "Indexed", and "No index" where it said "No index yet". The chat of the
   terminal now shows the state of the index in its status line.
+- The key bars and the lists of keys of the picker, the chat of the terminal,
+  and Search of the window name the keys that all of them share first, in
+  one order: open, copy, ask, finish a filter word, and the keys.
 
 ### Fixed
 

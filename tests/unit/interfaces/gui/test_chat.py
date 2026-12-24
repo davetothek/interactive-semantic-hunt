@@ -1722,6 +1722,18 @@ class TestTheSidePanels:
 
         simulate(FakeSession(), test, tmp_path)
 
+    def test_f1_shows_the_keys_of_chat(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            press(user, "F1")
+            await user.should_see(marker="key-overlay")
+            for dialog in list(user.find(ui.dialog).elements):
+                dialog.close()
+            user.find(marker="question").trigger("keydown.f1")
+            await user.should_see(marker="key-overlay")
+
+        simulate(FakeSession(), test, tmp_path)
+
     def test_macos_takes_cmd_and_other_systems_ctrl(self) -> None:
         assert chat.panel_keys("darwin") == ("cmd+b", "cmd+alt+b")
         assert chat.panel_keys("linux") == ("ctrl+b", "ctrl+alt+b")

@@ -57,7 +57,13 @@ from ish.interfaces.tui.rows import (
     result_line,
 )
 from ish.interfaces.tui.source import SourcePane
-from ish.interfaces.vocabulary import Index, index_words, side_words
+from ish.interfaces.vocabulary import (
+    Index,
+    Shared,
+    index_words,
+    shared_bar,
+    side_words,
+)
 from ish.interfaces.worker import DaemonWorker
 
 # The frame holds these three. The picker reads them here too.
@@ -65,11 +71,9 @@ __all__ = ["WIDE", "IshApp", "ResultList", "StatusLine"]
 
 # The keys the picker answers under each keymap, for F1.
 PICKER_KEYS = (
-    ("enter", "open the highlighted result, or print it to a pipe"),
     ("up, down", "move"),
     ("ctrl+n, ctrl+p", "move"),
     ("ctrl+j, ctrl+k", "move"),
-    ("tab", "finish a filter word"),
     ("ctrl+g", "group by file, or list flat"),
     ("alt+p", "hide or show the preview"),
     ("ctrl+c, ctrl+q", "quit"),
@@ -81,8 +85,6 @@ PICKER_VIM_KEYS = (
     ("ctrl+d, ctrl+u", "move half a page"),
     ("J, K", "scroll the preview"),
     ("]f, [f", "the next or the previous file"),
-    ("o", "open the highlighted result"),
-    ("yy", "copy path:line"),
     ("esc", "quit, in the normal mode"),
 )
 
@@ -432,26 +434,39 @@ class IshApp(Framed[Match | None]):
         """Write the key bar: each key the picker answers, and what it does now."""
         results = self.query_one(ResultList)
         results.border_subtitle = "^g flat list" if self.grouped else "^g group by file"
+        shared = shared_bar(self.shared_keys(normal=self.modes.normal))
         if self.modes.normal:
             keys = [
+                *shared,
                 ("j/k", "move"),
-                ("o", "open"),
-                ("yy", "copy"),
                 ("]f", "next file"),
                 ("i", "insert"),
-                ("?", "keys"),
                 ("q", "quit"),
             ]
         else:
             keys = [
-                ("enter", "open"),
+                *shared,
                 ("^g", "flat" if self.grouped else "group"),
                 ("alt+p", "hide preview" if self._preview_shown else "preview"),
                 ("^t", "theme"),
-                ("f1 ^/", "keys"),
                 ("esc", "normal" if self.modes.vim else "quit"),
             ]
         self.key_bar(keys)
+
+    def shared_keys(self, *, normal: bool) -> dict[Shared, str]:
+        """Return the key of each shared action the picker answers."""
+        if normal:
+            return {
+                Shared.OPEN: "o",
+                Shared.COPY: "yy",
+                Shared.KEYS: "?",
+            }
+        return {
+            Shared.OPEN: "enter",
+            Shared.COPY: "ctrl+y",
+            Shared.COMPLETE: "tab",
+            Shared.KEYS: "f1, ctrl+/",
+        }
 
     def _show_count(self, text: str) -> None:
         """Write *text*, the count and time of a search, on the query box."""
@@ -910,6 +925,10 @@ class IshApp(Framed[Match | None]):
     def action_open(self) -> None:
         """Choose the highlighted result."""
         self._choose(self._highlighted_result())
+
+    def action_copy_place(self) -> None:
+        """Copy the path and the first line of the highlighted result."""
+        self.action_copy()
 
     def action_copy(self) -> None:
         """Copy the path and the first line of the highlighted result."""

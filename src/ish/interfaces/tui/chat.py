@@ -113,6 +113,7 @@ from ish.interfaces.editor import Started, start
 from ish.interfaces.format import (
     citations,
     display_path,
+    format_selection,
     lexer_of,
     preview_title,
     symbol_of,
@@ -135,7 +136,13 @@ from ish.interfaces.tui.frame import (
 from ish.interfaces.tui.rows import Row, command_line, question_heading, source_line
 from ish.interfaces.tui.screens import ChatsScreen
 from ish.interfaces.tui.source import SourcePane
-from ish.interfaces.vocabulary import Index, index_words, state_of
+from ish.interfaces.vocabulary import (
+    Index,
+    Shared,
+    index_words,
+    shared_bar,
+    state_of,
+)
 from ish.interfaces.worker import DaemonWorker
 
 if TYPE_CHECKING:
@@ -196,13 +203,11 @@ LIST_BOUNDS = (3, 40)
 
 # The keys the chat answers under each keymap, for F1.
 CHAT_KEYS = (
-    ("enter", "ask the question, or run a command"),
-    ("/", "the commands, at the start of the question"),
+    ("/", "the commands, at the start of the question; enter runs one"),
     ("up, down", "move in the list of the commands"),
     ("tab, enter", "take the marked command, or its value"),
     ("tab", "move between the question and the sources"),
     ("ctrl+j, ctrl+k", "mark the next or the previous source"),
-    ("ctrl+o", "open the marked source"),
     ("ctrl+s", "grow the list of sources and show the marked one, or shrink it"),
     ("ctrl+f", "the Type and Label filters"),
     ("ctrl+l", "the chats kept of this tree: enter opens the marked one"),
@@ -224,7 +229,6 @@ CHAT_VIM_KEYS = (
     ("ctrl+d, ctrl+u", "scroll the chat half a page"),
     ("J, K", "mark the next or the previous source"),
     ("]f, [f", "the sources of the next or the previous reply"),
-    ("o", "open the marked source"),
     ("yy", "copy the last answer"),
     ("esc", "name the key that quits, in the normal mode"),
 )
@@ -740,27 +744,41 @@ class ChatApp(Framed[None]):
 
     def show_keys(self) -> None:
         """Write the key bar: each key the chat answers in its mode."""
+        shared = shared_bar(self.shared_keys(normal=self.modes.normal))
         if self.modes.normal:
             keys = [
+                *shared,
                 ("j/k", "scroll"),
                 ("J/K", "sources"),
-                ("o", "open"),
-                ("yy", "copy"),
+                ("yy", "copy answer"),
                 ("i", "insert"),
-                ("?", "keys"),
                 ("q", "quit"),
             ]
         else:
             keys = [
-                ("↵", "send"),
+                *shared,
                 ("^s", "fewer" if self.grown else "sources"),
-                ("^o", "open"),
                 ("^n", "new"),
                 ("^l", "chats"),
                 ("^t", "theme"),
-                ("f1 ^/", "keys"),
             ]
         self.key_bar(keys)
+
+    def shared_keys(self, *, normal: bool) -> dict[Shared, str]:
+        """Return the key of each shared action the chat answers."""
+        if normal:
+            return {
+                Shared.OPEN: "o",
+                Shared.COPY: "ctrl+y",
+                Shared.ASK: "enter",
+                Shared.KEYS: "?",
+            }
+        return {
+            Shared.OPEN: "ctrl+o",
+            Shared.COPY: "ctrl+y",
+            Shared.ASK: "enter",
+            Shared.KEYS: "f1, ctrl+/",
+        }
 
     def _turns(self) -> Vertical:
         """Return the container of the questions and the replies."""
@@ -1530,6 +1548,16 @@ class ChatApp(Framed[None]):
     def action_open(self) -> None:
         """Open the marked source, as ctrl+o does."""
         self.action_open_source()
+
+    def action_copy_place(self) -> None:
+        """Copy the place of the marked source, as ``path:line``."""
+        chunk = self._marked(self.query_one("#sources", OptionList).highlighted)
+        if chunk is None:
+            self.notify("Mark a source in the list first.")
+            return
+        # A paste can end in a terminal.
+        place = plain_line(format_selection(chunk, self.session.files))
+        self.copy(place, "path:line")
 
     def action_copy(self) -> None:
         """Copy the last reply, new or kept, as ``copy_text()`` gives it."""

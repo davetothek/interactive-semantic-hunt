@@ -548,6 +548,7 @@ them, for a new reply and for a reply of a kept chat.
 | Esc | cancel `/edit`, and keep the last question. Esc never ends the chat. With nothing to cancel, a notice names the key that quits: `q` in the normal mode under `tui_keymap = "vim"`, and ctrl+q otherwise |
 | Tab | move between the question field and the list of sources |
 | ctrl+j, ctrl+k | mark the next or the previous source |
+| ctrl+y | copy `path:line` of the marked source, in every keymap. `yy` of the normal mode copies the last answer |
 | ctrl+o | open the marked source as `/open N` does: the `editor` setting, or `$VISUAL` or `$EDITOR` at its first line, in this terminal. A PDF, Word, PowerPoint, or Excel file opens in its own program |
 | ctrl+s | make the list of sources taller and show the marked source, or short again |
 | ctrl+f | show the Type and Label filters, or hide them |
@@ -1061,6 +1062,7 @@ groups the results by file. A resize lays the picker out again.
 | `up`, `down`, `ctrl+n`, `ctrl+p`, `ctrl+j`, `ctrl+k` | move the highlight |
 | `enter` | open the highlighted result in this terminal: the `editor` setting, or `$VISUAL` or `$EDITOR` at its line. A PDF, Word, PowerPoint, or Excel file opens in its own program. The picker comes back with its query and its list. When output is not a terminal, enter ends the picker and prints `path:line` |
 | `tab` | finish a filter word |
+| `ctrl+y` | copy `path:line` of the highlighted result, in every keymap |
 | `ctrl+g` | group the results by file, or list them flat |
 | `alt+p` | hide the preview, so that the list gets every row, or show it again |
 | `ctrl+t` | step to the next theme |
@@ -1225,7 +1227,7 @@ ticks a filter.
 | `J`, `K` | move the preview half its height | mark the next or the previous source |
 | `]f`, `[f` | the first result of the next or the previous file | the sources of the next or the previous reply |
 | `o` | open the highlighted result | open the marked source |
-| `yy` | copy `path:line` of the highlighted result | copy the last reply, new or kept, as Markdown, as `--copy` gives it: the answer, each citation as `[^n]`, and below it the list of its sources |
+| `yy` | copy `path:line` of the highlighted result, as `ctrl+y` does | copy the last reply, new or kept, as Markdown, as `--copy` gives it: the answer, each citation as `[^n]`, and below it the list of its sources |
 | `i`, `a`, `/` | back to the query | back to the question |
 | `q` | quit | quit |
 | Esc | quit | show a notice that names `q` |

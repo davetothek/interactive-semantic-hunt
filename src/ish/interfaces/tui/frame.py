@@ -43,7 +43,7 @@ from ish.interfaces.tui.theme import (
     register_themes,
     syntax_theme,
 )
-from ish.interfaces.vocabulary import host_of, side_words
+from ish.interfaces.vocabulary import Shared, host_of, shared_help, side_words
 from ish.interfaces.worker import DaemonWorker, in_thread
 from ish.settings import Settings, set_above_the_user
 
@@ -313,6 +313,9 @@ class Framed[R](App[R]):
         ("ctrl+underscore", "keys", "Keys"),
         ("ctrl+slash", "keys", "Keys"),
         ("f2", "settings", "Settings"),
+        # Priority, so the key copies in every mode and from every pane.
+        # A terminal sends ctrl+y as one byte, which a field leaves alone.
+        Binding("ctrl+y", "copy_place", "Copy the place", priority=True),
         # Priority, so they scroll the preview from the field too.
         Binding("alt+j", "preview(1)", "Preview down", priority=True),
         Binding("alt+k", "preview(-1)", "Preview up", priority=True),
@@ -726,9 +729,39 @@ class Framed[R](App[R]):
         """Write the key bar."""
         ...
 
+    def action_copy_place(self) -> None:
+        """Copy the place of the result, as ``path:line``."""
+        ...
+
+    def shared_keys(self, *, normal: bool) -> dict[Shared, str]:
+        """Return the key of each shared action the window answers.
+
+        *normal* says that the window is in the normal mode of vim. The
+        texts give a key bar the keys of that mode.
+        """
+        return {}
+
+    def help_keys(self) -> dict[Shared, str]:
+        """Return each shared action with every key it has under the keymap."""
+        insert = self.shared_keys(normal=False)
+        if not self.modes.vim:
+            return insert
+        normal = self.shared_keys(normal=True)
+        return {
+            action: ", ".join(
+                dict.fromkeys([*key.split(", "), *normal[action].split(", ")])
+            )
+            if action in normal
+            else key
+            for action, key in insert.items()
+        }
+
     def key_help(self) -> list[tuple[str, str]]:
-        """Return each key of the window under its keymap, and what it does, for F1."""
-        keys = [*self.KEY_HELP, *SHARED_KEYS]
+        """Return each key of the window under its keymap, and what it does, for F1.
+
+        The shared keys come first, in the order of ``vocabulary``.
+        """
+        keys = [*shared_help(self.help_keys()), *self.KEY_HELP, *SHARED_KEYS]
         if self.modes.vim:
             return [*keys, *VIM_KEYS, *self.VIM_HELP]
         return [*keys, *self.STANDARD_HELP]

@@ -1,11 +1,13 @@
-"""The words that the picker, the chat of the terminal, and the window share.
+"""The words and keys that the picker, the chat, and the window share.
 
 Each front end draws its own screen. All of them take from here what to
-call the state of an index and the side that a search reads, so a person
+call the state of an index and the side that a search reads, the actions
+that every screen answers, and the order and the label of each. A person
 who learns one screen reads the next one at once. A front end that
 starts a sentence with one of these words calls ``sentence()``.
 """
 
+from collections.abc import Mapping
 from enum import StrEnum
 from typing import Protocol
 from urllib.parse import urlparse
@@ -76,3 +78,64 @@ def side_words(host: str | None) -> str:
 def sentence(words: str) -> str:
     """Return *words* with a capital letter, as a label or a pill starts."""
     return words[:1].upper() + words[1:]
+
+
+class Shared(StrEnum):
+    """An action that the picker, the chat, and the window all answer."""
+
+    OPEN = "open"
+    COPY = "copy"
+    ASK = "ask"
+    COMPLETE = "complete"
+    KEYS = "keys"
+
+
+# The order of the shared actions in a key bar and in the list of keys.
+# A new front end reads this order and does not copy it.
+SHARED = tuple(Shared)
+
+# What a key bar says of each shared action.
+BAR_LABELS = {
+    Shared.OPEN: "open",
+    Shared.COPY: "copy",
+    Shared.ASK: "ask",
+    Shared.COMPLETE: "complete",
+    Shared.KEYS: "keys",
+}
+
+# What the list of keys says of each shared action.
+HELP_LABELS = {
+    Shared.OPEN: "open the highlighted result or source",
+    Shared.COPY: "copy the place of the result, as path:line",
+    Shared.ASK: "ask the question or the query, and read the answer in the chat",
+    Shared.COMPLETE: "finish a filter word",
+    Shared.KEYS: "show these keys",
+}
+
+
+def bar_key(key: str) -> str:
+    """Return *key*, as the list of keys writes it, in the short form of a key bar.
+
+    ``ctrl+y`` becomes ``^y``, and a list of keys such as ``f1, ctrl+/``
+    becomes ``f1 ^/``.
+    """
+    return key.replace("ctrl+", "^").replace(", ", " ")
+
+
+def shared_bar(keys: Mapping[Shared, str]) -> list[tuple[str, str]]:
+    """Return each shared action that *keys* binds, as a key and its bar label.
+
+    *keys* gives the text of the key of each action a front end answers
+    in its current mode, as the list of keys writes it. The result
+    follows ``SHARED``.
+    """
+    return [
+        (bar_key(keys[action]), BAR_LABELS[action])
+        for action in SHARED
+        if action in keys
+    ]
+
+
+def shared_help(keys: Mapping[Shared, str]) -> list[tuple[str, str]]:
+    """Return each shared action that *keys* binds, as a key and its help text."""
+    return [(keys[action], HELP_LABELS[action]) for action in SHARED if action in keys]

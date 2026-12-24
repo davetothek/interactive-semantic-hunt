@@ -515,6 +515,26 @@ class TestKeys:
 
         simulate(FakeSession(), test, tmp_path)
 
+    def test_the_shared_keys_come_first_in_the_order_of_the_vocabulary(self) -> None:
+        shown = [what for _caps, what in search.KEYS[:4]]
+        assert shown == ["open", "copy", "complete", "keys"]
+        assert search.KEYS[0][0] == ("Enter",)
+        assert search.KEYS[3][0] == ("F1", "?")
+
+    def test_f1_shows_the_keys_outside_and_inside_the_query(
+        self, tmp_path: Path
+    ) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            await every_chunk(window)
+            press(user, "F1")
+            await user.should_see(marker="key-overlay")
+            for dialog in list(user.find(ui.dialog).elements):
+                dialog.close()
+            user.find(marker="query").trigger("keydown.f1")
+            await user.should_see(marker="key-overlay")
+
+        simulate(FakeSession(), test, tmp_path)
+
     def test_a_key_moves_nothing_while_a_dialog_is_open(self, tmp_path: Path) -> None:
         async def test(user: User, window: app.Window) -> None:
             await every_chunk(window)
@@ -636,7 +656,7 @@ class TestKeys:
             await ready(window)
             press(user, "?")
             await user.should_see(marker="key-overlay")
-            await user.should_see("copy the path")
+            await user.should_see("copy")
             for dialog in list(user.find(ui.dialog).elements):
                 dialog.close()
 

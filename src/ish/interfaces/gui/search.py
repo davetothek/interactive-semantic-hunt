@@ -41,7 +41,14 @@ from ish.interfaces.gui.palette import OPEN_KEY
 from ish.interfaces.gui.theme import CODE_PANE
 from ish.interfaces.gui.trees import listed
 from ish.interfaces.results import group_by_file, kind_label, lines_of
-from ish.interfaces.vocabulary import A_SERVER, sentence, side_words
+from ish.interfaces.vocabulary import (
+    A_SERVER,
+    BAR_LABELS,
+    SHARED,
+    Shared,
+    sentence,
+    side_words,
+)
 from ish.interfaces.worker import DaemonWorker
 
 log = logging.getLogger("ish.gui")
@@ -110,19 +117,23 @@ FACET_LABELS = {"code": "Code", "test": "Tests", "doc": "Docs", "config": "Confi
 
 # The keys of the view: the caps of each, and what it does. The key bar
 # shows the first ones, and ``?`` shows them all.
+# The shared keys come first, in the order of ``vocabulary``.
+SHARED_CAPS = {
+    Shared.OPEN: ("Enter",),
+    Shared.COPY: ("y",),
+    Shared.COMPLETE: ("Tab",),
+    Shared.KEYS: ("F1", "?"),
+}
 KEYS: tuple[tuple[tuple[str, ...], str], ...] = (
-    (("/",), "search"),
+    *((SHARED_CAPS[a], BAR_LABELS[a]) for a in SHARED if a in SHARED_CAPS),
     (("j", "k"), "move"),
-    (("Enter",), "open"),
-    (("alt+p",), "preview"),
     ((OPEN_KEY,), "commands"),
-    (("?",), "keys"),
+    (("/",), "search"),
+    (("alt+p",), "preview"),
     (("ctrl+n", "ctrl+p"), "move, also in the query"),
     (("↓", "↑"), "move, also in the query"),
     (("o",), "open in the editor"),
     (("v",), "read the file in the window"),
-    (("y",), "copy the path"),
-    (("Tab",), "next control, or finish a filter word in the query"),
     (("Esc",), "leave the query"),
 )
 BAR_KEYS = 6
@@ -341,6 +352,7 @@ class SearchView:
         self.query.on("keydown.ctrl.n.prevent", lambda: self.move(1))
         self.query.on("keydown.ctrl.p.prevent", lambda: self.move(-1))
         self.query.on("keydown.enter", self.open_selected)
+        self.query.on("keydown.f1.prevent", self.show_keys)
         self.query.on("keydown.esc", lambda: self.query.run_method("blur"))
         self.query.on("keydown", self._query_key, js_handler=QUERY_KEYS_SCRIPT)
 
@@ -991,6 +1003,9 @@ class SearchView:
             return
         if event.modifiers.alt and event.key.code == "KeyP":
             self.toggle_preview()
+            return
+        if name == "F1":
+            self.show_keys()
             return
         if ctrl or event.modifiers.alt or event.modifiers.meta:
             return

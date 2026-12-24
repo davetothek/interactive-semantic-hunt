@@ -108,7 +108,7 @@ from ish.interfaces.gui.palette import COMMANDS as COMMAND_GROUP
 from ish.interfaces.gui.palette import OPEN_KEY, Action
 from ish.interfaces.gui.theme import CODE_CLASS, CODE_PANE
 from ish.interfaces.results import lines_of
-from ish.interfaces.vocabulary import sentence, side_words
+from ish.interfaces.vocabulary import BAR_LABELS, Shared, sentence, side_words
 from ish.interfaces.worker import DaemonWorker
 
 log = logging.getLogger("ish.gui")
@@ -486,6 +486,7 @@ PANEL_ICONS = {
 # The keys of the view, which ``?`` shows outside the question field.
 KEYS: tuple[tuple[tuple[str, ...], str], ...] = (
     (("Enter",), "send the question"),
+    (("F1", "?"), BAR_LABELS[Shared.KEYS]),
     (("Shift+Enter",), "a new line in the question"),
     (("/",), "the commands, at the start of the question"),
     (("↓", "↑"), "move in the list of the commands"),
@@ -496,7 +497,6 @@ KEYS: tuple[tuple[tuple[str, ...], str], ...] = (
     ((SOURCES_KEY,), "hide or show the sources"),
     ((OPEN_KEY,), "commands"),
     (("Esc",), "close the list of the commands, or cancel /edit"),
-    (("?",), "keys"),
 )
 
 # What the list of the kept chats names the group of the pinned ones.
@@ -1028,6 +1028,7 @@ class ChatView:
                     ),
                 )
                 self.question.on("keydown.ctrl.n.prevent", self.new_chat)
+                self.question.on("keydown.f1.prevent", self.show_keys)
                 with ui.row().classes("w-full items-center no-wrap gap-2"):
                     with ui.element("div").classes("ish-composer-filters"):
                         self.home.filters_row("chat")
@@ -2087,12 +2088,16 @@ class ChatView:
         modifiers = event.modifiers
         if modifiers.ctrl and event.key.name == "n":
             self.new_chat()
-        elif event.key.name == "?" and not (modifiers.ctrl or modifiers.alt):
+        elif event.key.name == "F1" or (
+            event.key.name == "?" and not (modifiers.ctrl or modifiers.alt)
+        ):
             self.show_keys()
 
     def show_keys(self) -> None:
         """Show every key of the view in a dialog, which Esc closes."""
-        keys_dialog(KEYS, "? shows the keys while the question has no focus.")
+        keys_dialog(
+            KEYS, "F1 shows the keys. ? shows them while the question has no focus."
+        )
 
     # ------------------------------------------------------------------
     # Kept chats and a new chat

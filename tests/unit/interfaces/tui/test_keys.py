@@ -85,7 +85,7 @@ class TestTheVimKeysOfThePicker:
                 assert not app._exit
                 assert prompt_of(app) == "❮"
                 assert "-- NORMAL --" in status_text(app)
-                assert keys_text(app).startswith("j/k move  o open  yy copy")
+                assert keys_text(app).startswith("o open  yy copy  ? keys  j/k move")
                 assert app.query_one(Input).has_focus
 
         run(body())
@@ -384,7 +384,7 @@ class TestTheStandardKeysOfThePicker:
                 await _ready(app, pilot)
                 await pilot.press("j", "q")
                 typed = app.query_one(Input).value
-                assert keys_text(app).endswith("f1 ^/ keys  esc quit")
+                assert keys_text(app).endswith("^t theme  esc quit")
                 assert "-- " not in status_text(app)
                 await pilot.press("escape")
                 await pilot.pause()
@@ -480,7 +480,9 @@ class TestTheVimKeysOfTheChat:
                 assert not app._exit
                 assert prompt_of(app) == "❮"
                 assert "-- NORMAL --" in app.query_one("#status").render().plain
-                assert keys_text(app).startswith("j/k scroll  J/K sources")
+                assert keys_text(app).startswith(
+                    "o open  ^y copy  enter ask  ? keys  j/k scroll  J/K sources"
+                )
                 await pilot.press("x", "w")
                 assert app.query_one("#question", Input).value == ""
 
@@ -1356,3 +1358,104 @@ class TestCtrlCAndCtrlQEndAWindowUnderAScreen:
         assert over in ("KeysScreen", "SettingsScreen")
         assert app._exit
         assert (app.return_code or 0) == code
+
+
+class TestTheSharedKeys:
+    """The picker and the chat answer the shared keys in every keymap."""
+
+    def test_ctrl_y_copies_the_place_in_the_picker_under_both_keymaps(self) -> None:
+        async def body(app: IshApp, *, normal_mode: bool):
+            copied: list[str] = []
+            app.copy_to_clipboard = copied.append  # type: ignore[method-assign]
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                if normal_mode:
+                    await pilot.press("escape")
+                await pilot.press("j", "ctrl+y")
+                await pilot.pause()
+            return copied
+
+        standard = IshApp(FakeSession(numbered(3)), Path("."))
+        # In the insert mode a letter types, so the first press moves nothing.
+        assert run(body(standard, normal_mode=False)) == ["src/mod.py:1"]
+        assert run(body(vim_picker(numbered(3)), normal_mode=True)) == ["src/mod.py:2"]
+
+    def test_the_bar_of_the_picker_names_the_shared_keys_first(self) -> None:
+        async def body(app: IshApp):
+            async with app.run_test(size=(120, 24)) as pilot:
+                await _ready(app, pilot)
+                insert = keys_text(app)
+                await pilot.press("escape")
+                await pilot.pause()
+                return insert, keys_text(app)
+
+        standard, _ = run(body(IshApp(FakeSession(), Path("."))))
+        assert standard.startswith("enter open  ^y copy  tab complete  f1 ^/ keys  ^g ")
+        insert, normal = run(body(vim_picker()))
+        assert insert.startswith("enter open  ^y copy  tab complete  f1 ^/ keys")
+        assert normal.startswith("o open  yy copy  ? keys  j/k move")
+
+    def test_f1_of_the_picker_lists_the_shared_keys_first(self) -> None:
+        async def body(app: IshApp):
+            async with app.run_test(size=(100, 24)) as pilot:
+                await _ready(app, pilot)
+                await pilot.press("f1")
+                await pilot.pause()
+                text = str(app.screen.query_one("#key-list", Static).content)
+                return [line.split("  ")[0].strip() for line in text.splitlines()]
+
+        assert run(body(IshApp(FakeSession(), Path("."))))[:4] == [
+            "enter",
+            "ctrl+y",
+            "tab",
+            "f1, ctrl+/",
+        ]
+        vim = run(body(vim_picker()))
+        assert vim[:4] == ["enter, o", "ctrl+y, yy", "tab", "f1, ctrl+/, ?"]
+
+    def test_ctrl_y_copies_the_place_of_the_marked_source_in_the_chat(self) -> None:
+        async def body(app: ChatApp, *, normal_mode: bool):
+            copied: list[str] = []
+            app.copy_to_clipboard = copied.append  # type: ignore[method-assign]
+            async with app.run_test(size=(80, 30)) as pilot:
+                await ask(app, pilot, "why?", 1)
+                if normal_mode:
+                    await chat_normal(app, pilot)
+                await pilot.press("ctrl+y")
+                await pilot.pause()
+                return copied, notices(app)
+
+        for chat, normal_mode in (
+            (ChatApp(Session()), False),
+            (ChatApp(vim_session()), True),
+        ):
+            copied, said = run(body(chat, normal_mode=normal_mode))
+            assert copied == ["docs/boot.md:1"]
+            assert "Copied path:line" in said
+
+    def test_ctrl_y_with_no_source_says_so(self) -> None:
+        async def body():
+            app = ChatApp(Session())
+            copied: list[str] = []
+            app.copy_to_clipboard = copied.append  # type: ignore[method-assign]
+            async with app.run_test(size=(80, 30)) as pilot:
+                await pilot.press("ctrl+y")
+                await pilot.pause()
+                return copied, notices(app)
+
+        copied, said = run(body())
+        assert copied == []
+        assert "Mark a source in the list first." in said
+
+    def test_the_bar_of_the_chat_names_the_shared_keys_first(self) -> None:
+        async def body(app: ChatApp):
+            async with app.run_test(size=(140, 30)) as pilot:
+                await pilot.pause()
+                insert = keys_text(app)
+                await chat_normal(app, pilot)
+                return insert, keys_text(app)
+
+        insert, _ = run(body(ChatApp(Session())))
+        assert insert.startswith("^o open  ^y copy  enter ask  f1 ^/ keys  ^s sources")
+        _, normal = run(body(ChatApp(vim_session())))
+        assert normal.startswith("o open  ^y copy  enter ask  ? keys  j/k scroll")
