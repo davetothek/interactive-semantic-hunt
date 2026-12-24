@@ -511,6 +511,44 @@ class TestMergeCommitInAPush:
         assert found is not None
 
 
+class TestPickAndRevertInAPush:
+    """A cherry-pick and a revert get no check at commit time. The push scan does."""
+
+    def test_a_cherry_picked_commit_is_found(self, repo: Path) -> None:
+        _ok(repo, "switch", "-q", "-c", "other")
+        _stage(repo, "d.txt", f"{PRIVATE_WORD}\n")
+        _ok(repo, "commit", "-q", "--no-verify", "-m", "Add d")
+        picked = _ok(repo, "rev-parse", "HEAD").strip()
+        _ok(repo, "switch", "-q", "main")
+        base = _ok(repo, "rev-parse", "HEAD").strip()
+        found = _git(repo, "cherry-pick", picked)
+        assert found.returncode == 0, found.stderr
+        result = secret_scan.push_finding(str(repo), f"{base}..HEAD")
+        assert result is not None
+        assert result[0] == _ok(repo, "rev-parse", "--short", "HEAD").strip()
+        assert "of the private list" in result[1]
+
+    def test_a_reverted_commit_is_found(self, repo: Path) -> None:
+        _ok(repo, "rm", "-q", "legacy.md")
+        _ok(repo, "commit", "-q", "-m", "Drop legacy")
+        base = _ok(repo, "rev-parse", "HEAD").strip()
+        found = _git(repo, "revert", "--no-edit", "HEAD")
+        assert found.returncode == 0, found.stderr
+        result = secret_scan.push_finding(str(repo), f"{base}..HEAD")
+        assert result is not None
+        assert result[0] == _ok(repo, "rev-parse", "--short", "HEAD").strip()
+
+    def test_a_clean_cherry_pick_is_allowed(self, repo: Path) -> None:
+        _ok(repo, "switch", "-q", "-c", "other")
+        _stage(repo, "d.txt", "fine\n")
+        _ok(repo, "commit", "-q", "-m", "Add d")
+        picked = _ok(repo, "rev-parse", "HEAD").strip()
+        _ok(repo, "switch", "-q", "main")
+        base = _ok(repo, "rev-parse", "HEAD").strip()
+        assert _git(repo, "cherry-pick", picked).returncode == 0
+        assert secret_scan.push_finding(str(repo), f"{base}..HEAD") is None
+
+
 class TestInProcess:
     """The scan allows past each cap, and on each error."""
 

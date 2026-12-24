@@ -48,7 +48,8 @@ holds both git hooks and `.claude/hooks/secret_scan.py`. `pre-commit` reads the
 name and the added lines of each staged file. While a merge is under
 way, it reads the lines that the index adds beyond the automatic merge
 of the two parents, and the push scan reads the same lines in each merge
-commit. `commit-msg` reads each
+commit. A cherry-pick, a rebase, or a revert gets no check at commit
+time. The push scan reads each such commit as an ordinary commit. `commit-msg` reads each
 line of the message, except a line that starts with the comment
 character of git. Each stops a commit that adds a secret or a private
 word. `commit-msg` also stops a subject over 72 characters, a subject

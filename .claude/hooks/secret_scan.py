@@ -21,6 +21,11 @@ is under way, and the push scan reads them in each merge commit. The
 lines that a merge only brings from a parent are public already, or the
 push scan reads them in their own commits.
 
+A commit that a cherry-pick, a rebase, a revert, or a merge writes gets no
+check at commit time beyond the merge case above. The push scan reads each
+such commit as an ordinary commit, and ``poe scan-all`` reads the whole
+history before a release.
+
 A finding names the kind of match and the file or the commit, never the
 matched text, so a deny holds no copy of the secret.
 
