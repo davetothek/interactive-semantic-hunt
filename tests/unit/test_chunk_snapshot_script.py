@@ -93,6 +93,54 @@ class TestSnapshot:
         found = [r["path"] for r in snap.snapshot([tree])]
         assert found.count("a.adoc") == 2
 
+    def test_a_file_reads_as_an_index_run_reads_it(self, tree: Path) -> None:
+        """A byte order mark, UTF-16, and CRLF give the chunks of plain UTF-8."""
+        (tree / "plain.md").write_bytes(b"# Top\n\nintro\n")
+        (tree / "mark.md").write_bytes(b"\xef\xbb\xbf# Top\n\nintro\n")
+        (tree / "wide.md").write_text("# Top\n\nintro\n", encoding="utf-16")
+        (tree / "dos.md").write_bytes(b"# Top\r\n\r\nintro\r\n")
+        records = list(snap.snapshot([tree]))
+
+        def chunks(name: str) -> list[dict]:
+            return [
+                {k: v for k, v in r.items() if k != "path"}
+                for r in records
+                if r["path"] == name
+            ]
+
+        assert chunks("plain.md")
+        for name in ("mark.md", "wide.md", "dos.md"):
+            assert chunks(name) == chunks("plain.md"), name
+
+    def test_a_file_that_is_not_utf_8_is_an_error_record(self, tree: Path) -> None:
+        (tree / "old.md").write_bytes("# Caf\xe9\n\ntext\n".encode("latin-1"))
+        (record,) = [r for r in snap.snapshot([tree]) if r["path"] == "old.md"]
+        assert record["error"] == "UnicodeDecodeError"
+
+    def test_the_encodings_option_reads_a_file_that_is_not_utf_8(
+        self, tree: Path
+    ) -> None:
+        from ish.bootstrap import build_parsers
+        from ish.settings import Settings
+
+        old = tree / "old.md"
+        old.write_bytes("# Caf\xe9\n\ntext\n".encode("latin-1"))
+        (parser,) = [
+            p for p in build_parsers(Settings(plugins=False)) if ".md" in p.suffixes
+        ]
+        chunks = snap._parse(parser, old, ("latin-1",))
+        assert [c.symbol for c in chunks][:1] == ["Café"]
+
+    def test_a_parser_of_bytes_gets_the_bytes(self, tmp_path: Path) -> None:
+        class Binary:
+            binary = True
+
+            def parse_bytes(self, path: Path, data: bytes) -> list[str]:
+                return [repr(data)]
+
+        (tmp_path / "x.bin").write_bytes(b"\xff\x00")
+        assert snap._parse(Binary(), tmp_path / "x.bin", ()) == ["b'\\xff\\x00'"]
+
     def test_two_runs_agree(self, tree: Path) -> None:
         assert list(snap.snapshot([tree])) == list(snap.snapshot([tree]))
 
