@@ -35,8 +35,8 @@ from ish.interfaces.tui.source import Source
 from ish.interfaces.tui.theme import DARK_SYNTAX, LIGHT_SYNTAX, NO_TEXT
 from ish.settings import Settings, user_config_path
 from tests.unit.interfaces.tui.fakes import (
-    SETTLE,
     FakeSession,
+    _idle,
     _ready,
     _until,
     chunk,
@@ -174,7 +174,7 @@ class TestStartup:
 
         async def body():
             async with app.run_test():
-                await asyncio.sleep(0.3)
+                await _until(lambda: "No results" in preview_text(app))
                 assert "No results" in preview_text(app)
 
         run(body())
@@ -218,7 +218,7 @@ class TestSearching:
             async with app.run_test() as pilot:
                 await _ready(app, pilot)
                 await pilot.press(*"alpha")
-                await asyncio.sleep(SETTLE)
+                await _idle(app)
                 # 0.91 fills five cells of five.
                 assert row_text(app, 0).endswith(" ━━━━━")
 
@@ -231,12 +231,12 @@ class TestSearching:
             async with app.run_test() as pilot:
                 await _ready(app, pilot)
                 await pilot.press(*"alpha")
-                await asyncio.sleep(SETTLE)
+                await _idle(app)
                 assert app.query_one(OptionList).option_count == 1
 
                 for _ in range(5):
                     await pilot.press("backspace")
-                await asyncio.sleep(SETTLE)
+                await _idle(app)
 
                 options = app.query_one(OptionList)
                 assert options.option_count == 2
@@ -364,7 +364,7 @@ class TestIndexFailure:
 
         async def body():
             async with app.run_test():
-                await asyncio.sleep(0.4)
+                await _until(lambda: "Cannot reach Ollama" in preview_text(app))
                 assert "Cannot reach Ollama" in preview_text(app)
 
         run(body())
@@ -376,9 +376,9 @@ class TestIndexFailure:
 
         async def body():
             async with app.run_test() as pilot:
-                await asyncio.sleep(0.4)
+                await _until(lambda: "boom" in preview_text(app))
                 await pilot.press(*"alpha")
-                await asyncio.sleep(SETTLE)
+                await _idle(app)
                 assert fake.queries == []
 
         run(body())
@@ -389,9 +389,9 @@ class TestIndexFailure:
 
         async def body():
             async with app.run_test() as pilot:
-                await asyncio.sleep(0.4)
+                await _until(lambda: "Cannot reach Ollama" in preview_text(app))
                 await pilot.press(*"alpha")
-                await asyncio.sleep(SETTLE)
+                await _idle(app)
                 assert "Cannot reach Ollama" in preview_text(app)
 
         run(body())
@@ -414,7 +414,7 @@ class TestLimit:
             async with app.run_test() as pilot:
                 await _ready(app, pilot)
                 await pilot.press(*"a")
-                await asyncio.sleep(SETTLE)
+                await _idle(app)
 
         run(body())
         assert captured == [17]
@@ -473,7 +473,7 @@ class TestKeyboardNavigation:
 
         async def body():
             async with app.run_test() as pilot:
-                await asyncio.sleep(0.3)
+                await _until(lambda: "No results" in preview_text(app))
                 await pilot.press("down")
                 await pilot.pause()
 
@@ -498,7 +498,7 @@ class TestKeyboardNavigation:
 
         async def body():
             async with app.run_test():
-                await asyncio.sleep(0.3)
+                await _until(lambda: "No results" in preview_text(app))
                 app._choose(None)
                 app._choose(99)
 
@@ -542,7 +542,7 @@ class TestInlineFilters:
             async with app.run_test() as pilot:
                 await _ready(app, pilot)
                 await pilot.press(*"lang:markdown alpha")
-                await asyncio.sleep(SETTLE)
+                await _idle(app)
                 return [c.symbol for c, _ in app._current_results]
 
         assert run(body()) == ["alpha_doc"]
@@ -602,7 +602,7 @@ class TestInlineFilters:
             async with app.run_test() as pilot:
                 await _ready(app, pilot)
                 await pilot.press(*"under:/proj/docs/ thing")
-                await asyncio.sleep(SETTLE)
+                await _idle(app)
                 return [str(c.path) for c, _ in app._current_results]
 
         assert run(body()) == ["/proj/docs/b.py"]
@@ -616,7 +616,7 @@ class TestInlineFilters:
             async with app.run_test() as pilot:
                 await _ready(app, pilot)
                 await pilot.press(*"lang:markdown")
-                await asyncio.sleep(SETTLE)
+                await _idle(app)
                 return (
                     [c.symbol for c, _ in app._current_results],
                     fake.queries,
@@ -635,7 +635,7 @@ class TestInlineFilters:
             async with app.run_test() as pilot:
                 await _ready(app, pilot)
                 await pilot.press(*"lang:markdown alpha")
-                await asyncio.sleep(SETTLE)
+                await _idle(app)
                 return filters_shown(app)
 
         assert "markdown" in run(body())
@@ -648,10 +648,10 @@ class TestInlineFilters:
             async with app.run_test() as pilot:
                 await _ready(app, pilot)
                 await pilot.press(*"lang:markdown")
-                await asyncio.sleep(SETTLE)
+                await _idle(app)
                 for _ in range(len("lang:markdown")):
                     await pilot.press("backspace")
-                await asyncio.sleep(SETTLE)
+                await _idle(app)
                 return filters_shown(app), count_of(app)
 
         shown, counted = run(body())
@@ -666,7 +666,7 @@ class TestInlineFilters:
             async with app.run_test() as pilot:
                 await _ready(app, pilot)
                 await pilot.press(*"under:a|b")
-                await asyncio.sleep(SETTLE)
+                await _idle(app)
 
         run(body())
 
@@ -756,7 +756,7 @@ class TestQueryLineFilters:
             async with app.run_test() as pilot:
                 await _ready(app, pilot)
                 await pilot.press(*"type:doc alpha")
-                await asyncio.sleep(SETTLE)
+                await _idle(app)
                 shown = [c.path.name for c, _ in app._current_results]
                 assert shown == ["README.md"]
 
@@ -771,7 +771,7 @@ class TestQueryLineFilters:
             async with app.run_test() as pilot:
                 await _ready(app, pilot)
                 await pilot.press(*"type:doc alpha")
-                await asyncio.sleep(SETTLE)
+                await _idle(app)
                 assert fake.queries[-1] == "alpha"
 
         run(body())
@@ -783,7 +783,7 @@ class TestQueryLineFilters:
             async with app.run_test() as pilot:
                 await _ready(app, pilot)
                 await pilot.press(*"type:doc alpha")
-                await asyncio.sleep(SETTLE)
+                await _idle(app)
                 assert "doc" in filters_shown(app)
 
         run(body())
@@ -798,7 +798,7 @@ class TestQueryLineFilters:
             async with app.run_test() as pilot:
                 await _ready(app, pilot)
                 await pilot.press(*"alpha")
-                await asyncio.sleep(SETTLE)
+                await _idle(app)
                 assert [c.path.name for c, _ in app._current_results] == ["README.md"]
 
         run(body())
@@ -812,7 +812,7 @@ class TestQueryLineFilters:
             async with app.run_test() as pilot:
                 await _ready(app, pilot)
                 await pilot.press(*"type:code alpha")
-                await asyncio.sleep(SETTLE)
+                await _idle(app)
                 assert [c.path.name for c, _ in app._current_results] == ["mod.py"]
 
         run(body())
@@ -866,10 +866,10 @@ class TestListingIsCapped:
             async with app.run_test() as pilot:
                 await _ready(app, pilot)
                 await pilot.press(*"sym1")
-                await asyncio.sleep(SETTLE)
+                await _idle(app)
                 for _ in range(4):
                     await pilot.press("backspace")
-                await asyncio.sleep(SETTLE)
+                await _idle(app)
                 assert len(app._current_results) == 25
 
         run(body())
@@ -881,7 +881,7 @@ class TestListingIsCapped:
             async with app.run_test() as pilot:
                 await _ready(app, pilot)
                 await pilot.press(*"lang:python")
-                await asyncio.sleep(SETTLE)
+                await _idle(app)
                 assert "lang: python" in filters_shown(app)
                 assert count_of(app) == "25 of 500"
 
@@ -1242,8 +1242,8 @@ class TestTypingBeforeTheIndexOpens:
             async with app.run_test() as pilot:
                 await pilot.pause()
                 await pilot.press(*"alpha")
-                # Longer than the debounce, so a search would have run.
-                await asyncio.sleep(0.3)
+                # The search worker has waited out the debounce and ended.
+                await _idle(app)
                 assert app._index_ready is False
                 assert slow.queries == []
 
@@ -1259,7 +1259,7 @@ class TestTypingBeforeTheIndexOpens:
             async with app.run_test() as pilot:
                 await pilot.pause()
                 await pilot.press(*"alpha")
-                await asyncio.sleep(0.3)
+                await _idle(app)
                 assert "Embedded 1 of 2 chunks" in preview_text(app)
 
         run(body())
@@ -1271,8 +1271,7 @@ class TestTypingBeforeTheIndexOpens:
         async def body() -> None:
             async with app.run_test() as pilot:
                 await _ready(app, pilot)
-                await asyncio.sleep(0.1)
-                assert len(app._current_results) == 2
+                await _until(lambda: len(app._current_results) == 2)
 
         run(body())
 
@@ -1397,14 +1396,14 @@ class TestStaleResultsAreNotShown:
             async with app.run_test() as pilot:
                 await _ready(app, pilot)
                 await pilot.press(*"alpha")
-                await asyncio.sleep(SETTLE)
+                await _idle(app)
                 shown = app._current_results
                 assert shown
 
                 # Whatever comes back is out of date.
                 app._search_if_current = lambda generation, query: None
                 await pilot.press(*"bb")
-                await asyncio.sleep(SETTLE)
+                await _idle(app)
                 assert app._current_results is shown
 
         run(body())
@@ -1416,7 +1415,7 @@ class TestStaleResultsAreNotShown:
             async with app.run_test() as pilot:
                 await _ready(app, pilot)
                 await pilot.press(*"alpha")
-                await asyncio.sleep(SETTLE)
+                await _idle(app)
                 shown = app._current_results
 
                 # Deleting a character searches too, so silence both
@@ -1425,7 +1424,7 @@ class TestStaleResultsAreNotShown:
                 app._search_if_current = lambda generation, query: None
                 for _ in range(5):
                     await pilot.press("backspace")
-                await asyncio.sleep(SETTLE)
+                await _idle(app)
                 assert app._current_results is shown
 
         run(body())
@@ -1892,6 +1891,8 @@ class TestPaintBeforeTheScan:
             async with app.run_test() as pilot:
                 await pilot.pause()
                 await pilot.press(*"alpha")
+                # No state shows that a search did not run, so the test
+                # waits a bounded time, longer than the debounce.
                 await asyncio.sleep(0.2)
                 assert session.queries == []
                 session.gate.set()
@@ -1925,7 +1926,7 @@ class TestPaintBeforeTheScan:
         async def body():
             async with app.run_test() as pilot:
                 await _ready(app, pilot)
-                await asyncio.sleep(0.1)
+                await _until(lambda: len(app._current_results) == 3)
                 return [c.symbol for c, _ in app._current_results]
 
         assert run(body()) == ["alpha", "beta", "gamma"]

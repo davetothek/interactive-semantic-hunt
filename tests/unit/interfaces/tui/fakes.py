@@ -51,10 +51,6 @@ from ish.settings import Settings
 HOLDS = by_language({"markdown": "doc", "python": "code"})
 
 
-# Long enough to clear the 200 ms debounce in do_search.
-SETTLE = 0.45
-
-
 def chunk(symbol: str, language: str = "python", line: int = 1) -> Chunk:
     return Chunk(
         path=Path("src/mod.py"),
@@ -165,6 +161,18 @@ async def _until(condition: Callable[[], object], timeout: float = 5.0) -> None:
             raise AssertionError("the condition never held")
         await asyncio.sleep(0.02)
         waited += 0.02
+
+
+async def _idle(app: IshApp, timeout: float = 10.0) -> None:
+    """Wait until every worker of *app* has finished. Fail after *timeout*.
+
+    A key starts a search worker that waits out the debounce and then
+    searches. When no worker runs, the last key has been answered.
+    """
+    try:
+        await asyncio.wait_for(app.workers.wait_for_complete(), timeout)
+    except TimeoutError:
+        raise AssertionError("the workers never finished") from None
 
 
 def row_text(app: IshApp, row: int, width: int = 76) -> str:
