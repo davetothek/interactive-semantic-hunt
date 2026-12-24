@@ -949,8 +949,10 @@ class TestTheSwitch:
         simulate(with_server(), test, tmp_path, connect=FakeRemote)
 
     def test_the_server_half_names_the_host_of_the_server(self) -> None:
-        assert search.server_name("https://ish.example.com/mcp") == "ish.example.com"
-        assert search.server_name("ish.example.com") == "ish.example.com"
+        from ish.interfaces.vocabulary import server_name
+
+        assert server_name("https://ish.example.com/mcp") == "ish.example.com"
+        assert server_name("ish.example.com") == "ish.example.com"
 
     def test_the_button_of_the_status_line_changes_the_side_from_every_view(
         self, tmp_path: Path

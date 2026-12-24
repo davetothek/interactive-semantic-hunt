@@ -68,6 +68,7 @@ from ish.interfaces.format import (
 from ish.interfaces.plain import plain, plain_line
 from ish.interfaces.python.session import Session
 from ish.interfaces.stream import StreamedAnswer
+from ish.interfaces.vocabulary import Index, index_words
 
 # The commands that steer the next question, which ``steer()`` runs.
 STEERING = ("/model", "/type", "/label", "/under")
@@ -89,7 +90,7 @@ KEEPING = ("/pin", "/unpin", "/fork", "/export", "/why")
 DELETE_WHILE_REPLYING = "Wait for the reply to finish, then delete the chat."
 
 # What a chat says when the refresh behind it read or embedded a file.
-UP_TO_DATE = "The index is up to date."
+UP_TO_DATE = f"The index is {index_words(Index.UP_TO_DATE)}."
 
 
 def changes_the_index(step: Progress) -> bool:

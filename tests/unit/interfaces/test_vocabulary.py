@@ -10,6 +10,7 @@ from ish.interfaces.vocabulary import (
     index_words,
     nothing_to_ask,
     sentence,
+    server_name,
     shared_bar,
     side_words,
     state_of,
@@ -22,6 +23,7 @@ class TestTheStateOfAnIndex:
             "opening the index",
             "refreshing",
             "up to date",
+            "indexed",
             "partial",
             "no index",
             "index failed",
@@ -67,3 +69,43 @@ class TestTheAskKey:
         assert nothing_to_ask("ctrl+l") == (
             "Add words to the query first. ctrl+l asks about them."
         )
+
+
+class TestTheNameOfAServer:
+    def test_a_name_is_the_host_and_the_port(self) -> None:
+        assert server_name("https://ish.example.com/mcp") == "ish.example.com"
+        assert server_name("http://ish.example.com:8443/mcp") == "ish.example.com:8443"
+
+    def test_a_name_never_holds_the_user_or_the_password(self) -> None:
+        assert server_name("https://me:secret@ish.example.com:8443/mcp") == (
+            "ish.example.com:8443"
+        )
+
+    def test_a_bare_host_is_its_own_name(self) -> None:
+        assert server_name("ish.example.com") == "ish.example.com"
+        assert server_name("ish.example.com:9000") == "ish.example.com:9000"
+
+    def test_an_address_with_no_host_gives_itself(self) -> None:
+        assert server_name("file:///tree") == "file:///tree"
+
+    def test_a_port_that_is_no_number_is_left_out(self) -> None:
+        assert server_name("https://ish.example.com:abc/mcp") == "ish.example.com"
+
+    def test_the_side_of_a_place_with_a_port_names_the_port(self) -> None:
+        assert host_of("http://ish.example.com:8443/mcp") == "ish.example.com:8443"
+
+
+class TestEachScreenFollowsTheModule:
+    """The texts that name an index state come from the module, not from a literal."""
+
+    def test_the_text_of_a_finished_refresh_follows_the_module(self) -> None:
+        from ish.interfaces import conversation
+
+        assert (
+            conversation.UP_TO_DATE == f"The index is {index_words(Index.UP_TO_DATE)}."
+        )
+
+    def test_the_pill_before_the_first_read_says_what_the_picker_says(self) -> None:
+        from ish.interfaces.gui import trees
+
+        assert trees.UNREAD.label == sentence(index_words(Index.OPENING))

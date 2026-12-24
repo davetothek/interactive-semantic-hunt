@@ -419,7 +419,7 @@ class TestTheStartOptions:
         app = IshApp(FakeSession(settings=settings), Path("."))
 
         async def body():
-            async with app.run_test(size=(80, 24)) as pilot:
+            async with app.run_test(size=(140, 24)) as pilot:
                 await _ready(app, pilot)
                 shown = app.query_one("#preview-pane").display
                 bar = keys_text(app)

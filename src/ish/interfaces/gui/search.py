@@ -22,7 +22,6 @@ import time
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 
 from nicegui import background_tasks, ui
 from nicegui.events import GenericEventArguments, KeyEventArguments
@@ -49,6 +48,7 @@ from ish.interfaces.vocabulary import (
     Shared,
     nothing_to_ask,
     sentence,
+    server_name,
     side_words,
 )
 from ish.interfaces.worker import DaemonWorker
@@ -219,11 +219,6 @@ def facets(kinds: Sequence[str]) -> list[tuple[str, int]]:
 def facet_label(kind: str) -> str:
     """Return the label of the facet of type *kind*."""
     return FACET_LABELS.get(kind, kind.capitalize())
-
-
-def server_name(remote: str) -> str:
-    """Return the host that the URL *remote* names, as the client of a server does."""
-    return urlsplit(remote).netloc or remote
 
 
 def _escaped(text: str) -> str:
@@ -577,7 +572,9 @@ class SearchView:
         if not query:
             self.show_empty()
             if remote is not None:
-                home.status.set_text(f"Type to search {remote.host}")
+                home.status.set_text(
+                    f"Type to search {server_name(home.session.settings.remote)}"
+                )
                 return
             counted = f"{total} chunks"
             if home.note:
@@ -591,9 +588,9 @@ class SearchView:
         shown = len(results)
         if remote is not None:
             home.status.set_text(
-                f"{shown} results from {remote.host}"
+                f"{shown} results from {server_name(home.session.settings.remote)}"
                 if words
-                else f"Type to search {remote.host}"
+                else f"Type to search {server_name(home.session.settings.remote)}"
             )
             return
         counted = f"{shown} results" if words else f"{shown} of {total} chunks"

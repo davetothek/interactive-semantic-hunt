@@ -56,10 +56,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   selection.
 - The picker, the chat of the terminal, and the window use the same words
   for the state of an index: "up to date", "refreshing", "no index", and
-  "index failed". They also name the side the same way: "this machine", or
-  the name of the server. The window says "Up to date" where it said
-  "Indexed", and "No index" where it said "No index yet". The chat of the
-  terminal now shows the state of the index in its status line.
+  "index failed". The window says "No index" where it said "No index yet".
+  A tree that a refresh just finished, or that a live `ish serve` keeps,
+  is "up to date". A tree that nothing keeps current stays "indexed". The
+  chat of the terminal now shows the state of the index in its status line.
+  The three also name the side the same way: "this machine", or the host and
+  the port of the server, never its user name.
 - The key bars and the lists of keys of the picker, the chat of the terminal,
   and Search of the window name the keys that all of them share first, in
   one order: open, copy, ask, and the keys. The picker and Search also name

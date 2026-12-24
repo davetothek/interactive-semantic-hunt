@@ -68,6 +68,7 @@ from ish.interfaces.vocabulary import (
     Shared,
     index_words,
     nothing_to_ask,
+    sentence,
     shared_bar,
     side_words,
 )
@@ -296,7 +297,11 @@ class IshApp(Framed[Match | AskThis | None]):
             yield Static("", id="filters")
         with Container(id="main"):
             yield ResultList(id="results-list", classes="box")
-            yield SourcePane("Opening the index...", id="preview-pane", classes="box")
+            yield SourcePane(
+                f"{sentence(index_words(Index.OPENING))}...",
+                id="preview-pane",
+                classes="box",
+            )
         yield Static("", id="keys")
 
     def on_mount(self) -> None:

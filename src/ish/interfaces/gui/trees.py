@@ -35,7 +35,13 @@ from ish.interfaces.gui.home import Home, short_path
 from ish.interfaces.gui.service import ServiceCard
 from ish.interfaces.refresher import Refresher
 from ish.interfaces.service import ago
-from ish.interfaces.vocabulary import Index, index_words, sentence, side_words
+from ish.interfaces.vocabulary import (
+    Index,
+    index_words,
+    sentence,
+    server_name,
+    side_words,
+)
 from ish.interfaces.worker import DaemonWorker
 
 # How often the window reads the status files of the servers. A tick
@@ -167,8 +173,12 @@ def freshness(
     missing: str | None = None,
     served: bool = False,
     own: bool = True,
+    refreshed: bool = False,
 ) -> Fresh:
     """Return how fresh the index of *tree* with *chunks* is, and who keeps it.
+
+    A tree that a refresh of the window just finished is up to date,
+    which *refreshed* says.
 
     Only the server that keeps *tree* itself tells that it refreshes. A
     tree with no chunk has no index yet. A tree that servers keep is up
@@ -193,15 +203,17 @@ def freshness(
         if finished:
             held += f" · {ago(now - max(finished))} ago"
         return Fresh(doctor.OK, sentence(index_words(Index.UP_TO_DATE)), held)
+    if refreshed:
+        return Fresh(doctor.OK, sentence(index_words(Index.UP_TO_DATE)), held)
     if served:
         return Fresh(
             doctor.OK,
-            sentence(index_words(Index.UP_TO_DATE)),
+            sentence(index_words(Index.INDEXED)),
             f"{held} · ish serve does not run",
         )
     return Fresh(
         doctor.OK,
-        sentence(index_words(Index.UP_TO_DATE)),
+        sentence(index_words(Index.INDEXED)),
         f"{held} · the window refreshes it when it opens the tree",
     )
 
@@ -306,6 +318,8 @@ class TreesView:
         self._keepers: heartbeat.Keepers | None = None
         self._fresh: dict[Path, Fresh] = {}
         self._building: dict[Path, Fresh] = {}
+        # The trees whose refresh the window finished, and no change since.
+        self._refreshed: set[Path] = set()
         # What the last read of each other tree found.
         self._reads: dict[Path, Read] = {}
         # Which trees have an index of their own.
@@ -1045,6 +1059,9 @@ class TreesView:
                 if failed:
                     home.status.set_text(refresh_failed(failed[0]))
                     return
+                self._refreshed.add(path)
+                if not stepped and self._status and self._keepers is not None:
+                    self._show_open(self._keepers)
                 if stepped:
                     await home.search_again()
                     await self.show_tree_status()
@@ -1126,7 +1143,11 @@ class TreesView:
             self.server_status.clear()
             with self.server_status:
                 ui.label(text).classes("font-mono whitespace-pre ish-muted text-sm")
-            home.show_fresh(Fresh(doctor.INFO, f"On {remote.host}", text))
+            home.show_fresh(
+                Fresh(
+                    doctor.INFO, f"On {server_name(home.session.settings.remote)}", text
+                )
+            )
             return
         self.server_status.clear()
         status = await home.indexer.submit(loop, home.session.status)
@@ -1152,6 +1173,7 @@ class TreesView:
             missing=None if missing is None else str(missing),
             served=path in set(self.service.served),
             own=self._own.get(path, True),
+            refreshed=path in self._refreshed,
         )
         self._set_fresh(path, fresh)
         home.show_fresh(self._building.get(path, fresh))

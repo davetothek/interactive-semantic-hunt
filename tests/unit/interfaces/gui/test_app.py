@@ -4902,9 +4902,9 @@ class TestTreeRows:
             await user.should_see("No index")
             await user.should_see("Cannot read")
             await user.should_see("locked")
-            await user.should_see(
-                "2 chunks · the window refreshes it when it opens the tree"
-            )
+            # The open tree, whose refresh the window finished, is up to date.
+            await user.should_see("Up to date")
+            await user.should_see("2 chunks")
             await user.should_see("5 trees", marker="tree-count")
             (bar,) = user.find(marker="progress").elements
             assert bar.props["value"] == pytest.approx(312 / 488)

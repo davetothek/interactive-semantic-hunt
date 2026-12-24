@@ -52,7 +52,7 @@ from ish.interfaces.gui.home import (
     short_path,
 )
 from ish.interfaces.gui.palette import COMMANDS, RECENT, TREES, Action, Palette
-from ish.interfaces.gui.search import RECENT_QUERIES, SearchView, server_name
+from ish.interfaces.gui.search import RECENT_QUERIES, SearchView
 from ish.interfaces.gui.settings import SettingsView
 from ish.interfaces.gui.setup import SetupView
 from ish.interfaces.gui.source_view import SourceView
@@ -60,7 +60,13 @@ from ish.interfaces.gui.trees import TICK_SECONDS, UNREAD, Fresh, TreesView, lis
 from ish.interfaces.icons import ICON
 from ish.interfaces.python.session import Session
 from ish.interfaces.results import whole_marks
-from ish.interfaces.vocabulary import sentence, side_words
+from ish.interfaces.vocabulary import (
+    Index,
+    index_words,
+    sentence,
+    server_name,
+    side_words,
+)
 from ish.interfaces.worker import DaemonWorker, in_thread
 from ish.settings import ConfigError
 
@@ -456,7 +462,7 @@ class Window:
                 self.place_menu = ui.menu().mark("places")
             # One line, cut with an ellipsis, and the whole text on hover.
             with (
-                ui.label("Opening the index...")
+                ui.label(f"{sentence(index_words(Index.OPENING))}...")
                 .classes("ish-muted ish-line grow min-w-0")
                 .mark("status") as self.status
             ):
@@ -544,7 +550,9 @@ class Window:
         loop = asyncio.get_running_loop()
         # Say in each label that the names come, and leave the field usable.
         for name, field in self._filter_fields:
-            field.props(f"label='{FILTER_LABELS[name]} · refreshing'")
+            field.props(
+                f"label='{FILTER_LABELS[name]} · {index_words(Index.REFRESHING)}'"
+            )
         try:
             names = await self.lister.submit(loop, self._filter_names)
         except Exception as exc:
@@ -1038,7 +1046,7 @@ class Window:
         self._ready = self.stored = self.listed = False
         self.note = None
         self._forget_views(tree=True)
-        self.status.set_text("Opening the index...")
+        self.status.set_text(f"{sentence(index_words(Index.OPENING))}...")
 
     async def show_tree_again(self) -> None:
         """Read the index of the open tree again, and show it.
@@ -1069,7 +1077,7 @@ class Window:
             actions.append(
                 Action(
                     COMMANDS,
-                    "Search this machine" if on else "Search the server",
+                    f"Search {side_words(None)}" if on else "Search the server",
                     lambda: self.set_remote(not self.remote_on),
                     "computer" if on else "dns",
                     words="switch side remote server machine",
@@ -1170,7 +1178,7 @@ class Window:
             )
         remote = settings.remote
         if remote:
-            host = self.remote.host if self.remote is not None else server_name(remote)
+            host = server_name(remote)
             actions.append(
                 Action(
                     TREES,
@@ -1317,20 +1325,21 @@ class Window:
         """
         remote = self.remote if self.remote_on else None
         if remote is not None:
-            self.search_view.show_side(remote.host)
-            self.side_button.props('icon=dns aria-label="Search this machine"')
+            name = server_name(self.session.settings.remote)
+            self.search_view.show_side(name)
+            self.side_button.props(f'icon=dns aria-label="Search {side_words(None)}"')
             self.side_button.classes(remove="ish-local", add="ish-server")
-            self.side_tip.set_text(
-                f"Reading {remote.host}. Click to read this machine."
-            )
+            self.side_tip.set_text(f"Reading {name}. Click to read {side_words(None)}.")
             ui.query("body").classes(add="ish-remote")
-            self.place.set_text(remote.host)
-            self.place_tip.set_text(remote.host)
+            self.place.set_text(name)
+            self.place_tip.set_text(name)
         else:
             self.search_view.show_side(None)
             self.side_button.props('icon=computer aria-label="Search the server"')
             self.side_button.classes(remove="ish-server", add="ish-local")
-            self.side_tip.set_text("Reading this machine. Click to read the server.")
+            self.side_tip.set_text(
+                f"Reading {side_words(None)}. Click to read the server."
+            )
             ui.query("body").classes(remove="ish-remote")
             shown = short_path(self.session.path)
             self.place.set_text(cut_left(shown, PLACE_CELLS))

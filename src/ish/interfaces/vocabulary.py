@@ -14,11 +14,17 @@ from urllib.parse import urlparse
 
 
 class Index(StrEnum):
-    """The state of the index of a tree, with the one text that names it."""
+    """The state of the index of a tree, with the one text that names it.
+
+    ``UP_TO_DATE`` is an index that a refresh just finished or that a live
+    server keeps. ``INDEXED`` is an index that exists, and that nothing
+    keeps current.
+    """
 
     OPENING = "opening the index"
     REFRESHING = "refreshing"
     UP_TO_DATE = "up to date"
+    INDEXED = "indexed"
     PARTIAL = "partial"
     NO_INDEX = "no index"
     FAILED = "index failed"
@@ -57,14 +63,28 @@ def state_of(reach: Reached) -> Index:
     return Index.PARTIAL if reach.partial else Index.UP_TO_DATE
 
 
-def host_of(place: str) -> str | None:
-    """Return the host of the server that *place* names, or None for a path.
+def server_name(url: str) -> str:
+    """Return the name of the server at *url*: its host, and its port when it has one.
 
-    A place that is a URL without a host gives the whole place.
+    Never include the user part or a password of the address. An address
+    with no host, such as ``file:///tree``, gives itself.
     """
+    parts = urlparse(url if "://" in url else f"//{url}")
+    host = parts.hostname
+    if not host:
+        return url
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    return f"{host}:{port}" if port else host
+
+
+def host_of(place: str) -> str | None:
+    """Return the name of the server that *place* names, or None for a path."""
     if "://" not in place:
         return None
-    return urlparse(place).hostname or place
+    return server_name(place)
 
 
 def side_words(host: str | None) -> str:
