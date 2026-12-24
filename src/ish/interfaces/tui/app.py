@@ -3,7 +3,8 @@
 import asyncio
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -16,6 +17,7 @@ from textual.css.query import NoMatches
 from textual.widgets import Input, OptionList, Static
 from textual.widgets.option_list import Option
 
+from ish import programs
 from ish.application.filters import parse_query
 from ish.application.preview import Around, load_around
 from ish.application.progress import Progress
@@ -23,6 +25,7 @@ from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 from ish.interfaces import updates
 from ish.interfaces.conversation import model_failed
+from ish.interfaces.editor import Started, start
 from ish.interfaces.format import display_path, format_selection, lexer_of, symbol_of
 from ish.interfaces.plain import plain, plain_line
 from ish.interfaces.python.api import Ish
@@ -42,6 +45,7 @@ from ish.interfaces.tui.frame import (
     Framed,
     ModalInput,
     ResultList,
+    Run,
     StatusLine,
     mode_part,
     show_source,
@@ -61,7 +65,7 @@ __all__ = ["WIDE", "IshApp", "ResultList", "StatusLine"]
 
 # The keys the picker answers under each keymap, for F1.
 PICKER_KEYS = (
-    ("enter", "open the highlighted result"),
+    ("enter", "open the highlighted result, or print it to a pipe"),
     ("up, down", "move"),
     ("ctrl+n, ctrl+p", "move"),
     ("ctrl+j, ctrl+k", "move"),
@@ -166,15 +170,36 @@ class IshApp(Framed[Match | None]):
         theme: str = "",
         find_update: Callable[[], Any] | None = None,
         config: str | Path | None = None,
+        opens: bool = False,
+        environ: Mapping[str, str] | None = None,
+        run: Run = programs.run,
+        leave: Callable[[], AbstractContextManager[Any]] | None = None,
+        open_default: Callable[[list[str] | None, Path], Started | None] = start,
     ) -> None:
         """Pick from the tree at *root_path*, through *session*.
 
         *find_update* returns a newer ish, or None. With it, the picker
         asks on a thread at the start, and names what is out. *config*
         is the config file the command line named, which the settings
-        read in place of the files of the tree.
+        read in place of the files of the tree. With *opens*, enter opens
+        the highlighted result as ``editor.launch`` says, and the picker
+        stays. Without it, enter ends the picker with the result.
+        *environ*, *run*, *leave*, and *open_default* are as for the chat.
         """
-        super().__init__(session.settings, root_path, theme=theme, config=config)
+        super().__init__(
+            session.settings,
+            root_path,
+            theme=theme,
+            config=config,
+            environ=environ,
+            run=run,
+            leave=leave,
+            open_default=open_default,
+        )
+        self._opens = opens
+        # One thread reads where a source opens, so a read from a server
+        # never holds back a search.
+        self._opener = DaemonWorker("ish-open")
         # The session resolves filters, opens the index, and answers.
         # This interface only draws and asks.
         self.session = session
@@ -225,6 +250,7 @@ class IshApp(Framed[Match | None]):
     def on_unmount(self) -> None:
         """Let the worker threads go when the interface closes."""
         self._searcher.stop()
+        self._opener.stop()
         self._refresher.stop()
         self._leaving.set()
 
@@ -909,9 +935,19 @@ class IshApp(Framed[Match | None]):
             self.notify("  ".join(choices), title="Complete")
 
     def _choose(self, index: int | None) -> None:
-        """Exit with the result at *index*, if there is one."""
-        if index is not None and 0 <= index < len(self._current_results):
-            self.exit(self._current_results[index])
+        """Open the result at *index*, or exit with it, if there is one.
+
+        The picker opens it in this terminal when it was built to open.
+        Otherwise it exits with the result, which the caller prints.
+        """
+        if index is None or not 0 <= index < len(self._current_results):
+            return
+        match = self._current_results[index]
+        if not self._opens:
+            self.exit(match)
+            return
+        chunk = match.chunk
+        self.start_opening(chunk, lambda: self.session.opening(chunk), self._opener)
 
 
 def _home(path: Path) -> str:

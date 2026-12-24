@@ -8,6 +8,7 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+
 ### Added
 
 - The window opens a source of Search or Chat in a view of its own. A second
@@ -35,6 +36,13 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   release that runs beside this one keeps its own `-matrix` file.
 - `ish-complete` answers a `type:`, `under:`, or `label:` word, or a filter
   key, in about 58 ms. It took about 103 ms. The output is the same.
+- Enter in the picker opens the highlighted result in the same terminal,
+  as the chat does. A text file opens in your editor at its line, and the
+  picker comes back with its query and list when the editor ends. A PDF or
+  an Office file opens in its own program. When output is not a terminal,
+  as in `nvim $(ish -i src/)`, enter still ends the picker and prints the
+  selection.
+
 ### Fixed
 
 - A git server with no Git LFS no longer gets a failing request for each

@@ -38,7 +38,6 @@ pipe gets the line mode of ``cli/chat.py``.
 
 import asyncio
 import os
-import subprocess
 import time
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
@@ -48,7 +47,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 from rich.segment import Segment
 from textual import events
 from textual.actions import SkipAction
-from textual.app import ComposeResult, SuspendNotSupported
+from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Container, Horizontal, Vertical, VerticalScroll
 from textual.content import Content
@@ -109,8 +108,8 @@ from ish.interfaces.conversation import (
     suggestions,
     taken,
 )
-from ish.interfaces.copies import OPENING, Opening
-from ish.interfaces.editor import EditorError, Started, launch, start
+from ish.interfaces.copies import Opening
+from ish.interfaces.editor import Started, start
 from ish.interfaces.format import (
     citations,
     display_path,
@@ -128,6 +127,7 @@ from ish.interfaces.tui.frame import (
     ModalInput,
     NormalKeys,
     ResultList,
+    Run,
     StatusLine,
     mode_part,
     side_of,
@@ -135,7 +135,7 @@ from ish.interfaces.tui.frame import (
 from ish.interfaces.tui.rows import Row, command_line, question_heading, source_line
 from ish.interfaces.tui.screens import ChatsScreen
 from ish.interfaces.tui.source import SourcePane
-from ish.interfaces.worker import DaemonWorker, in_thread
+from ish.interfaces.worker import DaemonWorker
 
 if TYPE_CHECKING:
     from ish.interfaces.python.session import Reach
@@ -227,8 +227,6 @@ CHAT_VIM_KEYS = (
     ("yy", "copy the last answer"),
     ("esc", "name the key that quits, in the normal mode"),
 )
-
-Run = Callable[..., subprocess.CompletedProcess]
 
 
 def as_text(text: str) -> str:
@@ -459,6 +457,9 @@ class ChatApp(Framed[None]):
             theme=theme,
             config=config,
             environ=environ,
+            run=run,
+            leave=leave,
+            open_default=open_default,
         )
         # The kept chats that /chats listed last, which /resume numbers.
         self._listed: list[StoredChat] = []
@@ -489,17 +490,10 @@ class ChatApp(Framed[None]):
         # The question and the reply of an answer that failed, which a new
         # turn for that question takes the place of.
         self._failed_shown: list[Widget] = []
-        self._run = run
-        # How the chat gives the terminal to an editor, and takes it back.
-        self._leave = leave or self.suspend
-        # How a document with no lines, such as a deck, opens in its program.
-        self._open_default = open_default
         # One daemon thread asks the model, as the picker searches on one,
         # and one fetches the types and labels, so neither waits on the other.
         self._asker = DaemonWorker("ish-chat")
         self._lister = DaemonWorker("ish-chat-filters")
-        # The sources whose Open still reads, so a second Open of one waits.
-        self._opening: set[Chunk] = set()
         # The source of each line of the list, and None for a question.
         self._sources: list[Chunk | None] = []
         # The sources of the turns of a kept chat, which keeps no text,
@@ -1565,65 +1559,4 @@ class ChatApp(Framed[None]):
             def where() -> Opening:
                 return self.session.opening(chunk, sent)
 
-        if chunk in self._opening:
-            return
-        self._opening.add(chunk)
-        self.notify(OPENING, markup=False)
-        self.run_worker(self._open_source(chunk, where), group="open")
-
-    async def _watch_start(self, started: Started) -> None:
-        """Say which program started, or why it failed, off the loop of the window."""
-        reason = await in_thread(
-            asyncio.get_running_loop(), started.failure, name="ish-chat-open-wait"
-        )
-        if reason:
-            self.notify(reason, severity="error", markup=False, timeout=15)
-        else:
-            self.notify(started.said, markup=False)
-
-    async def _open_source(self, chunk: Chunk, where: Callable[[], Opening]) -> None:
-        """Open the source of *chunk*, and allow its next Open when this one ends."""
-        try:
-            await self._open_found(where)
-        finally:
-            self._opening.discard(chunk)
-
-    async def _open_found(self, where: Callable[[], Opening]) -> None:
-        """Ask *where* on the thread of the lists, then open its source on the loop."""
-        loop = asyncio.get_running_loop()
-        try:
-            found = await self._lister.submit(loop, where)
-        except Exception as exc:
-            self.notify(
-                f"Cannot open the source: {exc}", severity="error", markup=False
-            )
-            return
-        if found.note:
-            self.notify(found.note, markup=False)
-        plan = launch(
-            found,
-            editor=self.session.settings.editor,
-            terminal=True,
-            environ=self._environ,
-        )
-        if plan.file is None:
-            self.notify(plan.reason, severity="warning", markup=False)
-            return
-        if not (plan.foreground and plan.words):
-            try:
-                started = self._open_default(plan.words, plan.file)
-            except EditorError as exc:
-                self.notify(str(exc), severity="error", markup=False)
-                return
-            if started is not None:
-                self.run_worker(self._watch_start(started), group="open-watch")
-            return
-        try:
-            with self._leave():
-                self._run(plan.words, check=False)
-        except SuspendNotSupported:
-            self.notify("This terminal cannot be given to an editor.", severity="error")
-        except OSError as exc:
-            self.notify(
-                f"Cannot start {plan.words[0]}: {exc}", severity="error", markup=False
-            )
+        self.start_opening(chunk, where, self._lister)
