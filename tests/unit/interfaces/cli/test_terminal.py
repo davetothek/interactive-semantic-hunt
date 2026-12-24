@@ -82,6 +82,41 @@ class TestASourceNameWithBracketsInTheFullList:
         }
 
 
+class TestBlankLinesOfCodeInTheCompactForm:
+    """Two blank lines of code stay two, and blocks keep one blank line apart."""
+
+    MARKDOWN = "# Q\n\nIntro.\n\n```py\na = 1\n\n\nb = 2\n```\n\nAfter.\n"
+
+    @pytest.mark.parametrize("color", [False, True])
+    def test_both_blank_lines_of_code_show(self, color: bool) -> None:
+        out = term.compact(self.MARKDOWN, width=80, color=color)
+        plain = re.sub(r"\x1b\[[0-9;]*m", "", out).split("\n")
+        at = plain.index(" a = 1")
+        assert plain[at : at + 4] == [" a = 1", "", "", " b = 2"]
+        assert "\ue000" not in out
+
+    def test_a_quoted_block_with_a_citation_is_code(self) -> None:
+        text = "# Q\n\n> ~~~\n> see [2]\n> ~~~\n"
+        out = term.compact(text, width=80, color=True, links={2: "file:///x"})
+        assert "file:///x" not in out
+
+    def test_the_text_around_a_block_keeps_one_blank_line(self) -> None:
+        out = term.compact(self.MARKDOWN, width=80, color=False).split("\n")
+        assert out == [
+            "❯ Q",
+            "",
+            "Intro.",
+            "",
+            " a = 1",
+            "",
+            "",
+            " b = 2",
+            "",
+            "After.",
+            "",
+        ]
+
+
 class TestRenderedWithoutColor:
     """The layout alone, with no escape code."""
 

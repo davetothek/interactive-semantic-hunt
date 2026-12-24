@@ -143,6 +143,11 @@ _RULE = "─"
 _PROMPT = "❯ "
 # What stands for the text that a line leaves out.
 _CUT = "…"
+# Stands for a blank line of code while Rich draws it. A private-use
+# character never appears in an answer that Rich would draw as text.
+_BLANK_CODE = "\ue000"
+# The mark with the styles that Rich puts around it.
+_MARK = re.compile(rf"(?:\x1b\[[0-9;]*m)*{_BLANK_CODE}(?:\x1b\[[0-9;]*m)*")
 # The tip after the footer, which goes first when the footer is too wide.
 _TIP = "  --timing for the table"
 
@@ -244,7 +249,7 @@ def compact(
         out += ["", *_source_lines(sources, width, color, theme)]
     while out and out[0] == "":
         out.pop(0)
-    return "\n".join(_single_blanks(out))
+    return "\n".join(_unmarked(_single_blanks(out)))
 
 
 def fitted_footer(line: str, width: int) -> str:
@@ -283,10 +288,16 @@ def _markdown(
     styles: Mapping[str, str],
 ) -> str:
     """Return the Markdown *lines* drawn by Rich, each citation linked by *urls*."""
-    prepared = "\n".join(line for line, _ in _prepared("\n".join(lines), color, urls))
+    prepared = [line for line, _ in _prepared("\n".join(lines), color, urls)]
+    # Rich keeps a line of code that holds a mark, so a blank line of code
+    # survives the collapse of blank lines in ``compact()``.
+    prepared = [
+        _BLANK_CODE if code and not line else line
+        for line, code in zip(prepared, fenced_lines("\n".join(prepared)), strict=True)
+    ]
     # Rich starts a list with a blank line, and the compact form sets the
     # blank lines itself.
-    return _drawn(prepared, width, color, theme, styles=styles).strip("\n")
+    return _drawn("\n".join(prepared), width, color, theme, styles=styles).strip("\n")
 
 
 def _pieces(lines: Sequence[str]) -> Iterator[tuple[str, list[str]]]:
@@ -321,6 +332,13 @@ def _pieces(lines: Sequence[str]) -> Iterator[tuple[str, list[str]]]:
             yield "heading", [level, text]
     if run:
         yield "markdown", run
+
+
+def _unmarked(lines: list[str]) -> list[str]:
+    """Return *lines* with each mark of a blank line of code taken out."""
+    return [
+        _MARK.sub("", line).rstrip() if _BLANK_CODE in line else line for line in lines
+    ]
 
 
 def _single_blanks(lines: list[str]) -> list[str]:

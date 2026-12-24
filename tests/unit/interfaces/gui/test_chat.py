@@ -298,6 +298,12 @@ class TestAFencedBlockOfAnAnswer:
         assert "```" in code and "````" in code and "ish-cite" not in code
         assert shown.count('class="ish-cite"') == 2
 
+    def test_a_block_of_tildes_in_a_quote_shows_as_code(self) -> None:
+        shown = chat.reply_html("Text [1]\n\n> ~~~py\n> a = b [2]\n> ~~~\n\nafter [3]")
+        code = shown.split("<pre>", 1)[1].split("</pre>", 1)[0]
+        assert "ish-cite" not in code
+        assert shown.count('class="ish-cite"') == 2
+
     def test_a_block_no_line_closes_shows_as_code(self) -> None:
         shown = chat.reply_html("Text [1]\n```py\ndef f():\n    return x [2]")
         code = shown.split("<pre>", 1)[1].split("</pre>", 1)[0]

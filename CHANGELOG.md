@@ -20,6 +20,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - A file that a git server keeps in Git LFS reads as its object when its
   pointer has CRLF line endings or the older `hawser` spec line. Before,
   such a file read as the text of the pointer.
+- The compact `--render` view of `ish ask` keeps two blank lines of code.
+  It showed them as one.
+- A fenced block inside a quote (`> ```) counts as code in the terminal
+  render, the chat window, and the layout of an answer. A `[2]` inside it
+  is no citation, and a block of `~~~` in a quote shows as code.
 - A `[` or `]` in a file name no longer breaks `--source-list full` on a
   terminal. The source kept its own line and its link, as before.
 - The footer and the `Follow up:` line of `ish ask` fit a narrow terminal.

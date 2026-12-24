@@ -579,9 +579,9 @@ def reply_html(text: str, chips: Mapping[int, Chip] | None = None) -> str:
     return "".join(out)
 
 
-# A run of backticks at the start of a line, after its spaces, and the
-# run of a closing fence.
-_TICKS = re.compile(r"^ *(`{3,})", re.MULTILINE)
+# A run of backticks at the start of a line, after its spaces and quote
+# markers, and the run of a closing fence.
+_TICKS = re.compile(r"^[ >]*(`{3,})", re.MULTILINE)
 _MARKS = re.compile(r"`+|~+")
 
 

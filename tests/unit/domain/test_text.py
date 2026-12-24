@@ -190,3 +190,37 @@ class TestFencedLines:
             Fence(2, 15, "~~~~"),
             Fence(16, 21, "```", closed=False),
         ]
+
+
+class TestAFenceInABlockquote:
+    """A fence after the ``>`` of a quote is read as markdown-it reads it."""
+
+    CASES = [
+        "> ```\n> a [2]\n> ```\nb",
+        "> ~~~py\n> a\n>\n> b\n> ~~~\n\nc",
+        "> ```\n> a\nb\n> c",
+        "> ```\n> a\n```\nb",
+        "a\n>> ```\n>> a\n>> ```\n> b",
+        "> ```\n> a\n> ````\n> b",
+        "> a\n> ```` x\n> ```\n> ````",
+    ]
+
+    @pytest.mark.parametrize("text", CASES)
+    def test_the_lines_match_markdown_it(self, text: str) -> None:
+        from markdown_it import MarkdownIt
+
+        expected = [False] * len(text.split("\n"))
+        for token in MarkdownIt().parse(text):
+            if token.type == "fence" and token.map:
+                first, last = token.map
+                expected[first:last] = [True] * (last - first)
+        assert fenced_lines(text) == expected
+
+    def test_a_line_with_fewer_markers_ends_the_block(self) -> None:
+        text = "> ```\n> a\nb"
+        assert fences(text) == [Fence(0, 9, "```", closed=False)]
+        assert fenced_lines(text) == [True, True, False]
+
+    def test_the_closing_line_is_in_the_same_quote(self) -> None:
+        text = "> ```\n> a\n> ```\nb"
+        assert fences(text) == [Fence(0, 15, "```")]
