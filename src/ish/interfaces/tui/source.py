@@ -30,8 +30,11 @@ from ish.domain.text import split_lines
 # The cells of a tab in the preview.
 TAB_SIZE = 4
 
-# The bar in the gutter of each line of the result, after its number.
+# The bar in the gutter of each line of the result, after its number. A
+# theme with no background colors cannot tint a line that holds a word of
+# the query, so that line shows a full block in place of the half block.
 BAR = "▌"
+LIT_BAR = "█"
 
 
 def _foreground(style: str | RichStyle) -> RichStyle:
@@ -69,8 +72,8 @@ class Source(Visual):
     A marked line carries a bar in the gutter. With *tint*, the lines of
     *lit* also carry a tint across the whole width, and *lit* is *marked*
     when it is None. An ANSI theme has no tint that every terminal draws
-    legibly under the colors of Pygments, so without *tint* the bar and
-    the numbers mark the lines alone.
+    legibly under the colors of Pygments, so without *tint* a line of
+    *lit* shows a full block in the gutter in place of the half block.
     The view starts *top* lines below line *first*. The whole text is
     highlighted, so a line below the top keeps the colors it has in the
     file.
@@ -118,10 +121,12 @@ class Source(Visual):
     def _line(self, number: int, code: Content, width: int) -> Content:
         """Return line *number* in exactly *width* cells."""
         hit = number in self.marked
-        lit = hit and self.tint and number in self.lit
+        held = hit and number in self.lit
+        lit = held and self.tint
+        bar = LIT_BAR if held and not self.tint else BAR
         gutter = Content.assemble(
             (f"{number:>{self._gutter}} ", "bold $accent" if hit else "$text-disabled"),
-            (BAR, "$accent") if hit else " ",
+            (bar, "$accent") if hit else " ",
         )
         room = max(0, width - gutter.cell_length)
         line = Content.assemble(

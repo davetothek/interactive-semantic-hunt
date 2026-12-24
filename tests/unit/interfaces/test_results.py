@@ -21,6 +21,7 @@ from ish.interfaces.results import (
     marks_of,
     query_words,
     tag_of,
+    whole_marks,
 )
 
 
@@ -181,3 +182,15 @@ class TestAskAbout:
         self,
     ) -> None:
         assert asks_about("note:")
+
+
+class TestTheMarksOfAWholeResult:
+    def test_each_line_gets_a_bar_and_the_query_picks_the_tint(self) -> None:
+        bar, tint = whole_marks("one\nrank here\nthree\n", 5, "rank")
+        assert (bar, tint) == ([5, 6, 7], frozenset({6}))
+
+    def test_no_query_tints_each_line(self) -> None:
+        assert whole_marks("one\ntwo", 1)[1] == {1, 2}
+
+    def test_no_text_has_no_mark(self) -> None:
+        assert whole_marks("", 1) == ([], frozenset())

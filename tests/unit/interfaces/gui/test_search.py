@@ -169,6 +169,23 @@ class TestTheHits:
 
         simulate(FakeSession(), test, tmp_path)
 
+    def test_a_message_in_place_of_the_source_gets_no_mark(
+        self, tmp_path: Path
+    ) -> None:
+        from dataclasses import replace
+
+        gone = replace(chunk("gone"), text="")
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            await window.search_view.search_now("gone")
+            content = window.search_view.preview.content
+            assert "exists" in content
+            assert "ish-mark" not in content
+            assert 'class="hll"' not in content
+
+        simulate(FakeSession([gone]), test, tmp_path)
+
     def test_the_preview_is_a_pane_the_code_fills(self, tmp_path: Path) -> None:
         """The background of a code style stopped at the width of the pane.
 

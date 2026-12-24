@@ -15,6 +15,7 @@ from pathlib import Path
 from ish.application.filters import FILTER_KEYS, parse_query
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
+from ish.domain.text import split_lines
 
 # The short tag of each kind in the `text` style. Another kind shows
 # its first three letters.
@@ -225,6 +226,18 @@ def asks_about(query: str) -> bool:
     return any(
         not (word.endswith(":") and word[:-1] in FILTER_KEYS) for word in text.split()
     )
+
+
+def whole_marks(
+    text: str, first: int, query: str = ""
+) -> tuple[list[int], frozenset[int]]:
+    """Return the marks of a *text* that is the whole result, from line *first*.
+
+    A slide, a page, the text of a source of an answer, and the text of a
+    result that a view shows apart from its file are the whole result.
+    Each of their lines is a line of the result.
+    """
+    return marks_of(text, first, range(first, first + len(split_lines(text))), query)
 
 
 def marks_of(

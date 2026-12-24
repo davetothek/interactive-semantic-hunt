@@ -418,6 +418,23 @@ def load_around(
     return Around(above + rest, start, lines_of_chunk)
 
 
+def is_source(
+    chunk: Chunk,
+    sent: str | None = None,
+    encodings: Sequence[str] = (),
+    files: Files | None = None,
+) -> bool:
+    """Return True when the preview of *chunk* shows a source, not a message.
+
+    A chunk that carries its own text, a text that a front end *sent*,
+    and a chunk with a place show a source. Any other chunk shows its
+    lines, unless its file cannot be read, and then the preview says why.
+    """
+    if chunk.text or sent or chunk.place is not None:
+        return True
+    return bool(load_around(chunk, encodings, files, context=0).marked)
+
+
 def _file_text(
     chunk: Chunk, encodings: Sequence[str], files: Files | None
 ) -> tuple[str, str]:

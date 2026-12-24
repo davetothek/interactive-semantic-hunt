@@ -1052,7 +1052,9 @@ The picker fits a terminal of 80 columns. From the top, it shows:
 - The preview: the result in its file, a few lines on each side. A bar
   after the number of each line of the result marks it. The lines of the
   result that hold a word of the query also carry a tint. A query with
-  no word, or with no word on those lines, tints the whole result. The
+  no word, or with no word on those lines, tints the whole result. A
+  theme with no background colors, such as the default theme of the
+  terminal, shows a full block in the gutter in place of a tint. The
   preview of the chat, the preview of Search in the window, and the
   source view of the window draw the same two marks.
 - A key bar.

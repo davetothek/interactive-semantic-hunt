@@ -62,8 +62,19 @@ class TestTheMarkedLines:
         assert [line[3] for line in lines] == [" ", "▌", "▌", " ", " "]
 
     def test_the_bar_marks_the_result_when_the_theme_has_no_tint(self) -> None:
-        shown = Source(CODE, "python", "gruvbox-dark", 10, range(11, 13), tint=False)
+        shown = Source(
+            CODE, "python", "gruvbox-dark", 10, range(11, 13), tint=False, lit=set()
+        )
         assert [line[3] for line in shown.plain(30)] == [" ", "▌", "▌", " ", " "]
+
+    def test_a_theme_with_no_tint_marks_a_line_of_the_query_with_a_full_block(
+        self,
+    ) -> None:
+        shown = Source(
+            CODE, "python", "gruvbox-dark", 10, range(11, 13), tint=False, lit={12}
+        )
+        assert [line[3] for line in shown.plain(30)] == [" ", "▌", "█", " ", " "]
+        assert shown.tinted() == []
 
     def test_only_the_lines_that_hold_a_word_of_the_query_are_tinted(self) -> None:
         shown = Source(CODE, "python", "gruvbox-dark", 10, range(10, 14), lit={12})
@@ -83,7 +94,7 @@ class TestTheMarkedLines:
     def test_without_the_tint_a_marked_line_keeps_its_length(self) -> None:
         shown = Source(CODE, "python", "gruvbox-dark", 10, range(11, 12), tint=False)
         assert shown.tinted() == []
-        assert shown.plain(30)[1] == "11 ▌    return 1"
+        assert shown.plain(30)[1] == "11 █    return 1"
 
 
 class TestTheBackgroundOfTheTheme:

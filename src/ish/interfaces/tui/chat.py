@@ -68,7 +68,6 @@ from ish.application.ports.chat_store import StoredChat
 from ish.application.ports.language_model import LanguageModelError
 from ish.application.progress import Progress
 from ish.domain.chunk import Chunk
-from ish.domain.text import split_lines
 from ish.interfaces import chat_log
 from ish.interfaces.busy import STEP_LOG_SECONDS, Pacer, StepLog
 from ish.interfaces.conversation import (
@@ -122,7 +121,7 @@ from ish.interfaces.format import (
 )
 from ish.interfaces.plain import plain, plain_line
 from ish.interfaces.python.session import Session
-from ish.interfaces.results import marks_of
+from ish.interfaces.results import whole_marks
 from ish.interfaces.tui import frame
 from ish.interfaces.tui.frame import (
     FRAME_CSS,
@@ -1355,6 +1354,7 @@ class ChatApp(Framed[None]):
         """
         shown = display_path(chunk.path, files=self.session.files, openable=False)
         subtitle = symbol_of(chunk)
+        reads = True
         if chunk in self._kept:
             found = self._kept[chunk]
             if found is None:
@@ -1365,14 +1365,17 @@ class ChatApp(Framed[None]):
             else:
                 text, subtitle = found.text, found.note
                 chunk = found.chunk
+                reads = found.read
         else:
             text = self.text_of(chunk)
         # The chat has no query. The whole text is the source of an answer,
         # so each of its lines is marked.
-        marked = range(
-            chunk.start_line, chunk.start_line + (len(split_lines(text)) if text else 0)
+        bar, lit = (
+            whole_marks(text, chunk.start_line)
+            if text and reads
+            else ([], frozenset[int]())
         )
-        _bar, lit = marks_of(text, chunk.start_line, marked)
+        marked = range(bar[0], bar[-1] + 1) if bar else range(0)
         frame.show_source(
             self,
             self.query_one("#preview", Static),

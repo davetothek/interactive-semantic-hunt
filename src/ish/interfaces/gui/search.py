@@ -964,7 +964,9 @@ class SearchView:
         """Show the whole file of the marked result in the window, at its lines."""
         if 0 <= self.selected < len(self.results):
             self.keep_query()
-            self.home.read_in_window(self.results[self.selected].chunk)
+            self.home.read_in_window(
+                self.results[self.selected].chunk, self._shown_query
+            )
 
     def open_selected(self) -> None:
         """Open the marked result in the editor, at its first line."""

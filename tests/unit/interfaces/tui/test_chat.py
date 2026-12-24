@@ -2329,6 +2329,9 @@ class TestASourceOfAKeptChatIsReadAgain:
             assert (
                 shown.plain(60)[0].rstrip().endswith("boot.md is gone from the tree.")
             )
+            # A message in place of the source gets no mark.
+            assert shown.marked == range(0)
+            assert shown.tinted() == []
 
         self._shown(Session(), check)
 

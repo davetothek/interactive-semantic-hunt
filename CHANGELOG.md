@@ -71,8 +71,13 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   window, and the source view of the window, mark a result the same way. A
   bar in the gutter marks each line of the result. A tint marks each line
   that holds a word of the query, or the whole result when the query has
-  none. The chat of the terminal and the source cards of the window mark
-  each line of a source. Search of the window had a tint and no bar.
+  none. The source view of the window draws the query of Search too. The
+  chat of the terminal and the source cards of the window mark each line of
+  a source. A theme with no background colors, such as the default theme of
+  the terminal, shows a full block in the gutter for a line that holds a
+  word of the query. A message in place of a source gets no mark. The comment
+  colors of the `ish` code styles now read on the tint with a contrast of
+  4.5.
 
 ### Fixed
 

@@ -12,6 +12,7 @@ from ish.application.files import Files, Within
 from ish.application.preview import (
     Reader,
     Whole,
+    is_source,
     load_around,
     load_text,
     read_heads,
@@ -776,3 +777,22 @@ class TestReadWhole:
         source.down = True
         found = read_whole(root / "docs" / "a.adoc", files=files)
         assert found.reason.startswith("Cannot read specs/docs/a.adoc: ")
+
+
+class TestIsSource:
+    def test_a_chunk_with_its_own_text_shows_a_source(self, tmp_path: Path) -> None:
+        assert is_source(chunk(tmp_path / "gone.py", 1, 2, "x = 1\n"))
+
+    def test_a_text_that_a_front_end_sent_shows_a_source(self, tmp_path: Path) -> None:
+        assert is_source(chunk(tmp_path / "gone.py", 1, 2), "x = 1\n")
+
+    def test_a_file_that_reads_shows_a_source(self, tmp_path: Path) -> None:
+        (tmp_path / "f.py").write_text("a = 1\nb = 2\n")
+        assert is_source(chunk(tmp_path / "f.py", 1, 2))
+
+    def test_a_file_that_is_gone_shows_a_message(self, tmp_path: Path) -> None:
+        assert not is_source(chunk(tmp_path / "gone.py", 1, 2))
+
+    def test_a_file_that_changed_shows_a_message(self, tmp_path: Path) -> None:
+        (tmp_path / "f.py").write_text("a = 1\n")
+        assert not is_source(chunk(tmp_path / "f.py", 5, 9))

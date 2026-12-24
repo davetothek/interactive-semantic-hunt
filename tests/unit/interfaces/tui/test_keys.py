@@ -1827,3 +1827,55 @@ class TestTheKeyBarFitsItsWidth:
         wide, narrow = run(body())
         assert "^t theme" in wide
         assert len(narrow) <= 78
+
+
+class TestTheMarkOfAPage:
+    """The text of a page or a slide is the whole result, so it carries both marks."""
+
+    def test_the_picker_marks_each_line_and_tints_the_lines_of_the_query(
+        self, tmp_path: Path
+    ) -> None:
+        from ish.domain.location import PageRange
+
+        page = replace(chunk("needle"), path=tmp_path / "f.pdf", place=PageRange(4, 4))
+        session = FakeSession([page])
+        session.parsed["needle"] = "one\ntwo\nneedle three\nfour\n"
+        app = IshApp(session, Path("."))
+
+        async def body():
+            async with app.run_test(size=(100, 24)) as pilot:
+                await _ready(app, pilot)
+                app.query_one(Input).value = "needle"
+                box = app.query_one("#search-box")
+                await _until(lambda: "ms" in str(box.border_subtitle))
+                await _idle(app)
+                shown = app.query_one("#preview-pane", Static).content
+                assert isinstance(shown, Source)
+                return shown.marked, shown.tinted()
+
+        marked, tinted = run(body())
+        assert list(marked) == [1, 2, 3, 4]
+        assert tinted == [3]
+
+    def test_the_default_theme_marks_a_line_of_the_query_with_a_full_block(
+        self, tmp_path: Path
+    ) -> None:
+        source = tmp_path / "mod.py"
+        source.write_text("a = 1\nneedle = 2\nb = 3\n")
+        hit = replace(chunk("needle"), path=source, text="", start_line=1, end_line=3)
+        app = IshApp(FakeSession([hit]), Path("."), theme="ansi-dark")
+
+        async def body():
+            async with app.run_test(size=(100, 24)) as pilot:
+                await _ready(app, pilot)
+                app.query_one(Input).value = "needle"
+                box = app.query_one("#search-box")
+                await _until(lambda: "ms" in str(box.border_subtitle))
+                await _idle(app)
+                shown = app.query_one("#preview-pane", Static).content
+                assert isinstance(shown, Source)
+                return [line[2] for line in shown.plain(30)[:3]], shown.tinted()
+
+        bars, tinted = run(body())
+        assert bars == ["▌", "█", "▌"]
+        assert tinted == []

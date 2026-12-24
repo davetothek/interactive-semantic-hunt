@@ -25,6 +25,7 @@ from ish.application.preview import Around, load_around
 from ish.application.progress import Progress
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
+from ish.domain.text import split_lines
 from ish.interfaces import updates
 from ish.interfaces.conversation import model_failed, no_model
 from ish.interfaces.editor import Started, start
@@ -711,7 +712,11 @@ class IshApp(Framed[Match | AskThis | None]):
         # to show. The session parses the file again for its text.
         parsed = self.session.text_of(chunk) if chunk.place is not None else None
         around = (
-            Around(parsed, chunk.start_line, range(0))
+            Around(
+                parsed,
+                chunk.start_line,
+                range(chunk.start_line, chunk.start_line + len(split_lines(parsed))),
+            )
             if parsed
             else load_around(chunk, self.session.settings.encodings, self.session.files)
         )

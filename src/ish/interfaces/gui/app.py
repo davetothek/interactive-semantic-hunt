@@ -31,9 +31,8 @@ from pygments.lexers.special import TextLexer
 from pygments.util import ClassNotFound
 
 from ish.application.ports.chunk_source import ChunkSourceError
-from ish.application.preview import Whole
+from ish.application.preview import Whole, is_source
 from ish.domain.chunk import Chunk
-from ish.domain.text import split_lines
 from ish.interfaces import clipboard, doctor, editor, launcher, updates
 from ish.interfaces import install as installs
 from ish.interfaces import service as services
@@ -60,7 +59,7 @@ from ish.interfaces.gui.source_view import SourceView
 from ish.interfaces.gui.trees import TICK_SECONDS, UNREAD, Fresh, TreesView, listed
 from ish.interfaces.icons import ICON
 from ish.interfaces.python.session import Session
-from ish.interfaces.results import marks_of
+from ish.interfaces.results import whole_marks
 from ish.interfaces.vocabulary import sentence, side_words
 from ish.interfaces.worker import DaemonWorker, in_thread
 from ish.settings import ConfigError
@@ -171,14 +170,18 @@ def code_html(
     return highlight(code, lexer, formatter)
 
 
-def marked_code(code: str, language: str, start_line: int, query: str = "") -> str:
+def marked_code(
+    code: str, language: str, start_line: int, query: str = "", *, source: bool = True
+) -> str:
     """Return *code*, the lines of one result, as HTML with its marks.
 
     Each line gets a bar. The lines that hold a word of *query* also get a
-    tint, and each line does when *query* gives none.
+    tint, and each line does when *query* gives none. A *code* that is a
+    message in place of the source gets no mark.
     """
-    lines = range(1, len(split_lines(code)) + 1)
-    bar, tint = marks_of(code, 1, lines, query)
+    if not source:
+        return code_html(code, language, start_line)
+    bar, tint = whole_marks(code, 1, query)
     return code_html(code, language, start_line, bar, sorted(tint))
 
 
@@ -620,24 +623,39 @@ class Window:
         to show, so the session parses the file again for its text.
         """
         code = self.source.preview(chunk, self.source_texts.get(chunk))
-        return marked_code(code, chunk.language, chunk.start_line, query)
+        sent = self.source_texts.get(chunk)
+        shown = is_source(
+            chunk, sent, self.session.settings.encodings, self.session.files
+        )
+        return marked_code(code, chunk.language, chunk.start_line, query, source=shown)
 
     def code_html(self, chunk: Chunk, text: str) -> str:
         """Return *text*, the lines of *chunk*, as HTML in the code colors."""
         return marked_code(text, chunk.language, chunk.start_line)
 
     def marked_html(
-        self, text: str, language: str, first: int, marked: Sequence[int]
+        self,
+        text: str,
+        language: str,
+        first: int,
+        marked: Sequence[int],
+        tinted: Sequence[int] | None = None,
     ) -> str:
-        """Return *text* as code HTML from line *first*, with *marked* lines set."""
-        return code_html(text, language, first, marked)
+        """Return *text* as code HTML from line *first*, with *marked* lines set.
+
+        Each line of *marked* gets a bar, and each line of *tinted* a tint,
+        or each line of *marked* when *tinted* is None.
+        """
+        return code_html(text, language, first, marked, tinted)
 
     async def read(self, where: Callable[[], Any]) -> Any:
         """Run *where* on the thread of the lists, and return what it gives."""
         return await self.lister.submit(asyncio.get_running_loop(), where)
 
-    def read_in_window(self, chunk: Chunk) -> None:
+    def read_in_window(self, chunk: Chunk, query: str = "") -> None:
         """Show the whole file of *chunk* in the source view, at its lines.
+
+        The lines of the result that hold a word of *query* get the tint.
 
         The view shows what the session gives for Open, so a file of a
         server reads from the server. Open in editor stays a button of
@@ -649,6 +667,7 @@ class Window:
             whole=lambda: source.whole(chunk),
             text=lambda: source.preview(chunk, sent),
             edit=lambda: self.open_in_editor(chunk),
+            query=query,
         )
 
     def show_source(
@@ -658,9 +677,10 @@ class Window:
         whole: Callable[[], Whole],
         text: Callable[[], str],
         edit: Callable[[], None],
+        query: str = "",
     ) -> None:
         """Show the source view of *chunk*, with the readers and the editor given."""
-        self.source_view.show(chunk, whole=whole, text=text, edit=edit)
+        self.source_view.show(chunk, whole=whole, text=text, edit=edit, query=query)
 
     def ask_sign_in(self) -> None:
         """Ask the person to sign in to the server."""
