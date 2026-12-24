@@ -224,6 +224,26 @@ def key_bar(keys: Sequence[tuple[str, str]]) -> Content:
     return Content.assemble(*parts).rstrip()
 
 
+def fitting(
+    keys: Sequence[tuple[str, str]], width: int, *, front: int = 0, back: int = 0
+) -> list[tuple[str, str]]:
+    """Return *keys* cut to fit a key bar of *width* cells.
+
+    The first *front* keys are the shared ones, and the last *back* keys
+    are the way out. Both stay. The keys of the screen stand between them,
+    the most useful first, so the cut drops them from the last one up. A
+    *width* of 0 means that the bar has no size yet, and nothing is cut.
+    """
+    kept = list(keys)
+
+    def cells() -> int:
+        return sum(len(key) + 1 + len(does) for key, does in kept) + 2 * (len(kept) - 1)
+
+    while width > 0 and cells() > width and len(kept) > front + back:
+        del kept[len(kept) - back - 1]
+    return kept
+
+
 def mode_part(modes: Modes) -> list[tuple[str, str] | str]:
     """Return the mode of the field for the status line, or nothing."""
     label = modes.label
@@ -713,13 +733,19 @@ class Framed[R](App[R]):
         self.copy_to_clipboard(text)
         self.notify(f"Copied {what}", markup=False)
 
-    def key_bar(self, keys: Sequence[tuple[str, str]]) -> None:
-        """Write *keys* in the key bar, while the window has one."""
+    def key_bar(
+        self, keys: Sequence[tuple[str, str]], *, front: int = 0, back: int = 0
+    ) -> None:
+        """Write *keys* in the key bar, cut to the width of the window.
+
+        The first *front* keys and the last *back* keys stay, as
+        ``fitting()`` says. The bar has a cell of padding on each side.
+        """
         try:
             bar = self.query_one("#keys", Static)
         except NoMatches:
             return
-        bar.update(key_bar(keys))
+        bar.update(key_bar(fitting(keys, self.size.width - 2, front=front, back=back)))
 
     def show_status(self) -> None:
         """Write the status line."""

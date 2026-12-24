@@ -628,6 +628,8 @@ class ChatApp(Framed[None]):
     def on_resize(self, event: events.Resize) -> None:
         """Lay the panes out again for the new width of the terminal."""
         self._fit(event.size.width)
+        # The window has its new size once it has drawn, and the bar fits it.
+        self.call_after_refresh(self.show_keys)
 
     def _fit(self, width: int) -> None:
         """Stand the replies and the sources side by side at ``WIDE`` columns."""
@@ -635,6 +637,7 @@ class ChatApp(Framed[None]):
         self.query_one("#main").set_class(self._wide, "wide")
         side = self.query_one("#side", Vertical)
         side.styles.width = f"{self.side_percent}%" if self._wide else None
+        self.show_keys()
         self.show_status()
 
     def _lay_list(self) -> None:
@@ -776,15 +779,17 @@ class ChatApp(Framed[None]):
                 ("i", "insert"),
                 ("q", "quit"),
             ]
+            back = 2
         else:
             keys = [
                 *shared,
                 ("^s", "fewer" if self.grown else "sources"),
-                ("^n", "new"),
                 ("^l", "chats"),
+                ("^n", "new"),
                 ("^t", "theme"),
             ]
-        self.key_bar(keys)
+            back = 0
+        self.key_bar(keys, front=len(shared), back=back)
 
     def shared_keys(self, *, normal: bool) -> dict[Shared, str]:
         """Return the key of each shared action the chat answers."""

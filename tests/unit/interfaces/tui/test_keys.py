@@ -388,7 +388,7 @@ class TestTheStandardKeysOfThePicker:
                 await _ready(app, pilot)
                 await pilot.press("j", "q")
                 typed = app.query_one(Input).value
-                assert keys_text(app).endswith("^t theme  esc quit")
+                assert keys_text(app).endswith("^g group  esc quit")
                 assert "-- " not in status_text(app)
                 await pilot.press("escape")
                 await pilot.pause()
@@ -1751,3 +1751,79 @@ class TestTheMarkOfAResult:
         assert list(marked) == tinted
         assert marked
         assert "▌" in first
+
+
+class TestTheKeyBarFitsItsWidth:
+    """A bar drops the keys of its screen, last first, and keeps the way out."""
+
+    WIDTHS = (80, 100, 140)
+
+    @staticmethod
+    async def bars(app, width: int, *, normal: bool, picker: bool) -> str:
+        async with app.run_test(size=(width, 30)) as pilot:
+            if picker:
+                await _ready(app, pilot)
+            else:
+                await pilot.pause()
+            if normal:
+                await pilot.press("escape")
+                await pilot.pause()
+            return keys_text(app)
+
+    def test_the_picker_keeps_its_shared_keys_and_the_way_out(self) -> None:
+        for width in self.WIDTHS:
+            standard = run(
+                self.bars(
+                    IshApp(FakeSession(), Path(".")), width, normal=False, picker=True
+                )
+            )
+            vim = run(self.bars(vim_picker(), width, normal=False, picker=True))
+            normal = run(self.bars(vim_picker(), width, normal=True, picker=True))
+            for bar in (standard, vim, normal):
+                assert len(bar) <= width - 2
+                assert "…" not in bar
+                assert "^l ask" in bar
+            assert standard.startswith("enter open  ^y copy  ^l ask")
+            assert standard.endswith("esc quit")
+            assert vim.endswith("esc normal")
+            assert normal.endswith("i insert  q quit")
+
+    def test_the_picker_drops_its_own_keys_from_the_last_one_up(self) -> None:
+        wide = run(
+            self.bars(IshApp(FakeSession(), Path(".")), 140, normal=False, picker=True)
+        )
+        narrow = run(
+            self.bars(IshApp(FakeSession(), Path(".")), 80, normal=False, picker=True)
+        )
+        assert "^t theme" in wide
+        assert "^t theme" not in narrow
+        assert "^g " in narrow
+
+    def test_the_chat_keeps_its_shared_keys_and_the_way_out(self) -> None:
+        for width in self.WIDTHS:
+            insert = run(
+                self.bars(ChatApp(Session()), width, normal=False, picker=False)
+            )
+            normal = run(
+                self.bars(ChatApp(vim_session()), width, normal=True, picker=False)
+            )
+            for bar in (insert, normal):
+                assert len(bar) <= width - 2
+                assert "…" not in bar
+            assert insert.startswith("^o open  ^y copy  enter ask  f1 ^/ keys")
+            assert normal.startswith("o open  ^y copy  enter ask  ? keys")
+            assert normal.endswith("i insert  q quit")
+
+    def test_a_resize_cuts_the_bar_again(self) -> None:
+        async def body():
+            app = ChatApp(Session())
+            async with app.run_test(size=(140, 30)) as pilot:
+                await pilot.pause()
+                wide = keys_text(app)
+                await pilot.resize_terminal(80, 30)
+                await pilot.pause()
+                return wide, keys_text(app)
+
+        wide, narrow = run(body())
+        assert "^t theme" in wide
+        assert len(narrow) <= 78

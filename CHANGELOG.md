@@ -62,7 +62,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   terminal now shows the state of the index in its status line.
 - The key bars and the lists of keys of the picker, the chat of the terminal,
   and Search of the window name the keys that all of them share first, in
-  one order: open, copy, ask, finish a filter word, and the keys.
+  one order: open, copy, ask, and the keys. The picker and Search also name
+  Tab, which finishes a filter word. The chat of the terminal has no such
+  key. A key bar of the terminal shows as many keys as its width holds. It
+  drops the keys of the screen from the last one up, and keeps the shared
+  keys and the way out.
 - The previews of the picker, the chat of the terminal, and Search of the
   window, and the source view of the window, mark a result the same way. A
   bar in the gutter marks each line of the result. A tint marks each line

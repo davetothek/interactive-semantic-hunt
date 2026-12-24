@@ -330,6 +330,8 @@ class IshApp(Framed[Match | AskThis | None]):
     def on_resize(self, event: events.Resize) -> None:
         """Lay the panes out again for the new width of the terminal."""
         self._fit(event.size.width)
+        # The window has its new size once it has drawn, and the bar fits it.
+        self.call_after_refresh(self.show_keys)
 
     def _fit(self, width: int) -> None:
         """Stand the panes side by side at ``WIDE`` columns and more.
@@ -462,6 +464,8 @@ class IshApp(Framed[Match | AskThis | None]):
         results = self.query_one(ResultList)
         results.border_subtitle = "^g flat list" if self.grouped else "^g group by file"
         shared = shared_bar(self.shared_keys(normal=self.modes.normal))
+        # The shared keys come first, then the keys of the screen, the most
+        # useful first, then the way out.
         if self.modes.normal:
             keys = [
                 *shared,
@@ -470,6 +474,7 @@ class IshApp(Framed[Match | AskThis | None]):
                 ("i", "insert"),
                 ("q", "quit"),
             ]
+            back = 2
         else:
             keys = [
                 *shared,
@@ -478,7 +483,8 @@ class IshApp(Framed[Match | AskThis | None]):
                 ("^t", "theme"),
                 ("esc", "normal" if self.modes.vim else "quit"),
             ]
-        self.key_bar(keys)
+            back = 1
+        self.key_bar(keys, front=len(shared), back=back)
 
     def shared_keys(self, *, normal: bool) -> dict[Shared, str]:
         """Return the key of each shared action the picker answers."""

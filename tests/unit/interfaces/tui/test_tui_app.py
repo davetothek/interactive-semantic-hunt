@@ -2356,7 +2356,7 @@ class TestThePreviewKey:
         app = IshApp(FakeSession(), Path("."))
 
         async def body():
-            async with app.run_test(size=(80, 24)) as pilot:
+            async with app.run_test(size=(140, 24)) as pilot:
                 await _ready(app, pilot)
                 pane = app.query_one("#preview-pane")
                 keys = app.query_one("#keys", Static)
