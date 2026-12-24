@@ -42,8 +42,12 @@ and types after `lang` and `type`.
 
 `:'<,'>Ish search`, `:'<,'>Ish here`, and `:'<,'>Ish ask` take the selected
 text as the query or the question when no words follow. A selection of part
-of a line gives that part. A selection of whole lines gives the lines as one
-text.
+of a line gives that part, and a block selection gives the block. A selection
+of whole lines gives the lines as one text. A range that you type, such as
+`:2,3Ish ask`, gives those whole lines. `index` and `clear` take no word.
+An error of the command is a Neovim error, so `pcall(vim.cmd, 'Ish ...')`
+catches it. The command line completes the languages and types from
+`ish-complete --values`.
 
 The client sets no key. Map the `<Plug>` names that you want:
 

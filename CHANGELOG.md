@@ -18,6 +18,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   to `:'<,'>Ish search` and `:'<,'>Ish ask`. Each action has a `<Plug>`
   mapping, and the client sets no key. `ish install nvim` writes a plugin
   file, so the command exists at the start of Neovim.
+- `ish-complete --values KEY` prints every value of a filter key, such as
+  `lang:`, one a line. The Neovim client completes the languages and types
+  from it.
 - A result that opens in Neovim carries a sign and a line highlight on its
   lines, from the first to the last, until the next result opens or
   `:Ish clear` runs. The groups `IshMatch`, `IshMatchSign`, `IshLocal`, and

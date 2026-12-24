@@ -5,9 +5,11 @@
 if vim.g.loaded_ish then
   return
 end
-vim.g.loaded_ish = true
 
 local ok, commands = pcall(require, 'utils.ish_commands')
-if ok then
-  commands.setup()
+if not ok then
+  vim.notify('ish: cannot load the command :Ish: ' .. tostring(commands), vim.log.levels.ERROR)
+  return
 end
+commands.setup()
+vim.g.loaded_ish = true

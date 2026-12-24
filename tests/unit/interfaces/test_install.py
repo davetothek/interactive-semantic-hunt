@@ -531,7 +531,7 @@ class TestNvim:
             assert (folder / name).read_bytes() == (
                 CLIENTS / "nvim" / name
             ).read_bytes()
-        assert target.state() == State(True, str(folder))
+        assert target.state() == State(True, str(folder.parent.parent))
 
     def test_a_plugin_file_defines_the_command_at_the_start_of_neovim(
         self, home: Path
@@ -547,6 +547,19 @@ class TestNvim:
         target.uninstall()
         assert not plugin.exists()
         assert not (package / "ish").exists()
+
+    def test_the_state_names_the_package_folder(self, home: Path) -> None:
+        """The files go to two folders, so the state names the one above both."""
+        target = Nvim({}, home, "linux")
+        target.install()
+        state = target.state()
+        assert state.detail.endswith("pack/ish/start/ish")
+        for _source, place in target.pairs()[:-1]:
+            place.unlink()
+        only_plugin = target.state()
+        assert only_plugin.installed
+        assert not only_plugin.current
+        assert only_plugin.detail == state.detail
 
     def test_the_directories_follow_the_environment(self, home: Path) -> None:
         environ = {"XDG_DATA_HOME": str(home / "d"), "NVIM_APPNAME": "lazy"}

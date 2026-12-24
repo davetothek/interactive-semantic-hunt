@@ -365,6 +365,9 @@ class Nvim(Files):
         data, _config = self._directories()
         return data / "site" / "pack" / "ish"
 
+    def where(self, places: Sequence[Path]) -> Path:
+        return self.root() / "start" / "ish"
+
 
 class Service(Target):
     """ish serve as a service of the user, which keeps ``serve_trees`` current."""

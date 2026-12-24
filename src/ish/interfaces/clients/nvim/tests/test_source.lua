@@ -904,10 +904,10 @@ local keep = {
 }
 ish.search, ish.search_here, ish.search_lang, ish.search_type = record('search'), record('here'), record('lang'), record('type')
 ish.index, ish.clear, ask_module.ask = record('index'), record('clear'), record('ask')
-local warnings = {}
-vim.notify = function(message) table.insert(warnings, message) end
+local warnings, levels = {}, {}
+vim.notify = function(message, level) table.insert(warnings, message); table.insert(levels, level) end
 local function run(args, extra)
-  calls, warnings = {}, {}
+  calls, warnings, levels = {}, {}, {}
   commands.run(vim.tbl_extend('force', { args = args, range = 0 }, extra or {}))
   return calls
 end
@@ -931,6 +931,25 @@ check('an unknown word is an error that names the subcommands', { run('serach wo
 check('a query with no subcommand is never a search', run('how does it work'), {})
 check('a control character of the word is shown as a space', { run('a\27b c'), warnings[1]:find('\27')}, { {}, nil })
 check('a word is exact: no prefix', run('sea words'), {})
+check('each refusal is an error', (function()
+  local got = {}
+  for _, line in ipairs({ 'serach', 'lang', 'type', 'side sideways', 'index extra', 'clear all' }) do
+    run(line)
+    table.insert(got, { #warnings, levels[1] })
+  end
+  return got
+end)(), {
+  { 1, vim.log.levels.ERROR }, { 1, vim.log.levels.ERROR }, { 1, vim.log.levels.ERROR },
+  { 1, vim.log.levels.ERROR }, { 1, vim.log.levels.ERROR }, { 1, vim.log.levels.ERROR },
+})
+check('a refusal can be caught', (function()
+  local keep_notify = vim.notify
+  vim.notify = keep_notify
+  return true
+end)(), true)
+check('index takes no word', { run('index extra'), warnings }, { {}, { 'ish: "index" takes no word. Use: Ish index' } })
+check('clear takes no word', { run('clear all'), warnings }, { {}, { 'ish: "clear" takes no word. Use: Ish clear' } })
+check('index and clear run with no word', { run('index'), run('clear') }, { { { 'index' } }, { { 'clear' } } })
 
 -- The side.
 vim.g.ish_source = nil
@@ -950,34 +969,65 @@ check('the side cycles', { commands.cycle_side(), commands.cycle_side(), command
 vim.g.ish_source = nil
 
 -- The selection.
+commands.setup()
 vim.cmd('enew!')
 local picked_buffer = vim.api.nvim_get_current_buf()
-vim.api.nvim_buf_set_lines(picked_buffer, 0, -1, false, { 'alpha beta gamma', 'second line é here', 'third' })
-local function selected(keys, line1, line2)
-  vim.cmd('normal! ' .. keys .. '\27')
-  return commands.selection({ range = 2, line1 = line1, line2 = line2 })
+local TEXT = { 'alpha beta gamma', 'second line é here', 'third', 'fourth line' }
+vim.api.nvim_buf_set_lines(picked_buffer, 0, -1, false, TEXT)
+local got_selection
+vim.api.nvim_create_user_command('IshTestSelection', function(o) got_selection = commands.selection(o) end, { range = true })
+local function typed(line)
+  got_selection = 'not run'
+  vim.fn.feedkeys(line .. '\r', 'xt')
+  return got_selection
+end
+-- Make a selection with *keys*, leave visual mode, and type `:'<,'>`.
+local function selected(keys)
+  vim.cmd.normal({ args = { keys .. '\27' }, bang = true })
+  return typed(":'<,'>IshTestSelection")
 end
 check('no range, no selection', commands.selection({ range = 0, line1 = 1, line2 = 1 }), nil)
-check('a part of one line', selected('gg0wve', 1, 1), 'beta')
-check('a part of one line, two words', selected('gg0wvee', 1, 1), 'beta gamma')
-check('a part to the end of the line', selected('gg0wv$', 1, 1), 'beta gamma')
-check('one character of two bytes', selected('2gg0wwv', 2, 2), 'é')
-check('a word that ends in a character of two bytes', selected('2gg0wwvll', 2, 2), 'é h')
-check('a part over two lines', selected('gg0wvj0', 1, 2), 'beta gamma s')
-check('whole lines from a linewise selection', selected('ggVj', 1, 2), 'alpha beta gamma second line é here')
-check('a typed range gives whole lines', commands.selection({ range = 2, line1 = 2, line2 = 3 }), 'second line é here third')
-check('a typed single line', commands.selection({ range = 1, line1 = 3, line2 = 3 }), 'third')
-vim.cmd('normal! gg0wve\27')
-check('a range that is not the selection gives whole lines', commands.selection({ range = 2, line1 = 2, line2 = 2 }), 'second line é here')
+check('a part of one line', selected('gg0wve'), 'beta')
+check('a part of one line, two words', selected('gg0wvee'), 'beta gamma')
+check('a part to the end of the line', selected('gg0wv$'), 'beta gamma')
+check('one character of two bytes', selected('2gg0wwv'), 'é')
+check('a word that ends in a character of two bytes', selected('2gg0wwvll'), 'é h')
+check('a part over two lines', selected('gg0wvj0'), 'beta gamma s')
+check('a selection made backward', selected('gg$vbb'), 'beta gamma')
+check('whole lines from a linewise selection', selected('ggVj'), 'alpha beta gamma second line é here')
+check('a block of two lines', selected('gg0\22jl'), 'al se')
+check('a block of one line', selected('gg0w\22e'), 'beta')
+check('a block to the end of each line', selected('gg0w\22j$'), 'beta gamma line é here')
+check('a block with a character of two bytes', selected('2gg0ww\22ll'), 'é h')
+-- The marks of an old selection are no range that was typed.
+selected('2gg0wvj')
+check('a typed range gives whole lines, not the old part', typed(':2,3IshTestSelection'), 'second line é here third')
+selected('2gg0wviw')
+check('a typed single line gives the whole line', typed(':2IshTestSelection'), 'second line é here')
+check('a typed range with no selection before gives whole lines', typed(':3,4IshTestSelection'), 'third fourth line')
+check('a typed range that spells the marks is a selection', typed(":'<,'>IshTestSelection"), 'line')
+vim.wait(20)
+check('a direct call gives whole lines', commands.selection({ range = 1, line1 = 3, line2 = 3 }), 'third')
 vim.api.nvim_buf_set_lines(picked_buffer, 0, -1, false, { '   ' })
-check('an empty selection is none', commands.selection({ range = 1, line1 = 1, line2 = 1 }), nil)
-vim.api.nvim_buf_set_lines(picked_buffer, 0, -1, false, { 'alpha beta gamma', 'second line é here', 'third' })
-vim.cmd('normal! gg0wve\27')
-check('search takes the selection', run('search', { range = 2, line1 = 1, line2 = 1 }), { { 'search', { query = 'beta' } } })
-check('no word and a selection searches for it', run('', { range = 2, line1 = 1, line2 = 1 }), { { 'search', { query = 'beta' } } })
-check('ask takes the selection', run('ask', { range = 2, line1 = 1, line2 = 1 }), { { 'ask', 'beta' } })
-check('here takes the selection', run('here', { range = 2, line1 = 1, line2 = 1 }), { { 'here', { query = 'beta' } } })
-check('words win over the selection', run('search gamma', { range = 2, line1 = 1, line2 = 1 }), { { 'search', { query = 'gamma' } } })
+check('an empty range is none', typed(':1IshTestSelection'), nil)
+vim.api.nvim_buf_set_lines(picked_buffer, 0, -1, false, TEXT)
+check('search takes the selection', (function() selected('gg0wve'); calls = {}; vim.fn.feedkeys(":'<,'>Ish search\r", 'xt'); return calls end)(),
+  { { 'search', { query = 'beta' } } })
+check('no word and a selection searches for it', (function() selected('gg0wve'); calls = {}; vim.fn.feedkeys(":'<,'>Ish\r", 'xt'); return calls end)(),
+  { { 'search', { query = 'beta' } } })
+check('ask takes the selection', (function() selected('gg0wve'); calls = {}; vim.fn.feedkeys(":'<,'>Ish ask\r", 'xt'); return calls end)(),
+  { { 'ask', 'beta' } })
+check('here takes the selection', (function() selected('gg0wve'); calls = {}; vim.fn.feedkeys(":'<,'>Ish here\r", 'xt'); return calls end)(),
+  { { 'here', { query = 'beta' } } })
+check('words win over the selection', (function() selected('gg0wve'); calls = {}; vim.fn.feedkeys(":'<,'>Ish search gamma\r", 'xt'); return calls end)(),
+  { { 'search', { query = 'gamma' } } })
+check('a typed range of lines is the query of the command', (function() calls = {}; vim.fn.feedkeys(":3,4Ish search\r", 'xt'); return calls end)(),
+  { { 'search', { query = 'third fourth line' } } })
+check('the mapping of a selection gives the part', (function()
+  calls = {}
+  vim.api.nvim_feedkeys(vim.keycode('\27gg0wve<Plug>(ish-search)'), 'x', false)
+  return calls
+end)(), { { 'search', { query = 'beta' } } })
 
 -- The completion.
 local keep_executable, keep_system = vim.fn.executable, vim.system
@@ -999,17 +1049,48 @@ check('a third word completes nothing', commands.complete('', 'Ish side local ',
 check('a word of an unknown subcommand completes nothing', commands.complete('', 'Ish nope ', 9), {})
 local argv
 vim.fn.executable = function() return 1 end
+local listing = 'cpp\nc\npython\npy\nc++\ndoc\ncode\nconfig\ntest'
 vim.system = function(command)
   argv = command
-  return { wait = function() return { code = 0, stdout = 'cpp  c  python  ... and 20 more' } end }
+  return { wait = function() return { code = 0, stdout = listing } end }
 end
-check('lang completes from ish-complete', commands.complete('c', 'Ish lang c', 10), { 'cpp', 'c' })
-check('ish-complete is run with an argument list', { argv[1], argv[2], argv[3] }, { 'ish-complete', '--candidates', 'lang:c' })
-check('type completes from ish-complete too', commands.complete('c', 'Ish type c', 10), { 'cpp', 'c' })
+check('lang completes from ish-complete', commands.complete('c', 'Ish lang c', 10), { 'cpp', 'c', 'c++', 'code', 'config' })
+check('lang completes a word with exactly one finish', commands.complete('cp', 'Ish lang cp', 11), { 'cpp' })
+check('type completes a word with exactly one finish', commands.complete('d', 'Ish type d', 10), { 'doc' })
+check('type completes a word that is whole', commands.complete('doc', 'Ish type doc', 12), { 'doc' })
+check('ish-complete is run with an argument list that lists every value', { argv[1], argv[2], argv[3] },
+  { 'ish-complete', '--values', 'type:' })
+check('the list is not cut at twelve', (function()
+  local many = {}
+  for index = 1, 40 do table.insert(many, 'lang' .. index) end
+  listing = table.concat(many, '\n')
+  return #commands.complete('', 'Ish lang ', 9)
+end)(), 40)
+vim.system = function() return { wait = function() return { code = 1, stdout = '' } end } end
+check('a program with no answer gives the fixed types', commands.complete('d', 'Ish type d', 10), { 'doc' })
 vim.system = function() error('no program') end
 check('a program that fails gives the fixed types', commands.complete('d', 'Ish type d', 10), { 'doc' })
 vim.system = keep_system
 vim.fn.executable = keep_executable
+
+-- The plugin file reports a module that does not load.
+local kept_module, kept_preload = package.loaded['utils.ish_commands'], package.preload['utils.ish_commands']
+package.loaded['utils.ish_commands'] = nil
+package.preload['utils.ish_commands'] = function() error('broken module') end
+vim.g.loaded_ish = nil
+local plugin_told = {}
+local kept_notify = vim.notify
+vim.notify = function(message, level) table.insert(plugin_told, { message, level }) end
+dofile(here .. '/plugin/ish.lua')
+check('a module that fails to load is told as an error', { #plugin_told, plugin_told[1] and plugin_told[1][2] }, { 1, vim.log.levels.ERROR })
+check('the message names the command and the cause', {
+  plugin_told[1][1]:find(':Ish', 1, true) ~= nil, plugin_told[1][1]:find('broken module', 1, true) ~= nil,
+}, { true, true })
+check('a failed load leaves the plugin free to run again', vim.g.loaded_ish, nil)
+package.loaded['utils.ish_commands'], package.preload['utils.ish_commands'] = kept_module, kept_preload
+dofile(here .. '/plugin/ish.lua')
+check('after a repair the plugin defines the command', { vim.g.loaded_ish, vim.fn.exists(':Ish') }, { true, 2 })
+vim.notify = kept_notify
 
 -- The definition.
 commands.setup()
@@ -1033,6 +1114,11 @@ vim.cmd('Ish index')
 vim.cmd('Ish nonsense')
 check('the command runs a subcommand', calls, { { 'index' } })
 check('the command tells an unknown word', #warnings, 1)
+vim.notify = saved_notify
+check('a refusal of the command is a real error that a script can catch', {
+  (pcall(vim.cmd, 'Ish nonsense')), (pcall(vim.cmd, 'Ish side sideways')), (pcall(vim.cmd, 'Ish clear now')),
+}, { false, false, false })
+vim.notify = function(message, level) table.insert(warnings, message); table.insert(levels, level) end
 vim.cmd('Ish side server')
 check('the command sets the side', vim.g.ish_source, 'remote')
 vim.g.ish_source = nil
