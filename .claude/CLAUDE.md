@@ -45,14 +45,21 @@ when it makes a worktree. git then runs the scan of the main checkout,
 which can differ from the scan on the branch of the worktree.
 `guard_git` accepts that path in each worktree when the main checkout
 holds both git hooks and `.claude/hooks/secret_scan.py`. `pre-commit` reads the
-name and the added lines of each staged file. `commit-msg` reads each
+name and the added lines of each staged file. While a merge is under
+way, it reads the lines that the index adds beyond the automatic merge
+of the two parents, and the push scan reads the same lines in each merge
+commit. A cherry-pick, a rebase, or a revert gets no check at commit
+time. The push scan reads each such commit as an ordinary commit. `commit-msg` reads each
 line of the message, except a line that starts with the comment
 character of git. Each stops a commit that adds a secret or a private
 word. `commit-msg` also stops a subject over 72 characters, a subject
 that ends with a full stop, and a line that credits an assistant. The push scan of `guard_git` uses the same scan,
 `.claude/hooks/secret_scan.py`. `guard_git` judges the hooks only in a
 clone whose top holds `.githooks/pre-commit`, so another repository
-keeps its own hooks.
+keeps its own hooks. A commit
+on a branch with no `.githooks` directory, in a clone whose
+`core.hooksPath` is `.githooks`, runs no hook. `guard_git` allows it with
+one warning that the scan is off. The push scan still reads the commit.
 
 `commit-msg` and the push scan also read the name and the email address of
 the author and the committer, against the private list alone. When the

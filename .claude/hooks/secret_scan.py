@@ -15,6 +15,17 @@ caller writes one warning line to stderr when the private list is missing,
 cannot be read, or holds a line that does not compile. The scan then goes
 on, because a broken check must not stop the work.
 
+A merge is read for the lines that its resolution adds beyond the
+automatic merge of its parents. ``pre-commit`` reads them while the merge
+is under way, and the push scan reads them in each merge commit. The
+lines that a merge only brings from a parent are public already, or the
+push scan reads them in their own commits.
+
+A commit that a cherry-pick, a rebase, a revert, or a merge writes gets no
+check at commit time beyond the merge case above. The push scan reads each
+such commit as an ordinary commit, and ``poe scan-all`` reads the whole
+history before a release.
+
 A finding names the kind of match and the file or the commit, never the
 matched text, so a deny holds no copy of the secret.
 
@@ -65,10 +76,14 @@ SCAN_BYTES = 16_000_000
 # The most files a scan reads. The rest is allowed.
 SCAN_FILES = 10_000
 
-# A file in the git directory that marks a merge, a cherry-pick, or a
-# revert under way. The index then holds lines of commits that are
-# already in history, so the commit scans its message alone.
-IN_PROGRESS = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD")
+# A file in the git directory that marks a cherry-pick or a revert under
+# way. The index then holds lines of a commit that is already in history,
+# so the commit scans its message alone.
+IN_PROGRESS = ("CHERRY_PICK_HEAD", "REVERT_HEAD")
+
+# The file that marks a merge under way. The commit scans the lines that
+# the index adds beyond the automatic merge of the two parents.
+MERGING = "MERGE_HEAD"
 
 # The options every diff runs with: no color, no external tool, no
 # renames, so that each file shows each line it adds.
@@ -380,24 +395,64 @@ def git(args: list[str], deadline: Deadline, where: str | None = None) -> str | 
     return found.stdout[:SCAN_BYTES].decode("utf-8", "replace")
 
 
+def merged_tree(git_dir: str, deadline: Deadline) -> str | None:
+    """Return the tree of the automatic merge of the merge under way, or None.
+
+    Return None for a merge of more than one commit, or when git cannot
+    merge. ``git merge-tree`` exits with 1 for a conflict and still names
+    the tree, which holds the conflict markers.
+    """
+    try:
+        with open(os.path.join(git_dir, MERGING), encoding="utf-8") as heads:
+            merged = heads.read().split()
+    except OSError:
+        return None
+    if len(merged) != 1:
+        return None
+    command = ["git", "merge-tree", "--write-tree", "--no-messages"]
+    command.append("--allow-unrelated-histories")
+    try:
+        found = subprocess.run(
+            [*command, "HEAD", merged[0]],
+            capture_output=True,
+            timeout=max(deadline.left(), 0.1),
+            check=False,
+        )
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+    if found.returncode not in (0, 1):
+        return None
+    tree = found.stdout.decode("utf-8", "replace").split("\n", 1)[0].strip()
+    return tree or None
+
+
 def staged_finding(deadline: Deadline | None = None) -> str | None:
     """Return why the index must not be committed, or None.
 
     Run where git runs a hook, so that ``GIT_INDEX_FILE`` names the index
     of a ``commit -a`` or a ``commit <path>``. Skip the scan while a
-    merge, a cherry-pick, or a revert is under way.
+    cherry-pick or a revert is under way. Under a merge, read what the
+    index adds beyond the automatic merge, so that a line a person writes
+    to resolve a conflict is read and a line of a parent is not.
     """
     deadline = deadline or Deadline(SCAN_TIMEOUT)
     git_dir = git(["rev-parse", "--git-dir"], deadline)
     if git_dir is None:
         return None
-    if any(os.path.exists(os.path.join(git_dir.strip(), n)) for n in IN_PROGRESS):
+    git_dir = git_dir.strip()
+    if any(os.path.exists(os.path.join(git_dir, n)) for n in IN_PROGRESS):
         return None
+    against: list[str] = []
+    if os.path.exists(os.path.join(git_dir, MERGING)):
+        tree = merged_tree(git_dir, deadline)
+        if tree is None:
+            return None
+        against = [tree]
     # One run gives the names, then the patch, so git reads each blob
     # once. A deleted file adds nothing, and its name leaves the tree.
     diff = git(
         [*_PLAIN_NAMES, "diff", "--cached", *_DIFF, "--diff-filter=d"]
-        + ["--numstat", "-z", "--patch"],
+        + ["--numstat", "-z", "--patch", *against],
         deadline,
     )
     if diff is None:
@@ -478,25 +533,26 @@ def push_finding(repository: str, span: str) -> tuple[str, str] | None:
     warn_if_list_unused("push scan")
     deadline = Deadline(SCAN_TIMEOUT)
     messages = git(["log", "-z", "--format=%h%n%B", span], deadline, repository)
-    names = git(
-        [
-            *_PLAIN_NAMES,
-            "log",
-            "-z",
-            "--no-renames",
-            "--name-only",
-            "--diff-filter=d",
-            "--format=@@commit %h",
-            span,
-        ],
-        deadline,
-        repository,
-    )
-    patch = git(
-        [*_PLAIN_NAMES, "log", "-p", *_DIFF, "--format=@@commit %h", span],
-        deadline,
-        repository,
-    )
+    name_args = [
+        *_PLAIN_NAMES,
+        "log",
+        "-z",
+        "--no-renames",
+        "--name-only",
+        "--diff-filter=d",
+        "--format=@@commit %h",
+        span,
+    ]
+    names = git([*name_args, "--remerge-diff"], deadline, repository)
+    if names is None:
+        names = git(name_args, deadline, repository)
+    # ``--remerge-diff`` shows a merge commit as the lines it adds beyond
+    # the automatic merge of its parents, which is what a person typed to
+    # resolve a conflict. A git older than 2.36 reads each merge as empty.
+    patch_args = [*_PLAIN_NAMES, "log", "-p", *_DIFF, "--format=@@commit %h", span]
+    patch = git([*patch_args, "--remerge-diff"], deadline, repository)
+    if patch is None:
+        patch = git(patch_args, deadline, repository)
     identities = git(
         ["log", "-z", "--format=%h%n%an%n%ae%n%cn%n%ce", span], deadline, repository
     )
