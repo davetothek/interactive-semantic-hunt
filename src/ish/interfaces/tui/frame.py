@@ -14,7 +14,6 @@ from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any, ClassVar
-from urllib.parse import urlparse
 
 from rich.segment import Segment
 from textual import events
@@ -44,15 +43,13 @@ from ish.interfaces.tui.theme import (
     register_themes,
     syntax_theme,
 )
+from ish.interfaces.vocabulary import host_of, side_words
 from ish.interfaces.worker import DaemonWorker, in_thread
 from ish.settings import Settings, set_above_the_user
 
 # The width at which the panes of a window stand side by side. A
 # narrower terminal shows them one above the other.
 WIDE = 120
-
-# The place a window reads when it reads no server.
-HERE = "this machine"
 
 # The style of a box, a field, the status line, and the key bar.
 FRAME_CSS = """
@@ -237,9 +234,7 @@ def mode_part(modes: Modes) -> list[tuple[str, str] | str]:
 
 def side_of(place: str) -> str:
     """Return the side a chat of *place* reads: this machine, or the server."""
-    if "://" not in place:
-        return HERE
-    return urlparse(place).hostname or place
+    return side_words(host_of(place))
 
 
 # The keys that pass the normal mode on to the bindings of the window.

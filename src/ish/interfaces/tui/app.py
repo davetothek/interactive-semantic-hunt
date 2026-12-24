@@ -40,7 +40,6 @@ from ish.interfaces.results import (
 from ish.interfaces.threads import cap_blas_threads
 from ish.interfaces.tui.frame import (
     FRAME_CSS,
-    HERE,
     WIDE,
     Framed,
     ModalInput,
@@ -58,6 +57,7 @@ from ish.interfaces.tui.rows import (
     result_line,
 )
 from ish.interfaces.tui.source import SourcePane
+from ish.interfaces.vocabulary import Index, index_words, side_words
 from ish.interfaces.worker import DaemonWorker
 
 # The frame holds these three. The picker reads them here too.
@@ -245,7 +245,7 @@ class IshApp(Framed[Match | None]):
         )
         self._preview_shown = self.start_preview
         # What the status line says of the index.
-        self._state = Content.styled("opening the index", "$text-muted")
+        self._state = Content.styled(index_words(Index.OPENING), "$text-muted")
 
     def on_unmount(self) -> None:
         """Let the worker threads go when the interface closes."""
@@ -424,7 +424,7 @@ class IshApp(Framed[Match | None]):
             *mode_part(self.modes),
             self._state,
             ("  ·  ", "$text-disabled"),
-            (HERE, "$accent"),
+            (side_words(None), "$accent"),
         )
         line.show(Content.assemble(*left), right)
 
@@ -502,9 +502,13 @@ class IshApp(Framed[Match | None]):
         self._index_ready = True
         count = f" · {len(self._all_chunks):,} chunks"
         self._state = (
-            Content.assemble(("partial", "$warning"), (count, "$text-muted"))
+            Content.assemble(
+                (index_words(Index.PARTIAL), "$warning"), (count, "$text-muted")
+            )
             if partial
-            else Content.assemble(("up to date", "$success"), (count, "$text-muted"))
+            else Content.assemble(
+                (index_words(Index.UP_TO_DATE), "$success"), (count, "$text-muted")
+            )
         )
         self.show_status()
         typed = self.query_one(Input).value
@@ -517,13 +521,13 @@ class IshApp(Framed[Match | None]):
 
     def _on_no_index(self, missing: str | None) -> None:
         """Say that the tree has no index, and how to make one."""
-        self._state = Content.styled("no index", "$warning")
+        self._state = Content.styled(index_words(Index.NO_INDEX), "$warning")
         self.show_status()
         self._say(str(missing))
 
     def _on_index_error(self, error: str) -> None:
         """Called if background indexing fails."""
-        self._state = Content.styled("index failed", "$error")
+        self._state = Content.styled(index_words(Index.FAILED), "$error")
         self.show_status()
         self._say(f"Error building index:\n{error}")
 

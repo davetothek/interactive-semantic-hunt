@@ -108,6 +108,7 @@ from ish.interfaces.gui.palette import COMMANDS as COMMAND_GROUP
 from ish.interfaces.gui.palette import OPEN_KEY, Action
 from ish.interfaces.gui.theme import CODE_CLASS, CODE_PANE
 from ish.interfaces.results import lines_of
+from ish.interfaces.vocabulary import sentence, side_words
 from ish.interfaces.worker import DaemonWorker
 
 log = logging.getLogger("ish.gui")
@@ -1123,7 +1124,9 @@ class ChatView:
         remote = home.remote if home.remote_on else None
         side = "ish-side-server" if remote is not None else "ish-side-local"
         self.side_pill.classes(replace=f"ish-pill shrink-0 {side}")
-        self.side_pill.set_text(remote.host if remote is not None else "This machine")
+        self.side_pill.set_text(
+            sentence(side_words(remote.host if remote is not None else None))
+        )
         chosen = self.conversation.chat.model if self.conversation else ""
         settings = home.source.settings
         self.model_label.set_text(

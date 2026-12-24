@@ -135,6 +135,7 @@ from ish.interfaces.tui.frame import (
 from ish.interfaces.tui.rows import Row, command_line, question_heading, source_line
 from ish.interfaces.tui.screens import ChatsScreen
 from ish.interfaces.tui.source import SourcePane
+from ish.interfaces.vocabulary import Index, index_words, state_of
 from ish.interfaces.worker import DaemonWorker
 
 if TYPE_CHECKING:
@@ -531,6 +532,8 @@ class ChatApp(Framed[None]):
         # The step of the refresh that runs, which the status line shows,
         # or None. The pace comes from the steps the refresh gave.
         self._refreshing: str | None = None
+        # The state of the index once a refresh ended, or None before.
+        self._index: Index | None = None
         self._pacer = Pacer()
         # True once the refresh read or embedded a file.
         self._refresh_worked = False
@@ -644,14 +647,14 @@ class ChatApp(Framed[None]):
                 "$foreground" if self._title else "$text-muted",
             ),
         )
-        refreshing: list[tuple[str, str]] = (
-            [
-                (f"{plain_line(self._refreshing)}…", "$warning"),
-                ("  ·  ", "$text-disabled"),
-            ]
-            if self._refreshing
-            else []
-        )
+        refreshing: list[tuple[str, str]] = []
+        if self._refreshing:
+            refreshing = [(f"{plain_line(self._refreshing)}…", "$warning")]
+        elif self._index is not None:
+            level = "$success" if self._index is Index.UP_TO_DATE else "$warning"
+            refreshing = [(index_words(self._index), level)]
+        if refreshing:
+            refreshing.append(("  ·  ", "$text-disabled"))
         right = Content.assemble(
             "  ",
             *mode_part(self.modes),
@@ -689,9 +692,9 @@ class ChatApp(Framed[None]):
             self._refresh_worked = True
         self._from_thread(self.show_refresh, self._pacer.describe(step))
 
-    def _refresh_ready(self, _reach: "Reach") -> None:
+    def _refresh_ready(self, reach: "Reach") -> None:
         """Say that the refresh ended, from its thread."""
-        self._from_thread(self.refreshed)
+        self._from_thread(self.refreshed, state_of(reach))
 
     def _refresh_failed(self, error: Exception) -> None:
         """Say that the refresh failed, from its thread."""
@@ -710,9 +713,10 @@ class ChatApp(Framed[None]):
         self._refreshing = step
         self.show_status()
 
-    def refreshed(self) -> None:
+    def refreshed(self, state: Index) -> None:
         """Take the step off the status line, and say when the index changed."""
         self._refreshing = None
+        self._index = state
         self.show_status()
         if self._refresh_worked:
             self.notify(UP_TO_DATE)
@@ -720,6 +724,7 @@ class ChatApp(Framed[None]):
     def show_refresh_failed(self, error: str) -> None:
         """Take the step off the status line, and say why the refresh failed."""
         self._refreshing = None
+        self._index = Index.FAILED
         self.show_status()
         self.notify(
             refresh_failed(error),

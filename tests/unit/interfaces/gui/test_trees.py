@@ -146,7 +146,7 @@ class TestFreshness:
             TREE, 0, heartbeat.Keepers({}), NOW, missing="No index here."
         )
         assert (fresh.label, fresh.detail, fresh.missing) == (
-            "No index yet",
+            "No index",
             "No index here.",
             True,
         )
@@ -179,7 +179,7 @@ class TestFreshness:
         self, served: bool, said: str
     ) -> None:
         fresh = trees.freshness(TREE, 3, kept(None), NOW, served=served)
-        assert (fresh.label, fresh.detail) == ("Indexed", f"3 chunks · {said}")
+        assert (fresh.label, fresh.detail) == ("Up to date", f"3 chunks · {said}")
 
     def test_a_folder_that_is_gone_says_so(self) -> None:
         fresh = trees.GONE

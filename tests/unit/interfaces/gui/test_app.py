@@ -4685,7 +4685,7 @@ class TestFreshPill:
     def test_a_tree_with_no_index_says_so(self, tmp_path: Path) -> None:
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
-            await user.should_see("No index yet", marker="fresh-label")
+            await user.should_see("No index", marker="fresh-label")
             await user.should_see(marker="build-index")
 
         simulate(FakeSession(stored=False), test, tmp_path)
@@ -4865,7 +4865,7 @@ class TestTreeRows:
             await ready(window)
             window.tabs.set_value("trees")
             await user.should_see("Embedding 312 of 488", retries=50)
-            await user.should_see("No index yet")
+            await user.should_see("No index")
             await user.should_see("Cannot read")
             await user.should_see("locked")
             await user.should_see(
@@ -5086,14 +5086,14 @@ class TestTreeRows:
             await ready(window)
             view = window.trees_view
             await view.show_trees()
-            await user.should_see("No index yet", marker="fresh")
+            await user.should_see("No index", marker="fresh")
             trees["empty"].rmdir()
             await view.tick()
             await user.should_see("Folder is gone", marker="fresh")
             trees["empty"].mkdir()
             await view.tick()
             await user.should_not_see("Folder is gone")
-            await user.should_see("No index yet", marker="fresh")
+            await user.should_see("No index", marker="fresh")
             # A folder gone at the read is read again when it comes back.
             trees["empty"].rmdir()
             await view.show_trees()
@@ -5102,7 +5102,7 @@ class TestTreeRows:
             opened = len(made)
             await view.tick()
             assert len(made) == opened + 1
-            await user.should_see("No index yet", marker="fresh")
+            await user.should_see("No index", marker="fresh")
 
         simulate(FakeSession(), test, tmp_path, open_session=self.opener(trees, made))
 
@@ -5762,7 +5762,7 @@ class TestRemoveATree:
             user.find(marker="tree-delete").click()
             user.find(marker="index-confirm").click()
             await until(lambda: session.forgotten == 1, "the index never went")
-            await user.should_see("No index yet", marker="fresh")
+            await user.should_see("No index", marker="fresh")
             # The tree stays open, and nothing builds the index again.
             assert window.session is session
             assert session.indexed == 0
@@ -6343,7 +6343,7 @@ class TestAnOpenButtonOnEachRow:
             await until(lambda: session.forgotten == 1, "the index never went")
             await until(lambda: window._ready and window.listed, "never listed")
             assert not window.status.text.startswith("Opening")
-            await user.should_see("No index yet", marker="fresh")
+            await user.should_see("No index", marker="fresh")
             assert window.session is session
             assert where == [window.anchor]
 

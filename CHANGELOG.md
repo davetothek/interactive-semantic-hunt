@@ -42,6 +42,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   an Office file opens in its own program. When output is not a terminal,
   as in `nvim $(ish -i src/)`, enter still ends the picker and prints the
   selection.
+- The picker, the chat of the terminal, and the window use the same words
+  for the state of an index: "up to date", "refreshing", "no index", and
+  "index failed". They also name the side the same way: "this machine", or
+  the name of the server. The window says "Up to date" where it said
+  "Indexed", and "No index" where it said "No index yet". The chat of the
+  terminal now shows the state of the index in its status line.
 
 ### Fixed
 

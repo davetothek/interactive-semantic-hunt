@@ -35,6 +35,7 @@ from ish.interfaces.gui.home import Home, short_path
 from ish.interfaces.gui.service import ServiceCard
 from ish.interfaces.refresher import Refresher
 from ish.interfaces.service import ago
+from ish.interfaces.vocabulary import Index, index_words, sentence, side_words
 from ish.interfaces.worker import DaemonWorker
 
 # How often the window reads the status files of the servers. A tick
@@ -92,7 +93,7 @@ class Fresh:
 
 
 # What a pill says before the window reads the tree.
-UNREAD = Fresh(doctor.INFO, "Reading...")
+UNREAD = Fresh(doctor.INFO, sentence(index_words(Index.OPENING)))
 
 
 def stepping(stage: str | None, done: int, total: int, text: str) -> Fresh:
@@ -101,7 +102,7 @@ def stepping(stage: str | None, done: int, total: int, text: str) -> Fresh:
     A stage that counts shows *done* of *total* and a bar. Any other
     step, such as the start of a refresh, still moves.
     """
-    doing = DOING.get(stage or "", "Refreshing")
+    doing = DOING.get(stage or "", sentence(index_words(Index.REFRESHING)))
     if stage in COUNTED and total:
         label = f"{doing} {done:,} of {total:,}"
         return Fresh(doctor.WARN, label, text, done, total, moving=True)
@@ -124,7 +125,12 @@ def serving(tree: Path, status: heartbeat.Status) -> Fresh:
     text = status.refreshing or ""
     target = status.step_tree or status.tree
     if target != tree:
-        return Fresh(doctor.WARN, f"Refreshing {target.name}", text, moving=True)
+        return Fresh(
+            doctor.WARN,
+            f"{sentence(index_words(Index.REFRESHING))} {target.name}",
+            text,
+            moving=True,
+        )
     return stepping(status.stage, status.done, status.total, text)
 
 
@@ -174,18 +180,29 @@ def freshness(
         if status is not None and status.refreshing is not None:
             return serving(tree, status)
     if not chunks:
-        return Fresh(doctor.INFO, "No index yet", missing or "", missing=True)
+        return Fresh(
+            doctor.INFO,
+            sentence(index_words(Index.NO_INDEX)),
+            missing or "",
+            missing=True,
+        )
     held = f"{chunks:,} chunks" if own else f"{chunks:,} chunks of other trees"
     servers = [s for s in keepers.servers.values() if s is not None]
     if servers and not keepers.unkept:
         finished = [s.last_finished for s in servers if s.last_finished]
         if finished:
             held += f" · {ago(now - max(finished))} ago"
-        return Fresh(doctor.OK, "Up to date", held)
+        return Fresh(doctor.OK, sentence(index_words(Index.UP_TO_DATE)), held)
     if served:
-        return Fresh(doctor.OK, "Indexed", f"{held} · ish serve does not run")
+        return Fresh(
+            doctor.OK,
+            sentence(index_words(Index.UP_TO_DATE)),
+            f"{held} · ish serve does not run",
+        )
     return Fresh(
-        doctor.OK, "Indexed", f"{held} · the window refreshes it when it opens the tree"
+        doctor.OK,
+        sentence(index_words(Index.UP_TO_DATE)),
+        f"{held} · the window refreshes it when it opens the tree",
     )
 
 
@@ -320,7 +337,9 @@ class TreesView:
                 self.health.build()
             with ui.column().classes("w-full ish-card ish-list gap-0"):
                 with ui.row().classes("w-full items-baseline gap-3 px-5 py-4"):
-                    ui.label("This machine").classes("text-lg font-semibold")
+                    ui.label(sentence(side_words(None))).classes(
+                        "text-lg font-semibold"
+                    )
                     self.count = ui.label("").classes("ish-muted").mark("tree-count")
                 self.rows = ui.column().classes("w-full gap-0").mark("trees")
             with (

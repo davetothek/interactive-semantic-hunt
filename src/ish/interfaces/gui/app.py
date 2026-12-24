@@ -60,6 +60,7 @@ from ish.interfaces.gui.trees import TICK_SECONDS, UNREAD, Fresh, TreesView, lis
 from ish.interfaces.icons import ICON
 from ish.interfaces.python.session import Session
 from ish.interfaces.results import hit_lines
+from ish.interfaces.vocabulary import sentence, side_words
 from ish.interfaces.worker import DaemonWorker, in_thread
 from ish.settings import ConfigError
 
@@ -1091,7 +1092,10 @@ class Window:
         kept = [Path(t).expanduser() for t in settings.serve_trees]
         actions = []
         for path in listed(self.trees, kept, []):
-            place = ["This machine", cut_left(short_path(path.parent), PLACE_CELLS)]
+            place = [
+                sentence(side_words(None)),
+                cut_left(short_path(path.parent), PLACE_CELLS),
+            ]
             if not self.remote_on and path == self.session.path:
                 place.append("open")
             actions.append(

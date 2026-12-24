@@ -3111,6 +3111,30 @@ class TestTheChatStartsBeforeTheRefresh:
 
         run(body)
 
+    def test_the_status_line_names_the_state_of_the_index(self) -> None:
+        refresh = Refreshing()
+
+        async def body() -> list[str]:
+            app = ChatApp(Session(), refresher=refresh)  # type: ignore[arg-type]
+            async with app.run_test(size=(120, 30)) as pilot:
+                seen = [status_of(app)]
+                await refresh.call("on_ready", Reach())
+                await pilot.pause()
+                seen.append(status_of(app))
+                await refresh.call("on_ready", Reach(missing="Run ish index."))
+                await pilot.pause()
+                seen.append(status_of(app))
+                await refresh.call("on_error", RuntimeError("disk full"))
+                await pilot.pause()
+                seen.append(status_of(app))
+                return seen
+
+        before, current, none, failed = asyncio.run(body())
+        assert "up to date" not in before
+        assert "up to date  ·  this machine" in current
+        assert "no index  ·  this machine" in none
+        assert "index failed  ·  this machine" in failed
+
     def test_a_refresh_with_nothing_to_do_ends_with_no_word(self) -> None:
         refresh = Refreshing()
 

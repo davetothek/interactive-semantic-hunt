@@ -1300,7 +1300,7 @@ The rail on the left holds three places:
   Below the cards, each tree of this machine has a row: the trees opened
   last, the trees that `serve_trees` names, and the trees a running
   `ish serve` keeps. A pill says how fresh the index is: up to date, a
-  refresh with its bar, no index yet with Build the index, or a folder
+  refresh with its bar, no index with Build the index, or a folder
   that is gone. The pill follows a refresh of a server while any view
   shows. The switch Keep current adds the tree to `serve_trees`, or
   removes it, and starts an installed service again, which reads

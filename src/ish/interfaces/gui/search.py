@@ -41,6 +41,7 @@ from ish.interfaces.gui.palette import OPEN_KEY
 from ish.interfaces.gui.theme import CODE_PANE
 from ish.interfaces.gui.trees import listed
 from ish.interfaces.results import group_by_file, kind_label, lines_of
+from ish.interfaces.vocabulary import A_SERVER, sentence, side_words
 from ish.interfaces.worker import DaemonWorker
 
 log = logging.getLogger("ish.gui")
@@ -353,7 +354,7 @@ class SearchView:
         ):
             self.local_button = (
                 ui.button(
-                    "This machine",
+                    sentence(side_words(None)),
                     icon="computer",
                     on_click=lambda: self.home.set_remote(False),
                 )
@@ -364,7 +365,7 @@ class SearchView:
             remote = self.home.session.settings.remote
             self.server_button = (
                 ui.button(
-                    server_name(remote) if remote else "Server",
+                    server_name(remote) if remote else sentence(A_SERVER),
                     icon="dns",
                     on_click=lambda: self.home.set_remote(True),
                 )
