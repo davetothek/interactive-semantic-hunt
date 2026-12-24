@@ -23,6 +23,7 @@ from ish.settings import Settings
 
 if TYPE_CHECKING:
     from ish.application.chat import Reading, Turn
+    from ish.application.preview import Whole
     from ish.interfaces.copies import Opening
 
 
@@ -162,6 +163,16 @@ class Session(Protocol):
 
     def opening(self, chunk: Chunk, sent: str | None = None) -> "Opening":
         """Return where *chunk* opens, with *sent* as for ``preview``."""
+        ...
+
+    def whole(self, chunk: Chunk) -> "Whole":
+        """Return the whole text of the file of *chunk*, or why it does not read.
+
+        Read it as ``opening()`` does, so a window shows what Open would
+        open. A document that is not text gives no text, and its
+        ``document`` flag is set. A session of a tree here reads the file
+        through its ``Files``, and a session of a server asks the server.
+        """
         ...
 
     def reread(self, chunk: Chunk) -> Reread:

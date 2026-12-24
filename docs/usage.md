@@ -1463,6 +1463,21 @@ its name, its kind, and its lines. It marks each line that holds a word
 of the query. Open in editor (`o`) opens the result, and Copy path (`y`)
 copies it as `path:line`.
 
+A second click on the marked result, the Read file button, and `v` open
+the source view over the window. It shows the whole file in the code
+colors, with line numbers, and starts at the first line of the result.
+The lines of the result stay marked in the gutter and with a faint
+background. You can select the text, and a copy holds no line number. A
+file of a tree on a server shows the text that the server gives, as Open
+reads it. A file of more than 2,000 lines shows 2,000 lines around the
+result, and the view says so. A document that is not text, such as a PDF,
+shows the text of the result, and the button Open the document opens it in
+its own program. A file that does not read shows the lines of the result
+and the reason. The view starts three lines above the first marked line,
+when the file has them. Copy lines copies the text of the marked lines,
+with no line numbers. Open in editor is a button of the view. Esc closes the
+view, and the keys of Search work again.
+
 A filter word turns into a chip when you type a space after it, such as
 `type:doc` or `lang:python`. The × of a chip removes its filter, and
 Backspace in an empty query removes the last chip. Tab in the query
@@ -1489,7 +1504,8 @@ first keys, and `?` shows them all:
 | `/` | Go to the query. |
 | `j`, `k`, `↓`, `↑` | Move the mark. |
 | `ctrl+n`, `ctrl+p` | Move the mark, also in the query. |
-| Enter, `o` | Open the marked result. Enter does it in the query too. |
+| Enter, `o` | Open the marked result in the editor. Enter does it in the query too. |
+| `v` | Read the whole file of the marked result in the window. |
 | `y` | Copy the path and line of the marked result. |
 | `alt+p` | Show or hide the preview, as in the picker. |
 | `ctrl+k` | Open the [command palette](#the-command-palette). On macOS, `cmd+k`. |
@@ -1538,7 +1554,8 @@ sources, so the text of the answer on screen holds no list.
 The panel at the right lists the sources of one answer: the cited ones
 first, with their numbers, then the ones the model read and did not
 cite. A source that no earlier answer of the chat read is marked new.
-A click on a source shows its text, and Open opens it in the editor. A
+A click on a source shows its text, Read file shows the whole file in the
+source view, and Open opens it in the editor. A
 link in an answer shows as text, so no click leads the window away.
 
 The buttons at the two ends of the head of the chat hide or show the

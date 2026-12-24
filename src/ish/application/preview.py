@@ -155,12 +155,14 @@ class Whole:
     *text* is None when the file cannot open whole, and *reason* then
     says why in one sentence. *unheld* is True when no file that the
     caller may read has that name: no index holds it, or its place is
-    outside what a server over HTTP serves.
+    outside what a server over HTTP serves. *document* is True for a file
+    that is a document, such as a PDF, which opens in its own program.
     """
 
     text: str | None
     reason: str = ""
     unheld: bool = False
+    document: bool = False
 
 
 def read_whole(

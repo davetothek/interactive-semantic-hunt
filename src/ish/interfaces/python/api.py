@@ -1177,6 +1177,23 @@ class Ish:
             whole=lambda: read_whole(chunk.path, self.settings.encodings, self.files),
         )
 
+    def whole(self, chunk: Chunk) -> Whole:
+        """Return the whole text of the file of *chunk*, as ``opening()`` reads it.
+
+        Read through ``files``, so a file of a tree on a server comes from
+        the server at the version the index holds, and a file over
+        ``MAX_WHOLE_BYTES`` or in no encoding that ish reads gives the
+        reason. A document that is not text gives no text.
+        """
+        from ish.interfaces.format import display_path
+
+        name = display_path(chunk.path, self.path, self.files, openable=False)
+        if chunk.is_document(bootstrap.build_documents(self.settings)):
+            return Whole(None, f"{name} is a document that is not text.", document=True)
+        return read_whole(
+            chunk.path, self.settings.encodings, self.files, shown=str(name)
+        )
+
     @_one_listing
     def whole_file(self, name: str) -> Whole:
         """Return the whole text of the file that *name* gives, if the index holds it.

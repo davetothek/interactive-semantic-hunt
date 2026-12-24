@@ -357,6 +357,16 @@ class RemoteIsh:
             whole=lambda: self._whole(chunk),
         )
 
+    def whole(self, chunk: Chunk) -> Whole:
+        """Return the whole text of the file of *chunk*, from the server.
+
+        A document that is not text gives no text.
+        """
+        if chunk.is_document(bootstrap.build_documents(self.settings)):
+            name = chunk.path.as_posix()
+            return Whole(None, f"{name} is a document that is not text.", document=True)
+        return self._whole(chunk)
+
     def _whole(self, chunk: Chunk) -> Whole:
         """Ask the server for the whole text of the file of *chunk*.
 

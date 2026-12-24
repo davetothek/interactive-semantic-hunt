@@ -1,0 +1,301 @@
+"""The source view of the window: a whole file, with the lines of a result marked.
+
+Search and Chat share it. A click on a result, or on a source of an
+answer, opens the view in a dialog over the window. Escape closes it,
+and the keys of the view behind it work again.
+
+The view shows the whole text of the file that the session reads, so it
+shows what Open would open. A file of a tree on a server reads from the
+server, which can take seconds, so the read runs off the loop of the
+window and the view says that it reads. The text starts at the first
+line of the result. The lines of the result stay marked in the gutter and
+with a faint background. The text is selectable, and a copy of a
+selection holds no line number.
+
+A long file shows a bounded part around the result, and the view says
+so. A document that is not text, such as a PDF, shows the text of the
+result, and a button opens the document in its own program. A file that
+does not read shows the lines of the result and the reason.
+
+The text of a file reaches the page only as HTML that Pygments escapes.
+"""
+
+import logging
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from nicegui import background_tasks, ui
+
+from ish.application.preview import Whole
+from ish.domain.chunk import Chunk
+from ish.domain.text import lines_of, split_lines
+from ish.interfaces.format import display_path, symbol_of
+from ish.interfaces.gui.home import Home
+from ish.interfaces.gui.theme import CODE_PANE
+from ish.interfaces.plain import plain
+from ish.interfaces.results import lines_of as lines_label
+
+log = logging.getLogger("ish.gui")
+
+# The name of the task that reads a file for the view.
+VIEW_TASK = "ish-gui-view"
+
+# The most lines of a file that the view draws. Pygments takes about
+# 0.1 s and the page about 60 ms for 1,000 lines, and ten times that for
+# 10,000 lines, which the window shows as a freeze.
+MAX_LINES = 2000
+
+# The lines above the result that the view keeps, so the result sits near
+# the top of a window and its context shows.
+CONTEXT_LINES = 200
+
+# The most characters of a line that the view draws, and of all the
+# lines together. A minified file holds a few lines of megabytes.
+MAX_LINE_CHARS = 2000
+MAX_CHARS = 200_000
+
+# What the view says while it reads.
+READING = "Reading the file..."
+
+# What the view says of a document that is not text.
+DOCUMENT_NOTE = (
+    "This document is not text, so the view shows the text of the result. "
+    "Open the document in its own program to read all of it."
+)
+
+# The lines of the file that show above the first marked line, so a
+# reader sees that the file goes on above it.
+LINES_ABOVE = 3
+
+# What the notice says after Copy lines.
+COPIED = "Copied the lines."
+
+# Scroll the first marked line to the top of the box that holds the code,
+# with ``LINES_ABOVE`` lines of the file above it when the file has them.
+# The delay lets the page draw the new text first.
+SCROLL_SCRIPT = """
+setTimeout(() => {
+  const box = getHtmlElement(ID);
+  const line = box && box.querySelector(".hll");
+  if (line) {
+    const above = ABOVE * line.offsetHeight;
+    box.scrollTop = Math.max(0, line.offsetTop - box.offsetTop - above);
+  }
+}, 60);
+"""
+
+
+@dataclass(frozen=True, slots=True)
+class Part:
+    """The lines of a file that the view draws.
+
+    *text* holds lines *first* to *last* of *total* lines. *cut* is True
+    when the view cut the end of a line that was too long.
+    """
+
+    text: str
+    first: int
+    last: int
+    total: int
+    cut: bool = False
+
+
+def part_of(text: str, first: int, last: int) -> Part:
+    """Return the part of *text* to draw for a result on lines *first* to *last*.
+
+    Keep the whole text when it is within the bounds. Otherwise keep at
+    most ``MAX_LINES`` lines and ``MAX_CHARS`` characters, from
+    ``CONTEXT_LINES`` above the result. Cut each line at
+    ``MAX_LINE_CHARS``.
+    """
+    if not text:
+        return Part("", 1, 0, 0)
+    # One pass at the speed of C, so a text of megabytes costs no list.
+    total = text.count("\n") + (0 if text.endswith("\n") else 1)
+    first = min(max(first, 1), total)
+    start = max(1, first - CONTEXT_LINES)
+    end = min(total, start + MAX_LINES - 1)
+    lines = split_lines(lines_of(text, start, end) or "")
+    kept = []
+    cut = False
+    for line in lines:
+        if len(line) > MAX_LINE_CHARS:
+            line = line[:MAX_LINE_CHARS] + "…\n"
+            cut = True
+        kept.append(line)
+    size = sum(map(len, kept))
+    # Lines above the result go first, then lines after the part.
+    while size > MAX_CHARS and start < first:
+        size -= len(kept.pop(0))
+        start += 1
+    while size > MAX_CHARS and len(kept) > 1:
+        size -= len(kept.pop())
+    return Part("".join(kept), start, start + len(kept) - 1, total, cut)
+
+
+def part_note(part: Part) -> str:
+    """Return what the view says when it shows a part of the file, or nothing."""
+    if part.first == 1 and part.last == part.total and not part.cut:
+        return ""
+    note = f"Showing lines {part.first}-{part.last} of {part.total}."
+    if part.cut:
+        note += " The view cuts a long line."
+    return note + " Open the file in the editor to read all of it."
+
+
+class SourceView:
+    """Show one source in a dialog, and read its file off the loop of the window."""
+
+    def __init__(self, home: Home) -> None:
+        self.home = home
+        self.dialog: Any = None
+
+    def show(
+        self,
+        chunk: Chunk,
+        *,
+        whole: Callable[[], Whole],
+        text: Callable[[], str],
+        edit: Callable[[], None],
+    ) -> None:
+        """Open the view of *chunk*, and read its file.
+
+        *whole* reads the whole file, and *text* gives the text of the
+        result, which shows when the file cannot. *edit* opens the source
+        in the editor, or in its own program for a document. A view that
+        shows already stays as it is, so a second click changes nothing.
+        """
+        if self.dialog is not None and self.dialog.value and not self.dialog.is_deleted:
+            return
+        home = self.home
+        session = home.session
+        shown = display_path(chunk.path, session.path, session.files)
+        with (
+            ui.dialog().props("maximized") as dialog,
+            ui.card().classes("ish-view w-full h-full no-wrap gap-0").mark("view"),
+        ):
+            with ui.row().classes("w-full items-center no-wrap gap-3 ish-view-head"):
+                with ui.column().classes("gap-0 min-w-0 grow"):
+                    ui.label(str(shown)).classes("ish-crumb ish-line").mark("view-path")
+                    with ui.row().classes("items-baseline no-wrap gap-3"):
+                        ui.label(symbol_of(chunk)).classes("ish-title ish-line")
+                        ui.label(f"lines {lines_label(chunk)}").classes(
+                            "ish-muted text-xs"
+                        ).mark("view-lines")
+                button = ui.button("Open in editor", on_click=edit).props(
+                    "outline no-caps"
+                )
+                button.mark("view-edit")
+                lines = [""]
+                copy = ui.button(
+                    "Copy lines", on_click=lambda: home.copy(lines[0], COPIED)
+                )
+                copy.props("outline no-caps").mark("view-copy")
+                copy.disable()
+                ui.button(icon="close", on_click=dialog.close).props(
+                    "flat round dense aria-label=Close"
+                ).mark("view-close")
+            with ui.row().classes("w-full items-center no-wrap gap-2 ish-view-note"):
+                spinner = ui.spinner(size="sm")
+                note = ui.label(READING).classes("ish-muted text-xs").mark("view-note")
+            code = ui.html("").classes(f"w-full grow ish-view-code {CODE_PANE}")
+            code.mark("view-code")
+        dialog.on("hide", dialog.delete)
+        self.dialog = dialog
+        dialog.open()
+        background_tasks.create(
+            self._read(chunk, whole, text, (button, copy, lines), spinner, note, code),
+            name=VIEW_TASK,
+        )
+
+    async def _read(
+        self,
+        chunk: Chunk,
+        whole: Callable[[], Whole],
+        text: Callable[[], str],
+        buttons: tuple[Any, Any, list[str]],
+        spinner: Any,
+        note: Any,
+        code: Any,
+    ) -> None:
+        """Read the file and color it on the thread of the lists, then draw it.
+
+        *buttons* are the button that opens the source, the button that
+        copies the lines, and the one-item list that holds their text.
+        The cut and the coloring are work for the thread that reads, so
+        the loop of the window only sets the finished HTML.
+        """
+        button, copy, lines = buttons
+        marked_html = self.home.marked_html
+
+        def read() -> Drawn:
+            found = whole()
+            said = "" if found.text is not None else text()
+            return draw(chunk, found, said, marked_html)
+
+        try:
+            drawn = await self.home.read(read)
+        except Exception as exc:
+            log.warning("Cannot read the source: %s", exc)
+            drawn = draw(
+                chunk, Whole(None, f"Cannot read the source: {exc}"), "", marked_html
+            )
+        # The person closed the view while the file read.
+        if code.is_deleted:
+            return
+        spinner.set_visibility(False)
+        if drawn.document:
+            button.set_text("Open the document")
+        note.set_text(drawn.note)
+        lines[0] = drawn.lines
+        if drawn.lines:
+            copy.enable()
+        code.set_content(drawn.html)
+        script = SCROLL_SCRIPT.replace("ID", str(code.id))
+        code.client.run_javascript(script.replace("ABOVE", str(LINES_ABOVE)))
+
+
+@dataclass(frozen=True, slots=True)
+class Drawn:
+    """What the view shows: the HTML, the note, and the text that Copy lines gives."""
+
+    html: str
+    note: str
+    lines: str
+    document: bool = False
+
+
+def draw(
+    chunk: Chunk,
+    found: Whole,
+    said: str,
+    marked_html: Callable[[str, str, int, Sequence[int]], str],
+) -> Drawn:
+    """Return what the view shows of *chunk*, from the file *found* or the text *said*.
+
+    This work is linear in the part that shows, so it runs on a thread
+    and never on the loop of the window. *said* is the text of the result,
+    which shows when the file does not read. The text to copy is the text
+    of the marked lines, with no control character, because a paste can
+    end in a terminal.
+    """
+    if found.text is not None:
+        part = part_of(found.text, chunk.start_line, chunk.end_line)
+        marked = [
+            n - part.first + 1
+            for n in range(chunk.start_line, chunk.end_line + 1)
+            if part.first <= n <= part.last
+        ]
+        html = marked_html(part.text, chunk.language, part.first, marked)
+        shown = split_lines(part.text)
+        copied = "".join(shown[n - 1] for n in marked)
+        return Drawn(html, part_note(part), plain(copied))
+    if found.document:
+        note = DOCUMENT_NOTE
+        marked = []
+    else:
+        note = f"{found.reason} Lines {lines_label(chunk)} show."
+        marked = list(range(1, len(split_lines(said)) + 1))
+    html = marked_html(said, chunk.language, chunk.start_line, marked)
+    return Drawn(html, note, plain(said), found.document)
