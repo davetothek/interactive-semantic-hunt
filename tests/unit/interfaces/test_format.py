@@ -1140,6 +1140,16 @@ class TestAnswerFooter:
         )
         assert answer_footer(answer) == "12.9 s · sonnet · read 2 chunks · $0.036"
 
+    def test_a_cost_that_rounds_to_zero_shows_as_below_a_tenth_of_a_cent(self) -> None:
+        from ish.application.answer import Answer
+        from ish.interfaces.format import answer_footer
+
+        chunk = Chunk(Path("/r/a.md"), "", "section", "markdown", "A", 1, 2)
+        answer = Answer(
+            parts=(), covered=True, sources=(chunk,), seconds=0.5, cost_usd=0.0004
+        )
+        assert answer_footer(answer) == "0.5 s · read 1 chunk · < $0.001"
+
     def test_it_leaves_out_what_the_answer_does_not_name(self) -> None:
         from ish.application.answer import Answer
         from ish.interfaces.format import answer_footer

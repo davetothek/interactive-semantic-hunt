@@ -20,6 +20,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - A file that a git server keeps in Git LFS reads as its object when its
   pointer has CRLF line endings or the older `hawser` spec line. Before,
   such a file read as the text of the pointer.
+- The footer and the `Follow up:` line of `ish ask` fit a narrow terminal.
+  The footer drops the model name before it loses the cost, and the
+  `Follow up:` line stops at the edge. A cost below $0.0005 shows as
+  `< $0.001`, not `$0.000`.
 - The terms of an answer no longer hold text that crosses a closing
   parenthesis or a comma. A register cell such as `Disabled (OFF), 1d:
   Enabled (ON)` gave the term `ON: OFF), 1d: Enabled`. Now `ON` has no

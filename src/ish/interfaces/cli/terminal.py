@@ -146,6 +146,9 @@ _CUT = "…"
 # The tip after the footer, which goes first when the footer is too wide.
 _TIP = "  --timing for the table"
 
+# A part of the footer that is no model name: the chunks read, or the cost.
+_FACT = re.compile(r"read \d+ chunks?$|(?:< )?\$|\d+ pinned")
+
 # The word for several sources of one type in one file.
 _PLURALS = {"code": "definitions", "doc": "sections", "test": "tests"}
 
@@ -247,11 +250,25 @@ def compact(
 def fitted_footer(line: str, width: int) -> str:
     """Return the footer *line* with its tip in *width* cells, at most ``WIDTH``.
 
-    Leave the tip out first, and then cut the line at the edge.
+    Leave the tip out first, and then the model name when that makes the
+    line fit. Cut the line at the edge last.
     """
     width = min(width, WIDTH)
     if cell_width(line + _TIP) <= width:
         return line + _TIP
+    if cell_width(line) <= width:
+        return line
+    parts = line.split(" · ")
+    if len(parts) > 2 and not _FACT.match(parts[1]):
+        del parts[1]
+        if cell_width(" · ".join(parts)) <= width:
+            return " · ".join(parts)
+    return fitted_line(line, width)
+
+
+def fitted_line(line: str, width: int) -> str:
+    """Return *line* cut at the edge of *width* cells, at most ``WIDTH``."""
+    width = min(width, WIDTH)
     if cell_width(line) <= width:
         return line
     return _first_cells(line, width - 1) + _CUT

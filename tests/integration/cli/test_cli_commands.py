@@ -524,6 +524,22 @@ class TestAnAskGoesOnAsAChat:
         err = capsys.readouterr().err
         assert err.endswith("\nFollow up: ish chat --continue docs\n")
 
+    def test_the_follow_up_line_fits_a_narrow_terminal(
+        self, project: Path, monkeypatch, capsys
+    ) -> None:
+        import os
+        import sys
+
+        _model(monkeypatch, FakeModel())
+        monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
+        monkeypatch.setattr(
+            "shutil.get_terminal_size", lambda *_: os.terminal_size((20, 24))
+        )
+        argv = ["ask", QUESTION, "--cache-dir", str(project / "idx")]
+        assert main([*argv, "--color", "never"]) == 0
+        last = capsys.readouterr().err.rstrip("\n").split("\n")[-1]
+        assert last == "Follow up: ish chat…"
+
     def test_the_follow_up_line_names_the_config_file_of_the_line(
         self, project: Path, monkeypatch, capsys
     ) -> None:

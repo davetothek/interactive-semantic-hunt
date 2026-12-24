@@ -742,6 +742,13 @@ class TestFittedFooter:
     def test_the_tip_goes_first(self) -> None:
         assert term.fitted_footer(self.LINE, 60) == self.LINE
 
+    def test_the_model_goes_before_the_cost(self) -> None:
+        assert term.fitted_footer(self.LINE, 40) == ("12.9 s · read 9 chunks · $0.036")
+
+    def test_a_line_with_no_model_keeps_its_facts(self) -> None:
+        line = "12.9 s · read 9 chunks · $0.036 · 2 pinned not read"
+        assert term.fitted_footer(line, 30) == line[:29] + "…"
+
     def test_the_line_is_cut_at_the_edge(self) -> None:
         assert term.fitted_footer(self.LINE, 20) == self.LINE[:19] + "…"
 
