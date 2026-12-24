@@ -1227,6 +1227,48 @@ class TestKeys:
 
         simulate(session, test, tmp_path)
 
+    def test_alt_enter_in_search_asks_the_query_in_chat(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        session.answer = citing(chunk("alpha"))
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.search_view
+            view.words = ["lang:python"]
+            view.query.set_value("what resets?")
+            user.find(marker="query").trigger("keydown.alt.enter")
+            for _ in range(100):
+                if window.chat_view.turns:
+                    break
+                await asyncio.sleep(0.02)
+            assert window.tabs.value == "chat"
+            assert session.asked == ["lang:python what resets?"]
+            assert view.home.queries[0] == "lang:python what resets?"
+
+        simulate(session, test, tmp_path)
+
+    def test_alt_enter_with_no_query_asks_nothing(self, tmp_path: Path) -> None:
+        session = FakeSession()
+
+        async def test(user: User, window: app.Window) -> None:
+            user.find(marker="query").trigger("keydown.alt.enter")
+            await asyncio.sleep(0.05)
+            assert window.tabs.value == "search"
+            assert session.asked == []
+
+        simulate(session, test, tmp_path)
+
+    def test_enter_with_alt_does_not_open_the_result(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            view = window.search_view
+            opened: list[bool] = []
+            view.open_selected = lambda: opened.append(True)  # type: ignore[method-assign]
+            user.find(marker="query").trigger("keydown.enter", {"altKey": True})
+            assert opened == []
+            user.find(marker="query").trigger("keydown.enter", {"altKey": False})
+            assert opened == [True]
+
+        simulate(FakeSession(), test, tmp_path)
+
     def test_ctrl_n_starts_a_new_chat_in_chat_alone(self, tmp_path: Path) -> None:
         session = FakeSession()
         session.answer = citing(chunk("alpha"))

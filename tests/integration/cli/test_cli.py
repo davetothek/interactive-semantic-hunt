@@ -496,6 +496,31 @@ class TestAPathWithAControlCharacter:
         name = self.SHOWN if terminal else self.NAME
         assert capsys.readouterr().out == f"{name}:1\n"
 
+    def test_a_picker_that_asks_starts_the_chat_with_the_query(
+        self, tree: Path, monkeypatch, capsys
+    ) -> None:
+        from unittest.mock import MagicMock
+
+        from ish.interfaces.tui.app import AskThis
+
+        app = MagicMock()
+        app.return_value.run.return_value = AskThis("lang:python what resets?")
+        app.return_value.theme_failure = ""
+        monkeypatch.setattr("ish.interfaces.tui.app.IshApp", app)
+        monkeypatch.setattr("ish.interfaces.cli.main._sync_terminal_size", lambda: None)
+        monkeypatch.setattr("sys.stdout.isatty", lambda: True)
+        started: list[tuple[str, bool]] = []
+
+        def chat(args, question: str = "") -> int:
+            started.append((question, bool(args.path)))
+            return 0
+
+        monkeypatch.setattr("ish.interfaces.cli.main._run_chat", chat)
+        assert main(["", str(tree), "-i"]) == 0
+        assert started == [("lang:python what resets?", True)]
+        assert app.call_args.kwargs["asks"] is True
+        assert capsys.readouterr().out == ""
+
 
 class TestRefreshReportsProgress:
     """Verify a refresh of several trees names each one.

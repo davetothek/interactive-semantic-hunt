@@ -27,6 +27,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   under every keymap. The picker copies the highlighted result, and the chat
   copies the marked source. `yy` of the vim keymap still works. In the
   window, F1 shows the keys of Search and Chat, and `y` still copies the path.
+- `alt+enter` asks about what a search found. In the picker, it ends the
+  picker and opens the chat of the terminal, which sends the query with its
+  filters as the first question. With no language model set, the picker says
+  what to set and stays. In Search of the window, `alt+Enter` goes to Chat
+  and sends the query. An empty query asks nothing.
 
 ### Changed
 

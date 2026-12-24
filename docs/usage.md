@@ -1063,6 +1063,7 @@ groups the results by file. A resize lays the picker out again.
 | `enter` | open the highlighted result in this terminal: the `editor` setting, or `$VISUAL` or `$EDITOR` at its line. A PDF, Word, PowerPoint, or Excel file opens in its own program. The picker comes back with its query and its list. When output is not a terminal, enter ends the picker and prints `path:line` |
 | `tab` | finish a filter word |
 | `ctrl+y` | copy `path:line` of the highlighted result, in every keymap |
+| `alt+enter` | end the picker and ask about the query. The chat of the terminal opens in the same process and sends the query, with its filters, as its first question. With no language model set, the picker says what to set and stays. When output is not a terminal, it says so and stays |
 | `ctrl+g` | group the results by file, or list them flat |
 | `alt+p` | hide the preview, so that the list gets every row, or show it again |
 | `ctrl+t` | step to the next theme |
@@ -1499,7 +1500,7 @@ open, copy, or mark one of its results.
 
 The keys work as in the picker. A letter goes to the query while the
 query has the focus. The bar at the right of the status line shows the
-first keys, and `?` shows them all:
+first keys, and `?` or `F1` shows them all:
 
 | Key | What it does |
 |---|---|
@@ -1509,11 +1510,12 @@ first keys, and `?` shows them all:
 | Enter, `o` | Open the marked result in the editor. Enter does it in the query too. |
 | `v` | Read the whole file of the marked result in the window. |
 | `y` | Copy the path and line of the marked result. |
+| `alt+Enter` | Ask about the query. Chat opens and sends the query, with its filters, as the first question. An empty query asks nothing. |
 | `alt+p` | Show or hide the preview, as in the picker. |
 | `ctrl+k` | Open the [command palette](#the-command-palette). On macOS, `cmd+k`. |
 | Tab, Shift+Tab | Go to the next or the last control. In the query, Tab finishes a filter word whose key you wrote, such as `type:co`, when there is something to finish. |
 | Esc | Leave the query. |
-| `?` | Show every key. A key moves nothing while a dialog is open. |
+| `?`, `F1` | Show every key. A key moves nothing while a dialog is open. |
 
 ### Chat in the window
 

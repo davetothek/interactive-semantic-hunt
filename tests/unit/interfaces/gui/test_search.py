@@ -515,11 +515,30 @@ class TestKeys:
 
         simulate(FakeSession(), test, tmp_path)
 
+    def test_alt_enter_outside_the_query_asks_too(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            asked: list[str] = []
+
+            async def ask_in_chat(question: str) -> None:
+                asked.append(question)
+
+            window.ask_in_chat = ask_in_chat  # type: ignore[method-assign]
+            window.search_view.query.set_value("what resets?")
+            press(user, "Enter", alt=True)
+            for _ in range(100):
+                if asked:
+                    break
+                await asyncio.sleep(0.02)
+            assert asked == ["what resets?"]
+
+        simulate(FakeSession(), test, tmp_path)
+
     def test_the_shared_keys_come_first_in_the_order_of_the_vocabulary(self) -> None:
-        shown = [what for _caps, what in search.KEYS[:4]]
-        assert shown == ["open", "copy", "complete", "keys"]
+        shown = [what for _caps, what in search.KEYS[:5]]
+        assert shown == ["open", "copy", "ask", "complete", "keys"]
         assert search.KEYS[0][0] == ("Enter",)
-        assert search.KEYS[3][0] == ("F1", "?")
+        assert search.KEYS[2][0] == ("alt+Enter",)
+        assert search.KEYS[4][0] == ("F1", "?")
 
     def test_f1_shows_the_keys_outside_and_inside_the_query(
         self, tmp_path: Path

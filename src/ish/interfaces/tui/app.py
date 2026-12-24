@@ -5,6 +5,7 @@ import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -24,7 +25,7 @@ from ish.application.progress import Progress
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 from ish.interfaces import updates
-from ish.interfaces.conversation import model_failed
+from ish.interfaces.conversation import model_failed, no_model
 from ish.interfaces.editor import Started, start
 from ish.interfaces.format import display_path, format_selection, lexer_of, symbol_of
 from ish.interfaces.plain import plain, plain_line
@@ -89,8 +90,19 @@ PICKER_VIM_KEYS = (
 )
 
 
-class IshApp(Framed[Match | None]):
-    """Textual application for interactive semantic search."""
+@dataclass(frozen=True, slots=True)
+class AskThis:
+    """The result of a picker that ends to ask: the query of the search."""
+
+    query: str
+
+
+class IshApp(Framed[Match | AskThis | None]):
+    """Textual application for interactive semantic search.
+
+    The picker ends with the chosen ``Match``, with ``AskThis`` when the
+    person asks about the query, or with nothing.
+    """
 
     CSS = (
         FRAME_CSS
@@ -160,6 +172,8 @@ class IshApp(Framed[Match | None]):
         # binds it to moving focus, and the query field never gives up
         # focus, so the binding takes priority and the key means this.
         Binding("tab", "complete", "Complete", priority=True),
+        # Priority, so the key asks in the normal mode and from the field.
+        Binding("alt+enter", "ask", "Ask", priority=True),
     ]
 
     def __init__(
@@ -173,6 +187,7 @@ class IshApp(Framed[Match | None]):
         find_update: Callable[[], Any] | None = None,
         config: str | Path | None = None,
         opens: bool = False,
+        asks: bool = False,
         environ: Mapping[str, str] | None = None,
         run: Run = programs.run,
         leave: Callable[[], AbstractContextManager[Any]] | None = None,
@@ -186,7 +201,10 @@ class IshApp(Framed[Match | None]):
         read in place of the files of the tree. With *opens*, enter opens
         the highlighted result as ``editor.launch`` says, and the picker
         stays. Without it, enter ends the picker with the result.
-        *environ*, *run*, *leave*, and *open_default* are as for the chat.
+        With *asks*, alt+enter ends the picker with ``AskThis``, and the
+        caller starts the chat. Without it, alt+enter says why it does
+        nothing. *environ*, *run*, *leave*, and *open_default* are as for
+        the chat.
         """
         super().__init__(
             session.settings,
@@ -199,6 +217,7 @@ class IshApp(Framed[Match | None]):
             open_default=open_default,
         )
         self._opens = opens
+        self._asks = asks
         # One thread reads where a source opens, so a read from a server
         # never holds back a search.
         self._opener = DaemonWorker("ish-open")
@@ -459,11 +478,13 @@ class IshApp(Framed[Match | None]):
             return {
                 Shared.OPEN: "o",
                 Shared.COPY: "yy",
+                Shared.ASK: "alt+enter",
                 Shared.KEYS: "?",
             }
         return {
             Shared.OPEN: "enter",
             Shared.COPY: "ctrl+y",
+            Shared.ASK: "alt+enter",
             Shared.COMPLETE: "tab",
             Shared.KEYS: "f1, ctrl+/",
         }
@@ -925,6 +946,26 @@ class IshApp(Framed[Match | None]):
     def action_open(self) -> None:
         """Choose the highlighted result."""
         self._choose(self._highlighted_result())
+
+    def action_ask(self) -> None:
+        """End the picker to ask about the query, when a chat can answer it.
+
+        Say why instead, and stay, for an empty query, an output that is
+        no terminal, or a language model that is not set.
+        """
+        query = self.query_one(Input).value.strip()
+        if not query:
+            self.notify("Type a query first. Alt+enter asks about it.")
+            return
+        if not self._asks:
+            self.notify("The chat needs a terminal. Run ish chat there.")
+            return
+        try:
+            self.session.prepare()
+        except Exception as exc:
+            self.notify(no_model(plain(str(exc))), severity="warning", markup=False)
+            return
+        self.exit(AskThis(query))
 
     def action_copy_place(self) -> None:
         """Copy the path and the first line of the highlighted result."""

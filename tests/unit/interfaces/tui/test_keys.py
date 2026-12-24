@@ -17,7 +17,7 @@ from textual.containers import VerticalScroll
 from textual.widgets import Input, OptionList, SelectionList, Static
 
 from ish.domain.chunk import Chunk
-from ish.interfaces.tui.app import IshApp, ResultList
+from ish.interfaces.tui.app import AskThis, IshApp, ResultList
 from ish.interfaces.tui.chat import QUIT_KEY_SECONDS, ChatApp
 from ish.interfaces.tui.source import Source
 from ish.settings import Settings
@@ -85,7 +85,9 @@ class TestTheVimKeysOfThePicker:
                 assert not app._exit
                 assert prompt_of(app) == "❮"
                 assert "-- NORMAL --" in status_text(app)
-                assert keys_text(app).startswith("o open  yy copy  ? keys  j/k move")
+                assert keys_text(app).startswith(
+                    "o open  yy copy  alt+enter ask  ? keys  j/k move"
+                )
                 assert app.query_one(Input).has_focus
 
         run(body())
@@ -1390,10 +1392,14 @@ class TestTheSharedKeys:
                 return insert, keys_text(app)
 
         standard, _ = run(body(IshApp(FakeSession(), Path("."))))
-        assert standard.startswith("enter open  ^y copy  tab complete  f1 ^/ keys  ^g ")
+        assert standard.startswith(
+            "enter open  ^y copy  alt+enter ask  tab complete  f1 ^/ keys  ^g "
+        )
         insert, normal = run(body(vim_picker()))
-        assert insert.startswith("enter open  ^y copy  tab complete  f1 ^/ keys")
-        assert normal.startswith("o open  yy copy  ? keys  j/k move")
+        assert insert.startswith(
+            "enter open  ^y copy  alt+enter ask  tab complete  f1 ^/ keys"
+        )
+        assert normal.startswith("o open  yy copy  alt+enter ask  ? keys  j/k move")
 
     def test_f1_of_the_picker_lists_the_shared_keys_first(self) -> None:
         async def body(app: IshApp):
@@ -1404,14 +1410,21 @@ class TestTheSharedKeys:
                 text = str(app.screen.query_one("#key-list", Static).content)
                 return [line.split("  ")[0].strip() for line in text.splitlines()]
 
-        assert run(body(IshApp(FakeSession(), Path("."))))[:4] == [
+        assert run(body(IshApp(FakeSession(), Path("."))))[:5] == [
             "enter",
             "ctrl+y",
+            "alt+enter",
             "tab",
             "f1, ctrl+/",
         ]
         vim = run(body(vim_picker()))
-        assert vim[:4] == ["enter, o", "ctrl+y, yy", "tab", "f1, ctrl+/, ?"]
+        assert vim[:5] == [
+            "enter, o",
+            "ctrl+y, yy",
+            "alt+enter",
+            "tab",
+            "f1, ctrl+/, ?",
+        ]
 
     def test_ctrl_y_copies_the_place_of_the_marked_source_in_the_chat(self) -> None:
         async def body(app: ChatApp, *, normal_mode: bool):
@@ -1459,3 +1472,113 @@ class TestTheSharedKeys:
         assert insert.startswith("^o open  ^y copy  enter ask  f1 ^/ keys  ^s sources")
         _, normal = run(body(ChatApp(vim_session())))
         assert normal.startswith("o open  ^y copy  enter ask  ? keys  j/k scroll")
+
+
+class TestAskFromTheSearch:
+    """Alt+enter ends the picker with the query, for the chat to ask."""
+
+    def picker(self, **given) -> tuple[IshApp, FakeSession]:
+        settings = given.pop("settings", Settings())
+        session = FakeSession(settings=settings)
+        return IshApp(session, Path("."), asks=given.pop("asks", True)), session
+
+    def test_alt_enter_ends_the_picker_with_the_query_and_its_filters(self) -> None:
+        app, _session = self.picker()
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                app.query_one(Input).value = "lang:python what resets?"
+                await pilot.press("alt+enter")
+                await pilot.pause()
+
+        run(body())
+        assert app.return_value == AskThis("lang:python what resets?")
+
+    def test_alt_enter_asks_from_the_normal_mode_too(self) -> None:
+        session = FakeSession(settings=VIM)
+        app = IshApp(session, Path("."), asks=True)
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                app.query_one(Input).value = "what resets?"
+                await pilot.press("escape")
+                await pilot.press("alt+enter")
+                await pilot.pause()
+
+        run(body())
+        assert app.return_value == AskThis("what resets?")
+
+    def test_an_empty_query_asks_nothing(self) -> None:
+        app, _session = self.picker()
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                await pilot.press("alt+enter")
+                await pilot.pause()
+                return notices(app), app._exit
+
+        said, ended = run(body())
+        assert "Type a query first. Alt+enter asks about it." in said
+        assert not ended
+
+    def test_a_picker_with_no_terminal_output_says_it_cannot_ask(self) -> None:
+        app, _session = self.picker(asks=False)
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                app.query_one(Input).value = "what resets?"
+                await pilot.press("alt+enter")
+                await pilot.pause()
+                return notices(app), app._exit
+
+        said, ended = run(body())
+        assert "The chat needs a terminal. Run ish chat there." in said
+        assert not ended
+
+    def test_with_no_language_model_the_picker_says_what_to_set_and_stays(self) -> None:
+        app, session = self.picker()
+        session.no_model = True
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                app.query_one(Input).value = "what resets?"
+                await pilot.press("alt+enter")
+                await pilot.pause()
+                return notices(app), app._exit
+
+        said, ended = run(body())
+        (text,) = said
+        assert text.startswith("No language model is set.")
+        assert "`language_model` and `allowed_language_models`" in text
+        assert not ended
+
+    def test_the_bars_and_the_lists_name_alt_enter_after_the_copy(self) -> None:
+        async def body(app):
+            async with app.run_test(size=(120, 24)) as pilot:
+                await _ready(app, pilot)
+                bar = keys_text(app)
+                await pilot.press("f1")
+                await pilot.pause()
+                listed = str(app.screen.query_one("#key-list", Static).content)
+                return bar, listed
+
+        bar, listed = run(body(IshApp(FakeSession(), Path("."))))
+        assert "^y copy  alt+enter ask  tab complete" in bar
+        assert "alt+enter" in listed
+
+    def test_the_chat_asks_the_question_it_is_given_when_it_opens(self) -> None:
+        session = Session()
+
+        async def body():
+            app = ChatApp(session, question="lang:python what resets?")
+            async with app.run_test(size=(80, 30)) as pilot:
+                await _until(lambda: bool(session.asked))
+                await pilot.pause()
+                return list(session.asked)
+
+        assert [q for q, _brief in run(body())] == ["lang:python what resets?"]

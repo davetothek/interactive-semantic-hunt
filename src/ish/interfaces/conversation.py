@@ -114,6 +114,14 @@ def model_failed(error: object) -> str:
     return plain_line(f"Could not load the model: {error}")
 
 
+def no_model(failure: str) -> str:
+    """Return *failure*, why no language model answers, with what to set."""
+    return (
+        f"{failure}\n\nName a language model: `language_model` and "
+        "`allowed_language_models` in the config file of the user."
+    )
+
+
 # The lists of values that a front end offers for the argument of a
 # command, by name.
 MODELS, TYPES, LABELS = "models", "types", "labels"

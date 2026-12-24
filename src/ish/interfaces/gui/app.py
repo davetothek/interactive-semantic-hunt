@@ -1482,6 +1482,16 @@ class Window:
         """Show or hide the side panel of Chat that option *name* keeps."""
         self.chat_view.show_panel(name, shown)
 
+    async def ask_in_chat(self, question: str) -> None:
+        """Show Chat, and ask *question* there, as if the person typed it.
+
+        A reply that runs already keeps the question in the field.
+        """
+        self.tabs.set_value("chat")
+        view = self.chat_view
+        view.question.set_value(question)
+        await view.ask()
+
 
 def close_windows(children: Callable[[], list[Any]] | None = None) -> None:
     """Stop each process this one started, the window of pywebview among them."""

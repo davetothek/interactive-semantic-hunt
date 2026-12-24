@@ -521,7 +521,7 @@ def _run_tui(args: CliArgs) -> int:
     """
     from ish.interfaces import updates
     from ish.interfaces.cli.terminal import tui_theme
-    from ish.interfaces.tui.app import IshApp
+    from ish.interfaces.tui.app import AskThis, IshApp
 
     _sync_terminal_size()
     with Ish(args.path, settings=args.settings) as ish:
@@ -535,10 +535,15 @@ def _run_tui(args: CliArgs) -> int:
             config=args.overrides.get(CONFIG_OPTION),
             # A terminal opens the result here. A pipe gets the selection.
             opens=sys.stdout.isatty(),
+            asks=sys.stdout.isatty(),
         )
         selected = app.run()
     if app.theme_failure:
         hint(args.settings, app.theme_failure)
+
+    if isinstance(selected, AskThis):
+        # The chat takes the query, with its filters, as its first question.
+        return _run_chat(args, question=selected.query)
 
     if selected:
         chunk, _score = selected
@@ -578,8 +583,11 @@ def _run_index(args: CliArgs) -> int:
     return 0
 
 
-def _run_chat(args: CliArgs) -> int:
+def _run_chat(args: CliArgs, question: str = "") -> int:
     """Chat about the files of the path, until the person ends it.
+
+    The window asks *question* when it opens. The picker passes the query
+    of a search that way.
 
     Start at once on what the index holds, and refresh the index on a
     thread, as the picker does. After an upgrade that reads every file
@@ -619,6 +627,7 @@ def _run_chat(args: CliArgs) -> int:
             tree=args.path,
             config=args.overrides.get(CONFIG_OPTION),
             refresher=Refresher(ish) if state == 0 else None,
+            question=question,
         )
         return ended or state
 

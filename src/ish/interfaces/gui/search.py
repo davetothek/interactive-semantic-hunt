@@ -121,6 +121,7 @@ FACET_LABELS = {"code": "Code", "test": "Tests", "doc": "Docs", "config": "Confi
 SHARED_CAPS = {
     Shared.OPEN: ("Enter",),
     Shared.COPY: ("y",),
+    Shared.ASK: ("alt+Enter",),
     Shared.COMPLETE: ("Tab",),
     Shared.KEYS: ("F1", "?"),
 }
@@ -136,7 +137,7 @@ KEYS: tuple[tuple[tuple[str, ...], str], ...] = (
     (("v",), "read the file in the window"),
     (("Esc",), "leave the query"),
 )
-BAR_KEYS = 6
+BAR_KEYS = 7
 
 # A key outside a field that the page takes from the browser: ``/``
 # opens no find bar while the Search view shows. Tab keeps moving the
@@ -351,7 +352,10 @@ class SearchView:
         self.query.on("keydown.up", lambda: self.move(-1))
         self.query.on("keydown.ctrl.n.prevent", lambda: self.move(1))
         self.query.on("keydown.ctrl.p.prevent", lambda: self.move(-1))
-        self.query.on("keydown.enter", self.open_selected)
+        # Alt and Enter ask. The plain Enter listener sees that key too,
+        # and leaves it to the listener of the ask.
+        self.query.on("keydown.enter", self._enter, args=["altKey"])
+        self.query.on("keydown.alt.enter", self.ask_query)
         self.query.on("keydown.f1.prevent", self.show_keys)
         self.query.on("keydown.esc", lambda: self.query.run_method("blur"))
         self.query.on("keydown", self._query_key, js_handler=QUERY_KEYS_SCRIPT)
@@ -966,6 +970,23 @@ class SearchView:
             self.keep_query()
             self.home.open_in_editor(self.results[self.selected].chunk)
 
+    def _enter(self, event: GenericEventArguments) -> None:
+        """Open the marked result on Enter, unless Alt holds it for the ask."""
+        if not (event.args or {}).get("altKey"):
+            self.open_selected()
+
+    async def ask_query(self) -> None:
+        """Take the query, with its filters, to Chat as the first question.
+
+        An empty query asks nothing.
+        """
+        query = self.query_text(self.query.value or "")
+        if not query:
+            ui.notify("Type a query first. Alt+Enter asks about it.")
+            return
+        self.keep_query()
+        await self.home.ask_in_chat(query)
+
     def copy_path(self) -> None:
         """Copy the marked result as ``path:line``, the way an editor reads it."""
         if 0 <= self.selected < len(self.results):
@@ -1006,6 +1027,9 @@ class SearchView:
             return
         if name == "F1":
             self.show_keys()
+            return
+        if name == "Enter" and event.modifiers.alt:
+            background_tasks.create(self.ask_query())
             return
         if ctrl or event.modifiers.alt or event.modifiers.meta:
             return

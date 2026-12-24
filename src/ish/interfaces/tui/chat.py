@@ -98,6 +98,7 @@ from ish.interfaces.conversation import (
     kept_chunk,
     kept_opening,
     model_failed,
+    no_model,
     picked,
     read_kept,
     refresh_failed,
@@ -248,10 +249,7 @@ def failed_text(exc: Exception) -> str:
     """Return the Markdown a reply shows when its answer fails with *exc*."""
     failure = plain(str(exc))
     if isinstance(exc, LanguageModelError):
-        return (
-            f"{failure}\n\nName a language model: `language_model` and "
-            "`allowed_language_models` in the config file of the user."
-        )
+        return no_model(failure)
     if isinstance(exc, LookupError):
         return failure
     text = f"The question failed: {failure}"
@@ -443,9 +441,13 @@ class ChatApp(Framed[None]):
         tree: Path | None = None,
         config: str | Path | None = None,
         refresher: "Refresher | None" = None,
+        question: str = "",
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         """Chat about the files of *session*.
+
+        *question* is asked as soon as the window opens. The picker
+        passes the query of a search that way.
 
         *tree* is the path the settings of the chat were loaded from, and
         *config* the config file the command line named. The chat keeps
@@ -471,6 +473,7 @@ class ChatApp(Framed[None]):
         # The kept chat that the window goes on with when it opens, and
         # what the window says when it opens.
         self._resumed = resumed
+        self._question = question
         self._notice = notice
         self.session = session
         # The filters that stay as given, such as lang. A type, a label,
@@ -608,6 +611,10 @@ class ChatApp(Framed[None]):
             )
         if self._resumed is not None:
             await self.go_on(self._resumed)
+        if self._question:
+            field = self.query_one("#question", Input)
+            field.value = self._question
+            await field.action_submit()
         if self._notice:
             self.notify(self._notice, markup=False)
 

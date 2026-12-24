@@ -1181,6 +1181,21 @@ class TestContinue:
         assert chat.run(session, Settings(), full=False, terminal=True, go_on=True) == 0
         assert given[0].name == ASKED
 
+    def test_the_window_gets_the_question_that_the_picker_asked(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        from ish.interfaces.cli import chat
+
+        session = TestKeptChats.kept(tmp_path)
+        given: list = []
+        monkeypatch.setattr(
+            chat, "in_a_window", lambda s, **kw: given.append(kw["question"]) or 0
+        )
+        chat.run(
+            session, Settings(), full=False, terminal=True, question="lang:c reset?"
+        )
+        assert given == ["lang:c reset?"]
+
     def test_chats_lists_a_kept_ask_and_resume_reaches_it(
         self, tmp_path, capsys
     ) -> None:

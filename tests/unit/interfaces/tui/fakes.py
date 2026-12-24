@@ -89,6 +89,11 @@ class FakeSession:
         self.files = Files()
         self.missing: str | None = None
         self.beside = False
+        self.no_model = False
+
+    def prepare(self, brief: bool = False) -> None:
+        if self.no_model:
+            raise LanguageModelError("No language model is set.")
 
     def refresh_pending(self):
         return nullcontext()

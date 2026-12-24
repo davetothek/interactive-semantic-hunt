@@ -210,6 +210,10 @@ class Home(Protocol):
         """Show or hide the side panel of Chat that option *name* keeps."""
         ...
 
+    async def ask_in_chat(self, question: str) -> None:
+        """Show Chat, and ask *question* there, as if it was typed."""
+        ...
+
     def open_in_editor(self, chunk: Chunk) -> None:
         """Open *chunk* in the editor, or say why it cannot."""
         ...
