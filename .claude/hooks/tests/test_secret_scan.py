@@ -425,6 +425,51 @@ class TestConflictUnderWay:
         assert found is None
 
 
+class TestUnrelatedHistoriesUnderWay:
+    """A merge of unrelated histories is read like any other merge."""
+
+    @pytest.fixture
+    def merging(self, repo: Path) -> Path:
+        _ok(repo, "switch", "-q", "--orphan", "y")
+        for name in ("a.py", "legacy.md"):
+            (repo / name).unlink(missing_ok=True)
+        _stage(repo, "y.txt", "y\n")
+        _ok(repo, "commit", "-q", "-m", "Start y")
+        _ok(repo, "switch", "-q", "main")
+        _ok(repo, "merge", "-q", "--no-commit", "--allow-unrelated-histories", "y")
+        assert (repo / ".git" / "MERGE_HEAD").exists()
+        return repo
+
+    def test_a_hand_added_word_is_denied(self, merging: Path) -> None:
+        _stage(merging, "n.txt", f"{PRIVATE_WORD}\n")
+        found = _git(merging, "commit", "-q", "-m", "Merge y")
+        assert "to n.txt" in _denied(found, "pre-commit")
+
+    def test_the_lines_of_the_parents_are_allowed(self, merging: Path) -> None:
+        found = _git(merging, "commit", "-q", "-m", "Merge y")
+        assert found.returncode == 0, found.stderr
+
+    def test_an_ordinary_merge_gives_the_same_tree_with_the_option(
+        self, tmp_path: Path, repo: Path
+    ) -> None:
+        _ok(repo, "switch", "-q", "-c", "other")
+        _stage(repo, "d.txt", "d\n")
+        _ok(repo, "commit", "-q", "-m", "Add d")
+        _ok(repo, "switch", "-q", "main")
+        _stage(repo, "e.txt", "e\n")
+        _ok(repo, "commit", "-q", "-m", "Add e")
+        plain = _ok(repo, "merge-tree", "--write-tree", "HEAD", "other")
+        wide = _ok(
+            repo,
+            "merge-tree",
+            "--write-tree",
+            "--allow-unrelated-histories",
+            "HEAD",
+            "other",
+        )
+        assert plain == wide
+
+
 class TestMergeCommitInAPush:
     """The push scan reads the lines that a merge commit adds beyond its parents."""
 
@@ -494,6 +539,36 @@ class TestMergeCommitInAPush:
         assert found is not None
         assert found[0] != merge
         assert found[0] == _ok(repo, "rev-parse", "--short", "other").strip()
+
+    def test_the_name_of_a_file_that_a_merge_adds_is_found(self, repo: Path) -> None:
+        self._branches(repo)
+        base = _ok(repo, "rev-parse", "HEAD").strip()
+        _ok(repo, "merge", "-q", "--no-commit", "--no-ff", "other")
+        _stage(repo, f"{PRIVATE_WORD}.txt", "x\n")
+        _ok(repo, "commit", "-q", "--no-verify", "-m", "Merge other")
+        found = secret_scan.push_finding(str(repo), f"{base}..HEAD")
+        assert found is not None
+        assert found[0] == _ok(repo, "rev-parse", "--short", "HEAD").strip()
+        assert "in the name of a file" in found[1]
+
+    def test_a_clean_merge_lists_no_file_of_its_own(self, repo: Path) -> None:
+        base = self._clean_merge(repo, "public line")
+        assert secret_scan.push_finding(str(repo), f"{base}..HEAD") is None
+
+    def test_a_git_without_remerge_diff_still_reads_each_name(
+        self, repo: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _stage(repo, f"{PRIVATE_WORD}.txt", "x\n")
+        _ok(repo, "commit", "-q", "--no-verify", "-m", "Add a file")
+        real = secret_scan.git
+
+        def old(args, deadline, where=None):
+            return None if "--remerge-diff" in args else real(args, deadline, where)
+
+        monkeypatch.setattr(secret_scan, "git", old)
+        found = secret_scan.push_finding(str(repo), "HEAD~1..HEAD")
+        assert found is not None
+        assert "in the name of a file" in found[1]
 
     def test_a_git_without_remerge_diff_still_reads_each_commit(
         self, repo: Path, monkeypatch: pytest.MonkeyPatch

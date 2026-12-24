@@ -410,6 +410,7 @@ def merged_tree(git_dir: str, deadline: Deadline) -> str | None:
     if len(merged) != 1:
         return None
     command = ["git", "merge-tree", "--write-tree", "--no-messages"]
+    command.append("--allow-unrelated-histories")
     try:
         found = subprocess.run(
             [*command, "HEAD", merged[0]],
@@ -532,20 +533,19 @@ def push_finding(repository: str, span: str) -> tuple[str, str] | None:
     warn_if_list_unused("push scan")
     deadline = Deadline(SCAN_TIMEOUT)
     messages = git(["log", "-z", "--format=%h%n%B", span], deadline, repository)
-    names = git(
-        [
-            *_PLAIN_NAMES,
-            "log",
-            "-z",
-            "--no-renames",
-            "--name-only",
-            "--diff-filter=d",
-            "--format=@@commit %h",
-            span,
-        ],
-        deadline,
-        repository,
-    )
+    name_args = [
+        *_PLAIN_NAMES,
+        "log",
+        "-z",
+        "--no-renames",
+        "--name-only",
+        "--diff-filter=d",
+        "--format=@@commit %h",
+        span,
+    ]
+    names = git([*name_args, "--remerge-diff"], deadline, repository)
+    if names is None:
+        names = git(name_args, deadline, repository)
     # ``--remerge-diff`` shows a merge commit as the lines it adds beyond
     # the automatic merge of its parents, which is what a person typed to
     # resolve a conflict. A git older than 2.36 reads each merge as empty.
