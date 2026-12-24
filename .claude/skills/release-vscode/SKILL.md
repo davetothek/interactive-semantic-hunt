@@ -117,7 +117,7 @@ cancelled with no step run had no runner. Run it again with
 `gh run rerun <run-id> --failed`, and wait for it. Report a check that
 ran and failed, with its log. Do not merge.
 
-`platforms (macos-15)` is the one exception while issue #397 is open. Do
+`platforms (macos-15)` is the one exception while issue #34 is open. Do
 not wait for it, and do not rerun it. Merge when each other check reads
 `pass` or `skipping`. When a step of that job ran and failed, name the
 failure in your report to the user.
