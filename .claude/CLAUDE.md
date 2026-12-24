@@ -29,7 +29,8 @@ tag push other than one merged release, a push whose new commits add a
 secret or a word of `~/.config/ish/private-words`, a commit that skips the
 git hooks below, `git checkout -- <path>`, `git restore <path>`,
 `git reset --hard`, `git stash drop`, `git clean -f`, and a `gh api` write
-to the refs, a merge, or a branch protection. It asks before
+to the refs, a merge, or a branch protection, and a `gh repo edit`,
+`gh repo create`, or `gh api` call that makes a repository public. It asks before
 `--force-with-lease`. It reads the plain form of each command. It is not a
 sandbox, and a command that tries to get past it can.
 `poe hooks` tests the hooks. The git hooks below scan each commit, and the
@@ -52,6 +53,15 @@ that ends with a full stop, and a line that credits an assistant. The push scan 
 `.claude/hooks/secret_scan.py`. `guard_git` judges the hooks only in a
 clone whose top holds `.githooks/pre-commit`, so another repository
 keeps its own hooks.
+
+`commit-msg` and the push scan also read the name and the email address of
+the author and the committer, against the private list alone. When the
+private list is missing, cannot be read, or holds a line that does not
+compile, each scan writes one warning line to stderr and goes on. The line
+names the path and the number of the line, never its text. `poe scan-all`
+reads all that `HEAD`, `origin`, and the tags reach, and `--github` adds
+the issues, pull requests, comments, and releases. It exits 2 when the
+list is not in use. `/release` runs it before the release commit.
 
 ## The five interfaces
 
@@ -284,6 +294,7 @@ types, `pytest-cov` holds the suite at 100 %, and `poethepoet` names the tasks.
 | `poe nvim` | the tests of the Neovim client, in `nvim --headless --clean`. It needs `nvim` on PATH, and the `nvim` job of CI runs it |
 | `poe check` | lint → typecheck → test → hooks |
 | `poe scan-text FILE` | the secret and private-word scan of a pull request, issue, or comment text |
+| `poe scan-all [--github]` | the same scan over the history, the tags, and with `--github` the text on GitHub |
 | `poe release [X.Y.Z]` | the version bump on its own branch. `--next` prints the version the changelog asks for |
 | `poe release-vscode [X.Y.Z]` | the version bump of the VS Code extension on its own branch |
 

@@ -19,7 +19,7 @@ from ish.adapters.file_source.git import _limits as limits
 from ish.adapters.file_source.git import source as source_module
 from ish.adapters.file_source.git._pack import GitObject, object_id
 from ish.adapters.file_source.git._protocol import pkt
-from ish.adapters.file_source.git._transport import AGENT, HttpGit
+from ish.adapters.file_source.git._transport import AGENT, Answered, HttpGit
 from ish.application.ports.file_source import FileSource, FileSourceError
 from ish.domain.stamp import FileStamp
 from tests.unit.adapters.file_source.git.local_server import LocalServer, Repository
@@ -1916,3 +1916,72 @@ class TestAReadWaitsForThePrefetch:
         assert len(server.fetches) == 1
         assert made.read("b.md") == b"# B\n"
         assert len(server.fetches) == 1
+
+
+class TestAServerWithNoLfsIsRemembered:
+    """A batch request that a server answers with 404, 422, or 501 stops all later ones.
+
+    A server with no Git LFS made one failing batch request for each fetch,
+    and one warning for each fetch, on each refresh.
+    """
+
+    @staticmethod
+    def refused(status: int, sent: list[tuple[str, bytes | None]]):
+        def send(url: str, body: bytes | None, headers, limit) -> bytes:
+            sent.append((url, body))
+            raise Answered(f"{url} answered {status} No", status)
+
+        return send
+
+    @pytest.mark.parametrize("status", [404, 422, 501])
+    def test_the_source_asks_once_and_warns_once_for_each_run(
+        self, kept, caplog, status: int
+    ) -> None:
+        sent: list[tuple[str, bytes | None]] = []
+        made = GitSource(
+            URL, request=LocalServer(kept), send=self.refused(status, sent)
+        )
+        made.listing()
+        reason = f"{BATCH_URL} answered {status} No"
+        with caplog.at_level(logging.WARNING, logger=source_module.__name__):
+            for name in ("deck.pptx", "sheet.xlsx"):
+                with pytest.raises(FileSourceError) as caught:
+                    made.read(name)
+                assert str(caught.value) == (
+                    f"{URL} keeps {name} in Git LFS, and ish cannot read it: {reason}"
+                )
+            assert [url for url, _body in sent] == [BATCH_URL]
+            made.prepare(["deck.pptx", "sheet.xlsx"])
+            with pytest.raises(FileSourceError):
+                made.read("deck.pptx")
+        assert [url for url, _body in sent] == [BATCH_URL]
+        warned = [r.getMessage() for r in caplog.records if r.levelno == 30]
+        line = f"file(s) of {URL} are in Git LFS and ish cannot read them: {reason}"
+        assert [text.split(" ", 1)[1] for text in warned] == [line, line]
+
+    def test_another_status_of_the_batch_request_is_asked_again(self, kept) -> None:
+        sent: list[tuple[str, bytes | None]] = []
+        made = GitSource(URL, request=LocalServer(kept), send=self.refused(500, sent))
+        made.listing()
+        for name in ("deck.pptx", "sheet.xlsx"):
+            with pytest.raises(FileSourceError):
+                made.read(name)
+        assert len(sent) == 2
+
+    def test_a_404_for_one_object_does_not_end_the_batch_requests(self, kept) -> None:
+        sent: list[tuple[str, bytes | None]] = []
+        lfs = LfsServer({hashlib.sha256(SLIDES).hexdigest(): SLIDES})
+
+        def send(url: str, body: bytes | None, headers, limit) -> bytes:
+            if body is None:
+                sent.append((url, body))
+                raise Answered(f"{url} answered 404 No", 404)
+            return lfs(url, body, headers, limit)
+
+        made = GitSource(URL, request=LocalServer(kept), send=send)
+        made.listing()
+        for _read in range(2):
+            with pytest.raises(FileSourceError):
+                made.read("deck.pptx")
+        assert len(lfs.batches) == 2
+        assert len(sent) == 2

@@ -33,7 +33,7 @@ from ish.adapters.file_source.git._pack import (
     GitObject,
     read_pack,
 )
-from ish.adapters.file_source.git._transport import HttpGit
+from ish.adapters.file_source.git._transport import Answered, HttpGit
 from ish.adapters.file_source.git._tree import read_tree
 from ish.application.ports.file_source import FileSourceError
 from ish.domain.address import shown_url, words_of
@@ -81,6 +81,10 @@ def _blob_of(stamp: FileStamp | None) -> str | None:
     return None
 
 
+# The statuses with which a server that has no Git LFS answers a batch request.
+_NO_LFS = frozenset({404, 422, 501})
+
+
 class _Wait:
     """One blob that a fetch brings, for each read that waits for it."""
 
@@ -123,6 +127,13 @@ class GitSource:
         self._lfs_silence = Silence(
             f"the other files that {self._shown} keeps in Git LFS", clock
         )
+        # Why the server has no Git LFS, once a whole batch request got a
+        # status of _NO_LFS. The source then asks no more for the life of
+        # the source.
+        self._no_lfs: str | None = None
+        # Whether this run warned about the files that the server keeps in
+        # Git LFS and cannot send.
+        self._no_lfs_warned = False
         self._offered: dict[str, str] | None = None
         # The commit, its files by path to blob id, and when it was settled.
         self._settled: tuple[str, dict[str, str], float] | None = None
@@ -266,6 +277,7 @@ class GitSource:
         self._silence.end()
         self._lfs_silence.end()
         with self._lock:
+            self._no_lfs_warned = False
             self._lost.clear()
             self._share.clear()
             self._large.clear()
@@ -437,7 +449,11 @@ class GitSource:
                 chosen, lost = self._take(objects, waits, added)
             if chosen:
                 unique = list(dict.fromkeys(chosen.values()))
-                found, failed = lfs.download(self._url, unique, self._ask_lfs)
+                if self._no_lfs is None:
+                    found, failed = lfs.download(self._url, unique, self._ask_lfs)
+                else:
+                    found = {}
+                    failed = {pointer.oid: self._no_lfs for pointer in unique}
                 with self._lock:
                     for oid, pointer in chosen.items():
                         if pointer.oid in found:
@@ -453,6 +469,12 @@ class GitSource:
                 if self._lfs_silence.caused(reason):
                     self._lfs_silence.warn()
                     continue
+                if reason == self._no_lfs:
+                    # One warning for each run, though a run fetches many times.
+                    with self._lock:
+                        warned, self._no_lfs_warned = self._no_lfs_warned, True
+                    if warned:
+                        continue
                 log.warning(
                     "%d file(s) of %s are in Git LFS and ish cannot read them: %s",
                     count,
@@ -679,7 +701,14 @@ class GitSource:
     ) -> bytes:
         """Send a request of Git LFS, or fail at once during a silence."""
         with self._lfs_silence.guard():
-            return self._send(url, body, headers, limit)
+            try:
+                return self._send(url, body, headers, limit)
+            except Answered as exc:
+                # Only a POST is the batch request. The status of a GET
+                # of one object says nothing about the server.
+                if body is not None and exc.status in _NO_LFS:
+                    self._no_lfs = str(exc)
+                raise
 
     def _read[A, T](self, parse: Callable[[A], T], answer: A) -> T:
         """Return what *parse* makes of *answer*, and name the server in an error."""

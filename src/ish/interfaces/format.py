@@ -1128,6 +1128,13 @@ def source_list(
     return SourceList(covered, tuple(lines))
 
 
+def _cost(cost: float | None) -> str:
+    """Return *cost* in dollars, or ``< $0.001`` when it rounds to zero."""
+    if not cost:
+        return ""
+    return f"${cost:.3f}" if cost >= 0.0005 else "< $0.001"
+
+
 def answer_footer(answer: Answer) -> str:
     """Return one line of what an answer took: its time, model, reads, and cost.
 
@@ -1139,7 +1146,7 @@ def answer_footer(answer: Answer) -> str:
         f"{answer.seconds:.1f} s",
         answer.model,
         f"read {read} chunk" if read == 1 else f"read {read} chunks",
-        f"${answer.cost_usd:.3f}" if answer.cost_usd else "",
+        _cost(answer.cost_usd),
     ]
     return " · ".join(part for part in parts if part)
 

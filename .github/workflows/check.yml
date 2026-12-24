@@ -44,7 +44,7 @@ jobs:
     # and Windows: the directories of the user, the login files, and an
     # installed command.
     runs-on: ${{ matrix.os }}
-    # TODO(#397): remove this line when GitHub has free macOS runners. It
+    # TODO(#34): remove this line when GitHub has free macOS runners. It
     # cancels a job that waits 15 minutes for one.
     continue-on-error: ${{ matrix.os == 'macos-15' }}
     strategy:

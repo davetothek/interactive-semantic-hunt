@@ -30,6 +30,13 @@
 - A new line of code arrives with the test that reaches it.
 - A fixed defect arrives with a test that names it.
 
+## Visibility
+
+- Only the user changes the visibility of the repository. Never run a command
+  that makes it public.
+- `poe scan-all --github` must pass before a release and before the
+  repository becomes public.
+
 ## Pull requests
 
 - Do not open a pull request unless the user asks. Use `/pr` when they do.

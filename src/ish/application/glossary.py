@@ -37,6 +37,9 @@ _USED = re.compile(rf"(?<![\w-]){_SHORT}(?![\w-])")
 # Where a meaning ends and an explanation of it starts.
 _STOP = re.compile(r"[.;] | - | – ")
 
+# The end of a clause. A long form before ``(AE)`` never reaches back past one.
+_CLAUSE_END = re.compile(r"[(),:;]")
+
 # Markup that wraps words in AsciiDoc and Markdown, and is not the meaning.
 _MARKUP = re.compile(r"[*_`+#]")
 
@@ -109,7 +112,7 @@ def definitions(text: str) -> list[tuple[str, str]]:
     for match in _FORWARD.finditer(text):
         short = match.group(1)
         before = text[: match.start()].rstrip()
-        line = before.split("\n")[-1]
+        line = _CLAUSE_END.split(before.split("\n")[-1])[-1]
         # The long form is at most a few words longer than the acronym.
         words = line.split()[-min(len(short) + 5, len(short) * 2) :]
         meaning = long_form(short, " ".join(words))

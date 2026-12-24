@@ -206,6 +206,7 @@ typecheck = "ty check src scripts"
 nvim = "nvim --headless --clean -l src/ish/interfaces/clients/nvim/tests/test_source.lua"
 check = ["lint", "typecheck", "test", "hooks"]
 scan-text = "python3 .claude/hooks/secret_scan.py"
+scan-all = "python3 .claude/hooks/scan_all.py"
 release = "python scripts/release.py"
 release-vscode = "python scripts/release_vscode.py"
 

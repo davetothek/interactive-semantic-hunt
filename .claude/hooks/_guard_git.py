@@ -37,6 +37,10 @@ to get past it can do so. The git hooks of ``.githooks`` and the
   unfinished rewrite with ``git checkout -- file``.
 - A ``gh api`` call that writes the refs, a merge, or a branch
   protection. Such a call can move ``main`` with no push.
+- A ``gh repo edit`` with ``--visibility public``, a ``gh repo create``
+  with ``--public``, and a ``gh api`` call
+  with the parameter ``private=false`` or ``visibility=public``. Only the
+  user makes the repository public. The guard reads the plain form.
 
 The guard asks before a command that adds a dependency, as the rule of
 the repository says.
@@ -492,6 +496,11 @@ def _judge_words(words: list[str], cwd: str | None) -> Decision:
             "gh api writes the refs, a merge, or a branch protection of the "
             "repository. Push a branch and open a PR, or merge with gh pr merge."
         )
+    if _makes_public(words):
+        return deny(
+            "Only the user makes the repository public. "
+            "Ask the user to run this command."
+        )
     if words[0] != "git":
         return allow()
 
@@ -637,6 +646,49 @@ def _writes_a_branch(args: list[str]) -> bool:
     if methods <= {"GET"} and (methods or not parameters):
         return False
     return _GH_API_GUARDED.match(_api_path(endpoint)) is not None
+
+
+# The options of ``gh api`` whose value is a parameter, as ``key=value``.
+_GH_API_FIELDS = ("-f", "-F", "--raw-field", "--field")
+
+# The parameters that make a repository public, by key.
+_PUBLIC_PARAMETERS = {"private": "false", "visibility": "public"}
+
+
+def _makes_public(words: list[str]) -> bool:
+    """Return True for a ``gh`` command that makes a repository public.
+
+    These are ``gh repo edit --visibility public``, ``gh repo create
+    --public``, and a ``gh api`` call that sets ``private=false`` or
+    ``visibility=public``.
+    """
+    if words[:3] == ["gh", "repo", "create"]:
+        return any(word.lower() == "--public" for word in words[3:])
+    if words[:3] == ["gh", "repo", "edit"]:
+        for index, word in enumerate(words[3:], start=3):
+            if word == "--visibility":
+                following = words[index + 1 : index + 2]
+                if following and following[0].lower() == "public":
+                    return True
+            elif word.lower() == "--visibility=public":
+                return True
+        return False
+    if words[:2] != ["gh", "api"]:
+        return False
+    for index, word in enumerate(words[2:], start=2):
+        value = None
+        for option in _GH_API_FIELDS:
+            if word == option:
+                following = words[index + 1 : index + 2]
+                value = following[0] if following else None
+            elif word.startswith(option + "=") and option.startswith("--"):
+                value = word[len(option) + 1 :]
+            elif word.startswith(option) and not option.startswith("--"):
+                value = word[len(option) :]
+        key, _, setting = (value or "").partition("=")
+        if _PUBLIC_PARAMETERS.get(key.strip()) == setting.strip().lower():
+            return True
+    return False
 
 
 def _api_path(endpoint: str) -> str:

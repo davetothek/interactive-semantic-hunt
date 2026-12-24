@@ -14,8 +14,9 @@ snapshot of the code of another checkout runs from this one.
 A line holds one chunk: the tree, the path in it, the language, kind,
 symbol, lines, and a hash of the text. A file that raises is a line with
 the error, and a file that yields no chunk is a line that says so. The
-parsers run as an index run builds them, with every cap, and without the
-parsers of the user, so two machines agree.
+script reads each file with ``decode()`` and the ``encodings`` option, and
+the parsers run as an index run builds them, with every cap, and without
+the parsers of the user, so two machines agree.
 """
 
 import argparse
@@ -36,6 +37,9 @@ SHOWN = 20
 
 def snapshot(trees: list[Path]) -> Iterator[dict]:
     """Yield one record for each chunk, or each error, in *trees*, in a fixed order."""
+    from ish.settings import Settings
+
+    encodings = Settings().encodings
     for tree in trees:
         by_suffix = {
             suffix: parser
@@ -53,8 +57,7 @@ def snapshot(trees: list[Path]) -> Iterator[dict]:
                     continue
                 where = {"tree": tree.name, "path": path.relative_to(tree).as_posix()}
                 try:
-                    source = path.read_text(encoding="utf-8", errors="replace")
-                    chunks = parser.parse(path, source)
+                    chunks = _parse(parser, path, encodings)
                 except Exception as exc:
                     yield {**where, "error": type(exc).__name__}
                     continue
@@ -69,6 +72,22 @@ def snapshot(trees: list[Path]) -> Iterator[dict]:
                         "lines": [chunk.start_line, chunk.end_line],
                         "text": hashlib.sha256(chunk.text.encode()).hexdigest()[:16],
                     }
+
+
+def _parse(parser, path: Path, encodings: tuple[str, ...]) -> list:
+    """Return the chunks of *path*, read the way an index run reads it.
+
+    A parser of bytes gets the bytes. Any other parser gets the text that
+    ``decode()`` makes of them: the byte order mark and the encodings
+    option apply, and a line ends with one newline. A file that no
+    encoding reads raises ``UnicodeDecodeError``.
+    """
+    from ish.domain.text import decode
+
+    raw = path.read_bytes()
+    if getattr(parser, "binary", False):
+        return list(parser.parse_bytes(path, raw))
+    return list(parser.parse(path, decode(raw, encodings)))
 
 
 def _parsers_for(tree: Path) -> list:

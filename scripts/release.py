@@ -7,6 +7,8 @@ Naming the version pyproject.toml already declares tags that version
 rather than raising it, because a release prepared and never tagged is
 a release still owed.
 
+The release runs `poe scan-all` first, and stops on a finding.
+
 Leave the tag unpushed. Pushing it is the decision to publish, and
 `release.yml` takes over from there.
 
@@ -32,6 +34,7 @@ from pathlib import Path
 
 PYPROJECT = Path("pyproject.toml")
 CHANGELOG = Path("CHANGELOG.md")
+SCAN_ALL = Path(__file__).resolve().parent.parent / ".claude" / "hooks" / "scan_all.py"
 VERSION_LINE = re.compile(r'(?m)^version = "(.*)"$')
 SEMVER = re.compile(r"^\d+\.\d+\.\d+$")
 UNRELEASED = "## Unreleased"
@@ -145,6 +148,17 @@ def check() -> None:
         raise ReleaseError("poe check failed, so nothing was committed")
 
 
+def scan() -> None:
+    """Scan the history and the tree for a secret or a private word.
+
+    The scan runs offline. ``poe scan-all --github`` runs before a release
+    by hand, because it needs the network.
+    """
+    done = subprocess.run(("python3", str(SCAN_ALL)), check=False)
+    if done.returncode != 0:
+        raise ReleaseError("poe scan-all failed, so nothing was committed")
+
+
 def lock() -> None:
     """Bring uv.lock in step with the version just written."""
     if subprocess.run(("uv", "lock"), check=False).returncode != 0:
@@ -185,6 +199,7 @@ def cut(asked: str | None) -> str:
         print(f"{version} is declared already, so proving it and tagging it\n")
 
     try:
+        scan()
         lock()
         check()
     except ReleaseError:

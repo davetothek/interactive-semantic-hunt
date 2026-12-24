@@ -100,6 +100,17 @@ def git_credentials(url: str) -> tuple[str, str] | None:
     return fields.get("username", ""), fields.get("password", "")
 
 
+class Answered(FileSourceError):
+    """A server answered a request with a status that is no success.
+
+    ``status`` is the code of the answer.
+    """
+
+    def __init__(self, message: str, status: int) -> None:
+        super().__init__(message)
+        self.status = status
+
+
 class HttpGit:
     """Send requests of the git protocol to one repository over HTTP."""
 
@@ -165,8 +176,8 @@ class HttpGit:
                 location = exc.headers.get("Location") if body is None else None
                 if exc.code not in REDIRECTS or location is None:
                     said = words_of(str(exc.reason))
-                    raise FileSourceError(
-                        f"{shown_url(url)} answered {exc.code} {said}"
+                    raise Answered(
+                        f"{shown_url(url)} answered {exc.code} {said}", exc.code
                     ) from None
             url, sent = _redirected(url, location, sent)
         raise FileSourceError(
@@ -234,6 +245,12 @@ class HttpGit:
             made = SourceTimeout if slow else FileSourceError
             raise made(
                 f"Cannot reach {self._named(url)}: {words_of(str(exc))}"
+            ) from None
+        except http.client.InvalidURL:
+            # The client refuses the address before it sends a byte, such
+            # as a port that is not a number. The server said nothing.
+            raise FileSourceError(
+                f"{self._named(url)} is not a valid address"
             ) from None
         except http.client.HTTPException as exc:
             # An answer that breaks off raises IncompleteRead, which is no

@@ -8,6 +8,34 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Fixed
+
+- A git server with no Git LFS no longer gets a failing request for each
+  fetch. After one batch request that the server answers with 404, 422, or
+  501, the source asks no more. It logs one warning for each run that names
+  Git LFS and the count of files.
+- A repository URL with a port that is not a number now fails with "is not
+  a valid address". Before, the message said that the server sent a broken
+  answer, but the server sent nothing.
+- A file that a git server keeps in Git LFS reads as its object when its
+  pointer has CRLF line endings or the older `hawser` spec line. Before,
+  such a file read as the text of the pointer.
+- The compact `--render` view of `ish ask` keeps two blank lines of code.
+  It showed them as one.
+- A fenced block inside a quote (`> ```) counts as code in the terminal
+  render, the chat window, and the layout of an answer. A `[2]` inside it
+  is no citation, and a block of `~~~` in a quote shows as code.
+- A `[` or `]` in a file name no longer breaks `--source-list full` on a
+  terminal. The source kept its own line and its link, as before.
+- The footer and the `Follow up:` line of `ish ask` fit a narrow terminal.
+  The footer drops the model name before it loses the cost, and the
+  `Follow up:` line stops at the edge. A cost below $0.0005 shows as
+  `< $0.001`, not `$0.000`.
+- The terms of an answer no longer hold text that crosses a closing
+  parenthesis or a comma. A register cell such as `Disabled (OFF), 1d:
+  Enabled (ON)` gave the term `ON: OFF), 1d: Enabled`. Now `ON` has no
+  meaning, because no text spells it out.
+
 ## 0.24.1 - 2026-12-23
 
 ### Fixed

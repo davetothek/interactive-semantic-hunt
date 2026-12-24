@@ -59,6 +59,64 @@ def terminal(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TERM", "xterm-256color")
 
 
+class TestASourceNameWithBracketsInTheFullList:
+    """A source whose file name holds ``]`` stays a linked item of the list."""
+
+    MARKDOWN = (
+        "Text [^1].\n\n## Sources\n\n"
+        "[^1]: [f[1].md:3](file:///d/f%5B1%5D.md)\n    docs/\n"
+        "[^2]: [b.md:3](file:///d/b.md)\n    docs/\n"
+    )
+
+    def test_each_source_keeps_its_own_line_and_link(self) -> None:
+        out = rendered(self.MARKDOWN, width=80, color=True, grey_sources=True)
+        lines = [line for line in out.split("\n") if "docs/" not in line]
+        assert "file:///d/f%5B1%5D.md" in lines[-2]
+        assert "f[1].md:3" in lines[-2]
+        assert "b.md:3" in lines[-1]
+
+    def test_the_url_of_each_number_is_found(self) -> None:
+        assert term._urls(self.MARKDOWN.split("\n")) == {
+            "1": "file:///d/f%5B1%5D.md",
+            "2": "file:///d/b.md",
+        }
+
+
+class TestBlankLinesOfCodeInTheCompactForm:
+    """Two blank lines of code stay two, and blocks keep one blank line apart."""
+
+    MARKDOWN = "# Q\n\nIntro.\n\n```py\na = 1\n\n\nb = 2\n```\n\nAfter.\n"
+
+    @pytest.mark.parametrize("color", [False, True])
+    def test_both_blank_lines_of_code_show(self, color: bool) -> None:
+        out = term.compact(self.MARKDOWN, width=80, color=color)
+        plain = re.sub(r"\x1b\[[0-9;]*m", "", out).split("\n")
+        at = plain.index(" a = 1")
+        assert plain[at : at + 4] == [" a = 1", "", "", " b = 2"]
+        assert "\ue000" not in out
+
+    def test_a_quoted_block_with_a_citation_is_code(self) -> None:
+        text = "# Q\n\n> ~~~\n> see [2]\n> ~~~\n"
+        out = term.compact(text, width=80, color=True, links={2: "file:///x"})
+        assert "file:///x" not in out
+
+    def test_the_text_around_a_block_keeps_one_blank_line(self) -> None:
+        out = term.compact(self.MARKDOWN, width=80, color=False).split("\n")
+        assert out == [
+            "❯ Q",
+            "",
+            "Intro.",
+            "",
+            " a = 1",
+            "",
+            "",
+            " b = 2",
+            "",
+            "After.",
+            "",
+        ]
+
+
 class TestRenderedWithoutColor:
     """The layout alone, with no escape code."""
 
@@ -741,6 +799,13 @@ class TestFittedFooter:
 
     def test_the_tip_goes_first(self) -> None:
         assert term.fitted_footer(self.LINE, 60) == self.LINE
+
+    def test_the_model_goes_before_the_cost(self) -> None:
+        assert term.fitted_footer(self.LINE, 40) == ("12.9 s · read 9 chunks · $0.036")
+
+    def test_a_line_with_no_model_keeps_its_facts(self) -> None:
+        line = "12.9 s · read 9 chunks · $0.036 · 2 pinned not read"
+        assert term.fitted_footer(line, 30) == line[:29] + "…"
 
     def test_the_line_is_cut_at_the_edge(self) -> None:
         assert term.fitted_footer(self.LINE, 20) == self.LINE[:19] + "…"

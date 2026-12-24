@@ -365,7 +365,10 @@ def after_answer(
         if waits:
             ended = actions.wait(settings, session, markdown, cited, kept=kept)
     if ended == actions.DONE and kept:
-        hint(settings, f"Follow up: {follow_up}")
+        from ish.interfaces.cli.terminal import fitted_line
+
+        columns = shutil.get_terminal_size().columns
+        hint(settings, fitted_line(plain_line(f"Follow up: {follow_up}"), columns))
     return ended
 
 

@@ -42,7 +42,7 @@ _STAND_IN = "ish-file://"
 
 # A source of an answer: a footnote definition, or an item of a numbered
 # list of sources, that holds one link.
-_SOURCE = re.compile(r"^(?:\[\^(\d+)\]:|(\d+)\.) (\[[^\]\n]+\]\((\S+)\))$")
+_SOURCE = re.compile(r"^(?:\[\^(\d+)\]:|(\d+)\.) (\[[^\n]+\]\((\S+)\))$")
 
 # Spaces in a style at the end of a line, which Rich adds to fill the
 # width. A copied line would keep them.
@@ -143,8 +143,16 @@ _RULE = "─"
 _PROMPT = "❯ "
 # What stands for the text that a line leaves out.
 _CUT = "…"
+# Stands for a blank line of code while Rich draws it. A private-use
+# character never appears in an answer that Rich would draw as text.
+_BLANK_CODE = "\ue000"
+# The mark with the styles that Rich puts around it.
+_MARK = re.compile(rf"(?:\x1b\[[0-9;]*m)*{_BLANK_CODE}(?:\x1b\[[0-9;]*m)*")
 # The tip after the footer, which goes first when the footer is too wide.
 _TIP = "  --timing for the table"
+
+# A part of the footer that is no model name: the chunks read, or the cost.
+_FACT = re.compile(r"read \d+ chunks?$|(?:< )?\$|\d+ pinned")
 
 # The word for several sources of one type in one file.
 _PLURALS = {"code": "definitions", "doc": "sections", "test": "tests"}
@@ -241,17 +249,31 @@ def compact(
         out += ["", *_source_lines(sources, width, color, theme)]
     while out and out[0] == "":
         out.pop(0)
-    return "\n".join(_single_blanks(out))
+    return "\n".join(_unmarked(_single_blanks(out)))
 
 
 def fitted_footer(line: str, width: int) -> str:
     """Return the footer *line* with its tip in *width* cells, at most ``WIDTH``.
 
-    Leave the tip out first, and then cut the line at the edge.
+    Leave the tip out first, and then the model name when that makes the
+    line fit. Cut the line at the edge last.
     """
     width = min(width, WIDTH)
     if cell_width(line + _TIP) <= width:
         return line + _TIP
+    if cell_width(line) <= width:
+        return line
+    parts = line.split(" · ")
+    if len(parts) > 2 and not _FACT.match(parts[1]):
+        del parts[1]
+        if cell_width(" · ".join(parts)) <= width:
+            return " · ".join(parts)
+    return fitted_line(line, width)
+
+
+def fitted_line(line: str, width: int) -> str:
+    """Return *line* cut at the edge of *width* cells, at most ``WIDTH``."""
+    width = min(width, WIDTH)
     if cell_width(line) <= width:
         return line
     return _first_cells(line, width - 1) + _CUT
@@ -266,10 +288,16 @@ def _markdown(
     styles: Mapping[str, str],
 ) -> str:
     """Return the Markdown *lines* drawn by Rich, each citation linked by *urls*."""
-    prepared = "\n".join(line for line, _ in _prepared("\n".join(lines), color, urls))
+    prepared = [line for line, _ in _prepared("\n".join(lines), color, urls)]
+    # Rich keeps a line of code that holds a mark, so a blank line of code
+    # survives the collapse of blank lines in ``compact()``.
+    prepared = [
+        _BLANK_CODE if code and not line else line
+        for line, code in zip(prepared, fenced_lines("\n".join(prepared)), strict=True)
+    ]
     # Rich starts a list with a blank line, and the compact form sets the
     # blank lines itself.
-    return _drawn(prepared, width, color, theme, styles=styles).strip("\n")
+    return _drawn("\n".join(prepared), width, color, theme, styles=styles).strip("\n")
 
 
 def _pieces(lines: Sequence[str]) -> Iterator[tuple[str, list[str]]]:
@@ -304,6 +332,13 @@ def _pieces(lines: Sequence[str]) -> Iterator[tuple[str, list[str]]]:
             yield "heading", [level, text]
     if run:
         yield "markdown", run
+
+
+def _unmarked(lines: list[str]) -> list[str]:
+    """Return *lines* with each mark of a blank line of code taken out."""
+    return [
+        _MARK.sub("", line).rstrip() if _BLANK_CODE in line else line for line in lines
+    ]
 
 
 def _single_blanks(lines: list[str]) -> list[str]:

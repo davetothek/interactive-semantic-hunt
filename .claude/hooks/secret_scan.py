@@ -9,6 +9,12 @@ The repository is public. Three callers share this scan:
 - ``poe scan-text FILE...`` scans the text of a pull request, an issue,
   or a comment before ``gh`` sends it.
 
+``commit-msg`` and the push scan also read the name and the email address
+of the author and the committer, against the private list alone. Each
+caller writes one warning line to stderr when the private list is missing,
+cannot be read, or holds a line that does not compile. The scan then goes
+on, because a broken check must not stop the work.
+
 A finding names the kind of match and the file or the commit, never the
 matched text, so a deny holds no copy of the secret.
 
@@ -222,18 +228,70 @@ def checks() -> dict[str, Check]:
     return {**SECRETS, **private_words()}
 
 
-def private_words() -> dict[str, Check]:
-    """Return each expression of the private list, by the name a deny gives it."""
-    path = Path(os.environ.get("ISH_PRIVATE_WORDS") or PRIVATE_WORDS)
+def private_list_path() -> Path:
+    """Return the file of the private list: ``ISH_PRIVATE_WORDS``, or the default."""
+    return Path(os.environ.get("ISH_PRIVATE_WORDS") or PRIVATE_WORDS)
+
+
+def _expressions(path: Path) -> tuple[list[tuple[int, str]], str | None]:
+    """Return ``(lines, problem)``: the numbered expressions of the list.
+
+    *problem* names why the list cannot be read, or is None.
+    """
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return [], f"the private list {path} is missing"
     except (OSError, UnicodeDecodeError):
-        return {}
-    words: dict[str, Check] = {}
+        return [], f"the private list {path} cannot be read"
+    found = []
     for number, line in enumerate(lines, start=1):
         word = line.split("#", 1)[0].strip()
-        if not word:
-            continue
+        if word:
+            found.append((number, word))
+    return found, None
+
+
+def private_list_problem() -> str | None:
+    """Return why the private list gives no word or fewer words, or None.
+
+    Name the path and the numbers of the lines. Never name the text of a
+    line, because that text is a private word.
+    """
+    path = private_list_path()
+    expressions, problem = _expressions(path)
+    if problem is not None:
+        return problem
+    broken = []
+    for number, word in expressions:
+        try:
+            re.compile(word, re.IGNORECASE | re.MULTILINE)
+        except re.error:
+            broken.append(str(number))
+    if broken:
+        return f"line {', '.join(broken)} of the private list {path} does not compile"
+    if not expressions:
+        return f"the private list {path} holds no word"
+    return None
+
+
+def warn_if_list_unused(caller: str) -> str | None:
+    """Write one warning line to stderr when the private list is not in use.
+
+    Return the problem, or None. The caller goes on, as a broken check
+    must not stop the work.
+    """
+    problem = private_list_problem()
+    if problem is not None:
+        sys.stderr.write(f"{caller}: warning: {problem}. The scan reads fewer words.\n")
+    return problem
+
+
+def private_words() -> dict[str, Check]:
+    """Return each expression of the private list, by the name a deny gives it."""
+    path = private_list_path()
+    words: dict[str, Check] = {}
+    for number, word in _expressions(path)[0]:
         try:
             pattern = re.compile(word, re.IGNORECASE | re.MULTILINE)
         except re.error:
@@ -385,12 +443,39 @@ def message_finding(text: str, comment: str = COMMENT) -> str | None:
     return None
 
 
+# The timestamp and the zone that end an identity line of git.
+_IDENT_TIME = re.compile(r" \d+ [+-]\d{4}$")
+
+
+def identity_finding(deadline: Deadline | None = None) -> str | None:
+    """Return why the identity of the commit under way must not be used, or None.
+
+    Read the author and the committer as ``git var`` gives them, so that
+    ``--author`` and the environment of git count. Match the private
+    list alone. The identity of a person is no secret in the sense of
+    ``SECRETS``, and its name or its email address is what leaked.
+    """
+    words = private_words()
+    if not words:
+        return None
+    deadline = deadline or Deadline(SCAN_TIMEOUT)
+    for role in ("author", "committer"):
+        ident = git(["var", f"GIT_{role.upper()}_IDENT"], deadline)
+        if ident is None:
+            continue
+        found = first_match([(role, _IDENT_TIME.sub("", ident.strip()))], words)
+        if found is not None:
+            return f"The commit names {found[0]} in its {role}{_PUBLIC}"
+    return None
+
+
 def push_finding(repository: str, span: str) -> tuple[str, str] | None:
     """Return ``(commit, what)`` for the first commit of *span* that adds a match.
 
     Read each line of each message, the name of each file a commit adds
     or changes, and each line it adds.
     """
+    warn_if_list_unused("push scan")
     deadline = Deadline(SCAN_TIMEOUT)
     messages = git(["log", "-z", "--format=%h%n%B", span], deadline, repository)
     names = git(
@@ -412,9 +497,19 @@ def push_finding(repository: str, span: str) -> tuple[str, str] | None:
         deadline,
         repository,
     )
+    identities = git(
+        ["log", "-z", "--format=%h%n%an%n%ae%n%cn%n%ce", span], deadline, repository
+    )
     if messages is None or names is None or patch is None:
         return None
     patterns = checks()
+    parts = []
+    for record in (identities or "").split("\0"):
+        commit, _, body = record.lstrip("\n").partition("\n")
+        parts.append((commit, body))
+    found = first_match(parts, private_words())
+    if found is not None:
+        return found[1], f"{found[0]} in its author or committer"
 
     parts = []
     for record in messages.split("\0"):
@@ -448,6 +543,7 @@ def push_finding(repository: str, span: str) -> tuple[str, str] | None:
 def pre_commit() -> int:
     """Run as ``.githooks/pre-commit``: return 1 to stop the commit."""
     try:
+        warn_if_list_unused("pre-commit")
         reason = staged_finding()
     except Exception:
         return 0
@@ -472,7 +568,9 @@ def commit_msg(argv: list[str]) -> int:
     """Run as ``.githooks/commit-msg`` on the message file git names."""
     try:
         data = Path(argv[0]).read_bytes()[:SCAN_BYTES]
+        warn_if_list_unused("commit-msg")
         reason = message_finding(data.decode("utf-8", "replace"), comment_char())
+        reason = reason or identity_finding()
     except Exception:
         return 0
     if reason is None:
@@ -502,6 +600,7 @@ def scan_text(argv: list[str]) -> int:
     if not argv:
         sys.stderr.write("scan-text: name the files to scan\n")
         return 2
+    warn_if_list_unused("scan-text")
     status = 0
     for name in argv:
         try:

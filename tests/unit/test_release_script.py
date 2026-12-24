@@ -5,6 +5,7 @@ release rather than something the wheel ships. Load it by path.
 """
 
 import importlib.util
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -141,6 +142,7 @@ def repository(tmp_path, monkeypatch):
     release.git("commit", "-qm", "First")
     # Neither belongs in a test: one reaches the network, the other runs
     # the whole suite again.
+    monkeypatch.setattr(release, "scan", lambda: None)
     monkeypatch.setattr(release, "lock", lambda: None)
     monkeypatch.setattr(release, "check", lambda: None)
     return tmp_path
@@ -212,6 +214,41 @@ class TestCut:
         assert 'version = "0.1.1"' in (repository / "pyproject.toml").read_text()
         assert release.git("tag", "--list") == ""
         assert release.git("status", "--porcelain") == ""
+
+
+class TestScan:
+    """Verify that the release stops when the whole scan finds something."""
+
+    def test_a_failing_scan_writes_nothing(self, repository, monkeypatch) -> None:
+        def found() -> None:
+            raise release.ReleaseError("poe scan-all failed")
+
+        monkeypatch.setattr(release, "scan", found)
+
+        with pytest.raises(release.ReleaseError, match="scan-all failed"):
+            release.cut(None)
+
+        assert 'version = "0.1.1"' in (repository / "pyproject.toml").read_text()
+        assert release.git("tag", "--list") == ""
+        assert release.git("status", "--porcelain") == ""
+
+    @pytest.mark.parametrize(("code", "stops"), [(0, False), (1, True), (2, True)])
+    def test_the_exit_code_of_the_scan_decides(
+        self, monkeypatch, code: int, stops: bool
+    ) -> None:
+        calls = []
+
+        def run(command, check):
+            calls.append(command)
+            return subprocess.CompletedProcess(command, code)
+
+        monkeypatch.setattr(subprocess, "run", run)
+        if stops:
+            with pytest.raises(release.ReleaseError, match="scan-all"):
+                release.scan()
+        else:
+            release.scan()
+        assert calls[0][1].endswith("scan_all.py")
 
 
 class TestTheRealProjectFile:

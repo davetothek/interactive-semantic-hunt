@@ -142,11 +142,14 @@ def _after(text: str, lines: int, start: int) -> int:
 # group, named run.
 CODE_SPAN = r"(?<!`)(?P<run>`+)[^`\n](?:[^\n]*?[^`\n])??(?P=run)(?!`)"
 
-# A fence of a block of code in Markdown: three or more backticks or
-# tildes, and the rest of its line. Spaces may come first, because a
-# block in an item of a list, such as step 10, stands in by the width
-# of its number.
-_FENCE = re.compile(r"^ *(`{3,}|~{3,})(.*)$", re.MULTILINE)
+# The quote markers that start a line of Markdown, with the spaces between.
+_QUOTE = re.compile(r"^(?: *>)*")
+
+# A fence of a block of code in Markdown, after the quote markers of its
+# line: three or more backticks or tildes, and the rest of its line.
+# Spaces may come first, because a block in an item of a list, such as
+# step 10, stands in by the width of its number.
+_FENCE = re.compile(r"^ *(`{3,}|~{3,})(.*)$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,22 +175,39 @@ def fences(text: str) -> list[Fence]:
 
     Read a fence as CommonMark reads it. The info string of a fence of
     backticks holds no backtick. A closing line holds the character of
-    the opening fence, at least as many times, and nothing else.
+    the opening fence, at least as many times, and nothing else. A fence
+    may stand inside a blockquote, after the ``>`` of each line. Its
+    closing line is in the same quote, and a line with fewer ``>`` ends
+    the block, closed or not.
     """
     found: list[Fence] = []
-    opened: re.Match[str] | None = None
-    for fence in _FENCE.finditer(text):
-        mark, rest = fence[1], fence[2]
-        if opened is None:
-            if not (mark[0] == "`" and "`" in rest):
-                opened = fence
-        elif (
-            mark[0] == opened[1][0] and len(mark) >= len(opened[1]) and not rest.strip()
-        ):
-            found.append(Fence(opened.start(), fence.end(), opened[1]))
+    opened: tuple[int, int, str, int] | None = None
+    last_end = 0
+    at = 0
+    for line in text.split("\n"):
+        end = at + len(line)
+        quote = _QUOTE.match(line)
+        depth = quote[0].count(">") if quote else 0
+        fence = _FENCE.match(line[quote.end() if quote else 0 :])
+        if opened is not None and depth < opened[3]:
+            found.append(Fence(opened[0], last_end, opened[2], closed=False))
             opened = None
+        if opened is None:
+            if fence and not (fence[1][0] == "`" and "`" in fence[2]):
+                opened = (at, end, fence[1], depth)
+        elif (
+            fence
+            and depth == opened[3]
+            and fence[1][0] == opened[2][0]
+            and len(fence[1]) >= len(opened[2])
+            and not fence[2].strip()
+        ):
+            found.append(Fence(opened[0], end, opened[2]))
+            opened = None
+        last_end = end
+        at = end + 1
     if opened is not None:
-        found.append(Fence(opened.start(), len(text), opened[1], closed=False))
+        found.append(Fence(opened[0], len(text), opened[2], closed=False))
     return found
 
 
