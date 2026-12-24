@@ -17,6 +17,7 @@ from ish.interfaces.results import (
     kind_label,
     kind_overrides,
     lines_of,
+    marks_of,
     query_words,
     tag_of,
 )
@@ -133,3 +134,34 @@ class TestHits:
 
     def test_a_query_with_no_word_marks_nothing(self) -> None:
         assert hit_lines("anything\n", "") == []
+
+
+class TestTheMarksOfAResult:
+    TEXT = "def rank():\n    pass\n\n# fuse the ranks\n"
+
+    def test_each_line_of_the_result_gets_a_bar(self) -> None:
+        bar, _tint = marks_of(self.TEXT, 10, range(10, 14), "rank")
+        assert bar == [10, 11, 12, 13]
+
+    def test_the_lines_that_hold_a_word_of_the_query_get_the_tint(self) -> None:
+        _bar, tint = marks_of(self.TEXT, 10, range(10, 14), "rank")
+        assert tint == {10, 13}
+
+    def test_a_query_with_no_word_tints_the_whole_result(self) -> None:
+        for query in ("", "type:code", "the"):
+            assert marks_of(self.TEXT, 10, range(10, 12), query)[1] == {10, 11}
+
+    def test_a_query_that_no_line_of_the_result_holds_tints_the_whole_result(
+        self,
+    ) -> None:
+        assert marks_of(self.TEXT, 10, range(10, 12), "fuse")[1] == {10, 11}
+
+    def test_a_word_in_the_context_is_not_a_line_of_the_result(self) -> None:
+        bar, tint = marks_of(self.TEXT, 10, range(10, 12), "ranks")
+        assert (bar, tint) == ([10, 11], frozenset({10, 11}))
+
+    def test_a_text_with_no_result_has_no_mark(self) -> None:
+        assert marks_of("Cannot read the file.", 1, range(0), "file") == (
+            [],
+            frozenset(),
+        )

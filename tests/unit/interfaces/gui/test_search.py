@@ -157,6 +157,18 @@ class TestTheHits:
 
         simulate(FakeSession(), test, tmp_path)
 
+    def test_each_line_of_the_result_has_a_bar_and_the_hit_a_tint(
+        self, tmp_path: Path
+    ) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            await window.search_view.search_now("alp")
+            content = window.search_view.preview.content
+            assert content.count('class="ish-mark"') >= content.count('class="hll"')
+            assert content.count('class="ish-mark"') == content.count('class="linenos"')
+
+        simulate(FakeSession(), test, tmp_path)
+
     def test_the_preview_is_a_pane_the_code_fills(self, tmp_path: Path) -> None:
         """The background of a code style stopped at the width of the pane.
 
@@ -170,11 +182,13 @@ class TestTheHits:
 
         simulate(FakeSession(), test, tmp_path)
 
-    def test_a_filter_word_marks_no_line(self, tmp_path: Path) -> None:
+    def test_a_filter_word_tints_the_whole_result(self, tmp_path: Path) -> None:
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
             await window.search_view.search_now("type:code")
-            assert 'class="hll"' not in window.search_view.preview.content
+            content = window.search_view.preview.content
+            assert content.count('class="ish-mark"') == content.count('class="hll"')
+            assert 'class="hll"' in content
 
         simulate(FakeSession(), test, tmp_path)
 

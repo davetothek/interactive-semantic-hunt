@@ -77,7 +77,7 @@ COPIED = "Copied the lines."
 SCROLL_SCRIPT = """
 setTimeout(() => {
   const box = getHtmlElement(ID);
-  const line = box && box.querySelector(".hll");
+  const line = box && box.querySelector(".ish-mark");
   if (line) {
     const above = ABOVE * line.offsetHeight;
     box.scrollTop = Math.max(0, line.offsetTop - box.offsetTop - above);

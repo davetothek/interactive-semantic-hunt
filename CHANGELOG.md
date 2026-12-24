@@ -60,6 +60,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - The key bars and the lists of keys of the picker, the chat of the terminal,
   and Search of the window name the keys that all of them share first, in
   one order: open, copy, ask, finish a filter word, and the keys.
+- The previews of the picker, the chat of the terminal, and Search of the
+  window, and the source view of the window, mark a result the same way. A
+  bar in the gutter marks each line of the result. A tint marks each line
+  that holds a word of the query, or the whole result when the query has
+  none. The chat of the terminal and the source cards of the window mark
+  each line of a source. Search of the window had a tint and no bar.
 
 ### Fixed
 

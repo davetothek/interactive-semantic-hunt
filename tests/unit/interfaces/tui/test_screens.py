@@ -14,7 +14,7 @@ from textual.widgets import Input, OptionList, Static
 
 from ish.interfaces.tui.app import IshApp
 from ish.interfaces.tui.chat import ChatApp
-from ish.interfaces.tui.frame import ModalInput, key_bar, mode_part, side_of
+from ish.interfaces.tui.frame import Framed, ModalInput, key_bar, mode_part, side_of
 from ish.interfaces.tui.keymap import Modes
 from ish.interfaces.tui.screens import Choice, SettingsScreen
 from ish.settings import user_config_path
@@ -306,6 +306,15 @@ class TestTheFrame:
         assert side_of("/home/me/tree") == "this machine"
         assert side_of("https://ish.example.com/mcp") == "ish.example.com"
         assert side_of("file:///tree") == "file:///tree"
+
+    def test_a_window_with_no_shared_key_gives_none(self) -> None:
+        from pathlib import Path
+
+        from ish.interfaces.tui.app import IshApp
+        from tests.unit.interfaces.tui.fakes import FakeSession
+
+        app = IshApp(FakeSession(), Path("."))
+        assert Framed.shared_keys(app, normal=False) == {}
 
     def test_the_key_bar_names_each_key(self) -> None:
         assert key_bar([("^s", "sources"), ("f1", "keys")]).plain == (

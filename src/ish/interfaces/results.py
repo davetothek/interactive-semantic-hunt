@@ -1,9 +1,10 @@
 """The results of a search, as every front end that lists them lays them out.
 
-The picker of the terminal and the window of ``ish gui`` show the same
-results. Each draws its own rows, and both take from here how results
-group by file, which tag or label a kind gets, where a chunk starts, and
-which lines of a chunk hold a word of the query.
+The picker of the terminal, the chat of the terminal, and the window of
+``ish gui`` show the same results. Each draws its own rows, and all take
+from here how results group by file, which tag or label a kind gets,
+where a chunk starts, which lines of a chunk hold a word of the query, and
+which lines of a preview carry the mark of a result.
 """
 
 import re
@@ -211,3 +212,22 @@ def hit_lines(text: str, query: str) -> list[int]:
         for number, line in enumerate(text.split("\n"), 1)
         if hit.search(line.casefold())
     ]
+
+
+def marks_of(
+    text: str, first: int, marked: Sequence[int], query: str = ""
+) -> tuple[list[int], frozenset[int]]:
+    """Return the lines of a preview that carry the mark of a result.
+
+    *text* starts at line number *first*. *marked* holds the numbers of
+    the lines of the result. Each of them gets a bar in the gutter. The
+    ones that hold a word of *query* also get a tint. A query with no
+    word, or with no word on any line of the result, tints each line of
+    the result. A text that shows no result, such as a message, has no
+    marked line and gets no mark.
+    """
+    bar = list(marked)
+    if not bar:
+        return [], frozenset()
+    hits = {first - 1 + number for number in hit_lines(text, query)}
+    return bar, frozenset(hits & set(bar) or bar)

@@ -46,7 +46,7 @@ class TestTheLines:
 
 
 class TestTheMarkedLines:
-    """The lines of the result carry a tint across the whole width."""
+    """The lines of the result carry a bar, and the lines of the query a tint."""
 
     def test_the_lines_of_the_chunk_are_tinted(self) -> None:
         assert source(marked=range(11, 13)).tinted() == [11, 12]
@@ -57,13 +57,33 @@ class TestTheMarkedLines:
         assert len(lines[1]) == 30
         assert len(lines[0].rstrip()) < 30
 
+    def test_each_line_of_the_result_has_a_bar_in_the_gutter(self) -> None:
+        lines = source(marked=range(11, 13)).plain(30)
+        assert [line[3] for line in lines] == [" ", "▌", "▌", " ", " "]
+
+    def test_the_bar_marks_the_result_when_the_theme_has_no_tint(self) -> None:
+        shown = Source(CODE, "python", "gruvbox-dark", 10, range(11, 13), tint=False)
+        assert [line[3] for line in shown.plain(30)] == [" ", "▌", "▌", " ", " "]
+
+    def test_only_the_lines_that_hold_a_word_of_the_query_are_tinted(self) -> None:
+        shown = Source(CODE, "python", "gruvbox-dark", 10, range(10, 14), lit={12})
+        assert shown.tinted() == [12]
+        lines = shown.plain(30)
+        assert [line[3] for line in lines] == ["▌", "▌", "▌", "▌", " "]
+        assert len(lines[2]) == 30
+        assert len(lines[1].rstrip()) < 30
+
+    def test_a_line_of_the_query_outside_the_result_is_not_tinted(self) -> None:
+        shown = Source(CODE, "python", "gruvbox-dark", 10, range(11, 12), lit={10, 11})
+        assert shown.tinted() == [11]
+
     def test_nothing_is_tinted_for_a_message(self) -> None:
         assert source(marked=range(0)).tinted() == []
 
     def test_without_the_tint_a_marked_line_keeps_its_length(self) -> None:
         shown = Source(CODE, "python", "gruvbox-dark", 10, range(11, 12), tint=False)
         assert shown.tinted() == []
-        assert shown.plain(30)[1] == "11      return 1"
+        assert shown.plain(30)[1] == "11 ▌    return 1"
 
 
 class TestTheBackgroundOfTheTheme:

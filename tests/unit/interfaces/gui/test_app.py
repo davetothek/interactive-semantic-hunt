@@ -843,6 +843,40 @@ class TestPreview:
 
         assert conversation._no_link(chunk("alpha")) == ""
 
+    def test_a_marked_line_has_a_bar_and_a_tint(self) -> None:
+        html = app.code_html("a = 1\nb = 2\nc = 3\n", "python", 1, [2])
+        assert html.count('class="ish-mark"') == 1
+        assert html.count('class="hll"') == 1
+        assert (
+            '<span class="ish-mark"><span class="hll"><span class="linenos">2' in html
+        )
+
+    def test_a_line_can_have_a_bar_and_no_tint(self) -> None:
+        html = app.code_html("a = 1\nb = 2\nc = 3\n", "python", 1, [1, 2, 3], [2])
+        assert html.count('class="ish-mark"') == 3
+        assert html.count('class="hll"') == 1
+
+    def test_the_lines_of_a_result_get_a_bar_and_the_hits_a_tint(self) -> None:
+        html = app.marked_code("one\nrank here\nthree\n", "text", 5, "rank")
+        assert html.count('class="ish-mark"') == 3
+        assert html.count('class="hll"') == 1
+        assert '<span class="hll"><span class="linenos">6</span>' in html
+
+    def test_a_result_with_no_query_is_marked_and_tinted_whole(self) -> None:
+        html = app.marked_code("one\ntwo\n", "text", 5)
+        assert html.count('class="ish-mark"') == 2
+        assert html.count('class="hll"') == 2
+
+    def test_a_marked_text_stays_escaped(self) -> None:
+        html = app.marked_code("<b>x</b>\n", "text", 1, "x")
+        assert "<b>" not in html
+        assert "&lt;b&gt;" in html
+
+    def test_the_bar_is_drawn_for_each_scheme(self) -> None:
+        sheet = theme.css()
+        assert f".{theme.CODE_CLASS} .ish-mark::before" in sheet
+        assert "background: var(--ish-primary);" in sheet
+
     def test_a_language_pygments_does_not_know_shows_as_text(self) -> None:
         html = app.code_html("<b>", "no-such-language", 4)
         assert "&lt;b&gt;" in html

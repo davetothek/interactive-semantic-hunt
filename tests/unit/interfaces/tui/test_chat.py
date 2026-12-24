@@ -522,7 +522,7 @@ class TestSources:
                 shown = preview.content
                 assert isinstance(shown, Source)
                 assert shown.first == 1
-                assert shown.plain(40)[2].endswith("It resets the board.")
+                assert shown.plain(40)[2].rstrip().endswith("It resets the board.")
                 app.action_cycle_theme()
                 app.query_one("#sources", OptionList).highlighted = 0
                 await pilot.pause()
@@ -2302,7 +2302,7 @@ class TestASourceOfAKeptChatIsReadAgain:
             assert str(preview.border_title).endswith("boot.md:1-3 · markdown")
             shown = preview.content
             assert isinstance(shown, Source)
-            assert shown.plain(40)[2].endswith("It resets the board.")
+            assert shown.plain(40)[2].rstrip().endswith("It resets the board.")
 
         self._shown(session, check)
 
@@ -2326,7 +2326,9 @@ class TestASourceOfAKeptChatIsReadAgain:
             assert preview.border_subtitle == NOT_READ_AGAIN
             shown = preview.content
             assert isinstance(shown, Source)
-            assert shown.plain(60)[0].endswith("boot.md is gone from the tree.")
+            assert (
+                shown.plain(60)[0].rstrip().endswith("boot.md is gone from the tree.")
+            )
 
         self._shown(Session(), check)
 

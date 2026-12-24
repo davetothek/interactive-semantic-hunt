@@ -10,7 +10,7 @@ marks its highlighted row with a bar, and a source shows in one preview.
 import asyncio
 import subprocess
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any, ClassVar
@@ -789,9 +789,13 @@ def show_source(
     lexer: str,
     first: int,
     marked: range = range(0),
+    lit: Collection[int] | None = None,
     top: int = 0,
 ) -> None:
     """Show *text* in *pane*, from line *first*, with the lines of *marked* marked.
+
+    Each marked line gets a bar. The lines of *lit* get a tint, and the
+    lines of *marked* when *lit* is None.
 
     The border of the pane names the source. The picker and the chat
     show a source this way, in the colors of the theme. The view starts
@@ -808,6 +812,7 @@ def show_source(
             marked,
             tint=not app.current_theme.ansi,
             top=top,
+            lit=lit,
         )
     )
 

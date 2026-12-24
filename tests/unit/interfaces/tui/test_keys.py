@@ -25,6 +25,7 @@ from tests.unit.interfaces.tui.fakes import (
     Editor,
     FakeSession,
     Session,
+    _idle,
     _ready,
     _until,
     ask,
@@ -153,7 +154,7 @@ class TestTheVimKeysOfThePicker:
                 down = pane.content
                 assert isinstance(down, Source)
                 # The view of a pane of 8 rows starts 4 rows down.
-                assert down.plain(40)[0].startswith(f"{1 + half:>3}  line_{1 + half} ")
+                assert down.plain(40)[0].startswith(f"{1 + half:>3} ▌line_{1 + half} ")
                 await pilot.press("K", "K")
                 await pilot.pause()
                 up = pane.content
@@ -1245,7 +1246,7 @@ class TestTheViewOfThePreview:
 
         top, first = run(body())
         assert top > 0
-        assert first.startswith(f"{1 + top:>3}  line {1 + top}")
+        assert first.startswith(f"{1 + top:>3} ▌line {1 + top}")
 
     def test_a_preview_with_no_source_stays(self) -> None:
         app = IshApp(FakeSession([]), Path("."))
@@ -1582,3 +1583,64 @@ class TestAskFromTheSearch:
                 return list(session.asked)
 
         assert [q for q, _brief in run(body())] == ["lang:python what resets?"]
+
+
+class TestTheMarkOfAResult:
+    """The preview marks each line of the result, and tints the lines of the query."""
+
+    @staticmethod
+    def hit(tmp_path: Path) -> Chunk:
+        source = tmp_path / "mod.py"
+        source.write_text(
+            "".join(f"line_{n} = {n}\n" for n in (1, 2, 3)) + "needle = 4\nz = 5\n"
+        )
+        return replace(chunk("needle"), path=source, text="", start_line=2, end_line=5)
+
+    def test_the_picker_tints_the_lines_that_hold_a_word_of_the_query(
+        self, tmp_path: Path
+    ) -> None:
+        app = IshApp(FakeSession([self.hit(tmp_path)]), Path("."))
+
+        async def body():
+            async with app.run_test(size=(100, 24)) as pilot:
+                await _ready(app, pilot)
+                app.query_one(Input).value = "needle"
+                box = app.query_one("#search-box")
+                await _until(lambda: "ms" in str(box.border_subtitle))
+                await _idle(app)
+                shown = app.query_one("#preview-pane", Static).content
+                assert isinstance(shown, Source)
+                return shown.marked, shown.tinted()
+
+        marked, tinted = run(body())
+        assert marked == range(2, 6)
+        assert tinted == [4]
+
+    def test_a_picker_with_no_query_tints_the_whole_result(
+        self, tmp_path: Path
+    ) -> None:
+        app = IshApp(FakeSession([self.hit(tmp_path)]), Path("."))
+
+        async def body():
+            async with app.run_test(size=(100, 24)) as pilot:
+                await _ready(app, pilot)
+                await _idle(app)
+                shown = app.query_one("#preview-pane", Static).content
+                assert isinstance(shown, Source)
+                return shown.tinted()
+
+        assert run(body()) == [2, 3, 4, 5]
+
+    def test_the_chat_marks_and_tints_each_line_of_a_source(self) -> None:
+        async def body():
+            app = ChatApp(Session())
+            async with app.run_test(size=(140, 30)) as pilot:
+                await ask(app, pilot, "why?", 1)
+                shown = app.query_one("#preview", Static).content
+                assert isinstance(shown, Source)
+                return shown.marked, shown.tinted(), shown.plain(40)[0]
+
+        marked, tinted, first = run(body())
+        assert list(marked) == tinted
+        assert marked
+        assert "▌" in first

@@ -68,6 +68,7 @@ from ish.application.ports.chat_store import StoredChat
 from ish.application.ports.language_model import LanguageModelError
 from ish.application.progress import Progress
 from ish.domain.chunk import Chunk
+from ish.domain.text import split_lines
 from ish.interfaces import chat_log
 from ish.interfaces.busy import STEP_LOG_SECONDS, Pacer, StepLog
 from ish.interfaces.conversation import (
@@ -121,6 +122,7 @@ from ish.interfaces.format import (
 )
 from ish.interfaces.plain import plain, plain_line
 from ish.interfaces.python.session import Session
+from ish.interfaces.results import marks_of
 from ish.interfaces.tui import frame
 from ish.interfaces.tui.frame import (
     FRAME_CSS,
@@ -1347,6 +1349,12 @@ class ChatApp(Framed[None]):
                 chunk = found.chunk
         else:
             text = self.text_of(chunk)
+        # The chat has no query. The whole text is the source of an answer,
+        # so each of its lines is marked.
+        marked = range(
+            chunk.start_line, chunk.start_line + (len(split_lines(text)) if text else 0)
+        )
+        _bar, lit = marks_of(text, chunk.start_line, marked)
         frame.show_source(
             self,
             self.query_one("#preview", Static),
@@ -1355,6 +1363,8 @@ class ChatApp(Framed[None]):
             text=text,
             lexer=lexer_of(chunk),
             first=chunk.start_line,
+            marked=marked,
+            lit=lit,
             top=self.view_top(chunk),
         )
 

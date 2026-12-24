@@ -33,6 +33,7 @@ from pygments.util import ClassNotFound
 from ish.application.ports.chunk_source import ChunkSourceError
 from ish.application.preview import Whole
 from ish.domain.chunk import Chunk
+from ish.domain.text import split_lines
 from ish.interfaces import clipboard, doctor, editor, launcher, updates
 from ish.interfaces import install as installs
 from ish.interfaces import service as services
@@ -59,7 +60,7 @@ from ish.interfaces.gui.source_view import SourceView
 from ish.interfaces.gui.trees import TICK_SECONDS, UNREAD, Fresh, TreesView, listed
 from ish.interfaces.icons import ICON
 from ish.interfaces.python.session import Session
-from ish.interfaces.results import hit_lines
+from ish.interfaces.results import marks_of
 from ish.interfaces.vocabulary import sentence, side_words
 from ish.interfaces.worker import DaemonWorker, in_thread
 from ish.settings import ConfigError
@@ -112,15 +113,43 @@ MODE_TITLES = {
 }
 
 
+class _MarkedLines(HtmlFormatter):
+    """Write each line of a bar in a span of ``ish-mark``, and of a tint in ``hll``.
+
+    The two sets are numbers of lines, and the first line is 1. A line of
+    both sets sits in an ``hll`` span inside the ``ish-mark`` span.
+    """
+
+    def __init__(self, bar: Sequence[int], tint: Sequence[int], **options: Any) -> None:
+        super().__init__(hl_lines=[*bar, *tint], **options)
+        self._bar = frozenset(bar)
+        self._tint = frozenset(tint)
+
+    def _highlight_lines(self, tokensource: Any) -> Any:
+        # This stage comes before the wrappers of the page, so each item is a line.
+        for number, (_kind, value) in enumerate(tokensource, 1):
+            if number in self._tint:
+                value = f'<span class="hll">{value}</span>'
+            if number in self._bar:
+                value = f'<span class="ish-mark">{value}</span>'
+            yield 1, value
+
+
 def code_html(
-    code: str, language: str, start_line: int, marked: Sequence[int] = ()
+    code: str,
+    language: str,
+    start_line: int,
+    marked: Sequence[int] = (),
+    tinted: Sequence[int] | None = None,
 ) -> str:
     """Return *code* as highlighted HTML, its lines numbered from *start_line*.
 
     Highlight in the language of the chunk, or as plain text when
     Pygments knows no lexer of that name. The colors come from the CSS
     of the theme, so the HTML is the same in both modes. Mark each line
-    of *marked*, which counts the first line of *code* as 1.
+    of *marked* with a bar in the gutter, and tint each line of *tinted*,
+    or of *marked* when *tinted* is None. Both count the first line of
+    *code* as 1.
     """
     # Pygments counts a line as the lines of the parsers do only when it
     # keeps the blank lines at the start (``stripnl``) and splits at LF
@@ -132,13 +161,25 @@ def code_html(
         )
     except ClassNotFound:
         lexer = TextLexer(stripnl=False)
-    formatter = HtmlFormatter(
+    formatter = _MarkedLines(
+        list(marked),
+        list(marked if tinted is None else tinted),
         linenos="inline",
         linenostart=start_line,
         cssclass=theme.CODE_CLASS,
-        hl_lines=list(marked),
     )
     return highlight(code, lexer, formatter)
+
+
+def marked_code(code: str, language: str, start_line: int, query: str = "") -> str:
+    """Return *code*, the lines of one result, as HTML with its marks.
+
+    Each line gets a bar. The lines that hold a word of *query* also get a
+    tint, and each line does when *query* gives none.
+    """
+    lines = range(1, len(split_lines(code)) + 1)
+    bar, tint = marks_of(code, 1, lines, query)
+    return code_html(code, language, start_line, bar, sorted(tint))
 
 
 class Window:
@@ -579,11 +620,11 @@ class Window:
         to show, so the session parses the file again for its text.
         """
         code = self.source.preview(chunk, self.source_texts.get(chunk))
-        return code_html(code, chunk.language, chunk.start_line, hit_lines(code, query))
+        return marked_code(code, chunk.language, chunk.start_line, query)
 
     def code_html(self, chunk: Chunk, text: str) -> str:
         """Return *text*, the lines of *chunk*, as HTML in the code colors."""
-        return code_html(text, chunk.language, chunk.start_line)
+        return marked_code(text, chunk.language, chunk.start_line)
 
     def marked_html(
         self, text: str, language: str, first: int, marked: Sequence[int]

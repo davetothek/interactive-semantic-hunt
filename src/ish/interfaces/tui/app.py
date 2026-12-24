@@ -37,6 +37,7 @@ from ish.interfaces.results import (
     group_by_file,
     kind_overrides,
     lines_of,
+    marks_of,
 )
 from ish.interfaces.threads import cap_blas_threads
 from ish.interfaces.tui.frame import (
@@ -701,6 +702,12 @@ class IshApp(Framed[Match | AskThis | None]):
             if parsed
             else load_around(chunk, self.session.settings.encodings, self.session.files)
         )
+        _bar, lit = marks_of(
+            around.text,
+            around.first,
+            around.marked,
+            self.query_one(Input).value,
+        )
         show_source(
             self,
             pane,
@@ -712,6 +719,7 @@ class IshApp(Framed[Match | AskThis | None]):
             lexer=lexer_of(chunk),
             first=around.first,
             marked=around.marked,
+            lit=lit,
             top=self.view_top(chunk),
         )
 
