@@ -1,9 +1,10 @@
 """Read a hook's input and write its decision.
 
 Every hook in this directory is a PreToolUse hook. It reads one JSON
-object from stdin, decides, and answers in one of three ways:
+object from stdin, decides, and answers in one of four ways:
 
 - allow: exit 0 with nothing on stdout. The tool runs as sent.
+- warn: exit 0 with a note for Claude on stdout. The tool runs as sent.
 - ask: exit 0 with a JSON decision on stdout. The user confirms first.
 - deny: exit 2 with the reason on stderr. The tool does not run, and
   Claude reads the reason.
@@ -21,6 +22,7 @@ from dataclasses import dataclass
 from typing import Any
 
 ALLOW = "allow"
+WARN = "warn"
 ASK = "ask"
 DENY = "deny"
 
@@ -39,6 +41,10 @@ class Decision:
 
 def allow() -> Decision:
     return Decision(ALLOW)
+
+
+def warn(reason: str) -> Decision:
+    return Decision(WARN, reason)
 
 
 def ask(reason: str) -> Decision:
@@ -63,6 +69,14 @@ def answer(decision: Decision, hook_name: str) -> int:
     if decision.kind == DENY:
         sys.stderr.write(f"{hook_name}: {decision.reason}\n")
         return 2
+    if decision.kind == WARN:
+        output = {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "additionalContext": f"{hook_name}: {decision.reason}",
+            }
+        }
+        sys.stdout.write(json.dumps(output) + "\n")
     if decision.kind == ASK:
         output = {
             "hookSpecificOutput": {

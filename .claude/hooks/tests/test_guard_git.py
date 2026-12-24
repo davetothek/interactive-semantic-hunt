@@ -10,7 +10,7 @@ from pathlib import Path
 import _guard_git as guard_git
 import pytest
 import secret_scan
-from _common import ALLOW, ASK, DENY
+from _common import ALLOW, ASK, DENY, WARN
 
 # The script that Claude Code runs. It imports the rules from _guard_git.
 HOOK = Path(guard_git.__file__).with_name("guard_git.py")
@@ -360,6 +360,25 @@ class TestProcess:
         output = json.loads(result.stdout)["hookSpecificOutput"]
         assert output["permissionDecision"] == "ask"
         assert "dependency" in output["permissionDecisionReason"]
+
+    def test_warn_exits_zero_with_a_note_for_claude(self, tmp_path: Path) -> None:
+        where = tmp_path / "clone"
+        _git(tmp_path, "init", "-q", "-b", "main", str(where))
+        _with_hooks(where)
+        _git(where, "config", "core.hooksPath", ".githooks")
+        _git(where, "switch", "-q", "--orphan", "old")
+        result = _run(
+            {
+                "tool_name": "Bash",
+                "tool_input": {"command": "git commit -m x"},
+                "cwd": str(where),
+            }
+        )
+        assert result.returncode == 0, result.stderr
+        output = json.loads(result.stdout)["hookSpecificOutput"]
+        assert "permissionDecision" not in output
+        assert "scan" in output["additionalContext"]
+        assert result.stderr == ""
 
     def test_allow_exits_zero_silently(self) -> None:
         result = _run({"tool_name": "Bash", "tool_input": {"command": "git status"}})
@@ -1150,6 +1169,71 @@ class TestHooksOfAClone:
         assert self.judge(clone).kind == ALLOW
         _git(clone, "switch", "-q", "main")
         assert self.judge(clone).kind == DENY
+
+    @pytest.fixture
+    def old_branch(self, guarded: Path) -> Path:
+        """Return the clone on a branch that has no .githooks directory."""
+        _git(guarded, "switch", "-q", "--orphan", "old")
+        assert not (guarded / ".githooks").exists()
+        return guarded
+
+    def test_a_commit_on_a_branch_with_no_hooks_warns(self, old_branch: Path) -> None:
+        decision = self.judge(old_branch)
+        assert decision.kind == WARN
+        assert "scan" in decision.reason
+        assert "push scan still reads the commit" in decision.reason
+        _git(old_branch, "switch", "-q", "main")
+        assert self.judge(old_branch).kind == ALLOW
+
+    @pytest.mark.parametrize("path", [".githooks", "./.githooks/", ".githooks/"])
+    def test_each_spelling_of_the_relative_path_warns(
+        self, old_branch: Path, path: str
+    ) -> None:
+        _git(old_branch, "config", "core.hooksPath", path)
+        assert self.judge(old_branch).kind == WARN
+
+    @pytest.mark.parametrize(
+        "command",
+        ["git status", "git add -A", "git push -u origin old", "git log --oneline"],
+    )
+    def test_a_command_that_is_no_commit_does_not_warn(
+        self, old_branch: Path, command: str
+    ) -> None:
+        assert self.judge(old_branch, command).kind == ALLOW
+
+    @pytest.mark.parametrize("path", ["/srv/hooks", ".husky", "sub/.githooks"])
+    def test_another_hooks_path_does_not_warn(
+        self, old_branch: Path, path: str
+    ) -> None:
+        _git(old_branch, "config", "core.hooksPath", path)
+        assert self.judge(old_branch).kind == ALLOW
+
+    def test_a_branch_with_no_hooks_path_does_not_warn(self, old_branch: Path) -> None:
+        _git(old_branch, "config", "--unset", "core.hooksPath")
+        assert self.judge(old_branch).kind == ALLOW
+
+    def test_the_warning_and_a_denial_of_the_same_line_deny(
+        self, old_branch: Path
+    ) -> None:
+        command = "git commit -m x && git push origin main"
+        assert self.judge(old_branch, command).kind == DENY
+
+    def test_the_warning_beats_an_allowed_command(self, old_branch: Path) -> None:
+        command = "git commit -m x && git status"
+        assert self.judge(old_branch, command).kind == WARN
+
+    def test_git_that_cannot_say_does_not_warn(
+        self, old_branch: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(guard_git, "_git", lambda *args: None)
+        assert self.judge(old_branch).kind == ALLOW
+        calls = iter(["./.githooks", None])
+        monkeypatch.setattr(guard_git, "_git", lambda *args: next(calls))
+        assert self.judge(old_branch).kind == ALLOW
+
+    def test_a_commit_in_no_repository_does_not_warn(self, tmp_path: Path) -> None:
+        assert guard_git._warn_unscanned(None).kind == ALLOW
+        assert self.judge(tmp_path).kind == ALLOW
 
     def test_a_clone_with_the_hooks_is_allowed(self, guarded: Path) -> None:
         assert self.judge(guarded).kind == ALLOW

@@ -56,7 +56,10 @@ word. `commit-msg` also stops a subject over 72 characters, a subject
 that ends with a full stop, and a line that credits an assistant. The push scan of `guard_git` uses the same scan,
 `.claude/hooks/secret_scan.py`. `guard_git` judges the hooks only in a
 clone whose top holds `.githooks/pre-commit`, so another repository
-keeps its own hooks.
+keeps its own hooks. A commit
+on a branch with no `.githooks` directory, in a clone whose
+`core.hooksPath` is `.githooks`, runs no hook. `guard_git` allows it with
+one warning that the scan is off. The push scan still reads the commit.
 
 `commit-msg` and the push scan also read the name and the email address of
 the author and the committer, against the private list alone. When the

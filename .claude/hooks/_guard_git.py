@@ -54,6 +54,10 @@ command at the start of each command, after any shell word such as
 repository. A ``cd`` with one literal path moves the directory of each
 later command. After any other ``cd``, the repository is unknown.
 
+A commit in a clone whose ``core.hooksPath`` is ``.githooks``, on a branch
+with no such directory, is allowed with one warning. The warning says that
+the scan of the commit is off and that the push scan still reads it.
+
 A command that the guard cannot read is allowed. When a check fails, or
 the repository is unknown, the guard allows the command, except a tag
 push. The guard denies each tag push that it cannot check.
@@ -66,7 +70,7 @@ import shlex
 import subprocess
 from dataclasses import dataclass
 
-from _common import Decision, allow, answer, ask, deny, read_input
+from _common import Decision, allow, answer, ask, deny, read_input, warn
 
 HOOK = "guard_git"
 
@@ -291,8 +295,11 @@ def _moved(where: str | None, words: list[str]) -> str | None:
 
 
 def _stricter(first: Decision, second: Decision) -> Decision:
-    """Return the decision that constrains more. Deny beats ask beats allow."""
-    order = {"allow": 0, "ask": 1, "deny": 2}
+    """Return the decision that constrains more.
+
+    Deny beats ask, ask beats warn, and warn beats allow.
+    """
+    order = {"allow": 0, "warn": 1, "ask": 2, "deny": 3}
     return second if order[second.kind] > order[first.kind] else first
 
 
@@ -783,7 +790,7 @@ def _judge_commit(
     """
     clone = _clone(repository)
     if clone is None or repository is None:
-        return allow()
+        return _warn_unscanned(repository)
     if _skips_hooks(args):
         return deny(
             "git commit --no-verify skips the secret scan of .githooks. "
@@ -794,6 +801,28 @@ def _judge_commit(
     return deny(
         "The git hooks of .githooks do not run in this clone, so nothing "
         f"scans the commit for a secret. Run this once: {HOOKS_SETUP}"
+    )
+
+
+def _warn_unscanned(repository: str | None) -> Decision:
+    """Warn when ``core.hooksPath`` names ``HOOKS_DIR`` and the work tree has none.
+
+    A branch from before the git hooks, such as a hotfix cut from an old
+    tag, has no ``.githooks`` directory. git then runs no hook, and the
+    commit gets no scan. The push scan still reads the commit, so the
+    guard warns and allows. Allow when git cannot say.
+    """
+    if repository is None:
+        return allow()
+    path = _git(repository, "config", "--get", "core.hooksPath")
+    top = _git(repository, "rev-parse", "--show-toplevel") if path else None
+    if not path or top is None or os.path.normpath(path) != HOOKS_DIR:
+        return allow()
+    if os.path.isdir(os.path.join(top, HOOKS_DIR)):
+        return allow()
+    return warn(
+        "The secret scan of .githooks is off for this commit, because this "
+        "branch has no .githooks directory. The push scan still reads the commit."
     )
 
 
