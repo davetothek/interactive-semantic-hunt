@@ -121,10 +121,16 @@ def code_html(
     of the theme, so the HTML is the same in both modes. Mark each line
     of *marked*, which counts the first line of *code* as 1.
     """
+    # Pygments counts a line as the lines of the parsers do only when it
+    # keeps the blank lines at the start (``stripnl``) and splits at LF
+    # alone. A lone CR shows as its symbol, so it splits no line.
+    code = code.replace("\r\n", "\n").replace("\r", "\u240d")
     try:
-        lexer = get_lexer_by_name(LEXERS.get(language, language) or "text")
+        lexer = get_lexer_by_name(
+            LEXERS.get(language, language) or "text", stripnl=False
+        )
     except ClassNotFound:
-        lexer = TextLexer()
+        lexer = TextLexer(stripnl=False)
     formatter = HtmlFormatter(
         linenos="inline",
         linenostart=start_line,

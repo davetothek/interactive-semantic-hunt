@@ -5,18 +5,24 @@ view. It shows the file the session reads, in a part around the result
 when the file is long, and it marks the lines of the result.
 """
 
+import ast
+import re
 import threading
 from dataclasses import replace
+from html import unescape
 from pathlib import Path
+from typing import Any
 
 import pytest
 from nicegui.testing.user import User
 
 from ish.application.preview import Whole
 from ish.domain.chunk import Chunk
+from ish.domain.text import split_lines
 from ish.interfaces.conversation import READING_AGAIN
 from ish.interfaces.gui import app, source_view, theme
 from ish.interfaces.palettes import contrast
+from ish.interfaces.plain import plain
 from ish.interfaces.python.session import Reread
 from ish.settings import Settings
 from tests.unit.interfaces.gui.test_app import (
@@ -615,3 +621,230 @@ class TestTheFileGoesOnAboveTheFirstMarkedLine:
             assert "ABOVE" not in ours[-1]
 
         simulate(session, test, tmp_path)
+
+
+def rows(html: str) -> list[tuple[int, bool, str]]:
+    """Return each row that the page draws: its number, its mark, and its text."""
+    body = html.split("<pre>", 1)[1].rsplit("</pre>", 1)[0]
+    found = []
+    for row in body.split("\n"):
+        match = re.search(r'<span class="linenos">\s*(\d+)</span>', row)
+        if match is None:
+            continue
+        before, after = row.split(match.group(0), 1)
+        text = unescape(re.sub(r"<[^>]+>", "", after))
+        found.append((int(match.group(1)), '<span class="hll">' in before, text))
+    return found
+
+
+def drawn(
+    text: str, first: int, last: int, language: str = "python"
+) -> source_view.Drawn:
+    """Draw lines *first* to *last* of *text*, as the view does."""
+    found = Chunk(Path("f.py"), "", "function", language, "f", first, last)
+    return source_view.draw(found, Whole(text), "", app.code_html)
+
+
+class TestTheMarkSitsOnTheLinesOfTheResult:
+    """Pygments dropped the blank lines at the start and split at a lone CR.
+
+    The page then numbered and marked other lines than the result, and Copy
+    lines copied a line the page did not mark.
+    """
+
+    def test_a_part_that_starts_with_blank_lines_keeps_each_number(self) -> None:
+        shown = drawn("\n\n\ndef f():\n    return 1\n", 4, 5)
+        assert rows(shown.html) == [
+            (1, False, ""),
+            (2, False, ""),
+            (3, False, ""),
+            (4, True, "def f():"),
+            (5, True, "    return 1"),
+        ]
+        assert shown.lines == "def f():\n    return 1\n"
+
+    def test_a_lone_cr_splits_no_line(self) -> None:
+        shown = drawn("a = 1\rb = 2\nc = 3\nTARGET = 4\n", 3, 3)
+        assert rows(shown.html) == [
+            (1, False, "a = 1␍b = 2"),
+            (2, False, "c = 3"),
+            (3, True, "TARGET = 4"),
+        ]
+        assert shown.lines == "TARGET = 4\n"
+
+    def test_a_crlf_ends_a_line_once(self) -> None:
+        shown = drawn("a = 1\r\nb = 2\r\n", 2, 2)
+        assert [(n, m) for n, m, _ in rows(shown.html)] == [(1, False), (2, True)]
+
+    def test_the_first_and_the_last_line_of_a_file(self) -> None:
+        text = "first\nmiddle\nlast"
+        first = drawn(text, 1, 1)
+        assert rows(first.html) == [
+            (1, True, "first"),
+            (2, False, "middle"),
+            (3, False, "last"),
+        ]
+        assert first.lines == "first\n"
+        last = drawn(text, 3, 3)
+        assert [(n, m) for n, m, _ in rows(last.html)] == [
+            (1, False),
+            (2, False),
+            (3, True),
+        ]
+        assert last.lines == "last"
+
+    def test_a_file_of_blank_lines_alone_keeps_them(self) -> None:
+        shown = drawn("\n\n\n", 2, 2)
+        assert [(n, m) for n, m, _ in rows(shown.html)] == [
+            (1, False),
+            (2, True),
+            (3, False),
+        ]
+
+    def test_the_preview_of_search_numbers_blank_lines_too(self) -> None:
+        html = app.code_html("\n\nx = 1\n", "python", 10, [3])
+        assert rows(html) == [(10, False, ""), (11, False, ""), (12, True, "x = 1")]
+
+    def test_each_definition_of_real_files_marks_its_own_text(self) -> None:
+        root = Path(__file__).parents[4] / "src" / "ish"
+        names = ["domain/text.py", "interfaces/plain.py", "interfaces/format.py"]
+        names += ["interfaces/gui/source_view.py", "application/preview.py"]
+        checked = 0
+        for name in names:
+            text = (root / name).read_text()
+            lines = split_lines(text)
+            for node in ast.walk(ast.parse(text)):
+                if not isinstance(
+                    node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
+                ):
+                    continue
+                start, end = node.lineno, node.end_lineno or node.lineno
+                shown = drawn(text, start, end)
+                marked = [(n, t) for n, m, t in rows(shown.html) if m]
+                part = source_view.part_of(text, start, end)
+                want = [
+                    (n, lines[n - 1].rstrip("\n"))
+                    for n in range(start, end + 1)
+                    if part.first <= n <= part.last
+                ]
+                assert marked == want, (name, start)
+                assert shown.lines == plain("".join(lines[n - 1] for n, _ in want))
+                checked += 1
+        assert checked > 100
+
+
+class TestCopyLinesHoldsNoControlCharacter:
+    """A paste into a terminal can run what a pasted escape sequence ends."""
+
+    HOSTILE = "a\x00b\n\x1b]52;c;ZWNobyBoaQ==\x07\n\x1b[201~echo run\n"
+    CLEAN = "ab\n]52;c;ZWNobyBoaQ==\n[201~echo run\n"
+
+    def test_the_text_to_copy_has_no_control_character(self) -> None:
+        shown = drawn(self.HOSTILE, 1, 3)
+        assert shown.lines == self.CLEAN
+        assert not re.search(r"[\x00-\x08\x0b-\x1f\x7f]", shown.lines)
+
+    def test_the_text_of_a_file_that_does_not_read_is_clean_too(self) -> None:
+        found = Chunk(Path("f.py"), "", "function", "python", "f", 1, 3)
+        reason = Whole(None, "too large")
+        shown = source_view.draw(found, reason, self.HOSTILE, app.code_html)
+        assert shown.lines == self.CLEAN
+
+    def test_the_button_puts_the_clean_text_on_the_clipboard(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from ish.interfaces import clipboard
+
+        system: list[str] = []
+        monkeypatch.setattr(clipboard, "copy", system.append)
+        session = reading(self.HOSTILE)
+        far = replace(chunk("alpha"), start_line=1, end_line=3)
+        session._chunks = [far]
+
+        async def test(user: User, window: app.Window) -> None:
+            await every_chunk(window)
+            user.find(marker="read-file").click()
+            await view_read()
+            user.find(marker="view-copy").click()
+            await user.should_see(source_view.COPIED)
+            assert system == [self.CLEAN]
+
+        simulate(session, test, tmp_path, native=True)
+
+
+class TestTheWorkRunsOffTheLoop:
+    """The cut and the coloring took up to 1.8 s on the loop of the window."""
+
+    def test_the_cut_and_the_coloring_run_on_the_thread_that_reads(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        threads: dict[str, set[int]] = {"part_of": set(), "code_html": set()}
+        part_of, code_html = source_view.part_of, app.code_html
+
+        def spy_part(*args: Any) -> Any:
+            threads["part_of"].add(threading.get_ident())
+            return part_of(*args)
+
+        def spy_html(*args: Any) -> Any:
+            threads["code_html"].add(threading.get_ident())
+            return code_html(*args)
+
+        monkeypatch.setattr(source_view, "part_of", spy_part)
+        monkeypatch.setattr(app, "code_html", spy_html)
+        session = reading(SMALL)
+
+        async def test(user: User, window: app.Window) -> None:
+            loop = threading.get_ident()
+            await every_chunk(window)
+            user.find(marker="result-1").click()
+            # The preview of Search colors on the loop. The view is apart.
+            for seen in threads.values():
+                seen.clear()
+            user.find(marker="result-1").click()
+            await view_read()
+            assert threads["part_of"]
+            assert threads["code_html"]
+            assert loop not in threads["part_of"] | threads["code_html"]
+
+        simulate(session, test, tmp_path)
+
+    def test_the_text_of_a_file_that_does_not_read_is_colored_off_the_loop_too(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        threads: set[int] = set()
+        code_html = app.code_html
+
+        def spy_html(*args: Any) -> Any:
+            threads.add(threading.get_ident())
+            return code_html(*args)
+
+        monkeypatch.setattr(app, "code_html", spy_html)
+        session = FakeSession()
+        session.whole = lambda _chunk: Whole(None, "too large")  # type: ignore[method-assign]
+
+        async def test(user: User, window: app.Window) -> None:
+            loop = threading.get_ident()
+            await every_chunk(window)
+            threads.clear()
+            user.find(marker="read-file").click()
+            await view_read()
+            assert threads
+            assert loop not in threads
+
+        simulate(session, test, tmp_path)
+
+
+class TestAHugeTextCostsNoList:
+    """A text of 126 MiB in 33 million lines took 1.7 s and 2.1 GB."""
+
+    def test_the_part_comes_from_the_count_of_the_lines_alone(self) -> None:
+        text = "a\n" * 2_000_000
+        part = source_view.part_of(text, 1_000_000, 1_000_000)
+        assert part.total == 2_000_000
+        assert part.first == 1_000_000 - source_view.CONTEXT_LINES
+        assert part.last - part.first + 1 == source_view.MAX_LINES
+        assert source_view.part_note(part).startswith("Showing lines")
+
+    def test_a_text_with_no_final_newline_counts_its_last_line(self) -> None:
+        assert source_view.part_of("a\nb", 1, 1).total == 2
+        assert source_view.part_of("a\nb\n", 1, 1).total == 2

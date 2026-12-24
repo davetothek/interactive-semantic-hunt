@@ -21,7 +21,7 @@ The text of a file reaches the page only as HTML that Pygments escapes.
 """
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -29,11 +29,12 @@ from nicegui import background_tasks, ui
 
 from ish.application.preview import Whole
 from ish.domain.chunk import Chunk
-from ish.domain.text import split_lines
+from ish.domain.text import lines_of, split_lines
 from ish.interfaces.format import display_path, symbol_of
 from ish.interfaces.gui.home import Home
 from ish.interfaces.gui.theme import CODE_PANE
-from ish.interfaces.results import lines_of
+from ish.interfaces.plain import plain
+from ish.interfaces.results import lines_of as lines_label
 
 log = logging.getLogger("ish.gui")
 
@@ -108,16 +109,17 @@ def part_of(text: str, first: int, last: int) -> Part:
     ``CONTEXT_LINES`` above the result. Cut each line at
     ``MAX_LINE_CHARS``.
     """
-    lines = split_lines(text)
-    total = len(lines)
-    if total == 0:
+    if not text:
         return Part("", 1, 0, 0)
+    # One pass at the speed of C, so a text of megabytes costs no list.
+    total = text.count("\n") + (0 if text.endswith("\n") else 1)
     first = min(max(first, 1), total)
     start = max(1, first - CONTEXT_LINES)
     end = min(total, start + MAX_LINES - 1)
+    lines = split_lines(lines_of(text, start, end) or "")
     kept = []
     cut = False
-    for line in lines[start - 1 : end]:
+    for line in lines:
         if len(line) > MAX_LINE_CHARS:
             line = line[:MAX_LINE_CHARS] + "…\n"
             cut = True
@@ -178,7 +180,7 @@ class SourceView:
                     ui.label(str(shown)).classes("ish-crumb ish-line").mark("view-path")
                     with ui.row().classes("items-baseline no-wrap gap-3"):
                         ui.label(symbol_of(chunk)).classes("ish-title ish-line")
-                        ui.label(f"lines {lines_of(chunk)}").classes(
+                        ui.label(f"lines {lines_label(chunk)}").classes(
                             "ish-muted text-xs"
                         ).mark("view-lines")
                 button = ui.button("Open in editor", on_click=edit).props(
@@ -217,50 +219,83 @@ class SourceView:
         note: Any,
         code: Any,
     ) -> None:
-        """Read the file on the thread of the lists, and draw it in the view.
+        """Read the file and color it on the thread of the lists, then draw it.
 
         *buttons* are the button that opens the source, the button that
         copies the lines, and the one-item list that holds their text.
+        The cut and the coloring are work for the thread that reads, so
+        the loop of the window only sets the finished HTML.
         """
         button, copy, lines = buttons
+        marked_html = self.home.marked_html
 
-        def read() -> tuple[Whole, str]:
+        def read() -> Drawn:
             found = whole()
-            return found, "" if found.text is not None else text()
+            said = "" if found.text is not None else text()
+            return draw(chunk, found, said, marked_html)
 
         try:
-            found, said = await self.home.read(read)
+            drawn = await self.home.read(read)
         except Exception as exc:
             log.warning("Cannot read the source: %s", exc)
-            found, said = Whole(None, f"Cannot read the source: {exc}"), ""
+            drawn = draw(
+                chunk, Whole(None, f"Cannot read the source: {exc}"), "", marked_html
+            )
         # The person closed the view while the file read.
         if code.is_deleted:
             return
         spinner.set_visibility(False)
-        if found.text is not None:
-            part = part_of(found.text, chunk.start_line, chunk.end_line)
-            marked = [
-                n - part.first + 1
-                for n in range(chunk.start_line, chunk.end_line + 1)
-                if part.first <= n <= part.last
-            ]
-            html = self.home.marked_html(part.text, chunk.language, part.first, marked)
-            note.set_text(part_note(part))
-            shown = split_lines(part.text)
-            lines[0] = "".join(shown[n - 1] for n in marked)
-        else:
-            if found.document:
-                button.set_text("Open the document")
-                note.set_text(DOCUMENT_NOTE)
-            else:
-                note.set_text(f"{found.reason} Lines {lines_of(chunk)} show.")
-            marked = (
-                [] if found.document else list(range(1, len(split_lines(said)) + 1))
-            )
-            html = self.home.marked_html(said, chunk.language, chunk.start_line, marked)
-            lines[0] = said
-        if lines[0]:
+        if drawn.document:
+            button.set_text("Open the document")
+        note.set_text(drawn.note)
+        lines[0] = drawn.lines
+        if drawn.lines:
             copy.enable()
-        code.set_content(html)
+        code.set_content(drawn.html)
         script = SCROLL_SCRIPT.replace("ID", str(code.id))
         code.client.run_javascript(script.replace("ABOVE", str(LINES_ABOVE)))
+
+
+@dataclass(frozen=True, slots=True)
+class Drawn:
+    """What the view shows: the HTML, the note, and the text that Copy lines gives."""
+
+    html: str
+    note: str
+    lines: str
+    document: bool = False
+
+
+def draw(
+    chunk: Chunk,
+    found: Whole,
+    said: str,
+    marked_html: Callable[[str, str, int, Sequence[int]], str],
+) -> Drawn:
+    """Return what the view shows of *chunk*, from the file *found* or the text *said*.
+
+    This work is linear in the part that shows, so it runs on a thread
+    and never on the loop of the window. *said* is the text of the result,
+    which shows when the file does not read. The text to copy is the text
+    of the marked lines, with no control character, because a paste can
+    end in a terminal.
+    """
+    if found.text is not None:
+        part = part_of(found.text, chunk.start_line, chunk.end_line)
+        marked = [
+            n - part.first + 1
+            for n in range(chunk.start_line, chunk.end_line + 1)
+            if part.first <= n <= part.last
+        ]
+        html = marked_html(part.text, chunk.language, part.first, marked)
+        shown = split_lines(part.text)
+        copied = "".join(shown[n - 1] for n in marked)
+        return Drawn(html, part_note(part), plain(copied))
+    if found.document:
+        note = DOCUMENT_NOTE
+        marked = []
+    else:
+        note = f"{found.reason} Lines {lines_label(chunk)} show."
+        marked = list(range(1, len(split_lines(said)) + 1))
+    html = marked_html(said, chunk.language, chunk.start_line, marked)
+    return Drawn(html, note, plain(said), found.document)
