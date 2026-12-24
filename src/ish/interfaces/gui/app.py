@@ -31,6 +31,7 @@ from pygments.lexers.special import TextLexer
 from pygments.util import ClassNotFound
 
 from ish.application.ports.chunk_source import ChunkSourceError
+from ish.application.preview import Whole
 from ish.domain.chunk import Chunk
 from ish.interfaces import clipboard, doctor, editor, launcher, updates
 from ish.interfaces import install as installs
@@ -54,6 +55,7 @@ from ish.interfaces.gui.palette import COMMANDS, RECENT, TREES, Action, Palette
 from ish.interfaces.gui.search import RECENT_QUERIES, SearchView, server_name
 from ish.interfaces.gui.settings import SettingsView
 from ish.interfaces.gui.setup import SetupView
+from ish.interfaces.gui.source_view import SourceView
 from ish.interfaces.gui.trees import TICK_SECONDS, UNREAD, Fresh, TreesView, listed
 from ish.interfaces.icons import ICON
 from ish.interfaces.python.session import Session
@@ -201,6 +203,7 @@ class Window:
         # The types and labels come on a thread of their own, so they
         # never wait behind an index run.
         self.lister = DaemonWorker("ish-gui-filters")
+        self.source_view = SourceView(self)
         # The sources whose Open still reads, so a second Open of one waits.
         self._opening: set[Chunk] = set()
         # The element that stays for as long as the page does. It exists
@@ -574,6 +577,42 @@ class Window:
     def code_html(self, chunk: Chunk, text: str) -> str:
         """Return *text*, the lines of *chunk*, as HTML in the code colors."""
         return code_html(text, chunk.language, chunk.start_line)
+
+    def marked_html(
+        self, text: str, language: str, first: int, marked: Sequence[int]
+    ) -> str:
+        """Return *text* as code HTML from line *first*, with *marked* lines set."""
+        return code_html(text, language, first, marked)
+
+    async def read(self, where: Callable[[], Any]) -> Any:
+        """Run *where* on the thread of the lists, and return what it gives."""
+        return await self.lister.submit(asyncio.get_running_loop(), where)
+
+    def read_in_window(self, chunk: Chunk) -> None:
+        """Show the whole file of *chunk* in the source view, at its lines.
+
+        The view shows what the session gives for Open, so a file of a
+        server reads from the server. Open in editor stays a button of
+        the view.
+        """
+        source, sent = self.source, self.source_texts.get(chunk)
+        self.show_source(
+            chunk,
+            whole=lambda: source.whole(chunk),
+            text=lambda: source.preview(chunk, sent),
+            edit=lambda: self.open_in_editor(chunk),
+        )
+
+    def show_source(
+        self,
+        chunk: Chunk,
+        *,
+        whole: Callable[[], Whole],
+        text: Callable[[], str],
+        edit: Callable[[], None],
+    ) -> None:
+        """Show the source view of *chunk*, with the readers and the editor given."""
+        self.source_view.show(chunk, whole=whole, text=text, edit=edit)
 
     def ask_sign_in(self) -> None:
         """Ask the person to sign in to the server."""

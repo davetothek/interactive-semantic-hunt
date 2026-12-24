@@ -1287,6 +1287,24 @@ button.ish-cite:hover, .ish-cite.ish-on {{
   padding: 2px 6px; border-radius: 6px;
 }}
 .ish-kept-gone {{ color: var(--ish-negative); }}
+/* The source view: a dialog over the window. A marked line also marks
+   its number, in the text color and a bar of the accent, and the numbers
+   stay out of a selection, so a copy holds the code alone. */
+.ish-view {{ background: var(--ish-panel); color: var(--ish-text); }}
+.ish-view-head {{ padding: 12px 16px; border-bottom: 1px solid var(--ish-border); }}
+.ish-view-note {{ padding: 6px 16px; min-height: 28px; }}
+.ish-view-code {{ overflow: auto; min-height: 0; flex: 1 1 0; }}
+.ish-view-code .{CODE_CLASS} pre {{
+  line-height: 22px; font-size: 13px; padding: 4px 0 24px; user-select: text;
+}}
+.ish-view-code .{CODE_CLASS} .linenos {{
+  display: inline-block; width: 64px; text-align: right; padding-right: 18px;
+  user-select: none; -webkit-user-select: none;
+}}
+.ish-view-code .{CODE_CLASS} .hll .linenos {{
+  color: var(--ish-text); font-weight: 600;
+  box-shadow: inset 3px 0 0 var(--ish-primary);
+}}
 .ish-source-code {{
   max-height: 320px; overflow: auto; border-radius: 8px; margin-top: 6px;
   background: var(--ish-background); font-size: 12px;

@@ -45,7 +45,7 @@ from ish.interfaces import install as installs
 from ish.interfaces import service as services
 from ish.interfaces import setup as setups
 from ish.interfaces.copies import Opening
-from ish.interfaces.gui import app, chat, home, search, theme
+from ish.interfaces.gui import app, chat, home, search, source_view, theme
 from ish.interfaces.gui import state as gui_state
 from ish.interfaces.python.api import Ish, Reach
 from ish.interfaces.python.remote import RemoteIsh
@@ -249,6 +249,7 @@ class FakeSession:
     # Show and open a source as the session of a tree here does.
     preview = Ish.preview
     opening = Ish.opening
+    whole = Ish.whole
 
     def listing(self, kind: str, *, stored: bool = False) -> list[dict[str, object]]:
         if self.listing_fails:
@@ -341,6 +342,18 @@ async def opened_all() -> None:
     from nicegui import background_tasks
 
     tasks = [t for t in background_tasks.running_tasks if t.get_name() == app.OPEN_TASK]
+    await asyncio.gather(*tasks)
+
+
+async def view_read() -> None:
+    """Wait until the source view read its file and drew it."""
+    from nicegui import background_tasks
+
+    tasks = [
+        t
+        for t in background_tasks.running_tasks
+        if t.get_name() == source_view.VIEW_TASK
+    ]
     await asyncio.gather(*tasks)
 
 
@@ -1047,7 +1060,9 @@ class TestEditor:
 
         simulate(session, test, tmp_path, start=opened)
 
-    def test_a_click_on_the_marked_result_opens_it(self, tmp_path: Path) -> None:
+    def test_a_click_on_the_marked_result_shows_its_file_in_the_window(
+        self, tmp_path: Path
+    ) -> None:
         opened = Opened()
         settings = replace(Settings(), editor="code -g {file}:{line}")
 
@@ -1055,18 +1070,19 @@ class TestEditor:
             await every_chunk(window)
             user.find(marker="result-1").click()
             assert window.search_view.selected == 1
-            await opened_all()
-            assert opened.commands == []
+            assert window.source_view.dialog is None
             user.find(marker="result-1").click()
-            await opened_all()
-            assert opened.commands[0][0] == ["code", "-g", "/tree/src/beta.py:5"]
+            await view_read()
+            assert window.source_view.dialog.value
+            # The window starts no program for a click.
+            assert opened.commands == []
 
         simulate(FakeSession(settings=settings), test, tmp_path, start=opened)
 
     def test_a_second_open_of_a_source_that_still_reads_starts_no_second_editor(
         self, tmp_path: Path
     ) -> None:
-        """Each click on the marked result started an editor while the read ran."""
+        """Each Open of the marked result started an editor while the read ran."""
         opened, go = Opened(), threading.Event()
         session = FakeSession(
             settings=replace(Settings(), editor="code -g {file}:{line}")
@@ -1082,14 +1098,16 @@ class TestEditor:
         async def test(user: User, window: app.Window) -> None:
             await every_chunk(window)
             user.find(marker="result-1").click()
-            user.find(marker="result-1").click()
-            user.find(marker="result-1").click()
+            with user:
+                for _ in range(3):
+                    window.search_view.open_selected()
             go.set()
             await opened_all()
             assert [words for words, _ in opened.commands] == [
                 ["code", "-g", "/tree/src/beta.py:5"]
             ]
-            user.find(marker="result-1").click()
+            with user:
+                window.search_view.open_selected()
             await opened_all()
             assert len(opened.commands) == 2
 
@@ -1910,6 +1928,7 @@ class FakeRemote:
     # Show and open a source as the session of a server does.
     preview = RemoteIsh.preview
     opening = RemoteIsh.opening
+    whole = RemoteIsh.whole
     _sent = RemoteIsh._sent
 
     def listing(self, kind: str) -> str:

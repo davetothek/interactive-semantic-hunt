@@ -757,3 +757,26 @@ class TestASourceOfAServerOpensItsWholeFile:
         assert found.file is not None
         assert found.file.read_text() == self.WHOLE
         assert found.line == 5
+
+
+class TestTheWholeFileOfAChunkOfAServer:
+    """The window shows the whole text that the server gives, as Open reads it."""
+
+    def test_the_server_gives_the_whole_text(self, server: Server) -> None:
+        asked: list[tuple] = []
+
+        def read(tool, arguments):
+            asked.append((tool, dict(arguments)))
+            return json.dumps({"path": "docs/gain.md", "text": "# Gain\n"})
+
+        server.read = read  # type: ignore[method-assign]
+        found = RemoteIsh(_settings()).whole(_chunk("docs/gain.md", 1))
+        assert found.text == "# Gain\n"
+        assert asked == [("read_file", {"file": "docs/gain.md"})]
+
+    def test_a_document_is_not_asked_for(self, server: Server) -> None:
+        deck = Chunk(Path("docs/deck.pdf"), "", "page", "pdf", "p1", 1, 1)
+        found = RemoteIsh(_settings()).whole(deck)
+        assert found.text is None
+        assert found.document
+        assert found.reason == "docs/deck.pdf is a document that is not text."

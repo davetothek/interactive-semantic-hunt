@@ -119,6 +119,7 @@ KEYS: tuple[tuple[tuple[str, ...], str], ...] = (
     (("ctrl+n", "ctrl+p"), "move, also in the query"),
     (("↓", "↑"), "move, also in the query"),
     (("o",), "open in the editor"),
+    (("v",), "read the file in the window"),
     (("y",), "copy the path"),
     (("Tab",), "next control, or finish a filter word in the query"),
     (("Esc",), "leave the query"),
@@ -406,6 +407,12 @@ class SearchView:
                         "outline no-caps"
                     ):
                         ui.label("y").classes("ish-kbd")
+                    with (
+                        ui.button("Read file", on_click=self.read_selected)
+                        .props("outline no-caps")
+                        .mark("read-file")
+                    ):
+                        ui.label("v").classes("ish-kbd")
                     with ui.button("Open in editor", on_click=self.open_selected).props(
                         "unelevated no-caps"
                     ):
@@ -873,13 +880,13 @@ class SearchView:
     def select(self, index: int, *, open_it: bool = False) -> None:
         """Mark the result at *index*, and show its source in the preview.
 
-        A click on a result that is already marked opens it, as a double
-        click does.
+        A click on a result that is already marked shows its file in the
+        window, as a double click does.
         """
         if index not in self._rows:
             return
         if open_it and index == self.selected:
-            self.open_selected()
+            self.read_selected()
             return
         if self.selected in self._rows:
             before = self._rows[self.selected]
@@ -933,6 +940,12 @@ class SearchView:
         target = self.order[max(0, min(len(self.order) - 1, at + delta))]
         self.select(target)
         self.keep_query()
+
+    def read_selected(self) -> None:
+        """Show the whole file of the marked result in the window, at its lines."""
+        if 0 <= self.selected < len(self.results):
+            self.keep_query()
+            self.home.read_in_window(self.results[self.selected].chunk)
 
     def open_selected(self) -> None:
         """Open the marked result in the editor, at its first line."""
@@ -988,6 +1001,8 @@ class SearchView:
             self.move(-1)
         elif name in ("Enter", "o"):
             self.open_selected()
+        elif name == "v":
+            self.read_selected()
         elif name == "y":
             self.copy_path()
         elif name == "?":

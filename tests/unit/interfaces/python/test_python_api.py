@@ -9,6 +9,7 @@ import pytest
 from ish import bootstrap
 from ish.application import stored
 from ish.application.progress import Progress
+from ish.domain.chunk import Chunk
 from ish.interfaces import heartbeat
 from ish.interfaces.python import api
 from ish.interfaces.python.api import Ish
@@ -2087,6 +2088,46 @@ class TestTheWholeFileAServerGives:
 
     def test_a_link_to_a_file_of_the_tree_comes_whole(self, ish: Ish) -> None:
         assert ish.whole_file("inside.md").text == "# Boot\n\nThe chip starts.\n"
+
+
+class TestTheWholeFileOfAChunk:
+    """The window shows the whole file of a result, as Open would open it."""
+
+    @pytest.fixture()
+    def tree(self, tmp_path: Path) -> Path:
+        from tests.unit.adapters.parser.ooxml_files import docx, para
+
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        (tree / "boot.md").write_text("# Boot\n\nThe chip starts.\n")
+        (tree / "spec.docx").write_bytes(docx(para("The watchdog resets the chip.")))
+        return tree
+
+    @pytest.fixture()
+    def ish(self, tree: Path, offline) -> Iterator[Ish]:
+        with Ish(tree, settings=Settings(no_cache=True)) as made:
+            yield made
+
+    def test_a_text_file_comes_whole(self, ish: Ish, tree: Path) -> None:
+        found = ish.whole(
+            Chunk(tree / "boot.md", "", "section", "markdown", "Boot", 3, 3)
+        )
+        assert found.text == "# Boot\n\nThe chip starts.\n"
+        assert not found.document
+
+    def test_a_document_gives_no_text_and_says_so(self, ish: Ish, tree: Path) -> None:
+        found = ish.whole(
+            Chunk(tree / "spec.docx", "", "section", "docx", "Spec", 1, 1)
+        )
+        assert found.text is None
+        assert found.document
+        assert found.reason == "spec.docx is a document that is not text."
+
+    def test_a_file_that_is_gone_gives_the_reason(self, ish: Ish, tree: Path) -> None:
+        found = ish.whole(Chunk(tree / "gone.md", "", "section", "markdown", "x", 1, 1))
+        assert found.text is None
+        assert not found.document
+        assert found.reason.startswith("Cannot read gone.md")
 
 
 class TestOpening:

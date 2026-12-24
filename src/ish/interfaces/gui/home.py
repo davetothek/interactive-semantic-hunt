@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from nicegui import ui
 
+from ish.application.preview import Whole
 from ish.domain.chunk import Chunk
 from ish.interfaces.copies import Opening
 from ish.interfaces.python.session import Session
@@ -211,6 +212,31 @@ class Home(Protocol):
 
     def open_in_editor(self, chunk: Chunk) -> None:
         """Open *chunk* in the editor, or say why it cannot."""
+        ...
+
+    def read_in_window(self, chunk: Chunk) -> None:
+        """Show the whole file of *chunk* in the source view, at its lines."""
+        ...
+
+    def show_source(
+        self,
+        chunk: Chunk,
+        *,
+        whole: Callable[[], Whole],
+        text: Callable[[], str],
+        edit: Callable[[], None],
+    ) -> None:
+        """Show the source view of *chunk*, with the readers and the editor given."""
+        ...
+
+    async def read(self, where: Callable[[], Any]) -> Any:
+        """Run *where* on the thread of the lists, and return what it gives."""
+        ...
+
+    def marked_html(
+        self, text: str, language: str, first: int, marked: Sequence[int]
+    ) -> str:
+        """Return *text* as code HTML from line *first*, with *marked* lines set."""
         ...
 
     def open_from(self, chunk: Chunk, where: Callable[[], Opening]) -> None:

@@ -20,6 +20,18 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   release that runs beside this one keeps its own `-matrix` file.
 - `ish-complete` answers a `type:`, `under:`, or `label:` word, or a filter
   key, in about 58 ms. It took about 103 ms. The output is the same.
+### Added
+
+- The window opens a source of Search or Chat in a view of its own. A second
+  click on the marked result of Search, the Read file button, and `v` show
+  the whole file with line numbers, at the first line of the result. The
+  lines of the result stay marked in the gutter and with a faint background.
+  You can select the text, and a copy holds no line number. A file of a
+  tree on a server shows the text that the server gives. A long file shows
+  2,000 lines around the result and says so. A document that is not text
+  shows the text of the result, and a button opens it in its own program.
+  Esc closes the view. Open in editor stays a button of the view. A click on
+  the marked result no longer starts the editor, and `o` and Enter still do.
 
 ### Fixed
 

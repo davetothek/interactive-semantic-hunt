@@ -1964,11 +1964,23 @@ class ChatView:
                 source = home.source
                 home.open_from(chunk, lambda: kept_opening(source, read))
 
+            def read_it() -> None:
+                source = home.source
+                home.show_source(
+                    read.chunk,
+                    whole=lambda: source.whole(read.chunk),
+                    text=lambda: read.text,
+                    edit=open_it,
+                )
+
         else:
             code = home.source_html(chunk)
 
             def open_it() -> None:
                 home.open_in_editor(chunk)
+
+            def read_it() -> None:
+                home.read_in_window(chunk)
 
         self.source_preview = (
             ui.html(code)
@@ -1977,9 +1989,13 @@ class ChatView:
         )
         # A click on the button reaches the card too, which selects the
         # source it holds already, and so changes nothing.
-        ui.button("Open", icon="open_in_new", on_click=open_it).props(
-            "outline no-caps dense"
-        ).classes("self-start").mark("open-source")
+        with ui.row().classes("items-center no-wrap gap-2"):
+            ui.button("Read file", icon="article", on_click=read_it).props(
+                "outline no-caps dense"
+            ).mark("read-source")
+            ui.button("Open", icon="open_in_new", on_click=open_it).props(
+                "outline no-caps dense"
+            ).mark("open-source")
 
     async def _read_kept(self, listed: Listed, shown: Shown) -> KeptText | None:
         """Read a source of a kept chat on the reader thread, once a chat.
