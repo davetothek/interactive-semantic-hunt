@@ -4,7 +4,12 @@
 version, and ``_matrix.py`` the file of vectors mapped beside an index.
 """
 
-from ish.adapters.vector_store.sqlite._matrix import MATRIX_HEADER_BYTES, MATRIX_SUFFIX
+from ish.adapters.vector_store.sqlite._matrix import (
+    FORMAT_1_SUFFIX,
+    MATRIX_HEADER_BYTES,
+    MATRIX_SUFFIX,
+    MATRIX_SUFFIXES,
+)
 from ish.adapters.vector_store.sqlite._schema import (
     MIGRATES_FROM,
     SCHEMA_VERSION,
@@ -18,8 +23,10 @@ from ish.adapters.vector_store.sqlite.store import (
 )
 
 __all__ = [
+    "FORMAT_1_SUFFIX",
     "MATRIX_HEADER_BYTES",
     "MATRIX_SUFFIX",
+    "MATRIX_SUFFIXES",
     "MIGRATES_FROM",
     "SCHEMA_VERSION",
     "SHARED_PREFIX",

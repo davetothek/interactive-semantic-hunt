@@ -89,7 +89,9 @@ about 600 ms.
 Each tree has one SQLite file under `$XDG_DATA_HOME/ish/`, in WAL mode. A
 reader never waits for a writer.
 
-Beside each index, a `-matrix` file holds every vector as one float32 array.
+Beside each index, a `-matrix-v2` file holds every vector as one float32 array,
+with the content hash of each row. An older release keeps a `-matrix` file of
+its own beside it.
 A search maps that file into memory with numpy. The mapped file loads in
 18 ms. Reading the same vectors out of SQLite cost 310 to 460 ms. The file is
 a cache: SQLite stays the source of truth, and a `generation` counter tells

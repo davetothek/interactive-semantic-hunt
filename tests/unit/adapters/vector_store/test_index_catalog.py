@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 
 from ish.adapters.vector_store._catalog import IndexCatalog
-from ish.adapters.vector_store.sqlite import SqliteVectorStore
+from ish.adapters.vector_store.sqlite import MATRIX_SUFFIXES, SqliteVectorStore
 from ish.application import stored
 from ish.application.ranking import rank
 from tests.index_files import below_of, covering_of
@@ -249,6 +249,18 @@ class TestForget:
         (entry,) = catalog.entries()
         removed = catalog.forget(entry)
         assert len(removed) == 4
+        assert list(indexes.iterdir()) == []
+
+    def test_both_formats_of_the_matrix_go(self, tmp_path: Path) -> None:
+        """An older release keeps a matrix file of its own beside the index."""
+        indexes = tmp_path / "idx"
+        _index(indexes, "proj", tmp_path / "proj")
+        for suffix in MATRIX_SUFFIXES:
+            (indexes / f"proj.db{suffix}").write_bytes(b"")
+        catalog = IndexCatalog(indexes)
+        (entry,) = catalog.entries()
+        removed = {p.name for p in catalog.forget(entry)}
+        assert {"proj.db", "proj.db-matrix", "proj.db-matrix-v2"} <= removed
         assert list(indexes.iterdir()) == []
 
     def test_what_is_not_there_is_not_counted(self, tmp_path: Path) -> None:

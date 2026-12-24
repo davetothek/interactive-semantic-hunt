@@ -17,7 +17,12 @@ from pathlib import Path
 import numpy
 import pytest
 
-from ish.adapters.vector_store.sqlite import MATRIX_SUFFIX, SqliteVectorStore, _matrix
+from ish.adapters.vector_store.sqlite import (
+    FORMAT_1_SUFFIX,
+    MATRIX_SUFFIX,
+    SqliteVectorStore,
+    _matrix,
+)
 from ish.adapters.vector_store.sqlite import store as store_module
 from ish.application.ranking import rank
 from ish.domain.chunk import Chunk
@@ -335,6 +340,24 @@ class TestWhatAnUpdateTrusts:
         finally:
             store.close()
 
+    def test_each_prune_is_counted(self, db_path: Path, counted: Counted) -> None:
+        """A matrix read after one prune must still see the next one."""
+        store = held_with(db_path, {"h1": [1.0, 0.0, 0.0, 0.0]})
+        try:
+            store.prune_vectors()
+            assert store._proof()[1] == 1
+            store.set_file(Path("/t/b.py"), STAMP, [(make_chunk("/t/b.py", 1), "h1")])
+            store._scored_matrix(WIDTH)
+            store.remove_files([Path("/t/a.py"), Path("/t/b.py")])
+            store.prune_vectors()
+            assert store._proof()[1] == 2
+            store.add_vectors({"h1": [0.0, 1.0, 0.0, 0.0]})
+            store.set_file(Path("/t/a.py"), STAMP, [(make_chunk("/t/a.py", 1), "h1")])
+            assert_as_from_blobs(store, [[0.0, 1.0, 0.0, 0.0]])
+            assert counted.updates == 0
+        finally:
+            store.close()
+
     def test_a_prune_is_counted_beside_the_shared_vectors(self, tmp_path: Path) -> None:
         """A sibling prunes the shared store, and every index reads the count."""
         shared = tmp_path / "idx" / "vectors.db"
@@ -457,6 +480,29 @@ class TestAnUpdateWritesNothing:
         finally:
             fresh.close()
 
+    def test_a_reader_writes_the_file_as_it_closes(
+        self, db_path: Path, counted: Counted
+    ) -> None:
+        """The writer stays open, so only the reader can leave the file current."""
+        held_with(db_path, {"h1": [1.0, 0.0, 0.0, 0.0]}).close()
+        reader = open_store(db_path)
+        writer = open_store(db_path)
+        try:
+            reader._scored_matrix(WIDTH)
+            writer.set_file(Path("/t/b.py"), STAMP, [(make_chunk("/t/b.py", 1), "h1")])
+            reader._scored_matrix(WIDTH)
+            assert counted.updates == 1
+            reader.close()
+
+            fresh = open_store(db_path)
+            try:
+                assert isinstance(fresh._scored_matrix(WIDTH)[1], numpy.memmap)
+                assert_as_from_blobs(fresh, [[1.0, 0.0, 0.0, 0.0]])
+            finally:
+                fresh.close()
+        finally:
+            writer.close()
+
     def test_a_reader_leaves_a_stale_matrix_alone_at_close(self, db_path: Path) -> None:
         writer = held_with(db_path, {"h1": [1.0, 0.0, 0.0, 0.0]})
         writer.close()
@@ -536,3 +582,73 @@ class TestTheHashesInTheFile:
             )
         finally:
             reader.close()
+
+
+def write_format_1(db_path: Path, stamp: list[int], rows: int = 1) -> Path:
+    """Write a matrix file of format 1 as the release before format 2 writes it."""
+    header = json.dumps(
+        {
+            "format": 1,
+            "model_id": MODEL,
+            "dim": WIDTH,
+            "rows": rows,
+            "stamp": stamp,
+        }
+    ).encode("utf-8")
+    path = db_path.with_name(db_path.name + FORMAT_1_SUFFIX)
+    path.write_bytes(
+        header.ljust(_matrix.MATRIX_HEADER_BYTES)
+        + numpy.arange(1, rows + 1, dtype=numpy.int64).tobytes()
+        + numpy.ones((rows, WIDTH), dtype=numpy.float32).tobytes()
+    )
+    return path
+
+
+class TestEachFormatKeepsAFileOfItsOwn:
+    """Verify an older release beside this one keeps its own matrix file.
+
+    Both formats under one name made each version read the file of the
+    other as damaged, read every blob, and write the file again: 435 to
+    470 ms for a first query against 17 to 22 ms, on 50,000 chunks.
+    """
+
+    def test_the_two_formats_have_two_names(self) -> None:
+        assert MATRIX_SUFFIX != FORMAT_1_SUFFIX
+
+    def test_a_current_file_of_format_1_stays(self, db_path: Path) -> None:
+        """An old process maps that file, and nothing makes it stale."""
+        store = held_with(db_path, {"h1": [1.0, 0.0, 0.0, 0.0]})
+        old = write_format_1(db_path, list(store._stamp()))
+        written = old.read_bytes()
+        store.close()
+        assert db_path.with_name(db_path.name + MATRIX_SUFFIX).exists()
+        assert old.read_bytes() == written
+
+    def test_a_stale_file_of_format_1_goes(self, db_path: Path) -> None:
+        """No old process keeps a stale file current, so nobody misses it."""
+        store = held_with(db_path, {"h1": [1.0, 0.0, 0.0, 0.0]})
+        old = write_format_1(db_path, [0, 0])
+        store.close()
+        assert db_path.with_name(db_path.name + MATRIX_SUFFIX).exists()
+        assert not old.exists()
+
+    def test_a_damaged_file_of_format_1_goes(self, db_path: Path) -> None:
+        store = held_with(db_path, {"h1": [1.0, 0.0, 0.0, 0.0]})
+        old = db_path.with_name(db_path.name + FORMAT_1_SUFFIX)
+        old.write_bytes(b"\xff" * 100)
+        store.close()
+        assert not old.exists()
+
+    def test_a_file_of_format_1_is_not_read(self, db_path: Path) -> None:
+        """A reader of format 2 reads the blobs, and the old file stays."""
+        held_with(db_path, {"h1": [1.0, 0.0, 0.0, 0.0]}).close()
+        db_path.with_name(db_path.name + MATRIX_SUFFIX).unlink()
+        reader = open_store(db_path)
+        old = write_format_1(db_path, list(reader._stamp()))
+        try:
+            assert not isinstance(reader._scored_matrix(WIDTH)[1], numpy.memmap)
+            assert_as_from_blobs(reader, [[1.0, 0.0, 0.0, 0.0]])
+        finally:
+            reader.close()
+        assert old.exists()
+        assert db_path.with_name(db_path.name + MATRIX_SUFFIX).exists()

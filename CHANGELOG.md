@@ -15,7 +15,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   changed. After one changed file in an index of 50,000 chunks, the next
   query takes 72 ms against 343 ms, and 72 ms against 470 ms in another
   process that holds the index open. That process writes the matrix file
-  when it closes, not on the query.
+  when it closes, not on the query. Results with equal scores now come in
+  the order of the index. The matrix file is now `-matrix-v2`, so an older
+  release that runs beside this one keeps its own `-matrix` file.
+- `ish-complete` answers a `type:`, `under:`, or `label:` word, or a filter
+  key, in about 58 ms. It took about 103 ms. The output is the same.
 
 ### Fixed
 
@@ -44,11 +48,6 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   parenthesis or a comma. A register cell such as `Disabled (OFF), 1d:
   Enabled (ON)` gave the term `ON: OFF), 1d: Enabled`. Now `ON` has no
   meaning, because no text spells it out.
-
-### Changed
-
-- `ish-complete` answers a `type:`, `under:`, or `label:` word, or a filter
-  key, in about 58 ms. It took about 103 ms. The output is the same.
 
 ## 0.24.1 - 2026-12-23
 

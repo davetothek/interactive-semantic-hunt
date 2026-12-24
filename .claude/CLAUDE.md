@@ -1194,6 +1194,11 @@ Profiled against a real 7,834-chunk index across three federated indexes:
   20.3 against 20.4 ms. Hence `updated()` in `_matrix.py`. A hash names
   one vector only while no prune and no new table come between, so
   `add_vectors` keeps a stored vector, and `_proof()` reads both.
+- The matrix file of format 2 first took the name of format 1. An older
+  release beside it read the file as damaged, and so did the new one: each
+  read every blob and wrote its own file, 435 to 470 ms for a first query
+  against 17 to 22 ms, and a peak of about 400 MB against 217 MB, on
+  50,000 chunks. Hence a name for each format in `MATRIX_SUFFIXES`.
 - A query inside the firmware tree of 6,266 chunks walked the tree before
   it answered: 691 ms cold, median of 5. Beside an `ish-serve` that keeps
   the tree it reads what is stored, 274 ms. At the root, which never

@@ -26,9 +26,18 @@ log = logging.getLogger(__name__)
 # header is JSON, padded with spaces, and names the format, the model,
 # the width, the row count, the width of a hash, and the stamp of the
 # index state.
-MATRIX_SUFFIX = "-matrix"
+MATRIX_SUFFIX = "-matrix-v2"
 MATRIX_FORMAT = 2
 MATRIX_HEADER_BYTES = 4096
+
+# The file of format 1, which holds no hashes, and which releases before
+# format 2 write and read. Each format has a name of its own, so an old
+# process beside a new one keeps its own file current, and neither reads
+# the file of the other as damaged and writes it again.
+FORMAT_1_SUFFIX = "-matrix"
+
+# Every matrix file that can sit beside an index.
+MATRIX_SUFFIXES = (MATRIX_SUFFIX, FORMAT_1_SUFFIX)
 
 # Who may read a file of an index: the user alone.
 FILE_MODE = 0o600
@@ -61,9 +70,11 @@ class Matrix:
 class MatrixFile:
     """Map and write the matrix file of one index, for one model."""
 
-    def __init__(self, path: Path, model_id: str) -> None:
+    def __init__(self, path: Path, model_id: str, format_1: Path) -> None:
         self.path = path
         self.model_id = model_id
+        # The file of format 1 beside the index.
+        self.format_1 = format_1
         # The index state the file was last mapped or written under.
         self.saved: tuple[int, int] | None = None
 
@@ -182,6 +193,26 @@ class MatrixFile:
                 partial.unlink()
             return
         self.saved = stamp
+        self._remove_stale_format_1(stamp)
+
+    def _remove_stale_format_1(self, stamp: tuple[int, int]) -> None:
+        """Remove the file of format 1 unless it describes the index at *stamp*.
+
+        No old process keeps a stale file current, so the removal costs an
+        old process nothing, and gives back the space of a second matrix.
+        Leave a current file to the old process that maps it.
+        """
+        try:
+            with self.format_1.open("rb") as handle:
+                header = json.loads(handle.read(MATRIX_HEADER_BYTES))
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError):
+            header = None
+        if isinstance(header, dict) and header.get("stamp") == list(stamp):
+            return
+        with contextlib.suppress(OSError):
+            self.format_1.unlink()
 
 
 def joined(rows: Sequence[tuple[int, bytes, int, bytes]], width: int) -> Matrix:

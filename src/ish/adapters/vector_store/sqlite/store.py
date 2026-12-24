@@ -49,7 +49,9 @@ from typing import Any
 from ish.adapters.vector_store._words import split_identifier
 from ish.adapters.vector_store.sqlite._matrix import (
     FILE_MODE,
+    FORMAT_1_SUFFIX,
     MATRIX_SUFFIX,
+    MATRIX_SUFFIXES,
     Matrix,
     MatrixFile,
     joined,
@@ -387,7 +389,9 @@ class SqliteVectorStore:
         # A second close finds the connection gone, so it does nothing.
         self._closed = False
         self._matrix_file = MatrixFile(
-            db_path.with_name(db_path.name + MATRIX_SUFFIX), model_id
+            db_path.with_name(db_path.name + MATRIX_SUFFIX),
+            model_id,
+            db_path.with_name(db_path.name + FORMAT_1_SUFFIX),
         )
         self._db = sqlite3.connect(
             db_path, timeout=BUSY_SECONDS, check_same_thread=False
@@ -980,7 +984,7 @@ class SqliteVectorStore:
             return
         self._tightened = True
         for database in filter(None, (self._path, self._shared)):
-            for suffix in ("", "-wal", "-shm", MATRIX_SUFFIX):
+            for suffix in ("", "-wal", "-shm", *MATRIX_SUFFIXES):
                 path = database.with_name(database.name + suffix)
                 try:
                     if path.stat().st_mode & OTHERS:
@@ -1463,7 +1467,9 @@ class SqliteVectorStore:
         A vector of a hash changes only when its table is made again,
         which moves the schema cookie, or when a prune deletes it, which
         ``prune_vectors`` counts. While both stay, each hash names the
-        vector it named.
+        vector it named. The proof holds for writers of this version and
+        later. A release before it counts no prune, and its sweep followed
+        by another embedding of the same text can go unseen.
         """
         schema = self._vectors_schema()
         cookie = self._db.execute(f"PRAGMA {schema}.schema_version").fetchone()
