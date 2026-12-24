@@ -1,0 +1,312 @@
+-- lua/utils/ish_commands.lua
+-- The user command `:Ish`, and the `<Plug>` mappings of the client.
+--
+-- One command takes a subcommand, as `:Telescope` and `:Lazy` do. One
+-- table lists the subcommands. The dispatch, the line of the error, the
+-- completion, and the docs all read that table, so a new subcommand is
+-- one entry.
+--
+-- The client sets no global key. A person maps a `<Plug>` name, for
+-- example:
+--
+--   vim.keymap.set('n', '<leader>fi', '<Plug>(ish-search)')
+--
+-- The text a person types, or selects, goes to a Lua function as a
+-- string. No text reaches `vim.cmd`, a shell, or a pattern.
+
+local M = {}
+
+-- The sides that completion offers, and the value of `vim.g.ish_source`
+-- that each word sets. `remote` is another word for `server`.
+local SIDES = { 'local', 'server', 'auto' }
+local SOURCE = { ['local'] = 'local', server = 'remote', remote = 'remote', auto = 'auto' }
+
+-- What each side reads, in the words of the window.
+local READS = {
+  ['local'] = 'this machine',
+  server = 'the server',
+  auto = 'this machine, and the server when one is set',
+}
+
+-- The types that `type:` takes, for a machine with no `ish-complete`.
+local TYPES = { 'code', 'config', 'doc', 'test' }
+
+local function warn(text)
+  vim.notify('ish: ' .. text, vim.log.levels.WARN)
+end
+
+-- Replace each control character of a typed word before it is shown.
+local function plain(text)
+  return (text:gsub('[%c\127]', ' '))
+end
+
+-- Return the text of the selection that a command with a range got, or
+-- nil when it got none. *opts* is the table of a user command. A
+-- characterwise selection gives its own part of a line, and a range of
+-- whole lines, from a linewise selection or a typed range, gives those
+-- lines. The lines join with one space, so the text is one query.
+function M.selection(opts, buffer)
+  if not opts or (opts.range or 0) == 0 then
+    return nil
+  end
+  buffer = buffer or 0
+  local first, last = opts.line1, opts.line2
+  local lines
+  local from = vim.api.nvim_buf_get_mark(buffer, '<')
+  local to = vim.api.nvim_buf_get_mark(buffer, '>')
+  -- The marks are the selection only when the range came from them.
+  if vim.fn.visualmode() == 'v' and from[1] == first and to[1] == last then
+    local tail = vim.api.nvim_buf_get_lines(buffer, last - 1, last, false)[1] or ''
+    -- The end column is the last byte of a character, and counts to the
+    -- end of that character. A selection to the end of the line has a
+    -- column past the text.
+    local stop = math.min(to[2], math.max(#tail - 1, 0))
+    stop = tail == '' and 0 or stop + 1 + vim.str_utf_end(tail, stop + 1)
+    lines = vim.api.nvim_buf_get_text(buffer, first - 1, from[2], last - 1, stop, {})
+  else
+    lines = vim.api.nvim_buf_get_lines(buffer, first - 1, last, false)
+  end
+  local text = vim.trim((table.concat(lines, ' '):gsub('%s+', ' ')))
+  return text ~= '' and text or nil
+end
+
+-- The text that follows a subcommand, or the selection when none does.
+local function text_of(rest, opts)
+  rest = vim.trim(rest or '')
+  if rest ~= '' then
+    return rest
+  end
+  return M.selection(opts)
+end
+
+-- Return the candidates of the word *lead* after `lang:` or `type:`, from
+-- `ish-complete`, as an argument list that no shell reads. A machine
+-- with no `ish-complete` gives none.
+local function candidates(key, lead)
+  if vim.fn.executable('ish-complete') ~= 1 then
+    return nil
+  end
+  local ok, done = pcall(function()
+    return vim.system({ 'ish-complete', '--candidates', key .. ':' .. lead, vim.uv.cwd() }, { text = true }):wait(1000)
+  end)
+  if not ok or done.code ~= 0 then
+    return nil
+  end
+  -- The program ends a long list with "... and N more".
+  local list = {}
+  for word in (done.stdout or ''):gsub('%.%.%. and %d+ more', ''):gmatch('%S+') do
+    table.insert(list, word)
+  end
+  return list
+end
+
+local function starting(list, lead)
+  return vim.tbl_filter(function(word)
+    return vim.startswith(word, lead)
+  end, list)
+end
+
+local function ish()
+  return require('utils.ish')
+end
+
+-- The side that a search reads, as a person writes it.
+local function side_name()
+  local source = vim.g.ish_source or 'auto'
+  return source == 'remote' and 'server' or source
+end
+
+--- Set the side, or say it with no word. Return the side.
+function M.side(word)
+  word = vim.trim(word or '')
+  if word == '' then
+    vim.notify(('ish: side is %s (%s)'):format(side_name(), READS[side_name()] or '?'))
+    return side_name()
+  end
+  if not SOURCE[word] then
+    warn(('"%s" is no side. Use %s.'):format(plain(word), table.concat(SIDES, ', ')))
+    return nil
+  end
+  vim.g.ish_source = SOURCE[word]
+  vim.notify(('ish: side is %s (%s)'):format(side_name(), READS[side_name()]))
+  return side_name()
+end
+
+--- Set the next side in the order local, server, auto.
+function M.cycle_side()
+  for index, word in ipairs(SIDES) do
+    if word == side_name() then
+      return M.side(SIDES[index % #SIDES + 1])
+    end
+  end
+  return M.side(SIDES[1])
+end
+
+-- The subcommands. Each has a `name`, a function `run(rest, opts)` that
+-- gets the text after the name and the table of the user command, a
+-- `help` line, and a `complete(lead)` that returns the candidates of the
+-- word after the name, or none. A `plug` names the `<Plug>` mapping of
+-- the action. An action that needs a word first has none.
+M.subcommands = {
+  {
+    name = 'search',
+    help = 'search the project by meaning, with a query or the selection',
+    plug = 'ish-search',
+    run = function(rest, opts)
+      return ish().search({ query = text_of(rest, opts) })
+    end,
+  },
+  {
+    name = 'here',
+    help = 'search under the folder of the buffer',
+    plug = 'ish-here',
+    run = function(rest, opts)
+      return ish().search_here({ query = text_of(rest, opts) })
+    end,
+  },
+  {
+    name = 'lang',
+    help = 'search one language: lang {language} [query]',
+    complete = function(lead)
+      return starting(candidates('lang', lead) or {}, lead)
+    end,
+    run = function(rest)
+      local language, query = vim.trim(rest or ''):match('^(%S+)%s*(.*)$')
+      if not language then
+        return warn('lang needs a language, for example: Ish lang cpp parser')
+      end
+      return ish().search_lang({ language }, { query = query ~= '' and query or nil })
+    end,
+  },
+  {
+    name = 'type',
+    help = 'search one type: type {code|doc|test|config} [query]',
+    complete = function(lead)
+      return starting(candidates('type', lead) or TYPES, lead)
+    end,
+    run = function(rest)
+      local kind, query = vim.trim(rest or ''):match('^(%S+)%s*(.*)$')
+      if not kind then
+        return warn('type needs a type, for example: Ish type doc install')
+      end
+      return ish().search_type({ kind }, { query = query ~= '' and query or nil })
+    end,
+  },
+  {
+    name = 'ask',
+    help = 'ask a question, with the words or the selection',
+    plug = 'ish-ask',
+    run = function(rest, opts)
+      return require('utils.ish_ask').ask(text_of(rest, opts))
+    end,
+  },
+  {
+    name = 'index',
+    help = 'build or refresh the index of this tree',
+    plug = 'ish-index',
+    run = function()
+      return ish().index()
+    end,
+  },
+  {
+    name = 'side',
+    help = 'say the side, or set it: side [local|server|auto]',
+    complete = function(lead)
+      return starting(SIDES, lead)
+    end,
+    run = function(rest)
+      return M.side(rest)
+    end,
+  },
+  {
+    name = 'clear',
+    help = 'take the mark of the last result away',
+    plug = 'ish-clear',
+    run = function()
+      return ish().clear()
+    end,
+  },
+}
+
+-- The subcommand named *name*, or nil.
+local function find(name)
+  for _, sub in ipairs(M.subcommands) do
+    if sub.name == name then
+      return sub
+    end
+  end
+end
+
+--- Return the names of the subcommands, in the order of the table.
+function M.names()
+  return vim.tbl_map(function(sub)
+    return sub.name
+  end, M.subcommands)
+end
+
+--- Return the line that names the subcommands.
+function M.usage()
+  return 'Use: Ish [' .. table.concat(M.names(), '|') .. ']'
+end
+
+--- Run the user command. *opts* is the table that Neovim gives to a user
+--- command. With no word, search with no query. A first word that is no
+--- subcommand is an error: never a query, because `:Ish search words`
+--- is the way to search.
+function M.run(opts)
+  local args = vim.trim(opts.args or '')
+  local name, rest = args:match('^(%S+)%s*(.*)$')
+  if not name then
+    name, rest = 'search', ''
+  end
+  local sub = find(name)
+  if not sub then
+    return warn(('"%s" is no subcommand. %s'):format(plain(name), M.usage()))
+  end
+  return sub.run(rest, opts)
+end
+
+--- Return the candidates for the word that ends *line*, up to *position*,
+--- the way a user command asks for them.
+function M.complete(lead, line, position)
+  line = position and line:sub(1, position) or line
+  local typed = line:match('^[^%a]*%a+!?%s+(.*)$') or ''
+  local words = {}
+  for word in typed:gmatch('%S+') do
+    table.insert(words, word)
+  end
+  -- A space after the last word starts a new, empty word.
+  if typed == '' or typed:match('%s$') then
+    table.insert(words, '')
+  end
+  if #words == 1 then
+    return starting(M.names(), lead)
+  end
+  local sub = #words == 2 and find(words[1])
+  if sub and sub.complete then
+    return sub.complete(lead)
+  end
+  return {}
+end
+
+--- Define `:Ish` and the `<Plug>` mappings. Calling it again changes
+--- nothing.
+function M.setup()
+  vim.api.nvim_create_user_command('Ish', M.run, {
+    nargs = '*',
+    range = true,
+    complete = M.complete,
+    desc = 'ish: semantic search, questions, and the index',
+  })
+  for _, sub in ipairs(M.subcommands) do
+    if sub.plug then
+      local name = '<Plug>(' .. sub.plug .. ')'
+      -- A selection reaches the command as a range, from the colon.
+      vim.keymap.set('n', name, '<Cmd>Ish ' .. sub.name .. '<CR>', { desc = 'ish ' .. sub.name })
+      vim.keymap.set('x', name, ':Ish ' .. sub.name .. '<CR>', { desc = 'ish ' .. sub.name, silent = true })
+    end
+  end
+  vim.keymap.set('n', '<Plug>(ish-side)', M.cycle_side, { desc = 'ish side' })
+end
+
+return M

@@ -183,7 +183,15 @@ local function new(argv, paths)
     end
   end
 
-  -- The arguments of a call, with the path only where the server takes one.
+  -- The entries of `_meta`, each result as data, or an empty list.
+local function entries_of(meta)
+  if type(meta.entries) ~= 'table' then
+    return {}
+  end
+  return vim.tbl_filter(function(entry) return type(entry) == 'table' end, meta.entries)
+end
+
+-- The arguments of a call, with the path only where the server takes one.
   local function located(arguments, path)
     if server.paths and path then
       arguments.path = path
@@ -197,7 +205,9 @@ local function new(argv, paths)
   --- lines come from `_meta.results`. A server older than that part, or
   --- `ish remote mcp` with results, sends none, and the lines of the
   --- text that look like a result stand in. Such a server, or
-  --- `ish remote mcp`, gives no note for a partial answer.
+  --- `ish remote mcp`, gives no note for a partial answer. The third
+  --- value is the list of `_meta.entries`, each result as data, empty
+  --- when the server sends none.
   function server.search(query, opts, callback)
     if not server.ensure() then
       return callback({})
@@ -243,7 +253,7 @@ local function new(argv, paths)
           end
         end
       end
-      callback(lines, type(meta.note) == 'string' and meta.note or nil)
+      callback(lines, type(meta.note) == 'string' and meta.note or nil, entries_of(meta))
     end)
   end
 

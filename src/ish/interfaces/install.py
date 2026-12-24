@@ -30,7 +30,18 @@ CLIENTS = Path(__file__).parent / "clients"
 SHELLS = ("zsh", "bash")
 
 # The Lua modules of the Neovim client. Each loads as ``utils.NAME``.
-NVIM_MODULES = ("ish.lua", "ish_server.lua", "ish_link.lua", "ish_ask.lua")
+NVIM_MODULES = (
+    "ish.lua",
+    "ish_server.lua",
+    "ish_link.lua",
+    "ish_ask.lua",
+    "ish_mark.lua",
+    "ish_commands.lua",
+)
+
+# The file of the Neovim client that Neovim runs at its start. It defines
+# the command ``:Ish``, so a person calls no setup function.
+NVIM_PLUGIN = "ish.lua"
 
 CLIENT_GUIDE = "https://davetothek.github.io/interactive-semantic-hunt/clients/"
 
@@ -320,13 +331,21 @@ class Nvim(Files):
     def pairs(self) -> list[tuple[Path, Path]]:
         data, _config = self._directories()
         # A package that Neovim loads at its start, with no plugin manager.
-        folder = data / "site" / "pack" / "ish" / "start" / "ish" / "lua" / "utils"
-        return [(CLIENTS / "nvim" / name, folder / name) for name in NVIM_MODULES]
+        package = data / "site" / "pack" / "ish" / "start" / "ish"
+        pairs = [
+            (CLIENTS / "nvim" / name, package / "lua" / "utils" / name)
+            for name in NVIM_MODULES
+        ]
+        plugin = Path("plugin") / NVIM_PLUGIN
+        return [*pairs, (CLIENTS / "nvim" / plugin, package / plugin)]
 
     def hints(self) -> list[str]:
         lines = [
-            "Neovim loads the client at its next start. Bind it in your "
-            "config, for example:",
+            "Neovim loads the client at its next start and defines :Ish. "
+            "Map the <Plug> names in your config, for example:",
+            "  vim.keymap.set('n', '<leader>fi', '<Plug>(ish-search)')",
+            "  vim.keymap.set({'n', 'x'}, '<leader>fa', '<Plug>(ish-ask)')",
+            "The Lua functions work too:",
             "  vim.keymap.set('n', '<leader>fi', function() "
             "require('utils.ish').search() end)",
             "  vim.keymap.set('n', '<leader>fa', function() "

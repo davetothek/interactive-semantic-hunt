@@ -11,6 +11,20 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- The Neovim client has one command, `:Ish`, with subcommands: `search`,
+  `here`, `lang`, `type`, `ask`, `index`, `side`, and `clear`. `:Ish` alone
+  opens the list. The command line completes the subcommands, the sides,
+  and the languages and types. A selection gives the query or the question
+  to `:'<,'>Ish search` and `:'<,'>Ish ask`. Each action has a `<Plug>`
+  mapping, and the client sets no key. `ish install nvim` writes a plugin
+  file, so the command exists at the start of Neovim.
+- A result that opens in Neovim carries a sign and a line highlight on its
+  lines, from the first to the last, until the next result opens or
+  `:Ish clear` runs. The groups `IshMatch`, `IshMatchSign`, `IshLocal`, and
+  `IshServer` link to groups of your color scheme.
+- The list of the Neovim client has `ctrl-y`, which copies `path:line` of
+  the row, and `alt-enter`, which takes the query to `:Ish ask`. The header
+  names the side and these keys.
 - The window opens a source of Search or Chat in a view of its own. A second
   click on the marked result of Search, the Read file button, and `v` show
   the whole file with line numbers, at the first line of the result. The
@@ -43,6 +57,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- A row of the list of the Neovim client shows the kind, the name, the
+  lines, the score bar, and the path, in the order of the picker of the
+  terminal.
 - A search after a change to a few files no longer reads every vector of
   the index again. It updates the vectors it holds from the rows that
   changed. After one changed file in an index of 50,000 chunks, the next

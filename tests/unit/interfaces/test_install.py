@@ -522,7 +522,9 @@ class TestNvim:
         target = Nvim({}, home, "linux")
         folder = self.folder(home / ".local" / "share" / "nvim")
         lines = target.install()
-        assert lines[:4] == [f"Wrote {folder / name}" for name in installs.NVIM_MODULES]
+        modules = [f"Wrote {folder / name}" for name in installs.NVIM_MODULES]
+        assert lines[: len(modules)] == modules
+        assert any("<Plug>(ish-search)" in line for line in lines)
         assert any("require('utils.ish').search()" in line for line in lines)
         assert any("require('utils.ish_ask').ask()" in line for line in lines)
         for name in installs.NVIM_MODULES:
@@ -530,6 +532,21 @@ class TestNvim:
                 CLIENTS / "nvim" / name
             ).read_bytes()
         assert target.state() == State(True, str(folder))
+
+    def test_a_plugin_file_defines_the_command_at_the_start_of_neovim(
+        self, home: Path
+    ) -> None:
+        target = Nvim({}, home, "linux")
+        target.install()
+        package = home / ".local" / "share" / "nvim" / "site" / "pack" / "ish" / "start"
+        plugin = package / "ish" / "plugin" / "ish.lua"
+        assert (
+            plugin.read_bytes()
+            == (CLIENTS / "nvim" / "plugin" / "ish.lua").read_bytes()
+        )
+        target.uninstall()
+        assert not plugin.exists()
+        assert not (package / "ish").exists()
 
     def test_the_directories_follow_the_environment(self, home: Path) -> None:
         environ = {"XDG_DATA_HOME": str(home / "d"), "NVIM_APPNAME": "lazy"}
@@ -575,7 +592,7 @@ class TestNvim:
         other = pack / "mine" / "start"
         other.mkdir(parents=True)
         lines = target.uninstall()
-        assert len(lines) == 4
+        assert len(lines) == len(installs.NVIM_MODULES) + 1
         assert not (pack / "ish").exists()
         assert other.is_dir()
         assert target.state() == State(False)

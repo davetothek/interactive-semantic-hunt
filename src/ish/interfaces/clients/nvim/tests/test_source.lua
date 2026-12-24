@@ -9,7 +9,7 @@
 -- exits with an error when one fails.
 
 local here = vim.fn.fnamemodify(debug.getinfo(1, 'S').source:sub(2), ':p:h:h')
-for _, name in ipairs({ 'ish', 'ish_server', 'ish_ask', 'ish_link' }) do
+for _, name in ipairs({ 'ish', 'ish_server', 'ish_ask', 'ish_link', 'ish_mark', 'ish_commands' }) do
   package.preload['utils.' .. name] = function()
     return dofile(here .. '/' .. name .. '.lua')
   end
@@ -249,7 +249,8 @@ package.loaded['fzf-lua'].utils.strip_ansi_coloring = function(t) return t end
 package.loaded['fzf-lua'].utils.ansi_codes = { yellow = function(t) return t end }
 package.loaded['fzf-lua'].make_entry.file = function(t) return t end
 ish._pick(server, { use_local = true, use_remote = false }, { cwd = '/tree' })
-check('a partial answer: the results alone in the list', written, { '0.50 w.py:1:1:function walrus' })
+check('a partial answer: the results alone in the list', #written, 1)
+check('a partial answer: the row opens at its place', ish._internal.unrender(written[1]), 'w.py:1:1:')
 vim.notify = notify
 server.search, server.ensure = saved_search, saved_ensure
 
@@ -432,6 +433,416 @@ check('a name with no suffix and a dotted directory are text', {
 }, { false, false, true })
 vim.ui.open = picker_saved_open
 package.loaded['fzf-lua.path'] = nil
+
+-- ---------------------------------------------------------------------
+-- The row of the list.
+local SEP = '\t'
+local row = ish._internal.row
+local unrender = ish._internal.unrender
+local function field(text, n)
+  return vim.split(text, SEP, { plain = true })[n]
+end
+local laid = row(
+  'src/app.py:12:1:[0.71] function  parse_config',
+  { ['src/app.py:12'] = { first = 12, last = 27 } }
+)
+local shown = field(laid, 1)
+local at = {
+  shown:find('fn', 1, true), shown:find('parse_config', 1, true), shown:find('12-27', 1, true),
+  shown:find('━', 1, true), shown:find('src/app.py', 1, true),
+}
+check('a row shows kind, name, lines, score, and path in that order', at[1] < at[2] and at[2] < at[3] and at[3] < at[4] and at[4] < at[5], true)
+check('a row keeps the place after the mark', unrender(laid), 'src/app.py:12:1:')
+check('a row with no lines of its own shows its first line', field(row('a.py:7:1:[0.50] class  C'), 1):find('7', 1, true) ~= nil, true)
+check('a row of the server says so', field(row('t.py:2:1:[0.90] [server] function  there'), 1):match('server$'), 'server')
+check('a row of this machine does not', field(row('t.py:2:1:[0.90] function  there'), 1):match('server$'), nil)
+local painted = row('t.py:2:1:[0.90] [server] function  there', nil, {
+  kind = function(t) return '<k>' .. t .. '</k>' end,
+  dim = function(t) return '<d>' .. t .. '</d>' end,
+  score = function(t) return '<s>' .. t .. '</s>' end,
+  path = function(t) return '<p>' .. t .. '</p>' end,
+  server = function(t) return '<v>' .. t .. '</v>' end,
+})
+check('each part has its own paint', {
+  painted:find('<k>fn ', 1, true) ~= nil, painted:find('<d>2 ', 1, true) ~= nil,
+  painted:find('<s>━━━━', 1, true) ~= nil, painted:find('<p>t.py</p>', 1, true) ~= nil,
+  painted:find('<v>server</v>', 1, true) ~= nil,
+}, { true, true, true, true, true })
+check('a line with no place is no row', row('No results for x'), nil)
+check('a path with a line break is no row', { row('a\nb.py:3:1:[0.5] function f'), row('a\rb.py:3:1:[0.5] function f') }, {})
+local escape = row('a.py:1:1:[0.5] function  ev\27[31mil\ttab')
+check('no control character reaches the display', field(escape, 1):find('[%c]'), nil)
+for _, name in ipairs({ 'my notes/a b.md', 'q"uote.py', "it's.py", 'bar|x.py', 'tab\tname.py', 'pa%tt*e[r]n.py', '$(touch x).py' }) do
+  local made = row(name .. ':3:1:[0.50] function  f')
+  check('a name opens as itself: ' .. name, made and unrender(made), name .. ':3:1:')
+end
+check('a row is not laid out twice', ish._internal.render_with({})(laid), laid)
+check('a legacy line with a rank passes', ish._internal.render_with({})('0.50 w.py:1:1:function w'), '0.50 w.py:1:1:function w')
+check('the legacy rank is taken off', unrender('0.50 w.py:1:1:function w'), 'w.py:1:1:function w')
+check('a line that is no result is dropped by the render', ish._internal.render_with({})('a note'), nil)
+local entry_path, entry_line, entry_column = ish._internal.location_of('C:\\a b.py:3:2:x')
+check('the place of an entry', { entry_path, entry_line, entry_column }, { 'C:\\a b.py', 3, 2 })
+check('a name with a colon', { ish._internal.location_of('a:b.py:3:1:') }, { 'a:b.py', 3, 1 })
+check('a note has no place', ish._internal.location_of('No results'), nil)
+check('the header names this machine and the keys', ish._internal.header_of({ use_local = true }),
+  'ish: this machine | ctrl-y copy place | alt-enter ask')
+check('the header names the server', ish._internal.header_of({ use_remote = true }),
+  'ish: server | ctrl-y copy place | alt-enter ask')
+check('the header names both', ish._internal.header_of({ use_local = true, use_remote = true }),
+  'ish: this machine + server | ctrl-y copy place | alt-enter ask')
+check('the header colors the side', ish._internal.header_of({ use_remote = true }, { server = function(t) return '<' .. t .. '>' end }),
+  'ish: <server> | ctrl-y copy place | alt-enter ask')
+local colors = ish._internal.painters()
+check('a painter that fzf-lua cannot supply keeps the text', colors.server('x'), 'x')
+
+-- ---------------------------------------------------------------------
+-- The entries of the reply, and the lines they give.
+local mark = require('utils.ish_mark')
+check('the entries give the lines by place', mark.ranges({
+  { path = 'a.py', location = { kind = 'lines', start = 4, ['end'] = 9 } },
+  { path = 'deck.pptx', location = { kind = 'slide', start = 2, ['end'] = 2 } },
+  { path = 'b.py', location = { kind = 'lines', start = 1 } },
+  { location = { kind = 'lines', start = 1, ['end'] = 2 } },
+  7,
+}), { ['a.py:4'] = { first = 4, last = 9 } })
+check('no entries, no lines', { mark.ranges(nil), mark.ranges('x') }, { {}, {} })
+local function with_entries(result)
+  local made, reply, restore = fake_server()
+  local got
+  made.search('x', { cwd = '/tree' }, function(lines, note, entries) got = { lines, note, entries } end)
+  reply(result)
+  restore()
+  return got
+end
+check('the server hands over the entries of _meta', with_entries({
+  content = { { type = 'text', text = 'w.py:1:1:[0.50] function w' } },
+  _meta = {
+    results = { 'w.py:1:1:[0.50] function w' },
+    entries = { { path = 'w.py', location = { kind = 'lines', start = 1, ['end'] = 9 } }, 7 },
+  },
+})[3], { { path = 'w.py', location = { kind = 'lines', start = 1, ['end'] = 9 } } })
+check('an old server gives no entries', with_entries({
+  content = { { type = 'text', text = 'w.py:1:1:[0.50] function w' } },
+})[3], {})
+local ranged
+ish._internal.search_all({
+  search = function(_, _, cb)
+    cb({ 'a.py:4:1:[0.5] function a' }, nil, { { path = 'a.py', location = { kind = 'lines', start = 4, ['end'] = 9 } } })
+  end,
+  remote = { search = function(_, _, cb)
+    cb({ 'b.py:1:1:[0.5] function b' }, nil, { { path = 'b.py', location = { kind = 'lines', start = 1, ['end'] = 2 } } })
+  end },
+}, { use_local = true, use_remote = true }, 'q', {}, function(_, _, found) ranged = found end)
+check('both servers give their lines', ranged, { ['a.py:4'] = { first = 4, last = 9 }, ['b.py:1'] = { first = 1, last = 2 } })
+
+-- ---------------------------------------------------------------------
+-- The mark.
+local scratch = vim.fn.tempname()
+vim.fn.mkdir(scratch .. '/sub', 'p')
+local function make_buffer(relative, count)
+  local path = scratch .. '/' .. relative
+  local file = assert(io.open(path, 'w'))
+  for line = 1, count do file:write('line ' .. line .. '\n') end
+  file:close()
+  local buffer = vim.fn.bufadd(path)
+  vim.fn.bufload(buffer)
+  return buffer, path
+end
+local function marks(buffer)
+  return vim.api.nvim_buf_get_extmarks(buffer, mark.ns, 0, -1, { details = true })
+end
+local buffer = make_buffer('plain.lua', 10)
+check('a mark covers each line from the first to the last', mark.place(buffer, 3, 5), 3)
+local placed = marks(buffer)
+check('a mark has a sign and a line highlight on each line', {
+  #placed, placed[1][2], placed[3][2], placed[1][4].sign_text, placed[1][4].sign_hl_group, placed[1][4].line_hl_group,
+}, { 3, 2, 4, mark.sign .. ' ', 'IshMatchSign', 'IshMatch' })
+mark.clear()
+check('clear takes the mark away', #marks(buffer), 0)
+check('a range past the end is cut', mark.place(buffer, 9, 99), 2)
+check('a range after the end marks nothing', mark.place(buffer, 11, 12), 0)
+check('a range that ends before it starts marks nothing', mark.place(buffer, 5, 4), 0)
+check('a first line below one starts at one', mark.place(buffer, -3, 2), 2)
+mark.clear()
+local old_cap = mark.max_lines
+mark.max_lines = 3
+check('a runaway range is capped', mark.place(buffer, 1, 10), 3)
+mark.max_lines = old_cap
+mark.clear()
+local unloaded = vim.fn.bufadd(scratch .. '/never-loaded.lua')
+check('a buffer that is not loaded gets no mark', mark.place(unloaded, 1, 2), 0)
+local first_buffer = make_buffer('one.lua', 5)
+local second_buffer = make_buffer('two.lua', 5)
+mark.here('one.lua', scratch, 1, 2)
+mark.here('two.lua', scratch, 2, 3)
+check('the next result takes the earlier mark away', { #marks(first_buffer), #marks(second_buffer) }, { 0, 2 })
+mark.here('absent.lua', scratch, 1, 2)
+check('a result in no buffer clears and marks nothing', { #marks(first_buffer), #marks(second_buffer) }, { 0, 0 })
+mark.here(scratch .. '/one.lua', '/elsewhere', 4, 4)
+check('an absolute path ignores the tree', #marks(first_buffer), 1)
+mark.here('sub/../one.lua', scratch, 2, 2)
+check('a path with dots finds its buffer', #marks(first_buffer), 1)
+vim.api.nvim_buf_delete(first_buffer, { force = true })
+mark.clear()
+check('a wiped buffer leaves nothing to clear', pcall(mark.clear), true)
+mark.here('two.lua', scratch, 1, 1)
+vim.api.nvim_buf_delete(second_buffer, { force = true })
+check('clear after a wipe does not fail', pcall(mark.clear), true)
+for _, name in ipairs({ 'a b.lua', 'q"uote.lua', 'bar|x.lua', 'new\nline.lua', 'pa%tt*e[r]n.lua', '$(touch x).lua' }) do
+  local own = make_buffer(name, 4)
+  check('a name marks its own buffer: ' .. vim.inspect(name), { mark.here(name, scratch, 2, 3) == own, #marks(own) }, { true, 2 })
+end
+check('no file was made by a name', vim.uv.fs_stat(scratch .. '/x'), nil)
+mark.clear()
+
+-- The groups link to the color scheme, and a user keeps a group.
+check('the groups are default links', {
+  vim.api.nvim_get_hl(0, { name = 'IshMatch', link = true }).link,
+  vim.api.nvim_get_hl(0, { name = 'IshMatchSign', link = true }).link,
+  vim.api.nvim_get_hl(0, { name = 'IshLocal', link = true }).link,
+  vim.api.nvim_get_hl(0, { name = 'IshServer', link = true }).link,
+}, { 'Visual', 'DiagnosticSignWarn', 'DiagnosticOk', 'DiagnosticInfo' })
+vim.api.nvim_set_hl(0, 'IshLocal', { fg = '#ff0000' })
+mark.highlights()
+check('a group of the user stays', vim.api.nvim_get_hl(0, { name = 'IshLocal' }).fg, 0xff0000)
+vim.api.nvim_set_hl(0, 'IshLocal', { link = 'DiagnosticOk' })
+
+-- ---------------------------------------------------------------------
+-- The actions of the list.
+local function flush(done)
+  vim.wait(200, done, 5)
+end
+local after_seen
+local hooked = ish._internal.results_only({ enter = function() end }, {}, function(kept) after_seen = kept end)
+hooked.enter.fn({ 'w.py:1:1:function w' }, {})
+flush(function() return after_seen ~= nil end)
+check('the hook runs after an action with the results', after_seen, { 'w.py:1:1:function w' })
+after_seen = nil
+hooked.enter.fn({ 'a note' }, {})
+flush(function() return after_seen ~= nil end)
+check('the hook does not run for a note', after_seen, nil)
+
+-- A clipboard that holds the text, so no program of the desktop runs.
+local held = {}
+vim.g.clipboard = {
+  name = 'test',
+  copy = { ['+'] = function(lines) held = lines end, ['*'] = function(lines) held = lines end },
+  paste = { ['+'] = function() return held end, ['*'] = function() return held end },
+}
+local saved_notify = vim.notify
+local told_copy = {}
+vim.notify = function(message) table.insert(told_copy, message) end
+local text = ish._internal.copy_places({ laid, 'a b|c.py:3:1:' })
+vim.notify = saved_notify
+check('the places are copied to the unnamed register', vim.fn.getreg('"'), 'src/app.py:12\na b|c.py:3')
+check('the copy returns its text', text, 'src/app.py:12\na b|c.py:3')
+local clipboard = vim.fn.has('clipboard') == 1
+check('the copy says where it went', told_copy, { 'ish: copied 2 places to ' .. (clipboard and '" and +' or '"') })
+told_copy = {}
+vim.notify = function(message) table.insert(told_copy, message) end
+ish._internal.copy_places({ laid })
+check('one place is named', told_copy, { 'ish: copied src/app.py:12 to ' .. (clipboard and '" and +' or '"') })
+check('a selection with no place copies nothing', ish._internal.copy_places({ 'a note' }), nil)
+vim.notify = saved_notify
+
+-- The picker, with the lines of its answer.
+local seen_picker, seen_rows = nil, {}
+package.loaded['fzf-lua'].fzf_live = function(fn, o)
+  seen_picker, seen_rows = o, {}
+  fn('q')(function(line) table.insert(seen_rows, line) end, function() end)
+end
+local marked_buffer, marked_path = make_buffer('sub/x y.lua', 8)
+local keep_search = server.search
+server.search = function(_, _, cb)
+  cb({ 'sub/x y.lua:2:1:[0.80] function  inside' }, nil,
+    { { path = 'sub/x y.lua', location = { kind = 'lines', start = 2, ['end'] = 4 } } })
+end
+vim.notify = function() end
+ish._pick(server, { use_local = true, use_remote = false }, { cwd = scratch, query = 'seed' })
+check('the list starts with the typed query', seen_picker.query, 'seed')
+check('the header names the side and the keys', seen_picker.header, 'ish: this machine | ctrl-y copy place | alt-enter ask')
+check('the list shows the first field', { seen_picker.fzf_opts['--delimiter'], seen_picker.fzf_opts['--with-nth'] }, { '\\t', '1' })
+check('the row shows the lines of the result', field(seen_rows[1], 1):find('2-4', 1, true) ~= nil, true)
+seen_picker.actions.enter.fn({ seen_rows[1] }, {})
+flush(function() return #marks(marked_buffer) > 0 end)
+check('a result that opened is marked from its first line to its last', #marks(marked_buffer), 3)
+check('the mark starts at the first line', marks(marked_buffer)[1][2], 1)
+mark.clear()
+told_copy = {}
+vim.notify = function(message) table.insert(told_copy, message) end
+seen_picker.actions['ctrl-y'].fn({ seen_rows[1] }, {})
+check('ctrl-y copies the place of the row', vim.fn.getreg('"'), 'sub/x y.lua:2')
+seen_picker.actions['ctrl-y'].fn({ 'a note' }, {})
+check('ctrl-y copies nothing for a note', vim.fn.getreg('"'), 'sub/x y.lua:2')
+local ask_module = require('utils.ish_ask')
+local keep_ask = ask_module.ask
+local asked_with
+ask_module.ask = function(question, opts) asked_with = { question, opts } end
+seen_picker.actions['alt-enter'].fn({}, { last_query = 'how does it work' })
+check('alt-enter takes the query to the question', asked_with, { 'how does it work', { cwd = scratch } })
+seen_picker.actions['alt-enter'].fn({}, {})
+check('alt-enter with no query asks for one', asked_with, { nil, { cwd = scratch } })
+ask_module.ask = keep_ask
+server.search = keep_search
+vim.notify = saved_notify
+mark.clear()
+
+-- ---------------------------------------------------------------------
+-- The command.
+local commands = require('utils.ish_commands')
+local calls = {}
+local function record(name)
+  return function(...) table.insert(calls, { name, ... }) end
+end
+local keep = {
+  search = ish.search, here = ish.search_here, lang = ish.search_lang, type = ish.search_type,
+  index = ish.index, clear = ish.clear, ask = ask_module.ask,
+}
+ish.search, ish.search_here, ish.search_lang, ish.search_type = record('search'), record('here'), record('lang'), record('type')
+ish.index, ish.clear, ask_module.ask = record('index'), record('clear'), record('ask')
+local warnings = {}
+vim.notify = function(message) table.insert(warnings, message) end
+local function run(args, extra)
+  calls, warnings = {}, {}
+  commands.run(vim.tbl_extend('force', { args = args, range = 0 }, extra or {}))
+  return calls
+end
+check('no word opens the list with no query', run(''), { { 'search', { query = nil } } })
+check('search takes the words as the query', run('search how does it work'), { { 'search', { query = 'how does it work' } } })
+check('search keeps the words as typed', run('search  a "b" | c  '), { { 'search', { query = 'a "b" | c' } } })
+check('here takes the query', run('here walk'), { { 'here', { query = 'walk' } } })
+check('here with no query', run('here'), { { 'here', { query = nil } } })
+check('lang takes a language and a query', run('lang cpp parser state'), { { 'lang', { 'cpp' }, { query = 'parser state' } } })
+check('lang takes a language alone', run('lang cpp'), { { 'lang', { 'cpp' }, { query = nil } } })
+check('lang with no language is told', { run('lang'), #warnings }, { {}, 1 })
+check('type takes a type and a query', run('type doc install'), { { 'type', { 'doc' }, { query = 'install' } } })
+check('type with no type is told', { run('type'), #warnings }, { {}, 1 })
+check('ask takes the question', run('ask why is it slow'), { { 'ask', 'why is it slow' } })
+check('ask with no words asks for them', run('ask'), { { 'ask', nil } })
+check('index runs', run('index'), { { 'index' } })
+check('clear runs', run('clear'), { { 'clear' } })
+check('an unknown word is an error that names the subcommands', { run('serach words'), warnings }, {
+  {}, { 'ish: "serach" is no subcommand. Use: Ish [search|here|lang|type|ask|index|side|clear]' },
+})
+check('a query with no subcommand is never a search', run('how does it work'), {})
+check('a control character of the word is shown as a space', { run('a\27b c'), warnings[1]:find('\27')}, { {}, nil })
+check('a word is exact: no prefix', run('sea words'), {})
+
+-- The side.
+vim.g.ish_source = nil
+check('side says the side', { run('side'), warnings }, { {}, { 'ish: side is auto (this machine, and the server when one is set)' } })
+run('side server')
+check('server sets the global to remote', { vim.g.ish_source, warnings }, { 'remote', { 'ish: side is server (the server)' } })
+check('the side says server for remote', { run('side'), warnings }, { {}, { 'ish: side is server (the server)' } })
+run('side local')
+check('local sets local', vim.g.ish_source, 'local')
+run('side remote')
+check('remote is another word for server', vim.g.ish_source, 'remote')
+run('side auto')
+check('auto sets auto', vim.g.ish_source, 'auto')
+check('another word changes nothing', { run('side sideways'), vim.g.ish_source, #warnings }, { {}, 'auto', 1 })
+check('the side cycles', { commands.cycle_side(), commands.cycle_side(), commands.cycle_side(), vim.g.ish_source },
+  { 'local', 'server', 'auto', 'auto' })
+vim.g.ish_source = nil
+
+-- The selection.
+vim.cmd('enew!')
+local picked_buffer = vim.api.nvim_get_current_buf()
+vim.api.nvim_buf_set_lines(picked_buffer, 0, -1, false, { 'alpha beta gamma', 'second line é here', 'third' })
+local function selected(keys, line1, line2)
+  vim.cmd('normal! ' .. keys .. '\27')
+  return commands.selection({ range = 2, line1 = line1, line2 = line2 })
+end
+check('no range, no selection', commands.selection({ range = 0, line1 = 1, line2 = 1 }), nil)
+check('a part of one line', selected('gg0wve', 1, 1), 'beta')
+check('a part of one line, two words', selected('gg0wvee', 1, 1), 'beta gamma')
+check('a part to the end of the line', selected('gg0wv$', 1, 1), 'beta gamma')
+check('one character of two bytes', selected('2gg0wwv', 2, 2), 'é')
+check('a word that ends in a character of two bytes', selected('2gg0wwvll', 2, 2), 'é h')
+check('a part over two lines', selected('gg0wvj0', 1, 2), 'beta gamma s')
+check('whole lines from a linewise selection', selected('ggVj', 1, 2), 'alpha beta gamma second line é here')
+check('a typed range gives whole lines', commands.selection({ range = 2, line1 = 2, line2 = 3 }), 'second line é here third')
+check('a typed single line', commands.selection({ range = 1, line1 = 3, line2 = 3 }), 'third')
+vim.cmd('normal! gg0wve\27')
+check('a range that is not the selection gives whole lines', commands.selection({ range = 2, line1 = 2, line2 = 2 }), 'second line é here')
+vim.api.nvim_buf_set_lines(picked_buffer, 0, -1, false, { '   ' })
+check('an empty selection is none', commands.selection({ range = 1, line1 = 1, line2 = 1 }), nil)
+vim.api.nvim_buf_set_lines(picked_buffer, 0, -1, false, { 'alpha beta gamma', 'second line é here', 'third' })
+vim.cmd('normal! gg0wve\27')
+check('search takes the selection', run('search', { range = 2, line1 = 1, line2 = 1 }), { { 'search', { query = 'beta' } } })
+check('no word and a selection searches for it', run('', { range = 2, line1 = 1, line2 = 1 }), { { 'search', { query = 'beta' } } })
+check('ask takes the selection', run('ask', { range = 2, line1 = 1, line2 = 1 }), { { 'ask', 'beta' } })
+check('here takes the selection', run('here', { range = 2, line1 = 1, line2 = 1 }), { { 'here', { query = 'beta' } } })
+check('words win over the selection', run('search gamma', { range = 2, line1 = 1, line2 = 1 }), { { 'search', { query = 'gamma' } } })
+
+-- The completion.
+local keep_executable, keep_system = vim.fn.executable, vim.system
+vim.fn.executable = function() return 0 end
+check('the first word completes to the subcommands', commands.complete('', 'Ish ', 4),
+  { 'search', 'here', 'lang', 'type', 'ask', 'index', 'side', 'clear' })
+check('the first word completes by its start', commands.complete('s', 'Ish s', 5), { 'search', 'side' })
+check('a range before the command does not matter', commands.complete('', "'<,'>Ish ", 9),
+  { 'search', 'here', 'lang', 'type', 'ask', 'index', 'side', 'clear' })
+check('the cursor decides', commands.complete('se', 'Ish se more', 6), { 'search' })
+check('side completes its words', commands.complete('', 'Ish side ', 9), { 'local', 'server', 'auto' })
+check('side completes by the start of a word', commands.complete('s', 'Ish side s', 10), { 'server' })
+check('type completes without ish-complete', commands.complete('c', 'Ish type c', 10), { 'code', 'config' })
+check('lang completes nothing without ish-complete', commands.complete('', 'Ish lang ', 9), {})
+check('search completes nothing', commands.complete('', 'Ish search ', 11), {})
+check('here completes nothing', commands.complete('', 'Ish here ', 9), {})
+check('ask completes nothing', commands.complete('', 'Ish ask ', 8), {})
+check('a third word completes nothing', commands.complete('', 'Ish side local ', 15), {})
+check('a word of an unknown subcommand completes nothing', commands.complete('', 'Ish nope ', 9), {})
+local argv
+vim.fn.executable = function() return 1 end
+vim.system = function(command)
+  argv = command
+  return { wait = function() return { code = 0, stdout = 'cpp  c  python  ... and 20 more' } end }
+end
+check('lang completes from ish-complete', commands.complete('c', 'Ish lang c', 10), { 'cpp', 'c' })
+check('ish-complete is run with an argument list', { argv[1], argv[2], argv[3] }, { 'ish-complete', '--candidates', 'lang:c' })
+check('type completes from ish-complete too', commands.complete('c', 'Ish type c', 10), { 'cpp', 'c' })
+vim.system = function() error('no program') end
+check('a program that fails gives the fixed types', commands.complete('d', 'Ish type d', 10), { 'doc' })
+vim.system = keep_system
+vim.fn.executable = keep_executable
+
+-- The definition.
+commands.setup()
+commands.setup()
+local defined = vim.api.nvim_get_commands({})['Ish']
+check('Ish is one command that takes words and a range', defined and { defined.nargs, defined.range ~= nil }, { '*', true })
+check('there is no separate command for a subcommand', {
+  vim.api.nvim_get_commands({}).IshHere, vim.api.nvim_get_commands({}).IshAsk,
+  vim.api.nvim_get_commands({}).IshIndex, vim.api.nvim_get_commands({}).IshSide, vim.api.nvim_get_commands({}).IshClear,
+}, {})
+for _, plug in ipairs({ 'ish-search', 'ish-here', 'ish-ask', 'ish-index', 'ish-clear' }) do
+  check('a mapping for ' .. plug, vim.fn.maparg('<Plug>(' .. plug .. ')', 'n', false, true).rhs ~= nil, true)
+  check('a visual mapping for ' .. plug, vim.fn.maparg('<Plug>(' .. plug .. ')', 'x', false, true).rhs ~= nil, true)
+end
+check('the search mapping runs the command', vim.fn.maparg('<Plug>(ish-search)', 'n', false, true).rhs, '<Cmd>Ish search<CR>')
+check('the visual mapping gives the command its range', vim.fn.maparg('<Plug>(ish-ask)', 'x', false, true).rhs, ':Ish ask<CR>')
+check('the side has a mapping', vim.fn.maparg('<Plug>(ish-side)', 'n', false, true).callback ~= nil, true)
+check('no key is set by the client', vim.fn.maparg('<leader>fi', 'n'), '')
+calls, warnings = {}, {}
+vim.cmd('Ish index')
+vim.cmd('Ish nonsense')
+check('the command runs a subcommand', calls, { { 'index' } })
+check('the command tells an unknown word', #warnings, 1)
+vim.cmd('Ish side server')
+check('the command sets the side', vim.g.ish_source, 'remote')
+vim.g.ish_source = nil
+check('setup of the module defines the command', pcall(ish.setup), true)
+
+ish.search, ish.search_here, ish.search_lang, ish.search_type = keep.search, keep.here, keep.lang, keep.type
+ish.index, ish.clear, ask_module.ask = keep.index, keep.clear, keep.ask
+vim.notify = saved_notify
+check('clear of the module takes the mark away', (function()
+  local own = make_buffer('final.lua', 3)
+  mark.place(own, 1, 2)
+  ish.clear()
+  return #marks(own)
+end)(), 0)
 
 print(failures == 0 and 'ALL PASSED' or (failures .. ' FAILED'))
 if failures > 0 then vim.cmd('cq') end
