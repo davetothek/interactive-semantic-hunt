@@ -81,7 +81,11 @@ def sentence(words: str) -> str:
 
 
 class Shared(StrEnum):
-    """An action that the picker, the chat, and the window all answer."""
+    """An action that a front end may answer.
+
+    A front end binds the actions it has. The chat of the terminal binds
+    no key to finish a filter word, so its bar leaves that action out.
+    """
 
     OPEN = "open"
     COPY = "copy"
@@ -93,6 +97,24 @@ class Shared(StrEnum):
 # The order of the shared actions in a key bar and in the list of keys.
 # A new front end reads this order and does not copy it.
 SHARED = tuple(Shared)
+
+# The keys that ask, in a terminal and in the window. A terminal sends
+# ctrl+l as one byte. Only a terminal with the kitty keyboard protocol
+# sends alt+enter as a key of its own, so a terminal names ctrl+l first.
+ASK_KEYS_TERMINAL = "ctrl+l, alt+enter"
+ASK_KEYS_WINDOW = "alt+Enter"
+
+# The actions whose key bar shows the first of their keys alone.
+FIRST_KEY_ONLY = frozenset({Shared.ASK})
+
+
+def nothing_to_ask(keys: str) -> str:
+    """Return what a front end says when a query has no word to ask about.
+
+    *keys* names the keys that ask.
+    """
+    return f"Add words to the query first. {keys} asks about them."
+
 
 # What a key bar says of each shared action.
 BAR_LABELS = {
@@ -130,7 +152,14 @@ def shared_bar(keys: Mapping[Shared, str]) -> list[tuple[str, str]]:
     follows ``SHARED``.
     """
     return [
-        (bar_key(keys[action]), BAR_LABELS[action])
+        (
+            bar_key(
+                keys[action].split(", ")[0]
+                if action in FIRST_KEY_ONLY
+                else keys[action]
+            ),
+            BAR_LABELS[action],
+        )
         for action in SHARED
         if action in keys
     ]

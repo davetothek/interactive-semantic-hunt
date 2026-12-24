@@ -613,10 +613,8 @@ class ChatApp(Framed[None]):
             )
         if self._resumed is not None:
             await self.go_on(self._resumed)
-        if self._question:
-            field = self.query_one("#question", Input)
-            field.value = self._question
-            await field.action_submit()
+        if self._question and self._refresher is None:
+            await self._ask_handed_over()
         if self._notice:
             self.notify(self._notice, markup=False)
 
@@ -726,10 +724,24 @@ class ChatApp(Framed[None]):
         self._refreshing = step
         self.show_status()
 
+    async def _ask_handed_over(self) -> None:
+        """Ask the question that the picker handed over, once.
+
+        With a refresh behind the chat, the question waits for its end.
+        The session then holds its chunks, and its reach is no longer stale.
+        """
+        question, self._question = self._question, ""
+        if not question:
+            return
+        field = self.query_one("#question", Input)
+        field.value = question
+        await field.action_submit()
+
     def refreshed(self, state: Index) -> None:
         """Take the step off the status line, and say when the index changed."""
         self._refreshing = None
         self._index = state
+        self.call_later(self._ask_handed_over)
         self.show_status()
         if self._refresh_worked:
             self.notify(UP_TO_DATE)
@@ -738,6 +750,7 @@ class ChatApp(Framed[None]):
         """Take the step off the status line, and say why the refresh failed."""
         self._refreshing = None
         self._index = Index.FAILED
+        self.call_later(self._ask_handed_over)
         self.show_status()
         self.notify(
             refresh_failed(error),

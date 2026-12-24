@@ -1067,7 +1067,7 @@ groups the results by file. A resize lays the picker out again.
 | `enter` | open the highlighted result in this terminal: the `editor` setting, or `$VISUAL` or `$EDITOR` at its line. A PDF, Word, PowerPoint, or Excel file opens in its own program. The picker comes back with its query and its list. When output is not a terminal, enter ends the picker and prints `path:line` |
 | `tab` | finish a filter word |
 | `ctrl+y` | copy `path:line` of the highlighted result, in every keymap |
-| `alt+enter` | end the picker and ask about the query. The chat of the terminal opens in the same process and sends the query, with its filters, as its first question. With no language model set, the picker says what to set and stays. When output is not a terminal, it says so and stays |
+| `ctrl+l`, `alt+enter` | end the picker and ask about the query. `ctrl+l` works in every terminal. `alt+enter` works only where the terminal has the kitty keyboard protocol, because other terminals send it as Escape and Enter, and tmux among them. The chat of the terminal opens in the same process and sends the query, with its filters, as its first question. With no language model set, the picker says what to set and stays. A query of filters alone, such as `type:code`, asks nothing. When output is not a terminal, the picker says so and stays |
 | `ctrl+g` | group the results by file, or list them flat |
 | `alt+p` | hide the preview, so that the list gets every row, or show it again |
 | `ctrl+t` | step to the next theme |

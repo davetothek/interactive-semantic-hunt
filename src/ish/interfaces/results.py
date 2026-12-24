@@ -12,7 +12,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from ish.application.filters import parse_query
+from ish.application.filters import FILTER_KEYS, parse_query
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 
@@ -212,6 +212,19 @@ def hit_lines(text: str, query: str) -> list[int]:
         for number, line in enumerate(text.split("\n"), 1)
         if hit.search(line.casefold())
     ]
+
+
+def asks_about(query: str) -> bool:
+    """Return True when *query* holds a word to ask about.
+
+    A query of filters alone, such as ``type:code``, or with a filter key
+    still to finish, such as ``type:``, has no word. Neither has an empty
+    query.
+    """
+    text, _filters = parse_query(query)
+    return any(
+        not (word.endswith(":") and word[:-1] in FILTER_KEYS) for word in text.split()
+    )
 
 
 def marks_of(

@@ -40,12 +40,14 @@ from ish.interfaces.gui.home import (
 from ish.interfaces.gui.palette import OPEN_KEY
 from ish.interfaces.gui.theme import CODE_PANE
 from ish.interfaces.gui.trees import listed
-from ish.interfaces.results import group_by_file, kind_label, lines_of
+from ish.interfaces.results import asks_about, group_by_file, kind_label, lines_of
 from ish.interfaces.vocabulary import (
     A_SERVER,
+    ASK_KEYS_WINDOW,
     BAR_LABELS,
     SHARED,
     Shared,
+    nothing_to_ask,
     sentence,
     side_words,
 )
@@ -121,7 +123,7 @@ FACET_LABELS = {"code": "Code", "test": "Tests", "doc": "Docs", "config": "Confi
 SHARED_CAPS = {
     Shared.OPEN: ("Enter",),
     Shared.COPY: ("y",),
-    Shared.ASK: ("alt+Enter",),
+    Shared.ASK: (ASK_KEYS_WINDOW,),
     Shared.COMPLETE: ("Tab",),
     Shared.KEYS: ("F1", "?"),
 }
@@ -980,10 +982,10 @@ class SearchView:
 
         An empty query asks nothing.
         """
-        query = self.query_text(self.query.value or "")
-        if not query:
-            ui.notify("Type a query first. Alt+Enter asks about it.")
+        if not asks_about(self.query.value or ""):
+            ui.notify(nothing_to_ask(ASK_KEYS_WINDOW))
             return
+        query = self.query_text(self.query.value or "")
         self.keep_query()
         await self.home.ask_in_chat(query)
 

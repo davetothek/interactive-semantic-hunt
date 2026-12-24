@@ -17,6 +17,7 @@ from textual.containers import VerticalScroll
 from textual.widgets import Input, OptionList, SelectionList, Static
 
 from ish.domain.chunk import Chunk
+from ish.interfaces.python.session import Reach
 from ish.interfaces.tui.app import AskThis, IshApp, ResultList
 from ish.interfaces.tui.chat import QUIT_KEY_SECONDS, ChatApp
 from ish.interfaces.tui.source import Source
@@ -87,7 +88,7 @@ class TestTheVimKeysOfThePicker:
                 assert prompt_of(app) == "❮"
                 assert "-- NORMAL --" in status_text(app)
                 assert keys_text(app).startswith(
-                    "o open  yy copy  alt+enter ask  ? keys  j/k move"
+                    "o open  yy copy  ^l ask  ? keys  j/k move"
                 )
                 assert app.query_one(Input).has_focus
 
@@ -1394,13 +1395,13 @@ class TestTheSharedKeys:
 
         standard, _ = run(body(IshApp(FakeSession(), Path("."))))
         assert standard.startswith(
-            "enter open  ^y copy  alt+enter ask  tab complete  f1 ^/ keys  ^g "
+            "enter open  ^y copy  ^l ask  tab complete  f1 ^/ keys  ^g "
         )
         insert, normal = run(body(vim_picker()))
         assert insert.startswith(
-            "enter open  ^y copy  alt+enter ask  tab complete  f1 ^/ keys"
+            "enter open  ^y copy  ^l ask  tab complete  f1 ^/ keys"
         )
-        assert normal.startswith("o open  yy copy  alt+enter ask  ? keys  j/k move")
+        assert normal.startswith("o open  yy copy  ^l ask  ? keys  j/k move")
 
     def test_f1_of_the_picker_lists_the_shared_keys_first(self) -> None:
         async def body(app: IshApp):
@@ -1414,7 +1415,7 @@ class TestTheSharedKeys:
         assert run(body(IshApp(FakeSession(), Path("."))))[:5] == [
             "enter",
             "ctrl+y",
-            "alt+enter",
+            "ctrl+l, alt+enter",
             "tab",
             "f1, ctrl+/",
         ]
@@ -1422,7 +1423,7 @@ class TestTheSharedKeys:
         assert vim[:5] == [
             "enter, o",
             "ctrl+y, yy",
-            "alt+enter",
+            "ctrl+l, alt+enter",
             "tab",
             "f1, ctrl+/, ?",
         ]
@@ -1476,7 +1477,7 @@ class TestTheSharedKeys:
 
 
 class TestAskFromTheSearch:
-    """Alt+enter ends the picker with the query, for the chat to ask."""
+    """Ctrl+l and alt+enter end the picker with the query, for the chat to ask."""
 
     def picker(self, **given) -> tuple[IshApp, FakeSession]:
         settings = given.pop("settings", Settings())
@@ -1522,7 +1523,9 @@ class TestAskFromTheSearch:
                 return notices(app), app._exit
 
         said, ended = run(body())
-        assert "Type a query first. Alt+enter asks about it." in said
+        assert (
+            "Add words to the query first. ctrl+l, alt+enter asks about them." in said
+        )
         assert not ended
 
     def test_a_picker_with_no_terminal_output_says_it_cannot_ask(self) -> None:
@@ -1569,8 +1572,8 @@ class TestAskFromTheSearch:
                 return bar, listed
 
         bar, listed = run(body(IshApp(FakeSession(), Path("."))))
-        assert "^y copy  alt+enter ask  tab complete" in bar
-        assert "alt+enter" in listed
+        assert "^y copy  ^l ask  tab complete" in bar
+        assert "ctrl+l, alt+enter" in listed
 
     def test_the_chat_asks_the_question_it_is_given_when_it_opens(self) -> None:
         session = Session()
@@ -1583,6 +1586,110 @@ class TestAskFromTheSearch:
                 return list(session.asked)
 
         assert [q for q, _brief in run(body())] == ["lang:python what resets?"]
+
+    def test_ctrl_l_asks_in_the_insert_and_the_normal_mode(self) -> None:
+        async def body(app: IshApp, *, normal_mode: bool):
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                app.query_one(Input).value = "what resets?"
+                if normal_mode:
+                    await pilot.press("escape")
+                await pilot.press("ctrl+l")
+                await pilot.pause()
+
+        standard, _session = self.picker()
+        run(body(standard, normal_mode=False))
+        assert standard.return_value == AskThis("what resets?")
+        vim = IshApp(FakeSession(settings=VIM), Path("."), asks=True)
+        run(body(vim, normal_mode=True))
+        assert vim.return_value == AskThis("what resets?")
+
+    def test_a_query_of_filters_alone_asks_nothing_and_builds_no_model(self) -> None:
+        for query in ("type:code", "lang:python  ", "type:"):
+            app, session = self.picker()
+
+            async def body(app=app, query=query):
+                async with app.run_test(size=(80, 24)) as pilot:
+                    await _ready(app, pilot)
+                    app.query_one(Input).value = query
+                    await pilot.press("ctrl+l")
+                    await pilot.pause()
+                    return notices(app), app._exit
+
+            said, ended = run(body())
+            assert said == [
+                "Add words to the query first. ctrl+l, alt+enter asks about them."
+            ]
+            assert not ended
+            assert session.prepared == 0
+
+    def test_another_failure_of_the_model_shows_its_own_text(self) -> None:
+        from ish.application.ports.language_model import LanguageModelError
+
+        app, session = self.picker(settings=Settings(language_model="claude-cli"))
+        session.broken = LanguageModelError("claude is not installed.")
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                app.query_one(Input).value = "what resets?"
+                await pilot.press("ctrl+l")
+                await pilot.pause()
+                return notices(app), app._exit
+
+        said, ended = run(body())
+        assert said == ["claude is not installed."]
+        assert not ended
+
+    def test_an_error_that_is_no_model_error_shows_as_it_is(self) -> None:
+        app, session = self.picker()
+        session.broken = RuntimeError("disk full")
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                app.query_one(Input).value = "what resets?"
+                await pilot.press("ctrl+l")
+                await pilot.pause()
+                return notices(app)
+
+        assert run(body()) == ["disk full"]
+
+    def test_the_chat_waits_for_the_refresh_before_it_asks(self) -> None:
+        from tests.unit.interfaces.tui.test_chat import Refreshing
+
+        session = Session()
+        refresh = Refreshing()
+
+        async def body():
+            app = ChatApp(session, refresher=refresh, question="what resets?")  # type: ignore[arg-type]
+            async with app.run_test(size=(120, 30)) as pilot:
+                await pilot.pause()
+                before = list(session.asked)
+                await refresh.call("on_ready", Reach())
+                await _until(lambda: bool(session.asked))
+                await pilot.pause()
+                return before, [q for q, _brief in session.asked]
+
+        before, after = run(body())
+        assert before == []
+        assert after == ["what resets?"]
+
+    def test_the_chat_asks_after_a_refresh_that_failed_too(self) -> None:
+        from tests.unit.interfaces.tui.test_chat import Refreshing
+
+        session = Session()
+        refresh = Refreshing()
+
+        async def body():
+            app = ChatApp(session, refresher=refresh, question="what resets?")  # type: ignore[arg-type]
+            async with app.run_test(size=(120, 30)) as pilot:
+                await refresh.call("on_error", RuntimeError("disk full"))
+                await _until(lambda: bool(session.asked))
+                await pilot.pause()
+                return [q for q, _brief in session.asked]
+
+        assert run(body()) == ["what resets?"]
 
 
 class TestTheMarkOfAResult:

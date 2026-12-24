@@ -1257,6 +1257,19 @@ class TestKeys:
 
         simulate(session, test, tmp_path)
 
+    def test_alt_enter_with_filters_alone_asks_nothing(self, tmp_path: Path) -> None:
+        session = FakeSession()
+
+        async def test(user: User, window: app.Window) -> None:
+            window.search_view.words = ["lang:python"]
+            window.search_view.query.set_value("type:code")
+            user.find(marker="query").trigger("keydown.alt.enter")
+            await asyncio.sleep(0.05)
+            assert window.tabs.value == "search"
+            assert session.asked == []
+
+        simulate(session, test, tmp_path)
+
     def test_enter_with_alt_does_not_open_the_result(self, tmp_path: Path) -> None:
         async def test(user: User, window: app.Window) -> None:
             view = window.search_view

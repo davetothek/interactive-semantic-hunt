@@ -11,6 +11,7 @@ from ish.interfaces.results import (
     MISC_ICON,
     NERD_ICONS,
     Group,
+    asks_about,
     first_line,
     group_by_file,
     hit_lines,
@@ -165,3 +166,18 @@ class TestTheMarksOfAResult:
             [],
             frozenset(),
         )
+
+
+class TestAskAbout:
+    def test_a_query_with_a_word_has_something_to_ask(self) -> None:
+        assert asks_about("what resets?")
+        assert asks_about("type:code what resets?")
+
+    def test_a_query_with_no_word_has_nothing_to_ask(self) -> None:
+        for query in ("", "   ", "type:code", "lang:python under:src", "type:"):
+            assert not asks_about(query)
+
+    def test_a_word_that_ends_in_a_colon_is_a_word_unless_it_is_a_filter_key(
+        self,
+    ) -> None:
+        assert asks_about("note:")

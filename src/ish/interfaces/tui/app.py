@@ -20,6 +20,7 @@ from textual.widgets.option_list import Option
 
 from ish import programs
 from ish.application.filters import parse_query
+from ish.application.ports.language_model import LanguageModelError
 from ish.application.preview import Around, load_around
 from ish.application.progress import Progress
 from ish.domain.chunk import Chunk
@@ -33,6 +34,7 @@ from ish.interfaces.python.api import Ish
 from ish.interfaces.python.session import Reach
 from ish.interfaces.refresher import Refresher
 from ish.interfaces.results import (
+    asks_about,
     first_line,
     group_by_file,
     kind_overrides,
@@ -60,9 +62,11 @@ from ish.interfaces.tui.rows import (
 )
 from ish.interfaces.tui.source import SourcePane
 from ish.interfaces.vocabulary import (
+    ASK_KEYS_TERMINAL,
     Index,
     Shared,
     index_words,
+    nothing_to_ask,
     shared_bar,
     side_words,
 )
@@ -174,6 +178,9 @@ class IshApp(Framed[Match | AskThis | None]):
         # focus, so the binding takes priority and the key means this.
         Binding("tab", "complete", "Complete", priority=True),
         # Priority, so the key asks in the normal mode and from the field.
+        # Ctrl+l is one byte in every terminal. Alt+enter reaches the
+        # picker as itself only from a terminal with the kitty protocol.
+        Binding("ctrl+l", "ask", "Ask", priority=True),
         Binding("alt+enter", "ask", "Ask", priority=True),
     ]
 
@@ -202,8 +209,8 @@ class IshApp(Framed[Match | AskThis | None]):
         read in place of the files of the tree. With *opens*, enter opens
         the highlighted result as ``editor.launch`` says, and the picker
         stays. Without it, enter ends the picker with the result.
-        With *asks*, alt+enter ends the picker with ``AskThis``, and the
-        caller starts the chat. Without it, alt+enter says why it does
+        With *asks*, ctrl+l and alt+enter end the picker with ``AskThis``, and the
+        caller starts the chat. Without it, those keys say why they do
         nothing. *environ*, *run*, *leave*, and *open_default* are as for
         the chat.
         """
@@ -479,13 +486,13 @@ class IshApp(Framed[Match | AskThis | None]):
             return {
                 Shared.OPEN: "o",
                 Shared.COPY: "yy",
-                Shared.ASK: "alt+enter",
+                Shared.ASK: ASK_KEYS_TERMINAL,
                 Shared.KEYS: "?",
             }
         return {
             Shared.OPEN: "enter",
             Shared.COPY: "ctrl+y",
-            Shared.ASK: "alt+enter",
+            Shared.ASK: ASK_KEYS_TERMINAL,
             Shared.COMPLETE: "tab",
             Shared.KEYS: "f1, ctrl+/",
         }
@@ -958,12 +965,13 @@ class IshApp(Framed[Match | AskThis | None]):
     def action_ask(self) -> None:
         """End the picker to ask about the query, when a chat can answer it.
 
+
         Say why instead, and stay, for an empty query, an output that is
         no terminal, or a language model that is not set.
         """
         query = self.query_one(Input).value.strip()
-        if not query:
-            self.notify("Type a query first. Alt+enter asks about it.")
+        if not asks_about(query):
+            self.notify(nothing_to_ask(ASK_KEYS_TERMINAL))
             return
         if not self._asks:
             self.notify("The chat needs a terminal. Run ish chat there.")
@@ -971,7 +979,15 @@ class IshApp(Framed[Match | AskThis | None]):
         try:
             self.session.prepare()
         except Exception as exc:
-            self.notify(no_model(plain(str(exc))), severity="warning", markup=False)
+            failure = plain(str(exc))
+            unset = isinstance(exc, LanguageModelError) and not (
+                self.session.settings.language_model
+            )
+            self.notify(
+                no_model(failure) if unset else failure,
+                severity="warning",
+                markup=False,
+            )
             return
         self.exit(AskThis(query))
 

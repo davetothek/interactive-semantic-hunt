@@ -90,8 +90,13 @@ class FakeSession:
         self.missing: str | None = None
         self.beside = False
         self.no_model = False
+        self.broken: Exception | None = None
+        self.prepared = 0
 
     def prepare(self, brief: bool = False) -> None:
+        self.prepared += 1
+        if self.broken is not None:
+            raise self.broken
         if self.no_model:
             raise LanguageModelError("No language model is set.")
 
