@@ -2931,3 +2931,114 @@ class TestEnterOpensInThisTerminal:
                 assert app.is_running
 
         run(body())
+
+
+class Resumes:
+    """A way to give the terminal away, as ``App.suspend`` does.
+
+    Like Textual, it resumes only when the block ends with no exception.
+    """
+
+    def __init__(self) -> None:
+        self.events: list[str] = []
+
+    def __call__(self):
+        from contextlib import contextmanager
+
+        @contextmanager
+        def leave():
+            self.events.append("suspend")
+            yield
+            self.events.append("resume")
+
+        return leave()
+
+
+class TestAFailedStartGivesTheTerminalBack:
+    def test_the_terminal_comes_back_and_the_picker_says_why(self) -> None:
+        terminal = Resumes()
+
+        def missing(words, **_kw):
+            raise FileNotFoundError(2, "No such file or directory")
+
+        app = IshApp(
+            OpeningSession(),
+            Path("."),
+            opens=True,
+            environ={"EDITOR": "nonexistent-ed"},
+            run=missing,
+            leave=terminal,
+        )
+
+        async def body():
+            async with app.run_test() as pilot:
+                await _ready(app, pilot)
+                await pilot.press("enter")
+                await _opened(app)
+                said = [str(n.message) for n in app._notifications]
+                assert any(m.startswith("Cannot start nonexistent-ed") for m in said)
+
+        run(body())
+        assert terminal.events == ["suspend", "resume"]
+
+
+class TestKeysTypedInTheEditorAreDropped:
+    def test_the_keys_pending_when_the_editor_ends_are_flushed(
+        self, monkeypatch
+    ) -> None:
+        from ish.interfaces.tui import frame
+
+        events: list[str] = []
+        monkeypatch.setattr(frame, "discard_typed_keys", lambda: events.append("drop"))
+        app = IshApp(
+            OpeningSession(),
+            Path("."),
+            opens=True,
+            environ={"EDITOR": "vi"},
+            run=lambda words, **kw: events.append("edit"),
+            leave=nullcontext,
+        )
+
+        async def body():
+            async with app.run_test() as pilot:
+                await _ready(app, pilot)
+                await pilot.press("enter")
+                await _opened(app)
+
+        run(body())
+        assert events == ["edit", "drop"]
+
+    def test_a_terminal_loses_the_keys_that_wait_on_its_input(
+        self, monkeypatch
+    ) -> None:
+        import os
+        import pty
+        import select
+
+        from ish.interfaces.tui.frame import discard_typed_keys
+
+        master, slave = pty.openpty()
+        try:
+            with os.fdopen(slave, "r", closefd=False) as stdin:
+                monkeypatch.setattr(sys, "stdin", stdin)
+                os.write(master, b"\r\r")
+                assert select.select([slave], [], [], 5)[0]
+                discard_typed_keys()
+                assert select.select([slave], [], [], 0.2)[0] == []
+        finally:
+            os.close(master)
+            os.close(slave)
+
+    def test_no_terminal_on_input_is_no_error(self, monkeypatch) -> None:
+        import io
+
+        from ish.interfaces.tui.frame import discard_typed_keys
+
+        monkeypatch.setattr(sys, "stdin", io.StringIO())
+        discard_typed_keys()
+
+    def test_a_platform_with_no_termios_is_no_error(self, monkeypatch) -> None:
+        from ish.interfaces.tui.frame import discard_typed_keys
+
+        monkeypatch.setitem(sys.modules, "termios", None)
+        discard_typed_keys()

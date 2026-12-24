@@ -9,6 +9,7 @@ marks its highlighted row with a bar, and a source shows in one preview.
 
 import asyncio
 import subprocess
+import sys
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from pathlib import Path
@@ -124,6 +125,23 @@ ResultList > .option-list--option-disabled {
 
 
 Run = Callable[..., subprocess.CompletedProcess]
+
+
+def discard_typed_keys() -> None:
+    """Drop the keys typed while a program had the terminal.
+
+    The window must not read them when it comes back. A platform with no
+    ``termios`` keeps them.
+    """
+    try:
+        import termios
+    except ImportError:
+        return
+    try:
+        termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
+    except (termios.error, OSError, ValueError):
+        # Standard input is no terminal, so no key is pending.
+        pass
 
 
 class StatusLine(Widget):
@@ -429,14 +447,23 @@ class Framed[R](App[R]):
             if started is not None:
                 self.run_worker(self._watch_start(started), group="open-watch")
             return
+        failure: OSError | None = None
         try:
             with self._leave():
-                self._run(plan.words, check=False)
+                # A failed start stays inside the block. An exception that
+                # leaves it keeps the terminal out of application mode.
+                try:
+                    self._run(plan.words, check=False)
+                except OSError as exc:
+                    failure = exc
+                discard_typed_keys()
         except SuspendNotSupported:
             self.notify("This terminal cannot be given to an editor.", severity="error")
-        except OSError as exc:
+        if failure is not None:
             self.notify(
-                f"Cannot start {plan.words[0]}: {exc}", severity="error", markup=False
+                f"Cannot start {plan.words[0]}: {failure}",
+                severity="error",
+                markup=False,
             )
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool:
