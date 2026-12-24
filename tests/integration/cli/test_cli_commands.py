@@ -190,6 +190,20 @@ class TestPick:
         assert "dummy.py:10" in capsys.readouterr().out
         assert app.call_args.args[1] == project.resolve()
 
+    @pytest.mark.parametrize("terminal", [True, False])
+    def test_the_picker_opens_a_result_only_when_output_is_a_terminal(
+        self, project: Path, monkeypatch, terminal: bool
+    ) -> None:
+        import sys
+
+        app = MagicMock()
+        app.return_value.run.return_value = None
+        monkeypatch.setattr("ish.interfaces.tui.app.IshApp", app)
+        monkeypatch.setattr(sys.stdout, "isatty", lambda: terminal)
+
+        assert main(["pick", str(project), *FLAGS]) == 0
+        assert app.call_args.kwargs["opens"] is terminal
+
     def test_a_theme_that_cannot_be_kept_is_shown_after_the_picker(
         self, project: Path, monkeypatch, capsys
     ) -> None:

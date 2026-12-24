@@ -235,7 +235,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/cli/terminal.py` | An answer rendered for a terminal: the compact form of `ish ask` in 80 columns, with one line for each file of its sources and a one-line footer, the rendered reply of a chat, and the grey of the timing table |
 | Interface | `src/ish/interfaces/tui/app.py` | Textual TUI (`ish -i`): the picker, its layout, and its keys |
 | Interface | `src/ish/interfaces/results.py` | The results as the picker and the window lay them out: grouped by file, the tag or label of a kind, where a chunk starts, and the lines that hold a word of the query |
-| Interface | `src/ish/interfaces/tui/frame.py` | What the picker and the chat share: the status line, the boxes, the field and its normal mode, the key bar, the list with its bar, the preview, the theme kept, and F1 and F2 |
+| Interface | `src/ish/interfaces/tui/frame.py` | What the picker and the chat share: the status line, the boxes, the field and its normal mode, the key bar, the list with its bar, the preview, the theme kept, F1 and F2, and the open of a source in this terminal |
 | Interface | `src/ish/interfaces/tui/keymap.py` | The keymaps `standard` and `vim`, and the keys of the normal mode |
 | Interface | `src/ish/interfaces/tui/screens.py` | The keys on F1, the settings on F2, which write one option to the config file of the user, and the kept chats on `ctrl+l` of the chat, to open, pin, or delete one |
 | Interface | `src/ish/interfaces/tui/rows.py` | One line of the result list, laid out at the width it gets: kind, name, place, score. One source of a reply in the chat |

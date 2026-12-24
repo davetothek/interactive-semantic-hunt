@@ -7,14 +7,18 @@ of keys on F1, and change their options on F2. A list of either window
 marks its highlighted row with a bar, and a source shows in one preview.
 """
 
-from collections.abc import Mapping, Sequence
+import asyncio
+import subprocess
+import sys
+from collections.abc import Callable, Mapping, Sequence
+from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any, ClassVar
 from urllib.parse import urlparse
 
 from rich.segment import Segment
 from textual import events
-from textual.app import App
+from textual.app import App, SuspendNotSupported
 from textual.binding import Binding
 from textual.content import Content
 from textual.css.query import NoMatches
@@ -24,6 +28,10 @@ from textual.strip import Strip
 from textual.widget import Widget
 from textual.widgets import Input, OptionList, Static
 
+from ish import programs
+from ish.domain.chunk import Chunk
+from ish.interfaces.copies import OPENING, Opening
+from ish.interfaces.editor import EditorError, Started, launch, start
 from ish.interfaces.plain import plain, plain_line
 from ish.interfaces.tui.keymap import Modes
 from ish.interfaces.tui.rows import spread
@@ -36,6 +44,7 @@ from ish.interfaces.tui.theme import (
     register_themes,
     syntax_theme,
 )
+from ish.interfaces.worker import DaemonWorker, in_thread
 from ish.settings import Settings, set_above_the_user
 
 # The width at which the panes of a window stand side by side. A
@@ -113,6 +122,26 @@ ResultList > .option-list--option-disabled {
     text-overflow: ellipsis;
 }
 """
+
+
+Run = Callable[..., subprocess.CompletedProcess]
+
+
+def discard_typed_keys() -> None:
+    """Drop the keys typed while a program had the terminal.
+
+    The window must not read them when it comes back. A platform with no
+    ``termios`` keeps them.
+    """
+    try:
+        import termios
+    except ImportError:
+        return
+    try:
+        termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
+    except (termios.error, OSError, ValueError):
+        # Standard input is no terminal, so no key is pending.
+        pass
 
 
 class StatusLine(Widget):
@@ -312,9 +341,19 @@ class Framed[R](App[R]):
         theme: str = "",
         config: str | Path | None = None,
         environ: Mapping[str, str] | None = None,
+        run: Run = programs.run,
+        leave: Callable[[], AbstractContextManager[Any]] | None = None,
+        open_default: Callable[[list[str] | None, Path], Started | None] = start,
     ) -> None:
+        """Frame a window for *settings*.
+
+        *run*, *leave*, and *open_default* are how the window opens a
+        source: it runs an editor, gives the terminal away, and starts
+        a program that opens a document apart.
+        """
         super().__init__()
         register_themes(self)
+        self._settings = settings
         self.modes = Modes(settings.tui_keymap)
         self.kind_style = settings.tui_kind_style
         # The two options of the start. The window reads them as it
@@ -324,6 +363,13 @@ class Framed[R](App[R]):
         self._tree = tree
         self._config = config
         self._environ = environ
+        self._run = run
+        # How the window gives the terminal to an editor, and takes it back.
+        self._leave = leave or self.suspend
+        # How a document with no lines, such as a deck, opens in its program.
+        self._open_default = open_default
+        # The sources whose Open still reads, so a second Open of one waits.
+        self._opening: set[Chunk] = set()
         # Take the theme at mount, not here. The app has no screen yet,
         # and a name nobody registered must reach the user.
         self._wanted_theme = theme
@@ -334,6 +380,91 @@ class Framed[R](App[R]):
         # The chunk the preview shows, and how far down its view starts.
         self._previewed: Any = None
         self._preview_top = 0
+
+    def start_opening(
+        self, chunk: Chunk, where: Callable[[], Opening], worker: DaemonWorker
+    ) -> None:
+        """Open the source of *chunk*, as ``editor.launch`` says, at its line.
+
+        *where* reads where the source opens, and runs on the thread of
+        *worker*, because a source of a server reads from the server. An
+        Open of a source whose Open still reads does nothing.
+        """
+        if chunk in self._opening:
+            return
+        self._opening.add(chunk)
+        self.notify(OPENING, markup=False)
+        self.run_worker(self._open_source(chunk, where, worker), group="open")
+
+    async def _open_source(
+        self, chunk: Chunk, where: Callable[[], Opening], worker: DaemonWorker
+    ) -> None:
+        """Open the source of *chunk*, and allow its next Open when this one ends."""
+        try:
+            await self._open_found(where, worker)
+        finally:
+            self._opening.discard(chunk)
+
+    async def _watch_start(self, started: Started) -> None:
+        """Say which program started, or why it failed, off the loop of the window."""
+        reason = await in_thread(
+            asyncio.get_running_loop(), started.failure, name="ish-open-wait"
+        )
+        if reason:
+            self.notify(reason, severity="error", markup=False, timeout=15)
+        else:
+            self.notify(started.said, markup=False)
+
+    async def _open_found(
+        self, where: Callable[[], Opening], worker: DaemonWorker
+    ) -> None:
+        """Ask *where* on *worker*, then open its source on the loop."""
+        loop = asyncio.get_running_loop()
+        try:
+            found = await worker.submit(loop, where)
+        except Exception as exc:
+            self.notify(
+                f"Cannot open the source: {exc}", severity="error", markup=False
+            )
+            return
+        if found.note:
+            self.notify(found.note, markup=False)
+        plan = launch(
+            found,
+            editor=self._settings.editor,
+            terminal=True,
+            environ=self._environ,
+        )
+        if plan.file is None:
+            self.notify(plan.reason, severity="warning", markup=False)
+            return
+        if not (plan.foreground and plan.words):
+            try:
+                started = self._open_default(plan.words, plan.file)
+            except EditorError as exc:
+                self.notify(str(exc), severity="error", markup=False)
+                return
+            if started is not None:
+                self.run_worker(self._watch_start(started), group="open-watch")
+            return
+        failure: OSError | None = None
+        try:
+            with self._leave():
+                # A failed start stays inside the block. An exception that
+                # leaves it keeps the terminal out of application mode.
+                try:
+                    self._run(plan.words, check=False)
+                except OSError as exc:
+                    failure = exc
+                discard_typed_keys()
+        except SuspendNotSupported:
+            self.notify("This terminal cannot be given to an editor.", severity="error")
+        if failure is not None:
+            self.notify(
+                f"Cannot start {plan.words[0]}: {failure}",
+                severity="error",
+                markup=False,
+            )
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool:
         """Run no action of the window while a screen of F1 or F2 is over it, but end.
