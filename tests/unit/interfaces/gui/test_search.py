@@ -204,7 +204,7 @@ class TestTheHits:
             await ready(window)
             await window.search_view.search_now("type:code")
             content = window.search_view.preview.content
-            assert content.count('class="ish-mark"') == content.count('class="hll"')
+            assert content.count('class="hll"') == content.count('class="linenos"')
             assert 'class="hll"' in content
 
         simulate(FakeSession(), test, tmp_path)
@@ -706,7 +706,8 @@ class TestKeys:
             await ready(window)
             press(user, "?")
             await user.should_see(marker="key-overlay")
-            await user.should_see("copy")
+            for _caps, what in search.KEYS[search.BAR_KEYS :]:
+                await user.should_see(what, marker="key-overlay")
             for dialog in list(user.find(ui.dialog).elements):
                 dialog.close()
 
