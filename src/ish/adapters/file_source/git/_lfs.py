@@ -19,7 +19,13 @@ from ish.domain.address import shown_url, words_of
 # The specification of Git LFS keeps a pointer under 1024 bytes.
 POINTER_BYTES = 1024
 MEDIA_TYPE = "application/vnd.git-lfs+json"
-_SPEC = b"version https://git-lfs.github.com/spec/v1\n"
+# The spec lines that the pointer specification of Git LFS lists.
+_SPECS = frozenset(
+    {
+        b"version https://git-lfs.github.com/spec/v1",
+        b"version https://hawser.github.com/spec/v1",
+    }
+)
 _OID = re.compile(rb"sha256:([0-9a-f]{64})")
 _SIZE = re.compile(rb"[0-9]+")
 
@@ -37,9 +43,13 @@ class Pointer(NamedTuple):
 
 def pointer_of(data: bytes) -> Pointer | None:
     """Return the pointer that the blob *data* holds, or None for another blob."""
-    if len(data) >= POINTER_BYTES or not data.startswith(_SPEC):
+    if len(data) >= POINTER_BYTES:
         return None
-    fields = dict(line.partition(b" ")[::2] for line in data[len(_SPEC) :].splitlines())
+    # Splitting at line ends accepts both LF and CRLF.
+    lines = data.splitlines()
+    if not lines or lines[0] not in _SPECS:
+        return None
+    fields = dict(line.partition(b" ")[::2] for line in lines[1:])
     oid = _OID.fullmatch(fields.get(b"oid", b""))
     size = fields.get(b"size", b"")
     if oid is None or not _SIZE.fullmatch(size):

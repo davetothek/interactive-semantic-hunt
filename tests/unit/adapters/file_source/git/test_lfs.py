@@ -27,6 +27,14 @@ class TestPointerOf:
         text = f"{SPEC}ext-0-foo sha256:{'0' * 64}\noid sha256:{OID}\nsize 15\n"
         assert pointer_of(text.encode()) == Pointer(OID, 15)
 
+    def test_a_pointer_with_crlf_endings_reads(self) -> None:
+        text = f"{SPEC}oid sha256:{OID}\nsize 15\n".replace("\n", "\r\n")
+        assert pointer_of(text.encode()) == Pointer(OID, 15)
+
+    def test_a_pointer_with_the_legacy_spec_line_reads(self) -> None:
+        text = f"version https://hawser.github.com/spec/v1\noid sha256:{OID}\nsize 15\n"
+        assert pointer_of(text.encode()) == Pointer(OID, 15)
+
     @pytest.mark.parametrize(
         "blob",
         [

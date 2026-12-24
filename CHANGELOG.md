@@ -8,6 +8,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Fixed
+
+- A file that a git server keeps in Git LFS reads as its object when its
+  pointer has CRLF line endings or the older `hawser` spec line. Before,
+  such a file read as the text of the pointer.
+
 ## 0.24.1 - 2026-12-23
 
 ### Fixed
