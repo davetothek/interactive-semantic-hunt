@@ -1182,6 +1182,23 @@ Profiled against a real 7,834-chunk index across three federated indexes:
   beside each index rather than from the blobs. The mapped file loads in
   18 ms against 310 to 460 ms for the blobs, and the first run after a
   change writes it in about 1.2 s.
+- After one changed file, a query read every vector again. A scratch index
+  of 50,000 chunks of 768 dimensions, a hash stub, one file of 100 chunks
+  written, median of 10 runs in turns: the next query took 343 ms in the
+  process that wrote, and 470 ms in another process that held the matrix,
+  which also wrote the file of 154 MB. With the matrix brought up to date
+  from the hash of each row: 72 ms and 72 ms, and the file waits for
+  close. 26 ms of it reads the id and the hash of each row, and 26 ms
+  copies the rows. A cold query with the file in place took 7.5 against
+  7.6 ms, a warm query with no change 4.00 against 3.96 ms, and the write
+  20.3 against 20.4 ms. Hence `updated()` in `_matrix.py`. A hash names
+  one vector only while no prune and no new table come between, so
+  `add_vectors` keeps a stored vector, and `_proof()` reads both.
+- The matrix file of format 2 first took the name of format 1. An older
+  release beside it read the file as damaged, and so did the new one: each
+  read every blob and wrote its own file, 435 to 470 ms for a first query
+  against 17 to 22 ms, and a peak of about 400 MB against 217 MB, on
+  50,000 chunks. Hence a name for each format in `MATRIX_SUFFIXES`.
 - A query inside the firmware tree of 6,266 chunks walked the tree before
   it answered: 691 ms cold, median of 5. Beside an `ish-serve` that keeps
   the tree it reads what is stored, 274 ms. At the root, which never

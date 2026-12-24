@@ -157,6 +157,27 @@ class TestWhatACommandImports:
         assert through_ish == alone
         assert "ish.interfaces.cli.main" not in through_ish
 
+    @pytest.mark.parametrize("word", ["ty", "type:d", "under:s", "label:x"])
+    def test_ish_complete_builds_no_composition_for_a_word_with_no_language(
+        self, word: str
+    ) -> None:
+        loaded = _loaded(
+            "import io, contextlib\n"
+            "from ish.interfaces.cli.complete import main\n"
+            "with contextlib.redirect_stdout(io.StringIO()):\n"
+            f"    main([{word!r}])"
+        )
+        assert "ish.bootstrap" not in loaded
+
+    def test_ish_complete_builds_the_composition_for_a_language(self) -> None:
+        loaded = _loaded(
+            "import io, contextlib\n"
+            "from ish.interfaces.cli.complete import main\n"
+            "with contextlib.redirect_stdout(io.StringIO()):\n"
+            "    main(['lang:py'])"
+        )
+        assert "ish.bootstrap" in loaded
+
     def test_a_search_imports_no_server_and_no_remote_client(self) -> None:
         loaded = _loaded(
             "from ish.interfaces.cli import run\n"

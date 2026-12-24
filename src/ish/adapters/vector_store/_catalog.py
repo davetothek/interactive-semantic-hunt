@@ -14,7 +14,7 @@ import os
 from pathlib import Path
 
 from ish.adapters.vector_store.sqlite import (
-    MATRIX_SUFFIX,
+    MATRIX_SUFFIXES,
     SqliteVectorStore,
     shared_name,
 )
@@ -144,7 +144,7 @@ class IndexCatalog:
     def forget(self, entry: IndexEntry) -> list[Path]:
         """Delete the index file of *entry* and its companions. Return what went."""
         gone: list[Path] = []
-        for suffix in ("", "-wal", "-shm", MATRIX_SUFFIX):
+        for suffix in ("", "-wal", "-shm", *MATRIX_SUFFIXES):
             companion = entry.path.with_name(entry.path.name + suffix)
             if companion.exists():
                 companion.unlink()

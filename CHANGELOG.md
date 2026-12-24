@@ -8,6 +8,19 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Changed
+
+- A search after a change to a few files no longer reads every vector of
+  the index again. It updates the vectors it holds from the rows that
+  changed. After one changed file in an index of 50,000 chunks, the next
+  query takes 72 ms against 343 ms, and 72 ms against 470 ms in another
+  process that holds the index open. That process writes the matrix file
+  when it closes, not on the query. Results with equal scores now come in
+  the order of the index. The matrix file is now `-matrix-v2`, so an older
+  release that runs beside this one keeps its own `-matrix` file.
+- `ish-complete` answers a `type:`, `under:`, or `label:` word, or a filter
+  key, in about 58 ms. It took about 103 ms. The output is the same.
+
 ### Fixed
 
 - A git server with no Git LFS no longer gets a failing request for each

@@ -14,7 +14,11 @@ from pathlib import Path
 import pytest
 
 from ish import bootstrap
-from ish.adapters.vector_store.sqlite import MATRIX_SUFFIX, SqliteVectorStore
+from ish.adapters.vector_store.sqlite import (
+    FORMAT_1_SUFFIX,
+    MATRIX_SUFFIX,
+    SqliteVectorStore,
+)
 from ish.adapters.vector_store.sqlite import store as store_module
 from ish.application.ranking import rank
 from ish.domain.chunk import Chunk
@@ -133,6 +137,20 @@ class TestAnIndexThatOthersCanRead:
         store.close()
         assert len(found) == 7
         assert set(found.values()) == {0o600}
+
+    def test_the_first_write_takes_back_the_file_of_format_1(
+        self, tmp_path: Path
+    ) -> None:
+        """An older release leaves its own matrix file beside the index."""
+        widened(tmp_path)
+        old = tmp_path / f"tree.db{FORMAT_1_SUFFIX}"
+        old.write_bytes(b"")
+        old.chmod(0o644)
+        store = opened(tmp_path)
+        store.add_vectors({"h2": [0.0, 1.0]})
+        found = modes(tmp_path)
+        store.close()
+        assert found[old.name] == 0o600
 
     def test_a_store_sets_the_modes_once(self, tmp_path: Path, monkeypatch) -> None:
         asked: list[Path] = []
