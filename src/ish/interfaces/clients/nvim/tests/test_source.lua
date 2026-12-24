@@ -529,7 +529,7 @@ check('the fallback is an argument list with no shell', ish._internal.argv('how 
 check('a query that starts with a hyphen is no flag', ish._internal.argv('-x', { cwd = '/t' }),
   { 'ish', '--format', 'grep', '--limit', '40', '--', '-x', '/t' })
 check('the bind of Tab holds no folder', {
-  ish._internal.complete_bind():find('execute', 1, true), ish._internal.complete_bind():find('$ISH_COMPLETE_DIR', 1, true) ~= nil,
+  ish._internal.complete_bind():find('execute', 1, true), ish._internal.complete_bind():find('$NVIM_ISH_COMPLETE_DIR', 1, true) ~= nil,
 }, { nil, true })
 
 -- The entries of the reply, and the lines they give.
@@ -742,12 +742,37 @@ local hostile_dir = scratch .. '/a)+execute-silent(touch ' .. scratch .. '/INJEC
 local given_options = pick({ cwd = hostile_dir }, nil, function(_, _, cb) cb({}, 'a note') end)
 check('the bind of Tab is the same for any folder', given_options.keymap.fzf.tab, ish._internal.complete_bind())
 check('the bind holds no text of the folder', given_options.keymap.fzf.tab:find('execute', 1, true), nil)
-check('the folder reaches the shell of fzf in its environment', vim.env.ISH_COMPLETE_DIR, hostile_dir)
-check('the header reaches the shell of fzf in its environment', vim.env.ISH_HEADER, given_options.header)
+check('the folder reaches the shell of fzf in its environment', vim.env.NVIM_ISH_COMPLETE_DIR, hostile_dir)
+check('the header reaches the shell of fzf in its environment', vim.env.NVIM_ISH_HEADER, given_options.header)
 local other_options = pick({ cwd = 'Report (final), v2' }, nil, function(_, _, cb) cb({}, 'a note') end)
 check('a folder with a comma and parentheses gives the same bind', other_options.keymap.fzf.tab, given_options.keymap.fzf.tab)
 check('the list has no fn_transform that lays a line out a second time', given_options.fn_transform, nil)
 check('the list shows the first field of a row', given_options.fzf_opts['--with-nth'], '1')
+
+-- The list reads the paths from the folder that made them.
+local cwd_options = pick({ cwd = scratch .. '/sub' }, nil, function(_, _, cb) cb({}, 'a note') end)
+check('the list gets the folder of its paths', cwd_options.cwd, scratch .. '/sub')
+check('the bind of Tab writes the header again before the candidates',
+  given_options.keymap.fzf.tab:find('"$NVIM_ISH_HEADER"; ish-complete --candidates', 1, true) ~= nil, true)
+local qf_options, qf_rows = pick({ cwd = scratch }, nil, function(_, _, cb)
+  cb({ 'a.py:7:1:[0.5] function  parse_config' })
+end)
+check('the entry gives the quickfix list the kind and the name', ish._internal.unrender(qf_rows[1]):match('^a.py:7:1:(.*)$'), 'function  parse_config')
+
+-- The side has its color on the first list of a session.
+local script = vim.fn.tempname() .. '.lua'
+local file = assert(io.open(script, 'w'))
+file:write(([[
+package.loaded['fzf-lua'] = { utils = {}, make_entry = {}, defaults = { actions = {} } }
+for _, name in ipairs({ 'ish', 'ish_server', 'ish_ask', 'ish_link', 'ish_mark', 'ish_commands' }) do
+  package.preload['utils.' .. name] = function() return dofile('%s/' .. name .. '.lua') end
+end
+require('utils.ish')
+io.stdout:write(vim.fn.hlexists('IshLocal') .. ' ' .. vim.fn.hlexists('IshServer'))
+]]):format(here))
+file:close()
+local fresh = vim.system({ vim.v.progpath, '--headless', '--clean', '-l', script }, { text = true }):wait()
+check('the groups of the side exist before any list opens', vim.trim(fresh.stdout or '') .. ' ' .. fresh.code, '1 1 0')
 
 -- A row that a tab and a place seem to move.
 local tab_options, tab_rows = pick({ cwd = scratch }, nil, function(_, _, cb)

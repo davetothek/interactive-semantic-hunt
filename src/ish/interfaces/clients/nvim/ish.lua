@@ -601,10 +601,11 @@ end
 -- finished. Ask twice: once for the query, once for the choices to show
 -- beside it when the word is still ambiguous. The text is a constant.
 -- The folder and the header reach the shell of fzf as the variables
--- `ISH_COMPLETE_DIR` and `ISH_HEADER`, because a folder name that is
--- written into a bind can end the action and add another.
-local COMPLETE_BIND = 'transform-query(ish-complete {q} "$ISH_COMPLETE_DIR")'
-  .. '+transform-header(printf \'%s\\n\' "$ISH_HEADER"; ish-complete --candidates {q} "$ISH_COMPLETE_DIR")'
+-- `NVIM_ISH_COMPLETE_DIR` and `NVIM_ISH_HEADER`, because a folder name that is
+-- written into a bind can end the action and add another. The names do
+-- not start with `ISH_`, which ish reads as the name of an option.
+local COMPLETE_BIND = 'transform-query(ish-complete {q} "$NVIM_ISH_COMPLETE_DIR")'
+  .. '+transform-header(printf \'%s\\n\' "$NVIM_ISH_HEADER"; ish-complete --candidates {q} "$NVIM_ISH_COMPLETE_DIR")'
 
 local function complete_bind()
   return COMPLETE_BIND
@@ -702,8 +703,8 @@ function M._pick(server, choice, opts)
   }
   -- The shell of fzf reads these in the bind of Tab.
   local header = header_of(choice, paint)
-  vim.env.ISH_COMPLETE_DIR = opts.cwd
-  vim.env.ISH_HEADER = header
+  vim.env.NVIM_ISH_COMPLETE_DIR = opts.cwd
+  vim.env.NVIM_ISH_HEADER = header
   fzf.fzf_live(function(query)
     local text = query_text(query)
     if text == '' then
@@ -755,6 +756,9 @@ function M._pick(server, choice, opts)
     end
   end, {
     prompt = opts.prompt or 'Semantic❯ ',
+    -- The paths of the results are relative to this folder, for the
+    -- previewer and for every action.
+    cwd = opts.cwd,
     query = opts.query,
     header = header,
     previewer = {
