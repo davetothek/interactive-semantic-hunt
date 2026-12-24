@@ -16,7 +16,7 @@ from ish.adapters import _http
 from ish.adapters.file_source._silence import SourceTimeout
 from ish.adapters.file_source.git import _transport as transport
 from ish.adapters.file_source.git._limits import PACK_BYTES, TooLarge
-from ish.adapters.file_source.git._transport import HttpGit, git_credentials
+from ish.adapters.file_source.git._transport import Answered, HttpGit, git_credentials
 from ish.application.ports.file_source import FileSourceError
 
 URL = "https://git.example.invalid/hw/specs.git"
@@ -268,6 +268,12 @@ class TestAFailureIsSafeToShow:
         with pytest.raises(FileSourceError) as caught:
             made.send("https://a.invalid/o", None, {}, 100)
         assert str(caught.value) == "https://a.invalid/o answered 403 No\ufffd[2J"
+
+    def test_a_refused_request_keeps_the_status(self) -> None:
+        made = HttpGit(URL, opener=Server(refusal(422)))
+        with pytest.raises(Answered) as caught:
+            made.send("https://a.invalid/o", b"{}", {}, 100)
+        assert caught.value.status == 422
 
 
 class TestATracebackIsSafeToShow:

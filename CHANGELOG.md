@@ -10,6 +10,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A git server with no Git LFS no longer gets a failing request for each
+  fetch. After one batch request that the server answers with 404, 422, or
+  501, the source asks no more. It logs one warning for each run that names
+  Git LFS and the count of files.
 - A repository URL with a port that is not a number now fails with "is not
   a valid address". Before, the message said that the server sent a broken
   answer, but the server sent nothing.
