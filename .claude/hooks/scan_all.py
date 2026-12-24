@@ -6,15 +6,20 @@
 The scans of ``secret_scan`` read what a commit adds. This one reads
 each object that ``HEAD``, ``refs/remotes/origin/*``, and
 ``refs/tags/*`` reach, once: the name and the content of each blob, the
-names of each tree, and the message and the identity of each commit and
-tag. A clone can hold old objects that no ref reaches, so the walk uses
-``git rev-list --objects`` and not ``--batch-all-objects``.
+names of each tree, the message and the identity of each commit and
+tag, and the short name of each tag, each branch of ``origin``, and the
+current branch. A clone can hold old objects that no ref reaches, so the
+walk uses ``git rev-list --objects`` and not ``--batch-all-objects``.
 
 The tree of ``HEAD`` meets the secret patterns and the private list,
 except the files under ``FIXTURES``, which hold test data that looks like
 a secret and meet the private list alone. Each older object meets the
 private list alone, because the fixtures of old versions hold strings
-that look like a secret. An identity meets the private list alone.
+that look like a secret. An identity and the name of a ref meet the
+private list alone. A blob is read whole. A blob with a NUL byte in its
+first bytes meets the private list alone, as bytes decoded with
+replacement and again with each NUL removed, so a word of UTF-16 text
+counts. A blob larger than ``MAX_BLOB`` is not read, and the exit code is 2.
 
 With ``--github`` the scan also reads the title and the body of each
 issue, pull request, comment, and release of the repository of
@@ -25,8 +30,8 @@ A finding names the object, as a short id and a path when the path is
 plain, and the kind of match. It never names the matched text.
 
 The exit code is 0 for a clean scan, 1 for a finding, and 2 when the
-private list is not in use or a step could not run. The caller asked for
-this scan, so silence must not read as a pass.
+private list is not in use, a blob is not read, or a step could not run.
+The caller asked for this scan, so silence must not read as a pass.
 
 Standard library only, and compatible with Python 3.11.
 """
@@ -44,12 +49,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import secret_scan  # noqa: E402
 from secret_scan import Check  # noqa: E402
 
-# The most bytes of one blob that the scan reads. A longer blob is read
-# up to the cap, and the scan says so.
-BLOB_BYTES = 16_000_000
+# The most bytes of one blob that the scan holds in memory. A larger blob
+# is not read. The scan says so and exits with 2, never with 0.
+MAX_BLOB = 1_073_741_824
 
-# A blob with a NUL byte in its first bytes is binary. Its name counts,
-# and its content does not, as in the scans of a diff.
+# A blob with a NUL byte in its first bytes is binary. It meets the private
+# list alone, as bytes decoded with replacement and again with each NUL
+# removed, which finds a word of UTF-16 text.
 BINARY_HEAD = 8_000
 
 # The folders whose files hold strings that look like a secret on purpose,
@@ -93,6 +99,7 @@ class Report:
 
     def __init__(self) -> None:
         self.count = 0
+        self.unread = 0
 
     def add(self, label: str, kind: str) -> None:
         """Write one finding. *label* and *kind* hold no matched text."""
@@ -124,11 +131,11 @@ def tree_names(raw: bytes, width: int) -> Iterator[tuple[str, str]]:
         at = nul + 1 + width
 
 
-def objects(refs: list[str]) -> Iterator[tuple[str, str, bytes, bool]]:
-    """Yield ``(id, type, data, cut)`` for each object that *refs* reach.
+def objects(refs: list[str]) -> Iterator[tuple[str, str, bytes | None]]:
+    """Yield ``(id, type, data)`` for each object that *refs* reach.
 
-    *data* is cut at ``BLOB_BYTES``, and *cut* says so. Raise OSError when
-    git cannot list the objects.
+    *data* is None for a blob larger than ``MAX_BLOB``, which is skipped.
+    Raise OSError when git cannot list the objects.
     """
     listed = git_lines(["rev-list", "--objects", *refs])
     ids = list(dict.fromkeys(line.split(" ", 1)[0] for line in listed))
@@ -155,13 +162,15 @@ def objects(refs: list[str]) -> Iterator[tuple[str, str, bytes, bool]]:
             if len(fields) != 3:
                 continue
             oid, kind, size = fields[0].decode(), fields[1].decode(), int(fields[2])
-            keep = min(size, BLOB_BYTES) if kind == "blob" else size
-            data = process.stdout.read(keep)
-            left = size - keep
-            while left > 0:
-                left -= len(process.stdout.read(min(left, 1 << 20)))
+            if kind == "blob" and size > MAX_BLOB:
+                left = size
+                while left > 0:
+                    left -= len(process.stdout.read(min(left, 1 << 20)))
+                data = None
+            else:
+                data = process.stdout.read(size)
             process.stdout.read(1)
-            yield oid, kind, data, size > keep
+            yield oid, kind, data
     finally:
         process.stdout.close()
         process.wait()
@@ -187,6 +196,41 @@ def ident_lines(raw: str) -> tuple[list[str], str]:
     return idents, "\n".join([*rest, message])
 
 
+# The refs whose names the scan reads, with the prefix that a short name
+# drops and the kind a finding gives.
+REF_KINDS = (
+    ("refs/tags/", "tag"),
+    ("refs/remotes/origin/", "remote branch"),
+    ("refs/heads/", "branch"),
+)
+
+
+def scan_refs(report: Report, words: dict[str, Check]) -> None:
+    """Scan the short name of each tag, each branch of origin, and the current branch.
+
+    A finding names the kind of ref and its object id, never the name.
+    """
+    patterns = ["refs/tags", "refs/remotes/origin"]
+    current = git_lines(["symbolic-ref", "-q", "HEAD"]) if _on_branch() else []
+    patterns += current[:1]
+    listed = git_lines(["for-each-ref", "--format=%(objectname) %(refname)", *patterns])
+    for line in listed:
+        oid, _, ref = line.partition(" ")
+        for prefix, kind in REF_KINDS:
+            if ref.startswith(prefix):
+                for found in kinds(ref[len(prefix) :], words):
+                    report.add(f"{kind} ref {oid[:SHORT]}", f"{found} in its name")
+                break
+
+
+def _on_branch() -> bool:
+    """Return whether HEAD names a branch."""
+    done = subprocess.run(
+        ["git", "symbolic-ref", "-q", "HEAD"], capture_output=True, check=False
+    )
+    return done.returncode == 0
+
+
 def scan_objects(report: Report, words: dict[str, Check]) -> None:
     """Scan each reachable object. Raise OSError when git cannot run."""
     everything = {**secret_scan.SECRETS, **words}
@@ -205,10 +249,16 @@ def scan_objects(report: Report, words: dict[str, Check]) -> None:
     for line in git_lines(["rev-list", "--objects", *refs]):
         oid, _, path = line.partition(" ")
         paths[oid] = path
+    scan_refs(report, words)
     seen_names: set[str] = set()
-    for oid, kind, data, cut in objects(refs):
+    for oid, kind, data in objects(refs):
         short = oid[:SHORT]
-        if kind == "tree":
+        if data is None:
+            report.unread += 1
+            sys.stderr.write(
+                f"scan-all: blob {short}: not read, past {MAX_BLOB} bytes\n"
+            )
+        elif kind == "tree":
             for child, name in tree_names(data, len(oid) // 2):
                 if name in seen_names:
                     continue
@@ -216,18 +266,17 @@ def scan_objects(report: Report, words: dict[str, Check]) -> None:
                 for found in kinds(name, words):
                     report.add(f"object {child[:SHORT]}", f"{found} in its name")
         elif kind == "blob":
-            if b"\0" in data[:BINARY_HEAD]:
-                continue
             path = paths.get(oid, "")
             plain = path and not kinds(path, everything)
             label = f"blob {short}" + (f" {path}" if plain else "")
-            if cut:
-                sys.stderr.write(
-                    f"scan-all: {label}: read the first {BLOB_BYTES} bytes\n"
-                )
+            text = data.decode("utf-8", "replace")
+            if b"\0" in data[:BINARY_HEAD]:
+                for found in kinds(text, words) or kinds(text.replace("\0", ""), words):
+                    report.add(label, found)
+                continue
             live = oid in current and not current[oid].startswith(FIXTURES)
             patterns = everything if live else words
-            for found in kinds(data.decode("utf-8", "replace"), patterns):
+            for found in kinds(text, patterns):
                 report.add(label, found)
         elif kind in ("commit", "tag"):
             idents, message = ident_lines(data.decode("utf-8", "replace"))
@@ -309,7 +358,7 @@ def main(argv: list[str]) -> int:
     if report.count:
         sys.stderr.write(f"scan-all: {report.count} finding(s). Remove each one.\n")
         return 1
-    return 2 if problem is not None else 0
+    return 2 if problem is not None or report.unread else 0
 
 
 if __name__ == "__main__":

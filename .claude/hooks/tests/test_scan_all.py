@@ -166,17 +166,71 @@ class TestObjects:
         _commit(repo, {"tests/k.py": f"{WORD}\n"}, "Add fixture")
         assert _run(capsys)[0] == 1
 
-    def test_binary_content_is_not_read(self, repo: Path, capsys) -> None:
-        _commit(repo, {"b.bin": b"\0" + WORD.encode() + b"\0"}, "Add blob")
+    def test_binary_content_meets_the_private_list(self, repo: Path, capsys) -> None:
+        _commit(repo, {"b.bin": b"\0\1" + WORD.encode() + b"\0\2"}, "Add blob")
+        code, out, _ = _run(capsys)
+        assert code == 1 and "b.bin" in out and WORD not in out.lower()
+
+    def test_a_word_of_utf16_text_is_found(self, repo: Path, capsys) -> None:
+        _commit(repo, {"u.txt": f"Built for {WORD}.\n".encode("utf-16")}, "Add utf16")
+        code, out, _ = _run(capsys)
+        assert code == 1 and "u.txt" in out
+
+    def test_binary_content_does_not_meet_the_secret_patterns(
+        self, repo: Path, capsys
+    ) -> None:
+        _commit(repo, {"b.bin": b"\0" + FAKE_TOKEN.encode()}, "Add blob")
         assert _run(capsys)[0] == 0
 
-    def test_a_blob_past_the_cap_is_read_to_the_cap(
+    def test_a_word_after_a_long_run_is_found(self, repo: Path, capsys) -> None:
+        _commit(repo, {"big.txt": "x" * 17_000_000 + WORD}, "Add big")
+        code, out, _ = _run(capsys)
+        assert code == 1 and "big.txt" in out
+
+    def test_a_blob_past_the_memory_bound_exits_two(
         self, repo: Path, capsys, monkeypatch
     ) -> None:
-        monkeypatch.setattr(scan_all, "BLOB_BYTES", 10)
+        monkeypatch.setattr(scan_all, "MAX_BLOB", 10)
         _commit(repo, {"big.txt": "x" * 100 + WORD}, "Add big")
         code, _, err = _run(capsys)
-        assert code == 0 and "read the first 10 bytes" in err
+        assert code == 2 and "not read, past 10 bytes" in err
+
+    @pytest.mark.parametrize(
+        ("setup", "kind"),
+        [
+            (["tag", f"v-{WORD}"], "tag ref"),
+            (["branch", f"b-{WORD}"], "branch ref"),
+        ],
+    )
+    def test_the_name_of_a_ref_is_found_without_naming_it(
+        self, repo: Path, capsys, setup: list[str], kind: str
+    ) -> None:
+        _git(repo, *setup)
+        if setup[0] == "branch":
+            _git(repo, "switch", "-q", setup[1])
+        code, out, _ = _run(capsys)
+        assert code == 1 and kind in out and "in its name" in out
+        assert WORD not in out.lower()
+
+    def test_the_name_of_a_branch_of_origin_is_found(
+        self, repo: Path, tmp_path: Path, capsys
+    ) -> None:
+        origin = tmp_path / "origin.git"
+        _git(tmp_path, "init", "-q", "--bare", str(origin))
+        _git(repo, "remote", "add", "origin", str(origin))
+        _git(repo, "push", "-q", "origin", f"main:refs/heads/x-{WORD}")
+        _git(repo, "fetch", "-q", "origin")
+        code, out, _ = _run(capsys)
+        assert code == 1 and "remote branch ref" in out
+        assert WORD not in out.lower()
+
+    def test_a_branch_that_is_not_current_is_not_read(self, repo: Path, capsys) -> None:
+        _git(repo, "branch", f"b-{WORD}")
+        assert _run(capsys)[0] == 0
+
+    def test_a_detached_head_reads_no_branch(self, repo: Path, capsys) -> None:
+        _git(repo, "switch", "-q", "--detach")
+        assert _run(capsys)[0] == 0
 
     def test_a_path_with_a_private_name_is_not_printed(
         self, repo: Path, capsys
