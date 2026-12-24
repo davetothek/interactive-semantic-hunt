@@ -1,11 +1,12 @@
 -- lua/utils/ish_mark.lua
 -- Mark the lines of a result that opened in a buffer.
 --
--- One sign in the sign column and one line highlight cover each line of
--- the result, from its first line to its last. The mark stays until the
--- next result opens, the buffer is wiped, or `clear()` runs. Extmarks in
--- the namespace `ish` hold it, so they move with the text and leave no
--- state in the file.
+-- One extmark covers the lines of the result, from its first line to its
+-- last: a sign in the sign column and a line highlight on each line. The
+-- mark stays until the next result opens, the buffer is wiped, or
+-- `clear()` runs. An extmark in the namespace `ish` holds it, so it moves
+-- with the text and leaves no state in the file. It hides when its text
+-- is deleted, so a mark never collapses onto a line that it did not cover.
 --
 -- The highlight groups link to groups of the color scheme, so a theme
 -- stays in charge. Each definition is a default, so a user wins.
@@ -16,10 +17,6 @@ M.ns = vim.api.nvim_create_namespace('ish')
 
 -- The text of the sign. One cell, so it fits any `signcolumn` width.
 M.sign = '▎'
-
--- The most lines one mark covers. A chunk that the size cap split is far
--- below it, and a runaway range must not make thousands of extmarks.
-M.max_lines = 2000
 
 -- The groups and the groups they link to.
 local GROUPS = {
@@ -67,17 +64,20 @@ function M.place(buffer, first, last)
   end
   local count = vim.api.nvim_buf_line_count(buffer)
   first = math.max(math.floor(tonumber(first) or 1), 1)
-  last = math.min(math.floor(tonumber(last) or first), count, first + M.max_lines - 1)
+  last = math.min(math.floor(tonumber(last) or first), count)
   if first > count or last < first then
     return 0
   end
-  for line = first, last do
-    vim.api.nvim_buf_set_extmark(buffer, M.ns, line - 1, 0, {
-      sign_text = M.sign,
-      sign_hl_group = 'IshMatchSign',
-      line_hl_group = 'IshMatch',
-    })
-  end
+  local tail = vim.api.nvim_buf_get_lines(buffer, last - 1, last, false)[1] or ''
+  vim.api.nvim_buf_set_extmark(buffer, M.ns, first - 1, 0, {
+    end_row = last - 1,
+    end_col = #tail,
+    sign_text = M.sign,
+    sign_hl_group = 'IshMatchSign',
+    line_hl_group = 'IshMatch',
+    invalidate = true,
+    undo_restore = false,
+  })
   marked[buffer] = true
   return last - first + 1
 end

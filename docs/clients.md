@@ -80,7 +80,8 @@ file opens in the system opener, not in a buffer. A `lang:`, `type:`, or
 | `Tab` | finish a filter word |
 
 After a result opens, its lines carry a sign in the sign column and a line
-highlight, from the first line to the last. The mark stays until the next
+highlight, from the first line to the last, in one extmark of any length. The
+mark hides when you delete its lines. It stays until the next
 result opens, the buffer is wiped, or `:Ish clear` runs. The client reads
 the lines from `_meta.entries` of `search_code`. A server of an older
 release sends none, and the mark then covers the first line alone. The

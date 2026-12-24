@@ -591,37 +591,67 @@ end
 local function marks(buffer)
   return vim.api.nvim_buf_get_extmarks(buffer, mark.ns, 0, -1, { details = true })
 end
+-- The first and the last line of each mark that shows, 1-based.
+local function covered(buffer)
+  local found = {}
+  for _, item in ipairs(marks(buffer)) do
+    if not item[4].invalid then
+      table.insert(found, { item[2] + 1, item[4].end_row + 1 })
+    end
+  end
+  return found
+end
 local buffer = make_buffer('plain.lua', 10)
 check('a mark covers each line from the first to the last', mark.place(buffer, 3, 5), 3)
-local placed = marks(buffer)
-check('a mark has a sign and a line highlight on each line', {
-  #placed, placed[1][2], placed[3][2], placed[1][4].sign_text, placed[1][4].sign_hl_group, placed[1][4].line_hl_group,
-}, { 3, 2, 4, mark.sign .. ' ', 'IshMatchSign', 'IshMatch' })
+check('one extmark holds the range', covered(buffer), { { 3, 5 } })
+check('the mark has a sign and a line highlight', vim.tbl_map(function(item)
+  return { item[4].sign_text, item[4].sign_hl_group, item[4].line_hl_group }
+end, marks(buffer)), { { mark.sign .. ' ', 'IshMatchSign', 'IshMatch' } })
 mark.clear()
 check('clear takes the mark away', #marks(buffer), 0)
 check('a range past the end is cut', mark.place(buffer, 9, 99), 2)
+check('a range past the end is cut to the buffer', covered(buffer), { { 9, 10 } })
 check('a range after the end marks nothing', mark.place(buffer, 11, 12), 0)
 check('a range that ends before it starts marks nothing', mark.place(buffer, 5, 4), 0)
-check('a first line below one starts at one', mark.place(buffer, -3, 2), 2)
 mark.clear()
-local old_cap = mark.max_lines
-mark.max_lines = 3
-check('a runaway range is capped', mark.place(buffer, 1, 10), 3)
-mark.max_lines = old_cap
+check('a first line below one starts at one', { mark.place(buffer, -3, 2), covered(buffer) }, { 2, { { 1, 2 } } })
 mark.clear()
 local unloaded = vim.fn.bufadd(scratch .. '/never-loaded.lua')
 check('a buffer that is not loaded gets no mark', mark.place(unloaded, 1, 2), 0)
+
+-- A long result is one extmark, with no cut.
+local long = make_buffer('long.lua', 6000)
+check('a result of 6000 lines is marked whole', { mark.place(long, 1, 6000), covered(long) }, { 6000, { { 1, 6000 } } })
+mark.clear()
+
+-- A mark hides when its lines are deleted, and keeps the lines that stay.
+mark.place(buffer, 3, 5)
+vim.api.nvim_buf_set_lines(buffer, 2, 5, false, {})
+check('a mark whose lines are all deleted hides', covered(buffer), {})
+mark.clear()
+local edited = make_buffer('edited.lua', 12)
+mark.place(edited, 4, 11)
+vim.api.nvim_buf_set_lines(edited, 3, 11, false, {})
+check('a mark whose lines are deleted does not sit on the line after them', covered(edited), {})
+mark.clear()
+mark.place(edited, 2, 4)
+vim.api.nvim_buf_set_lines(edited, 5, 6, false, {})
+check('a delete below the mark leaves it alone', covered(edited), { { 2, 4 } })
+vim.api.nvim_buf_set_lines(edited, 2, 3, false, {})
+check('a delete inside the mark shortens it', covered(edited), { { 2, 3 } })
+mark.clear()
+
 local first_buffer = make_buffer('one.lua', 5)
 local second_buffer = make_buffer('two.lua', 5)
 mark.here('one.lua', scratch, 1, 2)
 mark.here('two.lua', scratch, 2, 3)
-check('the next result takes the earlier mark away', { #marks(first_buffer), #marks(second_buffer) }, { 0, 2 })
+check('the next result takes the earlier mark away', { covered(first_buffer), covered(second_buffer) }, { {}, { { 2, 3 } } })
 mark.here('absent.lua', scratch, 1, 2)
-check('a result in no buffer clears and marks nothing', { #marks(first_buffer), #marks(second_buffer) }, { 0, 0 })
+check('a result in no buffer clears and marks nothing', { covered(first_buffer), covered(second_buffer) }, { {}, {} })
 mark.here(scratch .. '/one.lua', '/elsewhere', 4, 4)
-check('an absolute path ignores the tree', #marks(first_buffer), 1)
+check('an absolute path ignores the tree', covered(first_buffer), { { 4, 4 } })
 mark.here('sub/../one.lua', scratch, 2, 2)
-check('a path with dots finds its buffer', #marks(first_buffer), 1)
+check('a path with dots finds its buffer', covered(first_buffer), { { 2, 2 } })
 vim.api.nvim_buf_delete(first_buffer, { force = true })
 mark.clear()
 check('a wiped buffer leaves nothing to clear', pcall(mark.clear), true)
@@ -630,9 +660,23 @@ vim.api.nvim_buf_delete(second_buffer, { force = true })
 check('clear after a wipe does not fail', pcall(mark.clear), true)
 for _, name in ipairs({ 'a b.lua', 'q"uote.lua', 'bar|x.lua', 'new\nline.lua', 'pa%tt*e[r]n.lua', '$(touch x).lua' }) do
   local own = make_buffer(name, 4)
-  check('a name marks its own buffer: ' .. vim.inspect(name), { mark.here(name, scratch, 2, 3) == own, #marks(own) }, { true, 2 })
+  check('a name marks its own buffer: ' .. vim.inspect(name), { mark.here(name, scratch, 2, 3) == own, covered(own) }, { true, { { 2, 3 } } })
 end
 check('no file was made by a name', vim.uv.fs_stat(scratch .. '/x'), nil)
+mark.clear()
+
+-- A result of this machine and one of the server can share a path and a line.
+local both_here = row('a.py:4:1:[0.5] function  a', lines_entry('a.py', 4, 9))
+local both_there = row('a.py:4:1:[0.5] [server] function  a', lines_entry('a.py', 4, 5))
+check('two rows at one place keep their own lines', {
+  field(both_here, 1):find('4-9', 1, true) ~= nil, field(both_there, 1):find('4-5', 1, true) ~= nil,
+  place_of(both_here).last, place_of(both_there).last,
+}, { true, true, 9, 5 })
+local shared = make_buffer('a.py', 12)
+ish._internal.mark_opened({ both_here }, scratch)
+check('the mark of the row of this machine', covered(shared), { { 4, 9 } })
+ish._internal.mark_opened({ both_there }, scratch)
+check('the mark of the row of the server', covered(shared), { { 4, 5 } })
 mark.clear()
 
 -- The groups link to the color scheme, and a user keeps a group.
@@ -698,7 +742,7 @@ check('the list shows the first field', { seen_picker.fzf_opts['--delimiter'], s
 check('the row shows the lines of the result', field(seen_rows[1], 1):find('2-4', 1, true) ~= nil, true)
 seen_picker.actions.enter.fn({ seen_rows[1] }, {})
 flush(function() return #marks(marked_buffer) > 0 end)
-check('a result that opened is marked from its first line to its last', #marks(marked_buffer), 3)
+check('a result that opened is marked from its first line to its last', covered(marked_buffer), { { 2, 4 } })
 check('the mark starts at the first line', marks(marked_buffer)[1][2], 1)
 mark.clear()
 told_copy = {}
