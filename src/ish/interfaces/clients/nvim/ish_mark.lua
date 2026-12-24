@@ -1,15 +1,14 @@
 -- lua/utils/ish_mark.lua
 -- Mark the lines of a result that opened in a buffer.
 --
--- One extmark covers the lines of the result, from its first line to its
--- last: a sign in the sign column and a line highlight on each line. The
--- mark stays until the next result opens, the buffer is wiped, or
--- `clear()` runs. An extmark in the namespace `ish` holds it, so it moves
--- with the text and leaves no state in the file. It hides when its text
--- is deleted, so a mark never collapses onto a line that it did not cover.
---
--- The highlight groups link to groups of the color scheme, so a theme
--- stays in charge. Each definition is a default, so a user wins.
+-- One extmark on each line of the result, from its first line to its
+-- last, holds a sign in the sign column and a line highlight. The mark
+-- stays until the next result opens, the buffer is wiped, or `clear()`
+-- runs. An extmark in the namespace `ish` moves with the text and leaves
+-- no state in the file. Each mark hides when its own line is deleted, so
+-- the marks that stay are the lines of the result that stay. A mark of
+-- one line, with no range and `invalidate`, hides the same way on
+-- Neovim 0.10 and later.
 
 local M = {}
 
@@ -68,16 +67,15 @@ function M.place(buffer, first, last)
   if first > count or last < first then
     return 0
   end
-  local tail = vim.api.nvim_buf_get_lines(buffer, last - 1, last, false)[1] or ''
-  vim.api.nvim_buf_set_extmark(buffer, M.ns, first - 1, 0, {
-    end_row = last - 1,
-    end_col = #tail,
-    sign_text = M.sign,
-    sign_hl_group = 'IshMatchSign',
-    line_hl_group = 'IshMatch',
-    invalidate = true,
-    undo_restore = false,
-  })
+  for line = first, last do
+    vim.api.nvim_buf_set_extmark(buffer, M.ns, line - 1, 0, {
+      sign_text = M.sign,
+      sign_hl_group = 'IshMatchSign',
+      line_hl_group = 'IshMatch',
+      invalidate = true,
+      undo_restore = false,
+    })
+  end
   marked[buffer] = true
   return last - first + 1
 end
@@ -119,14 +117,15 @@ end
 
 --- Read the first and the last line of one entry of `_meta.entries` of
 --- `search_code`, as { first, last }. An entry with no lines, such as a
---- page or a slide, has no span. Anything that is not such an entry has
---- none either.
+--- page or a slide, has no span. An entry whose lines are no lines, such
+--- as a negative first line, has none either, and so has anything that is
+--- not an entry.
 function M.span(entry)
   local place = type(entry) == 'table' and entry.location
   if type(place) == 'table' and place.kind == 'lines' and type(place.start) == 'number'
-    and type(place['end']) == 'number'
+    and type(place['end']) == 'number' and place.start >= 1 and place['end'] >= place.start
   then
-    return { first = place.start, last = place['end'] }
+    return { first = math.floor(place.start), last = math.floor(place['end']) }
   end
 end
 

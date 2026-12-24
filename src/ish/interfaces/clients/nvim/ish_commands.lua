@@ -41,21 +41,45 @@ local function plain(text)
   return (text:gsub('[%c\127]', ' '))
 end
 
--- Whether the range of the command that runs now came from the marks of
--- the last visual selection, as `:'<,'>` writes it. A user command cannot
--- see how its range was written, so the line of the command, read as it
--- ends, says. The flag lasts until the command has run.
-local from_marks = false
+-- The words that a command line may start with before its range.
+local MODIFIERS = {
+  'aboveleft', 'belowright', 'botright', 'topleft', 'leftabove', 'rightbelow', 'vertical', 'tab', 'silent',
+  'silent!', 'unsilent', 'keepjumps', 'keepmarks', 'keeppatterns', 'keepalt', 'lockmarks', 'noautocmd',
+  'noswapfile', 'verbose', 'hide', 'confirm', 'browse', 'sandbox',
+}
+
+-- Return the command line *line* without its colons and its modifiers.
+local function after_modifiers(line)
+  local rest = line:gsub('^[%s:]+', '')
+  local again = true
+  while again do
+    again = false
+    for _, word in ipairs(MODIFIERS) do
+      local tail = rest:match('^' .. vim.pesc(word) .. '%s+(.*)$')
+      if tail then
+        rest, again = tail:gsub('^[%s:]+', ''), true
+      end
+    end
+  end
+  return rest
+end
+
+-- Whether a person typed a range that is not the marks of the last
+-- selection, as `:2,3Ish` does. `:'<,'>` and `:*` write the marks. A
+-- command that no command line ran, such as `<Cmd>'<,'>Ish` or
+-- `vim.cmd`, has no such range. The flag lasts until the command has run.
+local typed_other = false
 
 local function watch_ranges()
   vim.api.nvim_create_autocmd('CmdlineLeave', {
     group = vim.api.nvim_create_augroup('IshRange', { clear = true }),
     pattern = ':',
     callback = function()
-      from_marks = vim.fn.getcmdline():match("^'<,'>") ~= nil
+      local rest = after_modifiers(vim.fn.getcmdline())
+      typed_other = rest:match("^'<,'>") == nil and rest:match('^%*') == nil and rest:match("^[%d%.%$%%'/?\\,;+-]") ~= nil
       -- The command runs before the loop gets to this.
       vim.schedule(function()
-        from_marks = false
+        typed_other = false
       end)
     end,
   })
@@ -63,19 +87,20 @@ end
 
 --- Return the text of the selection that a command with a range got, or
 --- nil when it got none. *opts* is the table of a user command. A range
---- that `:'<,'>` wrote gives the region of the last visual selection, as
---- `getregion` reads it: part of a line, whole lines, or a block. Any
---- other range, such as `:2,3`, gives those whole lines. The lines join
---- with one space, so the text is one query.
+--- that is the marks of the last visual selection gives the region of
+--- that selection, as `getregion` reads it: part of a line, whole lines,
+--- or a block. This holds however the command ran: typed, from a
+--- mapping, or from `vim.cmd`. A range that a person typed, such as
+--- `:2,3`, gives those whole lines. The lines join with one space, so
+--- the text is one query.
 function M.selection(opts, buffer)
   if not opts or (opts.range or 0) == 0 then
     return nil
   end
   local lines
-  if from_marks and vim.fn.visualmode() ~= '' then
-    local ok, region = pcall(vim.fn.getregion, vim.fn.getpos("'<"), vim.fn.getpos("'>"), {
-      type = vim.fn.visualmode(),
-    })
+  local from, to = vim.fn.getpos("'<"), vim.fn.getpos("'>")
+  if not typed_other and vim.fn.visualmode() ~= '' and from[2] == opts.line1 and to[2] == opts.line2 then
+    local ok, region = pcall(vim.fn.getregion, from, to, { type = vim.fn.visualmode() })
     lines = ok and region or nil
   end
   lines = lines or vim.api.nvim_buf_get_lines(buffer or 0, opts.line1 - 1, opts.line2, false)
@@ -284,7 +309,7 @@ end
 --- the way a user command asks for them.
 function M.complete(lead, line, position)
   line = position and line:sub(1, position) or line
-  local typed = line:match('^[^%a]*%a+!?%s+(.*)$') or ''
+  local typed = line:match('%f[%w]Ish!?%s+(.*)$') or ''
   local words = {}
   for word in typed:gmatch('%S+') do
     table.insert(words, word)

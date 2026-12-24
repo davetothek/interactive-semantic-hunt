@@ -43,8 +43,10 @@ and types after `lang` and `type`.
 `:'<,'>Ish search`, `:'<,'>Ish here`, and `:'<,'>Ish ask` take the selected
 text as the query or the question when no words follow. A selection of part
 of a line gives that part, and a block selection gives the block. A selection
-of whole lines gives the lines as one text. A range that you type, such as
-`:2,3Ish ask`, gives those whole lines. `index` and `clear` take no word.
+of whole lines gives the lines as one text. This holds when the range is the
+marks of the last selection, however the command ran: typed, from a `<Cmd>`
+mapping, or from `vim.cmd`. A range that you type, such as `:2,3Ish ask`, gives
+those whole lines. `index` and `clear` take no word.
 An error of the command is a Neovim error, so `pcall(vim.cmd, 'Ish ...')`
 catches it. The command line completes the languages and types from
 `ish-complete --values`.
@@ -64,28 +66,45 @@ vim.keymap.set('n', '<leader>fc', '<Plug>(ish-clear)', { desc = 'Clear the mark 
 functions still work, for example `require('utils.ish').search()`,
 `search_lang({'cpp'})`, `search_type({'doc'})`, and `search_here()`.
 
-The list is an fzf-lua picker. A row shows the kind, the name, the lines,
-a score bar, and the path, in the order of the picker of the terminal.
-`[server]` rows end in `server`. The header names the side and the keys.
-The picker reads `--format grep`, so the built-in previewer opens each
-result at its line. A result that is a PDF, Word, PowerPoint, or Excel
-file opens in the system opener, not in a buffer. A `lang:`, `type:`, or
-`under:` word typed into the query narrows it.
+The client needs Neovim 0.10 or later.
+
+The list is an fzf-lua picker, and fzf-lua only draws it. The client reads
+each result, previews it, and opens it. A row shows the kind, the path, the
+name, the lines, and a score bar. The path and the word `server` come before
+the name, because fzf cuts a row on the right and a list is narrow. A long
+path loses its start, so the name of the file stays. The header names the
+side and the keys.
+
+fzf-lua gets no path and no folder of a tree or a server, because it would
+read the path again: it expands a backtick or `$` in a name, and it takes a
+name such as `term://ls` for an address that Neovim opens. The client keeps
+the place of each row in a table of its own, and a row holds only the number
+of its place. The preview shows the file from the table, read with a bound of
+1 MB. A binary file, a file that is gone, a directory, and a file that only
+the server has give one line of text and no read. A result whose path is an
+address is not in the list. Each list keeps its own table, so a resumed list
+cannot open a place of another list. A result of this machine is relative to
+the folder of the search, and a result of a server is relative to the top of
+the tree. A result that is a PDF, Word, PowerPoint, or Excel file opens in the
+system opener, not in a buffer. A `lang:`, `type:`, or `under:` word typed
+into the query narrows the list.
 
 | key | what it does |
 |---|---|
-| `Enter`, `ctrl-s`, `ctrl-v`, `ctrl-t`, `alt-q` | open, split, tab, and quickfix, as fzf-lua gives them |
+| `Enter`, `ctrl-s`, `ctrl-v`, `ctrl-t` | open, split, vertical split, and tab. `Enter` with several rows selected fills the quickfix list |
+| `alt-q`, `alt-Q` | the quickfix list and the location list |
 | `ctrl-y` | copy `path:line` of the row to the unnamed register, and to `+` when the editor has a clipboard |
 | `alt-enter` | take the query to `:Ish ask` |
 | `Tab` | finish a filter word |
 
 After a result opens, its lines carry a sign in the sign column and a line
-highlight, from the first line to the last, in one extmark of any length. The
-mark hides when you delete its lines. It stays until the next
-result opens, the buffer is wiped, or `:Ish clear` runs. The client reads
-the lines from `_meta.entries` of `search_code`. A server of an older
-release sends none, and the mark then covers the first line alone. The
-previewer of fzf-lua shows the first line of the result only.
+highlight, from the first line to the last, in one extmark for each line. A
+mark hides when you delete its line, so the marks that stay are the lines of
+the result that stay. The mark stays until the next result opens, the buffer
+is wiped, or `:Ish clear` runs. The client reads the lines from
+`_meta.entries` of `search_code`. A server of an older release sends none,
+and the mark then covers the first line alone. The preview shows the same
+lines with the same highlight.
 
 Each highlight group links to a group of your color scheme and is a default,
 so a color scheme or your own `nvim_set_hl` wins.

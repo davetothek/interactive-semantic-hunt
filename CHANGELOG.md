@@ -60,9 +60,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- A row of the list of the Neovim client shows the kind, the name, the
-  lines, the score bar, and the path, in the order of the picker of the
-  terminal.
+- The list of the Neovim client shows the kind, the path, the name, the
+  lines, and the score bar. The path and the word `server` stay in view in a
+  narrow list. The client now previews and opens each result itself, from a
+  table of places, and fzf-lua only draws the list. A name with a backtick,
+  a `$`, a tab, or a `term://` start no program, and a row opens the file that
+  it shows. The client needs Neovim 0.10.
 - A search after a change to a few files no longer reads every vector of
   the index again. It updates the vectors it holds from the rows that
   changed. After one changed file in an index of 50,000 chunks, the next
