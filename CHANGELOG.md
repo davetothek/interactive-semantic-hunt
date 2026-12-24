@@ -20,6 +20,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - A file that a git server keeps in Git LFS reads as its object when its
   pointer has CRLF line endings or the older `hawser` spec line. Before,
   such a file read as the text of the pointer.
+- The terms of an answer no longer hold text that crosses a closing
+  parenthesis or a comma. A register cell such as `Disabled (OFF), 1d:
+  Enabled (ON)` gave the term `ON: OFF), 1d: Enabled`. Now `ON` has no
+  meaning, because no text spells it out.
 
 ## 0.24.1 - 2026-12-23
 

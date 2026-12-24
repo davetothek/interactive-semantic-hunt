@@ -98,10 +98,23 @@ class TestDefinitions:
             "| EV\n",
             "| EV\nExposure Value",
             "ISP::",
+            "|Test output signal 0d: Disabled (OFF), 1d: Enabled (ON)",
         ],
     )
     def test_a_shape_that_defines_nothing(self, text: str) -> None:
         assert definitions(text) == []
+
+
+class TestLongFormStaysInOneClause:
+    """A long form before ``(AE)`` never crosses a parenthesis or a comma."""
+
+    def test_the_cell_of_a_register_table_gives_no_meaning(self) -> None:
+        text = "|Test output signal 0d: Disabled (OFF), 1d: Enabled (ON)"
+        assert [short for short, _ in definitions(text)] == []
+
+    def test_a_clause_after_a_colon_keeps_its_meaning(self) -> None:
+        text = "Note: the Auto Exposure (AE) block"
+        assert definitions(text) == [("AE", "Auto Exposure")]
 
 
 class TestGlossary:
