@@ -36,7 +36,6 @@ import json
 import logging
 import math
 import os
-import re
 import sqlite3
 import stat
 import threading
@@ -46,7 +45,7 @@ from collections.abc import Collection, Generator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from ish.adapters.vector_store._words import split_identifier
+from ish.adapters.vector_store._words import terms_of
 from ish.adapters.vector_store.sqlite._matrix import (
     FILE_MODE,
     FORMAT_1_SUFFIX,
@@ -69,6 +68,7 @@ from ish.adapters.vector_store.sqlite._schema import (
     VECTORS_SCHEMA,
     VECTORS_VERSION,
     WINDOWS_SCHEMA,
+    WORDS_VERSION,
 )
 from ish.application.ports.vector_store import (
     STALE,
@@ -82,6 +82,7 @@ from ish.domain.chunk import Chunk
 from ish.domain.location import location_from_dict
 from ish.domain.match import Match
 from ish.domain.stamp import FileStamp
+from ish.domain.words import words_in
 
 log = logging.getLogger(__name__)
 
@@ -108,8 +109,6 @@ SETTLE_SECONDS = 10.0
 MODE_BITS = os.name == "posix"
 DIRECTORY_MODE = 0o700
 OTHERS = stat.S_IRWXG | stat.S_IRWXO
-
-_WORD_RE = re.compile(r"[A-Za-z0-9_]+")
 
 # Count a word of a query at most this many times. Each repeat raises the
 # weight of its word, so this keeps more than one. A log that a person
@@ -150,7 +149,7 @@ def _phrases(text: str) -> list[str]:
     """
     counts: Counter[str] = Counter()
     kept = []
-    for word in _WORD_RE.findall(text):
+    for word in words_in(text, underscores=True):
         phrase = " ".join(word.lower().replace("_", " ").split())
         counts[phrase] += 1
         if counts[phrase] <= MAX_REPEATS:
@@ -466,6 +465,7 @@ class SqliteVectorStore:
         rows = [
             ("schema_version", SCHEMA_VERSION),
             ("vectors_version", VECTORS_VERSION),
+            ("words_version", WORDS_VERSION),
         ]
         if "generation" in meta:
             # Count on from the old generation, so a matrix file of the
@@ -724,6 +724,67 @@ class SqliteVectorStore:
             self._mark_written()
             self._db.execute("DELETE FROM files")
 
+    def renew_words(self) -> None:
+        """Write the words of each name past ASCII, once for each index.
+
+        An index holds the words that the release that wrote it made of
+        each name. Write them again when the index records no version of
+        this release. Leave an index that another writer holds, or that
+        this process cannot write, and try again on the next call. A search
+        needs no current words to answer.
+        """
+        version = "SELECT value FROM meta WHERE key = 'words_version'"
+        with self._lock:
+            if self._db.execute(version).fetchone() == (WORDS_VERSION,):
+                return
+            try:
+                with self._db:
+                    # Take the write lock before the read, so no other
+                    # writer changes a row between the two.
+                    self._db.execute("BEGIN IMMEDIATE")
+                    self._write_words()
+                    self._db.execute(
+                        "INSERT OR REPLACE INTO meta (key, value) "
+                        "VALUES ('words_version', ?)",
+                        (WORDS_VERSION,),
+                    )
+            except sqlite3.OperationalError as exc:
+                # The low byte is the error, and the rest its variant.
+                read_only_file = exc.sqlite_errorcode & 0xFF == sqlite3.SQLITE_READONLY
+                if not read_only_file and _busy(self._path, exc) is exc:
+                    raise
+                log.debug("The words of %s stay for now: %s", self._path, exc)
+
+    def _write_words(self) -> None:
+        """Bring the ``terms`` of each row and of the lexical index up to date.
+
+        The vectors and the matrix read neither, so the generation stays.
+        """
+        changed = [
+            (row_id, symbol, held, wanted)
+            for row_id, symbol, held in self._db.execute(
+                "SELECT id, symbol, terms FROM chunks WHERE symbol IS NOT NULL"
+            )
+            if not symbol.isascii() and (wanted := terms_of(symbol)) != held
+        ]
+        # The lexical index keeps no copy of a row, so take out the old
+        # words by their text before the row changes.
+        self._db.executemany(
+            "INSERT INTO chunks_fts(chunks_fts, rowid, symbol, terms) "
+            "VALUES ('delete', ?, ?, ?)",
+            [(row_id, symbol, held) for row_id, symbol, held, _ in changed],
+        )
+        self._db.executemany(
+            "UPDATE chunks SET terms = ? WHERE id = ?",
+            [(wanted, row_id) for row_id, _, _, wanted in changed],
+        )
+        self._db.executemany(
+            "INSERT INTO chunks_fts(rowid, symbol, terms) VALUES (?, ?, ?)",
+            [(row_id, symbol, wanted) for row_id, symbol, _, wanted in changed],
+        )
+        if changed:
+            log.info("Wrote the words of %d names in %s", len(changed), self._path)
+
     def chunking(self) -> str:
         """Return the chunking stamp the files were read under, or empty."""
         with self._lock:
@@ -864,7 +925,7 @@ class SqliteVectorStore:
                         chunk.kind,
                         chunk.language,
                         chunk.symbol,
-                        split_identifier(chunk.symbol or ""),
+                        terms_of(chunk.symbol or ""),
                         chunk.start_line,
                         chunk.end_line,
                         _place_of(chunk),

@@ -16,6 +16,7 @@ from ish.application.categories import Categorizer, category_of
 from ish.application.languages import LanguageResolver, as_typed, unique
 from ish.application.ports.vector_store import FileFilter, ResultFilter
 from ish.domain.chunk import Chunk
+from ish.domain.words import nfc
 
 # The keys of a filter written inside the query itself, as `lang:cpp`
 # or `type:doc`. A front end that reads a filter word as the person
@@ -220,11 +221,12 @@ def _under_test(directories: Sequence[str]) -> Callable[[str], bool] | None:
     """
     if not directories or "" in directories:
         return None
-    whole = frozenset(f"/{directory}" for directory in directories)
-    below = tuple(f"/{directory}/" for directory in directories)
+    whole = frozenset(nfc(f"/{directory}") for directory in directories)
+    below = tuple(nfc(f"/{directory}/") for directory in directories)
 
     def inside(shown: str) -> bool:
-        return shown.startswith(below) or shown in whole
+        path = nfc(shown)
+        return path.startswith(below) or path in whole
 
     return inside
 

@@ -113,6 +113,12 @@ class TestHits:
     def test_case_does_not_count(self) -> None:
         assert hit_lines("Merge the Lists\n", "merge") == [1]
 
+    def test_a_word_goes_on_after_a_combining_mark(self) -> None:
+        text = "हिन्दी\nकाला\nदी ला\n"
+        assert hit_lines(text, "दी") == [3]
+        assert hit_lines(text, "ला") == [3]
+        assert hit_lines(text, "हिन्दी") == [1]
+
     def test_a_filter_word_a_short_word_and_a_filler_word_mark_nothing(
         self,
     ) -> None:

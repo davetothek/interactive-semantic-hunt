@@ -19,6 +19,7 @@ from ish.application.categories import known_types
 from ish.application.files import Served
 from ish.application.filters import parse_under
 from ish.application.named_sources import parse_sources
+from ish.domain.words import nfc
 from ish.settings import Settings
 
 # The filters a query may carry. `parse_query()` reads these same words.
@@ -71,7 +72,7 @@ def candidates(
     key, colon, value = word.partition(":")
     if colon and f"{key}:" in KEYS:
         offered = _values_for(f"{key}:", settings, root, served)
-        typed = value
+        typed = nfc(value)
     else:
         offered, typed = list(KEYS), word
     matching = [c for c in offered if c.startswith(typed)]
@@ -114,7 +115,7 @@ def _values_for(
     # Each source joins every search, and `under` matches a file of one
     # by its name, so offer each name, and each folder of names too.
     found = [*_directories(root, served), *_names(settings)]
-    return [value for value in found if _shown_whole(value) and _takes(value)]
+    return [nfc(value) for value in found if _shown_whole(value) and _takes(value)]
 
 
 def _shown_whole(value: str) -> bool:
@@ -198,7 +199,8 @@ def _grow(typed: str, candidates: Sequence[str]) -> tuple[str, bool]:
     Grow to the longest opening every match shares, which is what a
     shell does: it never chooses for the reader.
     """
-    matching = [c for c in candidates if c.startswith(typed)]
+    composed = nfc(typed)
+    matching = [c for c in candidates if c.startswith(composed)]
     if not matching:
         return typed, False
     if len(matching) == 1:

@@ -17,6 +17,7 @@ from pathlib import Path
 
 from ish.application.globs import ends_with, glob_rules
 from ish.domain.chunk import Chunk
+from ish.domain.words import nfc
 
 Categorizer = Callable[[Chunk], str]
 """Say which category a chunk falls into."""
@@ -134,7 +135,7 @@ def compile_categories(
             )
         _check_type(name, rule)
         try:
-            compiled.append((name, re.compile(expression)))
+            compiled.append((name, re.compile(nfc(expression))))
         except re.error as exc:
             raise ValueError(
                 f"The type pattern {rule!r} has an invalid regular expression: {exc}"
@@ -155,7 +156,7 @@ def compile_categories(
             for name, pattern in by_glob:
                 if ends_with(pattern, shown):
                     return name
-        path = chunk.path.as_posix()
+        path = nfc(chunk.path.as_posix())
         for name, pattern in compiled:
             if pattern.search(path):
                 return name

@@ -288,6 +288,7 @@ class Index:
         ready, and a refresh that stops leaves a stale entry, not a hole.
         """
         self._report = on_progress or (lambda _step: None)
+        self._store.renew_words()
         every = self._rebuild or self._rechunks(root)
         self._report(Progress(DISCOVER))
         found = self._scanner.stamps(self._scanner.discover(root))

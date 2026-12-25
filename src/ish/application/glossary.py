@@ -14,25 +14,17 @@ acronym appear in the long form in order, the first at the start of a
 word. ``the block (AE)`` is not a definition of AE.
 """
 
+import functools
 import re
 import threading
 from collections.abc import Sequence
+from dataclasses import dataclass
 
 from ish.domain.chunk import Chunk
 from ish.domain.definition import Definition
+from ish.domain.words import nfc
 
-# An acronym: a capital letter, then capitals, digits, or a few joiners.
-_SHORT = r"[A-Z][A-Z0-9&/-]{1,9}"
-
-_FORWARD = re.compile(rf"\(({_SHORT})\)")
-_BACKWARD = re.compile(rf"(?<![\w-])({_SHORT})\s*\(([^()\n]{{3,80}})\)")
-_ROW = re.compile(rf"^\|\s*({_SHORT})\s*\|\s*([^|\n]{{3,120}}?)\s*(?:\||$)")
-_CELL = re.compile(rf"^\|\s*({_SHORT})\s*$")
 _NEXT_CELL = re.compile(r"^\|\s*([^|\n]{3,120}?)\s*$")
-_DEFINED = re.compile(rf"^({_SHORT})::\s*(\S.{{2,120}})?$")
-
-# An acronym as a text uses it: one that stands as a word of its own.
-_USED = re.compile(rf"(?<![\w-]){_SHORT}(?![\w-])")
 
 # Where a meaning ends and an explanation of it starts.
 _STOP = re.compile(r"[.;] | - | – ")
@@ -42,6 +34,43 @@ _CLAUSE_END = re.compile(r"[(),:;]")
 
 # Markup that wraps words in AsciiDoc and Markdown, and is not the meaning.
 _MARKUP = re.compile(r"[*_`+#]")
+
+
+@dataclass(frozen=True, slots=True)
+class _Shapes:
+    """The expressions that find an acronym in a text."""
+
+    forward: re.Pattern[str]
+    backward: re.Pattern[str]
+    row: re.Pattern[str]
+    cell: re.Pattern[str]
+    defined: re.Pattern[str]
+    # An acronym as a text uses it: one that stands as a word of its own.
+    used: re.Pattern[str]
+
+
+@functools.lru_cache(maxsize=64)
+def _shapes_of(capitals: str) -> _Shapes:
+    """Return the expressions for the capitals A to Z and *capitals*."""
+    # An acronym: a capital letter, then capitals, digits, or a few joiners.
+    short = f"[A-Z{capitals}][A-Z{capitals}0-9&/-]{{1,9}}"
+    return _Shapes(
+        forward=re.compile(rf"\(({short})\)"),
+        backward=re.compile(rf"(?<![\w-])({short})\s*\(([^()\n]{{3,80}})\)"),
+        row=re.compile(rf"^\|\s*({short})\s*\|\s*([^|\n]{{3,120}}?)\s*(?:\||$)"),
+        cell=re.compile(rf"^\|\s*({short})\s*$"),
+        defined=re.compile(rf"^({short})::\s*(\S.{{2,120}})?$"),
+        used=re.compile(rf"(?<![\w-]){short}(?![\w-])"),
+    )
+
+
+def _shapes(text: str) -> _Shapes:
+    """Return the expressions that read the acronyms of *text*, of any script."""
+    if text.isascii():
+        return _shapes_of("")
+    return _shapes_of(
+        "".join(sorted(c for c in set(text) if not c.isascii() and c.isupper()))
+    )
 
 
 def long_form(short: str, text: str) -> str | None:
@@ -103,13 +132,16 @@ def _clean(meaning: str) -> str:
 
 def acronyms(text: str) -> list[str]:
     """Return each acronym that *text* uses, once, in the order of first use."""
-    return list(dict.fromkeys(_USED.findall(text)))
+    text = nfc(text)
+    return list(dict.fromkeys(_shapes(text).used.findall(text)))
 
 
 def definitions(text: str) -> list[tuple[str, str]]:
     """Return each acronym that *text* defines, with its meaning, in order."""
     found: list[tuple[str, str]] = []
-    for match in _FORWARD.finditer(text):
+    text = nfc(text)
+    shapes = _shapes(text)
+    for match in shapes.forward.finditer(text):
         short = match.group(1)
         before = text[: match.start()].rstrip()
         line = _CLAUSE_END.split(before.split("\n")[-1])[-1]
@@ -118,20 +150,20 @@ def definitions(text: str) -> list[tuple[str, str]]:
         meaning = long_form(short, " ".join(words))
         if meaning:
             found.append((short, _clean(meaning)))
-    for match in _BACKWARD.finditer(text):
+    for match in shapes.backward.finditer(text):
         short, inside = match.groups()
         meaning = _clean(inside)
         if long_form(short, meaning) == meaning:
             found.append((short, meaning))
     lines = text.split("\n")
     for n, line in enumerate(lines):
-        row = _ROW.match(line) or _DEFINED.match(line)
+        row = shapes.row.match(line) or shapes.defined.match(line)
         pair = row.groups() if row else None
         if pair is None or pair[1] is None:
             # A cell takes the next cell as its meaning, and a term of a
             # description list the next line.
             following = lines[n + 1] if n + 1 < len(lines) else ""
-            cell, term = _CELL.match(line), _DEFINED.match(line)
+            cell, term = shapes.cell.match(line), shapes.defined.match(line)
             after = _NEXT_CELL.match(following) if cell else None
             meaning = after.group(1) if after else following.strip() if term else ""
             head = cell or term

@@ -220,6 +220,14 @@ class VectorStore(VectorReader, Protocol):
         """Discard every indexed file, so the next refresh rebuilds."""
         ...
 
+    def renew_words(self) -> None:
+        """Make the words of each name those that this release makes.
+
+        A search matches a query against them. Embed nothing, and write
+        nothing when they are current.
+        """
+        ...
+
     def chunking(self) -> str:
         """Return the chunking stamp the files were read under, or empty.
 

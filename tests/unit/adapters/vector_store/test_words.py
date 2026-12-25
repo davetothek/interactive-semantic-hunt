@@ -22,3 +22,16 @@ class TestSplitIdentifier:
     )
     def test_splits(self, name: str, expected: str) -> None:
         assert split_identifier(name) == expected
+
+    @pytest.mark.parametrize(
+        ("name", "expected"),
+        [
+            ("særlige", "særlige"),
+            ("måleRåde", "måle Råde"),
+            ("ÅpneFil", "Åpne Fil"),
+            ("Größe", "Größe"),
+            ("Привет.検索機能", "Привет 検索機能"),
+        ],
+    )
+    def test_splits_past_ascii(self, name: str, expected: str) -> None:
+        assert split_identifier(name) == expected

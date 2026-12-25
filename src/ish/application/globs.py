@@ -12,6 +12,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from ish.domain.words import nfc
+
 SEPARATOR = "="
 
 
@@ -70,7 +72,7 @@ def glob_rules(
                 f"The {option!r} option needs the form 'VALUE{SEPARATOR}GLOB', "
                 f"not {entry!r}."
             )
-        rules.append((value.strip(), glob_pattern(glob, option)))
+        rules.append((value.strip(), glob_pattern(nfc(glob), option)))
     return rules
 
 
@@ -82,7 +84,7 @@ def ends_with(pattern: re.Pattern[str], path: str) -> bool:
     source matches it from its root, and a glob of a tree on the disk
     needs no prefix for the directories above the tree.
     """
-    text = path.strip("/")
+    text = nfc(path).strip("/")
     while True:
         if pattern.fullmatch(text):
             return True
