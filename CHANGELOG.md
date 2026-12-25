@@ -8,6 +8,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.28.0 - 2026-12-25
+
 ### Added
 
 - The option `keymap = "vim"` turns the keys of Vim on in the picker, the
