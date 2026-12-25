@@ -309,6 +309,15 @@ class CitedMarkdown(Markdown):
     BLOCKS = {**Markdown.BLOCKS, "paragraph_open": CitedParagraph}
 
 
+def waiting_note(step: str | None) -> str:
+    """Return the note under a question that waits for the index.
+
+    *step* is what the refresh of the index does now, or None before it
+    shows a step.
+    """
+    return f"Waits for the index. {step}…" if step else "Waits for the index."
+
+
 def said(who: str, widget: Widget) -> Horizontal:
     """Return *widget* behind the name of who said it, ``you`` or ``ish``."""
     return Horizontal(Static(who, classes=f"who {who}"), widget, classes="said")
@@ -475,6 +484,8 @@ class ChatApp(Framed[None]):
         # what the window says when it opens.
         self._resumed = resumed
         self._question = question
+        # The line of the handed-over question and its note, while it waits.
+        self._waiting: tuple[Horizontal, Static] | None = None
         self._notice = notice
         self.session = session
         # The filters that stay as given, such as lang. A type, a label,
@@ -614,6 +625,8 @@ class ChatApp(Framed[None]):
             await self.go_on(self._resumed)
         if self._question and self._refresher is None:
             await self._ask_handed_over()
+        elif self._question:
+            await self._show_waiting()
         if self._notice:
             self.notify(self._notice, markup=False)
 
@@ -724,20 +737,42 @@ class ChatApp(Framed[None]):
     def show_refresh(self, step: str) -> None:
         """Show *step*, what the refresh of the index does now, on the status line."""
         self._refreshing = step
+        if self._waiting is not None:
+            self._waiting[1].update(plain(waiting_note(step)))
         self.show_status()
 
-    async def _ask_handed_over(self) -> None:
-        """Ask the question that the picker handed over, once.
+    async def _show_waiting(self) -> None:
+        """Show the handed-over question as the line of the person, with a note.
 
-        With a refresh behind the chat, the question waits for its end.
-        The session then holds its chunks, and its reach is no longer stale.
+        The note says that the question waits for the index, and what the
+        index does. The question stays out of the field, which is the
+        person's own.
+        """
+        asked = said("you", verbatim(self._question, "question"))
+        note = verbatim(waiting_note(self._refreshing), "aside")
+        self._waiting = (asked, note)
+        await self._turns().mount(asked, note)
+        self.query_one("#messages", VerticalScroll).scroll_end(animate=False)
+
+    async def _ask_handed_over(self) -> None:
+        """Ask the question that the picker handed over, once, as a question.
+
+        With a refresh behind the chat, the question waits for its end, or
+        for the first question that the person sends. The session then
+        holds its chunks, and its reach is no longer stale. The text is a
+        question, so no command or quit word of the field reads it.
         """
         question, self._question = self._question, ""
         if not question:
             return
-        field = self.query_one("#question", Input)
-        field.value = question
-        await field.action_submit()
+        if self._waiting is not None:
+            for widget in self._waiting:
+                await widget.remove()
+            self._waiting = None
+        conversation = self.conversation
+        self._start_reply(
+            question, lambda write, step: conversation.reply(question, write, step)
+        )
 
     def refreshed(self, state: Index) -> None:
         """Take the step off the status line, and say when the index changed."""
@@ -1073,6 +1108,9 @@ class ChatApp(Framed[None]):
         if line in QUIT:
             self.exit()
             return
+        # The handed-over question was asked first, so the screen shows the
+        # questions in the order they were asked.
+        await self._ask_handed_over()
         if self.answering:
             # Keep the line, so the person can send it after the reply.
             self.notify(WAIT)
@@ -1513,6 +1551,7 @@ class ChatApp(Framed[None]):
             self.notify(WAIT)
             return
         self.conversation.new()
+        self._question, self._waiting = "", None
         self._turns().remove_children()
         self.query_one("#sources", OptionList).clear_options()
         self._sources.clear()

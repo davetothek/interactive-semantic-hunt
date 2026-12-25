@@ -230,17 +230,27 @@ def fitting(
     """Return *keys* cut to fit a key bar of *width* cells.
 
     The first *front* keys are the shared ones, and the last *back* keys
-    are the way out. Both stay. The keys of the screen stand between them,
-    the most useful first, so the cut drops them from the last one up. A
-    *width* of 0 means that the bar has no size yet, and nothing is cut.
+    are the way out. The keys of the screen stand between them, the most
+    useful first, so the cut drops them from the last one up. When the
+    shared keys and the way out still do not fit, the cut drops the shared
+    keys from the last one, and then the way out from its first key, so
+    the last key of the way out goes last. A key is never cut inside a
+    word. A *width* of 0 means that the bar has no size yet, and nothing
+    is cut.
     """
     kept = list(keys)
 
     def cells() -> int:
         return sum(len(key) + 1 + len(does) for key, does in kept) + 2 * (len(kept) - 1)
 
-    while width > 0 and cells() > width and len(kept) > front + back:
-        del kept[len(kept) - back - 1]
+    while width > 0 and cells() > width and len(kept) > 1:
+        if len(kept) > front + back:
+            del kept[len(kept) - back - 1]
+        elif front > 0:
+            front -= 1
+            del kept[front]
+        else:
+            del kept[0]
     return kept
 
 

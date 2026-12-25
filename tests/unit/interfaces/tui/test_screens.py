@@ -330,7 +330,7 @@ class TestTheFrame:
         # "a one  b two  c three  d four  e out" is 36 cells wide.
         assert fitting(keys, 35, front=1, back=1) == [*keys[:3], keys[4]]
         assert fitting(keys, 22, front=1, back=1) == [keys[0], keys[1], keys[4]]
-        assert fitting(keys, 5, front=1, back=1) == [keys[0], keys[4]]
+        assert fitting(keys, 5, front=1, back=1) == [keys[4]]
 
     def test_the_key_bar_names_each_key(self) -> None:
         assert key_bar([("^s", "sources"), ("f1", "keys")]).plain == (

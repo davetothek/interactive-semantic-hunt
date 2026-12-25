@@ -521,6 +521,37 @@ class TestAPathWithAControlCharacter:
         assert app.call_args.kwargs["asks"] is True
         assert capsys.readouterr().out == ""
 
+    @pytest.mark.parametrize("no_cache", [True, False])
+    def test_a_picker_that_asks_hands_its_session_over_only_without_a_cache(
+        self, tree: Path, monkeypatch, no_cache: bool
+    ) -> None:
+        from unittest.mock import MagicMock
+
+        from ish.interfaces.cli import chat as chat_program
+        from ish.interfaces.tui.app import AskThis
+
+        app = MagicMock()
+        app.return_value.run.return_value = AskThis("what resets?")
+        app.return_value.theme_failure = ""
+        monkeypatch.setattr("ish.interfaces.tui.app.IshApp", app)
+        monkeypatch.setattr("ish.interfaces.cli.main._sync_terminal_size", lambda: None)
+        monkeypatch.setattr("sys.stdout.isatty", lambda: True)
+        monkeypatch.setattr("ish.interfaces.cli.main._reached", lambda ish: 0)
+        seen: list[tuple[object, object, str]] = []
+
+        def run(session, settings, **given) -> int:
+            seen.append((session, session.settings, given["question"]))
+            return 0
+
+        monkeypatch.setattr(chat_program, "run", run)
+        line = ["", str(tree), "-i"] + (["--no-cache"] if no_cache else [])
+        assert main(line) == 0
+        ((session, settings, question),) = seen
+        assert question == "what resets?"
+        assert settings.type == ()
+        picker = app.call_args.args[0]
+        assert (session is picker) == no_cache
+
 
 class TestRefreshReportsProgress:
     """Verify a refresh of several trees names each one.

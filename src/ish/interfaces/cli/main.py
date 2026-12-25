@@ -11,6 +11,7 @@ import shlex
 import shutil
 import sys
 from collections.abc import Callable, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -538,9 +539,12 @@ def _run_tui(args: CliArgs) -> int:
             asks=sys.stdout.isatty(),
         )
         selected = app.run()
-    if app.theme_failure:
-        hint(args.settings, app.theme_failure)
-
+        if app.theme_failure:
+            hint(args.settings, app.theme_failure)
+        if isinstance(selected, AskThis) and args.settings.no_cache:
+            # The index lives in this session alone, so the chat reads it
+            # here. A new session would embed the whole tree again.
+            return _run_chat(args, question=selected.query, session=ish)
     if isinstance(selected, AskThis):
         # The chat takes the query, with its filters, as its first question.
         return _run_chat(args, question=selected.query)
@@ -583,11 +587,12 @@ def _run_index(args: CliArgs) -> int:
     return 0
 
 
-def _run_chat(args: CliArgs, question: str = "") -> int:
+def _run_chat(args: CliArgs, question: str = "", session: "Ish | None" = None) -> int:
     """Chat about the files of the path, until the person ends it.
 
     The window asks *question* when it opens. The picker passes the query
-    of a search that way.
+    of a search that way. With *session*, the chat reads that open session
+    in place of a new one, and the caller closes it.
 
     Start at once on what the index holds, and refresh the index on a
     thread, as the picker does. After an upgrade that reads every file
@@ -610,7 +615,14 @@ def _run_chat(args: CliArgs, question: str = "") -> int:
         "under": settings.under,
     }
     settings = replace(settings, type=(), label=(), under="")
-    with Ish(args.path, settings=settings) as ish:
+    opened: AbstractContextManager[Ish]
+    if session is not None:
+        # The filters of the picker end here, and the chat takes its own.
+        session.settings = settings
+        opened = nullcontext(session)
+    else:
+        opened = Ish(args.path, settings=settings)
+    with opened as ish:
         state = _reached(ish)
         if state == 1:
             return 1

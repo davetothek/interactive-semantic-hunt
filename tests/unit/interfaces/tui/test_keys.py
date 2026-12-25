@@ -16,6 +16,7 @@ import pytest
 from textual.containers import VerticalScroll
 from textual.widgets import Input, OptionList, SelectionList, Static
 
+from ish.application.progress import EMBED, Progress
 from ish.domain.chunk import Chunk
 from ish.interfaces.python.session import Reach
 from ish.interfaces.tui.app import AskThis, IshApp, ResultList
@@ -1691,6 +1692,167 @@ class TestAskFromTheSearch:
 
         assert run(body()) == ["what resets?"]
 
+    def test_a_waiting_question_shows_from_the_first_frame_with_a_note(self) -> None:
+        from tests.unit.interfaces.tui.test_chat import Refreshing
+
+        session = Session()
+        refresh = Refreshing()
+
+        async def body():
+            app = ChatApp(session, refresher=refresh, question="what resets?")  # type: ignore[arg-type]
+            async with app.run_test(size=(120, 30)) as pilot:
+                await pilot.pause()
+                first = (
+                    [str(w.content) for w in app.query(".question")],
+                    [str(w.content) for w in app.query(".aside")],
+                    app.query_one("#question", Input).value,
+                )
+                await refresh.call("on_step", Progress(EMBED, done=0, total=40))
+                await pilot.pause()
+                step = [str(w.content) for w in app.query(".aside")]
+                return first, step, list(session.asked)
+
+        (said, notes, field), step, asked = run(body())
+        assert said == ["what resets?"]
+        assert notes == ["Waits for the index."]
+        assert field == ""
+        assert step == ["Waits for the index. Embedding 40 chunks (0 reused)…"]
+        assert asked == []
+
+    def test_text_typed_while_the_question_waits_stays_in_the_field(self) -> None:
+        from tests.unit.interfaces.tui.test_chat import Refreshing
+
+        session = Session()
+        refresh = Refreshing()
+
+        async def body():
+            app = ChatApp(session, refresher=refresh, question="what resets?")  # type: ignore[arg-type]
+            async with app.run_test(size=(120, 30)) as pilot:
+                await pilot.pause()
+                await pilot.press(*"my own")
+                await refresh.call("on_ready", Reach())
+                await _until(lambda: bool(session.asked))
+                await pilot.pause()
+                return (
+                    app.query_one("#question", Input).value,
+                    [q for q, _brief in session.asked],
+                    [str(w.content) for w in app.query(".question")],
+                )
+
+        field, asked, said = run(body())
+        assert field == "my own"
+        assert asked == ["what resets?"]
+        assert said == ["what resets?"]
+
+    def test_a_question_the_person_sends_first_comes_after_the_waiting_one(
+        self,
+    ) -> None:
+        from tests.unit.interfaces.tui.test_chat import Refreshing
+
+        session = Session()
+        refresh = Refreshing()
+
+        async def body():
+            app = ChatApp(session, refresher=refresh, question="what resets?")  # type: ignore[arg-type]
+            async with app.run_test(size=(120, 30)) as pilot:
+                await pilot.pause()
+                await ask(app, pilot, "and then?", 1)
+                await _until(lambda: not app.answering)
+                await ask(app, pilot, "and then?", 2)
+                return (
+                    [q for q, _brief in session.asked],
+                    [str(w.content) for w in app.query(".question")],
+                )
+
+        asked, said = run(body())
+        assert asked[0] == "what resets?"
+        # The second question carries the history, so the first is its past.
+        assert asked[1].startswith("This is a chat.")
+        assert asked[1].endswith("Question: and then?")
+        assert said[0] == "what resets?"
+        assert said.index("and then?") > 0
+
+    def test_a_waiting_question_is_a_question_and_never_a_command(self) -> None:
+        for text in ("/etc/config parse", ":q", "/more"):
+            session = Session()
+
+            async def body(text=text, session=session):
+                app = ChatApp(session, question=text)
+                async with app.run_test(size=(120, 30)) as pilot:
+                    await _until(lambda: bool(session.asked))
+                    await pilot.pause()
+                    return app.is_running, [q for q, _brief in session.asked]
+
+            running, asked = run(body())
+            assert running
+            assert asked == [text]
+
+    def test_a_refresh_with_no_index_asks_at_once(self) -> None:
+        from tests.unit.interfaces.tui.test_chat import Refreshing
+
+        session = Session()
+        refresh = Refreshing()
+
+        async def body():
+            app = ChatApp(session, refresher=refresh, question="what resets?")  # type: ignore[arg-type]
+            async with app.run_test(size=(120, 30)) as pilot:
+                await pilot.pause()
+                await refresh.call("on_ready", Reach(missing="No index here."))
+                await _until(lambda: bool(session.asked))
+                return [q for q, _brief in session.asked]
+
+        assert run(body()) == ["what resets?"]
+
+    def test_ctrl_n_drops_the_waiting_question(self) -> None:
+        from tests.unit.interfaces.tui.test_chat import Refreshing
+
+        session = Session()
+        refresh = Refreshing()
+
+        async def body():
+            app = ChatApp(session, refresher=refresh, question="what resets?")  # type: ignore[arg-type]
+            async with app.run_test(size=(120, 30)) as pilot:
+                await pilot.pause()
+                await pilot.press("ctrl+n")
+                await pilot.pause()
+                await refresh.call("on_ready", Reach())
+                await pilot.pause()
+                return list(session.asked), len(app.query(".question"))
+
+        assert run(body()) == ([], 0)
+
+    def test_a_tree_with_no_index_stays_in_the_picker_with_the_notice(self) -> None:
+        app, session = self.picker()
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                session.missing = "src has no index yet. Run ish index src to make one."
+                app.query_one(Input).value = "what resets?"
+                await pilot.press("ctrl+l")
+                await pilot.pause()
+                return notices(app), app._exit
+
+        said, ended = run(body())
+        assert said == ["src has no index yet. Run ish index src to make one."]
+        assert not ended
+        assert session.prepared == 0
+
+    def test_a_tree_read_through_the_sources_beside_it_still_asks(self) -> None:
+        app, session = self.picker()
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                session.missing = "src has no index yet."
+                session.beside = True
+                app.query_one(Input).value = "what resets?"
+                await pilot.press("ctrl+l")
+                await pilot.pause()
+
+        run(body())
+        assert app.return_value == AskThis("what resets?")
+
 
 class TestTheMarkOfAResult:
     """The preview marks each line of the result, and tints the lines of the query."""
@@ -1879,3 +2041,60 @@ class TestTheMarkOfAPage:
         bars, tinted = run(body())
         assert bars == ["▌", "█", "▌"]
         assert tinted == []
+
+
+class TestTheKeyBarOfANarrowTerminal:
+    """The bar names the way out and cuts no key inside a word."""
+
+    @pytest.mark.parametrize("width", [40, 60, 80])
+    def test_the_picker_bar_holds_no_cut_key(self, width: int) -> None:
+        async def body(app: IshApp, *, normal_mode: bool):
+            async with app.run_test(size=(width, 24)) as pilot:
+                await _ready(app, pilot)
+                if normal_mode:
+                    await pilot.press("escape")
+                    await pilot.pause()
+                return keys_text(app)
+
+        standard = run(body(IshApp(FakeSession(), Path(".")), normal_mode=False))
+        vim = run(body(vim_picker(), normal_mode=False))
+        normal = run(body(vim_picker(), normal_mode=True))
+        for bar in (standard, vim, normal):
+            assert "…" not in bar
+            assert len(bar) <= width - 2
+        assert standard.endswith("esc quit")
+        assert vim.endswith("esc normal")
+        assert normal.endswith("q quit")
+
+    def test_the_cut_drops_the_shared_keys_from_the_last_one_then_the_way_out(
+        self,
+    ) -> None:
+        from ish.interfaces.tui.frame import fitting
+
+        keys = [("a", "one"), ("b", "two"), ("c", "three"), ("x", "out"), ("y", "end")]
+        assert fitting(keys, 27, front=3, back=2) == [*keys[:2], *keys[3:]]
+        assert fitting(keys, 19, front=3, back=2) == [keys[0], *keys[3:]]
+        assert fitting(keys, 12, front=3, back=2) == keys[3:]
+        assert fitting(keys, 5, front=3, back=2) == keys[4:]
+
+
+class TestAGoneDocumentInThePicker:
+    def test_a_slide_whose_file_is_gone_shows_a_message_with_no_mark(
+        self, tmp_path: Path
+    ) -> None:
+        from ish.domain.location import PageRange
+
+        page = replace(
+            chunk("needle"), path=tmp_path / "gone.pdf", place=PageRange(4, 4)
+        )
+        page = replace(page, text="")
+        app = IshApp(FakeSession([page]), Path("."))
+
+        async def body():
+            async with app.run_test(size=(100, 24)) as pilot:
+                await _ready(app, pilot)
+                shown = app.query_one("#preview-pane", Static).content
+                assert isinstance(shown, Source)
+                return shown.marked, shown.tinted()
+
+        assert run(body()) == (range(0), [])
