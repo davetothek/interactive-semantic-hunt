@@ -422,46 +422,18 @@ end
 _internal.preview_of = preview_of
 
 -- Open the file of *place* in this window, or in a new split or tab, and
--- put the cursor on its line. The name goes to Neovim as data, through
--- `bufadd` and `nvim_win_set_buf`, so no character of it is a command.
--- Return the buffer, or nil with a notice of why not.
+-- put the cursor on its line. `open_local` of `ish_link` does it, the one
+-- function that every opener of the client shares. Return the buffer, or
+-- nil with a notice of why not.
 local function open_one(place, how)
   local why = unreadable(place)
+  local buffer
+  if not why then
+    buffer, why = require('utils.ish_link').open_local(place.abs, { line = place.line, how = how })
+  end
   if why then
-    vim.notify('ish: ' .. clean(why) .. ': ' .. clean(place.path), vim.log.levels.WARN)
-    return nil
+    vim.notify('ish: ' .. clean(why) .. ': ' .. tail(clean(place.path), 60), vim.log.levels.WARN)
   end
-  if require('utils.ish_link').is_document(place.abs) then
-    require('utils.ish_link').open_file(place.abs, place.line, true)
-    return nil
-  end
-  if how == 'edit' and vim.bo.modified and not vim.o.hidden then
-    vim.notify('ish: the buffer has changes. Write it, or set hidden.', vim.log.levels.WARN)
-    return nil
-  end
-  local temporary
-  if how == 'split' then
-    vim.cmd.split()
-  elseif how == 'vsplit' then
-    vim.cmd.vsplit()
-  elseif how == 'tabedit' then
-    vim.cmd.tabnew()
-    temporary = vim.api.nvim_get_current_buf()
-  end
-  local buffer = vim.fn.bufadd(place.abs)
-  vim.bo[buffer].buflisted = true
-  local ok, err = pcall(vim.api.nvim_win_set_buf, 0, buffer)
-  if not ok then
-    vim.notify('ish: ' .. tostring(err), vim.log.levels.ERROR)
-    return nil
-  end
-  if temporary and temporary ~= buffer and vim.api.nvim_buf_is_valid(temporary)
-    and vim.api.nvim_buf_get_name(temporary) == '' and not vim.bo[temporary].modified
-  then
-    pcall(vim.api.nvim_buf_delete, temporary, {})
-  end
-  local line = math.max(1, math.min(place.line, vim.api.nvim_buf_line_count(buffer)))
-  pcall(vim.api.nvim_win_set_cursor, 0, { line, 0 })
   return buffer
 end
 

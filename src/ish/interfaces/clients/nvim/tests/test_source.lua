@@ -324,27 +324,82 @@ check('a link of a text file opens the whole file',
   { vim.api.nvim_buf_get_name(0), vim.api.nvim_buf_line_count(0) }, { text, 3 })
 check('a link of a text file opens at its first line', vim.api.nvim_win_get_cursor(0)[1], 2)
 local before = vim.api.nvim_get_current_buf()
+do
+local documents_dir = vim.fn.tempname()
+vim.fn.mkdir(documents_dir, 'p')
+local function touch(name)
+  local path = documents_dir .. '/' .. name
+  vim.fn.writefile({ 'x' }, path)
+  return path
+end
+local pdf, deck, sheet, word, big = touch('fips 197.pdf'), touch('plan.pptx'), touch('regs.xlsx'), touch('plan.docx'), touch('big.pdf')
 for _, link in ipairs({
-  'file:///specs/fips%20197.pdf#page=4',
-  'file:///talks/plan.pptx#slide=2',
-  "file:///data/regs.xlsx#'Sheet1'!A1:C9",
-  'file:///specs/plan.docx#section=2',
-  'file:///specs/big.pdf#document',
+  'file://' .. documents_dir .. '/fips%20197.pdf#page=4',
+  'file://' .. documents_dir .. "/plan.pptx#slide=2",
+  'file://' .. documents_dir .. "/regs.xlsx#'Sheet1'!A1:C9",
+  'file://' .. documents_dir .. '/plan.docx#section=2',
+  'file://' .. documents_dir .. '/big.pdf#document',
   'https://docs.example.com/spec.pdf#page=4',
   'https://docs.example.com/big.pdf#document',
 }) do
   links.open(link)
 end
-check('a link with a place goes to the system opener', { unpack(opened, 1, 4) }, {
-  '/specs/fips 197.pdf', '/talks/plan.pptx', '/data/regs.xlsx', '/specs/plan.docx',
-})
+check('a link with a place goes to the system opener', { unpack(opened, 1, 4) }, { pdf, deck, sheet, word })
 -- A document of more than max_chunks chunks is one chunk with no place,
 -- and its link carries the marker `document`.
-check('a document read as one chunk goes to the system opener', opened[5], '/specs/big.pdf')
+check('a document read as one chunk goes to the system opener', opened[5], big)
 check('an https link of a document goes to the browser at its place', { unpack(opened, 6) }, {
   'https://docs.example.com/spec.pdf#page=4', 'https://docs.example.com/big.pdf#document',
 })
 check('a link with a place opens no buffer', vim.api.nvim_get_current_buf(), before)
+
+-- A link is data that a server or a model chose. It opens a regular file of
+-- this machine, and no address, no other kind of file, and no name that a
+-- command could read.
+local told_link = {}
+local keep_link_notify = vim.notify
+vim.notify = function(message) table.insert(told_link, message) end
+local keep_opened = #opened
+local buffers_link = #vim.api.nvim_list_bufs()
+local canary_link = vim.fn.tempname()
+for _, link in ipairs({
+  'file://term://touch%20' .. canary_link .. '%3B%20true%20',
+  'file://term://sh%20-c%20%27touch%20' .. canary_link .. '%27#L1',
+  'file://man://ls#L1',
+  'file://scp://127.0.0.1:1/x#L1',
+  'file://http://127.0.0.1:1/netrw.txt#L1',
+  'file://ftp://127.0.0.1:1/x',
+  'file://%74erm://touch%20' .. canary_link,
+  'file://~/x.txt#L1',
+  'file://' .. documents_dir .. '/absent.txt#L1',
+  'file://' .. documents_dir .. '#L1',
+  'file://' .. documents_dir .. '/a%00b.py',
+  'file://',
+}) do
+  links.open(link)
+end
+check('a link to an address, a folder, a missing file, or a NUL opens nothing', {
+  #opened - keep_opened, #vim.api.nvim_list_bufs() - buffers_link, #told_link,
+}, { 0, 0, 12 })
+check('no program ran for an address', vim.uv.fs_stat(canary_link), nil)
+check('no terminal buffer came of an address', #vim.tbl_filter(function(b) return vim.bo[b].buftype == 'terminal' end, vim.api.nvim_list_bufs()), 0)
+-- A place in the fragment alone does not send a text file to the opener.
+local plain_text = touch('plain.txt')
+links.open('file://' .. plain_text .. '#page=1')
+check('a text file with a place of a document opens as text', { vim.api.nvim_buf_get_name(0), #opened - keep_opened }, { plain_text, 0 })
+links.open('file://' .. plain_text .. '#document')
+check('the marker document sends no text file to the opener', #opened - keep_opened, 0)
+local plain_data = touch('data.csv')
+links.open('file://' .. plain_data .. "#'Sheet1'!A1")
+check('a file with another suffix opens as text', { vim.api.nvim_buf_get_name(0), #opened - keep_opened }, { plain_data, 0 })
+-- The same function opens a name that the list gave.
+check('open_local refuses an address', { links.open_local('term://touch x') }, { nil, 'the name is an address' })
+check('open_local refuses a NUL', { links.open_local('a\0b') }, { nil, 'the name is no file name' })
+check('open_local refuses a folder', { links.open_local(documents_dir) }, { nil, 'the name is no regular file' })
+check('open_local refuses a missing file', { links.open_local(documents_dir .. '/none.py') }, { nil, 'the file is gone' })
+vim.notify = keep_link_notify
+opened = { unpack(opened, 1, keep_opened) }
+end
 
 -- A bare file link that a person wrote, with no fragment, opens with
 -- `:edit`, through `gf` too. A bare https link is read with curl.
@@ -362,7 +417,7 @@ vim.system = function(command) table.insert(fetched, command[#command]) end
 links.open('https://docs.example.com/notes.md')
 vim.system = saved_system
 check('a bare https link is read with curl', fetched, { 'https://docs.example.com/notes.md' })
-check('a bare link goes to no opener', #opened, 7)
+check('a bare link goes to no opener', #opened, 5 + 2)
 vim.ui.open = saved_open
 
 local rule = require('utils.ish_link')

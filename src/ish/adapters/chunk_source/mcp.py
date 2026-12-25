@@ -29,6 +29,11 @@ from ish.domain.location import location_from_dict
 # How `search_code` starts its answer when nothing matches.
 NO_RESULTS = "No results for"
 
+# The links of a server that a client may follow. A server gives a link
+# that it chose, so a client keeps a web address and drops any other
+# scheme, such as one that a program of this machine opens in its own way.
+WEB_LINKS = ("http://", "https://")
+
 # What a server answers when it has no tool of the name asked for.
 UNKNOWN_TOOL = "Unknown tool:"
 
@@ -161,7 +166,10 @@ class McpChunkSource:
         return self._client.call(tool, arguments)
 
     def link(self, chunk: Chunk) -> str:
-        """Return the URL the server gave for *chunk*, or an empty text."""
+        """Return the web address the server gave for *chunk*, or an empty text.
+
+        A link of any other scheme is dropped when the chunk is read.
+        """
         return self._links.get(chunk, "")
 
     def kind_of(self, chunk: Chunk) -> str:
@@ -192,7 +200,8 @@ class McpChunkSource:
             end_line=int(location["end"]),
             place=place,
         )
-        self._links[chunk] = str(entry["url"])
+        link = str(entry["url"])
+        self._links[chunk] = link if link.lower().startswith(WEB_LINKS) else ""
         self._types[chunk] = str(entry["type"])
         return chunk
 

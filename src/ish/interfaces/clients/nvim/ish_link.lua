@@ -6,17 +6,21 @@
 -- prose cites a source with a marker such as `[^1]`, and the opener
 -- follows a marker to its source.
 --
--- The fragment of a file or an http or https link decides, as in every
--- interface of ish. `L` and a line, or no fragment, is a text: a file
--- URI opens the whole file at that line, and an http or https link is
--- read with curl into a buffer named after the link, so the filetype
--- and the jump work as for a file on disk, and `:w` keeps a copy. Any
--- other fragment is a document that is not text: a place, such as
--- `page=4` of a PDF or `slide=2` of a deck, or `document`, which ish
--- writes for a document read as one chunk. Neovim cannot read such a
--- file, so the system opener or the browser gets it. curl reads
--- ~/.netrc, so a tree behind basic authentication needs one line there.
--- Any other scheme goes to the system opener.
+-- A file link opens a regular file of this machine, and nothing else.
+-- `open_local` is the one function that opens a name that a link, a model,
+-- or a server gave. It refuses an address, such as `term://` or `man://`,
+-- which Neovim opens in its own way, a name with a NUL, and a name that
+-- is no regular file. It opens through `bufadd` and `nvim_win_set_buf`,
+-- so no character of a name is a command. The suffix decides whether the
+-- system opener gets the file: only a document that is not text, such as
+-- a PDF, a deck, or a workbook, goes there. A place in the fragment, such
+-- as `page=4`, never sends another kind of file to the opener.
+--
+-- An http or https link is read with curl into a buffer named after the
+-- link, so the filetype and the jump work as for a file on disk, and `:w`
+-- keeps a copy. With a place that names a document, the browser gets it.
+-- curl reads ~/.netrc, so a tree behind basic authentication needs one
+-- line there. Any other scheme goes to the system opener.
 --
 -- A tree behind the bearer token of the server gets `ISH_MCP_TOKEN` in an
 -- Authorization header. The token goes only to the origin of `ISH_REMOTE`
@@ -219,18 +223,110 @@ function M.is_document(path)
   return suffix ~= nil and DOCUMENT_SUFFIXES[suffix:lower()] == true
 end
 
---- Open the file at *path*. This is the one rule of every opener of the
---- client. A text file opens whole in the editor, at *line*. A document
---- that is not text goes to the system opener, because Neovim cannot
---- read it. *document* is true when the caller knows that the file is
---- one, as a link with a place does. Without it, the suffix decides.
-function M.open_file(path, line, document)
-  if document or M.is_document(path) then
-    vim.ui.open(path)
-    return
+-- Whether *path* names an address, such as `term://ls` or `man://ls(1)`,
+-- which Neovim opens in its own way and which may start a program.
+local function is_address(path)
+  return path:match("^%a[%w+.%-]*://") ~= nil
+end
+
+-- Whether *path* is absolute. Outside Windows only a leading slash is.
+-- A name such as `c:/a.py` is a folder of the tree there.
+local function is_absolute(path)
+  if path:sub(1, 1) == "/" then
+    return true
   end
-  vim.cmd.edit(vim.fn.fnameescape(path))
-  jump(line)
+  return vim.fn.has("win32") == 1 and path:match("^%a:[/\\]") ~= nil
+end
+
+-- The name that Neovim shows for the buffer of *path*: the name below the
+-- working directory, as `:edit` gives it, when that name is the file; or
+-- the whole path. A name such as `~/a.py` below the directory would mean
+-- another file, so its full name decides.
+local function buffer_name(path)
+  local cwd = vim.uv.cwd()
+  if cwd and vim.startswith(path, cwd .. "/") then
+    local short = path:sub(#cwd + 2)
+    local same = vim.fs.normalize(vim.fn.fnamemodify(short, ":p"), { expand_env = false })
+      == vim.fs.normalize(path, { expand_env = false })
+    if same then
+      return short
+    end
+  end
+  return path
+end
+
+--- Open the regular file at *path* in this window, or in a split or a
+--- tab, and put the cursor on a line. This is the one function that
+--- opens a name that a link, a model, or a server gave, for the links and
+--- for the list. *opts* may hold `line` and `how`: `edit`, `split`,
+--- `vsplit`, or `tabedit`. Return the buffer. Return nil and a reason when
+--- the name is refused or the file cannot be opened, and nil alone when
+--- the system opener got a document.
+function M.open_local(path, opts)
+  opts = opts or {}
+  if type(path) ~= "string" or path == "" or path:find("\0", 1, true) then
+    return nil, "the name is no file name"
+  end
+  if is_address(path) then
+    return nil, "the name is an address"
+  end
+  if not is_absolute(path) then
+    path = (vim.uv.cwd() or "") .. "/" .. path
+  end
+  local stat = vim.uv.fs_stat(path)
+  if not stat then
+    return nil, "the file is gone"
+  end
+  if stat.type ~= "file" then
+    return nil, "the name is no regular file"
+  end
+  if M.is_document(path) then
+    vim.ui.open(path)
+    return nil
+  end
+  local how = opts.how or "edit"
+  if how == "edit" and vim.bo.modified and not vim.o.hidden then
+    return nil, "the buffer has changes. Write it, or set hidden"
+  end
+  -- The jump list keeps the place that the person leaves.
+  vim.cmd.normal({ args = { "m'" }, bang = true })
+  local temporary
+  if how == "split" then
+    vim.cmd.split()
+  elseif how == "vsplit" then
+    vim.cmd.vsplit()
+  elseif how == "tabedit" then
+    vim.cmd.tabnew()
+    temporary = vim.api.nvim_get_current_buf()
+  end
+  local buffer = vim.fn.bufadd(buffer_name(path))
+  vim.bo[buffer].buflisted = true
+  local ok, err = pcall(vim.api.nvim_win_set_buf, 0, buffer)
+  if not ok then
+    return nil, tostring(err)
+  end
+  if temporary and temporary ~= buffer and vim.api.nvim_buf_is_valid(temporary)
+    and vim.api.nvim_buf_get_name(temporary) == "" and not vim.bo[temporary].modified
+  then
+    pcall(vim.api.nvim_buf_delete, temporary, {})
+  end
+  local line = math.max(1, math.min(math.floor(tonumber(opts.line) or 1), vim.api.nvim_buf_line_count(buffer)))
+  pcall(vim.api.nvim_win_set_cursor, 0, { line, 0 })
+  -- A result in a closed fold must be in view.
+  vim.cmd.normal({ args = { "zv" }, bang = true })
+  return buffer
+end
+
+--- Open the file at *path* at *line*, by `open_local`. The suffix alone
+--- decides whether a file goes to the system opener. *document* is kept
+--- for a caller that passes it, and is not read. Say why when the name is
+--- refused.
+function M.open_file(path, line, document)
+  local buffer, reason = M.open_local(path, { line = line })
+  if not buffer and reason then
+    vim.notify("ish: " .. reason, vim.log.levels.WARN)
+  end
+  return buffer
 end
 
 -- Open *link*, or the link under the cursor when none is given.
@@ -244,7 +340,7 @@ function M.open(link)
   local file = base:match("^file://")
   local path = file and decode((base:gsub("^file://", "")))
   if file then
-    M.open_file(path, line, document)
+    M.open_file(path, line)
     return
   end
   if document then
@@ -285,6 +381,7 @@ M._internal = {
   split = split,
   decode = decode,
   token_for = token_for,
+  buffer_name = buffer_name,
 }
 
 return M

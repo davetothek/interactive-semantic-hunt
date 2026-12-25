@@ -111,6 +111,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A link that a server or a model chose could make Neovim start a program
+  or read the network. The Neovim client now opens a link only as a regular
+  file of this machine, and only a document goes to the system opener. A
+  client of an ish server keeps a link that is a web address and drops any
+  other.
 - A git server with no Git LFS no longer gets a failing request for each
   fetch. After one batch request that the server answers with 404, 422, or
   501, the source asks no more. It logs one warning for each run that names

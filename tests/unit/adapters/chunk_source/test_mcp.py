@@ -236,6 +236,50 @@ class TestSources:
         finally:
             running.close()
 
+    @pytest.mark.parametrize(
+        ("given", "kept"),
+        [
+            (
+                "https://docs.example.com/a.md#L1-3",
+                "https://docs.example.com/a.md#L1-3",
+            ),
+            ("HTTP://docs.example.com/a.md", "HTTP://docs.example.com/a.md"),
+            ("file:///srv/tree/a.md#L1-3", ""),
+            ("file://term://ls", ""),
+            ("term://ls", ""),
+            ("man://ls", ""),
+            ("scp://host/x", ""),
+            ("javascript:alert(1)", ""),
+            ("", ""),
+        ],
+    )
+    def test_a_link_that_is_no_web_address_is_dropped(
+        self, given: str, kept: str
+    ) -> None:
+        reply = {
+            "sources": [
+                {
+                    "path": "a.md",
+                    "type": "doc",
+                    "location": {"kind": "lines", "start": 1, "end": 3},
+                    "kind": "section",
+                    "symbol": "A",
+                    "language": "markdown",
+                    "url": given,
+                    "score": 0.5,
+                    "text": "text",
+                }
+            ],
+            "terms": [],
+        }
+        running = _serving("sources", lambda arguments: json.dumps(reply))
+        try:
+            source = _source(running)
+            (entry,) = source.sources("key", 5).chunks
+            assert source.link(entry.chunk) == kept
+        finally:
+            running.close()
+
     def test_a_slide_keeps_its_place_and_its_lines(self) -> None:
         from ish.domain.location import SlideRange
 
