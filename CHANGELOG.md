@@ -8,6 +8,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.26.0 - 2026-12-25
+
 ### Changed
 
 - The picker, the chat, and `o N` open a source with `$VISUAL` or `$EDITOR`
