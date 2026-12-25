@@ -55,6 +55,9 @@ class FakeVectorStore:
     def chunking(self) -> str:
         return ""
 
+    def renew_words(self) -> None:
+        return None
+
     def set_chunking(self, stamp: str) -> None:
         return None
 

@@ -12,12 +12,12 @@ description cost 10 points of top-1 accuracy, because the vector order
 is already the better signal there.
 """
 
-import re
 from collections.abc import Sequence
 
 from ish.application.ports.vector_store import Lexical, ResultFilter, Semantic
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
+from ish.domain.words import words_in
 
 # Rank constant from the Reciprocal Rank Fusion paper. Large enough that
 # no single list can dominate on its top hit alone.
@@ -35,8 +35,6 @@ LEXICAL_WEIGHT = 1.0
 # page the caller asked for.
 MIN_FUSION_WIDTH = 20
 
-_TOKEN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-
 
 def is_code_like(query: str) -> bool:
     """Return True when the query names something rather than describes it.
@@ -53,10 +51,14 @@ def identifiers_in(query: str) -> str:
 
     A name has an underscore, is a capital word of three letters or more,
     or mixes its case, such as IshApp or HTTPServer. A short capital word
-    stays ordinary prose.
+    stays ordinary prose. A letter of any script counts, and a name
+    starts at its first letter or underscore.
     """
     names = []
-    for token in _TOKEN.findall(query):
+    for word in words_in(query, underscores=True):
+        token = word
+        while token and token[0].isdecimal():
+            token = token[1:]
         if (
             "_" in token
             or (len(token) > 2 and token.isupper())

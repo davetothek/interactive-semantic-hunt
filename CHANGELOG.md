@@ -30,6 +30,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The lexical half of a search reads a letter of any script as a letter.
+  Before, `særlige` gave the words `s` and `rlige`, and a name in Cyrillic
+  gave no word. A file name in the decomposed form of macOS now matches a
+  typed query, `under:`, `label:`, `type:`, the marks of a hit, and the
+  completion. An acronym can hold a letter such as `Ø`. The first refresh
+  after the upgrade writes the words of the index again and embeds nothing.
 - In the window, the pointer is a text cursor over the question of the chat
   and over the query of Search. It was the hand of a button.
 - The window lists a kept chat whose title has a line break, a quote, or a

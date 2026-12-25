@@ -6,7 +6,6 @@ no trace on disk.
 """
 
 import math
-import re
 from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 
@@ -20,14 +19,22 @@ from ish.application.ports.vector_store import (
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 from ish.domain.stamp import FileStamp
-
-_WORD_RE = re.compile(r"[A-Za-z0-9]+")
+from ish.domain.words import words_in
 
 
 def _words(text: str) -> set[str]:
     """Split text into lowercase words, names included."""
     joined = f"{text} {split_identifier(text)}"
-    return {word.lower() for word in _WORD_RE.findall(joined)}
+    return {_folded(word) for word in words_in(joined)}
+
+
+def _folded(word: str) -> str:
+    """Return *word* with no case, as the SQLite index folds it.
+
+    The index reads a capital dotted I as ``i``, and both small forms of
+    the Greek sigma as one letter.
+    """
+    return word.lower().replace("i\u0307", "i").replace("\u03c2", "\u03c3")
 
 
 def cosine_similarity(v1: Sequence[float], v2: Sequence[float]) -> float:
@@ -115,6 +122,9 @@ class PurePythonVectorStore:
         self._stamps.clear()
         self._chunks.clear()
         self._windows.clear()
+
+    def renew_words(self) -> None:
+        """Do nothing. A search splits each name as it reads it."""
 
     def chunking(self) -> str:
         """Return the chunking stamp the files were read under, or empty."""

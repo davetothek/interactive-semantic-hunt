@@ -117,6 +117,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Domain | `src/ish/domain/location.py` | `Location`, where a chunk sits: lines, pages, slides, cells, sections |
 | Domain | `src/ish/domain/definition.py` | `Definition`, one meaning of an acronym and the chunk that writes it |
 | Domain | `src/ish/domain/text.py` | `decode()`, the text of a source file: a byte order mark, UTF-8, then the `encodings` option. `split_lines()`, the lines of a text split at LF alone, which every parser uses, and `lines_of()`, the same for a few lines of a file, which every reader of the lines of a chunk uses. `fences()` and `fenced_lines()`, the fenced blocks of code of a Markdown text, which the parser of a model reply, the layout of an answer, the terminal, and the window read |
+| Domain | `src/ish/domain/words.py` | `words_in()` and `camel_words()`, the one definition of a word for names and queries of any script, and `nfc()` |
 | Domain | `src/ish/domain/address.py` | `shown_url()` and `words_of()`: the address of a source and the words of a server as a message or a listing shows them, on one line, with no control character and no user part or query of a URL |
 | Domain | `src/ish/domain/stamp.py` | `FileStamp`, one version of a file, known without reading it. A store and a file source both use it |
 | Composition | `src/ish/bootstrap.py` | Composition root — wiring, selects from the five registries |
@@ -1149,6 +1150,17 @@ something broke. This is that record, so a rule is never argued from taste.
   A 3:1 weight sweep still lost 5. The gate is not a nicety.
 - Symbol names and a heading path are indexed for the lexical half. Dropping
   the body cost nothing measurable.
+
+- The lexical half kept the ASCII letters alone, so `særlige` gave `s
+  rlige` and a name in Cyrillic gave no word. On 200,000 random ASCII
+  texts and the 16,924 ASCII names of this repository, the words of any
+  script are the words of before. The benchmark did not move: 50 % and
+  MRR 0.631 over 20 queries. 16,965 names past ASCII split in 96 ms
+  against 25. On 10,000 chunks, to write the words of an older index
+  again takes 7 ms with no name past ASCII, 22 ms with 1,000, and 151 ms
+  with 10,000, once. Hence `WORDS_VERSION` apart from the schema and the
+  chunking stamp. An older release opens the index. The rows that it
+  writes after that keep its words until their file changes.
 
 ### Latency
 

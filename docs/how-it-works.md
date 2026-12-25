@@ -134,6 +134,26 @@ dots, and underscores, so a query word matches a part of a name. The
 tokenizer is `porter unicode61`: it stems English words and splits on the
 underscore.
 
+A letter of any script is a letter, and an upper-case letter of any script
+starts a word: `måleRåde` gives `måle Råde`. A name and a query are read in
+Unicode form NFC. The tokenizer ignores case, and it ignores the accent of a
+Latin letter, so `male` also finds `måle`. These limits apply:
+
+- The tokenizer takes a run of Chinese or Japanese as one word. A query for
+  a part of the run finds nothing in the lexical half.
+- The tokenizer splits a word at a vowel sign, as in Hindi. A query in such a
+  script can also find other names that share its consonants.
+- `ß` and `ss` are not one letter, so `STRASSE` does not find `Straße`.
+- The stemmer knows English alone.
+- The in-memory store of `--no-cache` keeps each accent, so `male` does not
+  find `måle` there.
+
+An index that an earlier release wrote holds other words for a name with a
+letter past ASCII. The first refresh writes them again and embeds nothing. A
+search of a parent directory refreshes none of the indexes below it. Run
+`ish index` in each tree that no `ish-serve` keeps. An index that ish cannot
+write keeps its words.
+
 A query becomes a safe FTS5 expression. Each word is quoted, and the words
 are joined with `OR`:
 

@@ -16,6 +16,7 @@ from ish.application.filters import FILTER_KEYS, parse_query
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 from ish.domain.text import split_lines
+from ish.domain.words import marks_in, nfc, words_in
 
 # The short tag of each kind in the `text` style. Another kind shows
 # its first three letters.
@@ -102,9 +103,6 @@ _FILLER = frozenset(
     "does not its has have can".split()
 )
 
-# A word of a query: letters, digits, and underscores.
-_WORD = re.compile(r"\w+")
-
 # The fewest letters of a word that marks a hit.
 HIT_LETTERS = 2
 
@@ -184,13 +182,13 @@ def group_by_file(results: Sequence[Match]) -> list[Group]:
 
 
 def query_words(query: str) -> list[str]:
-    """Return the words of *query* that mark a hit, case folded.
+    """Return the words of *query* that mark a hit, in lower case and form NFC.
 
     Leave out the filter words, a word of fewer than ``HIT_LETTERS``
     letters, and a filler word such as ``the``.
     """
     text, _filters = parse_query(query)
-    words = (word.casefold() for word in _WORD.findall(text))
+    words = (word.lower() for word in words_in(text, underscores=True))
     return list(
         dict.fromkeys(w for w in words if len(w) >= HIT_LETTERS and w not in _FILLER)
     )
@@ -207,11 +205,15 @@ def hit_lines(text: str, query: str) -> list[int]:
     words = query_words(query)
     if not words:
         return []
-    hit = re.compile(_WORD_START + "(?:" + "|".join(map(re.escape, words)) + ")")
+    folded = nfc(text).casefold()
+    # A word goes on after a combining mark, which ``re`` counts as no letter.
+    marks = marks_in(folded)
+    start = _WORD_START + (f"(?<![{marks}])" if marks else "")
+    hit = re.compile(
+        start + "(?:" + "|".join(re.escape(w.casefold()) for w in words) + ")"
+    )
     return [
-        number
-        for number, line in enumerate(text.split("\n"), 1)
-        if hit.search(line.casefold())
+        number for number, line in enumerate(folded.split("\n"), 1) if hit.search(line)
     ]
 
 

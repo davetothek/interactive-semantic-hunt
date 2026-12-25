@@ -14,6 +14,13 @@ MIGRATES_FROM = "4"
 # shared store of a repository takes a new name.
 VECTORS_VERSION = "1"
 
+# Bump when ``terms_of()`` gives other words for a name. A refresh then
+# writes the words of each name past ASCII again, and embeds nothing.
+# The words of an ASCII name stay the same from one version to the next.
+# The version is a row of ``meta``, not a schema, so an older release
+# opens the index too.
+WORDS_VERSION = "2"
+
 # The first schema whose index holds vectors of a known version. An index
 # of this schema that records no version holds vectors of version 1. An
 # older index holds vectors that no version names, and drops them.
