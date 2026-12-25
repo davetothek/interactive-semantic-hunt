@@ -43,7 +43,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   The old place stays in use until the new one opens, Esc stops the wait,
   and a place that does not open changes nothing. The text you typed goes
   with you, and each place keeps its chat and its filters until you quit.
-  The list keeps the 8 trees you opened last.
+  The list keeps the 8 trees you opened last. With a mistake in a config
+  file, the list shows the other places and says what it could not read.
 - The window opens a source of Search or Chat in a view of its own. A second
   click on the marked result of Search, the Read file button, and `v` show
   the whole file with line numbers, at the first line of the result. The

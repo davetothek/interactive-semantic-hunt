@@ -397,8 +397,9 @@ class PlacesScreen(OverScreen):
     *notes* reads the state of each row on a thread, because a folder can
     be on a slow disk. *opened* opens a place, and *other* goes to the
     other side. Each returns False when the window refuses, and the
-    screen then stays. *last* is a muted line below the list. Under the
-    keymap ``vim``, the key bar names ``j`` and ``k``.
+    screen then stays. *last* is a muted text below the list, which says
+    what the list lacks. Under the keymap ``vim``, the key bar names ``j``
+    and ``k``.
     """
 
     DEFAULT_CSS = (

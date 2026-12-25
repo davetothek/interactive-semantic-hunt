@@ -22,7 +22,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, NamedTuple, Protocol
 
 from ish.application.filters import Filters
 from ish.application.progress import Progress, ProgressCallback
@@ -33,6 +33,7 @@ from ish.interfaces.plain import plain_line
 from ish.interfaces.refresher import Refresher
 from ish.interfaces.vocabulary import THIS_MACHINE, host_of, sentence
 from ish.paths import state_dir
+from ish.settings import ConfigError
 
 if TYPE_CHECKING:
     from ish.application.ports.chat_store import StoredChat
@@ -310,12 +311,39 @@ def _write(file: Path, trees: Sequence[str]) -> list[str]:
     return kept
 
 
-def _known_trees() -> tuple[list[Path], list[Path]]:
-    """Return the trees of ``serve_trees``, and those that a live server keeps."""
+class Known(NamedTuple):
+    """The trees that the service names, and why some of them are missing.
+
+    *served* are the trees of ``serve_trees``, and *live* those that a
+    live server keeps. *unread* is one sentence, or empty.
+    """
+
+    served: Sequence[Path] = ()
+    live: Sequence[Path] = ()
+    unread: str = ""
+
+
+def _known_trees() -> Known:
+    """Return the trees of ``serve_trees``, and those that a live server keeps.
+
+    A config file with a mistake must not end a chat that works. So a
+    part that does not read is left out, and the result says why.
+    """
     from ish.interfaces import service
 
-    served = service.served()
-    return served, [kept.tree for kept in service.kept(served) if kept.status]
+    served: list[Path] = []
+    unread = []
+    try:
+        served = service.served()
+    except (ConfigError, OSError, RuntimeError, ValueError) as exc:
+        # A "~" of a user that this machine does not know is a RuntimeError.
+        unread.append(plain_line(f"The list has no tree of serve_trees: {exc}"))
+    live: list[Path] = []
+    try:
+        live = [kept.tree for kept in service.kept(served) if kept.status]
+    except (OSError, ValueError) as exc:
+        unread.append(plain_line(f"The list has no tree of ish-serve: {exc}"))
+    return Known(served, live, "\n".join(unread))
 
 
 # ----------------------------------------------------------------------
@@ -667,7 +695,7 @@ class Places:
         open_server: Callable[[], Opened],
         remote: str = "",
         signed_in: "Callable[[], SignedIn | None]" = lambda: None,
-        known: Callable[[], tuple[list[Path], list[Path]]] = _known_trees,
+        known: Callable[[], Known] = _known_trees,
     ) -> None:
         self.remote = remote
         self.shown = shown
@@ -678,6 +706,8 @@ class Places:
         self._open_server = open_server
         self._signed_in = signed_in
         self._known = known
+        # Why the rows of the last call lack trees of the service, or empty.
+        self.unread = ""
         self._kept: dict[str, Kept] = {}
 
     @property
@@ -705,12 +735,12 @@ class Places:
         return NO_SERVER if self.place.host is None else NO_TREE
 
     def rows(self) -> list[Row]:
-        """Return each place that the person can choose, the open tree first."""
-        try:
-            served, live = self._known()
-        except (OSError, ValueError) as exc:
-            log.warning("Cannot read the trees of the service: %s", exc)
-            served, live = [], []
+        """Return each place that the person can choose, the open tree first.
+
+        ``unread`` then says which trees the rows lack, for the front end
+        to show with them.
+        """
+        served, live, self.unread = self._known()
         first = [] if self.tree is None else [self.tree.place.key]
         trees = listed([*first, *recent()], served, live)
         return rows(trees, self.remote, self.place)

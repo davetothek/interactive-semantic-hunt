@@ -23,6 +23,7 @@ from ish.interfaces.places import (
     NO_SERVER,
     ONE_PLACE,
     Carried,
+    Known,
     Opened,
     Places,
     Switch,
@@ -1832,6 +1833,7 @@ class Walk:
         # What the next place that opens fails with, and whether it has a model.
         self.failure: BaseException | None = None
         self.no_model = False
+        self.known = Known()
         for name in ("app", "docs"):
             (folder / name).mkdir()
         self.start = self._spot(str(folder / "app"))
@@ -1840,7 +1842,7 @@ class Walk:
             open_tree=lambda path: self._open(str(path)),
             open_server=lambda: self._open(remote),
             remote=remote,
-            known=lambda: ([], []),
+            known=lambda: self.known,
         )
 
     def _spot(self, place: str) -> Spot:
@@ -1949,6 +1951,17 @@ class TestTheLineChatGoesToAnotherPlace:
         assert lines[0].endswith(" · open")
         assert lines[1].startswith(f"{HOST}  Team server")
         assert len(walk.opened) == 1
+
+    def test_tree_alone_says_why_a_tree_of_the_service_is_missing(
+        self, tmp_path, capsys
+    ) -> None:
+        walk = Walk(tmp_path)
+        walk.known = Known(unread="The list has no tree of serve_trees: no TOML.")
+        walk.run("/tree")
+        shown = capsys.readouterr()
+        assert shown.out.startswith("app  This machine · ")
+        assert "Team server" in shown.out
+        assert f"{walk.known.unread}\n" in shown.err
 
     def test_with_no_server_both_commands_say_how_to_set_one(
         self, tmp_path, capsys

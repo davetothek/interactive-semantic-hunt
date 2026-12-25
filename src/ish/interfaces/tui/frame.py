@@ -469,13 +469,15 @@ class Framed[R](App[R]):
         if self.places is None:
             return
         self.modes.pending = ""
+        found = self.places.rows()
+        no_server = "" if self.places.remote else NO_SERVER
         self.push_screen(
             PlacesScreen(
-                self.places.rows(),
+                found,
                 notes=self.places.notes,
                 opened=self.go,
                 other=self.go_across,
-                last="" if self.places.remote else NO_SERVER,
+                last="\n".join(filter(None, (self.places.unread, no_server))),
                 vim=self.modes.vim,
             )
         )

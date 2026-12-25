@@ -830,6 +830,8 @@ def _change_place(
         for row in found:
             detail = row.detail(notes.get(row.place.key, ""))
             _list(plain_line(f"{row.place.name}  {detail}"))
+        if places.unread:
+            _say(places.unread)
         if not places.remote:
             _say(NO_SERVER)
     elif word == "/tree":

@@ -24,6 +24,7 @@ from ish.interfaces.places import (
     NO_TREE,
     ONE_PLACE,
     Carried,
+    Known,
     Opened,
     Place,
     Places,
@@ -143,6 +144,7 @@ class Machine:
         # What one tree waits for, and what it fails with, apart from the others.
         self.gates: dict[str, threading.Event] = {}
         self.failures: dict[str, Exception] = {}
+        self.known = Known()
         # Each tree that a program opened, in order.
         self.opened: list[str] = []
         self.gate = threading.Event()
@@ -154,7 +156,7 @@ class Machine:
             open_tree=self.open_tree,
             open_server=lambda: Opened(self.server),
             remote=remote,
-            known=lambda: ([], []),
+            known=lambda: self.known,
         )
 
     def tree(self, session: Here) -> Opened:
@@ -355,6 +357,20 @@ class TestTheListOfThePlaces:
             app.exit()
 
         machine.run(act, size=(80, 30))
+
+    def test_it_says_why_a_tree_of_the_service_is_missing(self, tmp_path) -> None:
+        machine = Machine(tmp_path, remote="")
+        machine.known = Known(unread="The list has no tree of serve_trees: [bad]")
+
+        async def act(app: Any, pilot: Any) -> None:
+            await pilot.press("ctrl+r")
+            await pilot.pause()
+            assert len(rows(app)) == 1
+            below = str(app.screen.query_one("#no-server").render())
+            assert below == f"{machine.known.unread}\n{NO_SERVER}"
+            app.exit()
+
+        machine.run(act)
 
     def test_tree_with_no_path_opens_it_in_the_chat(self, tmp_path) -> None:
         machine = Machine(tmp_path)

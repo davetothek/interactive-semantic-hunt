@@ -16,8 +16,18 @@ from ish.application.progress import EMBED, Progress
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 from ish.interfaces import places, refresher, service
-from ish.interfaces.places import Carried, Kept, Opened, Place, Places, Refresh, Switch
+from ish.interfaces.places import (
+    Carried,
+    Kept,
+    Known,
+    Opened,
+    Place,
+    Places,
+    Refresh,
+    Switch,
+)
 from ish.interfaces.python.session import Reach
+from ish.settings import ConfigError
 
 URL = "https://me:secret@ish.example.com:8443/mcp?token=abc"
 SERVER = "https://ish.example.com/mcp"
@@ -114,7 +124,7 @@ def held(shown: Any, refresh: Refresh | None = None, **given: Any) -> Places:
     ways: dict[str, Any] = {
         "open_tree": refused,
         "open_server": refused,
-        "known": lambda: ([], []),
+        "known": Known,
     }
     return Places(Opened(shown, refresh=refresh), **(ways | given))
 
@@ -444,7 +454,7 @@ class TestWhereThePersonCanGo:
 
     def test_the_rows_start_with_the_open_tree(self) -> None:
         places.remember("/src/lib")
-        known = [Path("/srv/kept")], [Path("/srv/live")]
+        known = Known([Path("/srv/kept")], [Path("/srv/live")])
         here = held(Tree(), remote=SERVER, known=lambda: known)
         keys = [row.place.key for row in here.rows()]
         assert keys == ["/src/app", "/src/lib", "/srv/kept", "/srv/live", SERVER]
@@ -452,18 +462,46 @@ class TestWhereThePersonCanGo:
         there = held(Client(), remote=SERVER)
         assert [row.place.key for row in there.rows()] == ["/src/lib", SERVER]
 
-    def test_a_service_that_cannot_be_read_leaves_the_rest(self) -> None:
-        def broken() -> Any:
-            raise OSError("no config")
+    @pytest.mark.parametrize(
+        "failure",
+        [
+            ConfigError("ish.toml is no TOML."),
+            RuntimeError("Could not determine home directory."),
+            OSError("Permission denied"),
+            ValueError("embedded null byte"),
+        ],
+    )
+    def test_a_setting_that_does_not_read_leaves_the_rest(
+        self, monkeypatch, failure
+    ) -> None:
+        """A ConfigError is no ValueError, and it ended the chat."""
 
-        assert [r.place.name for r in held(Tree(), known=broken).rows()] == ["app"]
+        def broken() -> list[Path]:
+            raise failure
+
+        alive = SimpleNamespace(tree=Path("/live"), status=object())
+        monkeypatch.setattr(service, "served", broken)
+        monkeypatch.setattr(service, "kept", lambda _trees: [alive])
+        here = held(Tree(), known=places._known_trees)
+        assert [row.place.name for row in here.rows()] == ["app", "live"]
+        assert here.unread == f"The list has no tree of serve_trees: {failure}"
+
+    def test_a_status_that_does_not_read_leaves_the_rest(self, monkeypatch) -> None:
+        def broken(_trees: object) -> Any:
+            raise PermissionError("Permission denied")
+
+        monkeypatch.setattr(service, "served", lambda: [Path("/kept")])
+        monkeypatch.setattr(service, "kept", broken)
+        here = held(Tree(), known=places._known_trees)
+        assert [row.place.name for row in here.rows()] == ["app", "kept"]
+        assert here.unread == "The list has no tree of ish-serve: Permission denied"
 
     def test_the_trees_of_the_service_are_read_from_it(self, monkeypatch) -> None:
         alive = SimpleNamespace(tree=Path("/live"), status=object())
         quiet = SimpleNamespace(tree=Path("/quiet"), status=None)
         monkeypatch.setattr(service, "served", lambda: [Path("/kept")])
         monkeypatch.setattr(service, "kept", lambda _trees: [alive, quiet])
-        assert places._known_trees() == ([Path("/kept")], [Path("/live")])
+        assert places._known_trees() == Known([Path("/kept")], [Path("/live")])
 
 
 class TestTheNotes:
