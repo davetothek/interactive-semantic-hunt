@@ -3,6 +3,7 @@
 import threading
 import time
 import tracemalloc
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -12,11 +13,13 @@ from ish.application.files import Files, Within
 from ish.application.preview import (
     Reader,
     Whole,
+    is_source,
     load_around,
     load_text,
     read_heads,
     read_lines,
     read_whole,
+    shown_around,
 )
 from ish.domain.chunk import Chunk
 from ish.domain.stamp import FileStamp
@@ -776,3 +779,61 @@ class TestReadWhole:
         source.down = True
         found = read_whole(root / "docs" / "a.adoc", files=files)
         assert found.reason.startswith("Cannot read specs/docs/a.adoc: ")
+
+
+class TestIsSource:
+    def test_a_chunk_with_its_own_text_shows_a_source(self, tmp_path: Path) -> None:
+        assert is_source(chunk(tmp_path / "gone.py", 1, 2, "x = 1\n"), "x = 1\n")
+
+    def test_a_text_that_a_front_end_sent_shows_a_source(self, tmp_path: Path) -> None:
+        assert is_source(chunk(tmp_path / "gone.py", 1, 2), "x = 1\n", "x = 1\n")
+
+    def test_a_file_that_reads_shows_a_source(self, tmp_path: Path) -> None:
+        (tmp_path / "f.py").write_text("a = 1\nb = 2\n")
+        assert is_source(chunk(tmp_path / "f.py", 1, 2), "a = 1\nb = 2\n")
+
+    def test_a_file_that_is_gone_shows_a_message(self, tmp_path: Path) -> None:
+        gone = chunk(tmp_path / "gone.py", 1, 2)
+        assert not is_source(gone, load_text(gone))
+
+    def test_a_file_that_changed_shows_a_message(self, tmp_path: Path) -> None:
+        (tmp_path / "f.py").write_text("a = 1\n")
+        moved = chunk(tmp_path / "f.py", 5, 9)
+        assert not is_source(moved, load_text(moved))
+
+    def test_a_slide_that_its_parser_reads_shows_a_source(self, tmp_path: Path) -> None:
+        from ish.domain.location import SlideRange
+
+        slide = replace(chunk(tmp_path / "deck.pptx", 1, 1), place=SlideRange(1, 1))
+        assert is_source(slide, "Title\nBody")
+
+    def test_a_slide_whose_file_is_gone_shows_a_message(self, tmp_path: Path) -> None:
+        from ish.domain.location import SlideRange
+
+        slide = replace(chunk(tmp_path / "deck.pptx", 1, 1), place=SlideRange(1, 1))
+        assert not is_source(slide, load_text(slide))
+
+
+class TestWhatAPreviewShows:
+    def test_the_text_that_a_parser_gives_again_is_marked_whole(
+        self, tmp_path: Path
+    ) -> None:
+        from ish.domain.location import SlideRange
+
+        slide = replace(chunk(tmp_path / "deck.pptx", 3, 3), place=SlideRange(3, 3))
+        around = shown_around(slide, "one\ntwo\n")
+        assert (around.text, around.first, around.marked) == (
+            "one\ntwo\n",
+            3,
+            range(3, 5),
+        )
+
+    def test_a_message_has_no_marked_line(self, tmp_path: Path) -> None:
+        assert shown_around(chunk(tmp_path / "gone.py", 1, 2), None).marked == range(0)
+
+    def test_a_file_that_reads_marks_the_lines_of_the_chunk(
+        self, tmp_path: Path
+    ) -> None:
+        (tmp_path / "f.py").write_text("a\nb\nc\nd\n")
+        around = shown_around(chunk(tmp_path / "f.py", 2, 3), None, context=1)
+        assert (around.first, around.marked) == (1, range(2, 4))

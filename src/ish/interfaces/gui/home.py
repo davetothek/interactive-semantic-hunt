@@ -210,12 +210,19 @@ class Home(Protocol):
         """Show or hide the side panel of Chat that option *name* keeps."""
         ...
 
+    async def ask_in_chat(self, question: str) -> None:
+        """Show Chat, and ask *question* there, as if it was typed."""
+        ...
+
     def open_in_editor(self, chunk: Chunk) -> None:
         """Open *chunk* in the editor, or say why it cannot."""
         ...
 
-    def read_in_window(self, chunk: Chunk) -> None:
-        """Show the whole file of *chunk* in the source view, at its lines."""
+    def read_in_window(self, chunk: Chunk, query: str = "") -> None:
+        """Show the whole file of *chunk* in the source view, at its lines.
+
+        The lines of the result that hold a word of *query* get the tint.
+        """
         ...
 
     def show_source(
@@ -225,6 +232,8 @@ class Home(Protocol):
         whole: Callable[[], Whole],
         text: Callable[[], str],
         edit: Callable[[], None],
+        query: str = "",
+        source: Callable[[str], bool] | None = None,
     ) -> None:
         """Show the source view of *chunk*, with the readers and the editor given."""
         ...
@@ -234,9 +243,17 @@ class Home(Protocol):
         ...
 
     def marked_html(
-        self, text: str, language: str, first: int, marked: Sequence[int]
+        self,
+        text: str,
+        language: str,
+        first: int,
+        marked: Sequence[int],
+        tinted: Sequence[int] | None = None,
     ) -> str:
-        """Return *text* as code HTML from line *first*, with *marked* lines set."""
+        """Return *text* as code HTML from line *first*, with *marked* lines set.
+
+        Each line of *tinted* gets a tint, and each line of *marked* when
+        *tinted* is None."""
         ...
 
     def open_from(self, chunk: Chunk, where: Callable[[], Opening]) -> None:

@@ -11,6 +11,7 @@ import shlex
 import shutil
 import sys
 from collections.abc import Callable, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -521,7 +522,7 @@ def _run_tui(args: CliArgs) -> int:
     """
     from ish.interfaces import updates
     from ish.interfaces.cli.terminal import tui_theme
-    from ish.interfaces.tui.app import IshApp
+    from ish.interfaces.tui.app import AskThis, IshApp
 
     _sync_terminal_size()
     with Ish(args.path, settings=args.settings) as ish:
@@ -535,10 +536,18 @@ def _run_tui(args: CliArgs) -> int:
             config=args.overrides.get(CONFIG_OPTION),
             # A terminal opens the result here. A pipe gets the selection.
             opens=sys.stdout.isatty(),
+            asks=sys.stdout.isatty(),
         )
         selected = app.run()
-    if app.theme_failure:
-        hint(args.settings, app.theme_failure)
+        if app.theme_failure:
+            hint(args.settings, app.theme_failure)
+        if isinstance(selected, AskThis) and args.settings.no_cache:
+            # The index lives in this session alone, so the chat reads it
+            # here. A new session would embed the whole tree again.
+            return _run_chat(args, question=selected.query, session=ish)
+    if isinstance(selected, AskThis):
+        # The chat takes the query, with its filters, as its first question.
+        return _run_chat(args, question=selected.query)
 
     if selected:
         chunk, _score = selected
@@ -578,8 +587,12 @@ def _run_index(args: CliArgs) -> int:
     return 0
 
 
-def _run_chat(args: CliArgs) -> int:
+def _run_chat(args: CliArgs, question: str = "", session: "Ish | None" = None) -> int:
     """Chat about the files of the path, until the person ends it.
+
+    The window asks *question* when it opens. The picker passes the query
+    of a search that way. With *session*, the chat reads that open session
+    in place of a new one, and the caller closes it.
 
     Start at once on what the index holds, and refresh the index on a
     thread, as the picker does. After an upgrade that reads every file
@@ -602,7 +615,14 @@ def _run_chat(args: CliArgs) -> int:
         "under": settings.under,
     }
     settings = replace(settings, type=(), label=(), under="")
-    with Ish(args.path, settings=settings) as ish:
+    opened: AbstractContextManager[Ish]
+    if session is not None:
+        # The filters of the picker end here, and the chat takes its own.
+        session.settings = settings
+        opened = nullcontext(session)
+    else:
+        opened = Ish(args.path, settings=settings)
+    with opened as ish:
         state = _reached(ish)
         if state == 1:
             return 1
@@ -619,6 +639,7 @@ def _run_chat(args: CliArgs) -> int:
             tree=args.path,
             config=args.overrides.get(CONFIG_OPTION),
             refresher=Refresher(ish) if state == 0 else None,
+            question=question,
         )
         return ended or state
 

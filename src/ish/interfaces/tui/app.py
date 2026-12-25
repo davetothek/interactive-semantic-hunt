@@ -5,6 +5,7 @@ import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -19,12 +20,13 @@ from textual.widgets.option_list import Option
 
 from ish import programs
 from ish.application.filters import parse_query
-from ish.application.preview import Around, load_around
+from ish.application.ports.language_model import LanguageModelError
+from ish.application.preview import shown_around
 from ish.application.progress import Progress
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 from ish.interfaces import updates
-from ish.interfaces.conversation import model_failed
+from ish.interfaces.conversation import model_failed, no_model
 from ish.interfaces.editor import Started, start
 from ish.interfaces.format import display_path, format_selection, lexer_of, symbol_of
 from ish.interfaces.plain import plain, plain_line
@@ -32,15 +34,16 @@ from ish.interfaces.python.api import Ish
 from ish.interfaces.python.session import Reach
 from ish.interfaces.refresher import Refresher
 from ish.interfaces.results import (
+    asks_about,
     first_line,
     group_by_file,
     kind_overrides,
     lines_of,
+    marks_of,
 )
 from ish.interfaces.threads import cap_blas_threads
 from ish.interfaces.tui.frame import (
     FRAME_CSS,
-    HERE,
     WIDE,
     Framed,
     ModalInput,
@@ -58,6 +61,16 @@ from ish.interfaces.tui.rows import (
     result_line,
 )
 from ish.interfaces.tui.source import SourcePane
+from ish.interfaces.vocabulary import (
+    ASK_KEYS_TERMINAL,
+    Index,
+    Shared,
+    index_words,
+    nothing_to_ask,
+    sentence,
+    shared_bar,
+    side_words,
+)
 from ish.interfaces.worker import DaemonWorker
 
 # The frame holds these three. The picker reads them here too.
@@ -65,11 +78,9 @@ __all__ = ["WIDE", "IshApp", "ResultList", "StatusLine"]
 
 # The keys the picker answers under each keymap, for F1.
 PICKER_KEYS = (
-    ("enter", "open the highlighted result, or print it to a pipe"),
     ("up, down", "move"),
     ("ctrl+n, ctrl+p", "move"),
     ("ctrl+j, ctrl+k", "move"),
-    ("tab", "finish a filter word"),
     ("ctrl+g", "group by file, or list flat"),
     ("alt+p", "hide or show the preview"),
     ("ctrl+c, ctrl+q", "quit"),
@@ -81,14 +92,23 @@ PICKER_VIM_KEYS = (
     ("ctrl+d, ctrl+u", "move half a page"),
     ("J, K", "scroll the preview"),
     ("]f, [f", "the next or the previous file"),
-    ("o", "open the highlighted result"),
-    ("yy", "copy path:line"),
     ("esc", "quit, in the normal mode"),
 )
 
 
-class IshApp(Framed[Match | None]):
-    """Textual application for interactive semantic search."""
+@dataclass(frozen=True, slots=True)
+class AskThis:
+    """The result of a picker that ends to ask: the query of the search."""
+
+    query: str
+
+
+class IshApp(Framed[Match | AskThis | None]):
+    """Textual application for interactive semantic search.
+
+    The picker ends with the chosen ``Match``, with ``AskThis`` when the
+    person asks about the query, or with nothing.
+    """
 
     CSS = (
         FRAME_CSS
@@ -158,6 +178,11 @@ class IshApp(Framed[Match | None]):
         # binds it to moving focus, and the query field never gives up
         # focus, so the binding takes priority and the key means this.
         Binding("tab", "complete", "Complete", priority=True),
+        # Priority, so the key asks in the normal mode and from the field.
+        # Ctrl+l is one byte in every terminal. Alt+enter reaches the
+        # picker as itself only from a terminal with the kitty protocol.
+        Binding("ctrl+l", "ask", "Ask", priority=True),
+        Binding("alt+enter", "ask", "Ask", priority=True),
     ]
 
     def __init__(
@@ -171,6 +196,7 @@ class IshApp(Framed[Match | None]):
         find_update: Callable[[], Any] | None = None,
         config: str | Path | None = None,
         opens: bool = False,
+        asks: bool = False,
         environ: Mapping[str, str] | None = None,
         run: Run = programs.run,
         leave: Callable[[], AbstractContextManager[Any]] | None = None,
@@ -184,7 +210,10 @@ class IshApp(Framed[Match | None]):
         read in place of the files of the tree. With *opens*, enter opens
         the highlighted result as ``editor.launch`` says, and the picker
         stays. Without it, enter ends the picker with the result.
-        *environ*, *run*, *leave*, and *open_default* are as for the chat.
+        With *asks*, ctrl+l and alt+enter end the picker with ``AskThis``, and the
+        caller starts the chat. Without it, those keys say why they do
+        nothing. *environ*, *run*, *leave*, and *open_default* are as for
+        the chat.
         """
         super().__init__(
             session.settings,
@@ -197,6 +226,7 @@ class IshApp(Framed[Match | None]):
             open_default=open_default,
         )
         self._opens = opens
+        self._asks = asks
         # One thread reads where a source opens, so a read from a server
         # never holds back a search.
         self._opener = DaemonWorker("ish-open")
@@ -245,7 +275,7 @@ class IshApp(Framed[Match | None]):
         )
         self._preview_shown = self.start_preview
         # What the status line says of the index.
-        self._state = Content.styled("opening the index", "$text-muted")
+        self._state = Content.styled(index_words(Index.OPENING), "$text-muted")
 
     def on_unmount(self) -> None:
         """Let the worker threads go when the interface closes."""
@@ -266,7 +296,11 @@ class IshApp(Framed[Match | None]):
             yield Static("", id="filters")
         with Container(id="main"):
             yield ResultList(id="results-list", classes="box")
-            yield SourcePane("Opening the index...", id="preview-pane", classes="box")
+            yield SourcePane(
+                f"{sentence(index_words(Index.OPENING))}...",
+                id="preview-pane",
+                classes="box",
+            )
         yield Static("", id="keys")
 
     def on_mount(self) -> None:
@@ -301,6 +335,8 @@ class IshApp(Framed[Match | None]):
     def on_resize(self, event: events.Resize) -> None:
         """Lay the panes out again for the new width of the terminal."""
         self._fit(event.size.width)
+        # The window has its new size once it has drawn, and the bar fits it.
+        self.call_after_refresh(self.show_keys)
 
     def _fit(self, width: int) -> None:
         """Stand the panes side by side at ``WIDE`` columns and more.
@@ -424,7 +460,7 @@ class IshApp(Framed[Match | None]):
             *mode_part(self.modes),
             self._state,
             ("  ·  ", "$text-disabled"),
-            (HERE, "$accent"),
+            (side_words(None), "$accent"),
         )
         line.show(Content.assemble(*left), right)
 
@@ -432,26 +468,45 @@ class IshApp(Framed[Match | None]):
         """Write the key bar: each key the picker answers, and what it does now."""
         results = self.query_one(ResultList)
         results.border_subtitle = "^g flat list" if self.grouped else "^g group by file"
+        shared = shared_bar(self.shared_keys(normal=self.modes.normal))
+        # The shared keys come first, then the keys of the screen, the most
+        # useful first, then the way out.
         if self.modes.normal:
             keys = [
+                *shared,
                 ("j/k", "move"),
-                ("o", "open"),
-                ("yy", "copy"),
                 ("]f", "next file"),
                 ("i", "insert"),
-                ("?", "keys"),
                 ("q", "quit"),
             ]
+            back = 2
         else:
             keys = [
-                ("enter", "open"),
+                *shared,
                 ("^g", "flat" if self.grouped else "group"),
                 ("alt+p", "hide preview" if self._preview_shown else "preview"),
                 ("^t", "theme"),
-                ("f1 ^/", "keys"),
                 ("esc", "normal" if self.modes.vim else "quit"),
             ]
-        self.key_bar(keys)
+            back = 1
+        self.key_bar(keys, front=len(shared), back=back)
+
+    def shared_keys(self, *, normal: bool) -> dict[Shared, str]:
+        """Return the key of each shared action the picker answers."""
+        if normal:
+            return {
+                Shared.OPEN: "o",
+                Shared.COPY: "yy",
+                Shared.ASK: ASK_KEYS_TERMINAL,
+                Shared.KEYS: "?",
+            }
+        return {
+            Shared.OPEN: "enter",
+            Shared.COPY: "ctrl+y",
+            Shared.ASK: ASK_KEYS_TERMINAL,
+            Shared.COMPLETE: "tab",
+            Shared.KEYS: "f1, ctrl+/",
+        }
 
     def _show_count(self, text: str) -> None:
         """Write *text*, the count and time of a search, on the query box."""
@@ -502,9 +557,13 @@ class IshApp(Framed[Match | None]):
         self._index_ready = True
         count = f" · {len(self._all_chunks):,} chunks"
         self._state = (
-            Content.assemble(("partial", "$warning"), (count, "$text-muted"))
+            Content.assemble(
+                (index_words(Index.PARTIAL), "$warning"), (count, "$text-muted")
+            )
             if partial
-            else Content.assemble(("up to date", "$success"), (count, "$text-muted"))
+            else Content.assemble(
+                (index_words(Index.UP_TO_DATE), "$success"), (count, "$text-muted")
+            )
         )
         self.show_status()
         typed = self.query_one(Input).value
@@ -517,13 +576,13 @@ class IshApp(Framed[Match | None]):
 
     def _on_no_index(self, missing: str | None) -> None:
         """Say that the tree has no index, and how to make one."""
-        self._state = Content.styled("no index", "$warning")
+        self._state = Content.styled(index_words(Index.NO_INDEX), "$warning")
         self.show_status()
         self._say(str(missing))
 
     def _on_index_error(self, error: str) -> None:
         """Called if background indexing fails."""
-        self._state = Content.styled("index failed", "$error")
+        self._state = Content.styled(index_words(Index.FAILED), "$error")
         self.show_status()
         self._say(f"Error building index:\n{error}")
 
@@ -656,10 +715,14 @@ class IshApp(Framed[Match | None]):
         # A chunk with a place, such as a slide, has no lines of its file
         # to show. The session parses the file again for its text.
         parsed = self.session.text_of(chunk) if chunk.place is not None else None
-        around = (
-            Around(parsed, chunk.start_line, range(0))
-            if parsed
-            else load_around(chunk, self.session.settings.encodings, self.session.files)
+        around = shown_around(
+            chunk, parsed, self.session.settings.encodings, self.session.files
+        )
+        _bar, lit = marks_of(
+            around.text,
+            around.first,
+            around.marked,
+            self.query_one(Input).value,
         )
         show_source(
             self,
@@ -672,6 +735,7 @@ class IshApp(Framed[Match | None]):
             lexer=lexer_of(chunk),
             first=around.first,
             marked=around.marked,
+            lit=lit,
             top=self.view_top(chunk),
         )
 
@@ -906,6 +970,44 @@ class IshApp(Framed[Match | None]):
     def action_open(self) -> None:
         """Choose the highlighted result."""
         self._choose(self._highlighted_result())
+
+    def action_ask(self) -> None:
+        """End the picker to ask about the query, when a chat can answer it.
+
+
+        Say why instead, and stay, for an empty query, an output that is
+        no terminal, or a language model that is not set.
+        """
+        query = self.query_one(Input).value.strip()
+        if not asks_about(query):
+            self.notify(nothing_to_ask(ASK_KEYS_TERMINAL))
+            return
+        if not self._asks:
+            self.notify("The chat needs a terminal. Run ish chat there.")
+            return
+        reach = self.session.reach()
+        if reach.empty:
+            # The chat has nothing to read, so it would end at once.
+            self.notify(plain(reach.missing or ""), severity="warning", markup=False)
+            return
+        try:
+            self.session.prepare()
+        except Exception as exc:
+            failure = plain(str(exc))
+            unset = isinstance(exc, LanguageModelError) and not (
+                self.session.settings.language_model
+            )
+            self.notify(
+                no_model(failure) if unset else failure,
+                severity="warning",
+                markup=False,
+            )
+            return
+        self.exit(AskThis(query))
+
+    def action_copy_place(self) -> None:
+        """Copy the path and the first line of the highlighted result."""
+        self.action_copy()
 
     def action_copy(self) -> None:
         """Copy the path and the first line of the highlighted result."""

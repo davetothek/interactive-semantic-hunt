@@ -157,6 +157,35 @@ class TestTheHits:
 
         simulate(FakeSession(), test, tmp_path)
 
+    def test_each_line_of_the_result_has_a_bar_and_the_hit_a_tint(
+        self, tmp_path: Path
+    ) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            await window.search_view.search_now("alp")
+            content = window.search_view.preview.content
+            assert content.count('class="ish-mark"') >= content.count('class="hll"')
+            assert content.count('class="ish-mark"') == content.count('class="linenos"')
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_a_message_in_place_of_the_source_gets_no_mark(
+        self, tmp_path: Path
+    ) -> None:
+        from dataclasses import replace
+
+        gone = replace(chunk("gone"), text="")
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            await window.search_view.search_now("gone")
+            content = window.search_view.preview.content
+            assert "exists" in content
+            assert "ish-mark" not in content
+            assert 'class="hll"' not in content
+
+        simulate(FakeSession([gone]), test, tmp_path)
+
     def test_the_preview_is_a_pane_the_code_fills(self, tmp_path: Path) -> None:
         """The background of a code style stopped at the width of the pane.
 
@@ -170,11 +199,13 @@ class TestTheHits:
 
         simulate(FakeSession(), test, tmp_path)
 
-    def test_a_filter_word_marks_no_line(self, tmp_path: Path) -> None:
+    def test_a_filter_word_tints_the_whole_result(self, tmp_path: Path) -> None:
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
             await window.search_view.search_now("type:code")
-            assert 'class="hll"' not in window.search_view.preview.content
+            content = window.search_view.preview.content
+            assert content.count('class="hll"') == content.count('class="linenos"')
+            assert 'class="hll"' in content
 
         simulate(FakeSession(), test, tmp_path)
 
@@ -515,6 +546,45 @@ class TestKeys:
 
         simulate(FakeSession(), test, tmp_path)
 
+    def test_alt_enter_outside_the_query_asks_too(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            asked: list[str] = []
+
+            async def ask_in_chat(question: str) -> None:
+                asked.append(question)
+
+            window.ask_in_chat = ask_in_chat  # type: ignore[method-assign]
+            window.search_view.query.set_value("what resets?")
+            press(user, "Enter", alt=True)
+            for _ in range(100):
+                if asked:
+                    break
+                await asyncio.sleep(0.02)
+            assert asked == ["what resets?"]
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_the_shared_keys_come_first_in_the_order_of_the_vocabulary(self) -> None:
+        shown = [what for _caps, what in search.KEYS[:5]]
+        assert shown == ["open", "copy", "ask", "complete", "keys"]
+        assert search.KEYS[0][0] == ("Enter",)
+        assert search.KEYS[2][0] == ("alt+Enter",)
+        assert search.KEYS[4][0] == ("F1", "?")
+
+    def test_f1_shows_the_keys_outside_and_inside_the_query(
+        self, tmp_path: Path
+    ) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            await every_chunk(window)
+            press(user, "F1")
+            await user.should_see(marker="key-overlay")
+            for dialog in list(user.find(ui.dialog).elements):
+                dialog.close()
+            user.find(marker="query").trigger("keydown.f1")
+            await user.should_see(marker="key-overlay")
+
+        simulate(FakeSession(), test, tmp_path)
+
     def test_a_key_moves_nothing_while_a_dialog_is_open(self, tmp_path: Path) -> None:
         async def test(user: User, window: app.Window) -> None:
             await every_chunk(window)
@@ -636,7 +706,8 @@ class TestKeys:
             await ready(window)
             press(user, "?")
             await user.should_see(marker="key-overlay")
-            await user.should_see("copy the path")
+            for _caps, what in search.KEYS[search.BAR_KEYS :]:
+                await user.should_see(what, marker="key-overlay")
             for dialog in list(user.find(ui.dialog).elements):
                 dialog.close()
 
@@ -879,8 +950,10 @@ class TestTheSwitch:
         simulate(with_server(), test, tmp_path, connect=FakeRemote)
 
     def test_the_server_half_names_the_host_of_the_server(self) -> None:
-        assert search.server_name("https://ish.example.com/mcp") == "ish.example.com"
-        assert search.server_name("ish.example.com") == "ish.example.com"
+        from ish.interfaces.vocabulary import server_name
+
+        assert server_name("https://ish.example.com/mcp") == "ish.example.com"
+        assert server_name("ish.example.com") == "ish.example.com"
 
     def test_the_button_of_the_status_line_changes_the_side_from_every_view(
         self, tmp_path: Path

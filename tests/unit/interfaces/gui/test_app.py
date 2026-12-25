@@ -843,6 +843,40 @@ class TestPreview:
 
         assert conversation._no_link(chunk("alpha")) == ""
 
+    def test_a_marked_line_has_a_bar_and_a_tint(self) -> None:
+        html = app.code_html("a = 1\nb = 2\nc = 3\n", "python", 1, [2])
+        assert html.count('class="ish-mark"') == 1
+        assert html.count('class="hll"') == 1
+        assert (
+            '<span class="ish-mark"><span class="hll"><span class="linenos">2' in html
+        )
+
+    def test_a_line_can_have_a_bar_and_no_tint(self) -> None:
+        html = app.code_html("a = 1\nb = 2\nc = 3\n", "python", 1, [1, 2, 3], [2])
+        assert html.count('class="ish-mark"') == 3
+        assert html.count('class="hll"') == 1
+
+    def test_the_lines_of_a_result_get_a_bar_and_the_hits_a_tint(self) -> None:
+        html = app.marked_code("one\nrank here\nthree\n", "text", 5, "rank")
+        assert html.count('class="ish-mark"') == 3
+        assert html.count('class="hll"') == 1
+        assert '<span class="hll"><span class="linenos">6</span>' in html
+
+    def test_a_result_with_no_query_is_marked_and_tinted_whole(self) -> None:
+        html = app.marked_code("one\ntwo\n", "text", 5)
+        assert html.count('class="ish-mark"') == 2
+        assert html.count('class="hll"') == 2
+
+    def test_a_marked_text_stays_escaped(self) -> None:
+        html = app.marked_code("<b>x</b>\n", "text", 1, "x")
+        assert "<b>" not in html
+        assert "&lt;b&gt;" in html
+
+    def test_the_bar_is_drawn_for_each_scheme(self) -> None:
+        sheet = theme.css()
+        assert f".{theme.CODE_CLASS} .ish-mark::before" in sheet
+        assert "background: var(--ish-primary);" in sheet
+
     def test_a_language_pygments_does_not_know_shows_as_text(self) -> None:
         html = app.code_html("<b>", "no-such-language", 4)
         assert "&lt;b&gt;" in html
@@ -4685,7 +4719,7 @@ class TestFreshPill:
     def test_a_tree_with_no_index_says_so(self, tmp_path: Path) -> None:
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
-            await user.should_see("No index yet", marker="fresh-label")
+            await user.should_see("No index", marker="fresh-label")
             await user.should_see(marker="build-index")
 
         simulate(FakeSession(stored=False), test, tmp_path)
@@ -4865,12 +4899,12 @@ class TestTreeRows:
             await ready(window)
             window.tabs.set_value("trees")
             await user.should_see("Embedding 312 of 488", retries=50)
-            await user.should_see("No index yet")
+            await user.should_see("No index")
             await user.should_see("Cannot read")
             await user.should_see("locked")
-            await user.should_see(
-                "2 chunks · the window refreshes it when it opens the tree"
-            )
+            # The open tree, whose refresh the window finished, is up to date.
+            await user.should_see("Up to date")
+            await user.should_see("2 chunks")
             await user.should_see("5 trees", marker="tree-count")
             (bar,) = user.find(marker="progress").elements
             assert bar.props["value"] == pytest.approx(312 / 488)
@@ -4910,6 +4944,54 @@ class TestTreeRows:
             tmp_path,
             open_session=self.opener(trees, made),
         )
+
+    def test_a_tree_that_a_build_just_finished_is_up_to_date(
+        self, tmp_path: Path, trees: dict[str, Path]
+    ) -> None:
+        gui_state.save(
+            tmp_path / "state" / "gui.json",
+            gui_state.State(trees=[str(trees["kept"])]),
+        )
+        made: list[FakeSession] = []
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            window.tabs.set_value("trees")
+            await until(lambda: bool(made), "the tree was never read")
+            view = window.trees_view
+            before = view._shown(trees["kept"])
+            assert before.label == "Indexed"
+            with user:
+                await view.build_index(trees["kept"])
+            assert trees["kept"] in view._refreshed
+            after = view._shown(trees["kept"])
+            assert after.label == "Up to date"
+            assert "the window refreshes it" not in after.detail
+
+        simulate(
+            FakeSession(),
+            test,
+            tmp_path,
+            open_session=self.opener(trees, made),
+        )
+
+    def test_a_refresh_of_the_open_tree_ends_up_to_date_and_a_failure_ends_it(
+        self, tmp_path: Path
+    ) -> None:
+        session = FakeSession()
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            view = window.trees_view
+            path = window.session.path
+            await view.refresh()
+            assert path in view._refreshed
+            assert view._shown(path).label == "Up to date"
+            session._fail_index = "disk full"
+            await view.refresh()
+            assert path not in view._refreshed
+
+        simulate(session, test, tmp_path)
 
     def test_a_build_that_fails_says_why(
         self, tmp_path: Path, trees: dict[str, Path]
@@ -5086,14 +5168,14 @@ class TestTreeRows:
             await ready(window)
             view = window.trees_view
             await view.show_trees()
-            await user.should_see("No index yet", marker="fresh")
+            await user.should_see("No index", marker="fresh")
             trees["empty"].rmdir()
             await view.tick()
             await user.should_see("Folder is gone", marker="fresh")
             trees["empty"].mkdir()
             await view.tick()
             await user.should_not_see("Folder is gone")
-            await user.should_see("No index yet", marker="fresh")
+            await user.should_see("No index", marker="fresh")
             # A folder gone at the read is read again when it comes back.
             trees["empty"].rmdir()
             await view.show_trees()
@@ -5102,7 +5184,7 @@ class TestTreeRows:
             opened = len(made)
             await view.tick()
             assert len(made) == opened + 1
-            await user.should_see("No index yet", marker="fresh")
+            await user.should_see("No index", marker="fresh")
 
         simulate(FakeSession(), test, tmp_path, open_session=self.opener(trees, made))
 
@@ -5762,7 +5844,7 @@ class TestRemoveATree:
             user.find(marker="tree-delete").click()
             user.find(marker="index-confirm").click()
             await until(lambda: session.forgotten == 1, "the index never went")
-            await user.should_see("No index yet", marker="fresh")
+            await user.should_see("No index", marker="fresh")
             # The tree stays open, and nothing builds the index again.
             assert window.session is session
             assert session.indexed == 0
@@ -6343,7 +6425,7 @@ class TestAnOpenButtonOnEachRow:
             await until(lambda: session.forgotten == 1, "the index never went")
             await until(lambda: window._ready and window.listed, "never listed")
             assert not window.status.text.startswith("Opening")
-            await user.should_see("No index yet", marker="fresh")
+            await user.should_see("No index", marker="fresh")
             assert window.session is session
             assert where == [window.anchor]
 

@@ -1,0 +1,202 @@
+"""The words and keys that the picker, the chat, and the window share.
+
+Each front end draws its own screen. All of them take from here what to
+call the state of an index and the side that a search reads, the actions
+that every screen answers, and the order and the label of each. A person
+who learns one screen reads the next one at once. A front end that
+starts a sentence with one of these words calls ``sentence()``.
+"""
+
+import re
+from collections.abc import Mapping
+from enum import StrEnum
+from typing import Protocol
+from urllib.parse import urlparse
+
+
+class Index(StrEnum):
+    """The state of the index of a tree, with the one text that names it.
+
+    ``UP_TO_DATE`` is an index that a refresh just finished or that a live
+    server keeps. ``INDEXED`` is an index that exists, and that nothing
+    keeps current.
+    """
+
+    OPENING = "opening the index"
+    REFRESHING = "refreshing"
+    UP_TO_DATE = "up to date"
+    INDEXED = "indexed"
+    PARTIAL = "partial"
+    NO_INDEX = "no index"
+    FAILED = "index failed"
+
+
+class Reached(Protocol):
+    """What a read of a tree reaches, as ``Reach`` of the session says it."""
+
+    @property
+    def partial(self) -> bool:
+        """Return True for an answer from the sources beside a tree."""
+        ...
+
+    @property
+    def empty(self) -> bool:
+        """Return True when a read of the tree reaches no index."""
+        ...
+
+
+# The side of a tree that this machine holds.
+THIS_MACHINE = "this machine"
+
+# The side that a window names before the person has set a server.
+A_SERVER = "server"
+
+
+def index_words(state: Index) -> str:
+    """Return the text of *state*, in lower case."""
+    return state.value
+
+
+def state_of(reach: Reached) -> Index:
+    """Return the state of the index that a read reaches, once it is current."""
+    if reach.empty:
+        return Index.NO_INDEX
+    return Index.PARTIAL if reach.partial else Index.UP_TO_DATE
+
+
+# The user part of an address, with its password: ``user:secret@``.
+_USER_PART = re.compile(r"(?<=//)[^/@?#]*@")
+
+
+def server_name(url: str) -> str:
+    """Return the name of the server at *url*: its host, and its port when it has one.
+
+    Write an IPv6 host in brackets, as a URL does. Never include the user
+    part or a password of the address. An address with no host, such as
+    ``file:///tree``, or one that cannot be read, gives itself without
+    its user part.
+    """
+    try:
+        parts = urlparse(url if "://" in url else f"//{url}")
+        host = parts.hostname
+        try:
+            port = parts.port
+        except ValueError:
+            port = None
+    except ValueError:
+        return _USER_PART.sub("", url)
+    if not host:
+        return _USER_PART.sub("", url)
+    if ":" in host:
+        host = f"[{host}]"
+    return f"{host}:{port}" if port else host
+
+
+def host_of(place: str) -> str | None:
+    """Return the name of the server that *place* names, or None for a path."""
+    if "://" not in place:
+        return None
+    return server_name(place)
+
+
+def side_words(host: str | None) -> str:
+    """Return the name of the side that a search reads.
+
+    *host* is the name of the server, or None for this machine.
+    """
+    return THIS_MACHINE if host is None else host
+
+
+def sentence(words: str) -> str:
+    """Return *words* with a capital letter, as a label or a pill starts."""
+    return words[:1].upper() + words[1:]
+
+
+class Shared(StrEnum):
+    """An action that a front end may answer.
+
+    A front end binds the actions it has. The chat of the terminal binds
+    no key to finish a filter word, so its bar leaves that action out.
+    """
+
+    OPEN = "open"
+    COPY = "copy"
+    ASK = "ask"
+    COMPLETE = "complete"
+    KEYS = "keys"
+
+
+# The order of the shared actions in a key bar and in the list of keys.
+# A new front end reads this order and does not copy it.
+SHARED = tuple(Shared)
+
+# The keys that ask, in a terminal and in the window. A terminal sends
+# ctrl+l as one byte. Only a terminal with the kitty keyboard protocol
+# sends alt+enter as a key of its own, so a terminal names ctrl+l first.
+ASK_KEYS_TERMINAL = "ctrl+l, alt+enter"
+ASK_KEYS_WINDOW = "alt+Enter"
+
+# The actions whose key bar shows the first of their keys alone.
+FIRST_KEY_ONLY = frozenset({Shared.ASK})
+
+
+def nothing_to_ask(keys: str) -> str:
+    """Return what a front end says when a query has no word to ask about.
+
+    *keys* names the keys that ask.
+    """
+    return f"Add words to the query first. {keys} asks about them."
+
+
+# What a key bar says of each shared action.
+BAR_LABELS = {
+    Shared.OPEN: "open",
+    Shared.COPY: "copy",
+    Shared.ASK: "ask",
+    Shared.COMPLETE: "complete",
+    Shared.KEYS: "keys",
+}
+
+# What the list of keys says of each shared action.
+HELP_LABELS = {
+    Shared.OPEN: "open the highlighted result or source",
+    Shared.COPY: "copy the place of the result, as path:line",
+    Shared.ASK: "ask the question or the query, and read the answer in the chat",
+    Shared.COMPLETE: "finish a filter word",
+    Shared.KEYS: "show these keys",
+}
+
+
+def bar_key(key: str) -> str:
+    """Return *key*, as the list of keys writes it, in the short form of a key bar.
+
+    ``ctrl+y`` becomes ``^y``, and a list of keys such as ``f1, ctrl+/``
+    becomes ``f1 ^/``.
+    """
+    return key.replace("ctrl+", "^").replace(", ", " ")
+
+
+def shared_bar(keys: Mapping[Shared, str]) -> list[tuple[str, str]]:
+    """Return each shared action that *keys* binds, as a key and its bar label.
+
+    *keys* gives the text of the key of each action a front end answers
+    in its current mode, as the list of keys writes it. The result
+    follows ``SHARED``.
+    """
+    return [
+        (
+            bar_key(
+                keys[action].split(", ")[0]
+                if action in FIRST_KEY_ONLY
+                else keys[action]
+            ),
+            BAR_LABELS[action],
+        )
+        for action in SHARED
+        if action in keys
+    ]
+
+
+def shared_help(keys: Mapping[Shared, str]) -> list[tuple[str, str]]:
+    """Return each shared action that *keys* binds, as a key and its help text."""
+    return [(keys[action], HELP_LABELS[action]) for action in SHARED if action in keys]

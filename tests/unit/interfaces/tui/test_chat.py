@@ -522,7 +522,7 @@ class TestSources:
                 shown = preview.content
                 assert isinstance(shown, Source)
                 assert shown.first == 1
-                assert shown.plain(40)[2].endswith("It resets the board.")
+                assert shown.plain(40)[2].rstrip().endswith("It resets the board.")
                 app.action_cycle_theme()
                 app.query_one("#sources", OptionList).highlighted = 0
                 await pilot.pause()
@@ -1213,7 +1213,9 @@ class TestTheLayout:
                 assert app.query_one("#ask-box").border_title == "Ask"
                 assert app.query_one("#ask-box").border_subtitle == "↵ send"
                 bar = str(app.query_one("#keys", Static).content)
-                assert bar.startswith("↵ send  ^s sources  ^o open")
+                assert bar.startswith(
+                    "^o open  ^y copy  enter ask  f1 ^/ keys  ^s sources"
+                )
                 assert lines(app, ".who") == ["you", "ish"]
 
         run(body)
@@ -2300,7 +2302,7 @@ class TestASourceOfAKeptChatIsReadAgain:
             assert str(preview.border_title).endswith("boot.md:1-3 · markdown")
             shown = preview.content
             assert isinstance(shown, Source)
-            assert shown.plain(40)[2].endswith("It resets the board.")
+            assert shown.plain(40)[2].rstrip().endswith("It resets the board.")
 
         self._shown(session, check)
 
@@ -2324,7 +2326,12 @@ class TestASourceOfAKeptChatIsReadAgain:
             assert preview.border_subtitle == NOT_READ_AGAIN
             shown = preview.content
             assert isinstance(shown, Source)
-            assert shown.plain(60)[0].endswith("boot.md is gone from the tree.")
+            assert (
+                shown.plain(60)[0].rstrip().endswith("boot.md is gone from the tree.")
+            )
+            # A message in place of the source gets no mark.
+            assert shown.marked == range(0)
+            assert shown.tinted() == []
 
         self._shown(Session(), check)
 
@@ -3110,6 +3117,30 @@ class TestTheChatStartsBeforeTheRefresh:
                 assert said == ["The index is up to date."]
 
         run(body)
+
+    def test_the_status_line_names_the_state_of_the_index(self) -> None:
+        refresh = Refreshing()
+
+        async def body() -> list[str]:
+            app = ChatApp(Session(), refresher=refresh)  # type: ignore[arg-type]
+            async with app.run_test(size=(120, 30)) as pilot:
+                seen = [status_of(app)]
+                await refresh.call("on_ready", Reach())
+                await pilot.pause()
+                seen.append(status_of(app))
+                await refresh.call("on_ready", Reach(missing="Run ish index."))
+                await pilot.pause()
+                seen.append(status_of(app))
+                await refresh.call("on_error", RuntimeError("disk full"))
+                await pilot.pause()
+                seen.append(status_of(app))
+                return seen
+
+        before, current, none, failed = asyncio.run(body())
+        assert "up to date" not in before
+        assert "up to date  ·  this machine" in current
+        assert "no index  ·  this machine" in none
+        assert "index failed  ·  this machine" in failed
 
     def test_a_refresh_with_nothing_to_do_ends_with_no_word(self) -> None:
         refresh = Refreshing()

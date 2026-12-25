@@ -29,6 +29,8 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   - `ish-mcp` and `ish-serve`.
   - `ish index`, `ish list sources|labels|types`, and `ish --sweep`.
   - The CLI search, answer, and chat, and `--refresh` before it refreshes.
+    The chat that alt+enter of the picker starts is the CLI chat, so it
+    calls the cap first.
   - The picker, on its search thread, and the refresh of
     `interfaces/refresher.py`, on its thread or the worker of the GUI.
   - The GUI.

@@ -20,7 +20,7 @@ from typing import BinaryIO
 
 from ish.application.files import Files, read_all
 from ish.domain.chunk import Chunk
-from ish.domain.text import decode, lines_of
+from ish.domain.text import decode, lines_of, split_lines
 
 log = logging.getLogger(__name__)
 
@@ -416,6 +416,48 @@ def load_around(
         )
         return Around(problem, chunk.start_line, range(0))
     return Around(above + rest, start, lines_of_chunk)
+
+
+def shown_around(
+    chunk: Chunk,
+    parsed: str | None,
+    encodings: Sequence[str] = (),
+    files: Files | None = None,
+    context: int = CONTEXT_LINES,
+) -> Around:
+    """Return what a preview shows of *chunk*, with *context* lines around it.
+
+    *parsed* is the text that the parser gives again for a chunk with a
+    place, such as a slide, which has no lines of its file. That text is
+    the whole result, so each of its lines is marked. Any other chunk
+    shows its lines, as ``load_around()`` gives them. A message in place
+    of the source has no marked line.
+    """
+    if parsed:
+        first = chunk.start_line
+        return Around(parsed, first, range(first, first + len(split_lines(parsed))))
+    return load_around(chunk, encodings, files, context)
+
+
+def is_source(
+    chunk: Chunk,
+    shown: str,
+    sent: str | None = None,
+    encodings: Sequence[str] = (),
+    files: Files | None = None,
+) -> bool:
+    """Return True when *shown*, the text a view shows of *chunk*, is a source.
+
+    A chunk that carries its own text, a text that a front end *sent*, and
+    a file that reads show a source. Otherwise the text is a source only
+    when it is not the message that the loader writes for the chunk. A
+    slide whose file is gone shows that message, and a slide that its
+    parser reads again shows its text.
+    """
+    if chunk.text or sent:
+        return True
+    around = load_around(chunk, encodings, files, context=0)
+    return bool(around.marked) or shown != around.text
 
 
 def _file_text(

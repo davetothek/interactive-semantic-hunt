@@ -98,6 +98,7 @@ from ish.interfaces.conversation import (
     kept_chunk,
     kept_opening,
     model_failed,
+    no_model,
     picked,
     read_kept,
     refresh_failed,
@@ -113,12 +114,14 @@ from ish.interfaces.editor import Started, start
 from ish.interfaces.format import (
     citations,
     display_path,
+    format_selection,
     lexer_of,
     preview_title,
     symbol_of,
 )
 from ish.interfaces.plain import plain, plain_line
 from ish.interfaces.python.session import Session
+from ish.interfaces.results import whole_marks
 from ish.interfaces.tui import frame
 from ish.interfaces.tui.frame import (
     FRAME_CSS,
@@ -135,6 +138,13 @@ from ish.interfaces.tui.frame import (
 from ish.interfaces.tui.rows import Row, command_line, question_heading, source_line
 from ish.interfaces.tui.screens import ChatsScreen
 from ish.interfaces.tui.source import SourcePane
+from ish.interfaces.vocabulary import (
+    Index,
+    Shared,
+    index_words,
+    shared_bar,
+    state_of,
+)
 from ish.interfaces.worker import DaemonWorker
 
 if TYPE_CHECKING:
@@ -195,13 +205,11 @@ LIST_BOUNDS = (3, 40)
 
 # The keys the chat answers under each keymap, for F1.
 CHAT_KEYS = (
-    ("enter", "ask the question, or run a command"),
-    ("/", "the commands, at the start of the question"),
+    ("/", "the commands, at the start of the question; enter runs one"),
     ("up, down", "move in the list of the commands"),
     ("tab, enter", "take the marked command, or its value"),
     ("tab", "move between the question and the sources"),
     ("ctrl+j, ctrl+k", "mark the next or the previous source"),
-    ("ctrl+o", "open the marked source"),
     ("ctrl+s", "grow the list of sources and show the marked one, or shrink it"),
     ("ctrl+f", "the Type and Label filters"),
     ("ctrl+l", "the chats kept of this tree: enter opens the marked one"),
@@ -223,7 +231,6 @@ CHAT_VIM_KEYS = (
     ("ctrl+d, ctrl+u", "scroll the chat half a page"),
     ("J, K", "mark the next or the previous source"),
     ("]f, [f", "the sources of the next or the previous reply"),
-    ("o", "open the marked source"),
     ("yy", "copy the last answer"),
     ("esc", "name the key that quits, in the normal mode"),
 )
@@ -243,10 +250,7 @@ def failed_text(exc: Exception) -> str:
     """Return the Markdown a reply shows when its answer fails with *exc*."""
     failure = plain(str(exc))
     if isinstance(exc, LanguageModelError):
-        return (
-            f"{failure}\n\nName a language model: `language_model` and "
-            "`allowed_language_models` in the config file of the user."
-        )
+        return no_model(failure)
     if isinstance(exc, LookupError):
         return failure
     text = f"The question failed: {failure}"
@@ -303,6 +307,15 @@ class CitedMarkdown(Markdown):
     """The Markdown of a reply, whose citations stand out from the text."""
 
     BLOCKS = {**Markdown.BLOCKS, "paragraph_open": CitedParagraph}
+
+
+def waiting_note(step: str | None) -> str:
+    """Return the note under a question that waits for the index.
+
+    *step* is what the refresh of the index does now, or None before it
+    shows a step.
+    """
+    return f"Waits for the index. {step}…" if step else "Waits for the index."
 
 
 def said(who: str, widget: Widget) -> Horizontal:
@@ -438,9 +451,13 @@ class ChatApp(Framed[None]):
         tree: Path | None = None,
         config: str | Path | None = None,
         refresher: "Refresher | None" = None,
+        question: str = "",
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         """Chat about the files of *session*.
+
+        *question* is asked as soon as the window opens. The picker
+        passes the query of a search that way.
 
         *tree* is the path the settings of the chat were loaded from, and
         *config* the config file the command line named. The chat keeps
@@ -466,6 +483,9 @@ class ChatApp(Framed[None]):
         # The kept chat that the window goes on with when it opens, and
         # what the window says when it opens.
         self._resumed = resumed
+        self._question = question
+        # The line of the handed-over question and its note, while it waits.
+        self._waiting: tuple[Horizontal, Static] | None = None
         self._notice = notice
         self.session = session
         # The filters that stay as given, such as lang. A type, a label,
@@ -531,6 +551,8 @@ class ChatApp(Framed[None]):
         # The step of the refresh that runs, which the status line shows,
         # or None. The pace comes from the steps the refresh gave.
         self._refreshing: str | None = None
+        # The state of the index once a refresh ended, or None before.
+        self._index: Index | None = None
         self._pacer = Pacer()
         # True once the refresh read or embedded a file.
         self._refresh_worked = False
@@ -601,6 +623,10 @@ class ChatApp(Framed[None]):
             )
         if self._resumed is not None:
             await self.go_on(self._resumed)
+        if self._question and self._refresher is None:
+            await self._ask_handed_over()
+        elif self._question:
+            await self._show_waiting()
         if self._notice:
             self.notify(self._notice, markup=False)
 
@@ -614,6 +640,8 @@ class ChatApp(Framed[None]):
     def on_resize(self, event: events.Resize) -> None:
         """Lay the panes out again for the new width of the terminal."""
         self._fit(event.size.width)
+        # The window has its new size once it has drawn, and the bar fits it.
+        self.call_after_refresh(self.show_keys)
 
     def _fit(self, width: int) -> None:
         """Stand the replies and the sources side by side at ``WIDE`` columns."""
@@ -621,6 +649,7 @@ class ChatApp(Framed[None]):
         self.query_one("#main").set_class(self._wide, "wide")
         side = self.query_one("#side", Vertical)
         side.styles.width = f"{self.side_percent}%" if self._wide else None
+        self.show_keys()
         self.show_status()
 
     def _lay_list(self) -> None:
@@ -644,14 +673,14 @@ class ChatApp(Framed[None]):
                 "$foreground" if self._title else "$text-muted",
             ),
         )
-        refreshing: list[tuple[str, str]] = (
-            [
-                (f"{plain_line(self._refreshing)}…", "$warning"),
-                ("  ·  ", "$text-disabled"),
-            ]
-            if self._refreshing
-            else []
-        )
+        refreshing: list[tuple[str, str]] = []
+        if self._refreshing:
+            refreshing = [(f"{plain_line(self._refreshing)}…", "$warning")]
+        elif self._index is not None:
+            level = "$success" if self._index is Index.UP_TO_DATE else "$warning"
+            refreshing = [(index_words(self._index), level)]
+        if refreshing:
+            refreshing.append(("  ·  ", "$text-disabled"))
         right = Content.assemble(
             "  ",
             *mode_part(self.modes),
@@ -689,9 +718,9 @@ class ChatApp(Framed[None]):
             self._refresh_worked = True
         self._from_thread(self.show_refresh, self._pacer.describe(step))
 
-    def _refresh_ready(self, _reach: "Reach") -> None:
+    def _refresh_ready(self, reach: "Reach") -> None:
         """Say that the refresh ended, from its thread."""
-        self._from_thread(self.refreshed)
+        self._from_thread(self.refreshed, state_of(reach))
 
     def _refresh_failed(self, error: Exception) -> None:
         """Say that the refresh failed, from its thread."""
@@ -708,11 +737,48 @@ class ChatApp(Framed[None]):
     def show_refresh(self, step: str) -> None:
         """Show *step*, what the refresh of the index does now, on the status line."""
         self._refreshing = step
+        if self._waiting is not None:
+            self._waiting[1].update(plain(waiting_note(step)))
         self.show_status()
 
-    def refreshed(self) -> None:
+    async def _show_waiting(self) -> None:
+        """Show the handed-over question as the line of the person, with a note.
+
+        The note says that the question waits for the index, and what the
+        index does. The question stays out of the field, which is the
+        person's own.
+        """
+        asked = said("you", verbatim(self._question, "question"))
+        note = verbatim(waiting_note(self._refreshing), "aside")
+        self._waiting = (asked, note)
+        await self._turns().mount(asked, note)
+        self.query_one("#messages", VerticalScroll).scroll_end(animate=False)
+
+    async def _ask_handed_over(self) -> None:
+        """Ask the question that the picker handed over, once, as a question.
+
+        With a refresh behind the chat, the question waits for its end, or
+        for the first question that the person sends. The session then
+        holds its chunks, and its reach is no longer stale. The text is a
+        question, so no command or quit word of the field reads it.
+        """
+        question, self._question = self._question, ""
+        if not question:
+            return
+        if self._waiting is not None:
+            for widget in self._waiting:
+                await widget.remove()
+            self._waiting = None
+        conversation = self.conversation
+        self._start_reply(
+            question, lambda write, step: conversation.reply(question, write, step)
+        )
+
+    def refreshed(self, state: Index) -> None:
         """Take the step off the status line, and say when the index changed."""
         self._refreshing = None
+        self._index = state
+        self.call_later(self._ask_handed_over)
         self.show_status()
         if self._refresh_worked:
             self.notify(UP_TO_DATE)
@@ -720,6 +786,8 @@ class ChatApp(Framed[None]):
     def show_refresh_failed(self, error: str) -> None:
         """Take the step off the status line, and say why the refresh failed."""
         self._refreshing = None
+        self._index = Index.FAILED
+        self.call_later(self._ask_handed_over)
         self.show_status()
         self.notify(
             refresh_failed(error),
@@ -735,27 +803,43 @@ class ChatApp(Framed[None]):
 
     def show_keys(self) -> None:
         """Write the key bar: each key the chat answers in its mode."""
+        shared = shared_bar(self.shared_keys(normal=self.modes.normal))
         if self.modes.normal:
             keys = [
+                *shared,
                 ("j/k", "scroll"),
                 ("J/K", "sources"),
-                ("o", "open"),
-                ("yy", "copy"),
+                ("yy", "copy answer"),
                 ("i", "insert"),
-                ("?", "keys"),
                 ("q", "quit"),
             ]
+            back = 2
         else:
             keys = [
-                ("↵", "send"),
+                *shared,
                 ("^s", "fewer" if self.grown else "sources"),
-                ("^o", "open"),
-                ("^n", "new"),
                 ("^l", "chats"),
+                ("^n", "new"),
                 ("^t", "theme"),
-                ("f1 ^/", "keys"),
             ]
-        self.key_bar(keys)
+            back = 0
+        self.key_bar(keys, front=len(shared), back=back)
+
+    def shared_keys(self, *, normal: bool) -> dict[Shared, str]:
+        """Return the key of each shared action the chat answers."""
+        if normal:
+            return {
+                Shared.OPEN: "o",
+                Shared.COPY: "ctrl+y",
+                Shared.ASK: "enter",
+                Shared.KEYS: "?",
+            }
+        return {
+            Shared.OPEN: "ctrl+o",
+            Shared.COPY: "ctrl+y",
+            Shared.ASK: "enter",
+            Shared.KEYS: "f1, ctrl+/",
+        }
 
     def _turns(self) -> Vertical:
         """Return the container of the questions and the replies."""
@@ -1024,6 +1108,9 @@ class ChatApp(Framed[None]):
         if line in QUIT:
             self.exit()
             return
+        # The handed-over question was asked first, so the screen shows the
+        # questions in the order they were asked.
+        await self._ask_handed_over()
         if self.answering:
             # Keep the line, so the person can send it after the reply.
             self.notify(WAIT)
@@ -1305,6 +1392,7 @@ class ChatApp(Framed[None]):
         """
         shown = display_path(chunk.path, files=self.session.files, openable=False)
         subtitle = symbol_of(chunk)
+        reads = True
         if chunk in self._kept:
             found = self._kept[chunk]
             if found is None:
@@ -1315,8 +1403,17 @@ class ChatApp(Framed[None]):
             else:
                 text, subtitle = found.text, found.note
                 chunk = found.chunk
+                reads = found.read
         else:
             text = self.text_of(chunk)
+        # The chat has no query. The whole text is the source of an answer,
+        # so each of its lines is marked.
+        bar, lit = (
+            whole_marks(text, chunk.start_line)
+            if text and reads
+            else ([], frozenset[int]())
+        )
+        marked = range(bar[0], bar[-1] + 1) if bar else range(0)
         frame.show_source(
             self,
             self.query_one("#preview", Static),
@@ -1325,6 +1422,8 @@ class ChatApp(Framed[None]):
             text=text,
             lexer=lexer_of(chunk),
             first=chunk.start_line,
+            marked=marked,
+            lit=lit,
             top=self.view_top(chunk),
         )
 
@@ -1452,6 +1551,7 @@ class ChatApp(Framed[None]):
             self.notify(WAIT)
             return
         self.conversation.new()
+        self._question, self._waiting = "", None
         self._turns().remove_children()
         self.query_one("#sources", OptionList).clear_options()
         self._sources.clear()
@@ -1525,6 +1625,16 @@ class ChatApp(Framed[None]):
     def action_open(self) -> None:
         """Open the marked source, as ctrl+o does."""
         self.action_open_source()
+
+    def action_copy_place(self) -> None:
+        """Copy the place of the marked source, as ``path:line``."""
+        chunk = self._marked(self.query_one("#sources", OptionList).highlighted)
+        if chunk is None:
+            self.notify("Mark a source in the list first.")
+            return
+        # A paste can end in a terminal.
+        place = plain_line(format_selection(chunk, self.session.files))
+        self.copy(place, "path:line")
 
     def action_copy(self) -> None:
         """Copy the last reply, new or kept, as ``copy_text()`` gives it."""

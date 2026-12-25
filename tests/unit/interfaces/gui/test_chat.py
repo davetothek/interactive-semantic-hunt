@@ -1227,6 +1227,78 @@ class TestKeys:
 
         simulate(session, test, tmp_path)
 
+    def test_alt_enter_in_search_asks_the_query_in_chat(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        session.answer = citing(chunk("alpha"))
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.search_view
+            view.words = ["lang:python"]
+            view.query.set_value("what resets?")
+            user.find(marker="query").trigger("keydown.alt.enter")
+            for _ in range(100):
+                if window.chat_view.turns:
+                    break
+                await asyncio.sleep(0.02)
+            assert window.tabs.value == "chat"
+            assert session.asked == ["lang:python what resets?"]
+            assert view.home.queries[0] == "lang:python what resets?"
+
+        simulate(session, test, tmp_path)
+
+    def test_alt_enter_with_no_query_asks_nothing(self, tmp_path: Path) -> None:
+        session = FakeSession()
+
+        async def test(user: User, window: app.Window) -> None:
+            user.find(marker="query").trigger("keydown.alt.enter")
+            await asyncio.sleep(0.05)
+            assert window.tabs.value == "search"
+            assert session.asked == []
+
+        simulate(session, test, tmp_path)
+
+    def test_a_query_that_starts_with_a_slash_is_asked_as_a_question(
+        self, tmp_path: Path
+    ) -> None:
+        session = FakeSession()
+        session.answer = citing(chunk("alpha"))
+
+        async def test(user: User, window: app.Window) -> None:
+            window.search_view.query.set_value("/etc/config parse")
+            user.find(marker="query").trigger("keydown.alt.enter")
+            for _ in range(100):
+                if window.chat_view.turns:
+                    break
+                await asyncio.sleep(0.02)
+            assert session.asked == ["/etc/config parse"]
+
+        simulate(session, test, tmp_path)
+
+    def test_alt_enter_with_filters_alone_asks_nothing(self, tmp_path: Path) -> None:
+        session = FakeSession()
+
+        async def test(user: User, window: app.Window) -> None:
+            window.search_view.words = ["lang:python"]
+            window.search_view.query.set_value("type:code")
+            user.find(marker="query").trigger("keydown.alt.enter")
+            await asyncio.sleep(0.05)
+            assert window.tabs.value == "search"
+            assert session.asked == []
+
+        simulate(session, test, tmp_path)
+
+    def test_enter_with_alt_does_not_open_the_result(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            view = window.search_view
+            opened: list[bool] = []
+            view.open_selected = lambda: opened.append(True)  # type: ignore[method-assign]
+            user.find(marker="query").trigger("keydown.enter", {"altKey": True})
+            assert opened == []
+            user.find(marker="query").trigger("keydown.enter", {"altKey": False})
+            assert opened == [True]
+
+        simulate(FakeSession(), test, tmp_path)
+
     def test_ctrl_n_starts_a_new_chat_in_chat_alone(self, tmp_path: Path) -> None:
         session = FakeSession()
         session.answer = citing(chunk("alpha"))
@@ -1269,6 +1341,8 @@ class TestSide:
             with user:
                 window.set_remote(True)
             await user.should_see("docs.example.invalid", marker="chat-side")
+            # Only the words of this machine take a capital letter.
+            assert view.side_pill.text == "docs.example.invalid"
             assert "ish-side-server" in view.side_pill.classes
             await sent(window, "remote?")
             assert view.turns[-1].sources[0].name == "remote"
@@ -1719,6 +1793,18 @@ class TestTheSidePanels:
             # A second ? opens no second dialog.
             press(user, "?")
             assert len(user.find(marker="key-overlay").elements) == 1
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_f1_shows_the_keys_of_chat(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            press(user, "F1")
+            await user.should_see(marker="key-overlay")
+            for dialog in list(user.find(ui.dialog).elements):
+                dialog.close()
+            user.find(marker="question").trigger("keydown.f1")
+            await user.should_see(marker="key-overlay")
 
         simulate(FakeSession(), test, tmp_path)
 

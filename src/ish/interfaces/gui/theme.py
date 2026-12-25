@@ -591,8 +591,16 @@ body {{ background: var(--ish-background); color: var(--ish-text); }}
 .{CODE_CLASS} .linenos {{
   color: var(--ish-muted); padding-left: 5px; padding-right: 1em;
 }}
-/* A marked line spans the block of code, as wide as its longest line. */
+/* A marked line spans the block of code, as wide as its longest line. A
+   line of the result also carries a bar of the primary color at the left
+   edge of its gutter. The bar sits over the tint of the line. */
 .{CODE_CLASS} .hll {{ display: block; }}
+.{CODE_CLASS} .ish-mark {{ display: block; position: relative; }}
+.{CODE_CLASS} .ish-mark::before {{
+  content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px;
+  background: var(--ish-primary);
+}}
+.{CODE_CLASS} .ish-mark .linenos {{ color: var(--ish-text); font-weight: 600; }}
 /* Code reads at the line height that Pygments gives it. */
 pre {{ line-height: 125%; }}
 /* A pane of source that scrolls: the preview of Search and a source
@@ -1287,9 +1295,8 @@ button.ish-cite:hover, .ish-cite.ish-on {{
   padding: 2px 6px; border-radius: 6px;
 }}
 .ish-kept-gone {{ color: var(--ish-negative); }}
-/* The source view: a dialog over the window. A marked line also marks
-   its number, in the text color and a bar of the accent, and the numbers
-   stay out of a selection, so a copy holds the code alone. */
+/* The source view: a dialog over the window. The numbers stay out of a
+   selection, so a copy holds the code alone. */
 .ish-view {{ background: var(--ish-panel); color: var(--ish-text); }}
 .ish-view-head {{ padding: 12px 16px; border-bottom: 1px solid var(--ish-border); }}
 .ish-view-note {{ padding: 6px 16px; min-height: 28px; }}
@@ -1300,10 +1307,6 @@ button.ish-cite:hover, .ish-cite.ish-on {{
 .ish-view-code .{CODE_CLASS} .linenos {{
   display: inline-block; width: 64px; text-align: right; padding-right: 18px;
   user-select: none; -webkit-user-select: none;
-}}
-.ish-view-code .{CODE_CLASS} .hll .linenos {{
-  color: var(--ish-text); font-weight: 600;
-  box-shadow: inset 3px 0 0 var(--ish-primary);
 }}
 .ish-source-code {{
   max-height: 320px; overflow: auto; border-radius: 8px; margin-top: 6px;

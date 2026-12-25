@@ -431,6 +431,7 @@ def run(
     tree: Path | None = None,
     config: str | None = None,
     refresher: "Refresher | None" = None,
+    question: str = "",
 ) -> int:
     """Run the chat on *session*: the window on a *terminal*, else the line loop.
 
@@ -442,6 +443,7 @@ def run(
     When the chat kept a turn, name *follow_up*, the line that goes on
     with it later, after the window has left the screen. *refresher*
     refreshes the index of a tree here on a thread, while the chat runs.
+    The window asks *question* when it opens. The line loop never does.
     """
     from ish.interfaces.cli.main import hint, report_step
 
@@ -464,6 +466,7 @@ def run(
             tree=tree,
             config=config,
             refresher=refresher,
+            question=question,
         )
     else:
         ended = converse(
@@ -500,6 +503,7 @@ def in_a_window(
     tree: Path | None = None,
     config: str | None = None,
     refresher: "Refresher | None" = None,
+    question: str = "",
 ) -> int:
     """Run the chat of the TUI on *session* until the person quits it.
 
@@ -510,7 +514,8 @@ def in_a_window(
     id of each chat the window keeps to *saved*.
     *tree* and *config* are where the settings came from, which the
     chat keeps its theme against. *refresher* refreshes the index on a
-    thread, and the status line shows its step.
+    thread, and the status line shows its step. The window asks *question*
+    when it opens.
     """
     from ish.interfaces.tui.chat import ChatApp
 
@@ -525,6 +530,7 @@ def in_a_window(
         tree=tree,
         config=config,
         refresher=refresher,
+        question=question,
     )
     app.run()
     if app.theme_failure:

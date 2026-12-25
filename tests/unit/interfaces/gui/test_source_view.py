@@ -21,7 +21,7 @@ from ish.domain.chunk import Chunk
 from ish.domain.text import split_lines
 from ish.interfaces.conversation import READING_AGAIN
 from ish.interfaces.gui import app, source_view, theme
-from ish.interfaces.palettes import contrast
+from ish.interfaces.palettes import READABLE, InkStyle, PaperStyle, contrast
 from ish.interfaces.plain import plain
 from ish.interfaces.python.session import Reread
 from ish.settings import Settings
@@ -320,7 +320,10 @@ class TestAFileThatDoesNotShowWhole:
             assert button.text == "Open the document"
             code = shown(user, "view-code")
             assert "alpha" in code
-            assert '<span class="hll">' not in code
+            # The text of a document is the whole result, so it carries
+            # both marks, as the preview of Search draws them.
+            assert '<span class="hll">' in code
+            assert 'class="ish-mark"' in code
             user.find(marker="view-edit").click()
             await opened_all()
             assert len(opened.commands) == 1
@@ -485,6 +488,22 @@ class TestTheLookOfTheMark:
         for palette in theme.SCHEMES[name]:
             assert contrast(palette.primary, palette.highlight) >= 3.0
             assert contrast(palette.text, palette.highlight) >= 4.5
+
+    @pytest.mark.parametrize("style", [PaperStyle, InkStyle])
+    def test_each_token_color_reads_on_the_tint_the_panel_and_the_page(
+        self, style: Any
+    ) -> None:
+        palette = next(
+            p for p in theme.SCHEMES["ish"] if p.highlight == style.highlight_color
+        )
+        grounds = (palette.highlight, palette.panel, palette.background)
+        for token, spec in style.styles.items():
+            found = re.search(r"#[0-9a-f]{6}", spec)
+            if found is None:
+                continue
+            color = found.group()
+            for ground in grounds:
+                assert contrast(color, ground) >= READABLE, (token, color, ground)
 
     def test_the_line_numbers_stay_out_of_a_selection(self) -> None:
         css = theme.css()
@@ -848,3 +867,106 @@ class TestAHugeTextCostsNoList:
     def test_a_text_with_no_final_newline_counts_its_last_line(self) -> None:
         assert source_view.part_of("a\nb", 1, 1).total == 2
         assert source_view.part_of("a\nb\n", 1, 1).total == 2
+
+
+class TestTheViewDrawsTheQuery:
+    """The view tints the lines that hold a word of the query of Search."""
+
+    TEXT = "def f():\n    rank = 1\n    other = 2\n    return rank\n"
+
+    def draw(self, query: str) -> source_view.Drawn:
+        found = Chunk(Path("f.py"), "", "function", "python", "f", 1, 4)
+        return source_view.draw(found, Whole(self.TEXT), "", app.code_html, query)
+
+    def test_a_word_of_the_query_tints_only_its_lines(self) -> None:
+        shown = self.draw("rank")
+        assert shown.html.count('class="ish-mark"') == 4
+        assert shown.html.count('class="hll"') == 2
+        assert shown.lines == self.TEXT
+
+    def test_no_query_tints_the_whole_result(self) -> None:
+        shown = self.draw("")
+        assert shown.html.count('class="ish-mark"') == 4
+        assert shown.html.count('class="hll"') == 4
+
+    def test_a_document_carries_both_marks_by_the_query(self) -> None:
+        found = Chunk(Path("d.pdf"), "", "page", "pdf", "p", 1, 1)
+        shown = source_view.draw(
+            found,
+            Whole(None, "not text", document=True),
+            "one\nrank\nthree\n",
+            app.code_html,
+            "rank",
+        )
+        assert shown.html.count('class="ish-mark"') == 3
+        assert shown.html.count('class="hll"') == 1
+
+    def test_search_hands_its_query_to_the_view(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            await every_chunk(window)
+            seen: list[tuple[Chunk, str]] = []
+            window.read_in_window = lambda chunk, query="": seen.append((chunk, query))  # type: ignore[method-assign]
+            await window.search_view.search_now("alpha")
+            window.search_view.select(0)
+            window.search_view.read_selected()
+            assert [query for _chunk, query in seen] == ["alpha"]
+
+        simulate(FakeSession(), test, tmp_path)
+
+
+class TestAMessageInPlaceOfASource:
+    """A text that says why the source does not read gets no mark."""
+
+    def test_draw_leaves_a_message_with_no_mark_and_nothing_to_copy(self) -> None:
+        found = Chunk(Path("f.py"), "", "function", "python", "f", 5, 9)
+        shown = source_view.draw(
+            found,
+            Whole(None, "Cannot read f.py."),
+            "f.py no longer exists.\nRe-index to drop it.",
+            app.code_html,
+            "exists",
+            lambda text: False,
+        )
+        assert "ish-mark" not in shown.html
+        assert 'class="hll"' not in shown.html
+        assert shown.note == "Cannot read f.py."
+        assert shown.lines == ""
+
+    def test_the_view_of_a_file_that_is_gone_draws_no_mark(
+        self, tmp_path: Path
+    ) -> None:
+        gone = replace(chunk("alpha"), text="")
+        session = FakeSession([gone])
+        session.whole = lambda _chunk: Whole(None, "src/gone.py is gone.")  # type: ignore[method-assign]
+
+        async def test(user: User, window: app.Window) -> None:
+            await every_chunk(window)
+            user.find(marker="read-file").click()
+            await view_read()
+            code = shown(user, "view-code")
+            assert "exists" in code
+            assert "ish-mark" not in code
+            assert 'class="hll"' not in code
+            assert shown(user, "view-note") == "src/gone.py is gone."
+
+        simulate(session, test, tmp_path)
+
+    def test_a_document_that_is_gone_draws_no_mark_in_the_preview_or_the_view(
+        self, tmp_path: Path
+    ) -> None:
+        from ish.domain.location import SlideRange
+
+        deck = replace(chunk("alpha"), text="", place=SlideRange(1, 1))
+        session = FakeSession([deck])
+        session.text_of = lambda _chunk: None  # type: ignore[method-assign]
+        session.whole = lambda _chunk: Whole(None, "deck.pptx is gone.", document=True)  # type: ignore[method-assign]
+
+        async def test(user: User, window: app.Window) -> None:
+            await every_chunk(window)
+            assert "ish-mark" not in window.search_view.preview.content
+            user.find(marker="read-file").click()
+            await view_read()
+            assert "ish-mark" not in shown(user, "view-code")
+            assert shown(user, "view-note") == "deck.pptx is gone."
+
+        simulate(session, test, tmp_path)

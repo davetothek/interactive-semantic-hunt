@@ -10,11 +10,10 @@ marks its highlighted row with a bar, and a source shows in one preview.
 import asyncio
 import subprocess
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any, ClassVar
-from urllib.parse import urlparse
 
 from rich.segment import Segment
 from textual import events
@@ -44,15 +43,13 @@ from ish.interfaces.tui.theme import (
     register_themes,
     syntax_theme,
 )
+from ish.interfaces.vocabulary import Shared, host_of, shared_help, side_words
 from ish.interfaces.worker import DaemonWorker, in_thread
 from ish.settings import Settings, set_above_the_user
 
 # The width at which the panes of a window stand side by side. A
 # narrower terminal shows them one above the other.
 WIDE = 120
-
-# The place a window reads when it reads no server.
-HERE = "this machine"
 
 # The style of a box, a field, the status line, and the key bar.
 FRAME_CSS = """
@@ -227,6 +224,36 @@ def key_bar(keys: Sequence[tuple[str, str]]) -> Content:
     return Content.assemble(*parts).rstrip()
 
 
+def fitting(
+    keys: Sequence[tuple[str, str]], width: int, *, front: int = 0, back: int = 0
+) -> list[tuple[str, str]]:
+    """Return *keys* cut to fit a key bar of *width* cells.
+
+    The first *front* keys are the shared ones, and the last *back* keys
+    are the way out. The keys of the screen stand between them, the most
+    useful first, so the cut drops them from the last one up. When the
+    shared keys and the way out still do not fit, the cut drops the shared
+    keys from the last one, and then the way out from its first key, so
+    the last key of the way out goes last. A key is never cut inside a
+    word. A *width* of 0 means that the bar has no size yet, and nothing
+    is cut.
+    """
+    kept = list(keys)
+
+    def cells() -> int:
+        return sum(len(key) + 1 + len(does) for key, does in kept) + 2 * (len(kept) - 1)
+
+    while width > 0 and cells() > width and len(kept) > 1:
+        if len(kept) > front + back:
+            del kept[len(kept) - back - 1]
+        elif front > 0:
+            front -= 1
+            del kept[front]
+        else:
+            del kept[0]
+    return kept
+
+
 def mode_part(modes: Modes) -> list[tuple[str, str] | str]:
     """Return the mode of the field for the status line, or nothing."""
     label = modes.label
@@ -237,9 +264,7 @@ def mode_part(modes: Modes) -> list[tuple[str, str] | str]:
 
 def side_of(place: str) -> str:
     """Return the side a chat of *place* reads: this machine, or the server."""
-    if "://" not in place:
-        return HERE
-    return urlparse(place).hostname or place
+    return side_words(host_of(place))
 
 
 # The keys that pass the normal mode on to the bindings of the window.
@@ -318,6 +343,9 @@ class Framed[R](App[R]):
         ("ctrl+underscore", "keys", "Keys"),
         ("ctrl+slash", "keys", "Keys"),
         ("f2", "settings", "Settings"),
+        # Priority, so the key copies in every mode and from every pane.
+        # A terminal sends ctrl+y as one byte, which a field leaves alone.
+        Binding("ctrl+y", "copy_place", "Copy the place", priority=True),
         # Priority, so they scroll the preview from the field too.
         Binding("alt+j", "preview(1)", "Preview down", priority=True),
         Binding("alt+k", "preview(-1)", "Preview up", priority=True),
@@ -715,13 +743,19 @@ class Framed[R](App[R]):
         self.copy_to_clipboard(text)
         self.notify(f"Copied {what}", markup=False)
 
-    def key_bar(self, keys: Sequence[tuple[str, str]]) -> None:
-        """Write *keys* in the key bar, while the window has one."""
+    def key_bar(
+        self, keys: Sequence[tuple[str, str]], *, front: int = 0, back: int = 0
+    ) -> None:
+        """Write *keys* in the key bar, cut to the width of the window.
+
+        The first *front* keys and the last *back* keys stay, as
+        ``fitting()`` says. The bar has a cell of padding on each side.
+        """
         try:
             bar = self.query_one("#keys", Static)
         except NoMatches:
             return
-        bar.update(key_bar(keys))
+        bar.update(key_bar(fitting(keys, self.size.width - 2, front=front, back=back)))
 
     def show_status(self) -> None:
         """Write the status line."""
@@ -731,9 +765,39 @@ class Framed[R](App[R]):
         """Write the key bar."""
         ...
 
+    def action_copy_place(self) -> None:
+        """Copy the place of the result, as ``path:line``."""
+        ...
+
+    def shared_keys(self, *, normal: bool) -> dict[Shared, str]:
+        """Return the key of each shared action the window answers.
+
+        *normal* says that the window is in the normal mode of vim. The
+        texts give a key bar the keys of that mode.
+        """
+        return {}
+
+    def help_keys(self) -> dict[Shared, str]:
+        """Return each shared action with every key it has under the keymap."""
+        insert = self.shared_keys(normal=False)
+        if not self.modes.vim:
+            return insert
+        normal = self.shared_keys(normal=True)
+        return {
+            action: ", ".join(
+                dict.fromkeys([*key.split(", "), *normal[action].split(", ")])
+            )
+            if action in normal
+            else key
+            for action, key in insert.items()
+        }
+
     def key_help(self) -> list[tuple[str, str]]:
-        """Return each key of the window under its keymap, and what it does, for F1."""
-        keys = [*self.KEY_HELP, *SHARED_KEYS]
+        """Return each key of the window under its keymap, and what it does, for F1.
+
+        The shared keys come first, in the order of ``vocabulary``.
+        """
+        keys = [*shared_help(self.help_keys()), *self.KEY_HELP, *SHARED_KEYS]
         if self.modes.vim:
             return [*keys, *VIM_KEYS, *self.VIM_HELP]
         return [*keys, *self.STANDARD_HELP]
@@ -761,9 +825,13 @@ def show_source(
     lexer: str,
     first: int,
     marked: range = range(0),
+    lit: Collection[int] | None = None,
     top: int = 0,
 ) -> None:
     """Show *text* in *pane*, from line *first*, with the lines of *marked* marked.
+
+    Each marked line gets a bar. The lines of *lit* get a tint, and the
+    lines of *marked* when *lit* is None.
 
     The border of the pane names the source. The picker and the chat
     show a source this way, in the colors of the theme. The view starts
@@ -780,6 +848,7 @@ def show_source(
             marked,
             tint=not app.current_theme.ansi,
             top=top,
+            lit=lit,
         )
     )
 

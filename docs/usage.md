@@ -548,6 +548,7 @@ them, for a new reply and for a reply of a kept chat.
 | Esc | cancel `/edit`, and keep the last question. Esc never ends the chat. With nothing to cancel, a notice names the key that quits: `q` in the normal mode under `tui_keymap = "vim"`, and ctrl+q otherwise |
 | Tab | move between the question field and the list of sources |
 | ctrl+j, ctrl+k | mark the next or the previous source |
+| ctrl+y | copy `path:line` of the marked source, in every keymap. `yy` of the normal mode copies the last answer |
 | ctrl+o | open the marked source as `/open N` does: the `editor` setting, or `$VISUAL` or `$EDITOR` at its first line, in this terminal. A PDF, Word, PowerPoint, or Excel file opens in its own program |
 | ctrl+s | make the list of sources taller and show the marked source, or short again |
 | ctrl+f | show the Type and Label filters, or hide them |
@@ -1048,8 +1049,14 @@ The picker fits a terminal of 80 columns. From the top, it shows:
 - The results, one line each: the kind, the name, the path and the first
   line, and a bar of five cells for the score. A part that does not fit
   ends in `…`.
-- The preview: the result in its file, a few lines on each side, with
-  the lines of the result marked.
+- The preview: the result in its file, a few lines on each side. A bar
+  after the number of each line of the result marks it. The lines of the
+  result that hold a word of the query also carry a tint. A query with
+  no word, or with no word on those lines, tints the whole result. A
+  theme with no background colors, such as the default theme of the
+  terminal, shows a full block in the gutter in place of a tint. The
+  preview of the chat, the preview of Search in the window, and the
+  source view of the window draw the same two marks.
 - A key bar.
 
 Below 120 columns the results stand above the preview, and the list is
@@ -1061,6 +1068,8 @@ groups the results by file. A resize lays the picker out again.
 | `up`, `down`, `ctrl+n`, `ctrl+p`, `ctrl+j`, `ctrl+k` | move the highlight |
 | `enter` | open the highlighted result in this terminal: the `editor` setting, or `$VISUAL` or `$EDITOR` at its line. A PDF, Word, PowerPoint, or Excel file opens in its own program. The picker comes back with its query and its list. When output is not a terminal, enter ends the picker and prints `path:line` |
 | `tab` | finish a filter word |
+| `ctrl+y` | copy `path:line` of the highlighted result, in every keymap |
+| `ctrl+l`, `alt+enter` | end the picker and ask about the query. `ctrl+l` works in every terminal. `alt+enter` works only where the terminal has the kitty keyboard protocol, because other terminals send it as Escape and Enter, and tmux among them. The chat of the terminal opens in the same process and sends the query, with its filters, as its first question. The chat shows the question from its first frame. It waits for the refresh of the index, with a note that names the step. Text you type meanwhile stays in the field. A question that starts with a slash is asked as a question. With no language model set, or with no index, the picker says so and stays. A query of filters alone, such as `type:code`, asks nothing. When output is not a terminal, the picker says so and stays |
 | `ctrl+g` | group the results by file, or list them flat |
 | `alt+p` | hide the preview, so that the list gets every row, or show it again |
 | `ctrl+t` | step to the next theme |
@@ -1225,7 +1234,7 @@ ticks a filter.
 | `J`, `K` | move the preview half its height | mark the next or the previous source |
 | `]f`, `[f` | the first result of the next or the previous file | the sources of the next or the previous reply |
 | `o` | open the highlighted result | open the marked source |
-| `yy` | copy `path:line` of the highlighted result | copy the last reply, new or kept, as Markdown, as `--copy` gives it: the answer, each citation as `[^n]`, and below it the list of its sources |
+| `yy` | copy `path:line` of the highlighted result, as `ctrl+y` does | copy the last reply, new or kept, as Markdown, as `--copy` gives it: the answer, each citation as `[^n]`, and below it the list of its sources |
 | `i`, `a`, `/` | back to the query | back to the question |
 | `q` | quit | quit |
 | Esc | quit | show a notice that names `q` |
@@ -1300,7 +1309,7 @@ The rail on the left holds three places:
   Below the cards, each tree of this machine has a row: the trees opened
   last, the trees that `serve_trees` names, and the trees a running
   `ish serve` keeps. A pill says how fresh the index is: up to date, a
-  refresh with its bar, no index yet with Build the index, or a folder
+  refresh with its bar, no index with Build the index, or a folder
   that is gone. The pill follows a refresh of a server while any view
   shows. The switch Keep current adds the tree to `serve_trees`, or
   removes it, and starts an installed service again, which reads
@@ -1459,15 +1468,16 @@ The results group by file, as the picker groups them. A file shows once,
 at the rank of its best result: its folder in grey, then its name. Each
 result of the file has one row: its kind, its name, its lines, and a
 short bar of its score. The preview names the path of the marked result,
-its name, its kind, and its lines. It marks each line that holds a word
-of the query. Open in editor (`o`) opens the result, and Copy path (`y`)
+its name, its kind, and its lines. A bar in the gutter marks each line
+of the result, and a tint marks each line that holds a word of the
+query. With no word of the query, the tint covers the whole result. Open in editor (`o`) opens the result, and Copy path (`y`)
 copies it as `path:line`.
 
 A second click on the marked result, the Read file button, and `v` open
 the source view over the window. It shows the whole file in the code
 colors, with line numbers, and starts at the first line of the result.
-The lines of the result stay marked in the gutter and with a faint
-background. You can select the text, and a copy holds no line number. A
+The lines of the result stay marked with a bar in the gutter and with a
+faint background. You can select the text, and a copy holds no line number. A
 file of a tree on a server shows the text that the server gives, as Open
 reads it. A file of more than 2,000 lines shows 2,000 lines around the
 result, and the view says so. A document that is not text, such as a PDF,
@@ -1497,7 +1507,7 @@ open, copy, or mark one of its results.
 
 The keys work as in the picker. A letter goes to the query while the
 query has the focus. The bar at the right of the status line shows the
-first keys, and `?` shows them all:
+first keys, and `?` or `F1` shows them all:
 
 | Key | What it does |
 |---|---|
@@ -1507,11 +1517,12 @@ first keys, and `?` shows them all:
 | Enter, `o` | Open the marked result in the editor. Enter does it in the query too. |
 | `v` | Read the whole file of the marked result in the window. |
 | `y` | Copy the path and line of the marked result. |
+| `alt+Enter` | Ask about the query. Chat opens and sends the query, with its filters, as the first question. An empty query asks nothing. |
 | `alt+p` | Show or hide the preview, as in the picker. |
 | `ctrl+k` | Open the [command palette](#the-command-palette). On macOS, `cmd+k`. |
 | Tab, Shift+Tab | Go to the next or the last control. In the query, Tab finishes a filter word whose key you wrote, such as `type:co`, when there is something to finish. |
 | Esc | Leave the query. |
-| `?` | Show every key. A key moves nothing while a dialog is open. |
+| `?`, `F1` | Show every key. A key moves nothing while a dialog is open. |
 
 ### Chat in the window
 

@@ -22,7 +22,6 @@ import time
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 
 from nicegui import background_tasks, ui
 from nicegui.events import GenericEventArguments, KeyEventArguments
@@ -40,7 +39,18 @@ from ish.interfaces.gui.home import (
 from ish.interfaces.gui.palette import OPEN_KEY
 from ish.interfaces.gui.theme import CODE_PANE
 from ish.interfaces.gui.trees import listed
-from ish.interfaces.results import group_by_file, kind_label, lines_of
+from ish.interfaces.results import asks_about, group_by_file, kind_label, lines_of
+from ish.interfaces.vocabulary import (
+    A_SERVER,
+    ASK_KEYS_WINDOW,
+    BAR_LABELS,
+    SHARED,
+    Shared,
+    nothing_to_ask,
+    sentence,
+    server_name,
+    side_words,
+)
 from ish.interfaces.worker import DaemonWorker
 
 log = logging.getLogger("ish.gui")
@@ -109,22 +119,27 @@ FACET_LABELS = {"code": "Code", "test": "Tests", "doc": "Docs", "config": "Confi
 
 # The keys of the view: the caps of each, and what it does. The key bar
 # shows the first ones, and ``?`` shows them all.
+# The shared keys come first, in the order of ``vocabulary``.
+SHARED_CAPS = {
+    Shared.OPEN: ("Enter",),
+    Shared.COPY: ("y",),
+    Shared.ASK: (ASK_KEYS_WINDOW,),
+    Shared.COMPLETE: ("Tab",),
+    Shared.KEYS: ("F1", "?"),
+}
 KEYS: tuple[tuple[tuple[str, ...], str], ...] = (
-    (("/",), "search"),
+    *((SHARED_CAPS[a], BAR_LABELS[a]) for a in SHARED if a in SHARED_CAPS),
     (("j", "k"), "move"),
-    (("Enter",), "open"),
-    (("alt+p",), "preview"),
     ((OPEN_KEY,), "commands"),
-    (("?",), "keys"),
+    (("/",), "search"),
+    (("alt+p",), "preview"),
     (("ctrl+n", "ctrl+p"), "move, also in the query"),
     (("↓", "↑"), "move, also in the query"),
     (("o",), "open in the editor"),
     (("v",), "read the file in the window"),
-    (("y",), "copy the path"),
-    (("Tab",), "next control, or finish a filter word in the query"),
     (("Esc",), "leave the query"),
 )
-BAR_KEYS = 6
+BAR_KEYS = 7
 
 # A key outside a field that the page takes from the browser: ``/``
 # opens no find bar while the Search view shows. Tab keeps moving the
@@ -204,11 +219,6 @@ def facets(kinds: Sequence[str]) -> list[tuple[str, int]]:
 def facet_label(kind: str) -> str:
     """Return the label of the facet of type *kind*."""
     return FACET_LABELS.get(kind, kind.capitalize())
-
-
-def server_name(remote: str) -> str:
-    """Return the host that the URL *remote* names, as the client of a server does."""
-    return urlsplit(remote).netloc or remote
 
 
 def _escaped(text: str) -> str:
@@ -339,7 +349,11 @@ class SearchView:
         self.query.on("keydown.up", lambda: self.move(-1))
         self.query.on("keydown.ctrl.n.prevent", lambda: self.move(1))
         self.query.on("keydown.ctrl.p.prevent", lambda: self.move(-1))
-        self.query.on("keydown.enter", self.open_selected)
+        # Alt and Enter ask. The plain Enter listener sees that key too,
+        # and leaves it to the listener of the ask.
+        self.query.on("keydown.enter", self._enter, args=["altKey"])
+        self.query.on("keydown.alt.enter", self.ask_query)
+        self.query.on("keydown.f1.prevent", self.show_keys)
         self.query.on("keydown.esc", lambda: self.query.run_method("blur"))
         self.query.on("keydown", self._query_key, js_handler=QUERY_KEYS_SCRIPT)
 
@@ -353,7 +367,7 @@ class SearchView:
         ):
             self.local_button = (
                 ui.button(
-                    "This machine",
+                    sentence(side_words(None)),
                     icon="computer",
                     on_click=lambda: self.home.set_remote(False),
                 )
@@ -364,7 +378,7 @@ class SearchView:
             remote = self.home.session.settings.remote
             self.server_button = (
                 ui.button(
-                    server_name(remote) if remote else "Server",
+                    server_name(remote) if remote else sentence(A_SERVER),
                     icon="dns",
                     on_click=lambda: self.home.set_remote(True),
                 )
@@ -558,7 +572,9 @@ class SearchView:
         if not query:
             self.show_empty()
             if remote is not None:
-                home.status.set_text(f"Type to search {remote.host}")
+                home.status.set_text(
+                    f"Type to search {server_name(home.session.settings.remote)}"
+                )
                 return
             counted = f"{total} chunks"
             if home.note:
@@ -572,9 +588,9 @@ class SearchView:
         shown = len(results)
         if remote is not None:
             home.status.set_text(
-                f"{shown} results from {remote.host}"
+                f"{shown} results from {server_name(home.session.settings.remote)}"
                 if words
-                else f"Type to search {remote.host}"
+                else f"Type to search {server_name(home.session.settings.remote)}"
             )
             return
         counted = f"{shown} results" if words else f"{shown} of {total} chunks"
@@ -945,13 +961,32 @@ class SearchView:
         """Show the whole file of the marked result in the window, at its lines."""
         if 0 <= self.selected < len(self.results):
             self.keep_query()
-            self.home.read_in_window(self.results[self.selected].chunk)
+            self.home.read_in_window(
+                self.results[self.selected].chunk, self._shown_query
+            )
 
     def open_selected(self) -> None:
         """Open the marked result in the editor, at its first line."""
         if 0 <= self.selected < len(self.results):
             self.keep_query()
             self.home.open_in_editor(self.results[self.selected].chunk)
+
+    def _enter(self, event: GenericEventArguments) -> None:
+        """Open the marked result on Enter, unless Alt holds it for the ask."""
+        if not (event.args or {}).get("altKey"):
+            self.open_selected()
+
+    async def ask_query(self) -> None:
+        """Take the query, with its filters, to Chat as the first question.
+
+        An empty query asks nothing.
+        """
+        if not asks_about(self.query.value or ""):
+            ui.notify(nothing_to_ask(ASK_KEYS_WINDOW))
+            return
+        query = self.query_text(self.query.value or "")
+        self.keep_query()
+        await self.home.ask_in_chat(query)
 
     def copy_path(self) -> None:
         """Copy the marked result as ``path:line``, the way an editor reads it."""
@@ -990,6 +1025,12 @@ class SearchView:
             return
         if event.modifiers.alt and event.key.code == "KeyP":
             self.toggle_preview()
+            return
+        if name == "F1":
+            self.show_keys()
+            return
+        if name == "Enter" and event.modifiers.alt:
+            background_tasks.create(self.ask_query())
             return
         if ctrl or event.modifiers.alt or event.modifiers.meta:
             return

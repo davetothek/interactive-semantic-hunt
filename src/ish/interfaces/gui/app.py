@@ -31,7 +31,7 @@ from pygments.lexers.special import TextLexer
 from pygments.util import ClassNotFound
 
 from ish.application.ports.chunk_source import ChunkSourceError
-from ish.application.preview import Whole
+from ish.application.preview import Whole, is_source
 from ish.domain.chunk import Chunk
 from ish.interfaces import clipboard, doctor, editor, launcher, updates
 from ish.interfaces import install as installs
@@ -52,14 +52,21 @@ from ish.interfaces.gui.home import (
     short_path,
 )
 from ish.interfaces.gui.palette import COMMANDS, RECENT, TREES, Action, Palette
-from ish.interfaces.gui.search import RECENT_QUERIES, SearchView, server_name
+from ish.interfaces.gui.search import RECENT_QUERIES, SearchView
 from ish.interfaces.gui.settings import SettingsView
 from ish.interfaces.gui.setup import SetupView
 from ish.interfaces.gui.source_view import SourceView
 from ish.interfaces.gui.trees import TICK_SECONDS, UNREAD, Fresh, TreesView, listed
 from ish.interfaces.icons import ICON
 from ish.interfaces.python.session import Session
-from ish.interfaces.results import hit_lines
+from ish.interfaces.results import whole_marks
+from ish.interfaces.vocabulary import (
+    Index,
+    index_words,
+    sentence,
+    server_name,
+    side_words,
+)
 from ish.interfaces.worker import DaemonWorker, in_thread
 from ish.settings import ConfigError
 
@@ -111,15 +118,43 @@ MODE_TITLES = {
 }
 
 
+class _MarkedLines(HtmlFormatter):
+    """Write each line of a bar in a span of ``ish-mark``, and of a tint in ``hll``.
+
+    The two sets are numbers of lines, and the first line is 1. A line of
+    both sets sits in an ``hll`` span inside the ``ish-mark`` span.
+    """
+
+    def __init__(self, bar: Sequence[int], tint: Sequence[int], **options: Any) -> None:
+        super().__init__(hl_lines=[*bar, *tint], **options)
+        self._bar = frozenset(bar)
+        self._tint = frozenset(tint)
+
+    def _highlight_lines(self, tokensource: Any) -> Any:
+        # This stage comes before the wrappers of the page, so each item is a line.
+        for number, (_kind, value) in enumerate(tokensource, 1):
+            if number in self._tint:
+                value = f'<span class="hll">{value}</span>'
+            if number in self._bar:
+                value = f'<span class="ish-mark">{value}</span>'
+            yield 1, value
+
+
 def code_html(
-    code: str, language: str, start_line: int, marked: Sequence[int] = ()
+    code: str,
+    language: str,
+    start_line: int,
+    marked: Sequence[int] = (),
+    tinted: Sequence[int] | None = None,
 ) -> str:
     """Return *code* as highlighted HTML, its lines numbered from *start_line*.
 
     Highlight in the language of the chunk, or as plain text when
     Pygments knows no lexer of that name. The colors come from the CSS
     of the theme, so the HTML is the same in both modes. Mark each line
-    of *marked*, which counts the first line of *code* as 1.
+    of *marked* with a bar in the gutter, and tint each line of *tinted*,
+    or of *marked* when *tinted* is None. Both count the first line of
+    *code* as 1.
     """
     # Pygments counts a line as the lines of the parsers do only when it
     # keeps the blank lines at the start (``stripnl``) and splits at LF
@@ -131,13 +166,29 @@ def code_html(
         )
     except ClassNotFound:
         lexer = TextLexer(stripnl=False)
-    formatter = HtmlFormatter(
+    formatter = _MarkedLines(
+        list(marked),
+        list(marked if tinted is None else tinted),
         linenos="inline",
         linenostart=start_line,
         cssclass=theme.CODE_CLASS,
-        hl_lines=list(marked),
     )
     return highlight(code, lexer, formatter)
+
+
+def marked_code(
+    code: str, language: str, start_line: int, query: str = "", *, source: bool = True
+) -> str:
+    """Return *code*, the lines of one result, as HTML with its marks.
+
+    Each line gets a bar. The lines that hold a word of *query* also get a
+    tint, and each line does when *query* gives none. A *code* that is a
+    message in place of the source gets no mark.
+    """
+    if not source:
+        return code_html(code, language, start_line)
+    bar, tint = whole_marks(code, 1, query)
+    return code_html(code, language, start_line, bar, sorted(tint))
 
 
 class Window:
@@ -411,7 +462,7 @@ class Window:
                 self.place_menu = ui.menu().mark("places")
             # One line, cut with an ellipsis, and the whole text on hover.
             with (
-                ui.label("Opening the index...")
+                ui.label(f"{sentence(index_words(Index.OPENING))}...")
                 .classes("ish-muted ish-line grow min-w-0")
                 .mark("status") as self.status
             ):
@@ -499,7 +550,9 @@ class Window:
         loop = asyncio.get_running_loop()
         # Say in each label that the names come, and leave the field usable.
         for name, field in self._filter_fields:
-            field.props(f"label='{FILTER_LABELS[name]} · refreshing'")
+            field.props(
+                f"label='{FILTER_LABELS[name]} · {index_words(Index.REFRESHING)}'"
+            )
         try:
             names = await self.lister.submit(loop, self._filter_names)
         except Exception as exc:
@@ -578,24 +631,39 @@ class Window:
         to show, so the session parses the file again for its text.
         """
         code = self.source.preview(chunk, self.source_texts.get(chunk))
-        return code_html(code, chunk.language, chunk.start_line, hit_lines(code, query))
+        sent = self.source_texts.get(chunk)
+        shown = is_source(
+            chunk, code, sent, self.session.settings.encodings, self.session.files
+        )
+        return marked_code(code, chunk.language, chunk.start_line, query, source=shown)
 
     def code_html(self, chunk: Chunk, text: str) -> str:
         """Return *text*, the lines of *chunk*, as HTML in the code colors."""
-        return code_html(text, chunk.language, chunk.start_line)
+        return marked_code(text, chunk.language, chunk.start_line)
 
     def marked_html(
-        self, text: str, language: str, first: int, marked: Sequence[int]
+        self,
+        text: str,
+        language: str,
+        first: int,
+        marked: Sequence[int],
+        tinted: Sequence[int] | None = None,
     ) -> str:
-        """Return *text* as code HTML from line *first*, with *marked* lines set."""
-        return code_html(text, language, first, marked)
+        """Return *text* as code HTML from line *first*, with *marked* lines set.
+
+        Each line of *marked* gets a bar, and each line of *tinted* a tint,
+        or each line of *marked* when *tinted* is None.
+        """
+        return code_html(text, language, first, marked, tinted)
 
     async def read(self, where: Callable[[], Any]) -> Any:
         """Run *where* on the thread of the lists, and return what it gives."""
         return await self.lister.submit(asyncio.get_running_loop(), where)
 
-    def read_in_window(self, chunk: Chunk) -> None:
+    def read_in_window(self, chunk: Chunk, query: str = "") -> None:
         """Show the whole file of *chunk* in the source view, at its lines.
+
+        The lines of the result that hold a word of *query* get the tint.
 
         The view shows what the session gives for Open, so a file of a
         server reads from the server. Open in editor stays a button of
@@ -607,6 +675,10 @@ class Window:
             whole=lambda: source.whole(chunk),
             text=lambda: source.preview(chunk, sent),
             edit=lambda: self.open_in_editor(chunk),
+            query=query,
+            source=lambda text: is_source(
+                chunk, text, sent, self.session.settings.encodings, self.session.files
+            ),
         )
 
     def show_source(
@@ -616,9 +688,17 @@ class Window:
         whole: Callable[[], Whole],
         text: Callable[[], str],
         edit: Callable[[], None],
+        query: str = "",
+        source: Callable[[str], bool] | None = None,
     ) -> None:
-        """Show the source view of *chunk*, with the readers and the editor given."""
-        self.source_view.show(chunk, whole=whole, text=text, edit=edit)
+        """Show the source view of *chunk*, with the readers and the editor given.
+
+        *source* says whether the text of the result is a source or a
+        message in place of one.
+        """
+        self.source_view.show(
+            chunk, whole=whole, text=text, edit=edit, query=query, source=source
+        )
 
     def ask_sign_in(self) -> None:
         """Ask the person to sign in to the server."""
@@ -976,7 +1056,7 @@ class Window:
         self._ready = self.stored = self.listed = False
         self.note = None
         self._forget_views(tree=True)
-        self.status.set_text("Opening the index...")
+        self.status.set_text(f"{sentence(index_words(Index.OPENING))}...")
 
     async def show_tree_again(self) -> None:
         """Read the index of the open tree again, and show it.
@@ -1007,7 +1087,7 @@ class Window:
             actions.append(
                 Action(
                     COMMANDS,
-                    "Search this machine" if on else "Search the server",
+                    f"Search {side_words(None)}" if on else "Search the server",
                     lambda: self.set_remote(not self.remote_on),
                     "computer" if on else "dns",
                     words="switch side remote server machine",
@@ -1091,7 +1171,10 @@ class Window:
         kept = [Path(t).expanduser() for t in settings.serve_trees]
         actions = []
         for path in listed(self.trees, kept, []):
-            place = ["This machine", cut_left(short_path(path.parent), PLACE_CELLS)]
+            place = [
+                sentence(side_words(None)),
+                cut_left(short_path(path.parent), PLACE_CELLS),
+            ]
             if not self.remote_on and path == self.session.path:
                 place.append("open")
             actions.append(
@@ -1105,7 +1188,7 @@ class Window:
             )
         remote = settings.remote
         if remote:
-            host = self.remote.host if self.remote is not None else server_name(remote)
+            host = server_name(remote)
             actions.append(
                 Action(
                     TREES,
@@ -1252,20 +1335,21 @@ class Window:
         """
         remote = self.remote if self.remote_on else None
         if remote is not None:
-            self.search_view.show_side(remote.host)
-            self.side_button.props('icon=dns aria-label="Search this machine"')
+            name = server_name(self.session.settings.remote)
+            self.search_view.show_side(name)
+            self.side_button.props(f'icon=dns aria-label="Search {side_words(None)}"')
             self.side_button.classes(remove="ish-local", add="ish-server")
-            self.side_tip.set_text(
-                f"Reading {remote.host}. Click to read this machine."
-            )
+            self.side_tip.set_text(f"Reading {name}. Click to read {side_words(None)}.")
             ui.query("body").classes(add="ish-remote")
-            self.place.set_text(remote.host)
-            self.place_tip.set_text(remote.host)
+            self.place.set_text(name)
+            self.place_tip.set_text(name)
         else:
             self.search_view.show_side(None)
             self.side_button.props('icon=computer aria-label="Search the server"')
             self.side_button.classes(remove="ish-server", add="ish-local")
-            self.side_tip.set_text("Reading this machine. Click to read the server.")
+            self.side_tip.set_text(
+                f"Reading {side_words(None)}. Click to read the server."
+            )
             ui.query("body").classes(remove="ish-remote")
             shown = short_path(self.session.path)
             self.place.set_text(cut_left(shown, PLACE_CELLS))
@@ -1477,6 +1561,14 @@ class Window:
     def show_chat_panel(self, name: str, shown: bool) -> None:
         """Show or hide the side panel of Chat that option *name* keeps."""
         self.chat_view.show_panel(name, shown)
+
+    async def ask_in_chat(self, question: str) -> None:
+        """Show Chat, and ask *question* there, as a question.
+
+        The text never reads as a command.
+        """
+        self.tabs.set_value("chat")
+        await self.chat_view.ask_text(question)
 
 
 def close_windows(children: Callable[[], list[Any]] | None = None) -> None:

@@ -41,7 +41,7 @@ class PaperStyle(Style):
     styles = {
         Token: "#1d1c1a",
         Text: "#1d1c1a",
-        Comment: "italic #6e7781",
+        Comment: "italic #646c75",
         Keyword: "#8250df",
         Keyword.Constant: "#0550ae",
         Name.Function: "#953800",
@@ -64,7 +64,7 @@ class InkStyle(Style):
     styles = {
         Token: "#e6e3dc",
         Text: "#e6e3dc",
-        Comment: "italic #8b949e",
+        Comment: "italic #969fa9",
         Keyword: "#c9a0ff",
         Keyword.Constant: "#79c0ff",
         Name.Function: "#ffa657",

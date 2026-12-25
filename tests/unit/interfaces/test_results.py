@@ -11,14 +11,17 @@ from ish.interfaces.results import (
     MISC_ICON,
     NERD_ICONS,
     Group,
+    asks_about,
     first_line,
     group_by_file,
     hit_lines,
     kind_label,
     kind_overrides,
     lines_of,
+    marks_of,
     query_words,
     tag_of,
+    whole_marks,
 )
 
 
@@ -133,3 +136,61 @@ class TestHits:
 
     def test_a_query_with_no_word_marks_nothing(self) -> None:
         assert hit_lines("anything\n", "") == []
+
+
+class TestTheMarksOfAResult:
+    TEXT = "def rank():\n    pass\n\n# fuse the ranks\n"
+
+    def test_each_line_of_the_result_gets_a_bar(self) -> None:
+        bar, _tint = marks_of(self.TEXT, 10, range(10, 14), "rank")
+        assert bar == [10, 11, 12, 13]
+
+    def test_the_lines_that_hold_a_word_of_the_query_get_the_tint(self) -> None:
+        _bar, tint = marks_of(self.TEXT, 10, range(10, 14), "rank")
+        assert tint == {10, 13}
+
+    def test_a_query_with_no_word_tints_the_whole_result(self) -> None:
+        for query in ("", "type:code", "the"):
+            assert marks_of(self.TEXT, 10, range(10, 12), query)[1] == {10, 11}
+
+    def test_a_query_that_no_line_of_the_result_holds_tints_the_whole_result(
+        self,
+    ) -> None:
+        assert marks_of(self.TEXT, 10, range(10, 12), "fuse")[1] == {10, 11}
+
+    def test_a_word_in_the_context_is_not_a_line_of_the_result(self) -> None:
+        bar, tint = marks_of(self.TEXT, 10, range(10, 12), "ranks")
+        assert (bar, tint) == ([10, 11], frozenset({10, 11}))
+
+    def test_a_text_with_no_result_has_no_mark(self) -> None:
+        assert marks_of("Cannot read the file.", 1, range(0), "file") == (
+            [],
+            frozenset(),
+        )
+
+
+class TestAskAbout:
+    def test_a_query_with_a_word_has_something_to_ask(self) -> None:
+        assert asks_about("what resets?")
+        assert asks_about("type:code what resets?")
+
+    def test_a_query_with_no_word_has_nothing_to_ask(self) -> None:
+        for query in ("", "   ", "type:code", "lang:python under:src", "type:"):
+            assert not asks_about(query)
+
+    def test_a_word_that_ends_in_a_colon_is_a_word_unless_it_is_a_filter_key(
+        self,
+    ) -> None:
+        assert asks_about("note:")
+
+
+class TestTheMarksOfAWholeResult:
+    def test_each_line_gets_a_bar_and_the_query_picks_the_tint(self) -> None:
+        bar, tint = whole_marks("one\nrank here\nthree\n", 5, "rank")
+        assert (bar, tint) == ([5, 6, 7], frozenset({6}))
+
+    def test_no_query_tints_each_line(self) -> None:
+        assert whole_marks("one\ntwo", 1)[1] == {1, 2}
+
+    def test_no_text_has_no_mark(self) -> None:
+        assert whole_marks("", 1) == ([], frozenset())

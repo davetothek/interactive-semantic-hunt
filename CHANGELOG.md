@@ -23,6 +23,23 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   copies the marked lines with no line numbers. Esc closes the view. Open in
   editor stays a button of the view. A click on
   the marked result no longer starts the editor, and `o` and Enter still do.
+- `ctrl+y` copies `path:line` in the picker and in the chat of the terminal,
+  under every keymap. The picker copies the highlighted result, and the chat
+  copies the marked source. `yy` of the vim keymap still works. In the
+  window, F1 shows the keys of Search and Chat, and `y` still copies the path.
+- `ctrl+l` and `alt+enter` ask about what a search found. In the picker,
+  they end the picker and open the chat of the terminal, which sends the
+  query with its filters as the first question. `ctrl+l` works in every
+  terminal. A terminal with no kitty keyboard protocol, tmux among them,
+  sends `alt+enter` as Escape and Enter, which the picker reads as Enter.
+  The chat shows the question at once, with a note that it waits for the
+  index and what the index does. Text that you type meanwhile stays in the
+  field. The chat asks the query as a question, so a query that starts with
+  a slash is no command. With `--no-cache`, the chat reads the session of
+  the picker and embeds nothing again. With no language model set, or no
+  index, the picker says so and stays. In Search of the window,
+  `alt+Enter` goes to Chat and sends the query. A query of filters alone
+  asks nothing.
 
 ### Changed
 
@@ -42,6 +59,32 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   an Office file opens in its own program. When output is not a terminal,
   as in `nvim $(ish -i src/)`, enter still ends the picker and prints the
   selection.
+- The picker, the chat of the terminal, and the window use the same words
+  for the state of an index: "up to date", "refreshing", "no index", and
+  "index failed". The window says "No index" where it said "No index yet".
+  A tree that a refresh just finished, or that a live `ish serve` keeps,
+  is "up to date". A tree that nothing keeps current stays "indexed". The
+  chat of the terminal now shows the state of the index in its status line.
+  The three also name the side the same way: "this machine", or the host and
+  the port of the server, never its user name.
+- The key bars and the lists of keys of the picker, the chat of the terminal,
+  and Search of the window name the keys that all of them share first, in
+  one order: open, copy, ask, and the keys. The picker and Search also name
+  Tab, which finishes a filter word. The chat of the terminal has no such
+  key. A key bar of the terminal shows as many keys as its width holds. It
+  drops the keys of the screen from the last one up, and keeps the shared
+  keys and the way out.
+- The previews of the picker, the chat of the terminal, and Search of the
+  window, and the source view of the window, mark a result the same way. A
+  bar in the gutter marks each line of the result. A tint marks each line
+  that holds a word of the query, or the whole result when the query has
+  none. The source view of the window draws the query of Search too. The
+  chat of the terminal and the source cards of the window mark each line of
+  a source. A theme with no background colors, such as the default theme of
+  the terminal, shows a full block in the gutter for a line that holds a
+  word of the query. A message in place of a source gets no mark. The comment
+  colors of the `ish` code styles now read on the tint with a contrast of
+  4.5.
 
 ### Fixed
 

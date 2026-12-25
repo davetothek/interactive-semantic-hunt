@@ -21,7 +21,7 @@ The text of a file reaches the page only as HTML that Pygments escapes.
 """
 
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -35,6 +35,7 @@ from ish.interfaces.gui.home import Home
 from ish.interfaces.gui.theme import CODE_PANE
 from ish.interfaces.plain import plain
 from ish.interfaces.results import lines_of as lines_label
+from ish.interfaces.results import marks_of, whole_marks
 
 log = logging.getLogger("ish.gui")
 
@@ -77,7 +78,7 @@ COPIED = "Copied the lines."
 SCROLL_SCRIPT = """
 setTimeout(() => {
   const box = getHtmlElement(ID);
-  const line = box && box.querySelector(".hll");
+  const line = box && box.querySelector(".ish-mark");
   if (line) {
     const above = ABOVE * line.offsetHeight;
     box.scrollTop = Math.max(0, line.offsetTop - box.offsetTop - above);
@@ -158,13 +159,18 @@ class SourceView:
         whole: Callable[[], Whole],
         text: Callable[[], str],
         edit: Callable[[], None],
+        query: str = "",
+        source: Callable[[str], bool] | None = None,
     ) -> None:
         """Open the view of *chunk*, and read its file.
 
         *whole* reads the whole file, and *text* gives the text of the
         result, which shows when the file cannot. *edit* opens the source
-        in the editor, or in its own program for a document. A view that
-        shows already stays as it is, so a second click changes nothing.
+        in the editor, or in its own program for a document. *source* says
+        whether the text of the result is a source or a message in place
+        of one. The lines of the result that hold a word of *query* get the
+        tint. A view that shows already stays as it is, so a second click
+        changes nothing.
         """
         if self.dialog is not None and self.dialog.value and not self.dialog.is_deleted:
             return
@@ -205,7 +211,17 @@ class SourceView:
         self.dialog = dialog
         dialog.open()
         background_tasks.create(
-            self._read(chunk, whole, text, (button, copy, lines), spinner, note, code),
+            self._read(
+                chunk,
+                whole,
+                text,
+                (button, copy, lines),
+                spinner,
+                note,
+                code,
+                query,
+                source,
+            ),
             name=VIEW_TASK,
         )
 
@@ -218,6 +234,8 @@ class SourceView:
         spinner: Any,
         note: Any,
         code: Any,
+        query: str,
+        source: Callable[[str], bool] | None,
     ) -> None:
         """Read the file and color it on the thread of the lists, then draw it.
 
@@ -232,14 +250,19 @@ class SourceView:
         def read() -> Drawn:
             found = whole()
             said = "" if found.text is not None else text()
-            return draw(chunk, found, said, marked_html)
+            return draw(chunk, found, said, marked_html, query, source)
 
         try:
             drawn = await self.home.read(read)
         except Exception as exc:
             log.warning("Cannot read the source: %s", exc)
             drawn = draw(
-                chunk, Whole(None, f"Cannot read the source: {exc}"), "", marked_html
+                chunk,
+                Whole(None, f"Cannot read the source: {exc}"),
+                "",
+                marked_html,
+                query,
+                source,
             )
         # The person closed the view while the file read.
         if code.is_deleted:
@@ -270,7 +293,9 @@ def draw(
     chunk: Chunk,
     found: Whole,
     said: str,
-    marked_html: Callable[[str, str, int, Sequence[int]], str],
+    marked_html: Callable[..., str],
+    query: str = "",
+    source: Callable[[str], bool] | None = None,
 ) -> Drawn:
     """Return what the view shows of *chunk*, from the file *found* or the text *said*.
 
@@ -287,15 +312,20 @@ def draw(
             for n in range(chunk.start_line, chunk.end_line + 1)
             if part.first <= n <= part.last
         ]
-        html = marked_html(part.text, chunk.language, part.first, marked)
+        bar, tint = marks_of(part.text, 1, marked, query)
+        html = marked_html(part.text, chunk.language, part.first, bar, sorted(tint))
         shown = split_lines(part.text)
         copied = "".join(shown[n - 1] for n in marked)
         return Drawn(html, part_note(part), plain(copied))
+    if source is not None and not source(said):
+        # The text is a message in place of the source: no mark, and nothing to copy.
+        html = marked_html(said, chunk.language, chunk.start_line, [], [])
+        return Drawn(html, found.reason, "", found.document)
     if found.document:
         note = DOCUMENT_NOTE
-        marked = []
     else:
         note = f"{found.reason} Lines {lines_label(chunk)} show."
-        marked = list(range(1, len(split_lines(said)) + 1))
-    html = marked_html(said, chunk.language, chunk.start_line, marked)
+    # The text of the result is the whole result, so each line carries the mark.
+    bar, tint = whole_marks(said, 1, query)
+    html = marked_html(said, chunk.language, chunk.start_line, bar, sorted(tint))
     return Drawn(html, note, plain(said), found.document)
