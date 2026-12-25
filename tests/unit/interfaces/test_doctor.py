@@ -773,3 +773,27 @@ class TestRepair:
     def test_the_command_runs_the_line_of_ish(self, tmp_path: Path) -> None:
         """The command is the real one, so a typo in it cannot pass."""
         assert doctor.repair(("--version",)) is True
+
+
+class TestSeveralServers:
+    LAB = "https://lab.example.invalid/mcp"
+    DOCS = "https://docs.example.invalid/mcp"
+
+    def test_each_server_has_a_check_that_names_it(self) -> None:
+        def connect(settings: Settings) -> Remote:
+            if settings.remote == self.LAB:
+                raise RuntimeError("401")
+            return Remote(doctor.version())
+
+        settings = Settings(remotes=(f"lab={self.LAB}", f"docs={self.DOCS}"))
+        lab, docs = doctor.check_remote(settings, connect)
+        assert (lab.level, docs.level) == (doctor.FAIL, doctor.OK)
+        assert lab.detail.startswith("lab: ")
+        assert lab.fix == "Sign in with: ish remote login --url lab"
+
+    def test_a_remote_that_is_no_url_is_checked_too(self) -> None:
+        def refuse(_settings: Settings) -> Remote:
+            raise RuntimeError("not an http or https URL")
+
+        (check,) = doctor.check_remote(Settings(remote="lab"), refuse)
+        assert check.level == doctor.FAIL

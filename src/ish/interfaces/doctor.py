@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from ish import bootstrap, programs
+from ish.application import named_servers
 from ish.interfaces import heartbeat, processes, updates
 from ish.interfaces import install as installs
 from ish.interfaces import service as services
@@ -379,11 +380,27 @@ def _held(tree: Path) -> int:
 def check_remote(
     settings: Settings, connect: Callable[[Settings], Any] | None = None
 ) -> list[Check]:
-    """Check that the server ``remote`` names answers, and compare its version."""
-    if not settings.remote:
+    """Check that each server that is set answers, and compare its version."""
+    found = named_servers.servers(settings.remote, settings.remotes)
+    if not found:
+        # A remote that is no URL is a mistake, which the client explains.
+        if settings.remote:
+            return _check_server(settings, connect)
         return [
             Check("Remote", INFO, "No server is set.", "Set remote, if you use one.")
         ]
+    return [
+        check
+        for server in found
+        for check in _check_server(replace(settings, remote=server.url), connect)
+    ]
+
+
+def _check_server(
+    settings: Settings, connect: Callable[[Settings], Any] | None
+) -> list[Check]:
+    """Check that the server at ``remote`` answers, and compare its version."""
+    named = named_servers.name_of(settings.remote, settings.remotes)
     try:
         remote = (connect or _remote_session)(settings)
         remote.read("index_status", {})
@@ -392,8 +409,8 @@ def check_remote(
             Check(
                 "Remote",
                 FAIL,
-                f"{settings.remote}: {exc}",
-                "Sign in with: ish remote login",
+                f"{named or settings.remote}: {exc}",
+                f"Sign in with: {named_servers.login_line(named)}",
             )
         ]
     theirs, mine = remote.version, version()

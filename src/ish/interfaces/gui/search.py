@@ -45,9 +45,9 @@ from ish.interfaces.vocabulary import (
     BAR_LABELS,
     SHARED,
     Shared,
+    name_of_server,
     nothing_to_ask,
     sentence,
-    server_name,
     side_words,
 )
 from ish.interfaces.worker import DaemonWorker
@@ -374,10 +374,10 @@ class SearchView:
                 .classes("ish-side-local")
                 .mark("side-local")
             )
-            remote = self.home.session.settings.remote
+            chosen = self.home.server_settings
             self.server_button = (
                 ui.button(
-                    server_name(remote) if remote else sentence(A_SERVER),
+                    name_of_server(chosen) if chosen.remote else sentence(A_SERVER),
                     icon="dns",
                     on_click=lambda: self.home.set_remote(True),
                 )
@@ -390,10 +390,11 @@ class SearchView:
     def show_side(self, host: str | None) -> None:
         """Mark the side the views read: the server *host*, or this machine."""
         on, off = (self.server_button, self.local_button)
+        chosen = self.home.server_settings
+        if chosen.remote:
+            self.server_button.set_text(name_of_server(chosen))
         if host is None:
             on, off = off, on
-        else:
-            self.server_button.set_text(host)
         on.classes(add="ish-on")
         on.props("aria-pressed=true")
         off.classes(remove="ish-on")
@@ -571,9 +572,9 @@ class SearchView:
         if not query:
             self.show_empty()
             if remote is not None:
-                home.status.set_text(
-                    f"Type to search {server_name(home.session.settings.remote)}"
-                )
+                # The place beside this text names the server, and the
+                # preview says to type. A count of a server is not at hand.
+                home.status.set_text("")
                 return
             counted = f"{total} chunks"
             if home.note:
@@ -586,11 +587,7 @@ class SearchView:
         self.show_results(results, kinds, scored=bool(words))
         shown = len(results)
         if remote is not None:
-            home.status.set_text(
-                f"{shown} results from {server_name(home.session.settings.remote)}"
-                if words
-                else f"Type to search {server_name(home.session.settings.remote)}"
-            )
+            home.status.set_text(f"{shown} results" if words else "")
             return
         counted = f"{shown} results" if words else f"{shown} of {total} chunks"
         home.status.set_text(f"{counted}. {home.note}" if home.note else counted)

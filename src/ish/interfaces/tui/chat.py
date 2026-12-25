@@ -132,18 +132,18 @@ from ish.interfaces.format import (
     symbol_of,
 )
 from ish.interfaces.places import (
-    NO_SERVER,
     NOTHING,
     ONE_PLACE,
     Carried,
     Joinable,
     Kept,
     NoFolder,
+    NoServer,
     Opened,
-    Place,
     Places,
     Switch,
     arrival,
+    login_command,
     needs_login,
     of,
     tree_at,
@@ -301,7 +301,7 @@ def failed_text(exc: Exception) -> str:
         return failure
     text = f"The question failed: {failure}"
     if needs_login(failure):
-        text += "\n\nSign in with: `ish remote login`"
+        text += f"\n\nSign in with: `{login_command(failure)}`"
     return text
 
 
@@ -1358,10 +1358,13 @@ class ChatApp(Framed[Switch | None]):
                 self.notify(str(exc), severity="warning", markup=False)
                 return False
             return self.go(place)
-        elif not self.places.remote:
-            self.notify(NO_SERVER, severity="warning", markup=False)
         else:
-            return self.go(Place(self.places.remote))
+            try:
+                place = self.places.server_at(value)
+            except NoServer as exc:
+                self.notify(str(exc), severity="warning", markup=False)
+                return False
+            return self.go(place)
         return True
 
     def stays(self) -> str:

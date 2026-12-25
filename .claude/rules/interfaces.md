@@ -338,6 +338,7 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 - The Settings view builds its form from `Settings`. A change goes
   through `option_value()` and `src/ish/interfaces/gui/config.py`, which writes one key and
   keeps the rest of the file.
+- The status line names the server once, in the place.
 - Every color is a role of a palette in `src/ish/interfaces/gui/theme.py`. A
   view names no color.
 - No link in a reply leads the window away. A source shows in a dialog.
@@ -481,6 +482,9 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   imports no client of a server until a call needs one. It offers
   `open_source` too. A server over HTTP never offers it, because it writes
   a file and names a path of its machine.
+- With several servers, `source` also takes the name of each one, and so
+  does `open_source`. `IshTools._url_of()` alone turns a source into a
+  URL. `auto` reads no server that nobody chose.
 - `about` says what each place holds, from the `about` settings and the
   stored counts. It starts no index and no refresh.
 
@@ -497,6 +501,17 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   release sends none. A chat asks the reach once a turn, before the search.
 - Build the language model before the first request. A machine with no
   allowed model reads no text of the server.
+- `application/named_servers.py` alone reads `remotes`: which servers are
+  set, which one `remote` chooses, and what to say when it chooses none.
+  `load_settings()` turns a name in `remote` into its URL, so no other
+  code sees a name there. The only server that is set needs no name. With
+  several, no program reads one that nobody chose.
+- A server with a name gets the token of its own variable, from
+  `token_variable()`, and never `ISH_MCP_TOKEN`. `login_line()` gives the
+  command that signs in to it.
+- A place, a status, or a message shows a server through
+  `name_of_server()` or `Place.name`. A question for a password shows the
+  host too, through `signs_in_at()` or the host of the login.
 - Send a filter only when the call gives it. A filter from the
   configuration of this machine is for a tree of this machine.
 - Refuse a filter that the server cannot apply. A server ignores an
@@ -514,10 +529,11 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   and `copies.opening()`. `refresh_index` changes the
   server, so it does not travel, and `ChunkSource.read` refuses it. A
   call with a `path` is refused. `ish mcp` takes no option that names a
-  server: it reads the one that `remote` names.
+  server: it reads those that `remote` and `remotes` name.
 - `ish remote login` asks for the password with no echo, only after
   `password_problem()` allows it, and keeps no password. A command of
-  `ish remote` sends `ISH_MCP_TOKEN`, or else the login token of the URL.
+  `ish remote` sends the token of the environment, or else the login token
+  of the URL.
 - A client of a server reads each reply through `read_within()` and
   `decoded()` of `adapters/_http.py`, with a bound in bytes and an end in
   time for the body. `open_without_redirects()` gives the head of the

@@ -1,11 +1,11 @@
 """The places a front end can read, and the way from one place to the next.
 
-A place is a tree of this machine or the server that ``remote`` names. The
+A place is a tree of this machine, or a server of ``remote`` or ``remotes``. The
 window, the chat of the terminal, and the picker list the same places with
 the same words, and remember the same trees.
 
 ``Places`` holds what a program of the terminal has open: one tree, the
-client of the server, and the side that shows. Opening a place takes time,
+client of each server it read, and the side that shows. Opening a place takes time,
 so ``Places.open()`` runs on a thread and changes nothing. A program then
 ends its app with a ``Switch``, and ``in_turn()`` starts the next app on
 the new place in the same process.
@@ -17,6 +17,7 @@ import errno
 import json
 import logging
 import os
+import re
 import stat
 import threading
 import time
@@ -26,6 +27,7 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple, Protocol
 
+from ish.application import named_servers
 from ish.application.filters import Filters
 from ish.application.progress import Progress, ProgressCallback
 from ish.domain.address import shown_url
@@ -35,7 +37,7 @@ from ish.interfaces.plain import plain_line
 from ish.interfaces.refresher import Refresher
 from ish.interfaces.vocabulary import THIS_MACHINE, host_of, sentence
 from ish.paths import state_dir
-from ish.settings import ConfigError
+from ish.settings import MCP_TOKEN_ENV_VAR, ConfigError, Settings
 
 if TYPE_CHECKING:
     from ish.application.ports.chat_store import StoredChat
@@ -57,6 +59,12 @@ GONE = "Folder is gone"
 NO_SERVER = (
     "No server is set. Set remote in the config file of the user, or ISH_REMOTE."
 )
+
+# What a front end says when several servers are set and none is chosen.
+SEVERAL_SERVERS = "Several servers are set. Name one: {}."
+
+# What a front end says of a name that no server has.
+UNKNOWN_SERVER = "No server has the name {!r}. {}"
 
 # What a chat of the server says when there is no tree to go to.
 NO_TREE = "No tree is open on this machine. Open one with /tree PATH."
@@ -88,6 +96,16 @@ def needs_login(exc: BaseException | str) -> bool:
     return "ish remote login" in str(exc)
 
 
+def login_command(text: str) -> str:
+    """Return the command that *text*, an error of a server, tells a person to run.
+
+    Only for a text that ``needs_login`` accepts. The line of a server
+    with a name holds the name.
+    """
+    found = re.search(r"ish remote login(?: --url [\w.-]*\w)?", text)
+    return found[0] if found else "ish remote login"
+
+
 def short_path(path: Path) -> str:
     """Return *path* with the home directory written as ``~``."""
     try:
@@ -105,15 +123,18 @@ class Place:
     """A tree of this machine, or the server at a URL.
 
     *key* is the path of the tree or the URL of the server, as ``place``
-    of a session gives it.
+    of a session gives it. *called* is the name that ``remotes`` gives the
+    server. It is only a word to show, so it takes no part in a comparison.
     """
 
     key: str
+    called: str = field(default="", compare=False)
 
     @property
     def host(self) -> str | None:
         """Return the name of the server, or None for a tree of this machine."""
-        return host_of(self.key)
+        host = host_of(self.key)
+        return host if host is None else self.called or host
 
     @property
     def path(self) -> Path:
@@ -142,7 +163,38 @@ class Placed(Protocol):
 
 def of(session: Placed) -> Place:
     """Return the place that *session* reads."""
-    return Place(session.place)
+    return Place(session.place, getattr(session, "called", ""))
+
+
+def servers_of(settings: Settings) -> list[Place]:
+    """Return each server that *settings* names, as a place."""
+    found = named_servers.servers(settings.remote, settings.remotes)
+    return [Place(server.url, server.name) for server in found]
+
+
+class NoServer(Exception):
+    """A name chooses no server. The text says why, for a person."""
+
+
+def server_among(servers: Sequence[Place], remote: str, name: str = "") -> Place:
+    """Return the server of *servers* that *name* chooses.
+
+    With no *name*, return the one at *remote*, or else the only one. Raise
+    ``NoServer`` with one line for a person when that chooses none.
+    """
+    if not servers:
+        raise NoServer(NO_SERVER)
+    wanted = [place for place in servers if place.host == name]
+    if not name:
+        wanted = [place for place in servers if place.key == remote]
+        wanted = wanted or list(servers if len(servers) == 1 else ())
+    if wanted:
+        return wanted[0]
+    names = ", ".join(place.name for place in servers)
+    if name:
+        known = f"Name one of: {names}."
+        raise NoServer(plain_line(UNKNOWN_SERVER.format(name, known)))
+    raise NoServer(SEVERAL_SERVERS.format(names))
 
 
 class NoFolder(Exception):
@@ -274,14 +326,13 @@ class Row:
         return " · ".join([side, *([parent] if parent else []), *state])
 
 
-def rows(trees: Sequence[Path], remote: str, shown: Place) -> list[Row]:
-    """Return a row for each of *trees*, then one for the server at *remote*.
+def rows(trees: Sequence[Path], servers: Sequence[Place], shown: Place) -> list[Row]:
+    """Return a row for each of *trees*, then one for each of *servers*.
 
-    *shown* is the place that the front end shows now. An empty *remote*
-    gives no row for a server.
+    *shown* is the place that the front end shows now.
     """
-    keys = [str(tree) for tree in trees] + ([remote] if remote else [])
-    return [Row(Place(key), key == shown.key) for key in keys]
+    found = [*(Place(str(tree)) for tree in trees), *servers]
+    return [Row(place, place == shown) for place in found]
 
 
 # ----------------------------------------------------------------------
@@ -724,8 +775,10 @@ class Places:
     """What a program of the terminal has open, and the side that shows.
 
     *open_tree* opens the tree at a path, and *open_server* builds the
-    client of the server at *remote*. Both can raise. *remote* is empty
-    when no server is set. *signed_in* reads the login of the server.
+    client of the server at a URL. Both can raise. *servers* are the
+    servers that are set, and *remote* is the URL of the one to read when
+    the person names none. It is empty when there is no such server.
+    *signed_in* reads the login of the server at a URL.
     """
 
     def __init__(
@@ -733,16 +786,21 @@ class Places:
         shown: Opened,
         *,
         open_tree: Callable[[Path], Opened],
-        open_server: Callable[[], Opened],
+        open_server: Callable[[str], Opened],
         remote: str = "",
-        signed_in: "Callable[[], SignedIn | None]" = lambda: None,
+        servers: Sequence[Place] = (),
+        signed_in: "Callable[[str], SignedIn | None]" = lambda _url: None,
         known: Callable[[], Known] = _known_trees,
     ) -> None:
         self.remote = remote
+        self.servers = list(servers) or ([Place(remote)] if remote else [])
         self.shown = shown
         here = shown.place.host is None
         self.tree: Opened | None = shown if here else None
-        self.server: Opened | None = None if here else shown
+        # The client of each server that the program read, by its URL, and
+        # the server that showed last.
+        self._clients: dict[str, Opened] = {} if here else {shown.place.key: shown}
+        self._last_server: Place | None = None if here else shown.place
         self._open_tree = open_tree
         self._open_server = open_server
         self._signed_in = signed_in
@@ -760,11 +818,15 @@ class Places:
     def other(self) -> Place | None:
         """Return the place on the other side, or None when there is none.
 
-        From this machine it is the server that is set. From the server it
-        is the open tree, or else the tree opened last.
+        From this machine it is the server that showed last, or else the
+        one to read when the person names none. From a server it is the
+        open tree, or else the tree opened last.
         """
         if self.place.host is None:
-            return Place(self.remote) if self.remote else None
+            try:
+                return self._last_server or self.server_at()
+            except NoServer:
+                return None
         if self.tree is not None:
             return self.tree.place
         last = recent()
@@ -773,7 +835,17 @@ class Places:
     @property
     def no_other(self) -> str:
         """Return what to say when there is no place on the other side."""
-        return NO_SERVER if self.place.host is None else NO_TREE
+        if self.place.host is not None:
+            return NO_TREE
+        try:
+            self.server_at()
+        except NoServer as exc:
+            return str(exc)
+        return ""
+
+    def server_at(self, name: str = "") -> Place:
+        """Return the server that *name* chooses, as ``server_among`` does."""
+        return server_among(self.servers, self.remote, name)
 
     def rows(self) -> list[Row]:
         """Return each place that the person can choose, the open tree first.
@@ -784,7 +856,7 @@ class Places:
         served, live, self.unread = self._known()
         first = [] if self.tree is None else [self.tree.place.key]
         trees = listed([*first, *recent()], served, live)
-        return rows(trees, self.remote, self.place)
+        return rows(trees, self.servers, self.place)
 
     def notes(self, found: Sequence[Row]) -> dict[str, str]:
         """Return the state of each place of *found* that has one to tell, by its key.
@@ -796,22 +868,23 @@ class Places:
         for row in found:
             place = row.place
             if place.host is not None:
-                said[place.key] = self._login_note()
+                said[place.key] = self._login_note(place)
             elif not os.path.isdir(place.path):
                 said[place.key] = GONE
         return said
 
-    def _login_note(self) -> str:
-        """Return whether this machine is signed in to the server, and until when."""
+    def _login_note(self, place: Place) -> str:
+        """Return whether this machine is signed in to *place*, and until when."""
         try:
-            signed = self._signed_in()
+            signed = self._signed_in(place.key)
         except Exception as exc:
             return f"cannot read the login: {exc}"
         if signed is not None:
             until = time.strftime("%Y-%m-%d %H:%M", time.localtime(signed.expires))
             return f"signed in as {signed.user} until {until}"
         # A token of the environment signs in too, and names no user.
-        return "" if os.environ.get("ISH_MCP_TOKEN") else "not signed in"
+        variable = named_servers.token_variable(MCP_TOKEN_ENV_VAR, place.called)
+        return "" if os.environ.get(variable) else "not signed in"
 
     def open(self, place: Place) -> Opened:
         """Return *place*, open and tested. Change nothing here, and run on a thread.
@@ -820,7 +893,7 @@ class Places:
         place that does not open.
         """
         if place.host is not None:
-            return self._connect()
+            return self._connect(place)
         if self.tree is not None and self.tree.place == place:
             return self.tree
         opened = self._open_tree(place.path)
@@ -832,19 +905,20 @@ class Places:
             raise
         return opened
 
-    def _connect(self) -> Opened:
-        """Return the client of the server, once the server answered one request.
+    def _connect(self, place: Place) -> Opened:
+        """Return the client of the server *place*, once it answered one request.
 
         A client that the server refuses for its login is built once
         more, because the person can have signed in since.
         """
-        opened = self.server or self._open_server()
+        known = self._clients.get(place.key)
+        opened = known or self._open_server(place.key)
         try:
             opened.session.read("index_status", {})
         except Exception as exc:
-            if self.server is None or not needs_login(exc):
+            if known is None or not needs_login(exc):
                 raise
-            opened = self._open_server()
+            opened = self._open_server(place.key)
             opened.session.read("index_status", {})
         return opened
 
@@ -870,7 +944,8 @@ class Places:
         self.shown.workers.extend(switch.workers)
         left = None
         if switch.opened.place.host is not None:
-            self.server = switch.opened
+            self._last_server = switch.opened.place
+            self._clients[switch.opened.place.key] = switch.opened
         elif self.tree is not switch.opened:
             # The tree that the person leaves stays in the list, below the new one.
             self.remember_tree()

@@ -205,7 +205,8 @@ CHAT_COMMANDS = (
     ChatCommand(
         "/tree", "[PATH]", "open the tree at PATH, or list the trees and the server"
     ),
-    ChatCommand("/server", "", "read the server that is set"),
+    # With no argument in its usage, Enter runs a command chosen in the list.
+    ChatCommand("/server", "", "read the server. /server NAME reads one of several"),
     ChatCommand("/help", "", "these commands"),
     ChatCommand("/quit", "", "end the chat"),
 )

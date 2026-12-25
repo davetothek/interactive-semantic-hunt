@@ -620,7 +620,7 @@ its lines, in a terminal that follows links. In the line mode:
 | `/chats` | the chats kept of this tree, the pinned ones first, then the one updated last first, each under its title. A pinned chat says `pinned` before its title |
 | `/resume N` | show chat N of `/chats` again, and go on with it |
 | `/tree` | the trees of this machine and the server, one a line |
-| `/tree PATH`, `/server` | open the tree at `PATH`, or read the server. See [Go to another tree or the server](#go-to-another-tree-or-the-server) |
+| `/tree PATH`, `/server` | open the tree at `PATH`, or read the server. `/server NAME` reads the server `NAME`. See [Go to another tree or the server](#go-to-another-tree-or-the-server) |
 | `/quit` | end the chat, as Ctrl-D does |
 
 On a terminal, Tab finishes a command, and the arrow keys reach the
@@ -654,7 +654,8 @@ ish.example.com   Team server · signed in as sam until 2026-05-01 09:00
 The list holds the open tree, the 8 trees you opened last with this
 list, with `/tree`, or in `ish gui`, the trees of `serve_trees`, and the
 trees that an `ish serve` keeps now. The server comes last, when `remote` in your
-user config file or `ISH_REMOTE` names one.
+user config file or `ISH_REMOTE` names one. With [several
+servers](#give-each-server-a-name), each one has a row with its name.
 
 | key | in the list |
 |---|---|
@@ -664,8 +665,9 @@ user config file or `ISH_REMOTE` names one.
 | Esc, `q` | close the list |
 
 In a chat, `/tree PATH` opens the tree at `PATH`, `/tree` alone shows
-the list, and `/server` reads the server. The line mode has the three
-commands too.
+the list, and `/server` reads the server. With several servers,
+`/server NAME` reads one of them, and `ctrl+r` in the list goes back to
+the one you read last. The line mode has the three commands too.
 
 ish opens the new place while the old one stays on the screen, and the
 status line says `opening NAME…` or `connecting to HOST…`. Esc stops the
@@ -944,6 +946,42 @@ and `ish remote` prints a warning that names the file, because a tree you
 cloned would choose where your token goes. A file you name with `--config` may name
 one.
 
+#### Give each server a name
+
+When you use more than one server, give each one a name in your user
+config file, `~/.config/ish/config.toml`:
+
+```toml
+[remotes]
+lab = "https://lab.example.com/mcp"
+docs = "https://docs.example.com/mcp"
+```
+
+The name goes first on the line, or in the place of a URL:
+
+```sh
+ish remote lab login
+ish remote lab search "watchdog period"
+ish remote search "watchdog period" --url docs
+```
+
+- With one server, no line needs a name. `ish remote search` reads it.
+- With several, a line with no name reads no server. It names the ones you
+  can choose.
+- `remote = "lab"` in the user config file, or `ISH_REMOTE=lab`, chooses the
+  server of a line with no name.
+- A search reads one server at a time.
+
+Each named server has a login of its own. A token of the environment goes in
+`ISH_MCP_TOKEN_LAB` for the server `lab`, and in `ISH_MCP_TOKEN_MY_LAB` for
+`my-lab`. ish never sends `ISH_MCP_TOKEN` to a server with a name, so no
+server gets the token of another.
+
+A name holds letters, digits, `_`, `.`, and `-`. It cannot be a command of
+`ish remote`, or one of `auto`, `here`, `server`, `local`, and `remote`.
+
+#### The token
+
 The token is the one secret, and it goes in the environment. ish refuses
 a URL that holds a user name or a password, because the URL names the
 server in each error and on stderr.
@@ -1001,7 +1039,8 @@ The links in the answer are the ones the server makes. Set `link_base` on
 the server, so they point at a published tree rather than at its disk. When
 that tree is behind the same token, the [Neovim link
 opener](clients.md#use-from-neovim) sends `ISH_MCP_TOKEN` with each fetch.
-Set `ISH_REMOTE` rather than `--url` so the opener knows the server.
+Set `ISH_REMOTE` to the URL, rather than `--url` or a name, so the opener
+knows the server.
 
 For an agent or an editor, `ish remote mcp` serves the same search and
 answer on stdio, with the other tools that read the server. See [Give an agent the tree of a
@@ -1455,7 +1494,11 @@ widths in pixels, from 180 to 520 and from 240 to 720. ish cuts a value
 outside that range to it.
 
 The switch "This machine | server" beside the query of Search changes
-between this machine and the server that `remote` names. The button at
+between this machine and the server that `remote` names. With [several
+servers](#give-each-server-a-name), choose one in the menu of the place in
+the status line, on the Team server card of Trees, or with `ctrl+k`. The
+window keeps the choice, and the filters of one server do not go to the
+next. The button at
 the left of the status line does the same from every view. The side read
 shows in its accent: orange for this machine, teal for the server, in the
 `ish` scheme. Some texts in an accent sit on a highlight. These are the

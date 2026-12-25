@@ -390,3 +390,42 @@ class TestControlCharacters:
     def test_a_label(self, project: Path) -> None:
         settings = Settings(path_labels=("odd\x1b[2J=docs/**", "over=src/**"))
         assert complete("label:o", settings, project) == "label:over "
+
+
+class TestTheNameOfAServer:
+    """The name of a server stands between `ish remote` and its command."""
+
+    @pytest.fixture(autouse=True)
+    def servers(self, monkeypatch) -> None:
+        from ish.interfaces.cli import complete as module
+
+        remotes = (
+            "lab=" + "https://lab.example.invalid/mcp",
+            "docs=" + "https://docs.example.invalid/mcp",
+        )
+        monkeypatch.setattr(
+            module, "load_settings", lambda **_: Settings(remotes=remotes)
+        )
+
+    def test_a_name_is_offered_beside_the_commands(self) -> None:
+        from ish.interfaces.cli.complete import words
+
+        assert words("remote la") == ["lab"]
+        assert {"lab", "docs", "search"} <= set(words("remote "))
+
+    def test_after_a_name_the_line_goes_on_as_without_it(self) -> None:
+        from ish.interfaces.cli.complete import words
+
+        assert words("remote lab l") == words("remote l")[:3]
+        assert words("remote lab search ") == words("remote search ")
+
+    def test_a_config_with_a_mistake_offers_the_commands_alone(
+        self, monkeypatch
+    ) -> None:
+        from ish.interfaces.cli import complete as module
+        from ish.interfaces.cli.complete import words
+
+        monkeypatch.setattr(
+            module, "load_settings", lambda **_: Settings(remotes=("lab",))
+        )
+        assert words("remote l") == ["login", "logout", "list"]

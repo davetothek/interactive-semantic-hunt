@@ -16,6 +16,7 @@ import re
 import sys
 from pathlib import Path
 
+from ish.application.named_servers import parse_servers
 from ish.interfaces.cli import PROGRAMS
 from ish.interfaces.cli.args import COMMANDS, LISTED
 from ish.interfaces.completion import KEYS, candidates, complete, values
@@ -96,6 +97,31 @@ def words(line: str) -> list[str]:
     """
     *before, word = line.split(" ")
     named = [item for item in before if item and not item.startswith("-")]
+    if named[:1] == ["remote"] and len(named) > 1 and named[1] not in _REMOTE:
+        # The name of a server stands before the command.
+        del named[1]
+        return _of_a_line(named, word)
+    return [*_of_a_line(named, word), *_servers(named, word)]
+
+
+# The commands of `ish remote`, as a line names them.
+_REMOTE = tuple(name.removeprefix("remote ") for name in REMOTE_COMMANDS)
+
+
+def _servers(named: list[str], word: str) -> list[str]:
+    """Return each name of a server that *word* starts, after ``ish remote``."""
+    if named != ["remote"]:
+        return []
+    try:
+        found = parse_servers(load_settings(start=Path.cwd()).remotes)
+    except Exception:
+        # A config file with a mistake must not break the Tab of a shell.
+        return []
+    return [server.name for server in found if server.name.startswith(word)]
+
+
+def _of_a_line(named: list[str], word: str) -> list[str]:
+    """Return what *word* could become after the words *named*."""
     if word.startswith("-"):
         return [flag for flag in _flags(named) if flag.startswith(word)]
     if ":" in word:
@@ -109,7 +135,7 @@ def _names_after(named: list[str]) -> list[str]:
     if not named:
         return list(PROGRAMS)
     if named == ["remote"]:
-        return [name.removeprefix("remote ") for name in REMOTE_COMMANDS]
+        return list(_REMOTE)
     if named in (["list"], ["remote", "list"]):
         return list(LISTED)
     if named == ["service"]:

@@ -61,7 +61,7 @@ class TestTheServerOpens:
         monkeypatch.setenv("ISH_REMOTE", SERVER)
         monkeypatch.setenv("ISH_MCP_TOKEN", "a-token")
         monkeypatch.setenv("ISH_TYPE", "doc")
-        opened = opening.open_server({"chat_prompt_cache": "off"}, True)
+        opened = opening.open_server({"chat_prompt_cache": "off"}, True, SERVER)
         assert opened.place == Place(SERVER)
         assert opened.narrowing == {}
         assert opened.refresh is None
@@ -70,7 +70,7 @@ class TestTheServerOpens:
     def test_a_login_that_is_missing_fails_with_no_request(self, monkeypatch) -> None:
         monkeypatch.setenv("ISH_REMOTE", SERVER)
         with pytest.raises(ChunkSourceError, match="ish remote login"):
-            opening.open_server({}, False)
+            opening.open_server({}, False, SERVER)
 
 
 class TestThePlacesOfAProgram:

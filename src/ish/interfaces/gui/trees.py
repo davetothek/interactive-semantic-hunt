@@ -26,6 +26,7 @@ from typing import Any
 
 from nicegui import background_tasks, ui
 
+from ish.application import named_servers
 from ish.application.progress import DISCOVER, EMBED, READ, READY, Progress
 from ish.interfaces import doctor, heartbeat, places
 from ish.interfaces.conversation import model_failed, refresh_failed
@@ -39,11 +40,13 @@ from ish.interfaces.service import ago
 from ish.interfaces.vocabulary import (
     Index,
     index_words,
+    name_of_server,
     sentence,
-    server_name,
     side_words,
+    signs_in_at,
 )
 from ish.interfaces.worker import DaemonWorker
+from ish.settings import MCP_TOKEN_ENV_VAR
 
 # How often the window reads the status files of the servers. A tick
 # reads files of a few hundred bytes, so it runs while any view shows.
@@ -60,6 +63,10 @@ KEPT = (
 
 # The cells of a path in a row: the end of the path, with its tree name.
 PATH_CELLS = 64
+
+# What the pill says while the views read a server. The place beside it
+# names the server.
+ON_THE_SERVER = "On the server"
 
 # What a pill says for each stage of an index run.
 DOING = {
@@ -355,6 +362,17 @@ class TreesView:
                 ui.icon("dns").classes("text-2xl ish-server-icon")
                 with ui.column().classes("grow gap-0 min-w-0"):
                     ui.label("Team server").classes("text-lg font-semibold")
+                    # Which of several servers the card and the window use.
+                    self.server_choice = (
+                        ui.select(
+                            {place.key: place.name for place in self.home.servers},
+                            on_change=self._server_chosen,
+                        )
+                        .props("dense outlined options-dense")
+                        .classes("w-64 my-1")
+                        .mark("server-choice")
+                    )
+                    self.server_choice.set_visibility(len(self.home.servers) > 1)
                     self.server_state = (
                         ui.label("").classes("ish-muted").mark("server-state")
                     )
@@ -1159,11 +1177,7 @@ class TreesView:
             self.server_status.clear()
             with self.server_status:
                 ui.label(text).classes("font-mono whitespace-pre ish-muted text-sm")
-            home.show_fresh(
-                Fresh(
-                    doctor.INFO, f"On {server_name(home.session.settings.remote)}", text
-                )
-            )
+            home.show_fresh(Fresh(doctor.INFO, ON_THE_SERVER, text))
             return
         self.server_status.clear()
         status = await home.indexer.submit(loop, home.session.status)
@@ -1198,20 +1212,28 @@ class TreesView:
     # Sign-in
     # ------------------------------------------------------------------
 
+    def _server_chosen(self, event: Any) -> None:
+        """Take the server that the person chose on the card."""
+        if event.value:
+            self.home.choose_server(event.value)
+
     async def show_server(self) -> None:
         """Say in the Trees view whether this machine is signed in to the server."""
-        settings = self.home.session.settings
+        settings = self.home.server_settings
+        self.server_buttons.set_visibility(bool(settings.remote))
         if not settings.remote:
             self.server_state.set_text(
-                "No server is set. Name one with remote in Settings."
+                "Several servers are set. Choose one."
+                if self.home.servers
+                else "No server is set. Name one with remote in Settings."
             )
-            self.server_buttons.set_visibility(False)
             return
+        if settings.remote in self.server_choice.options:
+            self.server_choice.set_value(settings.remote)
         loop = asyncio.get_running_loop()
 
         def read() -> tuple[str, Any]:
-            desk = self._make_login(self.home.session.settings)
-            return server_name(self.home.session.settings.remote), desk.signed_in()
+            return name_of_server(settings), self._make_login(settings).signed_in()
 
         try:
             host, signed = await self.home.lister.submit(loop, read)
@@ -1251,9 +1273,10 @@ class TreesView:
         """Ask the server how a user signs in, and show the form it allows."""
         home = self.home
         loop = asyncio.get_running_loop()
+        settings = home.server_settings
 
         def ask() -> tuple[Any, list[str], str]:
-            desk = self._make_login(home.session.settings)
+            desk = self._make_login(settings)
             return desk, desk.methods(), desk.password_problem()
 
         try:
@@ -1261,11 +1284,13 @@ class TreesView:
         except Exception as exc:
             said.set_text(f"Cannot reach the server: {exc}")
             return
-        title.set_text(f"Sign in to {server_name(self.home.session.settings.remote)}")
+        title.set_text(f"Sign in to {signs_in_at(settings)}")
         if not methods:
+            named = named_servers.name_of(settings.remote, settings.remotes)
+            variable = named_servers.token_variable(MCP_TOKEN_ENV_VAR, named)
             said.set_text(
-                f"{server_name(self.home.session.settings.remote)} offers no "
-                "sign-in. Ask its operator for a token, and set ISH_MCP_TOKEN."
+                f"{name_of_server(settings)} offers no "
+                f"sign-in. Ask its operator for a token, and set {variable}."
             )
             return
         if problem:
@@ -1316,11 +1341,10 @@ class TreesView:
                 del secret
                 go.enable()
             dialog.close()
-            name = server_name(self.home.session.settings.remote)
-            ui.notify(f"Signed in to {name} as {signed.user}.")
+            ui.notify(f"Signed in to {name_of_server(settings)} as {signed.user}.")
             background_tasks.create(self.show_server())
             home.forget_remote()
-            home.set_remote(True)
+            home.set_remote(True, server=settings.remote)
 
         go.on_click(submit)
         password.on("keydown.enter", submit)
@@ -1329,10 +1353,10 @@ class TreesView:
         """Delete the login token of the server, and read this machine again."""
         home = self.home
         loop = asyncio.get_running_loop()
+        settings = home.server_settings
 
         def out() -> tuple[str, bool]:
-            desk = self._make_login(home.session.settings)
-            return server_name(self.home.session.settings.remote), desk.sign_out()
+            return name_of_server(settings), self._make_login(settings).sign_out()
 
         try:
             host, removed = await home.lister.submit(loop, out)

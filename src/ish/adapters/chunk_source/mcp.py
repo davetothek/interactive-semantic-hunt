@@ -68,15 +68,19 @@ class McpChunkSource:
         timeout: float = TIMEOUT_SECONDS,
         *,
         login: bool = False,
+        sign_in: str = "ish remote login",
     ) -> None:
         """Read from the server at *url*, behind *token*.
 
         *token_variable* is the environment variable a token comes from,
         which an error about the token names. With *login*, the token is
-        the login token of ``ish remote login``. Raise ``ChunkSourceError``
+        the login token of ``ish remote login``. *sign_in* is the command
+        that signs in to this server. Raise ``ChunkSourceError``
         for a URL that is not http or https, and for an empty token.
         """
-        self._client = RemoteClient(url, token, token_variable, timeout, login=login)
+        self._client = RemoteClient(
+            url, token, token_variable, timeout, login=login, sign_in=sign_in
+        )
         self.host = self._client.host
         self._links: dict[Chunk, str] = {}
         self._types: dict[Chunk, str] = {}

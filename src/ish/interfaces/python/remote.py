@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ish import bootstrap
-from ish.application import asking
+from ish.application import asking, named_servers
 from ish.application.answer import Answer, AnswerBlock, AnswerCallback
 from ish.application.files import Files
 from ish.application.filters import Filters, parse_query, under_path
@@ -108,9 +108,17 @@ class RemoteIsh:
         self._shown: dict[Chunk, str] = {}
 
     @property
+    def called(self) -> str:
+        """Return the name that ``remotes`` gives the server, or "" for none."""
+        return named_servers.name_of(self.settings.remote, self.settings.remotes)
+
+    @property
     def host(self) -> str:
-        """Return the name of the server, for a line that says who answered."""
-        return self._source.host
+        """Return the name of the server, for a line that says who answered.
+
+        It is the name that ``remotes`` gives, or else the host of the URL.
+        """
+        return self.called or self._source.host
 
     @property
     def version(self) -> str:

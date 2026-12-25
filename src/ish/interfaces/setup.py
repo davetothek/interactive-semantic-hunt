@@ -15,11 +15,12 @@ these steps.
 
 import os
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 from ish import programs
+from ish.application import named_servers
 from ish.settings import Settings
 
 # The value of a choice that asks the person to type a value.
@@ -209,36 +210,49 @@ def _embedding_apply(
 # ----------------------------------------------------------------------
 
 
+def _servers(settings: Settings) -> list[named_servers.NamedServer]:
+    """Return each server that is set. A remote that is no URL is one too."""
+    found = named_servers.servers(settings.remote, settings.remotes)
+    if not found and settings.remote:
+        return [named_servers.NamedServer(settings.remote)]
+    return list(found)
+
+
 def _server_stand(settings: Settings, signed_in: Callable[[Settings], Any]) -> Standing:
-    if not settings.remote:
+    """Say how the sign-in stands. The first server with no login decides."""
+    told = []
+    for server in _servers(settings):
+        shown = server.name or server.url
+        try:
+            signed = signed_in(replace(settings, remote=server.url))
+        except Exception as exc:
+            return Standing(False, f"Cannot read the login of {shown}: {exc}")
+        if signed is None:
+            return Standing(
+                False,
+                f"{shown} is set, but this machine is not signed in.",
+                f"Run: {named_servers.login_line(server.name)}",
+            )
+        told.append(f"Signed in to {shown} as {signed.user}.")
+    if not told:
         return Standing(
             False, "No server is set. ish remote searches the tree of a server."
         )
-    try:
-        signed = signed_in(settings)
-    except Exception as exc:
-        return Standing(False, f"Cannot read the login of {settings.remote}: {exc}")
-    if signed is None:
-        return Standing(
-            False,
-            f"{settings.remote} is set, but this machine is not signed in.",
-            "Run: ish remote login",
-        )
-    return Standing(True, f"Signed in to {settings.remote} as {signed.user}.")
+    return Standing(True, " ".join(told))
 
 
 def _server_offer(settings: Settings) -> list[Choice]:
     choices = []
-    if settings.remote:
-        choices.append(
-            Choice("login", "Sign in", f"to {settings.remote}", recommended=True)
-        )
+    found = _servers(settings)
+    if found:
+        names = ", ".join(server.name or server.url for server in found)
+        choices.append(Choice("login", "Sign in", f"to {names}", recommended=True))
     choices.append(
         Choice(
             TYPED,
             "Name a server",
             "The URL your team gives you, ending in /mcp.",
-            recommended=not settings.remote,
+            recommended=not found,
         )
     )
     choices.append(Choice(SKIP, "No server", "Search the trees of this machine alone."))
@@ -260,7 +274,8 @@ def _server_apply(
         write(path, "remote", url)
         return [f"remote = {url}", "Sign in next: ish remote login"]
     if choice.value == "login":
-        return ["Run: ish remote login"]
+        lines = [named_servers.login_line(s.name) for s in _servers(settings)]
+        return [f"Run: {line}" for line in lines]
     return []
 
 

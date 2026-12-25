@@ -20,6 +20,7 @@ import multiprocessing
 import os
 import weakref
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -30,6 +31,7 @@ from pygments.lexers import get_lexer_by_name
 from pygments.lexers.special import TextLexer
 from pygments.util import ClassNotFound
 
+from ish.application import named_servers
 from ish.application.ports.chunk_source import ChunkSourceError
 from ish.application.preview import Whole, is_source
 from ish.domain.chunk import Chunk
@@ -69,12 +71,12 @@ from ish.interfaces.results import whole_marks
 from ish.interfaces.vocabulary import (
     Index,
     index_words,
+    name_of_server,
     sentence,
-    server_name,
     side_words,
 )
 from ish.interfaces.worker import DaemonWorker, in_thread
-from ish.settings import ConfigError
+from ish.settings import ConfigError, Settings
 
 if TYPE_CHECKING:
     # Names for the type checker alone. A window of this machine never
@@ -284,6 +286,9 @@ class Window:
         self.remote: RemoteIsh | None = None
         self.remote_on = False
         self._remote_at_start = self.state.remote
+        # The URL of the server the person chose, or "" for the one that
+        # ``remote`` names.
+        self.server = self.state.server
         # The types and labels chosen in the filters, shared by the views,
         # and the queries searched last. Each side keeps its own, and
         # these are those of the side shown.
@@ -1084,8 +1089,7 @@ class Window:
         last one first.
         """
         actions = self._tree_actions()
-        remote = self.session.settings.remote
-        if remote or self.remote_on:
+        if self.servers or self.remote_on:
             on = self.remote_on
             actions.append(
                 Action(
@@ -1170,19 +1174,19 @@ class Window:
         The trees are those that Trees and the empty query of Search list:
         the trees opened last, then the trees that ``serve_trees`` names.
         """
-        settings = self.session.settings
+        settings = self.server_settings
         kept = [Path(t).expanduser() for t in settings.serve_trees]
         actions = []
         shown = places.Place(settings.remote if self.remote_on else self.session.place)
         trees = places.listed(self.trees, kept, [])
-        for row in places.rows(trees, settings.remote, shown):
+        for row in places.rows(trees, self.servers, shown):
             place = row.place
             if place.host is not None:
                 actions.append(
                     Action(
                         TREES,
                         place.name,
-                        lambda: self.set_remote(True),
+                        lambda url=place.key: self.set_remote(True, server=url),
                         "dns",
                         detail=row.detail(),
                         words="remote",
@@ -1255,10 +1259,60 @@ class Window:
         """
         from ish.interfaces.python.remote import RemoteIsh
 
-        return RemoteIsh(self.session.settings)
+        return RemoteIsh(self.server_settings)
 
-    def set_remote(self, on: bool, *, keep: bool = True) -> None:
+    @property
+    def servers(self) -> list[places.Place]:
+        """Return each server that ``remote`` and ``remotes`` set."""
+        return places.servers_of(self.session.settings)
+
+    @property
+    def server_settings(self) -> Settings:
+        """Return the settings of this machine, with ``remote`` as the server chosen.
+
+        The server that the person chose last stays, while the config
+        still sets it. ``remote`` is empty when several servers are set
+        and nobody chose one.
+        """
+        settings = self.session.settings
+        if any(place.key == self.server for place in self.servers):
+            return replace(settings, remote=self.server)
+        return settings
+
+    def choose_server(self, url: str) -> None:
+        """Take the server at *url* as the one that the window reads and signs in to.
+
+        On this machine, only the next change of the side reads it.
+        """
+        if url == self.server_settings.remote:
+            return
+        if self.remote_on:
+            self.set_remote(True, server=url)
+            return
+        self._take_server(url)
+        self.remember()
+        self._show_remote()
+        background_tasks.create(self.trees_view.show_server())
+
+    def _take_server(self, url: str) -> None:
+        """Keep *url* as the server chosen, and drop what is of the one before.
+
+        A server holds types and labels of its own, so the filters of one
+        would find nothing on the next.
+        """
+        self.server = url
+        self.forget_remote()
+        if self.remote_on:
+            self.types, self.labels = [], []
+        else:
+            self._other_side = ([], [], self._other_side[2])
+
+    def set_remote(self, on: bool, *, keep: bool = True, server: str = "") -> None:
         """Search the server when *on*, or this machine, and search again.
+
+        *server* is the URL of the server, or "" for the one chosen. With
+        several servers and none chosen, ask for one in the menu of the
+        places.
 
         A chat starts again, because its history is of the other tree.
         With *keep*, remember the side, so the next window opens on it.
@@ -1266,10 +1320,18 @@ class Window:
         goes on, unless the client of the server is gone and the window
         builds it again.
         """
+        if server and server != self.server_settings.remote:
+            self._take_server(server)
         if on == self.remote_on and (self.remote is not None or not on):
             return
         if on and self.remote is None:
-            if not self.session.settings.remote:
+            if not self.server_settings.remote and self.servers:
+                settings = self.session.settings
+                why = named_servers.problem(settings.remote, settings.remotes)
+                ui.notify(why, type="warning", multi_line=True)
+                self.place_menu.open()
+                return
+            if not self.server_settings.remote:
                 ui.notify(
                     "Name the server first: remote in Settings, or ISH_REMOTE.",
                     type="warning",
@@ -1312,6 +1374,7 @@ class Window:
         search = self.search_view
         background_tasks.create(search.search_now(search.query.value or ""))
         background_tasks.create(self.trees_view.show_tree_status())
+        background_tasks.create(self.trees_view.show_server())
 
     def forget_remote(self) -> None:
         """Drop the client of the server, so the next read builds one again.
@@ -1334,7 +1397,7 @@ class Window:
         """
         remote = self.remote if self.remote_on else None
         if remote is not None:
-            name = server_name(self.session.settings.remote)
+            name = name_of_server(self.server_settings)
             self.search_view.show_side(name)
             self.side_button.props(f'icon=dns aria-label="Search {side_words(None)}"')
             self.side_button.classes(remove="ish-local", add="ish-server")
@@ -1371,6 +1434,14 @@ class Window:
                     on_click=lambda t=tree: self.open_tree(Path(t)),
                 ).mark("place-tree")
             ui.menu_item("Open a path...", on_click=self._ask_path).mark("place-path")
+            # The button of the side reads the only server.
+            for place in self.servers if len(self.servers) > 1 else ():
+                if self.remote_on and place.key == self.server_settings.remote:
+                    continue
+                ui.menu_item(
+                    place.name,
+                    on_click=lambda url=place.key: self.set_remote(True, server=url),
+                ).mark("place-server")
 
     def _ask_path(self) -> None:
         """Show Trees, and ask there for the path of a tree."""
@@ -1515,6 +1586,7 @@ class Window:
             view=self.view,
             sidebar=self.sidebar,
             remote=self.remote_on,
+            server=self.server,
             types=list(local[0]),
             labels=list(local[1]),
             remote_types=list(remote[0]),

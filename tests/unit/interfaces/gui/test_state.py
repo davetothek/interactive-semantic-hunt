@@ -11,7 +11,9 @@ from ish.interfaces.gui import state
 class TestState:
     def test_a_saved_state_loads_as_it_was(self, tmp_path: Path) -> None:
         path = tmp_path / "ish" / "gui.json"
-        saved = state.State("chat", False, True, ["doc"], ["hwe"])
+        saved = state.State(
+            "chat", False, True, types=["doc"], labels=["hwe"], server="https://x"
+        )
         state.save(path, saved)
         assert state.load(path) == saved
 

@@ -1877,6 +1877,30 @@ class TestBuildChunkSource:
         with pytest.raises(ChunkSourceError, match="not an http or https URL"):
             bootstrap.build_chunk_source(Settings(remote="ish.example.invalid"))
 
+    def test_a_named_server_never_gets_the_token_of_another(self, monkeypatch) -> None:
+        """ISH_MCP_TOKEN belongs to the server that has no name."""
+        from ish.application.ports.chunk_source import ChunkSourceError
+
+        monkeypatch.setenv(MCP_TOKEN_ENV_VAR, "test-token-EXAMPLE")
+        monkeypatch.delenv(f"{MCP_TOKEN_ENV_VAR}_LAB", raising=False)
+        settings = Settings(remote=self.URL, remotes=(f"lab={self.URL}",))
+        with pytest.raises(ChunkSourceError) as refused:
+            bootstrap.build_chunk_source(settings)
+        assert f"Set {MCP_TOKEN_ENV_VAR}_LAB " in str(refused.value)
+        assert "ish remote login --url lab" in str(refused.value)
+        monkeypatch.setenv(f"{MCP_TOKEN_ENV_VAR}_LAB", "lab-token-EXAMPLE")
+        assert bootstrap.build_chunk_source(settings).host == "ish.example.invalid:8765"
+
+    def test_with_no_server_chosen_nothing_is_built(self) -> None:
+        from ish.application.ports.chunk_source import ChunkSourceError
+        from ish.application.ports.login import LoginError
+
+        several = Settings(remotes=(f"lab={self.URL}", "docs=https://docs.invalid"))
+        with pytest.raises(ChunkSourceError, match="Several servers are set"):
+            bootstrap.build_chunk_source(several)
+        with pytest.raises(LoginError, match="Several servers are set"):
+            bootstrap.build_login(several)
+
 
 class TestReader:
     """A model reads the text the index embedded, includes resolved."""

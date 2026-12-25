@@ -23,6 +23,7 @@ from dataclasses import Field, dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any
 
+from ish.application import named_servers
 from ish.paths import config_dir
 
 log = logging.getLogger(__name__)
@@ -944,10 +945,26 @@ class Settings:
         default="",
         metadata=_opt(
             REMOTE,
-            "URL of the MCP server that `ish remote` searches. Also: ISH_REMOTE. "
-            "A config file in a tree cannot set it.",
+            "The MCP server that `ish remote` searches: its URL, or its name in "
+            "remotes. Also: ISH_REMOTE. A config file in a tree cannot set it.",
             tree=False,
             metavar="URL",
+        ),
+    )
+    remotes: tuple[str, ...] = field(
+        default=(),
+        metadata=_opt(
+            REMOTE,
+            "Give each server a name, as NAME=URL. A file takes a [remotes] "
+            "table of NAME = URL. With one server and no remote, ish reads "
+            "that one. With several, name the one to read. A config file in a "
+            "tree cannot set it.",
+            tree=False,
+            table=("name", "url"),
+            pairs=True,
+            nargs="+",
+            metavar="NAME=URL",
+            commands=(),
         ),
     )
     # Index scope, so that no call can override them. These three decide
@@ -1716,6 +1733,11 @@ def _accept(source: str, raw: Mapping[str, Any]) -> dict[str, Any]:
             split=meta["split"],
             pairs=meta["pairs"],
         )
+    if "remotes" in accepted:
+        try:
+            named_servers.parse_servers(accepted["remotes"])
+        except ValueError as exc:
+            raise ConfigError(f"In {source}: {exc}") from exc
     return accepted
 
 
@@ -2092,7 +2114,8 @@ def _from_env(environ: Mapping[str, str]) -> dict[str, Any]:
     """Read options from ``ISH_*`` environment variables.
 
     Pass over ``ISH_CONFIG``, ``ISH_MCP_TOKEN``, and the two variables of
-    the LDAP password. One names a file to read, and the others hold a
+    the LDAP password. Pass over ``ISH_MCP_TOKEN_NAME`` too, the token of
+    the server NAME. One names a file to read, and the others hold a
     secret or name its file. None is an option, and reporting one as
     unknown would be wrong.
     """
@@ -2105,7 +2128,9 @@ def _from_env(environ: Mapping[str, str]) -> dict[str, Any]:
     raw = {
         key.removeprefix(ENV_PREFIX).lower(): value
         for key, value in environ.items()
-        if key.startswith(ENV_PREFIX) and key not in skipped
+        if key.startswith(ENV_PREFIX)
+        and key not in skipped
+        and not key.startswith(MCP_TOKEN_ENV_VAR + "_")
     }
     return _accept("the environment", raw)
 
@@ -2132,6 +2157,10 @@ def load_settings(
     reads, and each backend downloads from a place of its own, so a tree
     would choose what the machine downloads. An empty model stays as it
     is, because the backend then takes its default.
+
+    ``remote`` holds the URL of the server, also when a source gives the
+    name of the server. It is empty when several servers have a name and
+    no source chooses one.
     """
     settings = Settings()
     start = start or Path.cwd()
@@ -2166,7 +2195,9 @@ def load_settings(
         settings = replace(
             settings, ollama_pull=False, model=ModelOfATree(settings.model)
         )
-    return settings
+    return replace(
+        settings, remote=named_servers.chosen(settings.remote, settings.remotes)
+    )
 
 
 def set_above_the_user(

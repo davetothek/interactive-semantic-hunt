@@ -2027,7 +2027,7 @@ class TestRemote:
             assert not (tmp_path / "config.toml").exists()
             await typed(window, "rem", "remote")
             assert server.found[-1] == ("rem", window.limit)
-            await user.should_see("1 results from docs.example.invalid")
+            await user.should_see("1 results")
             assert (
                 "server text of remote"
                 in window.search_view.preview.content.replace(
@@ -2049,7 +2049,7 @@ class TestRemote:
 
         async def test(user: User, window: app.Window) -> None:
             await user.should_see("docs.example.invalid", marker="place")
-            await user.should_see("Type to search docs.example.invalid")
+            await user.should_see("Type to search", marker="preview")
 
         simulate(with_server(), test, tmp_path, connect=FakeRemote)
 
@@ -2322,9 +2322,7 @@ class TestRemote:
             with user:
                 window.set_remote(not window.remote_on)
             await user.should_see("Index for /srv/specs (index_status)", retries=20)
-            await user.should_see(
-                "On docs.example.invalid", marker="fresh-label", retries=20
-            )
+            await user.should_see("On the server", marker="fresh-label", retries=20)
             user.find(marker="tree-refresh").click()
             await user.should_see("Index for /srv/specs (index_status)")
             with user:
@@ -5299,11 +5297,9 @@ class TestTheStatusLineFollowsTheServer:
             await ready(window)
             with user:
                 window.set_remote(not window.remote_on)
-            await user.should_see(
-                "On docs.example.invalid", marker="fresh-label", retries=20
-            )
+            await user.should_see("On the server", marker="fresh-label", retries=20)
             await window.trees_view.tick()
-            await user.should_see("On docs.example.invalid", marker="fresh-label")
+            await user.should_see("On the server", marker="fresh-label")
 
         simulate(with_server(), test, tmp_path, connect=FakeRemote)
 
@@ -6554,3 +6550,101 @@ class TestAnOpenButtonOnEachRow:
             assert window.status.text == before
 
         simulate(session, test, tmp_path)
+
+
+LAB = "https://lab.example.invalid/mcp"
+DOCS = "https://docs.example.invalid/mcp"
+
+
+def with_servers(**given: Any) -> FakeSession:
+    """Return a session whose config names two servers."""
+    remotes = (f"lab={LAB}", f"docs={DOCS}")
+    return FakeSession(settings=Settings(remotes=remotes, **given))
+
+
+class TestSeveralServers:
+    """The person chooses one of several servers, and the window keeps the choice."""
+
+    def test_the_side_with_no_server_chosen_asks_for_one(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            with user:
+                window.set_remote(True)
+            assert not window.remote_on
+            await user.should_see("Several servers are set. Name one of: lab, docs.")
+            await user.should_see("lab", marker="place-server")
+            with user:
+                window.choose_server(DOCS)
+            assert window.server_settings.remote == DOCS
+            assert not window.remote_on
+            assert window.search_view.server_button.text == "docs"
+            window.choose_server(DOCS)
+
+        simulate(with_servers(), test, tmp_path, connect=FakeRemote)
+
+    def test_a_change_of_server_drops_the_filters_of_the_first(
+        self, tmp_path: Path
+    ) -> None:
+        saved = tmp_path / "state" / "gui.json"
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            with user:
+                window.set_remote(True, server=LAB)
+            assert window.remote_on
+            await user.should_see("lab", marker="place")
+            window.labels = ["hwe"]
+            with user:
+                window.choose_server(DOCS)
+            assert window.remote_on
+            assert window.labels == []
+            await user.should_see("docs", marker="place")
+            assert gui_state.load(saved).server == DOCS
+            with user:
+                window._show_places()
+            shown = user.find(marker="place-server").elements
+            assert len(shown) == 1
+
+        simulate(with_servers(), test, tmp_path, connect=FakeRemote)
+
+    def test_the_card_of_the_server_signs_in_to_the_one_chosen(
+        self, tmp_path: Path
+    ) -> None:
+        asked: list[str] = []
+
+        def login(settings: Settings) -> Desk:
+            asked.append(settings.remote)
+            return Desk()
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            view = window.trees_view
+            await view.show_server()
+            assert view.server_state.text == "Several servers are set. Choose one."
+            assert asked == []
+            with user:
+                view.server_choice.set_value(LAB)
+            await until(lambda: asked == [LAB], "no login was read")
+            assert window.server == LAB
+            with user:
+                view.server_choice.set_value(None)
+            assert window.server == LAB
+            with user:
+                view.sign_in()
+            await until_seen(user, "sign-in-user")
+            # The dialog shows where the password goes, not the name alone.
+            await user.should_see("Sign in to lab (lab.example.invalid)")
+
+        simulate(with_servers(), test, tmp_path, make_login=login)
+
+    def test_a_server_that_the_config_lost_is_not_read(self, tmp_path: Path) -> None:
+        gui_state.save(
+            tmp_path / "state" / "gui.json",
+            gui_state.State(server="https://gone.example.invalid/mcp"),
+        )
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            assert window.server_settings.remote == ""
+
+        simulate(with_servers(), test, tmp_path)

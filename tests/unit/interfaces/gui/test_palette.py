@@ -558,7 +558,7 @@ class TestActions:
             await until(
                 lambda: (
                     (shown := window._fresh_shown) is not None
-                    and shown.label.startswith("On ")
+                    and shown.label == "On the server"
                 )
             )
             ctrl_k(user, window)
