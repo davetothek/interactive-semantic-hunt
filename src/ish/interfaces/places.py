@@ -159,6 +159,16 @@ def why_not(place: Place, exc: BaseException) -> str:
     to run. A server that stayed silent gives a line of its own. No text
     names the user or the query of the URL.
     """
+    return _told(place, exc, f"Cannot open {place.name}")
+
+
+def not_searched(place: Place, exc: BaseException) -> str:
+    """Return why a search of *place* failed, as one line, as ``why_not`` does."""
+    return _told(place, exc, "The search failed")
+
+
+def _told(place: Place, exc: BaseException, lead: str) -> str:
+    """Return the text of *exc* for a person, after *lead* when it needs one."""
     text = str(exc)
     if place.host is not None:
         text = text.replace(place.key, shown_url(place.key))
@@ -167,7 +177,7 @@ def why_not(place: Place, exc: BaseException) -> str:
         silence = _silence(exc)
         if silence:
             return plain_line(f"{place.name} did not answer: {silence}")
-    return plain_line(f"Cannot open {place.name}: {text}")
+    return plain_line(f"{lead}: {text}")
 
 
 def _silence(exc: BaseException) -> str:

@@ -13,7 +13,7 @@ import sys
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from ish import bootstrap
 from ish.application.answer import FOLLOWING, Answer, AnswerStep
@@ -34,7 +34,7 @@ from ish.interfaces.format import (
     source_list,
 )
 from ish.interfaces.log import resolve_color, setup_logging
-from ish.interfaces.places import Opened, Refresh
+from ish.interfaces.places import Carried, Opened, Refresh, in_turn
 from ish.interfaces.plain import plain, plain_line
 from ish.interfaces.python.api import Ish
 from ish.interfaces.python.session import Session
@@ -518,42 +518,108 @@ def _run_tui(args: CliArgs) -> int:
     reserved for the selection and supports `nvim $(ish -i src/)`.
     When stdout is a terminal, enter opens the result in that terminal
     and nothing is printed.
+
+    The person can go on in another tree or on the server. The selection
+    and the question come from the place that shows last.
     """
     from ish.interfaces import updates
+    from ish.interfaces.cli import opening
     from ish.interfaces.cli.terminal import tui_theme
     from ish.interfaces.tui.app import AskThis, IshApp
 
     _sync_terminal_size()
-    with Ish(args.path, settings=args.settings) as ish:
+    # A terminal opens the result here. A pipe gets the selection.
+    terminal = sys.stdout.isatty()
+    theme = tui_theme(args.settings.tui_theme)
+    session = Ish(args.path, settings=args.settings)
+    first = Opened(session, refresh=Refresh(session))
+    places = opening.places(first, args.settings, args.overrides, chat=False)
+
+    def one(carried: Carried) -> Any:
+        """Run the picker on the place that shows."""
+        now = places.shown
+        own = now.session.settings
         app = IshApp(
-            ish,
-            args.path,
-            limit=args.settings.tui_limit,
-            debounce_ms=args.settings.tui_debounce_ms,
-            theme=tui_theme(args.settings.tui_theme),
+            now.session,
+            _root_of(now, first, args),
+            limit=own.tui_limit,
+            debounce_ms=own.tui_debounce_ms,
+            theme=theme,
             find_update=lambda: updates.available(args.settings.check_updates),
             config=args.overrides.get(CONFIG_OPTION),
-            # A terminal opens the result here. A pipe gets the selection.
-            opens=sys.stdout.isatty(),
-            asks=sys.stdout.isatty(),
+            opens=terminal,
+            asks=terminal,
+            refresher=now.refresh,
+            places=places,
+            carried=carried,
         )
-        selected = app.run()
+        ended = app.run()
         if app.theme_failure:
             hint(args.settings, app.theme_failure)
-        if isinstance(selected, AskThis) and args.settings.no_cache:
-            # The index lives in this session alone, so the chat reads it
-            # here. A new session would embed the whole tree again.
-            return _run_chat(args, question=selected.query, session=ish)
-    if isinstance(selected, AskThis):
-        # The chat takes the query, with its filters, as its first question.
-        return _run_chat(args, question=selected.query)
+        return ended
 
-    if selected:
-        chunk, _score = selected
-        place = format_selection(chunk, ish.files)
-        # A pipe gets the exact path, which a program opens.
-        shown = plain_line(place) if sys.stdout.isatty() else place
-        sys.stdout.write(f"{shown}\n")
+    try:
+        selected = in_turn(places, one)
+        now = places.shown
+        here = now.place.host is None
+        if not isinstance(selected, AskThis):
+            return _print_selection(selected[0], now) if selected else 0
+        if here:
+            root = _root_of(now, first, args)
+            args = replace(args, path=root, settings=now.session.settings)
+        if here and args.settings.no_cache:
+            # The index lives in this session alone, so the chat reads it
+            # here. A new session would embed the whole tree again. The chat
+            # starts a refresh of its own.
+            if now.refresh is not None:
+                now.refresh.end(wait=False)
+            return _run_chat(args, question=selected.query, session=now.session)
+    finally:
+        places.close()
+    # The chat takes the query, with its filters, as its first question.
+    if here:
+        return _run_chat(args, question=selected.query)
+    from ish.interfaces.cli import remote
+
+    return remote.chat(
+        now.session.settings,
+        follow_up=continue_line(server=True, config=args.overrides.get(CONFIG_OPTION)),
+        overrides=args.overrides,
+        question=selected.query,
+    )
+
+
+def _root_of(now: Opened, first: Opened, args: CliArgs) -> Path:
+    """Return the path that the picker names for *now*.
+
+    The place the line started on keeps the path of the line. A server
+    has no path here, so it gets the working directory.
+    """
+    if now is first:
+        return args.path
+    return Path.cwd() if now.place.host is not None else now.place.path
+
+
+def _print_selection(chunk: Chunk, now: Opened) -> int:
+    """Print where *chunk*, the result that the person picked in *now*, opens.
+
+    A path of a server names no file here, so print the copy that
+    ``copies.opening()`` writes. Return 1 when the server gives no text
+    for one.
+    """
+    if now.place.host is None:
+        place = format_selection(chunk, now.session.files)
+    else:
+        found = now.session.opening(chunk)
+        if found.file is None:
+            log.error("%s", found.missing)
+            return 1
+        if found.note:
+            hint(now.session.settings, found.note)
+        place = f"{found.file}:{found.line}"
+    # A pipe gets the exact path, which a program opens.
+    shown = plain_line(place) if sys.stdout.isatty() else place
+    sys.stdout.write(f"{shown}\n")
     return 0
 
 

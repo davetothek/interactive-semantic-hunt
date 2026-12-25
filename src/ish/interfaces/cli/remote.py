@@ -664,6 +664,7 @@ def chat(
     go_on: bool = False,
     follow_up: str = "",
     overrides: Mapping[str, Any] | None = None,
+    question: str = "",
 ) -> int:
     """Chat about the tree of the server, until the person ends it.
 
@@ -671,7 +672,8 @@ def chat(
     reply. The history of the chat stays on this machine. *narrowing*
     holds the filters of the line, which every question sends. With
     *go_on*, go on with the last chat kept of the server. *follow_up* is
-    the line that goes on with the chat later.
+    the line that goes on with the chat later. The window asks *question*
+    when it opens.
 
     The person can go on in a tree of this machine, under the *overrides*
     of the line. A filter of the line is for the server, so it does not
@@ -701,6 +703,7 @@ def chat(
             follow_up=follow_up,
             where="server",
             config=options.get(CONFIG_OPTION),
+            question=question,
             places=places,
         )
     finally:

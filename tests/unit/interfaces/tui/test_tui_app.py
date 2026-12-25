@@ -27,10 +27,10 @@ from ish.application.progress import EMBED, Progress
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 from ish.interfaces.palettes import InkStyle, PaperStyle
+from ish.interfaces.places import short_path
 from ish.interfaces.python.api import Reach
 from ish.interfaces.tui import app as tui_app
 from ish.interfaces.tui.app import IshApp, ResultList, StatusLine
-from ish.interfaces.tui.app import _home as app_home
 from ish.interfaces.tui.source import Source
 from ish.interfaces.tui.theme import DARK_SYNTAX, LIGHT_SYNTAX, NO_TEXT
 from ish.settings import Settings, user_config_path
@@ -2453,7 +2453,7 @@ class TestTheStatusLine:
                 await _ready(app, pilot)
                 return status_text(app)
 
-        assert app_home(Path.cwd().parent) in run(body())
+        assert short_path(Path.cwd().parent) in run(body())
 
     def test_a_failed_index(self) -> None:
         app = IshApp(FakeSession(fail="Cannot reach Ollama"), Path("."))
@@ -2489,9 +2489,9 @@ class TestTheStatusLine:
         assert "partial · 2 chunks" in run(body())
 
     def test_the_home_folder_reads_as_a_tilde(self) -> None:
-        assert app_home(Path.home()) == "~"
-        assert app_home(Path.home() / "src") == "~/src"
-        assert app_home(Path("/srv/trees")) == "/srv/trees"
+        assert short_path(Path.home()) == "~"
+        assert short_path(Path.home() / "src") == "~/src"
+        assert short_path(Path("/srv/trees")) == "/srv/trees"
 
 
 class TestThePreviewMarksTheChunk:

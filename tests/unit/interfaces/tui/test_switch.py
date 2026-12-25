@@ -390,6 +390,32 @@ class TestToTheServerAndBack:
         assert machine.opened == []
         assert "closed" not in machine.trees["app"].done
 
+    def test_a_key_after_the_switch_adds_to_the_typed_text(self, tmp_path) -> None:
+        """A field that selects its text on focus loses it to the next key."""
+        machine = Machine(tmp_path)
+
+        async def first(app: Any, pilot: Any) -> None:
+            field(app).value = "half"
+            field(app).cursor_position = 4
+            await pilot.press("ctrl+r")
+            await pilot.pause()
+            await pilot.press("escape")
+            await pilot.pause()
+            await pilot.press("!")
+            assert field(app).value == "half!"
+            await pilot.press("ctrl+r")
+            await pilot.pause()
+            await pilot.press("ctrl+r")
+            await over(app)
+
+        async def second(app: Any, pilot: Any) -> None:
+            await pilot.pause()
+            await pilot.press("?")
+            assert field(app).value == "half!?"
+            app.exit()
+
+        machine.run(first, second)
+
     def test_a_chat_that_went_on_twice_loses_no_turn(self, tmp_path) -> None:
         """The second way back has no new turn, and the kept turns still show."""
         machine = Machine(tmp_path)

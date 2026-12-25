@@ -328,7 +328,14 @@ class ModalInput(Input):
     command: the field runs its action and types nothing. A key of
     ``PASSING``, such as an arrow or Enter, goes on to the bindings of
     the window, and the field drops every other key.
+
+    The field selects no text when it takes the focus. The next key
+    after a list closes adds to the typed text and does not replace it.
     """
+
+    def on_mount(self) -> None:
+        """Keep the typed text apart from a selection at each focus."""
+        self.select_on_focus = False
 
     def _normal(self) -> "Framed | None":
         """Return the window while it is in the normal mode, or None."""
