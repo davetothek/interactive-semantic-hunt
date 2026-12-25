@@ -7,6 +7,24 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
 
 ## Unreleased
 
+### Added
+
+- A Search view in the side bar, behind an ish icon in the activity
+  bar. It shows the results by file, with a facet for each type and a
+  bar of each score. The arrow keys preview a result in the editor and
+  keep the focus in the view, and Enter opens it. When a server is set,
+  a switch at the top chooses the side. The picker on `Ctrl+Alt+I`
+  works as before.
+- `F1` in the text box of the Chat view lists its keys, and a line
+  below the box names the main ones.
+
+### Changed
+
+- The Chat view looks like the Search view. The title of the chat and
+  its side head the view. The citations, the field, the send button,
+  and the source opened last take the accent of the side. The sources
+  are rows like the results, and a long place is cut from the left.
+
 ## 0.8.0 - 2026-12-25
 
 ### Added

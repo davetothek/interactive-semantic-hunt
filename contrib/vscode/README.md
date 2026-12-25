@@ -28,8 +28,8 @@ for that.
    says. When ish is missing, the first search offers to install it with
    uv or pipx, in a terminal. The extension cannot install the backend
    that embeds, such as Ollama.
-3. Open a folder and press `Ctrl+Alt+I` (`Cmd+Alt+I` on a Mac), or run
-   `ish: Search by meaning` from the command palette.
+3. Open a folder and click the ish icon in the activity bar, or press
+   `Ctrl+Alt+I` (`Cmd+Alt+I` on a Mac).
 
 The extension finds `ish-mcp` and `ish` on the PATH, and in
 `~/.local/bin`, where uv and pipx put them. VS Code started from a menu
@@ -43,6 +43,53 @@ as the index grows.
 
 ## Use
 
+### The Search view
+
+The ish icon in the activity bar opens the Search view in the side bar.
+The editor beside it is the preview.
+
+From top to bottom, the view shows:
+
+- When a server is set, a switch between `This machine` and `The
+  server`. It writes `ish.source`, so the chat, the picker, and the
+  status bar follow. The pressed part names each side that a search
+  reads, so `auto` can press both.
+- The query field. It takes the filter words that every ish interface
+  takes.
+- A facet for each type of the results, with its count, and the time of
+  the search. A click on a facet shows that type alone. A server of an
+  older ish sends no types, so the view shows no facet for it.
+- The results, in groups by file. A row shows the tag of its kind, the
+  name, the lines or the place, and a bar of the score.
+- The keys.
+
+The accent is orange for this machine and teal for the server. Every
+other color comes from your theme.
+
+The `Refresh the index` button of the view refreshes the folder of the
+view, not of the file in the editor. A change of the side, a refresh, or
+a restart asks no question. When no side can be chosen, the view says
+so, and `Enter` searches and asks.
+
+| key or click | what it does |
+|---|---|
+| `↑` `↓`, `Ctrl+P` `Ctrl+N` | move the highlight, and preview the result. The focus stays in the query field |
+| click | preview the result |
+| `Enter`, double click | open the result for editing, and move the focus to it |
+| `Ctrl+Enter` (`Cmd+Enter` on a Mac) | open it to the side |
+| `Ctrl+Y` | copy `path:line` |
+| `Alt+Enter` | take the query to the Chat view as a question |
+| `Tab` | finish a filter word |
+| `F1` | list these keys |
+
+A preview opens in a preview tab. It puts the cursor at the first line
+of the result and marks its lines in the overview ruler. A preview
+marks nothing in the text or in the gutter. `ish.preview` turns it off.
+A result of a page or a slide has no preview, and opens on `Enter`.
+
+### The picker
+
+`Ctrl+Alt+I` opens the same search in a quick pick, over the editor.
 Type to search. With text selected, `Ctrl+Alt+I` starts the search with
 that text, and `Search ish for the selection` in the context menu of
 the editor does the same.
@@ -134,8 +181,8 @@ are the ones a shell uses.
 says how to choose a model.
 
 The Chat view is a chat about the tree. It sits in the secondary side
-bar, on the right, beside the other chats of VS Code, and the activity
-bar gets no icon for it. `ish: Open the chat` shows it, and `ish: Show
+bar, on the right, beside the other chats of VS Code. The icon in the
+activity bar opens the Search view, not the chat. `ish: Open the chat` shows it, and `ish: Show
 or hide the chat` takes it out of the side bar or puts it back. The
 `ish.chat.show` setting keeps that choice. No key opens it
 until you bind one: in `Preferences: Open Keyboard Shortcuts`, search
@@ -156,6 +203,12 @@ nothing more. The view stops each process the server started too. The
 turn says that you stopped it, and `/retry` asks it again. The answers
 before it stay in the chat. A model that `/model` chose is chosen again
 on the server that starts next.
+
+The view looks like the Search view. The title of the chat heads it,
+with the side it reads. The citations, the field, the send button, and
+the source you opened last take the accent of that side: orange for
+this machine, teal for the server. The keys show below the field, and
+`F1` lists them all.
 
 Each citation of a reply is a numbered chip. Point at a chip, or move
 the focus to it, and a card shows the name of the source, its file and
@@ -262,7 +315,7 @@ time and the tokens of each answer.
 | `ish.args` | `[]` | arguments for it |
 | `ish.limit` | `40` | how many results one search returns |
 | `ish.debounceMs` | `120` | how long typing must pause before a search is sent |
-| `ish.preview` | `true` | show the highlighted chunk while the picker is open |
+| `ish.preview` | `true` | show the highlighted result in the editor, from the Search view and from the picker |
 | `ish.refreshOnSave` | `true` | refresh the index when a file in a searched folder is saved |
 | `ish.askCommand` | `ish` | the command that answers a question, and starts `ish remote mcp` |
 | `ish.source` | `auto` | the side of a search and of the chat: `auto`, `local` (this machine), or `remote` (the server) |

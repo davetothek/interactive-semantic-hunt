@@ -80,6 +80,9 @@ export class FakeQuickPick<T> {
   }
 }
 
+/** Each document a view showed, with its options. */
+export const documents: Array<{ uri: unknown; options: unknown }> = [];
+
 /** Each quick pick the view made, the last one last. */
 export const quickPicks: Array<FakeQuickPick<unknown>> = [];
 
@@ -92,6 +95,8 @@ export enum OverviewRulerLane {
 }
 
 export enum ViewColumn {
+  Active = -1,
+  Beside = -2,
   One = 1,
 }
 
@@ -146,10 +151,13 @@ export const window = {
     quickPicks.push(pick);
     return pick;
   },
-  showTextDocument: async () => ({
-    setDecorations: () => undefined,
-    revealRange: () => undefined,
-  }),
+  showTextDocument: async (uri: unknown, options: unknown) => {
+    documents.push({ uri, options });
+    return { setDecorations: () => undefined, revealRange: () => undefined };
+  },
+  setStatusBarMessage: (message: string) => {
+    shown.push(message);
+  },
 };
 
 export const commands = {

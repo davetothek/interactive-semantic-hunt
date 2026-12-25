@@ -9,6 +9,7 @@ import {
   SIDE_CHOICES,
   sideItems,
   SideWatch,
+  tellEach,
 } from "../src/side";
 import type { Mode } from "../src/source";
 
@@ -80,4 +81,23 @@ test("an edit of the setting tells each place once, and another setting tells no
   setting = "auto";
   watch.check();
   assert.deepEqual(told, ["remote", "auto"]);
+});
+
+test("a listener of the side waits for no other, and each error is caught", async () => {
+  const told: string[] = [];
+  const failed: unknown[] = [];
+  void tellEach(
+    [
+      () => new Promise<void>(() => told.push("slow")),
+      () => Promise.reject(new Error("gone")),
+      () => undefined,
+      async () => {
+        told.push("quick");
+      },
+    ],
+    (error) => failed.push(error),
+  );
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(told, ["slow", "quick"]);
+  assert.equal(failed.length, 1);
 });

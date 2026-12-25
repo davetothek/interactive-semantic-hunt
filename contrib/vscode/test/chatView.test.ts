@@ -880,3 +880,19 @@ test("a held question comes back to the box, typed or from the picker", async ()
     assert.equal(fills(posted).length, 1, how);
   }
 });
+
+test("the view names the chat and its side above the turns", async () => {
+  const host = new Host();
+  host.local = false;
+  host.found = false;
+  const { send, posted, ask } = open(host);
+  send({ type: "ready" });
+  await settle();
+  const last = () => posted.filter((message) => message.type === "turns").at(-1);
+  assert.equal(last()?.title, "");
+  assert.equal(last()?.server, true);
+  host.answers.push(turnReply("It resets."));
+  await ask("why does it reset?");
+  assert.equal(last()?.title, "why does it reset?");
+  assert.equal(last()?.side, "The server");
+});

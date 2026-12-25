@@ -613,8 +613,12 @@ export class ChatView implements vscode.WebviewViewProvider {
     // kept, while the tree in view is the tree of that chat.
     const carried = this.carriedHere();
     const chosen = chat === undefined ? carried?.model : held ? chat.model : undefined;
+    const local = chat?.local ?? next ?? mode !== "remote";
     void this.view?.webview.postMessage({
       type: "turns",
+      title: chat === undefined ? "" : titleOf(chat),
+      side: local ? "This machine" : "The server",
+      server: !local,
       html: turnsHtml(chat?.turns ?? [], this.busy),
       chips: chipsHtml(this.host.filters(), sideWord(chat, mode, next), placeLine(chat, folder, mode, next), chosen),
       notice: this.notice ?? "",

@@ -20,6 +20,8 @@ export interface StatusView {
   text: string;
   tooltip: string;
   level: Level;
+  /** The step of a refresh that runs, as `stepOf` gives it. */
+  refreshing?: string;
 }
 
 /** What a click offers, after each tooltip. */
@@ -49,6 +51,7 @@ export function statusView(state: IndexState | undefined, side: string): StatusV
       text: `$(sync~spin) ish · ${stepOf(state.refreshing)}`,
       tooltip: `${render(state.refreshing)}\n${state.refreshing}`,
       level: "ok",
+      refreshing: stepOf(state.refreshing),
     };
   }
   if (state === undefined) {
@@ -103,5 +106,6 @@ export function waitingView(refreshing: string, side: string): StatusView {
     text: `$(history) ish · ${stepOf(refreshing)} · ${side}`,
     tooltip: `ish: ${refreshing}. The refresh still runs, and ish asks again later. ${CLICK}`,
     level: "ok",
+    refreshing: stepOf(refreshing),
   };
 }

@@ -27,13 +27,14 @@ import {
   run as runAsk,
 } from "./ask";
 import { BuildAnswers, type Choice, choose, chooseQuietly, type Mode } from "./source";
-import { asksAbout, isFilterWord, takeCandidate } from "./completion";
-import { noteOnce, type Result, resultsOf } from "./results";
+import { asksAbout, takeCandidate } from "./completion";
+import { candidatesFor, Latest, Pause, searchSides, type SideResults } from "./find";
+import { copyResult, openResult, previewResult } from "./opening";
+import { noteOnce, type Result } from "./results";
 import {
   chatDraft,
   fileLabel,
   groupByFile,
-  locator,
   pickerTitle,
   rowOf,
   selectionSeed,
@@ -43,8 +44,9 @@ import { STATUS_COMMAND, type StatusView } from "./status";
 import { StatusPoller } from "./statusPoller";
 import { type Filters, quoteSelection } from "./chat";
 import { EditorMarks } from "./markEditors";
-import { changeSide, dropOldChatSide, sideItems, SideWatch } from "./side";
+import { changeSide, dropOldChatSide, sideItems, SideWatch, tellEach } from "./side";
 import { ChatView } from "./chatView";
+import { SearchView } from "./searchView";
 import { IshServer } from "./server";
 import { find, installer, installLine, INSTALL_GUIDE, type Machine, setupLine } from "./setup";
 
@@ -354,6 +356,8 @@ class IndexStatus implements vscode.Disposable {
   private readonly item: vscode.StatusBarItem;
   private readonly poller: StatusPoller;
   private readonly focus: vscode.Disposable;
+  /** Told the step of a refresh that runs, or undefined when none does. */
+  refreshing: (step: string | undefined) => void = () => undefined;
 
   constructor(servers: Servers) {
     this.item = vscode.window.createStatusBarItem(
@@ -400,6 +404,7 @@ class IndexStatus implements vscode.Disposable {
   }
 
   private draw(view: StatusView | undefined): void {
+    this.refreshing(view?.refreshing);
     if (view === undefined) {
       this.item.hide();
       return;
@@ -439,21 +444,6 @@ function rootFor(editor: vscode.TextEditor | undefined): string | undefined {
     return path.dirname(document.uri.fsPath);
   }
   return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-}
-
-/**
- * The file of *result*, and its lines when it has any. A page or a
- * slide has none, and the file opens with no selection.
- */
-function locate(root: string, result: Result): { uri: vscode.Uri; range?: vscode.Range } {
-  const uri = vscode.Uri.file(path.resolve(root, result.path));
-  if (result.startLine === undefined) {
-    return { uri };
-  }
-  // Select the whole chunk: from the head of its first line to the head
-  // of the line after its last. VS Code clamps a line past the end.
-  const range = new vscode.Range(result.startLine - 1, 0, result.endLine ?? result.startLine, 0);
-  return { uri, range };
 }
 
 /** The buttons of a result row, in the order they show. */
@@ -521,27 +511,6 @@ function toCandidates(candidates: readonly string[], value: string): Item[] {
   }));
 }
 
-/**
- * Show the highlighted chunk without leaving the picker.
- *
- * The index stores where a chunk is, never what it says, so the file
- * is read fresh, as the TUI's preview pane reads it. A preview editor
- * is reused by the next one, and the focus stays in the query field.
- */
-async function preview(root: string, result: Result): Promise<void> {
-  const { uri, range } = locate(root, result);
-  if (range === undefined) {
-    return;
-  }
-  const editor = await vscode.window.showTextDocument(uri, {
-    selection: range,
-    preview: true,
-    preserveFocus: true,
-    viewColumn: vscode.ViewColumn.Active,
-  });
-  editor.revealRange(range, vscode.TextEditorRevealType.InCenter);
-}
-
 /** Where the person was before the picker opened, to go back to. */
 interface Place {
   document: vscode.TextDocument;
@@ -583,43 +552,6 @@ async function restore(place: Place | undefined, shown: boolean): Promise<void> 
 
 /** The one mark of the window, made when the extension starts. */
 let marks: EditorMarks | undefined;
-
-/**
- * Open the chosen chunk for editing in *column*, with the cursor at its
- * head and its lines in the center. Mark its lines until the next
- * result opens or the file changes, and leave no selection that a key
- * would replace. *remote* says that the result is of the server.
- */
-async function open(
-  root: string,
-  result: Result,
-  column: vscode.ViewColumn = vscode.ViewColumn.Active,
-  remote = false,
-): Promise<void> {
-  const { uri, range } = locate(root, result);
-  if (range === undefined || result.startLine === undefined) {
-    // A page or a slide has no lines to mark. The system opens it.
-    await vscode.commands.executeCommand("vscode.open", uri, {
-      preview: false,
-      viewColumn: column,
-    });
-    return;
-  }
-  const editor = await vscode.window.showTextDocument(uri, {
-    selection: new vscode.Range(range.start, range.start),
-    preview: false,
-    viewColumn: column,
-  });
-  editor.revealRange(range, vscode.TextEditorRevealType.InCenter);
-  marks?.show(editor, result.startLine, result.endLine ?? result.startLine, !remote);
-}
-
-/** Copy the place of *result*, for the button and for the key. */
-function copyPlace(result: Result): void {
-  void vscode.env.clipboard.writeText(locator(result)).then(() => {
-    vscode.window.setStatusBarMessage(`ish: copied ${locator(result)}`, 2000);
-  });
-}
 
 /**
  * Choose where *root* is searched: this tree, the server, or both.
@@ -693,73 +625,36 @@ async function search(
   pick.matchOnDescription = false;
   pick.matchOnDetail = false;
 
-  // Which search is the current one. A reply for an older query is
-  // dropped, so typing fast never shows results for a word gone by.
-  let generation = 0;
-  let timer: NodeJS.Timeout | undefined;
-
-  // The results of one side, or a notice of why there are none. A
-  // tree that reaches no index fails the call, and the notice holds the
-  // text of the server.
-  const side = async (
-    from: IshServer | undefined,
-    query: string,
-    onServer: boolean,
-  ): Promise<{ items: Item[]; count: number; note?: string }> => {
-    if (from === undefined) {
-      return { items: [], count: 0 };
-    }
-    try {
-      const found = await from.search(query, root, wanted.limit);
-      const read = resultsOf(found);
-      // The title names a list of the server alone, so its separators need not.
-      const marked = onServer && local !== undefined;
-      return { items: toItems(read, marked, onServer), count: read.length, note: found.note };
-    } catch (error) {
-      return {
-        items: [toNotice(error instanceof Error ? error.message : String(error))],
-        count: 0,
-      };
-    }
-  };
+  const latest = new Latest();
+  const pause = new Pause(() => wanted.debounceMs);
 
   // The note of a partial answer shows once for each picker session.
   const fresh = noteOnce();
 
-  // This tree first, then the server. Two indexes score on two scales,
-  // so the lists stay apart rather than merged into one order.
+  // The rows of one side, or a notice of why there are none. A tree
+  // that reaches no index fails the call, and the notice holds the text
+  // of the server. The title names a list of the server alone, so its
+  // separators need not.
+  const itemsOf = (side: SideResults): Item[] =>
+    side.failed === undefined
+      ? toItems(side.results, side.onServer && local !== undefined, side.onServer)
+      : [toNotice(side.failed)];
+
   const results = async (query: string): Promise<{ items: Item[]; count: number }> => {
-    const [here, there] = await Promise.all([
-      side(local, query, false),
-      side(remote, query, true),
-    ]);
-    const notes = [here.note, there.note].filter((note): note is string => note !== undefined);
+    const sides = await searchSides({ local, remote }, query, root, wanted.limit);
+    const notes = sides.map((side) => side.note).filter((note): note is string => note !== undefined);
     for (const note of fresh(notes)) {
       void vscode.window.showInformationMessage(`ish: ${note}`);
     }
-    const items = [...here.items, ...there.items];
+    const items = sides.flatMap(itemsOf);
     return {
       items: items.length > 0 ? items : [toNotice(`No results for ${query}`)],
-      count: here.count + there.count,
+      count: sides.reduce((count, side) => count + side.results.length, 0),
     };
   };
 
-  // Offer the choices while a filter word is under way. An ordinary
-  // word costs no extra call, because the keys are known here.
-  const candidates = async (value: string): Promise<Item[]> => {
-    if (!isFilterWord(value)) {
-      return [];
-    }
-    try {
-      const answer = await server.complete(value, root);
-      return toCandidates(answer.candidates, value);
-    } catch {
-      return [];
-    }
-  };
-
   const run = async (value: string): Promise<void> => {
-    const mine = ++generation;
+    const current = latest.next();
     const query = value.trim();
     if (query === "") {
       pick.items = [];
@@ -768,8 +663,11 @@ async function search(
     }
     pick.busy = true;
     const began = Date.now();
-    const [offered, found] = await Promise.all([candidates(value), results(query)]);
-    if (mine !== generation) {
+    const [offered, found] = await Promise.all([
+      candidatesFor(server, value, root).then((names) => toCandidates(names, value)),
+      results(query),
+    ]);
+    if (!current()) {
       return;
     }
     pick.busy = false;
@@ -793,30 +691,29 @@ async function search(
     if (answer.text !== value) {
       pick.value = answer.text;
     }
-    clearTimeout(timer);
+    pause.cancel();
     await run(answer.text);
   };
 
   pick.onDidChangeValue((value) => {
     // Wait for the typing to pause. Every keystroke would otherwise
     // embed a query nobody wants an answer to.
-    clearTimeout(timer);
-    timer = setTimeout(() => void run(value), wanted.debounceMs);
+    pause.then(() => void run(value));
   });
 
   // Follow the highlight with a preview. Each move supersedes the one
   // before, so a stale preview never lands on top of a newer one.
-  let previewed = 0;
+  const previewed = new Latest();
   let shown = false;
   pick.onDidChangeActive((active) => {
     const result = active[0]?.result;
     if (!wanted.preview || result === undefined) {
       return;
     }
-    const mine = ++previewed;
-    void preview(root, result).then(
+    const current = previewed.next();
+    void previewResult(root, result).then(
       () => {
-        if (mine === previewed) {
+        if (current()) {
           shown = true;
         }
       },
@@ -838,7 +735,7 @@ async function search(
   const openToSide = (result: Item | undefined): void => {
     const chosen = result?.result;
     if (chosen !== undefined) {
-      leave(() => open(root, chosen, vscode.ViewColumn.Beside, result?.remote === true));
+      leave(() => openResult(root, chosen, marks, vscode.ViewColumn.Beside, result?.remote === true));
     }
   };
 
@@ -850,7 +747,7 @@ async function search(
     if (button === OPEN_TO_SIDE) {
       openToSide(item);
     } else if (button === COPY_PLACE) {
-      copyPlace(result);
+      copyResult(result);
     } else if (button === CHAT_ABOUT) {
       leave(() => chatAbout(chatDraft(result)));
     }
@@ -861,7 +758,7 @@ async function search(
     if (chosen?.candidate !== undefined) {
       // Take the word and stay open. The query is not done yet.
       pick.value = takeCandidate(pick.value, chosen.candidate);
-      clearTimeout(timer);
+      pause.cancel();
       void run(pick.value);
       return;
     }
@@ -870,13 +767,13 @@ async function search(
     }
     accepted = true;
     pick.hide();
-    void open(root, chosen.result, vscode.ViewColumn.Active, chosen.remote === true);
+    void openResult(root, chosen.result, marks, vscode.ViewColumn.Active, chosen.remote === true);
   });
 
   pick.onDidHide(() => {
-    clearTimeout(timer);
-    generation++;
-    previewed++;
+    pause.cancel();
+    latest.drop();
+    previewed.drop();
     if (active?.pick === pick) {
       active = undefined;
       setPickerOpen(false);
@@ -887,14 +784,7 @@ async function search(
     }
   });
 
-  const copyActive = (): void => {
-    const result = pick.activeItems[0]?.result;
-    if (result === undefined) {
-      vscode.window.setStatusBarMessage("ish: no result to copy", 2000);
-      return;
-    }
-    copyPlace(result);
-  };
+  const copyActive = (): void => copyResult(pick.activeItems[0]?.result);
 
   // The query goes to the Chat view as a question, as alt+Enter does in
   // the window. A query of filters alone asks nothing.
@@ -916,7 +806,7 @@ async function search(
     }
     reads(next);
     pick.title = pickerTitle(tree, sideShown);
-    clearTimeout(timer);
+    pause.cancel();
     await run(pick.value);
   };
 
@@ -1241,6 +1131,85 @@ export function activate(context: vscode.ExtensionContext): void {
     void showChat(true).then(() => chatView.ask(query));
   };
 
+  // A refresh asked for by name builds the index, so the tree counts as
+  // chosen here, and a save refreshes it after.
+  const refreshIndex = (root: string): void => {
+    servers.chosen.set(root, { local: true, remote: servers.chosen.get(root)?.remote ?? false });
+    status.start(servers.for(root), root);
+    searchView.reset();
+  };
+
+  const searchView: SearchView = new SearchView({
+    root: (previous) => {
+      const editor = vscode.window.activeTextEditor;
+      const uri = editor?.document.uri;
+      const folder =
+        uri?.scheme === "file" ? vscode.workspace.getWorkspaceFolder(uri) : undefined;
+      return folder?.uri.fsPath ?? previous ?? rootFor(editor);
+    },
+    limit: () => settings().limit,
+    debounceMs: () => settings().debounceMs,
+    preview: () => settings().preview,
+    choose: async (root, quiet) => {
+      if (!installed()) {
+        return { refused: "ish is not installed, or VS Code cannot find it." };
+      }
+      const choice = quiet
+        ? await chooseQuietly(settings().source, {
+            hasIndex: () => servers.for(root).exists(root).catch(() => false),
+            serverUp: () => servers.remoteUp(root),
+          })
+        : await pickSource(servers, root);
+      if (choice === undefined) {
+        if (quiet) {
+          return { unchosen: true };
+        }
+        if (settings().source === "remote") {
+          return { refused: servers.remote(root).lastError || "no server answers" };
+        }
+        // A read builds no index, so the search gives the text of the
+        // server for a tree with none.
+        status.follow(root);
+        return { local: servers.for(root) };
+      }
+      servers.chosen.set(root, choice);
+      if (choice.local) {
+        status.start(servers.for(root), root);
+      } else {
+        status.follow(root);
+      }
+      return {
+        local: choice.local ? servers.for(root) : undefined,
+        remote: choice.remote ? servers.remote(root) : undefined,
+      };
+    },
+    reads: async (root) => {
+      const choice = await chooseQuietly(settings().source, {
+        hasIndex: () => servers.for(root).exists(root).catch(() => false),
+        serverUp: () => servers.remoteUp(root),
+      });
+      return choice ?? { local: false, remote: false };
+    },
+    serverSet: async (root) =>
+      find(vscode.workspace.getConfiguration("ish").get<string>("command", "ish-mcp"), machine()) !==
+        undefined && servers.remoteUp(root),
+    setSide: (mode) => setSide(mode),
+    marks: () => marks,
+    ask: (query) => askAbout(query),
+    refresh: (root) => {
+      if (installed()) {
+        refreshIndex(root);
+      }
+    },
+  });
+  status.refreshing = (step) => searchView.setRefreshing(step);
+  context.subscriptions.push(
+    searchView,
+    vscode.window.registerWebviewViewProvider(SearchView.id, searchView, {
+      webviewOptions: { retainContextWhenHidden: true },
+    }),
+  );
+
   // The side is one setting. When it changes, by a menu, a command, or the
   // settings, each place that shows it reads it again: the status bar item,
   // the Chat view, and the picker. A chat stays with its side, so the next
@@ -1266,7 +1235,9 @@ export function activate(context: vscode.ExtensionContext): void {
         chatView.newChat(false);
         chatView.refresh();
         status.update();
-        await active?.resync();
+        await tellEach([() => searchView.sideChanged(), () => active?.resync()], (error) =>
+          output.appendLine(`Cannot follow the change of the side: ${error}`),
+        );
       })();
     },
   );
@@ -1313,15 +1284,8 @@ export function activate(context: vscode.ExtensionContext): void {
         void search(servers, status, root, chatAbout, askAbout, seed);
       }),
     ),
-    vscode.commands.registerCommand(
-      "ish.refresh",
-      withRoot((root) => {
-        // A refresh asked for by name builds the index, so the tree counts
-        // as chosen here, and a save refreshes it after.
-        servers.chosen.set(root, { local: true, remote: servers.chosen.get(root)?.remote ?? false });
-        status.start(servers.for(root), root);
-      }),
-    ),
+    vscode.commands.registerCommand("ish.refresh", withRoot((root) => refreshIndex(root))),
+    vscode.commands.registerCommand("ish.refreshView", () => searchView.refreshIndex()),
     vscode.commands.registerCommand(
       "ish.ask",
       withRoot((root) => void ask(servers, answers, output, root)),
@@ -1351,6 +1315,8 @@ export function activate(context: vscode.ExtensionContext): void {
       output.appendLine("Stopped every server. The next search starts one.");
       // No side is chosen now, so the item hides until the next search.
       status.update();
+      // After the servers stop, so a search that runs again starts a new one.
+      searchView.reset();
     }),
   );
 }

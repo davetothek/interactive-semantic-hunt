@@ -1,0 +1,382 @@
+// The Search view against a stand-in for VS Code: what it searches,
+// what it posts to its page, and what it opens.
+
+import "./vscode_stub";
+
+import * as assert from "node:assert/strict";
+import { test } from "node:test";
+
+import * as vscode from "./fake_vscode";
+import type { Searcher } from "../src/find";
+import { type Reading, type SearchHost, SearchView } from "../src/searchView";
+import type { Found } from "../src/server";
+
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+function entry(path: string, type: string) {
+  return { path, type, kind: "function", symbol: "f", score: 0.5, location: { kind: "lines", start: 3, end: 9 } };
+}
+
+function found(...paths: string[]): Found {
+  return { lines: [], entries: paths.map((path) => entry(path, path.endsWith(".md") ? "doc" : "code")) };
+}
+
+/** A side whose replies the test gives, one for each search. */
+function manual() {
+  const waiting: Array<(found: Found) => void> = [];
+  const failures: Array<(error: Error) => void> = [];
+  const searcher: Searcher = {
+    search: () =>
+      new Promise((resolve, reject) => {
+        waiting.push(resolve);
+        failures.push(reject);
+      }),
+    complete: async (query) => ({ text: `${query}code`, candidates: ["code"] }),
+  };
+  return { searcher, waiting, failures };
+}
+
+interface State {
+  type: string;
+  version: number;
+  server: boolean;
+  switch: string;
+  facets: string;
+  notices: string;
+  list: string;
+  order: number[];
+  selected: number;
+}
+
+/** A view with its page stood in for, over the sides *reading*. */
+function started(reading: () => Reading, more: Partial<SearchHost> = {}) {
+  const calls: string[] = [];
+  const posted: Array<Record<string, unknown>> = [];
+  /** Whether each choice of the sides was a quiet one. */
+  const quietly: boolean[] = [];
+  const view = new SearchView({
+    root: () => "/tree",
+    limit: () => 40,
+    debounceMs: () => 0,
+    preview: () => true,
+    choose: async (_root, quiet) => {
+      quietly.push(quiet);
+      return reading();
+    },
+    refresh: (root) => {
+      calls.push(`refresh ${root}`);
+    },
+    reads: async () => ({ local: true, remote: false }),
+    serverSet: async () => false,
+    setSide: async (mode) => {
+      calls.push(`side ${mode}`);
+    },
+    marks: () => undefined,
+    ask: (query) => calls.push(`ask ${query}`),
+    ...more,
+  });
+  let receive: (message: unknown) => void = () => undefined;
+  view.resolveWebviewView({
+    webview: {
+      options: {},
+      html: "",
+      onDidReceiveMessage: (listener: (message: unknown) => void) => {
+        receive = listener;
+      },
+      postMessage: async (message: Record<string, unknown>) => posted.push(message),
+    },
+    onDidDispose: () => undefined,
+  } as never);
+  receive({ type: "ready" });
+  const send = async (message: Record<string, unknown>) => {
+    receive(message);
+    await settle();
+  };
+  const type = async (text: string) => {
+    await send({ type: "query", text });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  };
+  const state = () => posted.filter((message) => message.type === "state").at(-1) as unknown as State;
+  return { view, calls, posted, quietly, send, type, state };
+}
+
+test("a query shows its results, its facets, and the first row highlighted", async () => {
+  const local = manual();
+  const page = started(() => ({ local: local.searcher }));
+  await page.type("watchdog");
+  assert.match(page.state().facets, /searching…/);
+  local.waiting[0](found("src/a.py", "docs/b.md"));
+  await settle();
+  const state = page.state();
+  assert.deepEqual(state.order, [0, 1]);
+  assert.equal(state.selected, 0);
+  assert.match(state.facets, />Code 1</);
+  assert.match(state.facets, /\d+ ms/);
+  assert.match(state.list, /a\.py/);
+  assert.equal(state.switch, "");
+});
+
+test("a late reply of an older query never replaces a newer one", async () => {
+  const local = manual();
+  const page = started(() => ({ local: local.searcher }));
+  await page.type("old");
+  await page.type("new");
+  local.waiting[1](found("new.py"));
+  await settle();
+  local.waiting[0](found("old.py"));
+  await settle();
+  assert.match(page.state().list, /new\.py/);
+  assert.doesNotMatch(page.state().list, /old\.py/);
+});
+
+test("the view says that there is no folder, no result, a failure, or a partial answer", async () => {
+  const none = started(() => ({}), { root: () => undefined });
+  await none.type("x");
+  assert.match(none.state().notices, /Open a folder or a file first/);
+
+  const local = manual();
+  const page = started(() => ({ local: local.searcher }));
+  assert.match(page.state().notices, /Type what the code does/);
+  await page.type("watchdog");
+  local.waiting[0]({ lines: [], entries: [] });
+  await settle();
+  assert.match(page.state().notices, /No results for watchdog/);
+  await page.type("again");
+  local.failures[1](new Error("ish has no index of /tree. <run> ish index"));
+  await settle();
+  assert.match(page.state().notices, /notice error">ish has no index of \/tree. &lt;run&gt;/);
+  await page.type("partial");
+  local.waiting[2]({ ...found("a.py"), note: "No index here. The sources answered." });
+  await settle();
+  assert.match(page.state().notices, /notice warn">No index here/);
+
+  const refused = started(() => ({ refused: "no server answers" }));
+  await refused.type("x");
+  assert.match(refused.state().notices, /no server answers/);
+});
+
+test("a refresh that runs shows above the results", async () => {
+  const page = started(() => ({}));
+  page.view.setRefreshing("embedding 3 of 9 chunks");
+  assert.match(page.state().notices, /Refreshing the index: embedding 3 of 9 chunks/);
+  page.view.setRefreshing(undefined);
+  assert.doesNotMatch(page.state().notices, /Refreshing/);
+});
+
+async function withResults(more: Partial<SearchHost> = {}) {
+  const local = manual();
+  const page = started(() => ({ local: local.searcher }), more);
+  await page.type("watchdog");
+  local.waiting[0](found("src/a.py", "docs/b.md"));
+  await settle();
+  vscode.documents.length = 0;
+  return { ...page, local };
+}
+
+test("a highlighted result previews with the focus kept, and the cursor at its first line", async () => {
+  const page = await withResults();
+  await page.send({ type: "preview", index: 1, version: page.state().version });
+  const [{ options }] = vscode.documents as Array<{
+    options: { preview: boolean; preserveFocus: boolean; selection: vscode.Range };
+  }>;
+  assert.equal(options.preview, true);
+  assert.equal(options.preserveFocus, true);
+  assert.deepEqual(options.selection.start, options.selection.end);
+  assert.equal(options.selection.start.line, 2);
+});
+
+test("ish.preview off shows no preview", async () => {
+  const off = await withResults({ preview: () => false });
+  await off.send({ type: "preview", index: 0, version: off.state().version });
+  assert.equal(vscode.documents.length, 0);
+});
+
+test("a message about an old list does nothing", async () => {
+  const page = await withResults();
+  await page.send({ type: "preview", index: 0, version: page.state().version - 1 });
+  await page.send({ type: "open", index: 0, version: 0, text: "watchdog", how: "here" });
+  assert.equal(vscode.documents.length, 0);
+});
+
+test("Enter opens for good, ctrl+Enter to the side, and ctrl+y copies path:line", async () => {
+  const page = await withResults();
+  const version = page.state().version;
+  await page.send({ type: "open", index: 0, version, text: "watchdog", how: "here" });
+  await page.send({ type: "open", index: 0, version, text: "watchdog", how: "side" });
+  const options = vscode.documents.map((shown) => shown.options) as Array<Record<string, unknown>>;
+  assert.deepEqual(options.map((o) => [o.preview, o.preserveFocus, o.viewColumn]), [
+    [false, undefined, vscode.ViewColumn.Active],
+    [false, undefined, vscode.ViewColumn.Beside],
+  ]);
+  await page.send({ type: "copy", index: 1, version });
+  assert.equal(vscode.clipboard.at(-1), "docs/b.md:3");
+});
+
+test("Enter on a text that no search read yet searches it, and opens nothing", async () => {
+  const page = await withResults();
+  await page.send({ type: "open", index: 0, version: page.state().version, text: "watchdog timer", how: "here" });
+  assert.equal(vscode.documents.length, 0);
+  assert.equal(page.local.waiting.length, 2);
+});
+
+test("a facet narrows the list and moves the highlight to its first row", async () => {
+  const page = await withResults();
+  const before = page.state().version;
+  await page.send({ type: "facet", name: "doc" });
+  assert.deepEqual(page.state().order, [1]);
+  assert.equal(page.state().selected, 1);
+  assert.ok(page.state().version > before);
+});
+
+test("alt+Enter takes a query to the chat, and filters alone ask nothing", async () => {
+  const page = await withResults();
+  await page.send({ type: "ask", text: " why type:doc " });
+  await page.send({ type: "ask", text: "type:doc" });
+  assert.deepEqual(page.calls, ["ask why type:doc"]);
+});
+
+test("the switch changes the side, and a change chooses the sides again", async () => {
+  let chosen = 0;
+  const local = manual();
+  const remote = manual();
+  const page = started(() => (chosen++ === 0 ? { local: local.searcher } : { remote: remote.searcher }), {
+    serverSet: async () => true,
+  });
+  await settle();
+  assert.match(page.state().switch, /data-mode="remote"/);
+  await page.type("watchdog");
+  local.waiting[0](found("a.py"));
+  await settle();
+  await page.send({ type: "switch", mode: "remote" });
+  assert.deepEqual(page.calls, ["side remote"]);
+  void page.view.sideChanged();
+  await settle();
+  remote.waiting[0](found("there.py"));
+  await settle();
+  assert.equal(page.state().server, true);
+  assert.match(page.state().list, /there\.py/);
+});
+
+test("Tab completes on the side a search reads", async () => {
+  const local = manual();
+  const page = started(() => ({ local: local.searcher }));
+  await page.send({ type: "complete", text: "type:" });
+  assert.deepEqual(page.posted.at(-1), {
+    type: "completed",
+    text: "type:",
+    completion: { text: "type:code", candidates: ["code"] },
+  });
+});
+
+const opened = () => vscode.documents.map((shown) => (shown.uri as { fsPath: string }).fsPath);
+
+/** A promise that the test resolves. */
+function held<T>() {
+  let give: (value: T) => void = () => undefined;
+  const promise = new Promise<T>((resolve) => {
+    give = resolve;
+  });
+  return { promise, give };
+}
+
+test("a result opens under the folder of its own list, not of a newer query", async () => {
+  let folder = "/a";
+  const page = await withResults({ root: () => folder });
+  folder = "/b";
+  await page.type("another");
+  const version = page.state().version;
+  await page.send({ type: "preview", index: 0, version });
+  await page.send({ type: "open", index: 0, version, how: "here" });
+  assert.deepEqual(opened(), ["/a/src/a.py", "/a/src/a.py"]);
+});
+
+test("a change of the side asks no question, and the next search of the person asks", async () => {
+  const local = manual();
+  let answer: Reading = { local: local.searcher };
+  const page = started(() => answer);
+  await page.type("watchdog");
+  local.waiting[0](found("a.py"));
+  await settle();
+  answer = { unchosen: true };
+  void page.view.sideChanged();
+  await settle();
+  assert.deepEqual(page.quietly, [false, true]);
+  assert.match(page.state().notices, /No side is chosen\. Press Enter to search\./);
+  await page.send({ type: "open", index: -1, version: page.state().version, text: "watchdog", how: "here" });
+  assert.deepEqual(page.quietly, [false, true, false]);
+});
+
+test("Tab asks no question", async () => {
+  const page = started(() => ({ unchosen: true }));
+  await page.send({ type: "complete", text: "type:" });
+  assert.deepEqual(page.quietly, [true]);
+});
+
+test("the Refresh of the view refreshes the folder of the view", async () => {
+  let folder = "/a";
+  const page = await withResults({ root: () => folder });
+  folder = "/outside";
+  page.view.refreshIndex();
+  assert.deepEqual(page.calls, ["refresh /a"]);
+});
+
+test("a reset during a search searches again with no question", async () => {
+  const local = manual();
+  const page = started(() => ({ local: local.searcher }));
+  await page.type("watchdog");
+  page.view.reset();
+  await settle();
+  assert.equal(local.waiting.length, 2);
+  assert.deepEqual(page.quietly, [false, true]);
+  local.waiting[1](found("a.py"));
+  await settle();
+  assert.doesNotMatch(page.state().facets, /searching/);
+  assert.match(page.state().list, /a\.py/);
+});
+
+test("a reset runs the query that waits in the pause", async () => {
+  const local = manual();
+  const page = started(() => ({ local: local.searcher }), { debounceMs: () => 60_000 });
+  await page.send({ type: "query", text: "watchdog" });
+  page.view.reset();
+  await settle();
+  assert.equal(local.waiting.length, 1);
+  page.view.dispose();
+});
+
+test("an older answer about the switch never replaces a newer one", async () => {
+  const answers = [held<{ local: boolean; remote: boolean }>(), held<{ local: boolean; remote: boolean }>()];
+  let asked = 0;
+  const page = started(() => ({}), {
+    reads: () => answers[asked++].promise,
+    serverSet: async () => true,
+  });
+  void page.view.sideChanged();
+  await settle();
+  answers[1].give({ local: false, remote: true });
+  await settle();
+  answers[0].give({ local: true, remote: false });
+  await settle();
+  assert.equal(page.state().server, true);
+});
+
+test("an answer about the switch never replaces the sides of a later search", async () => {
+  const reads = held<{ local: boolean; remote: boolean }>();
+  const remote = manual();
+  const page = started(() => ({ remote: remote.searcher }), {
+    reads: () => reads.promise,
+    serverSet: async () => true,
+  });
+  await page.type("watchdog");
+  reads.give({ local: true, remote: false });
+  await settle();
+  assert.equal(page.state().server, true);
+  assert.match(page.state().switch, /data-mode="remote" aria-pressed="true"/);
+});
+
+test("ctrl+y with no result says that there is none", async () => {
+  const page = started(() => ({}));
+  vscode.shown.length = 0;
+  await page.send({ type: "copy", index: -1, version: page.state().version });
+  assert.deepEqual(vscode.shown, ["ish: no result to copy"]);
+});

@@ -9,6 +9,7 @@ import { candidateHtml, page } from "../src/chat";
 
 interface Element {
   value: string;
+  textContent: string;
   hidden: boolean;
   innerHTML: string;
   selectionStart: number;
@@ -25,6 +26,7 @@ function element(): Element {
   const listeners = new Map<string, (event: unknown) => void>();
   return {
     value: "",
+    textContent: "",
     hidden: false,
     innerHTML: "",
     selectionStart: 0,
@@ -78,7 +80,13 @@ function started() {
   const reply = (data: Record<string, unknown>) => window.get("message")?.({ data });
   const slashMouse = (target: Element | null) =>
     slash.listeners.get("mousedown")?.({ target: { closest: () => target }, preventDefault() {} });
-  return { question, slash, sent, type, press, reply, slashMouse };
+  const byId = (id: string) => {
+    if (!elements.has(id)) {
+      elements.set(id, element());
+    }
+    return elements.get(id) as Element;
+  };
+  return { element: byId, question, slash, sent, type, press, reply, slashMouse };
 }
 
 test("Tab on a filter word asks the server to finish it, and keeps the focus in the box", () => {
@@ -203,4 +211,30 @@ test("a candidate row of the Chat view holds the candidate alone", () => {
   const html = candidateHtml(["code"], 0);
   assert.ok(!html.includes("finish the filter word"));
   assert.ok(!html.includes("slash-what"));
+});
+
+test("F1 shows the keys of the chat, and Escape closes them", () => {
+  const page = started();
+  const help = () => page.element("help");
+  const event = page.press("F1", { stopPropagation: () => undefined });
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(help().hidden, false);
+  page.press("Escape");
+  assert.equal(help().hidden, true);
+});
+
+test("the title of a chat and the pill of its side head the view", () => {
+  const page = started();
+  page.reply({ type: "turns", html: "", title: "Why chunks are capped", side: "This machine" });
+  assert.equal(page.element("head").hidden, false);
+  assert.equal(page.element("title").textContent, "Why chunks are capped");
+  assert.equal(page.element("pill").textContent, "This machine");
+  page.reply({ type: "turns", html: "", title: "" });
+  assert.equal(page.element("head").hidden, true);
+});
+
+test("the page takes the accent of the side from its theme", () => {
+  const html = page("n");
+  assert.match(html, /body\.remote \{ --ish-accent: var\(--ish-server\); \}/);
+  assert.match(html, /--ish-local: #b4460a; --ish-server: #0b6e7f;/);
 });
