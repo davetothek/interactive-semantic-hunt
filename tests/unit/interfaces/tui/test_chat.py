@@ -48,7 +48,7 @@ from ish.interfaces.python.session import Reread
 from ish.interfaces.tui.chat import ChatApp, CitedParagraph, as_text
 from ish.interfaces.tui.frame import StatusLine
 from ish.interfaces.tui.source import Source
-from ish.settings import Settings, user_config_path
+from ish.settings import EditorOfTheLine, Settings, user_config_path
 from tests.unit.interfaces import copy_rule
 from tests.unit.interfaces.tui.fakes import (
     WATCHDOG,
@@ -680,11 +680,28 @@ class TestOpen:
 
         run(body)
 
-    def test_the_editor_setting_comes_before_the_shell(self) -> None:
+    def test_the_shell_comes_before_the_editor_setting(self) -> None:
         """The window asks `editor.launch`, as `o N` and `/open N` do."""
         editor = Editor()
         session = Session()
         session.settings = Settings(editor="hx {file}:{line}")
+
+        async def body() -> None:
+            app = ChatApp(
+                session, environ={"EDITOR": "vi"}, run=editor, leave=nullcontext
+            )
+            async with app.run_test() as pilot:
+                await ask(app, pilot, "why?", 1)
+                app.query_one("#sources", OptionList).highlighted = 1
+                await open_marked(app)
+                assert editor.calls == [["vi", "+1", "docs/boot.md"]]
+
+        run(body)
+
+    def test_an_editor_of_the_line_comes_before_the_shell(self) -> None:
+        editor = Editor()
+        session = Session()
+        session.settings = Settings(editor=EditorOfTheLine("hx {file}:{line}"))
 
         async def body() -> None:
             app = ChatApp(

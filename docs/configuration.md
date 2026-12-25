@@ -1096,7 +1096,9 @@ the chat, and after an answer of `ish ask`. ish fills in `{file}` and
 editor = "subl {file}:{line}"
 ```
 
-With no `editor`, a terminal uses `$VISUAL` or `$EDITOR`. The window opens
+On a terminal, `$VISUAL` or `$EDITOR` comes first, and `editor` serves only
+when neither is set. The option `--editor` of `ish ask` and `ish chat` wins
+over both. The window uses `editor` first, and with no `editor` it opens
 a text file in Notepad on Windows, in the default text editor on macOS,
 and in the default application on Linux. A PDF, Word, PowerPoint, or Excel
 file always opens in the program that the system gives it.

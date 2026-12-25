@@ -12,6 +12,7 @@ from ish.domain.chunk import Chunk
 from ish.domain.location import PageRange, Section
 from ish.interfaces import editor
 from ish.interfaces.copies import Opening, opening
+from ish.settings import EditorOfTheLine
 
 DOCUMENTS = documents(PARSERS)
 FILE = Path("/src/fw/main.c")
@@ -53,12 +54,31 @@ class TestLaunch:
         assert plan == editor.Launch(["xdg-open", str(deck)], deck)
         assert self.plan(found, platform="win32").words is None
 
-    def test_the_editor_setting_comes_before_the_shell(self) -> None:
+    def test_the_shell_comes_before_the_editor_setting_on_a_terminal(self) -> None:
         plan = self.plan(
-            Opening(FILE, 12), "code -g {file}:{line}", environ={"EDITOR": "vi"}
+            Opening(FILE, 12), "ghostty -e nvim {file}", environ={"EDITOR": "vi"}
         )
+        assert plan.words == ["vi", "+12", str(FILE)]
+        assert plan.foreground is True
+
+    def test_the_editor_setting_serves_on_a_terminal_with_no_shell_editor(
+        self,
+    ) -> None:
+        plan = self.plan(Opening(FILE, 12), "code -g {file}:{line}")
         assert plan.words == ["code", "-g", f"{FILE}:12"]
         assert plan.foreground is True
+
+    def test_an_editor_of_the_line_wins_over_the_shell_on_a_terminal(self) -> None:
+        plan = self.plan(
+            Opening(FILE, 12),
+            EditorOfTheLine("code -g {file}:{line}"),
+            environ={"VISUAL": "vim", "EDITOR": "vi"},
+        )
+        assert plan.words == ["code", "-g", f"{FILE}:12"]
+
+    def test_the_shell_wins_when_only_a_file_set_the_editor(self) -> None:
+        plan = self.plan(Opening(FILE, 12), "code {file}", environ={"EDITOR": "vi"})
+        assert plan.words[0] == "vi"
 
     def test_the_editor_setting_runs_apart_from_a_window(self) -> None:
         plan = self.plan(Opening(FILE, 12), "subl {file}", terminal=False)
@@ -68,6 +88,12 @@ class TestLaunch:
         plan = self.plan(Opening(FILE, 12), 'code "{file}')
         assert plan.file is None
         assert plan.reason.startswith("The editor setting does not parse: ")
+
+    def test_an_editor_of_the_shell_that_does_not_parse_beats_the_setting(
+        self,
+    ) -> None:
+        plan = self.plan(Opening(FILE, 12), "code {file}", environ={"EDITOR": 'vi "'})
+        assert plan.reason == "$EDITOR does not parse: No closing quotation."
 
     def test_visual_comes_before_editor_on_a_terminal(self) -> None:
         environ = {"VISUAL": "nvim -R", "EDITOR": "vi"}
@@ -322,14 +348,17 @@ class TestTheRuleOfOpen:
         )
         assert plan == editor.Launch(["nvim", "+12", str(FILE)], FILE, foreground=True)
 
-    def test_the_editor_setting_opens_a_text_file_whole_at_its_line(self) -> None:
+    def test_the_editor_setting_opens_a_text_file_whole_at_its_line_in_a_window(
+        self,
+    ) -> None:
         found = opening(self.CODE, documents=DOCUMENTS, remote=False)
         setting = "code -g {file}:{line}"
         on_a_terminal = self.open(found, terminal=True, setting=setting)
         in_a_window = self.open(found, terminal=False, setting=setting)
-        assert on_a_terminal.words == ["code", "-g", f"{FILE}:12"]
-        assert in_a_window.words == on_a_terminal.words
-        assert (on_a_terminal.foreground, in_a_window.foreground) == (True, False)
+        assert in_a_window.words == ["code", "-g", f"{FILE}:12"]
+        assert in_a_window.foreground is False
+        assert on_a_terminal.words == ["nvim", "+12", str(FILE)]
+        assert on_a_terminal.foreground is True
 
     def test_a_window_with_no_editor_setting_gives_a_text_file_to_the_system(
         self,

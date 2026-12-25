@@ -19,7 +19,7 @@ import pytest
 from ish.domain.chunk import Chunk
 from ish.interfaces.cli import actions
 from ish.interfaces.copies import Opening
-from ish.settings import Settings
+from ish.settings import EditorOfTheLine, Settings
 
 MARKDOWN = "# what does the watchdog do\n\nThe watchdog resets the board [^1].\n"
 
@@ -644,14 +644,28 @@ class TestOpenSource:
         actions.open_source(FakeSession(), Settings(), _chunk(1))
         assert runs[0][0] == "vim"
 
-    def test_the_editor_setting_comes_before_the_shell_and_uses_the_terminal(
+    def test_the_shell_comes_before_the_editor_setting(
         self, runs, started, monkeypatch
     ) -> None:
         monkeypatch.setenv("VISUAL", "vim")
+        settings = Settings(editor="ghostty -e nvim +{line} {file}")
+        actions.open_source(FakeSession(), settings, _chunk(1))
+        assert runs == [["vim", "+7", "/tree/docs/doc1.md"]]
+        assert started == []
+
+    def test_the_editor_setting_serves_with_no_shell_editor(
+        self, runs, started
+    ) -> None:
         settings = Settings(editor="nvim +{line} {file}")
         actions.open_source(FakeSession(), settings, _chunk(1))
         assert runs == [["nvim", "+7", "/tree/docs/doc1.md"]]
         assert started == []
+
+    def test_an_editor_of_the_line_wins_over_the_shell(self, runs, monkeypatch) -> None:
+        monkeypatch.setenv("VISUAL", "vim")
+        settings = Settings(editor=EditorOfTheLine("nvim +{line} {file}"))
+        actions.open_source(FakeSession(), settings, _chunk(1))
+        assert runs == [["nvim", "+7", "/tree/docs/doc1.md"]]
 
     def test_an_office_file_opens_in_its_own_program(
         self, runs, started, monkeypatch

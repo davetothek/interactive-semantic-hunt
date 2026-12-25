@@ -31,7 +31,7 @@ from ish.interfaces.places import (
 )
 from ish.interfaces.plain import plain
 from ish.interfaces.python.api import Reach
-from ish.settings import Settings
+from ish.settings import EditorOfTheLine, Settings
 
 WATCHDOG = Chunk(Path("docs/boot.md"), "", "section", "markdown", "Watchdog", 1, 3)
 
@@ -757,12 +757,22 @@ class TestOpen:
         ran = self._open(monkeypatch, "why", "/open 1", here=True)
         assert ran == [["code", "-g", "+1", "docs/boot.md"]]
 
-    def test_the_editor_setting_wins_over_the_shell(self, monkeypatch) -> None:
+    def test_the_shell_wins_over_the_editor_setting(self, monkeypatch) -> None:
         """`/open` asks `editor.launch`, as `o N` after an answer does."""
         monkeypatch.setenv("VISUAL", "vi")
         session = Session()
         session.remote = False
         session.settings = Settings(editor="hx {file}:{line}")
+        ran: list = []
+        monkeypatch.setattr("subprocess.run", lambda argv, check: ran.append(argv))
+        _chat(session, "why", "/open 1")
+        assert ran == [["vi", "+1", "docs/boot.md"]]
+
+    def test_an_editor_of_the_line_wins_over_the_shell(self, monkeypatch) -> None:
+        monkeypatch.setenv("VISUAL", "vi")
+        session = Session()
+        session.remote = False
+        session.settings = Settings(editor=EditorOfTheLine("hx {file}:{line}"))
         ran: list = []
         monkeypatch.setattr("subprocess.run", lambda argv, check: ran.append(argv))
         _chat(session, "why", "/open 1")

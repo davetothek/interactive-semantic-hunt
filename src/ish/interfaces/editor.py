@@ -7,7 +7,9 @@ TUI, and the GUI. ``copies.opening`` says where a source opens, and
 
 The ``editor`` setting is empty, or a command with ``{file}`` and
 ``{line}``, such as ``code -g {file}:{line}``, or a script of the
-person that finds the editor they have open.
+person that finds the editor they have open. A window uses it first. A
+terminal uses ``$VISUAL`` or ``$EDITOR`` first, and the setting serves
+when neither is set, unless the command line gave ``--editor``.
 
 ``start`` asks ``programs.started`` where the program is, so Windows never
 starts one that it finds by its name in the tree.
@@ -26,8 +28,9 @@ from typing import IO
 
 from ish import programs
 from ish.interfaces.copies import Opening
+from ish.settings import EditorOfTheLine
 
-NO_EDITOR = "Set $EDITOR, or the editor setting, to open a source."
+NO_EDITOR = "Set $VISUAL, $EDITOR, or the editor setting, to open a source."
 """What a terminal says when no program can open a source in it."""
 
 
@@ -77,23 +80,29 @@ def launch(
     Try in this order. A document that is not text, such as a PDF,
     Word, PowerPoint, or Excel file, opens in its own program, because
     an editor cannot read it. ``copies.opening()`` finds it by the
-    language of its chunk. The *editor* setting
-    comes next, because the person set it for ish. On a *terminal*,
-    ``$VISUAL`` or ``$EDITOR`` of *environ* follow, by default of the
-    process, at the line of the source. With
-    none of them, a terminal gives the reason, and the caller shows the
-    link. A window, with no *terminal*, opens the file in the program
-    that ``text_default()`` names.
+    language of its chunk.
 
-    On a terminal, the *editor* command runs in the terminal, so a
-    command such as ``nvim +{line} {file}`` works there too.
+    A window, with no *terminal*, uses the *editor* setting, then the
+    program that ``text_default()`` names.
+
+    A *terminal* uses an *editor* that the command line gave, as an
+    ``EditorOfTheLine``. Else ``$VISUAL`` or ``$EDITOR`` of *environ*
+    comes first, by default of the process, at the line of the source.
+    The *editor* setting serves when neither is set. With no command at
+    all, the terminal gives the reason, and the caller shows the link.
+    A terminal runs the command in the terminal, so a command such as
+    ``nvim +{line} {file}`` works there.
     """
     if found.file is None:
         return Launch(reason=found.missing)
     file, line = found.file, found.line
     if found.own_program:
         return Launch(system_default(file, platform), file)
-    if editor.strip():
+    asked = isinstance(editor, EditorOfTheLine)
+    environ = os.environ if environ is None else environ
+    name = "VISUAL" if environ.get("VISUAL") else "EDITOR"
+    shell = environ.get(name, "")
+    if editor.strip() and (not terminal or asked or not shell):
         try:
             words = from_template(editor, file, line, platform)
         except ValueError as exc:
@@ -101,9 +110,6 @@ def launch(
         return Launch(words, file, foreground=terminal)
     if not terminal:
         return Launch(text_default(file, platform), file)
-    environ = os.environ if environ is None else environ
-    name = "VISUAL" if environ.get("VISUAL") else "EDITOR"
-    shell = environ.get(name)
     if not shell:
         return Launch(reason=NO_EDITOR)
     try:

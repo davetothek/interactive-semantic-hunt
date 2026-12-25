@@ -444,16 +444,17 @@ key after the answer:
 A source opens by one rule in each interface of ish: the chat, `o N`,
 `/open N`, the window, and the picker and the links of an answer in Neovim. A text
 file, such as source code, opens whole in the editor, at the line of the
-source. The `editor` setting opens it first. On a terminal, the command
-runs in that terminal, and ish waits until it ends. With no `editor`
-setting, `$VISUAL` or `$EDITOR` opens it on a terminal. A document that
+source. On a terminal, `$VISUAL` or `$EDITOR` opens it first, in that
+terminal, and ish waits until it ends. The `editor` setting serves on a
+terminal when neither is set. The option `--editor` of `ish ask` and
+`ish chat` wins over both. The window uses the `editor` setting first. A document that
 is not text, such as a PDF, Word, PowerPoint, or Excel file, opens in
 the program that the system gives it, in every interface: `xdg-open` on
 Linux, `open` on macOS. The language of the source decides, so a large
 document that ish reads as one chunk opens there too. On a terminal with
-no editor, ish names the setting to set, and shows the link of the
+no editor, ish names what to set, and shows the link of the
 source after an answer. The window has no terminal for `$EDITOR`, so set
-`editor` there, such as `code -g {file}:{line}`. With no `editor`
+`editor` for it, such as `code -g {file}:{line}`. With no `editor`
 setting, the window opens a text file with Notepad on Windows, `open -t`
 on macOS, and `xdg-open` on Linux. See [the window](#open-the-window).
 
@@ -549,7 +550,7 @@ them, for a new reply and for a reply of a kept chat.
 | Tab | move between the question field and the list of sources |
 | ctrl+j, ctrl+k | mark the next or the previous source |
 | ctrl+y | copy `path:line` of the marked source, in every keymap. `yy` of the normal mode copies the last answer |
-| ctrl+o | open the marked source as `/open N` does: the `editor` setting, or `$VISUAL` or `$EDITOR` at its first line, in this terminal. A PDF, Word, PowerPoint, or Excel file opens in its own program |
+| ctrl+o | open the marked source as `/open N` does: `$VISUAL` or `$EDITOR`, or else the `editor` setting, at its first line, in this terminal. A PDF, Word, PowerPoint, or Excel file opens in its own program |
 | ctrl+s | make the list of sources taller and show the marked source, or short again |
 | ctrl+f | show the Type and Label filters, or hide them |
 | ctrl+l | list the chats kept of this tree, the pinned ones first. In the list, Enter opens the marked chat, `p` pins a chat or unpins it, and `d` deletes it after `y` confirms. The arrows, or `j` and `k`, mark a chat, and Esc closes the list. With no chat kept, the chat says so, as `/chats` does |
@@ -604,7 +605,7 @@ its lines, in a terminal that follows links. In the line mode:
 |---|---|
 | `/more` | the full answer of the last question, from the chunks it read, with no new search |
 | `/sources` | the chunks the last answer read |
-| `/open N` | open source N of the last reply as `o N` after an answer of `ish ask` does: the `editor` setting, or `$VISUAL` or `$EDITOR` at its first line, or else show its link. A source of a server, or of a tree of a git or Subversion repository, opens as a copy of its whole file, in a file only you can read under the run-time directory |
+| `/open N` | open source N of the last reply as `o N` after an answer of `ish ask` does: `$VISUAL` or `$EDITOR`, or else the `editor` setting, at its first line, or else show its link. A source of a server, or of a tree of a git or Subversion repository, opens as a copy of its whole file, in a file only you can read under the run-time directory |
 | `/new` | forget the chat so far, and keep the model and the filters |
 | `/chats` | the chats kept of this tree, the pinned ones first, then the one updated last first, each under its title. A pinned chat says `pinned` before its title |
 | `/resume N` | show chat N of `/chats` again, and go on with it |
@@ -1118,7 +1119,7 @@ groups the results by file. A resize lays the picker out again.
 | key | does |
 |---|---|
 | `up`, `down`, `ctrl+n`, `ctrl+p`, `ctrl+j`, `ctrl+k` | move the highlight |
-| `enter` | open the highlighted result in this terminal: the `editor` setting, or `$VISUAL` or `$EDITOR` at its line. A PDF, Word, PowerPoint, or Excel file opens in its own program. The picker comes back with its query and its list. When output is not a terminal, enter ends the picker and prints `path:line`. For a result of the server, it prints the path of a copy of the file on this machine |
+| `enter` | open the highlighted result in this terminal: `$VISUAL` or `$EDITOR`, or else the `editor` setting, at its line. A PDF, Word, PowerPoint, or Excel file opens in its own program. The picker comes back with its query and its list. When output is not a terminal, enter ends the picker and prints `path:line`. For a result of the server, it prints the path of a copy of the file on this machine |
 | `tab` | finish a filter word |
 | `ctrl+y` | copy `path:line` of the highlighted result, in every keymap |
 | `ctrl+l`, `alt+enter` | end the picker and ask about the query. `ctrl+l` works in every terminal. `alt+enter` works only where the terminal has the kitty keyboard protocol, because other terminals send it as Escape and Enter, and tmux among them. The chat of the terminal opens in the same process and sends the query, with its filters, as its first question. The chat shows the question from its first frame. It waits for the refresh of the index, with a note that names the step. Text you type meanwhile stays in the field. A question that starts with a slash is asked as a question. With no language model set, or with no index, the picker says so and stays. A query of filters alone, such as `type:code`, asks nothing. When output is not a terminal, the picker says so and stays |
@@ -1412,8 +1413,9 @@ default application on Linux. On Windows and macOS, a script such as a
 `.py` or `.bat` file then opens as text and does not run. Set `editor` in
 the user config file to open a text file with a command of your own. A
 config file in a tree cannot set it. ish fills in `{file}` and
-`{line}`. The chat, `/open N`, and `o N` after an answer
-use the same setting, and run its command in the terminal:
+`{line}`. The chat, `/open N`, `o N` after an answer, and the picker
+use the same setting only when `$VISUAL` and `$EDITOR` are empty. They
+run its command in the terminal:
 
 ```toml
 editor = "code -g {file}:{line}"        # VS Code

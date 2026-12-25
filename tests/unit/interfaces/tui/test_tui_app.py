@@ -2880,7 +2880,10 @@ class TestEnterOpensInThisTerminal:
                 await pilot.press("enter")
                 await _opened(app)
                 said = [str(n.message) for n in app._notifications]
-                assert "Set $EDITOR, or the editor setting, to open a source." in said
+                assert (
+                    "Set $VISUAL, $EDITOR, or the editor setting, to open a source."
+                    in said
+                )
 
         run(body())
         assert editor.calls == []
