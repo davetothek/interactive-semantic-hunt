@@ -50,7 +50,8 @@ extension since its last tag, so the user can say what a reader should be
 told:
 
 ```
-git log --oneline "$(git describe --tags --match 'vscode-v*' --abbrev=0)"..HEAD -- contrib/vscode
+git log --oneline "$(git describe --tags --match 'vscode-v*' --abbrev=0)"..HEAD -- contrib/vscode \
+  src/ish/interfaces/assets/editing.js src/ish/interfaces/assets/editing_field.js
 ```
 
 Before the first tag of the extension, list every commit of the folder:
@@ -58,6 +59,19 @@ Before the first tag of the extension, list every commit of the folder:
 ```
 git log --oneline -- contrib/vscode
 ```
+
+The package also holds `editing.js` and `editing_field.js` of
+`src/ish/interfaces/assets/`. Read what changed in them since the last tag
+of the extension:
+
+```
+git log --oneline "$(git describe --tags --match 'vscode-v*' --abbrev=0)"..HEAD -- \
+  src/ish/interfaces/assets/editing.js src/ish/interfaces/assets/editing_field.js
+```
+
+Each change that a user of the extension can notice needs an entry under
+`## Unreleased`. When one has none, stop and name the commit. Before the
+first tag of the extension, there is nothing to compare.
 
 ## 3. Branch
 

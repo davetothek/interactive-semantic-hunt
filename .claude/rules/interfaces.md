@@ -203,6 +203,9 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   Vim. `assets/editing.js` holds the same rules for a browser. Change a
   rule in both, with a case in
   `tests/unit/interfaces/editing_cases.json`.
+- The VS Code extension ships `assets/editing.js` and
+  `assets/editing_field.js`. A change of these files needs a line in both
+  changelogs: `CHANGELOG.md` and `contrib/vscode/CHANGELOG.md`.
 - The picker, the chat of the terminal, the line chat, and the GUI
   show their field at once, and refresh the index of a tree here on a
   thread, through `Refresher` of `interfaces/refresher.py`. It marks the
