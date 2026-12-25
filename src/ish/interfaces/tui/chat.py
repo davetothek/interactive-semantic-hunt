@@ -3,11 +3,12 @@
 From the top: a status line names the chat, the side it reads, and the
 model. The Chat box holds each question and its reply, with each citation
 ``[n]`` in the accent. The Sources box lists the sources of each reply
-under its question, three rows at the start, and ``ctrl+s`` grows the
+under its question, a few rows at the start, and ``ctrl+s`` grows the
 list and shows the marked source below it. The Ask box holds the
 question field, and a key bar ends the window. From 120 columns the
-replies and the sources stand side by side, and the marked source shows
-below the list. The chat is the ``Conversation`` the GUI holds too.
+replies and the sources stand side by side, the list starts tall, and the
+marked source shows below it. A click on a source, or on a citation of a
+reply, shows that source. The chat is the ``Conversation`` the GUI holds too.
 
 The Type and Label filters offer what the tree holds, on ``ctrl+f``. A
 type or label of the command line starts ticked, and the person can
@@ -58,7 +59,11 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Container, Horizontal, Vertical, VerticalScroll
 from textual.content import Content
+from textual.geometry import Size
+from textual.message import Message
 from textual.strip import Strip
+from textual.style import Style
+from textual.timer import Timer
 from textual.widget import Widget
 from textual.widgets import (
     Collapsible,
@@ -149,15 +154,21 @@ from ish.interfaces.results import whole_marks
 from ish.interfaces.tui import frame
 from ish.interfaces.tui.frame import (
     FRAME_CSS,
+    FRAME_ROWS,
     WIDE,
+    Edge,
     Framed,
     ModalInput,
     NormalKeys,
     ResultList,
     Run,
     StatusLine,
+    bottom_of,
+    left_of,
     mode_part,
+    right_of,
     side_part,
+    top_of,
 )
 from ish.interfaces.tui.rows import Row, command_line, question_heading, source_line
 from ish.interfaces.tui.screens import ChatsScreen, ConfirmScreen
@@ -221,16 +232,19 @@ QUIT_KEY = "Press {} to quit."
 # How long that notice shows. Esc again while it shows adds no second one.
 QUIT_KEY_SECONDS = 3.0
 
-# The width of the sources beside the replies, in percent of the screen,
-# and its bounds.
-SIDE_PERCENT = 50
-SIDE_BOUNDS = (20, 70)
-
-# The rows of the list of sources at the start, the rows ctrl+s grows it
-# to, and the bounds of that.
+# The rows of the short list of sources: one row for each SHORT_SHARE rows
+# of the terminal, and at least SHORT_LINES.
 SHORT_LINES = 3
+SHORT_SHARE = 5
+
+# The rows of the tall list of sources, and the bounds of a size that the
+# person sets.
 LIST_LINES = 12
-LIST_BOUNDS = (3, 40)
+LIST_BOUNDS = (SHORT_LINES, 40)
+
+# The rows that the list leaves to the pane it shares the rows with, the
+# border of that pane included.
+PANE_ROWS = 5
 
 
 # The keys the chat answers under each keymap, for F1.
@@ -246,8 +260,10 @@ CHAT_KEYS = (
     ("ctrl+l then p", "pin the marked chat, or unpin it"),
     ("ctrl+l then d", "delete the marked chat, after y confirms"),
     ("ctrl+n", "start the chat again"),
-    ("alt+left, alt+right", "narrow or widen the sources, from 120 columns"),
+    ("alt+left, alt+right", "less or more room for the sources"),
     ("alt+up, alt+down", "a shorter or a taller list of sources"),
+    ("click", "show a source of the list, or the one of a citation [n]"),
+    ("double click", "open a source of the list"),
     ("ctrl+q", "end the chat"),
 )
 CHAT_STANDARD_KEYS = (
@@ -316,8 +332,16 @@ class Replies(NormalKeys, VerticalScroll):
 _PARAGRAPH: Any = Markdown.BLOCKS["paragraph_open"]
 
 
+# The mark of the cells of a citation, which holds its number. The mark of a
+# link of Textual would draw the citation in the color of a link.
+CITED = "cited"
+
+
 class CitedParagraph(_PARAGRAPH):
-    """A paragraph of a reply, with each citation ``[n]`` in the accent."""
+    """A paragraph of a reply, with each citation ``[n]`` in the accent.
+
+    A click on a citation asks the window for its source.
+    """
 
     def set_content(self, content: Content) -> None:
         # The backticks of inline code are gone from the plain text, so a
@@ -330,13 +354,35 @@ class CitedParagraph(_PARAGRAPH):
         for cited in citations(content.plain):
             if not any(start < cited.end and cited.start < end for start, end in code):
                 content = content.stylize("bold $accent", cited.start, cited.end)
+                number = Style.from_meta({CITED: cited.number})
+                content = content.stylize(number, cited.start, cited.end)
         super().set_content(content)
+
+    def on_click(self, event: events.Click) -> None:
+        """Ask the window for the source of the citation under the mouse."""
+        number = event.style.meta.get(CITED)
+        if number is not None:
+            self.post_message(CitedMarkdown.Cited(self._markdown, number))
 
 
 class CitedMarkdown(Markdown):
-    """The Markdown of a reply, whose citations stand out from the text."""
+    """The Markdown of a reply, whose citations stand out from the text.
+
+    *rows* are the rows of its sources in the list, in the order of their
+    numbers. They are empty until the reply ends.
+    """
 
     BLOCKS = {**Markdown.BLOCKS, "paragraph_open": CitedParagraph}
+
+    rows = range(0)
+
+    class Cited(Message):
+        """A click on citation *number* of the reply *markdown*."""
+
+        def __init__(self, markdown: "CitedMarkdown", number: int) -> None:
+            super().__init__()
+            self.markdown = markdown
+            self.number = number
 
 
 def waiting_note(step: str | None) -> str:
@@ -420,7 +466,6 @@ class ChatApp(Framed[Switch | None]):
         padding: 0 1;
         overflow-y: auto;
     }
-    #side.grown { height: 2fr; }
     #side.grown #preview { display: block; }
     #main.wide { layout: horizontal; }
     #main.wide #messages { width: 1fr; }
@@ -431,6 +476,10 @@ class ChatApp(Framed[Switch | None]):
 
     FIELD = "#question"
     PREVIEW = "#preview"
+    SECOND = "#side"
+    STACK_PERCENT = 66
+    # The least share still shows a source above its text.
+    STACK_BOUNDS = (40, 80)
     KEY_HELP = CHAT_KEYS
     STANDARD_HELP = CHAT_STANDARD_KEYS
     VIM_HELP = CHAT_VIM_KEYS
@@ -448,12 +497,6 @@ class ChatApp(Framed[Switch | None]):
         # reads as ctrl+j, and Enter as a carriage return.
         Binding("ctrl+j", "aside(1)", "Next source", priority=True),
         Binding("ctrl+k", "aside(-1)", "Previous source", priority=True),
-        # alt and an arrow, because the question field moves by word with
-        # ctrl and an arrow. Priority, so they work in every pane.
-        Binding("alt+left", "side(-5)", "Narrower", priority=True),
-        Binding("alt+right", "side(5)", "Wider", priority=True),
-        Binding("alt+up", "list(-3)", "Shorter list", priority=True),
-        Binding("alt+down", "list(3)", "Taller list", priority=True),
         Binding("escape", "escape", "Cancel edit", show=False),
         # Priority, so the list of the commands takes the key before the
         # question field and the window. Each skips while no list shows.
@@ -567,13 +610,15 @@ class ChatApp(Framed[Switch | None]):
         self._since = 0.0
         # True while a reply runs: the chat takes no new turn until it ends.
         self.answering = False
-        # The size of the panes, which the person changes with keys.
-        self.side_percent = carried.side_percent or SIDE_PERCENT
-        self.list_lines = carried.list_lines or LIST_LINES
-        # Whether ctrl+s grew the list of sources, and shows the marked one.
+        # The rows of the tall and of the short list of sources that the
+        # person set, or None for the size that ish gives.
+        self.list_lines = carried.list_lines
+        self.short_lines = carried.short_lines
+        # Whether ctrl+s made the list tall or short. None follows the
+        # width: tall when wide, short when narrow.
         self.grown = carried.grown
-        # Whether the terminal is wide enough for the panes side by side.
-        self._wide = False
+        # The wait of a click on a source for a second click.
+        self._showing: Timer | None = None
         # The first question of the chat, which names it, and the Markdown
         # of the last reply, new or kept, which yy copies through
         # copy_text().
@@ -652,8 +697,7 @@ class ChatApp(Framed[Switch | None]):
         # Keep the end of the chat in view as a reply grows. A scroll of the
         # person lets go of it, and a scroll back to the end takes it again.
         messages.anchor()
-        self._fit(self.size.width)
-        self._lay_list()
+        self._fit(self.size)
         self._show_ticked()
         self.show_keys()
         self.run_worker(self.load_filters(), exclusive=True, group="filters")
@@ -685,24 +729,93 @@ class ChatApp(Framed[Switch | None]):
 
     def on_resize(self, event: events.Resize) -> None:
         """Lay the panes out again for the new width of the terminal."""
-        self._fit(event.size.width)
+        self._fit(event.size)
         # The window has its new size once it has drawn, and the bar fits it.
         self.call_after_refresh(self.show_keys)
 
-    def _fit(self, width: int) -> None:
+    def _fit(self, size: Size) -> None:
         """Stand the replies and the sources side by side at ``WIDE`` columns."""
-        self._wide = width >= WIDE
+        self._wide = size.width >= WIDE
+        self._height = size.height
         self.query_one("#main").set_class(self._wide, "wide")
-        side = self.query_one("#side", Vertical)
-        side.styles.width = f"{self.side_percent}%" if self._wide else None
+        self.lay_panes()
         self.show_keys()
         self.show_status()
 
-    def _lay_list(self) -> None:
-        """Give the list of sources its rows, and show the marked source when grown."""
-        lines = self.list_lines if self.grown else SHORT_LINES
-        self.query_one("#sources", OptionList).styles.max_height = lines
-        self.query_one("#side", Vertical).set_class(self.grown, "grown")
+    @property
+    def tall(self) -> bool:
+        """Return True when the list of sources is tall."""
+        return self._wide if self.grown is None else self.grown
+
+    def shares_rows(self) -> bool:
+        """Return True below the replies when the marked source shows too.
+
+        The short list alone takes the rows it needs.
+        """
+        return not self._wide and self.tall
+
+    def lay_panes(self) -> None:
+        """Lay out the sources, the rows of their list, and the marked source.
+
+        A list with a size that the person set keeps it. Any other list is
+        as tall as its rows, up to the size that ish gives.
+        """
+        super().lay_panes()
+        self.query_one("#side").set_class(self.tall, "grown")
+        styles = self.query_one("#sources", OptionList).styles
+        styles.max_height = self._list_rows()
+        styles.height = None if self._set_rows() is None else self._list_rows()
+
+    def _set_rows(self) -> int | None:
+        """Return the rows that the person gave the list as it is now, or None."""
+        return self.list_lines if self.tall else self.short_lines
+
+    def _list_rows(self) -> int:
+        """Return the most rows of the list. The pane beside it keeps some too."""
+        rows = self._set_rows()
+        if rows is None:
+            short = max(SHORT_LINES, self._height // SHORT_SHARE)
+            rows = LIST_LINES if self.tall else short
+        room: float = self._height - FRAME_ROWS
+        if self.shares_rows():
+            room = room * self.stack_percent / 100
+        # The border of the list takes two rows.
+        return max(1, min(rows, int(room) - PANE_ROWS - 2))
+
+    def _shown_rows(self) -> int:
+        """Return the rows that the list shows. An empty list counts as full."""
+        rows = self._list_rows()
+        if self._set_rows() is not None:
+            return rows
+        return min(rows, len(self._sources)) or rows
+
+    def set_list(self, rows: int) -> None:
+        """Give the list *rows* rows, tall or short as it is now."""
+        low, high = LIST_BOUNDS
+        rows = max(low, min(high, rows))
+        if self.tall:
+            self.list_lines = rows
+        else:
+            self.short_lines = rows
+        self.lay_panes()
+
+    def edges(self) -> list[Edge]:
+        """Return the border of the replies, and the one below the list."""
+        replies = self.query_one("#messages").region
+        side = self.query_one("#side").region
+        box = self.query_one("#sources-box").region
+        preview = self.query_one("#preview").region
+        rows = self.query_one("#sources").size.height
+        if self._wide:
+            beside = (right_of(replies), left_of(box), left_of(preview))
+            first = Edge(beside, True, -1, side.width, self.share_cells)
+        else:
+            between = (bottom_of(replies), top_of(box))
+            if not self.tall:
+                return [Edge(between, False, -1, rows, self.set_list)]
+            first = Edge(between, False, -1, side.height, self.share_cells)
+        below = (bottom_of(box), top_of(preview))
+        return [first, Edge(below, False, 1, rows, self.set_list)]
 
     def show_status(self) -> None:
         """Write the status line: the chat, the refresh, the side, and the model."""
@@ -862,9 +975,16 @@ class ChatApp(Framed[Switch | None]):
         shared = shared_bar(self.shared_keys(normal=self.modes.normal))
         if self.places is not None:
             shared = [*shared, ("^r", "tree")]
+        # The keys that change the size of the panes come first, so a narrow
+        # window names the way to more sources too.
+        size = [
+            ("^s", "fewer sources" if self.tall else "more sources"),
+            ("alt+arrows", "resize"),
+        ]
         if self.modes.normal:
             keys = [
                 *shared,
+                *size,
                 ("j/k", "scroll"),
                 ("J/K", "sources"),
                 ("yy", "copy answer"),
@@ -875,7 +995,7 @@ class ChatApp(Framed[Switch | None]):
         else:
             keys = [
                 *shared,
-                ("^s", "fewer" if self.grown else "sources"),
+                *size,
                 ("^l", "chats"),
                 ("^n", "new"),
                 ("^t", "theme"),
@@ -991,20 +1111,19 @@ class ChatApp(Framed[Switch | None]):
         self._show_ticked()
 
     def action_side(self, change: int) -> None:
-        """Widen the sources beside the replies by *change* percent, or narrow them.
+        """Give the sources *change* percent more of the window, or less.
 
-        A terminal narrower than ``WIDE`` shows the sources below the
-        replies, across the whole width, and keeps the share for later.
+        A short list below the replies has no share, so it gets a row more
+        or a row less.
         """
-        low, high = SIDE_BOUNDS
-        self.side_percent = max(low, min(high, self.side_percent + change))
-        self._fit(self.size.width)
+        if self._wide or self.tall:
+            super().action_side(change)
+        else:
+            self.action_list(1 if change > 0 else -1)
 
     def action_list(self, change: int) -> None:
-        """Give the grown list of sources *change* more lines, or fewer."""
-        low, high = LIST_BOUNDS
-        self.list_lines = max(low, min(high, self.list_lines + change))
-        self._lay_list()
+        """Give the list of sources *change* more rows than it shows, or fewer."""
+        self.set_list(self._shown_rows() + change)
 
     def action_filters(self) -> None:
         """Show the filters, and move to the list of types, or fold them away."""
@@ -1284,8 +1403,8 @@ class ChatApp(Framed[Switch | None]):
         return replace(
             super().carry(opened),
             notice=told,
-            side_percent=self.side_percent,
             list_lines=self.list_lines,
+            short_lines=self.short_lines,
             grown=self.grown,
         )
 
@@ -1453,7 +1572,7 @@ class ChatApp(Framed[Switch | None]):
             self._failed_shown = []
             self._last_shown = parts
             self._last_sources = len(self._sources)
-        self._list_sources(asked, answered.cited)
+        reply.rows = self._list_sources(asked, answered.cited)
 
     async def _drop_last(self) -> None:
         """Remove each reply of the turn that a reply took the place of.
@@ -1467,10 +1586,11 @@ class ChatApp(Framed[Switch | None]):
             listed.remove_option_at_index(index)
         del self._sources[self._last_sources :]
 
-    def _list_sources(self, asked: str, cited: list[Chunk]) -> None:
-        """Add the sources of one reply to the list, under its question.
+    def _list_sources(self, asked: str, cited: list[Chunk]) -> range:
+        """Add the sources of one reply to the list, and return their rows.
 
-        Mark the first of them, so the newest sources are in view.
+        They stand under the question. Mark the first of them, so the
+        newest sources are in view.
         """
         listed = self.query_one("#sources", OptionList)
         listed.add_option(Option(Row(question_heading(asked)), disabled=True))
@@ -1493,6 +1613,45 @@ class ChatApp(Framed[Switch | None]):
             listed.highlighted = first
             # The short list then shows sources alone, its question above it.
             self.call_after_refresh(listed.scroll_to, y=first, animate=False)
+        return range(first, first + len(cited))
+
+    def on_click(self, event: events.Click) -> None:
+        """Show the source of the list that a click marked, or open it on a second.
+
+        A list that grows moves its rows. When the click must grow it, wait
+        until no second click can come, so a double click stays on its row.
+        """
+        listed = self.query_one("#sources", OptionList)
+        if event.widget is not listed:
+            return
+        if self._marked(event.style.meta.get("option")) is None:
+            return
+        if self._showing is not None:
+            self._showing.stop()
+            self._showing = None
+        if event.chain == 2:
+            self.action_open_source()
+        elif event.chain == 1 and not self._shows_the_source():
+            self._showing = self.set_timer(
+                self.CLICK_CHAIN_TIME_THRESHOLD, self.show_marked
+            )
+
+    def on_cited_markdown_cited(self, event: CitedMarkdown.Cited) -> None:
+        """Mark the source of a citation that a click chose, and show its text."""
+        rows = event.markdown.rows
+        if not 1 <= event.number <= len(rows):
+            return
+        self.query_one("#sources", OptionList).highlighted = rows[event.number - 1]
+        self.show_marked()
+
+    def _shows_the_source(self) -> bool:
+        """Return True when the window shows the text of the marked source."""
+        return self._wide or self.tall
+
+    def show_marked(self) -> None:
+        """Grow the list when the text of the marked source does not show."""
+        if not self._shows_the_source():
+            self.action_toggle_sources()
 
     def on_option_list_option_highlighted(
         self, event: OptionList.OptionHighlighted
@@ -1667,14 +1826,13 @@ class ChatApp(Framed[Switch | None]):
         messages = self.query_one("#messages", VerticalScroll)
         for turn in kept.turns:
             await self._turns().mount(said("you", verbatim(turn.question, "question")))
-            await self._turns().mount(
-                said("ish", CitedMarkdown(reply_text(turn.answer)))
-            )
+            reply = CitedMarkdown(reply_text(turn.answer))
+            await self._turns().mount(said("ish", reply))
             # yy copies the last reply that the chat shows, a kept one too.
             self._answer = turn.answer
             cited = [kept_chunk(source) for source in turn.sources]
             self._kept.update(dict.fromkeys(cited))
-            self._list_sources(turn.question, cited)
+            reply.rows = self._list_sources(turn.question, cited)
         messages.scroll_end(animate=False)
 
     def action_new_chat(self) -> None:
@@ -1705,9 +1863,12 @@ class ChatApp(Framed[Switch | None]):
 
     def action_toggle_sources(self) -> None:
         """Grow the list of sources and show the marked one, or shrink it again."""
-        self.grown = not self.grown
-        self._lay_list()
+        self.grown = not self.tall
+        self.lay_panes()
         self.show_keys()
+        # The list has other rows now, so keep the marked one in view.
+        listed = self.query_one("#sources", OptionList)
+        self.call_after_refresh(listed.scroll_to_highlight)
 
     def action_move(self, lines: int) -> None:
         """Scroll the chat by *lines*."""

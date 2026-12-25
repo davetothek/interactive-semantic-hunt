@@ -57,14 +57,19 @@ from ish.interfaces.threads import cap_blas_threads
 from ish.interfaces.tui.frame import (
     FRAME_CSS,
     WIDE,
+    Edge,
     Framed,
     ModalInput,
     ResultList,
     Run,
     StatusLine,
+    bottom_of,
+    left_of,
     mode_part,
+    right_of,
     show_source,
     side_part,
+    top_of,
 )
 from ish.interfaces.tui.rows import (
     Row,
@@ -95,6 +100,8 @@ PICKER_KEYS = (
     ("ctrl+j, ctrl+k", "move"),
     ("ctrl+g", "group by file, or list flat"),
     ("alt+p", "hide or show the preview"),
+    ("alt+left, alt+right", "less or more room for the preview"),
+    ("alt+up, alt+down", "a shorter or a taller list, below 120 columns"),
     ("ctrl+c, ctrl+q", "quit"),
 )
 PICKER_STANDARD_KEYS = (("esc", "quit"),)
@@ -145,9 +152,6 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         max-height: 100%;
         padding: 0;
     }
-    #main.wide #results-list {
-        width: 40%;
-    }
     #preview-pane {
         width: 1fr;
         height: 1fr;
@@ -162,6 +166,8 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
 
     FIELD = "#search-input"
     PREVIEW = "#preview-pane"
+    SECOND = "#preview-pane"
+    SIDE_PERCENT = 60
     KEY_HELP = PICKER_KEYS
     STANDARD_HELP = PICKER_STANDARD_KEYS
     VIM_HELP = PICKER_VIM_KEYS
@@ -291,8 +297,6 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         # The result each row of the list shows, or None for the heading
         # of a file and the space between two files.
         self._rows: list[int | None] = []
-        # Whether the terminal is wide enough for the panes side by side.
-        self._wide = False
         # Grouped by file or flat, as the settings or ctrl+g chose. None
         # follows the width: grouped when wide, flat when narrow.
         self._grouped: bool | None = carried.grouped
@@ -385,8 +389,26 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
             self._wide = wide
             if self._grouped is None and self._current_results:
                 self._show_rows(self._highlighted_result())
+        self.lay_panes()
         self.show_keys()
         self.show_status()
+
+    def action_list(self, change: int) -> None:
+        """Make the list taller or shorter while the preview stands below it."""
+        if not self._wide:
+            self.action_side(-5 if change > 0 else 5)
+
+    def edges(self) -> list[Edge]:
+        """Return the border between the results and the preview."""
+        results = self.query_one("#results-list").region
+        preview = self.query_one("#preview-pane").region
+        if not preview:
+            return super().edges()
+        if self._wide:
+            cells = (right_of(results), left_of(preview))
+            return [Edge(cells, True, -1, preview.width, self.share_cells)]
+        cells = (bottom_of(results), top_of(preview))
+        return [Edge(cells, False, -1, preview.height, self.share_cells)]
 
     @property
     def grouped(self) -> bool:
@@ -533,6 +555,7 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
                 *shared,
                 ("^g", "flat" if self.grouped else "group"),
                 ("alt+p", "hide preview" if self._preview_shown else "preview"),
+                ("alt+arrows", "resize"),
                 ("^t", "theme"),
                 ("esc", "normal" if self.modes.vim else "quit"),
             ]

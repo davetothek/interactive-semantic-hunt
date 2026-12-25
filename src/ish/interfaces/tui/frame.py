@@ -12,6 +12,7 @@ import subprocess
 import sys
 from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import AbstractContextManager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -21,6 +22,7 @@ from textual.app import App, SuspendNotSupported
 from textual.binding import Binding
 from textual.content import Content
 from textual.css.query import NoMatches
+from textual.geometry import Region
 from textual.notifications import SeverityLevel
 from textual.screen import ModalScreen
 from textual.strip import Strip
@@ -55,7 +57,7 @@ from ish.interfaces.tui.screens import (
     PlacesScreen,
     SettingsScreen,
 )
-from ish.interfaces.tui.source import Source
+from ish.interfaces.tui.source import Source, SourcePane
 from ish.interfaces.tui.theme import OPTION as THEME_OPTION
 from ish.interfaces.tui.theme import (
     ReadableList,
@@ -70,6 +72,10 @@ from ish.settings import Settings, set_above_the_user
 # The width at which the panes of a window stand side by side. A
 # narrower terminal shows them one above the other.
 WIDE = 120
+
+# The rows of a window outside its panes: the status line, the field with
+# its border, and the key bar.
+FRAME_ROWS = 5
 
 # The style of a box, a field, the status line, and the key bar.
 FRAME_CSS = """
@@ -355,6 +361,46 @@ class ModalInput(Input):
             event.prevent_default()
 
 
+@dataclass(frozen=True)
+class Edge:
+    """A border between two panes, which a drag of the mouse moves.
+
+    *cells* hold the border. *size* is the size that the drag changes, in
+    cells, and *resize* sets it. A drag down or to the right adds to the
+    size when *sign* is 1, and takes from it when *sign* is -1.
+    """
+
+    cells: tuple[Region, ...]
+    across: bool
+    sign: int
+    size: int
+    resize: Callable[[int], None]
+
+    def at(self, event: events.MouseEvent) -> int:
+        """Return where *event* is on the axis that the border moves on."""
+        return int(event.x if self.across else event.y)
+
+
+def left_of(region: Region) -> Region:
+    """Return the first column of *region*."""
+    return Region(region.x, region.y, min(1, region.width), region.height)
+
+
+def right_of(region: Region) -> Region:
+    """Return the last column of *region*."""
+    return Region(region.right - 1, region.y, min(1, region.width), region.height)
+
+
+def top_of(region: Region) -> Region:
+    """Return the first row of *region*."""
+    return Region(region.x, region.y, region.width, min(1, region.height))
+
+
+def bottom_of(region: Region) -> Region:
+    """Return the last row of *region*."""
+    return Region(region.x, region.bottom - 1, region.width, min(1, region.height))
+
+
 class Framed[R](App[R]):
     """A window of the TUI: its keymap, its theme, its keys, and its settings.
 
@@ -386,6 +432,12 @@ class Framed[R](App[R]):
         # Priority, so they scroll the preview from the field too.
         Binding("alt+j", "preview(1)", "Preview down", priority=True),
         Binding("alt+k", "preview(-1)", "Preview up", priority=True),
+        # alt and an arrow, because the field moves by word with ctrl and
+        # an arrow. Priority, so they work in every pane.
+        Binding("alt+left", "side(-5)", "Narrower", priority=True),
+        Binding("alt+right", "side(5)", "Wider", priority=True),
+        Binding("alt+up", "list(-3)", "Shorter list", priority=True),
+        Binding("alt+down", "list(3)", "Taller list", priority=True),
     ]
 
     # The keys of the window under every keymap, the keys of standard
@@ -397,6 +449,14 @@ class Framed[R](App[R]):
     # The field of the window, and the pane of its preview.
     FIELD: ClassVar[str] = ""
     PREVIEW: ClassVar[str] = ""
+
+    # The second pane, beside the first one or below it, and its share of
+    # the window in percent, with the bounds of each share.
+    SECOND: ClassVar[str] = ""
+    SIDE_PERCENT: ClassVar[int] = 50
+    SIDE_BOUNDS: ClassVar[tuple[int, int]] = (20, 70)
+    STACK_PERCENT: ClassVar[int] = 50
+    STACK_BOUNDS: ClassVar[tuple[int, int]] = (20, 80)
 
     def __init__(
         self,
@@ -452,6 +512,16 @@ class Framed[R](App[R]):
         self._preview_top = 0
         self.places = places
         self.carried = carried
+        # Whether the terminal is wide enough for the panes side by side,
+        # and the rows of the terminal.
+        self._wide = False
+        self._height = 0
+        # The share of the second pane beside the first one, and below it.
+        self.side_percent: float = carried.side_percent or self.SIDE_PERCENT
+        self.stack_percent: float = carried.stack_percent or self.STACK_PERCENT
+        # The border that a drag moves now, and where the drag began.
+        self._edge: Edge | None = None
+        self._grabbed = 0
         # True for a window that a switch of the place started.
         self.arrived = carried != NOTHING
         # The place that the window shows.
@@ -594,11 +664,95 @@ class Framed[R](App[R]):
             text=self.query_one(self.FIELD, Input).value,
             theme=self.theme,
             normal=self.modes.normal,
+            side_percent=self.side_percent,
+            stack_percent=self.stack_percent,
         )
 
     def readers(self) -> tuple[Joinable, ...]:
         """Return the workers that can still read the session once the window ends."""
         return ()
+
+    # ------------------------------------------------------------------
+    # The size of the panes
+    # ------------------------------------------------------------------
+
+    def shares_rows(self) -> bool:
+        """Return True when the second pane takes a share of the rows."""
+        return not self._wide
+
+    def lay_panes(self) -> None:
+        """Give the second pane its share of the window."""
+        pane = self.query_one(self.SECOND)
+        pane.styles.width = f"{self.side_percent}%" if self._wide else None
+        pane.styles.height = f"{self.stack_percent}%" if self.shares_rows() else None
+
+    def share(self, percent: float) -> None:
+        """Give the second pane *percent* of the window, within its bounds.
+
+        The share beside the first pane and the share below it are apart, so
+        a resize of the terminal goes back to the size the person chose.
+        """
+        low, high = self.SIDE_BOUNDS if self._wide else self.STACK_BOUNDS
+        percent = max(low, min(high, percent))
+        if self._wide:
+            self.side_percent = percent
+        else:
+            self.stack_percent = percent
+        self.lay_panes()
+
+    def share_cells(self, cells: int) -> None:
+        """Give the second pane *cells* columns, or rows when it stands below.
+
+        The quarter of a cell more keeps the size whole. Textual drops the
+        part of a cell that a percentage gives.
+        """
+        main = self.query_one("#main").size
+        whole = max(1, main.width if self._wide else main.height)
+        self.share(100 * (cells + 0.25) / whole)
+
+    def action_side(self, change: int) -> None:
+        """Give the second pane *change* percent more of the window, or less."""
+        self.share((self.side_percent if self._wide else self.stack_percent) + change)
+
+    def action_list(self, change: int) -> None:
+        """Give the list *change* more rows, or fewer."""
+        ...
+
+    def edges(self) -> list[Edge]:
+        """Return each border between two panes that a drag moves."""
+        return []
+
+    async def on_event(self, event: events.Event) -> None:
+        """Keep the drag of a border from the widgets, and pass on all else.
+
+        The screen starts a selection of text when a button goes down, and
+        gives the focus to the pane under it. A drag of a border does
+        neither, so its events end here.
+        """
+        if isinstance(event, events.MouseEvent) and not event.is_forwarded:
+            if self._drags(event):
+                return
+        await super().on_event(event)
+
+    def _drags(self, event: events.MouseEvent) -> bool:
+        """Move the border that *event* drags. Return False when it drags none."""
+        if isinstance(event, events.MouseDown):
+            self._edge = None
+            if event.button == 1 and not isinstance(self.screen, ModalScreen):
+                for edge in self.edges():
+                    if any(part.contains(event.x, event.y) for part in edge.cells):
+                        self._edge, self._grabbed = edge, edge.at(event)
+                        break
+            return self._edge is not None
+        edge = self._edge
+        if edge is None:
+            return False
+        if isinstance(event, events.MouseMove) and event.button:
+            edge.resize(edge.size + edge.sign * (edge.at(event) - self._grabbed))
+        else:
+            # The button is up, or it went up outside the terminal.
+            self._edge = None
+        return True
 
     # ------------------------------------------------------------------
     # A source in its program
@@ -728,8 +882,25 @@ class Framed[R](App[R]):
         if not isinstance(shown, Source):
             return
         step = direction * max(1, pane.size.height // 2)
-        self._preview_top = max(0, min(shown.count - 1, shown.top + step))
-        self.redraw_preview()
+        self._view_from(pane, shown.at(shown.top + step))
+
+    def on_source_pane_wheel(self, event: SourcePane.Wheel) -> None:
+        """Move the view of the preview as the wheel turns, and stop at its end.
+
+        The view stops when its last line shows. A view that the keys moved
+        further down stays there.
+        """
+        pane = self.query_one(self.PREVIEW, Static)
+        shown = pane.content
+        if not isinstance(shown, Source):
+            return
+        end = max(shown.top, shown.count - pane.size.height)
+        self._view_from(pane, shown.at(min(end, shown.top + event.lines)))
+
+    def _view_from(self, pane: Static, shown: Source) -> None:
+        """Show *shown* in *pane*, and keep how far down its view starts."""
+        self._preview_top = shown.top
+        pane.update(shown)
 
     def take_theme(self) -> None:
         """Draw in the theme the settings name, and remember it.
@@ -1051,7 +1222,8 @@ def show_source(
 
 # The keys both windows share, under each keymap.
 SHARED_KEYS = (
-    ("alt+j, alt+k", "move the view of the preview"),
+    ("alt+j, alt+k, wheel", "move the view of the preview"),
+    ("drag a border", "resize the panes on each side of it"),
     ("drag, ctrl+c", "select text in the preview, and copy it"),
     ("ctrl+t", "the next theme"),
     ("ctrl+r", "open another tree, or read the server"),

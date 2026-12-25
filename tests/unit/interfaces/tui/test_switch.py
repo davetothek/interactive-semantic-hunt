@@ -499,12 +499,14 @@ class TestToTheServerAndBack:
         async def first(app: Any, pilot: Any) -> None:
             app.theme = "ish-paper"
             app.side_percent, app.list_lines, app.grown = 55, 9, True
+            app.stack_percent, app.short_lines = 45, 4
             await line(app, pilot, "/server")
             await over(app)
 
         async def second(app: Any, _pilot: Any) -> None:
             assert app.theme == "ish-paper"
             assert (app.side_percent, app.list_lines, app.grown) == (55, 9, True)
+            assert (app.stack_percent, app.short_lines) == (45, 4)
             assert told(app) == [f"Reading {HOST}."]
             app.exit()
 
