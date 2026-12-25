@@ -2835,7 +2835,8 @@ class TestTheListOfTheCommands:
                 # A second Esc goes to the normal mode, which shows no list.
                 await pilot.press("escape")
                 assert app.modes.normal
-                await pilot.press("i")
+                # Esc leaves the cursor on the last letter, so ``a`` types after it.
+                await pilot.press("a")
                 assert not app.modes.normal
                 await pilot.press("e")
                 assert slashed(app) == ["/retry", "/resume N"]

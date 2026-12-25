@@ -332,7 +332,7 @@ class ModalInput(Input):
 
     In the insert mode, and under the keymap ``standard``, the field
     types each key as an Input does. In the normal mode a key is a
-    command: the field runs its action and types nothing. A key of
+    command: the field edits its text or runs its action, and types nothing. A key of
     ``PASSING``, such as an arrow or Enter, goes on to the bindings of
     the window, and the field drops every other key.
 
@@ -1019,20 +1019,46 @@ class Framed[R](App[R]):
         self.push_screen(KeysScreen(self.key_help()))
 
     async def read_normal(self, event: events.Key, *, field: bool) -> None:
-        """Run the action of a key of the normal mode, and keep it from the widget.
+        """Run a key of the normal mode, and keep it from the widget.
 
-        The *field* drops each other key except those of ``PASSING``, so
-        the normal mode never edits it. Another widget gets each key that
-        is no command, such as Space of a filter.
+        A key of ``editing`` acts on the text of the field. The *field*
+        drops each other key except those of ``PASSING``, so no key types
+        a character. Another widget gets each key that is no command, such
+        as Space of a filter.
         """
-        action = self.modes.press(event.key, event.character)
+        line = self.query_one(self.FIELD, Input)
+        step = self.modes.press(
+            event.key, event.character, line.value, line.cursor_position, typing=field
+        )
+        action = step.action
         if action is None and not self.modes.pending:
             if not field or passes(event.key):
                 return
         event.stop()
         event.prevent_default()
+        line.value = step.text
+        if field or action == "insert":
+            line.cursor_position = step.cursor
         if action is not None:
             await self.run_action(action)
+
+    def write_field(self, text: str) -> None:
+        """Put *text* in the field, with the cursor at its end.
+
+        ``u`` then starts from this text.
+        """
+        line = self.query_one(self.FIELD, Input)
+        line.value = text
+        line.cursor_position = len(text)
+        self.modes.filled(text, len(text))
+
+    def on_mouse_down(self, event: events.MouseDown) -> None:
+        """Drop the pending key, because a click ends the chord."""
+        self.modes.pending = ""
+
+    def on_app_blur(self, event: events.AppBlur) -> None:
+        """Drop the pending key as the terminal loses the focus."""
+        self.modes.pending = ""
 
     def action_insert(self) -> None:
         """Go back to the field, in the insert mode, from any widget."""
@@ -1046,9 +1072,12 @@ class Framed[R](App[R]):
         The field takes the focus from a list or the filters. Esc there
         also cancels the first key of a chord, as Esc in the field does.
         """
-        self.modes.normal = True
-        self.modes.pending = ""
-        self.query_one(self.FIELD, Input).focus()
+        line = self.query_one(self.FIELD, Input)
+        if self.modes.normal:
+            self.modes.pending = ""
+        else:
+            line.cursor_position = self.modes.leave(line.value, line.cursor_position)
+        line.focus()
         self.show_mode()
 
     def on_descendant_blur(self, event: events.DescendantBlur) -> None:
@@ -1060,6 +1089,7 @@ class Framed[R](App[R]):
         focus moved, so a screen of F1 or F2 keeps the mode of the window.
         """
         if self.modes.vim and isinstance(event.widget, ModalInput):
+            self.modes.pending = ""
             self.call_after_refresh(self._left_the_field)
 
     def _left_the_field(self) -> None:
@@ -1071,7 +1101,7 @@ class Framed[R](App[R]):
             return
         if not self.away_from_the_field():
             return
-        self.modes.normal = True
+        self.modes.pause(self.query_one(self.FIELD, Input).value)
         self.show_mode()
 
     def away_from_the_field(self) -> bool:
@@ -1232,7 +1262,14 @@ SHARED_KEYS = (
 )
 VIM_KEYS = (
     ("esc", "the normal mode, from the field"),
-    ("i a /", "back to the field"),
+    ("i a /", "back to the field, at the cursor or after it"),
+    ("I A", "back to the field, at the start or the end of the line"),
+    ("h l w b e", "move in the text by character or word"),
+    ("0 ^ $", "the start, the first word, or the end of the line"),
+    ("x, D, dd", "delete a character, to the end, or the line"),
+    ("dw db de d$ d0", "delete a word, or to an end of the line"),
+    ("cw cb ce c$ c0, C, cc", "delete the same, and type"),
+    ("u", "undo"),
     ("q", "quit, in the normal mode"),
     ("?", "these keys, in the normal mode"),
 )

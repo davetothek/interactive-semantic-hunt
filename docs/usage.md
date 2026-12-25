@@ -1320,15 +1320,35 @@ mode quits, as in fzf. Esc on a list or the filters goes to the normal
 mode in the field. Esc after the first key of a chord,
 such as `g`, cancels the chord. Up, down, Enter, Tab, a function key,
 and the keys of the window with ctrl or alt do what they do in
-`standard`. Every other key does nothing, so the normal mode never
-edits the field.
+`standard`. A key that is no command does nothing, so the normal mode
+never types a character.
+
+The normal mode edits the query or the question. As in Vim, Esc moves
+the cursor one character back, and the cursor stands on a character.
+
+| key | what it does |
+|---|---|
+| `h`, `l` | a character back or on |
+| `w`, `b`, `e` | the next word, the word before, the end of the word |
+| `0`, `^`, `$` | the start of the line, its first word, its end |
+| `x` | delete the character |
+| `D`, `C` | delete to the end of the line. `C` then types |
+| `dd`, `cc` | delete the line. `cc` then types |
+| `dw`, `db`, `de`, `d$`, `d0` | delete a word, or to an end of the line |
+| `cw`, `cb`, `ce`, `c$`, `c0` | delete the same, then type |
+| `i`, `a`, `I`, `A` | type at the cursor, after it, at the first word, at the end |
+| `u` | undo one change. All that one insert mode types is one change |
+
+There are no counts, registers, visual mode, or search. A sent question
+starts the undo again.
 
 A click or Tab that gives the focus to a list, to the replies, or to
 the filters starts the normal mode, as Vim leaves the insert mode when
-you leave the text. The keys of the normal mode act there too. `i`,
-`a`, and `/` give the focus back to the field, in the insert mode. On a
-list, a key that is no command goes on to the list. Space, for example,
-ticks a filter.
+you leave the text. The keys of the normal mode that act on the window
+act there too. A key that edits the text acts in the field alone. `i`,
+`a`, `I`, `A`, and `/` give the focus back to the field, in the insert
+mode. On a list, a key that is no command goes on to the list. Space,
+for example, ticks a filter.
 
 | key | the picker | the chat |
 |---|---|---|
@@ -1339,7 +1359,7 @@ ticks a filter.
 | `]f`, `[f` | the first result of the next or the previous file | the sources of the next or the previous reply |
 | `o` | open the highlighted result | open the marked source |
 | `yy` | copy `path:line` of the highlighted result, as `ctrl+y` does | copy the last reply, new or kept, as Markdown, as `--copy` gives it: the answer, each citation as `[^n]`, and below it the list of its sources |
-| `i`, `a`, `/` | back to the query | back to the question |
+| `i`, `a`, `I`, `A`, `/` | back to the query | back to the question |
 | `q` | quit | quit |
 | Esc | quit | show a notice that names `q` |
 | `?` | list the keys | list the keys |

@@ -355,7 +355,7 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
             )
         # The query searches again in a place the person went to.
         field = self.query_one(Input)
-        field.value = self.carried.text
+        self.write_field(self.carried.text)
         field.cursor_position = len(field.value)
         field.focus()
         self.show_side()
@@ -1172,8 +1172,7 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         field = self.query_one(Input)
         grown = plain_line(tree.complete(field.value))
         if grown != field.value:
-            field.value = grown
-            field.cursor_position = len(grown)
+            self.write_field(grown)
         choices = tree.candidates(grown)
         if choices:
             self.notify("  ".join(choices), title="Complete")

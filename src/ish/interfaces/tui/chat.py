@@ -690,8 +690,7 @@ class ChatApp(Framed[Switch | None]):
         self.query_one("#slash").border_title = "Commands"
         self.query_one("#filters-box").display = False
         field = self.query_one("#question", Input)
-        field.value = self.carried.text
-        field.cursor_position = len(field.value)
+        self.write_field(self.carried.text)
         field.focus()
         self.show_side()
         # Keep the end of the chat in view as a reply grows. A scroll of the
@@ -1210,7 +1209,8 @@ class ChatApp(Framed[Switch | None]):
             enter=bool(enter),
             moved=self._slash_moved,
         )
-        field.value = text
+        if text != field.value:
+            self.write_field(text)
         field.cursor_position = len(text)
         self.show_slash(text)
         if send:
@@ -1299,9 +1299,11 @@ class ChatApp(Framed[Switch | None]):
             # A line that the chat refuses stays, so the person can change it.
             if self.change_place(*command_of(line)):
                 event.input.value = ""
+                self.modes.sent()
                 self.editing = False
             return
         event.input.value = ""
+        self.modes.sent()
         editing, self.editing = self.editing, False
         conversation = self.conversation
         word, value = command_of(line)
@@ -1327,7 +1329,7 @@ class ChatApp(Framed[Switch | None]):
                 turn=standing(conversation.chat),
             )
         elif word == "/edit":
-            self.begin_edit(event.input)
+            self.begin_edit()
         elif word in STEERING:
             self.steer(word, value)
         elif word in KEEPING:
@@ -1415,14 +1417,13 @@ class ChatApp(Framed[Switch | None]):
         """Return the threads that ask the model and list the filters."""
         return self._asker, self._lister
 
-    def begin_edit(self, field: Input) -> None:
-        """Put the last question in *field*, for the person to change and send."""
+    def begin_edit(self) -> None:
+        """Put the last question in the field, for the person to change and send."""
         try:
-            field.value = self.conversation.last_question()
+            self.write_field(self.conversation.last_question())
         except LookupError as exc:
             self.notify(str(exc), markup=False)
             return
-        field.cursor_position = len(field.value)
         self.editing = True
         self.notify(EDITING)
 
@@ -1431,7 +1432,7 @@ class ChatApp(Framed[Switch | None]):
         if not self.editing:
             return
         self.editing = False
-        self.query_one("#question", Input).value = ""
+        self.write_field("")
         self.notify(EDIT_CANCELLED)
 
     def steer(self, word: str, value: str) -> None:
@@ -1844,6 +1845,9 @@ class ChatApp(Framed[Switch | None]):
             self.notify(WAIT)
             return
         self.conversation.new()
+        # A draft stays, and u no longer reaches the chat before.
+        field = self.query_one("#question", Input)
+        self.modes.filled(field.value, field.cursor_position)
         self._question, self._waiting = "", None
         self._turns().remove_children()
         self.query_one("#sources", OptionList).clear_options()

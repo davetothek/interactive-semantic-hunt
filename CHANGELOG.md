@@ -8,6 +8,13 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Changed
+
+- Under `tui_keymap = "vim"`, the normal mode of the picker and the chat
+  edits the query or the question: `h`, `l`, `w`, `b`, `e`, `0`, `^`,
+  `$`, `x`, `D`, `C`, `dd`, `cc`, `d` and `c` with a motion, `I`, `A`, and
+  `u`. Esc moves the cursor one character back, as in Vim.
+
 ### Fixed
 
 - In the window, the pointer is a text cursor over the question of the chat

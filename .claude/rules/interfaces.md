@@ -199,6 +199,10 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 
 ## TUI
 
+- `interfaces/editing.py` alone defines the keys of the normal mode of
+  Vim. `assets/editing.js` holds the same rules for a browser. Change a
+  rule in both, with a case in
+  `tests/unit/interfaces/editing_cases.json`.
 - The picker, the chat of the terminal, the line chat, and the GUI
   show their field at once, and refresh the index of a tree here on a
   thread, through `Refresher` of `interfaces/refresher.py`. It marks the
