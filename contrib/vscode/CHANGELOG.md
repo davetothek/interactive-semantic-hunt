@@ -7,6 +7,8 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
 
 ## Unreleased
 
+## 0.8.0 - 2026-12-25
+
 ### Added
 
 - `Ctrl+Y` in the picker copies the place of the active row, as the
