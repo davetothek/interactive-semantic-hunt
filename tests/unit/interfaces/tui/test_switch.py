@@ -18,6 +18,7 @@ from ish.application.filters import Filters
 from ish.application.ports.chat_store import StoredChat
 from ish.application.ports.chunk_source import ChunkSourceError
 from ish.interfaces import refresher
+from ish.interfaces.format import cell_width
 from ish.interfaces.places import (
     NO_SERVER,
     NO_TREE,
@@ -277,6 +278,24 @@ class TestTheListOfThePlaces:
             await pilot.press("q")
             assert not isinstance(app.screen, PlacesScreen)
             assert "^r tree" in str(app.query_one("#keys", Static).content)
+            app.exit()
+
+        machine.run(act)
+
+    def test_a_name_of_wide_characters_keeps_the_columns(self, tmp_path) -> None:
+        """A CJK character takes two cells, so its length is not its width."""
+        machine = Machine(tmp_path)
+        (tmp_path / "日本語の資料").mkdir()
+        remember(str(tmp_path / "日本語の資料"))
+
+        async def act(app: Any, pilot: Any) -> None:
+            await pilot.press("ctrl+r")
+            await pilot.pause()
+            listed = app.screen.query_one(OptionList)
+            shown = [str(listed.get_option_at_index(at).prompt) for at in range(2)]
+            columns = [cell_width(one[: one.index("This machine")]) for one in shown]
+            assert "日本語の資料" in shown[1]
+            assert columns[0] == columns[1]
             app.exit()
 
         machine.run(act)

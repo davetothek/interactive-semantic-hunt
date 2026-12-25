@@ -31,7 +31,7 @@ from textual.widgets import OptionList, Static
 from textual.widgets.option_list import Option
 
 from ish.application.ports.chat_store import StoredChat
-from ish.interfaces.format import cut_left
+from ish.interfaces.format import cell_width, cut_left
 from ish.interfaces.places import Place, Row
 from ish.interfaces.plain import plain, plain_line
 from ish.interfaces.tui.theme import ReadableList
@@ -464,13 +464,14 @@ class PlacesScreen(OverScreen):
 
     def line(self, row: Row, note: str = "") -> Content:
         """Return the line of *row*: its name, and then its side and its state."""
-        width = min(NAME_CELLS, max(len(one.place.name) for one in self.rows))
+        width = min(NAME_CELLS, max(cell_width(one.place.name) for one in self.rows))
         name = cut_left(row.place.name, width)
+        room = " " * (width - cell_width(name))
         color = "$primary" if row.place.host is None else "$secondary"
         # The border and the padding of the box take four cells.
         cells = min(PLACES_CELLS, self.app.size.width) - 4 - (width + 4)
         return Content.assemble(
-            (f" {name:<{width}}   ", f"bold {color}"),
+            (f" {name}{room}   ", f"bold {color}"),
             (row.detail(note, cells), "$text-muted"),
         )
 
