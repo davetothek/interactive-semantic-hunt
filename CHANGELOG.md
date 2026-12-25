@@ -45,6 +45,7 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   with you, and each place keeps its chat and its filters until you quit.
   The list keeps the 8 trees you opened last. With a mistake in a config
   file, the list shows the other places and says what it could not read.
+  A path that names no folder gets a line that says why.
 - The window opens a source of Search or Chat in a view of its own. A second
   click on the marked result of Search, the Read file button, and `v` show
   the whole file with line numbers, at the first line of the result. The
@@ -133,6 +134,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   file of this machine, and only a document goes to the system opener. A
   client of an ish server keeps a link that is a web address and drops any
   other.
+- Open in the Trees view of the window says why it cannot open a typed path
+  such as `~nobody/x`, or a folder with no permission. Before, the click did
+  nothing.
 - A git server with no Git LFS no longer gets a failing request for each
   fetch. After one batch request that the server answers with 404, 422, or
   501, the source asks no more. It logs one warning for each run that names
