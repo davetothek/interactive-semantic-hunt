@@ -629,6 +629,9 @@ html body {{ font-family: {TEXT_FONT}; -webkit-font-smoothing: antialiased; }}
 body button, body input, body textarea, body .q-field__native {{
   font-family: inherit;
 }}
+/* Quasar gives each element with aria-controls the cursor of a button. The
+   query and the question name their list with it, and both are fields. */
+input[aria-controls], textarea[aria-controls] {{ cursor: text; }}
 body .font-mono, body code, body pre, body kbd, .ish-said, .{CODE_CLASS},
 .{CODE_CLASS} pre {{ font-family: {CODE_FONT}; }}
 

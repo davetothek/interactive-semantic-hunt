@@ -8,6 +8,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Fixed
+
+- In the window, the pointer is a text cursor over the question of the chat
+  and over the query of Search. It was the hand of a button.
+
 ## 0.27.0 - 2026-12-25
 
 ### Added
