@@ -7,6 +7,8 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
 
 ## Unreleased
 
+## 0.9.0 - 2026-12-25
+
 ### Added
 
 - A Search view in the side bar, behind an ish icon in the activity
