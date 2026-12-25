@@ -12,7 +12,7 @@ import pytest
 from ish.application.files import Files
 from ish.application.globs import SourceGlobs
 from ish.application.ports.parser import ParseError, ParserUnavailable
-from ish.application.scan import Scan
+from ish.application.scan import Scan, _is
 from ish.domain.chunk import Chunk
 
 
@@ -994,13 +994,13 @@ class TestExcludePrunesTheWalk:
     def _visited(self, tree: Path, monkeypatch, **kwargs) -> list[str]:
         """Return the directories the walk read, in order."""
         read: list[str] = []
-        original = Path.iterdir
+        original = os.scandir
 
-        def watched(self_path: Path):
-            read.append(str(self_path.relative_to(tree)) if self_path != tree else ".")
-            return original(self_path)
+        def watched(directory: Path):
+            read.append(str(directory.relative_to(tree)) if directory != tree else ".")
+            return original(directory)
 
-        monkeypatch.setattr(Path, "iterdir", watched)
+        monkeypatch.setattr(os, "scandir", watched)
         Scan(parsers=[FakeParser()], root=tree, **kwargs).discover(tree)
         return read
 
@@ -1263,13 +1263,13 @@ class TestGrepable:
         self, tree: Path, monkeypatch
     ) -> None:
         listed: list[Path] = []
-        original = Path.iterdir
+        original = os.scandir
 
         def watched(directory: Path):
             listed.append(directory)
             return original(directory)
 
-        monkeypatch.setattr(Path, "iterdir", watched)
+        monkeypatch.setattr(os, "scandir", watched)
         self._scan(tree, grepable=[self.TABLES]).discover(tree)
         assert tree / "res" in listed
         assert tree / "res" / "tables" not in listed
@@ -1425,3 +1425,376 @@ class TestATreeFromASource:
         assert list(stamps) == [self.ROOT / "a.py"]
         assert scan.present(self.ROOT / "a.py")
         assert not scan.present(self.ROOT / "gone.py")
+
+
+class TestTheWalkReadsTheListing:
+    """Verify the walk takes the type of an entry from the listing of its directory."""
+
+    def test_a_directory_nobody_may_search_gives_no_file(self, tmp_path: Path) -> None:
+        """The listing names a file there, and a stat of it fails."""
+        shut = tmp_path / "shut"
+        shut.mkdir()
+        (shut / "a.py").write_text("pass\n")
+        (tmp_path / "z.py").write_text("pass\n")
+        shut.chmod(0o444)
+        try:
+            found = Scan(parsers=[FakeParser()]).discover(tmp_path)
+        finally:
+            shut.chmod(0o755)
+        assert found == [tmp_path / "z.py"]
+
+    def test_a_directory_nobody_may_search_gives_no_directory(
+        self, tmp_path: Path, caplog
+    ) -> None:
+        """A name in it is not judged, so an ignored name there is not reported."""
+        shut = tmp_path / "shut"
+        (shut / "build").mkdir(parents=True)
+        shut.chmod(0o444)
+        try:
+            with caplog.at_level("DEBUG", logger="ish.application.scan"):
+                found = Scan(parsers=[FakeParser()], ignored_dirs=["build"]).discover(
+                    tmp_path
+                )
+        finally:
+            shut.chmod(0o755)
+        assert found == []
+        assert not [r for r in caplog.records if "build" in r.getMessage()]
+
+    def test_a_link_into_a_directory_nobody_may_search_is_no_file(
+        self, tmp_path: Path
+    ) -> None:
+        shut = tmp_path / "shut"
+        shut.mkdir()
+        (shut / "a.py").write_text("pass\n")
+        (tmp_path / "alias.py").symlink_to(shut / "a.py")
+        shut.chmod(0o000)
+        try:
+            found = Scan(parsers=[FakeParser()]).discover(tmp_path)
+        finally:
+            shut.chmod(0o755)
+        assert found == []
+
+    def test_a_failed_type_test_is_not_a_type(self) -> None:
+        def refused() -> bool:
+            raise PermissionError("no")
+
+        assert _is(refused) is False
+        assert _is(lambda: True) is True
+
+    def test_a_link_to_a_directory_is_not_entered(self, tmp_path: Path) -> None:
+        real = tmp_path / "real"
+        real.mkdir()
+        (real / "a.py").write_text("pass\n")
+        (tmp_path / "alias").symlink_to(real, target_is_directory=True)
+        assert Scan(parsers=[FakeParser()]).discover(tmp_path) == [real / "a.py"]
+
+    def test_a_link_that_leads_nowhere_is_no_file(self, tmp_path: Path) -> None:
+        (tmp_path / "gone.py").symlink_to(tmp_path / "missing.py")
+        assert Scan(parsers=[FakeParser()]).discover(tmp_path) == []
+
+    def test_a_directory_with_the_name_of_a_file_is_walked(
+        self, tmp_path: Path
+    ) -> None:
+        (tmp_path / "pkg.py").mkdir()
+        (tmp_path / "pkg.py" / "a.py").write_text("pass\n")
+        (tmp_path / "notes.txt").write_text("pass\n")
+        found = Scan(parsers=[FakeParser()]).discover(tmp_path)
+        assert found == [tmp_path / "pkg.py" / "a.py"]
+
+    def test_a_listing_that_fails_gives_no_entry(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        (tmp_path / "a.py").write_text("pass\n")
+
+        def failing(directory: Path):
+            raise OSError("cannot list")
+
+        monkeypatch.setattr(os, "scandir", failing)
+        assert Scan(parsers=[FakeParser()]).discover(tmp_path) == []
+
+    def test_the_result_is_in_the_order_of_the_paths(self, tmp_path: Path) -> None:
+        """A path sorts by its parts, so `a/x.py` comes before `a-b.py`."""
+        for name in ("a-b.py", "a/x.py", "a.py", "B.py", "a/y/z.py"):
+            (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / name).write_text("pass\n")
+        found = Scan(parsers=[FakeParser()]).discover(tmp_path)
+        assert found == sorted(found)
+        assert [p.relative_to(tmp_path).as_posix() for p in found] == [
+            "B.py",
+            "a/x.py",
+            "a/y/z.py",
+            "a-b.py",
+            "a.py",
+        ]
+
+    def test_no_descriptor_stays_open_for_each_level(self, tmp_path: Path) -> None:
+        """A tree of 1,100 levels walks with the descriptors of one level."""
+        # One path of that depth is longer than the system allows, so
+        # build the tree by relative steps.
+        here = os.getcwd()
+        os.chdir(tmp_path)
+        try:
+            for _ in range(1100):
+                os.mkdir("d")
+                os.chdir("d")
+            Path("a.py").write_text("pass\n")
+        finally:
+            os.chdir(here)
+        found = Scan(parsers=[FakeParser()]).discover(tmp_path)
+        assert [p.name for p in found] == ["a.py"]
+        assert len(found[0].parts) == len(tmp_path.parts) + 1101
+
+
+class TestADirectoryThatBecomesALinkDuringTheWalk:
+    """Verify the walk asks the path, not the listing, whether it enters a link."""
+
+    def test_no_name_from_outside_joins_the_result(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        tree = tmp_path / "tree"
+        (tree / "sub").mkdir(parents=True)
+        (tree / "sub" / "inner.py").write_text("pass\n")
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        (outside / "secret.py").write_text("pass\n")
+        enters = Scan._enters
+
+        def swapped(scan: Scan, directory: Path) -> bool:
+            if directory == tree / "sub":
+                (tree / "sub").rename(tmp_path / "kept")
+                (tree / "sub").symlink_to(outside, target_is_directory=True)
+            return enters(scan, directory)
+
+        monkeypatch.setattr(Scan, "_enters", swapped)
+        assert Scan(parsers=[FakeParser()]).discover(tree) == []
+
+
+class TestTheJudgedPathOfAWindowsPlatform:
+    """Verify a drive or a share is no segment, and a fold that changes the length."""
+
+    @pytest.fixture()
+    def windows(self, monkeypatch):
+        import ntpath
+        from pathlib import PureWindowsPath
+        from types import SimpleNamespace
+
+        from ish.application import scan as module
+
+        monkeypatch.setattr(module, "Path", PureWindowsPath)
+        monkeypatch.setattr(module, "os", SimpleNamespace(path=ntpath))
+        return PureWindowsPath
+
+    def test_a_share_is_no_segment(self, windows) -> None:
+        scan = Scan(parsers=[FakeParser()], ignored_dirs=["build"])
+        assert scan.accepts(windows("//server/build/proj/a.py"))
+        assert scan.accepts(windows("//build/share/proj/a.py"))
+        assert not scan.accepts(windows("//server/share/build/a.py"))
+
+    def test_a_drive_is_no_name(self, windows) -> None:
+        scan = Scan(parsers=[FakeParser()], ignored_dirs=["C:", "build"])
+        assert scan.accepts(windows("C:/proj/a.py"))
+        assert not scan.accepts(windows("C:/proj/build/a.py"))
+
+    def test_the_root_as_a_name_is_kept(self, windows) -> None:
+        scan = Scan(parsers=[FakeParser()], ignored_dirs=["/"], anchor=windows("C:/x"))
+        assert not scan.accepts(windows("C:/x/a.py"))
+
+    def test_a_fold_that_changes_the_length_cuts_nowhere_wrong(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        from types import SimpleNamespace
+
+        from ish.application import scan as module
+
+        monkeypatch.setattr(
+            module,
+            "os",
+            SimpleNamespace(path=SimpleNamespace(normcase=lambda text: text.lower())),
+        )
+        anchor = tmp_path / "\u0130"
+        scan = Scan(parsers=[FakeParser()], anchor=anchor)
+        assert scan._judged(anchor / "src" / "a.py") == "/src/a.py"
+        assert scan._judged(anchor) == "/."
+        outside = tmp_path / "\u0130x" / "a.py"
+        assert scan._judged(outside) == outside.as_posix()
+
+
+class TestTheJudgedPath:
+    """Verify the text that an exclude pattern and an ignored name see."""
+
+    def test_a_path_inside_the_anchor_is_written_from_it(self, tmp_path: Path) -> None:
+        scan = Scan(parsers=[FakeParser()], anchor=tmp_path)
+        assert scan._judged(tmp_path / "src" / "a.py") == "/src/a.py"
+
+    def test_the_anchor_itself_is_the_top(self, tmp_path: Path) -> None:
+        assert Scan(parsers=[FakeParser()], anchor=tmp_path)._judged(tmp_path) == "/."
+
+    def test_a_path_outside_the_anchor_is_judged_whole(self, tmp_path: Path) -> None:
+        anchor = tmp_path / "work"
+        scan = Scan(parsers=[FakeParser()], anchor=anchor)
+        other = tmp_path / "other" / "a.py"
+        assert scan._judged(other) == other.as_posix()
+
+    def test_a_sibling_whose_name_begins_alike_is_outside(self, tmp_path: Path) -> None:
+        anchor = tmp_path / "work"
+        scan = Scan(parsers=[FakeParser()], anchor=anchor)
+        sibling = tmp_path / "work2" / "a.py"
+        assert scan._judged(sibling) == sibling.as_posix()
+
+    def test_without_an_anchor_the_whole_path_is_judged(self, tmp_path: Path) -> None:
+        scan = Scan(parsers=[FakeParser()])
+        assert scan._judged(tmp_path / "a.py") == (tmp_path / "a.py").as_posix()
+
+    def test_the_root_of_a_checkout_is_the_top(self) -> None:
+        scan = Scan(parsers=[FakeParser()], anchor=Path(Path.cwd().anchor))
+        top = Path(Path.cwd().anchor) / "src" / "a.py"
+        assert scan._judged(top) == "/src/a.py"
+
+    def test_a_platform_that_folds_case_finds_the_anchor(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        from types import SimpleNamespace
+
+        from ish.application import scan as module
+
+        folding = SimpleNamespace(
+            path=SimpleNamespace(normcase=lambda text: text.lower()),
+            access=os.access,
+            X_OK=os.X_OK,
+        )
+        monkeypatch.setattr(module, "os", folding)
+        scan = Scan(parsers=[FakeParser()], anchor=tmp_path / "Work")
+        written = (tmp_path / "WORK" / "Src" / "a.py").as_posix()
+        assert scan._judged(Path(written)) == "/Src/a.py"
+        assert scan._judged(tmp_path / "work") == "/."
+
+    def test_an_ignored_name_matches_one_segment(self, tmp_path: Path) -> None:
+        scan = Scan(parsers=[FakeParser()], ignored_dirs=["build"], anchor=tmp_path)
+        assert not scan.accepts(tmp_path / "x" / "build" / "a.py")
+        assert scan.accepts(tmp_path / "x" / "builder" / "a.py")
+        assert scan.accepts(tmp_path / "x" / "build.py")
+
+    def test_a_name_above_the_anchor_is_not_seen(self, tmp_path: Path) -> None:
+        anchor = tmp_path / "build" / "checkout"
+        scan = Scan(parsers=[FakeParser()], ignored_dirs=["build"], anchor=anchor)
+        assert scan.accepts(anchor / "a.py")
+
+    def test_the_root_as_a_name_stops_every_absolute_path(self, tmp_path: Path) -> None:
+        """The first part of an absolute path is its root, and no walk reaches it."""
+        scan = Scan(parsers=[FakeParser()], ignored_dirs=["/"], anchor=tmp_path)
+        assert not scan.accepts(tmp_path / "a.py")
+        plain = Scan(parsers=[FakeParser()], ignored_dirs=["/"])
+        assert not plain.accepts(tmp_path / "a.py")
+        assert plain.accepts(Path("a.py"))
+
+    def test_an_empty_name_and_a_dot_stop_nothing(self, tmp_path: Path) -> None:
+        scan = Scan(
+            parsers=[FakeParser()], ignored_dirs=["", ".", "x"], anchor=tmp_path
+        )
+        assert scan.accepts(tmp_path / "a.py")
+        assert scan.accepts(tmp_path / "src" / "a.py")
+        assert not scan.accepts(tmp_path / "x" / "a.py")
+        assert scan.accepts(Path("a.py"))
+
+
+class TestAnIgnoredFileStaysOutWithoutUnignore:
+    """Verify the version control system alone rejects a file when nothing unignores."""
+
+    def test_it_is_rejected(self, tmp_path: Path) -> None:
+        scan = Scan(
+            parsers=[FakeParser()],
+            root=tmp_path,
+            ignored_by=lambda path: path.name == "gen.py",
+        )
+        assert not scan.accepts(tmp_path / "gen.py")
+        assert scan.accepts(tmp_path / "app.py")
+
+    def test_unignore_still_lets_it_in(self, tmp_path: Path) -> None:
+        scan = Scan(
+            parsers=[FakeParser()],
+            root=tmp_path,
+            ignored_by=lambda path: path.name == "gen.py",
+            unignore=["gen"],
+        )
+        assert scan.accepts(tmp_path / "gen.py")
+
+
+class TestADirectoryThatHoldsNoVisibleFile:
+    """Verify the walk skips a directory whose every file is ignored."""
+
+    @pytest.fixture()
+    def tree(self, tmp_path: Path) -> Path:
+        (tmp_path / "app.py").write_text("pass\n")
+        (tmp_path / "src").mkdir()
+        (tmp_path / "src" / "a.py").write_text("pass\n")
+        (tmp_path / "build" / "out").mkdir(parents=True)
+        (tmp_path / "build" / "gen.py").write_text("pass\n")
+        (tmp_path / "build" / "out" / "deep.py").write_text("pass\n")
+        return tmp_path
+
+    @staticmethod
+    def _ignores(path: Path) -> bool:
+        return "build" in path.parts
+
+    @staticmethod
+    def _empty(directory: Path) -> bool:
+        return directory.name == "build"
+
+    def _listed(self, tree: Path, monkeypatch, **kwargs) -> tuple[list[str], list[str]]:
+        listed: list[str] = []
+        original = os.scandir
+
+        def watched(directory: Path):
+            listed.append(directory.name)
+            return original(directory)
+
+        monkeypatch.setattr(os, "scandir", watched)
+        scan = Scan(
+            parsers=[FakeParser()],
+            root=tree,
+            anchor=tree,
+            ignored_by=self._ignores,
+            empty_dir=self._empty,
+            **kwargs,
+        )
+        found = scan.discover(tree)
+        return listed, [p.relative_to(tree).as_posix() for p in found]
+
+    def test_it_is_not_listed(self, tree: Path, monkeypatch) -> None:
+        listed, found = self._listed(tree, monkeypatch)
+        assert "build" not in listed
+        assert found == ["app.py", "src/a.py"]
+
+    def test_the_skip_is_said_at_debug(self, tree: Path, caplog) -> None:
+        scan = Scan(
+            parsers=[FakeParser()],
+            root=tree,
+            ignored_by=self._ignores,
+            empty_dir=self._empty,
+        )
+        with caplog.at_level("DEBUG", logger="ish.application.scan"):
+            scan.discover(tree)
+        assert any("Skip directory" in r.getMessage() for r in caplog.records)
+
+    def test_unignore_keeps_the_walk_inside_it(self, tree: Path, monkeypatch) -> None:
+        listed, found = self._listed(tree, monkeypatch, unignore=[r"build/out/"])
+        assert "out" in listed
+        assert found == ["app.py", "build/out/deep.py", "src/a.py"]
+
+    def test_a_grepable_entry_keeps_the_walk_inside_it(
+        self, tree: Path, monkeypatch, caplog
+    ) -> None:
+        """An ignored name below it hides a grepable path, and the walk says so."""
+        (tree / "build" / "docs").mkdir()
+        with caplog.at_level("WARNING", logger="ish.application.scan"):
+            listed, found = self._listed(
+                tree,
+                monkeypatch,
+                grepable=[r"(?:^|/)build/docs(?:/|$)"],
+                ignored_dirs=["docs"],
+            )
+        assert "build" in listed
+        assert found == ["app.py", "src/a.py"]
+        warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+        assert len(warnings) == 1
+        assert "'ignore'" in warnings[0] and "'docs'" in warnings[0]

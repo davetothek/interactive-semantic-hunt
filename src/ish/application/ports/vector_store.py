@@ -165,8 +165,12 @@ class VectorReader(Protocol):
 class VectorStore(VectorReader, Protocol):
     """Contract for a store a refresh may also write to."""
 
-    def file_stamps(self) -> Mapping[Path, FileStamp]:
-        """Return the stamp held for every indexed file."""
+    def file_stamps(self) -> Mapping[str, FileStamp]:
+        """Return the stamp held for every indexed file, by the text of its path.
+
+        Give the text, not a ``Path``, so a store of many files builds no
+        object for a file that the caller never asks about.
+        """
         ...
 
     def missing_vectors(self, hashes: Collection[str]) -> set[str]:

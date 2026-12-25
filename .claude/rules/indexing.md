@@ -106,9 +106,15 @@ paths:
   file whose name UTF-8 cannot hold, names it at INFO, and warns with the
   count. A scan and an index in memory hold any name, so they read the
   file.
-- The walk of a tree is a loop, not a call for each level. It asks
-  `os.path` what an entry is, because `Path.is_dir()` raises for an entry
-  of a closed directory on Python 3.12 and 3.13.
+- The walk of a tree is a loop, not a call for each level. It lists a
+  directory with `os.scandir()`, closes the listing at once, and takes the
+  type of an entry from it. A directory that nobody may search has no
+  entry, because a stat of its entries fails. It builds a `Path` only for
+  a directory it may enter and for a file that a parser may claim.
+- The walk skips a directory that git shows no file in, through the
+  `empty_dir` function of `Scan`. It never does so with `unignore` or
+  `grepable` set, because the first needs the ignored files and the
+  second needs each directory that an ignored name could hide.
 - Vectors are keyed by `(content_hash, model_id)`, not by path.
 - The store records the chunking stamp its files were read under.
   `bootstrap.chunking_stamp()` composes it from `CHUNKING_VERSION` and the

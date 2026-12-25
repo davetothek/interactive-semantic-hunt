@@ -81,7 +81,7 @@ class TestIndexMaintenance:
         self, store: PurePythonVectorStore
     ) -> None:
         store.set_file(Path("a.py"), STAMP, [(make_chunk("f"), "h1")])
-        assert store.file_stamps() == {Path("a.py"): STAMP}
+        assert store.file_stamps() == {str(Path("a.py")): STAMP}
         assert [c.symbol for c in store.chunks()] == ["f"]
 
     def test_set_file_replaces_previous_chunks(
@@ -310,7 +310,7 @@ class TestForgetStamps:
 
         store.set_file(Path("a.py"), STAMP, [(make_chunk("f", "a.py"), "h")])
         store.forget_stamps([Path("a.py"), Path("gone.py")])
-        assert store.file_stamps() == {Path("a.py"): STALE}
+        assert store.file_stamps() == {str(Path("a.py")): STALE}
         assert [c.symbol for c in store.chunks()] == ["f"]
 
     def test_nothing_to_forget_writes_nothing(self, store) -> None:

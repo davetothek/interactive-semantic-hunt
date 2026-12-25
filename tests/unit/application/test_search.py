@@ -174,7 +174,7 @@ class TestIncrementalBehavior:
         build(embedder, store).build_index(project)
 
         assert embedder.texts_embedded == before
-        assert set(store.file_stamps()) == {project / "b.py"}
+        assert set(map(Path, store.file_stamps())) == {project / "b.py"}
 
     def test_reindex_rebuilds_without_re_embedding(
         self, embedder: CountingEmbedder, project: Path

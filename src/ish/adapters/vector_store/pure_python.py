@@ -67,9 +67,9 @@ class PurePythonVectorStore:
     # Index maintenance
     # ------------------------------------------------------------------
 
-    def file_stamps(self) -> Mapping[Path, FileStamp]:
-        """Return the stamp held for every indexed file."""
-        return dict(self._stamps)
+    def file_stamps(self) -> Mapping[str, FileStamp]:
+        """Return the stamp held for every indexed file, by the text of its path."""
+        return {str(path): stamp for path, stamp in self._stamps.items()}
 
     def missing_vectors(self, hashes: Collection[str]) -> set[str]:
         """Return the subset of *hashes* that has no stored vector."""

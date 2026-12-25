@@ -228,3 +228,170 @@ class TestScanningASubdirectory:
         """The whole point: the scan must not report everything ignored."""
         visible = GitVisibleFiles(nested)
         assert visible.ignores(nested / "real.py") is False
+
+
+class TestAFolderThatHoldsNoVisibleFile:
+    """Verify ``empty`` says what ``ignores`` says for every file below a folder."""
+
+    def test_an_ignored_folder_is_empty(self, repo: Path) -> None:
+        assert GitVisibleFiles(repo).empty(repo / "build") is True
+
+    def test_a_folder_below_an_ignored_one_is_empty(self, repo: Path) -> None:
+        (repo / "build" / "out").mkdir()
+        (repo / "build" / "out" / "x.py").write_text("pass\n")
+        assert GitVisibleFiles(repo).empty(repo / "build" / "out") is True
+
+    def test_a_folder_with_a_tracked_file_is_not_empty(self, repo: Path) -> None:
+        (repo / "src").mkdir()
+        (repo / "src" / "a.py").write_text("pass\n")
+        git(repo, "add", "src/a.py")
+        assert GitVisibleFiles(repo).empty(repo / "src") is False
+
+    def test_a_folder_with_a_new_file_is_not_empty(self, repo: Path) -> None:
+        (repo / "fresh").mkdir()
+        (repo / "fresh" / "a.py").write_text("pass\n")
+        assert GitVisibleFiles(repo).empty(repo / "fresh") is False
+
+    def test_a_folder_above_a_visible_file_is_not_empty(self, repo: Path) -> None:
+        (repo / "a" / "b").mkdir(parents=True)
+        (repo / "a" / "b" / "c.py").write_text("pass\n")
+        assert GitVisibleFiles(repo).empty(repo / "a") is False
+        assert GitVisibleFiles(repo).empty(repo / "a" / "b") is False
+
+    def test_a_folder_that_holds_no_file_is_empty(self, repo: Path) -> None:
+        (repo / "void").mkdir()
+        assert GitVisibleFiles(repo).empty(repo / "void") is True
+
+    def test_a_nested_repository_is_empty(self, repo: Path) -> None:
+        """git lists the folder of a nested repository, and none of its files."""
+        nested = repo / "nested"
+        nested.mkdir()
+        git(nested, "init", "-q")
+        (nested / "a.py").write_text("pass\n")
+        visible = GitVisibleFiles(repo)
+        assert visible.empty(nested) is True
+        assert visible.ignores(nested / "a.py") is True
+
+    def test_the_answer_matches_the_answer_for_each_file(self, repo: Path) -> None:
+        (repo / "src" / "deep").mkdir(parents=True)
+        (repo / "src" / "deep" / "a.py").write_text("pass\n")
+        (repo / "build" / "x").mkdir()
+        (repo / "build" / "x" / "b.py").write_text("pass\n")
+        visible = GitVisibleFiles(repo)
+        for folder in (repo / "src", repo / "src" / "deep", repo / "build" / "x"):
+            files = [p for p in folder.rglob("*") if p.is_file()]
+            assert visible.empty(folder) == all(visible.ignores(p) for p in files)
+
+    def test_a_folder_outside_the_repository_is_not_empty(
+        self, repo: Path, tmp_path_factory
+    ) -> None:
+        elsewhere = tmp_path_factory.mktemp("elsewhere")
+        assert GitVisibleFiles(repo).empty(elsewhere) is False
+
+    def test_a_sibling_whose_name_begins_alike_is_outside(self, repo: Path) -> None:
+        sibling = repo.with_name(repo.name + "2")
+        sibling.mkdir()
+        assert GitVisibleFiles(repo).empty(sibling) is False
+
+    def test_the_top_of_the_repository_is_inside(self, repo: Path) -> None:
+        assert GitVisibleFiles(repo).empty(repo) is False
+
+    def test_a_tree_reached_through_a_link_is_outside(
+        self, repo: Path, tmp_path_factory
+    ) -> None:
+        """The files git lists are real paths, so a path through a link is no one's."""
+        link = tmp_path_factory.mktemp("links") / "view"
+        link.symlink_to(repo, target_is_directory=True)
+        assert GitVisibleFiles(link).empty(link / "build") is False
+
+    def test_a_plain_directory_is_not_empty(self, tmp_path: Path) -> None:
+        assert GitVisibleFiles(tmp_path).empty(tmp_path / "x") is False
+
+    def test_without_git_no_folder_is_empty(self, repo: Path, monkeypatch) -> None:
+        def unavailable(*args, **kwargs):
+            raise FileNotFoundError("git")
+
+        monkeypatch.setattr(subprocess, "run", unavailable)
+        assert GitVisibleFiles(repo).empty(repo / "build") is False
+
+    def test_the_repository_is_read_once(self, repo: Path, monkeypatch) -> None:
+        calls: list[object] = []
+        original = subprocess.run
+
+        def counting(*args, **kwargs):
+            calls.append(args)
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(subprocess, "run", counting)
+        visible = GitVisibleFiles(repo, checkout=repo)
+        visible.empty(repo / "build")
+        visible.ignores(repo / "build" / "gen.py")
+        visible.empty(repo / "build")
+        assert len(calls) == 1
+
+
+class TestTheWalkOfARepositoryWithAnIgnoredFolder:
+    """Verify the walk skips a folder that git ignores, and reports what it must.
+
+    A repository that ignores a large build folder was walked to its
+    last file, only to drop each file. The walk now skips the folder
+    when git shows nothing in it. It must still reach the folder when
+    ``unignore`` names a path in it, and when a grepable entry could be
+    hidden by an ignored name below it.
+    """
+
+    @pytest.fixture()
+    def tree(self, repo: Path) -> Path:
+        (repo / "build" / "out").mkdir()
+        (repo / "build" / "out" / "gen.py").write_text("x = 1\n")
+        (repo / "build" / "docs").mkdir()
+        (repo / "build" / "docs" / "d.py").write_text("x = 1\n")
+        return repo
+
+    @staticmethod
+    def _scan(tree: Path, **options):
+        from dataclasses import replace
+
+        from ish import bootstrap
+        from ish.settings import Settings
+
+        settings = replace(Settings(), **options)
+        return bootstrap.build_scan(settings, tree, identity=(tree / ".git", tree))
+
+    @staticmethod
+    def _listed(scan, tree: Path, monkeypatch) -> list[str]:
+        listed: list[str] = []
+        original = os.scandir
+
+        def watched(directory: Path):
+            listed.append(Path(directory).name)
+            return original(directory)
+
+        monkeypatch.setattr(os, "scandir", watched)
+        scan.discover(tree)
+        return listed
+
+    def test_the_folder_is_not_listed(self, tree: Path, monkeypatch) -> None:
+        listed = self._listed(self._scan(tree), tree, monkeypatch)
+        assert "build" not in listed
+
+    def test_the_files_are_those_of_a_walk_that_enters_it(self, tree: Path) -> None:
+        found = self._scan(tree).discover(tree)
+        assert found == [tree / "app.py"]
+
+    def test_unignore_finds_a_file_in_it(self, tree: Path, monkeypatch) -> None:
+        scan = self._scan(tree, unignore=["build/out/"])
+        assert scan.discover(tree) == [tree / "app.py", tree / "build/out/gen.py"]
+
+    def test_a_grepable_path_below_it_is_still_reported(
+        self, tree: Path, caplog
+    ) -> None:
+        scan = self._scan(
+            tree, grepable=[r"(?:^|/)build/docs(?:/|$)"], ignore=["docs", ".git"]
+        )
+        with caplog.at_level("WARNING", logger="ish.application.scan"):
+            found = scan.discover(tree)
+        assert found == [tree / "app.py"]
+        warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+        assert len(warnings) == 1
+        assert "'docs'" in warnings[0]

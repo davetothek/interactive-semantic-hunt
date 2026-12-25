@@ -841,6 +841,9 @@ class TestGitAwareness:
             def ignores(self, path: Path) -> bool:
                 return False
 
+            def empty(self, directory: Path) -> bool:
+                return False
+
         monkeypatch.setattr(git, "GitVisibleFiles", Recording)
         bootstrap.build_scan(
             Settings(), tmp_path, identity=(tmp_path / ".git", tmp_path)

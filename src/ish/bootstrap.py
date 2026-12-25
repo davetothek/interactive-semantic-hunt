@@ -1064,19 +1064,25 @@ def repository_identity(root: Path) -> RepositoryCheckout:
     return found.common_dir, found.checkout
 
 
-def build_ignored_by(settings: Settings, root: Path, checkout: Path | None = None):
-    """Return the predicate that skips files a repository ignores.
+def build_visible(settings: Settings, root: Path, checkout: Path | None = None):
+    """Return the filter that knows which files a repository shows.
 
     *checkout* is the top of the checkout *root* sits in, when the
     caller has already asked git for it. The filter then asks git only
-    for the files it shows.
+    for the files it shows. Return None when the ``git`` option is off.
     """
     if not settings.git:
         return None
 
     from ish.adapters.vcs.git import GitVisibleFiles
 
-    return GitVisibleFiles(root, checkout=checkout).ignores
+    return GitVisibleFiles(root, checkout=checkout)
+
+
+def build_ignored_by(settings: Settings, root: Path, checkout: Path | None = None):
+    """Return the predicate that skips files a repository ignores."""
+    visible = build_visible(settings, root, checkout)
+    return None if visible is None else visible.ignores
 
 
 def build_scan(
@@ -1112,12 +1118,14 @@ def build_scan(
     elif identity is None:
         identity = repository_identity(root)
     _repository, checkout = identity
+    visible = None if mount else build_visible(settings, root, checkout)
     return Scan(
         parsers=build_parsers(settings, files=includes),
         ignored_dirs=settings.ignore,
         include=settings.include,
         exclude=settings.exclude,
-        ignored_by=None if mount else build_ignored_by(settings, root, checkout),
+        ignored_by=None if visible is None else visible.ignores,
+        empty_dir=None if visible is None else visible.empty,
         unignore=settings.unignore,
         grepable=[entry.path for entry in parse_grepable(settings.grepable)],
         root=root if mount else include_root(root, settings.include) or root,

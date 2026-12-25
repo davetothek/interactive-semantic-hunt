@@ -314,17 +314,17 @@ class TestAnIndexRunEntersNoLinkThatComesWhileItRuns:
     def test_a_link_that_the_walk_lists(
         self, world: World, monkeypatch: pytest.MonkeyPatch, gate: bool
     ) -> None:
-        iterdir = Path.iterdir
+        scandir = os.scandir
 
-        def listed(directory: Path) -> Iterator[Path]:
-            if directory != world.tree / "sub" or directory.is_symlink():
-                return iterdir(directory)
+        def listed(directory: Path):
+            if Path(directory) != world.tree / "sub" or Path(directory).is_symlink():
+                return scandir(directory)
             world.swap("sub")
-            found = list(iterdir(directory))
-            assert world.tree / "sub/secret.md" in found
-            return iter(found)
+            with scandir(directory) as found:
+                assert "secret.md" in [entry.name for entry in found]
+            return scandir(directory)
 
-        monkeypatch.setattr(Path, "iterdir", listed)
+        monkeypatch.setattr(os, "scandir", listed)
         with session(world, gate=gate) as ish:
             ish.index()
         world.restore("sub")

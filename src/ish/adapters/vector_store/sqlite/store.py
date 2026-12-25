@@ -765,14 +765,14 @@ class SqliteVectorStore:
     # Index maintenance
     # ------------------------------------------------------------------
 
-    def file_stamps(self) -> Mapping[Path, FileStamp]:
-        """Return the stamp held for every indexed file."""
+    def file_stamps(self) -> Mapping[str, FileStamp]:
+        """Return the stamp held for every indexed file, by the text of its path."""
         with self._lock:
             rows = self._db.execute(
                 "SELECT path, mtime_ns, size, version FROM files"
             ).fetchall()
         return {
-            Path(path): FileStamp(mtime_ns, size, version or "")
+            path: FileStamp(mtime_ns, size, version or "")
             for path, mtime_ns, size, version in rows
         }
 

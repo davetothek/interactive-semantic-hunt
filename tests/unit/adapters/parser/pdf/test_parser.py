@@ -141,10 +141,10 @@ class TestAMissingExtraSkipsThePdfFiles:
         )
         stats = index.refresh(tmp_path)
         assert stats.files_parsed == 1
-        assert set(store.file_stamps()) == {tmp_path / "notes.md"}
+        assert set(map(Path, store.file_stamps())) == {tmp_path / "notes.md"}
         # The next refresh asks again, as for a file nobody could read.
         assert index.refresh(tmp_path).files_seen == 2
-        assert set(store.file_stamps()) == {tmp_path / "notes.md"}
+        assert set(map(Path, store.file_stamps())) == {tmp_path / "notes.md"}
 
 
 class TestAnAnswerNeverConverts:

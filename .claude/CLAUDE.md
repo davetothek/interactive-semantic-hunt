@@ -1321,6 +1321,30 @@ Profiled against a real 7,834-chunk index across three federated indexes:
   under 0.1 ms. The scan also tested each open quote and group for each
   character, so 200 KB of nested `$(` took 30.2 s for the process. With a
   running count of the open groups: 89.4 ms, median of 3.
+- A refresh that finds no change built `Path` objects for each file of a
+  walk. Four trees, a fake embedder, a refresh in a new scan, median of 9
+  runs. This repository, 597 files: 56.2 ms against 49.9. A tree outside
+  git, 17,440 files: 412 ms against 245. A tree of 13,320 tracked files in
+  git: 1,108 ms against 788. A git tree of 4,360 files, most of them in an
+  ignored folder: 194 ms against 56. The five changes, each alone, in the
+  time to find the files (discover). The ignored name tested on the text
+  and the path judged once: 182 to 131 ms on the ignored tree and 952 to
+  768 ms on the tracked tree. An ignored file rejected before its relative
+  path is built: 182 to 145 ms on the ignored tree, with no change on the
+  others. A listing by `os.scandir` with the type of the entry, and the
+  link test on the path as the walk enters it: 266 to 178 ms outside git,
+  967 to 878 ms on the tracked tree, 183 to 158 ms on the ignored tree,
+  and no gain on this repository (46 to 50 ms). File stamps given as text:
+  54 to 13 ms on 17,440 files, and 2.6 to 0.6 ms for this repository. A
+  directory with no visible file skipped: 182 to 59 ms on the ignored tree,
+  with no change on the others. The list of files, the stale files, the
+  removed files, and each warning are the same as before on all three
+  trees, with `unignore`, `grepable`, `include`, `exclude`, `sources`,
+  links, a nested repository, a directory of mode 444, and a name that is
+  not UTF-8. A file that vanishes during the walk, or a path that is too
+  long for the system, is now listed and gives one "Cannot stat" warning
+  where it gave none. The walk of 1,100 nested directories still works,
+  with one open listing at a time.
 
 ### Interfaces
 
