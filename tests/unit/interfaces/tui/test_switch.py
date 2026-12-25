@@ -21,6 +21,7 @@ from ish.interfaces import refresher
 from ish.interfaces.places import (
     NO_SERVER,
     NO_TREE,
+    ONE_PLACE,
     Carried,
     Opened,
     Place,
@@ -31,7 +32,7 @@ from ish.interfaces.places import (
     remember,
 )
 from ish.interfaces.python.session import Reach
-from ish.interfaces.tui.chat import ONE_PLACE, WAIT, ChatApp
+from ish.interfaces.tui.chat import WAIT, ChatApp
 from ish.interfaces.tui.frame import StatusLine
 from ish.interfaces.tui.screens import ConfirmScreen, PlacesScreen
 from tests.unit.interfaces.tui.fakes import Session, _until, ask, lines, replies

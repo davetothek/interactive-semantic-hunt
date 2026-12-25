@@ -11,7 +11,6 @@ import shlex
 import shutil
 import sys
 from collections.abc import Callable, Sequence
-from contextlib import AbstractContextManager, nullcontext
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -35,10 +34,10 @@ from ish.interfaces.format import (
     source_list,
 )
 from ish.interfaces.log import resolve_color, setup_logging
+from ish.interfaces.places import Opened, Refresh
 from ish.interfaces.plain import plain, plain_line
 from ish.interfaces.python.api import Ish
 from ish.interfaces.python.session import Session
-from ish.interfaces.refresher import Refresher
 from ish.interfaces.threads import cap_blas_threads
 from ish.settings import CONFIG_OPTION, Settings
 
@@ -592,7 +591,8 @@ def _run_chat(args: CliArgs, question: str = "", session: "Ish | None" = None) -
 
     The window asks *question* when it opens. The picker passes the query
     of a search that way. With *session*, the chat reads that open session
-    in place of a new one, and the caller closes it.
+    in place of a new one. The person can go on in another tree or on the
+    server.
 
     Start at once on what the index holds, and refresh the index on a
     thread, as the picker does. After an upgrade that reads every file
@@ -600,48 +600,42 @@ def _run_chat(args: CliArgs, question: str = "", session: "Ish | None" = None) -
     Return 1 for a tree with no index, and build none. Return 3 when
     only the sources beside such a tree answer.
     """
-    from ish.interfaces.cli import chat
+    from ish.interfaces.cli import chat, opening
 
     cap_blas_threads()
-    settings = chat.for_chat(args.settings)
+    settings, narrowing = opening.for_chat_of_a_tree(args.settings)
     terminal = chat.on_a_terminal()
-    # A type, a label, or a path of the settings would filter every search
-    # of the session, and no command of the chat could clear it. They
-    # start as filters of the chat instead, which its commands change and
-    # its prompt or window names.
-    narrowing = {
-        "type": list(settings.type),
-        "label": list(settings.label),
-        "under": settings.under,
-    }
-    settings = replace(settings, type=(), label=(), under="")
-    opened: AbstractContextManager[Ish]
+    config = args.overrides.get(CONFIG_OPTION)
     if session is not None:
         # The filters of the picker end here, and the chat takes its own.
         session.settings = settings
-        opened = nullcontext(session)
     else:
-        opened = Ish(args.path, settings=settings)
-    with opened as ish:
-        state = _reached(ish)
+        session = Ish(args.path, settings=settings)
+    shown = Opened(session, narrowing)
+    places = opening.places(shown, args.settings, args.overrides, chat=True)
+    try:
+        state = _reached(session)
         if state == 1:
             return 1
+        if state == 0:
+            shown.refresh = Refresh(session)
         ended = chat.run(
-            ish,
+            session,
             args.settings,
             full=args.full,
             terminal=terminal,
             narrowing=narrowing,
             go_on=args.continue_chat,
-            follow_up=continue_line(
-                path=args.path, config=args.overrides.get(CONFIG_OPTION)
-            ),
+            follow_up=continue_line(path=args.path, config=config),
             tree=args.path,
-            config=args.overrides.get(CONFIG_OPTION),
-            refresher=Refresher(ish) if state == 0 else None,
+            config=config,
+            refresher=shown.refresh,
             question=question,
+            places=places,
         )
         return ended or state
+    finally:
+        places.close()
 
 
 def _run_scan(args: CliArgs) -> int:

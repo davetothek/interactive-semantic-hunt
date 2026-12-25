@@ -535,6 +535,15 @@ class TestAPlaceShows:
         old, new = here.tree, Opened(Tree("/new"))
         assert here.arrive(Switch(new)) is old
         assert here.shown is here.tree is new
+        assert places.recent() == ["/new", "/old"]
+
+    def test_a_file_that_a_program_started_on_is_no_tree_to_open(
+        self, tmp_path
+    ) -> None:
+        one = tmp_path / "one.py"
+        one.write_text("x = 1\n")
+        here = held(Tree(str(one)))
+        here.arrive(Switch(Opened(Tree("/new"))))
         assert places.recent() == ["/new"]
 
     def test_a_list_that_cannot_be_written_stops_no_switch(self, monkeypatch) -> None:

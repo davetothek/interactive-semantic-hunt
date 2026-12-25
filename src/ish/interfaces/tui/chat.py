@@ -129,6 +129,7 @@ from ish.interfaces.format import (
 from ish.interfaces.places import (
     NO_SERVER,
     NOTHING,
+    ONE_PLACE,
     Carried,
     Joinable,
     Kept,
@@ -136,6 +137,7 @@ from ish.interfaces.places import (
     Place,
     Places,
     Switch,
+    arrival,
     needs_login,
     of,
     tree_at,
@@ -196,10 +198,8 @@ COMMANDS = (
     "/quit",
 )
 
-# The commands that change the place, and what the chat says where a
-# program has one place alone.
+# The commands that change the place.
 PLACES = ("/tree", "/server")
-ONE_PLACE = "This chat has one place."
 
 # The commands that the list over the question field offers.
 OFFERED = chat_commands(COMMANDS)
@@ -1245,7 +1245,7 @@ class ChatApp(Framed[Switch | None]):
 
     def before_going(self, go: Callable[[], None]) -> None:
         """Run *go*, after a question when the chat holds turns that no store keeps."""
-        if self.session.settings.keep_chats or not self.conversation.chat.turns:
+        if not chat_log.is_unkept(self.session, self.conversation.chat):
             go()
             return
 
@@ -1256,7 +1256,7 @@ class ChatApp(Framed[Switch | None]):
         # The list of the places is still on the screen, and closes first.
         self.call_later(
             self.push_screen,
-            ConfirmScreen("Leave the chat", "This chat is not kept. Leave it?"),
+            ConfirmScreen("Leave the chat", chat_log.LEAVE_UNKEPT),
             answered,
         )
 
@@ -1268,12 +1268,16 @@ class ChatApp(Framed[Switch | None]):
 
     def carry(self, opened: Opened) -> Carried:
         """Return what the next chat gets: the line, the panes, and a notice."""
-        told = f"Reading {opened.place.name}."
-        if chat_log.for_return(self.session, self.conversation.chat) is not None:
-            told += f" The chat of {self.place.name} is kept: ctrl+l lists it there."
+        chat = self.conversation.chat
+        told = arrival(
+            opened.place,
+            self.place,
+            kept=chat_log.for_return(self.session, chat) is not None,
+            list_with="ctrl+l",
+        )
         return replace(
             super().carry(opened),
-            notice=plain_line(told),
+            notice=told,
             side_percent=self.side_percent,
             list_lines=self.list_lines,
             grown=self.grown,

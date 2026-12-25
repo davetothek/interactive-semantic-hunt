@@ -58,6 +58,9 @@ NO_TREE = "No tree is open on this machine. Open one with /tree PATH."
 # The file of the trees opened last, in the state directory.
 FILENAME = "trees.json"
 
+# What /tree and /server say in a chat that a caller started on one place.
+ONE_PLACE = "This chat has one place."
+
 # How many trees the file keeps.
 RECENT_TREES = 8
 
@@ -135,6 +138,18 @@ def of(session: Placed) -> Place:
 def tree_at(path: str) -> Place:
     """Return the tree at *path*, as a person types it."""
     return Place(str(Path(path).expanduser().resolve()))
+
+
+def arrival(place: Place, left: Place, *, kept: bool, list_with: str) -> str:
+    """Return what a chat says first at *place*, once the person left *left*.
+
+    *kept* says that the chat of *left* is kept, and *list_with* names
+    the key or the command that lists it there.
+    """
+    told = f"Reading {place.name}."
+    if kept:
+        told += f" The chat of {left.name} is kept: {list_with} lists it there."
+    return plain_line(told)
 
 
 def why_not(place: Place, exc: BaseException) -> str:
@@ -758,14 +773,19 @@ class Places:
         if switch.opened.place.host is not None:
             self.server = switch.opened
         elif self.tree is not switch.opened:
+            # The tree that the person leaves stays in the list, below the new one.
+            self.remember_tree()
             left, self.tree = self.tree, switch.opened
             self.remember_tree()
         self.shown = switch.opened
         return left
 
     def remember_tree(self) -> None:
-        """Put the open tree first in the trees opened last."""
-        if self.tree is None:
+        """Put the open tree first in the trees opened last.
+
+        A program can start on one file, which is no tree to open again.
+        """
+        if self.tree is None or os.path.isfile(self.tree.place.path):
             return
         try:
             remember(self.tree.place.key)

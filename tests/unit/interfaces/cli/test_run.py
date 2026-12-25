@@ -241,6 +241,42 @@ class TestWhatACommandImports:
         apart = ("ish.interfaces.mcp", "ish.interfaces.daemon", "ish.interfaces.tui")
         assert not [name for name in loaded if name.startswith(apart)]
 
+    def test_the_places_of_a_program_import_no_client_and_no_window(self) -> None:
+        loaded = _loaded("import ish.interfaces.cli.opening")
+        apart = (
+            "ish.interfaces.python.remote",
+            "ish.interfaces.tui",
+            "ish.interfaces.gui",
+            "ish.adapters.chunk_source",
+        )
+        assert not [name for name in loaded if name.startswith(apart)]
+
+    def test_the_chat_of_a_server_loads_no_numpy_before_a_switch(
+        self, tmp_path
+    ) -> None:
+        """A chat that stays on the server never pays for the index of a tree."""
+        done = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import io, os, sys\n"
+                "os.environ['ISH_REMOTE'] = 'http://127.0.0.1:9/mcp'\n"
+                "os.environ['ISH_MCP_TOKEN'] = 'a-token'\n"
+                "from ish.interfaces.cli import run\n"
+                "from ish.interfaces.python.remote import RemoteIsh\n"
+                "RemoteIsh.prepare = lambda self, brief=False: None\n"
+                "sys.stdin = io.StringIO('/tree\\n')\n"
+                "assert run(['remote', 'chat']) == 0\n"
+                "assert 'numpy' not in sys.modules\n"
+                "assert 'textual' not in sys.modules\n",
+            ],
+            capture_output=True,
+            text=True,
+            cwd=tmp_path,
+        )
+        assert done.returncode == 0, done.stderr
+        assert "127.0.0.1:9  Team server" in done.stdout
+
 
 class TestCtrlCStopsQuietly:
     """Ctrl-C during a long walk printed a traceback of 30 lines.

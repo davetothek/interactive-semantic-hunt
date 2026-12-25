@@ -323,6 +323,15 @@ def current(session: Session, chat: Chat) -> StoredChat:
     return kept
 
 
+# What a front end asks before it leaves a chat that no store keeps.
+LEAVE_UNKEPT = "This chat is not kept. Leave it?"
+
+
+def is_unkept(session: Session, chat: Chat) -> bool:
+    """Return True when *chat* has turns that end with it, as ``keep_chats`` is off."""
+    return bool(chat.turns) and not session.settings.keep_chats
+
+
 def for_return(session: Session, chat: Chat) -> StoredChat | None:
     """Return *chat* for a front end that leaves its place and can come back.
 

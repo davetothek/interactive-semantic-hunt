@@ -2,11 +2,13 @@
 
 import logging
 import os
+import threading
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
+from ish.adapters.chat_store import ChatFolder
 from ish.adapters.parser import PARSERS, documents
 from ish.application.answer import SEARCHING, Answer, AnswerPart, AnswerStep, Reason
 from ish.application.files import Files
@@ -17,6 +19,15 @@ from ish.interfaces import chat_log
 from ish.interfaces.cli.chat import HELP, PROMPT, converse, edited
 from ish.interfaces.conversation import EDIT_CANCELLED, NO_PIN
 from ish.interfaces.copies import NO_TEXT, Opening, opening
+from ish.interfaces.places import (
+    NO_SERVER,
+    ONE_PLACE,
+    Carried,
+    Opened,
+    Places,
+    Switch,
+    in_turn,
+)
 from ish.interfaces.plain import plain
 from ish.interfaces.python.api import Reach
 from ish.settings import Settings
@@ -530,6 +541,8 @@ class TestCompletion:
                     "/resume",
                     "/fork",
                     "/export",
+                    "/tree",
+                    "/server",
                     "/help",
                     "/quit",
                 ],
@@ -544,7 +557,7 @@ class TestCompletion:
         from ish.interfaces.cli.chat import complete
 
         choices = []
-        for state in range(20):
+        for state in range(40):
             choice = complete(text, state, line)
             if choice is None:
                 break
@@ -1036,7 +1049,7 @@ class TestTheChatTakesItsSettings:
         assert "](" in capsys.readouterr().out
 
     def test_a_chat_has_a_cache_of_its_own(self) -> None:
-        from ish.interfaces.cli.chat import for_chat
+        from ish.interfaces.cli.opening import for_chat
 
         chosen = for_chat(Settings(prompt_cache="5m", chat_prompt_cache="off"))
         assert chosen.prompt_cache == "off"
@@ -1044,7 +1057,7 @@ class TestTheChatTakesItsSettings:
 
 class TestACompactingChat:
     def test_a_chat_compacts_at_its_own_size(self) -> None:
-        from ish.interfaces.cli.chat import for_chat
+        from ish.interfaces.cli.opening import for_chat
 
         chosen = for_chat(Settings(autocompact=0, chat_autocompact=200_000))
         assert chosen.autocompact == 200_000
@@ -1782,3 +1795,357 @@ class TestControlCharacters:
     def test_the_question_that_a_person_edits(self, capsys) -> None:
         assert edited(lambda prompt: "", "why\x1b[2J?", terminal=False) == ""
         assert capsys.readouterr().err == "Change the question: why[2J?\n"
+
+
+HOST = "ish.example.com:8443"
+SERVER = f"https://me:secret@{HOST}/mcp?token=abc"
+
+
+class Spot(Session):
+    """A session of one place, which keeps its chats, for a chat that moves."""
+
+    def __init__(self, place: str, folder: Path) -> None:
+        super().__init__()
+        self.place = place
+        self.closed = threading.Event()
+        self.store = ChatFolder(folder)
+
+    def chat_store(self) -> ChatFolder:
+        return self.store
+
+    def held(self) -> int:
+        return 1
+
+    def read(self, tool: str, arguments: dict) -> str:
+        return "{}"
+
+    def close(self) -> None:
+        self.closed.set()
+
+
+class Walk:
+    """The line chat on a tree that can go on in another place."""
+
+    def __init__(self, folder: Path, *, remote: str = SERVER) -> None:
+        self.folder = folder
+        self.opened: dict[str, Spot] = {}
+        # What the next place that opens fails with, and whether it has a model.
+        self.failure: BaseException | None = None
+        self.no_model = False
+        for name in ("app", "docs"):
+            (folder / name).mkdir()
+        self.start = self._spot(str(folder / "app"))
+        self.places = Places(
+            Opened(self.start),
+            open_tree=lambda path: self._open(str(path)),
+            open_server=lambda: self._open(remote),
+            remote=remote,
+            known=lambda: ([], []),
+        )
+
+    def _spot(self, place: str) -> Spot:
+        self.opened[place] = Spot(place, self.folder / "chats")
+        return self.opened[place]
+
+    def _open(self, place: str) -> Opened:
+        if self.failure is not None:
+            raise self.failure
+        spot = self._spot(place)
+        spot.no_model = self.no_model
+        return Opened(spot)
+
+    def tree(self, name: str) -> Spot:
+        return self.opened[str(self.folder / name)]
+
+    def run(self, *typed: str | BaseException) -> list[str]:
+        """Chat with *typed*, and return the prompts."""
+        read = _lines(*typed)
+
+        def chat(carried: Carried) -> object:
+            return converse(
+                self.places.shown.session,
+                brief=True,
+                report=lambda ticker, step: None,
+                read_line=read,
+                places=self.places,
+                carried=carried,
+            )
+
+        assert in_turn(self.places, chat) == 0
+        return read.prompts
+
+
+class TestTheLineChatGoesToAnotherPlace:
+    """`/tree` and `/server` go on in the same program, each place with its chat."""
+
+    def test_the_next_question_reads_the_new_tree(self, tmp_path, capsys) -> None:
+        walk = Walk(tmp_path)
+        walk.run("why", f"/tree {tmp_path / 'docs'}", "how")
+        assert [asked[0] for asked in walk.start.asked] == ["why"]
+        assert [asked[0] for asked in walk.tree("docs").asked] == ["how"]
+        told = capsys.readouterr().err
+        assert "opening docs…\n" in told
+        assert "Reading docs. The chat of app is kept: /chats lists it there.\n" in told
+        assert walk.start.closed.wait(10)
+
+    def test_the_server_reads_and_no_line_names_the_user_of_the_url(
+        self, tmp_path, capsys
+    ) -> None:
+        walk = Walk(tmp_path)
+        walk.run("/server", "how")
+        assert [asked[0] for asked in walk.opened[SERVER].asked] == ["how"]
+        shown = capsys.readouterr()
+        assert f"connecting to {HOST}…\nAsk about" in shown.err
+        assert f"Reading {HOST}.\n" in shown.err
+        assert "secret" not in shown.out + shown.err
+        assert "token" not in shown.out + shown.err
+        # The tree stays open for the way back.
+        assert not walk.start.closed.is_set()
+
+    def test_the_way_back_goes_on_with_the_chat_its_filters_and_its_model(
+        self, tmp_path
+    ) -> None:
+        walk = Walk(tmp_path)
+        prompts = walk.run(
+            "why",
+            "/type doc",
+            "/model haiku",
+            "/server",
+            "how",
+            f"/tree {tmp_path / 'app'}",
+            "and then?",
+        )
+        question, _brief, reading = walk.start.asked[-1]
+        assert "Q: why" in question
+        assert reading.model == "haiku"
+        assert list(walk.start.narrowed[-1]["type"]) == ["doc"]
+        assert "doc" in prompts[3]
+        assert "doc" not in prompts[4]
+        # One chat of the tree, not one for each visit.
+        kept = walk.start.store.chats()
+        assert sorted(len(chat.turns) for chat in kept) == [1, 2]
+
+    def test_a_tree_with_no_index_says_so_when_it_opens(self, tmp_path, capsys) -> None:
+        walk = Walk(tmp_path)
+        opened = walk._spot
+
+        def bare(place: str) -> Spot:
+            spot = opened(place)
+            spot.reached = Reach(missing="This tree has no index.")
+            return spot
+
+        walk._spot = bare
+        walk.run(f"/tree {tmp_path / 'docs'}")
+        told = capsys.readouterr().err
+        assert told.count("This tree has no index.") == 1
+
+    def test_tree_alone_lists_the_places_one_on_each_line(
+        self, tmp_path, capsys
+    ) -> None:
+        walk = Walk(tmp_path)
+        walk.run("/tree")
+        lines = capsys.readouterr().out.splitlines()
+        assert lines[0].startswith("app  This machine · ")
+        assert lines[0].endswith(" · open")
+        assert lines[1].startswith(f"{HOST}  Team server")
+        assert len(walk.opened) == 1
+
+    def test_with_no_server_both_commands_say_how_to_set_one(
+        self, tmp_path, capsys
+    ) -> None:
+        walk = Walk(tmp_path, remote="")
+        walk.run("/tree", "/server")
+        shown = capsys.readouterr()
+        assert shown.err.count(NO_SERVER) == 2
+        assert "Team server" not in shown.out
+        assert len(walk.opened) == 1
+
+    def test_a_chat_with_one_place_says_so(self, capsys) -> None:
+        assert _chat(Session(), "/tree", "/server") == 0
+        assert capsys.readouterr().err.count(ONE_PLACE) == 2
+
+    def test_the_open_tree_and_a_folder_that_is_gone_open_nothing(
+        self, tmp_path, capsys
+    ) -> None:
+        walk = Walk(tmp_path)
+        gone = tmp_path / "go\x1b[31mne"
+        walk.run(f"/tree {tmp_path / 'app'}", f"/tree {gone}")
+        told = capsys.readouterr().err
+        assert "Reading app.\n" in told
+        assert f"{tmp_path}/go[31mne is no folder.\n" in told
+        assert len(walk.opened) == 1
+
+
+class TestAPlaceThatDoesNotOpenLeavesTheLineChat:
+    """The chat goes on where it is, whatever the new place does."""
+
+    @pytest.mark.parametrize(
+        ("failure", "told"),
+        [
+            (
+                OSError(f"{SERVER} answered HTTP 500."),
+                f"Cannot open {HOST}: https://{HOST}/mcp answered HTTP 500.",
+            ),
+            (KeyboardInterrupt(), "The chat stays on app."),
+        ],
+    )
+    def test_a_failure_and_ctrl_c_stay(self, tmp_path, capsys, failure, told) -> None:
+        walk = Walk(tmp_path)
+        walk.failure = failure
+        walk.run("why", "/server", "and then?")
+        assert f"{told}\n" in capsys.readouterr().err
+        assert "Q: why" in walk.start.asked[-1][0]
+        assert not walk.start.closed.is_set()
+
+    def test_a_tree_with_no_model_closes_again(self, tmp_path, capsys) -> None:
+        walk = Walk(tmp_path)
+        walk.no_model = True
+        walk.run(f"/tree {tmp_path / 'docs'}", "why")
+        assert "Cannot open docs: No language model is set." in capsys.readouterr().err
+        assert walk.tree("docs").closed.is_set()
+        assert len(walk.start.asked) == 1
+
+
+class TestTheLineChatAsksBeforeItLeavesAnUnkeptChat:
+    @pytest.mark.parametrize(
+        "answer", ["", "n", "yes", EOFError(), KeyboardInterrupt()]
+    )
+    def test_only_y_leaves(self, tmp_path, answer) -> None:
+        walk = Walk(tmp_path)
+        walk.start.settings = Settings(keep_chats=False)
+        prompts = walk.run("why", "/server", answer, "and then?")
+        assert f"{chat_log.LEAVE_UNKEPT} [y/N] " in prompts
+        assert len(walk.start.asked) == 2
+        assert len(walk.opened) == 1
+
+    def test_y_leaves(self, tmp_path) -> None:
+        walk = Walk(tmp_path)
+        walk.start.settings = Settings(keep_chats=False)
+        walk.run("why", "/server", "y", "how")
+        assert [asked[0] for asked in walk.opened[SERVER].asked] == ["how"]
+
+    def test_a_chat_with_no_turn_leaves_at_once(self, tmp_path) -> None:
+        walk = Walk(tmp_path)
+        walk.start.settings = Settings(keep_chats=False)
+        assert chat_log.LEAVE_UNKEPT not in "".join(walk.run("/server"))
+        assert SERVER in walk.opened
+
+
+class TestTheProgramRunsOneChatAfterAnother:
+    """`chat.run` starts the next app, and ends with the code of the last one."""
+
+    @staticmethod
+    def _apps(monkeypatch, walk: Walk, *ends: object) -> list[dict]:
+        """Give each window the next of *ends*, and record what it was given."""
+        from ish.interfaces.cli import chat
+
+        given: list[dict] = []
+        left = list(ends)
+
+        def window(session, **kw) -> object:
+            given.append({"session": session, **kw})
+            kw["saved"].add(f"chat {len(given)}")
+            return left.pop(0)
+
+        monkeypatch.setattr(chat, "in_a_window", window)
+        monkeypatch.setattr("ish.interfaces.cli.main.sys.stderr.isatty", lambda: True)
+        return given
+
+    @staticmethod
+    def _run(walk: Walk, **given) -> int:
+        from ish.interfaces.cli import chat
+
+        return chat.run(
+            walk.start,
+            Settings(color="never"),
+            full=False,
+            terminal=True,
+            tree=walk.folder / "app",
+            follow_up="ish chat --continue",
+            places=walk.places,
+            **given,
+        )
+
+    def test_the_question_of_the_line_goes_to_the_first_window_alone(
+        self, tmp_path, monkeypatch, capsys
+    ) -> None:
+        walk = Walk(tmp_path)
+        docs = walk._spot(str(tmp_path / "docs"))
+        there = walk._spot(SERVER)
+        carried = Carried(text="half a question")
+        monkeypatch.chdir(tmp_path / "app")
+        refresh = object()
+        given = self._apps(
+            monkeypatch,
+            walk,
+            Switch(Opened(there), carried),
+            Switch(Opened(docs, {"type": ["doc"]}, refresh)),
+            130,
+        )
+        assert self._run(walk, question="why", narrowing={"under": "src"}) == 130
+        assert [one["session"] for one in given] == [walk.start, there, docs]
+        assert [one["question"] for one in given] == ["why", "", ""]
+        assert [one["tree"] for one in given] == [
+            tmp_path / "app",
+            None,
+            tmp_path / "docs",
+        ]
+        assert [one["narrowing"] for one in given] == [
+            {"under": "src"},
+            {},
+            {"type": ["doc"]},
+        ]
+        assert given[1]["carried"] == carried
+        assert given[2]["refresher"] is refresh
+        told = capsys.readouterr().err
+        assert "Continue later: ish chat --continue\n" in told
+        assert "Continue later: ish remote chat --continue\n" in told
+        assert "Continue later: ish chat --continue ../docs\n" in told
+        assert "secret" not in told
+
+    def test_a_window_with_one_place_runs_once(self, tmp_path, monkeypatch) -> None:
+        from ish.interfaces.cli import chat
+
+        walk = Walk(tmp_path)
+        given = self._apps(monkeypatch, walk, 0)
+        assert chat.run(walk.start, Settings(), full=False, terminal=True) == 0
+        assert given[0]["places"] is None
+
+    def test_a_place_that_kept_no_turn_names_no_line(
+        self, tmp_path, monkeypatch, capsys
+    ) -> None:
+        from ish.interfaces.cli import chat
+
+        walk = Walk(tmp_path)
+        self._apps(monkeypatch, walk)
+        there = walk._spot(SERVER)
+        ends: list[object] = [Switch(Opened(there)), 0]
+        monkeypatch.setattr(chat, "in_a_window", lambda session, **kw: ends.pop(0))
+        assert self._run(walk) == 0
+        assert "Continue later" not in capsys.readouterr().err
+
+    def test_the_window_hands_its_switch_on(self, monkeypatch, tmp_path) -> None:
+        from ish.interfaces.cli import chat
+
+        walk = Walk(tmp_path)
+        switch = Switch(Opened(walk.start))
+        given: list[dict] = []
+
+        class Window:
+            theme_failure = ""
+            return_code = 0
+
+            def __init__(self, session, **kw) -> None:
+                given.append(kw)
+
+            def run(self) -> object:
+                return switch
+
+        monkeypatch.setattr("ish.interfaces.tui.chat.ChatApp", Window)
+        carried = Carried(text="half")
+        ended = chat.in_a_window(
+            walk.start, brief=False, places=walk.places, carried=carried
+        )
+        assert ended is switch
+        assert given[0]["places"] is walk.places
+        assert given[0]["carried"] is carried

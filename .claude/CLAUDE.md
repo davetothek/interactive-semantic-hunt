@@ -230,6 +230,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/cli/main.py` | The search program: search, ask, pick, list |
 | Interface | `src/ish/interfaces/cli/remote.py` | The remote program: search a server, or answer from it |
 | Interface | `src/ish/interfaces/cli/chat.py` | The loop of `ish chat` and `ish remote chat` |
+| Interface | `src/ish/interfaces/cli/opening.py` | How the programs of the terminal open a tree or the server: the settings of its own config files, with the options of the line over them |
 | Interface | `src/ish/interfaces/cli/actions.py` | Act on an answer of `ish ask`: `--copy` through OSC 52, and the keys of `ask_actions` read in raw mode |
 | Interface | `src/ish/interfaces/cli/complete.py` | `ish-complete` entry point |
 | Interface | `src/ish/interfaces/cli/terminal.py` | An answer rendered for a terminal: the compact form of `ish ask` in 80 columns, with one line for each file of its sources and a one-line footer, the rendered reply of a chat, and the grey of the timing table |

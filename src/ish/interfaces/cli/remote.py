@@ -14,6 +14,7 @@ import logging
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 from ish.interfaces.busy import Ticker
 from ish.interfaces.cli import actions
@@ -34,6 +35,7 @@ from ish.interfaces.format import (
     listing_lines,
 )
 from ish.interfaces.log import resolve_color, setup_logging
+from ish.interfaces.places import Opened
 from ish.interfaces.plain import plain, plain_line
 from ish.interfaces.python.remote import RemoteIsh
 from ish.settings import (
@@ -57,6 +59,9 @@ LOGOUT = "logout"
 CHAT = "chat"
 LIST = "list"
 COMMANDS = tuple(name.removeprefix("remote ") for name in REMOTE_COMMANDS)
+
+# The options that filter what a server searches.
+_FILTERS = ("lang", "under", "type", "label")
 
 # The commands that take no text, no filter, and no --brief.
 _BARE = (MCP, LOGIN, LOGOUT, CHAT)
@@ -446,6 +451,7 @@ def ask(
     label: Sequence[str] = (),
     follow_up: str = "ish remote chat --continue",
     copy: bool = False,
+    overrides: Mapping[str, Any] | None = None,
 ) -> int:
     """Answer *question* from the chunks of the server. Return an exit code.
 
@@ -458,7 +464,7 @@ def ask(
     answer, and name *follow_up*, the line that goes on with it. With
     *copy*, copy the answer, and with ``ask_actions``, wait for a key as
     ``ish ask`` does. ``c`` goes on in the chat of the server, with the
-    filters of the question.
+    filters of the question and the *overrides* of the line.
     """
     ticker = Ticker()
     try:
@@ -507,7 +513,13 @@ def ask(
     )
     if then == actions.GO_ON:
         narrowing = {"lang": lang, "under": under, "type": type, "label": label}
-        return chat(settings, narrowing=narrowing, go_on=True, follow_up=follow_up)
+        return chat(
+            settings,
+            narrowing=narrowing,
+            go_on=True,
+            follow_up=follow_up,
+            overrides=overrides,
+        )
     if then == actions.STOPPED:
         return 130
     if not answer.covered:
@@ -651,6 +663,7 @@ def chat(
     narrowing: Mapping[str, object] | None = None,
     go_on: bool = False,
     follow_up: str = "",
+    overrides: Mapping[str, Any] | None = None,
 ) -> int:
     """Chat about the tree of the server, until the person ends it.
 
@@ -659,23 +672,39 @@ def chat(
     holds the filters of the line, which every question sends. With
     *go_on*, go on with the last chat kept of the server. *follow_up* is
     the line that goes on with the chat later.
+
+    The person can go on in a tree of this machine, under the *overrides*
+    of the line. A filter of the line is for the server, so it does not
+    go along.
     """
     from ish.interfaces.cli import chat as loop
+    from ish.interfaces.cli import opening
 
     try:
-        remote = RemoteIsh(loop.for_chat(settings))
+        remote = RemoteIsh(opening.for_chat(settings))
     except Exception as exc:
         return _failed(exc)
-    return loop.run(
-        remote,
-        settings,
-        full=full,
-        terminal=loop.on_a_terminal(),
-        narrowing=narrowing,
-        go_on=go_on,
-        follow_up=follow_up,
-        where="server",
+    options = {
+        name: value for name, value in (overrides or {}).items() if name not in _FILTERS
+    }
+    places = opening.places(
+        Opened(remote, narrowing or {}), settings, options, chat=True
     )
+    try:
+        return loop.run(
+            remote,
+            settings,
+            full=full,
+            terminal=loop.on_a_terminal(),
+            narrowing=narrowing,
+            go_on=go_on,
+            follow_up=follow_up,
+            where="server",
+            config=options.get(CONFIG_OPTION),
+            places=places,
+        )
+    finally:
+        places.close()
 
 
 def _moment(seconds: float) -> str:
@@ -753,6 +782,7 @@ def main(argv: list[str] | None = None) -> int:
             narrowing=narrowing,
             go_on=args.continue_chat,
             follow_up=follow_up,
+            overrides=overrides,
         )
     if args.command == ASK:
         return ask(
@@ -761,6 +791,7 @@ def main(argv: list[str] | None = None) -> int:
             brief=args.brief,
             follow_up=follow_up,
             copy=args.copy,
+            overrides=overrides,
             **narrowing,
         )
     if args.command == LIST:
