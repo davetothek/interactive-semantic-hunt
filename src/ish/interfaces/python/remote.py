@@ -389,13 +389,13 @@ class RemoteIsh:
         chunk = Chunk(path, "", "", "", symbol or None, line, end)
         whole = self._whole(chunk)
         if whole.text is not None:
-            return self._opening(chunk, "", lambda: whole)
+            return _opening(self.settings, chunk, "", lambda: whole)
         words, filters = parse_query(query)
         asked = (words, filters) if words else (symbol or path.name, Filters())
         entry, missing = self._held(path, (line, None), symbol, asked)
         if entry is None:
             return Opening(missing=f"{missing} {whole.reason}")
-        return self._opening(entry.chunk, entry.text, lambda: whole)
+        return _opening(self.settings, entry.chunk, entry.text, lambda: whole)
 
     def _held(
         self,
@@ -455,7 +455,7 @@ class RemoteIsh:
         it, the copy holds the text of the chunk that the server sent.
         """
         text = self._sent(chunk, sent)
-        return self._opening(chunk, text, lambda: self._whole(chunk))
+        return _opening(self.settings, chunk, text, lambda: self._whole(chunk))
 
     def part(self, chunk: Chunk) -> "Opening":
         """Return where the text of *chunk* alone opens: a private copy of it.
@@ -463,22 +463,7 @@ class RemoteIsh:
         The copy holds the text that the server sent with the chunk. Ask
         the server for nothing.
         """
-        return self._opening(chunk, self._sent(chunk, None), None)
-
-    def _opening(
-        self, chunk: Chunk, text: str, whole: Callable[[], Whole] | None
-    ) -> "Opening":
-        """Ask ``copies.opening()`` where *chunk* of this server opens."""
-        from ish.interfaces.copies import opening
-
-        return opening(
-            chunk,
-            remote=True,
-            documents=bootstrap.build_documents(self.settings),
-            text=text,
-            whole=whole,
-            origin=self.settings.remote,
-        )
+        return _opening(self.settings, chunk, self._sent(chunk, None), None)
 
     def whole(self, chunk: Chunk) -> Whole:
         """Return the whole text of the file of *chunk*, from the server.
@@ -551,6 +536,22 @@ class RemoteIsh:
     def kind_of(self, chunk: Chunk) -> str:
         """Return the type the server gave for *chunk*."""
         return self._source.kind_of(chunk)
+
+
+def _opening(
+    settings: Settings, chunk: Chunk, text: str, whole: Callable[[], Whole] | None
+) -> "Opening":
+    """Ask ``copies.opening()`` where *chunk* of the server of *settings* opens."""
+    from ish.interfaces.copies import opening
+
+    return opening(
+        chunk,
+        remote=True,
+        documents=bootstrap.build_documents(settings),
+        text=text,
+        whole=whole,
+        origin=settings.remote,
+    )
 
 
 def _labels(query: str, label: Sequence[str]) -> tuple[str, ...]:

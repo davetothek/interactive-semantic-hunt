@@ -102,9 +102,9 @@ class McpChunkSource:
         A server of an older release sends no ``_meta``, or less of it.
         """
         arguments = {"query": query, "limit": limit, "format": shape}
-        text, meta = self._answer(
-            "search_code", arguments | _narrowing(lang, under, type, label)
-        )
+        arguments |= _narrowing(lang, under, type, label)
+        self._check("search_code", arguments)
+        text, meta = self._client.answer("search_code", arguments)
         nothing = f"{NO_RESULTS} {query.strip()!r} under "
         if text.startswith(nothing):
             return Found("")
@@ -183,13 +183,12 @@ class McpChunkSource:
         return Sources(chunks, terms, note)
 
     def _call(self, tool: str, arguments: dict[str, Any]) -> str:
-        """Return the text of *tool*, as ``_answer()`` reads it."""
-        return self._answer(tool, arguments)[0]
+        """Return the text of *tool*, after ``_check()``."""
+        self._check(tool, arguments)
+        return self._client.call(tool, arguments)
 
-    def _answer(
-        self, tool: str, arguments: dict[str, Any]
-    ) -> tuple[str, dict[str, Any]]:
-        """Call *tool*, after a check that the server reads each argument it gets.
+    def _check(self, tool: str, arguments: Mapping[str, Any]) -> None:
+        """Raise ``ChunkSourceError`` when the server does not read *arguments*.
 
         A server ignores an argument it does not know, and a server of an
         older release lacks a newer tool. Check a label, and each tool of
@@ -199,7 +198,6 @@ class McpChunkSource:
             self._client.require(tool, "label")
         if tool in NEWER_TOOLS:
             self._client.require(tool, NEWER_TOOLS[tool])
-        return self._client.answer(tool, arguments)
 
     def link(self, chunk: Chunk) -> str:
         """Return the web address the server gave for *chunk*, or an empty text.
