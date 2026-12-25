@@ -140,6 +140,9 @@ class Machine:
         self.root = tmp_path
         self.server = There(self.store)
         self.failure: Exception | None = None
+        # What one tree waits for, and what it fails with, apart from the others.
+        self.gates: dict[str, threading.Event] = {}
+        self.failures: dict[str, Exception] = {}
         # Each tree that a program opened, in order.
         self.opened: list[str] = []
         self.gate = threading.Event()
@@ -159,9 +162,10 @@ class Machine:
 
     def open_tree(self, path: Path) -> Opened:
         self.opened.append(path.name)
-        assert self.gate.wait(10)
-        if self.failure is not None:
-            raise self.failure
+        assert self.gates.get(path.name, self.gate).wait(10)
+        failure = self.failures.get(path.name, self.failure)
+        if failure is not None:
+            raise failure
         return self.tree(self.trees[path.name])
 
     def path(self, name: str) -> Place:
@@ -598,6 +602,34 @@ class TestAnotherTree:
         async def second(app: Any, _pilot: Any) -> None:
             assert "ish chat  old" in status(app)
             await _until(lambda: "closed" in machine.trees["docs"].done)
+            app.exit()
+
+        machine.run(first, second)
+
+    def test_an_open_that_fails_late_leaves_the_newer_choice(self, tmp_path) -> None:
+        """The person chose another tree, so the first failure says nothing."""
+        machine = Machine(tmp_path)
+        machine.gates = {"docs": threading.Event(), "old": threading.Event()}
+        machine.failures = {"docs": OSError("The disk of docs is gone.")}
+
+        def opening() -> list[threading.Thread]:
+            return [t for t in threading.enumerate() if t.name == "ish-open-place"]
+
+        async def first(app: Any, pilot: Any) -> None:
+            await line(app, pilot, f"/tree {tmp_path / 'docs'}")
+            await _until(lambda: machine.opened == ["docs"])
+            await line(app, pilot, f"/tree {tmp_path / 'old'}")
+            await _until(lambda: machine.opened == ["docs", "old"])
+            machine.gates["docs"].set()
+            await _until(lambda: len(opening()) == 1)
+            await pilot.pause()
+            assert "opening old…" in status(app)
+            assert not told(app)
+            machine.gates["old"].set()
+            await over(app)
+
+        async def second(app: Any, _pilot: Any) -> None:
+            assert "ish chat  old" in status(app)
             app.exit()
 
         machine.run(first, second)
