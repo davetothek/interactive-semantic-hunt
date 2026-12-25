@@ -266,8 +266,8 @@ Both editor clients choose where a search and a question go. Set it with
 | `remote` | the server only, through `ish remote mcp` |
 
 With both, the picker lists this tree first and the server after, and marks
-each line of the server: `[server]` in Neovim, `server` beside the kind in
-VS Code. Two indexes score on two scales, so the lists stay apart. In
+each line of the server: `[server]` in Neovim, and `· server` at the end of
+the separator of each file in VS Code. Two indexes score on two scales, so the lists stay apart. In
 Neovim, a line of the server opens [the source that the server
 holds](#a-result-of-a-server-in-neovim). In VS Code, it opens the file of
 the same path in this tree, which holds it when the server serves the same
@@ -289,13 +289,18 @@ Marketplace, through the `code` command of VS Code. The Extensions view
 of VS Code finds it as `@id:davetothek.ish`. Its source is in
 `contrib/vscode/`. It drives the same `ish-mcp` server from a QuickPick.
 Press `Ctrl+Alt+I` and type, or select text first to search for it.
-The results are grouped by folder, and each row shows the symbol, the
-file and the line, and the first line of a docstring or the path of
-the headings of a section. That line is the first line as the file
-writes it, the same text a search already returns. The highlighted chunk shows in the editor
-beside the picker, Enter opens it and marks its lines for a moment, and
-Tab finishes a filter word. The buttons of a row open the chunk to the
-side, copy `path:line`, and start a question about it in the Chat view.
+The results are grouped by file, and a separator names the file. Each
+row shows the symbol, the lines of the result, the kind, and the first
+line of a docstring or the path of the headings of a section. That line
+is the first line as the file writes it, the same text a search already
+returns. The highlighted chunk shows in the editor
+beside the picker, Enter opens it and keeps a mark on its lines, with a
+bar in the gutter, until the next result opens or the file changes. Tab
+finishes a filter word, `Ctrl+Y` copies `path:line`, and `Alt+Enter`
+takes the query to the Chat view as a question. The buttons of a row open
+the chunk to the side, copy `path:line`, and start a question about it in
+the Chat view. The side of Search and Chat is the one setting
+`ish.source`, and the Chat view says where the next question goes.
 The status bar shows the index and the side, such as `ish · 12,431
 chunks · this machine`, or `ish · embedding 312 of 488 chunks` while
 the index refreshes, or `ish · server not answering` when a call to the
@@ -316,7 +321,8 @@ the view names the steps of the answer, its time, model, and cost, and
 the sources, the cited ones first. The text box completes the commands
 of [Steer a question](usage.md#steer-a-question) that it runs, in the
 words of the `commands` of the `chats` tool, and a Stop button ends an
-answer. The history lists the chats ish kept of the tree, the
+answer. Tab finishes a filter word there too, such as `type:`, through
+the `complete_filter` tool of the server that the chat reads. The history lists the chats ish kept of the tree, the
 pinned ones first. The buttons of a row pin a chat or unpin it, and
 delete it after a dialog asks, through the `action` of the `chats`
 tool. A deleted chat that the view shows goes, and the next question

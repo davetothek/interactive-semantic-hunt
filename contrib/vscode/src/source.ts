@@ -52,6 +52,19 @@ export class BuildAnswers {
   }
 }
 
+/**
+ * Return the sides to search as `choose` does, with no question to the
+ * person and no message. A tree with no index and no agreement to build
+ * one gives undefined. A change of the setting uses this, because the
+ * person asked for a side and not for an index.
+ */
+export function chooseQuietly(
+  mode: Mode,
+  probe: Pick<Probe, "hasIndex" | "serverUp">,
+): Promise<Choice | undefined> {
+  return choose(mode, { ...probe, agreeToBuild: async () => false });
+}
+
 /** Return the sides to search, or undefined to search nothing. */
 export async function choose(mode: Mode, probe: Probe): Promise<Choice | undefined> {
   if (mode === "remote") {

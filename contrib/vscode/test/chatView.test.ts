@@ -7,7 +7,8 @@ import "./vscode_stub";
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 
-import type { Conversation, Filters, Side, Turn } from "../src/chat";
+import type { Conversation, Filters, Turn } from "../src/chat";
+import type { Mode } from "../src/source";
 import { type ChatHost, ChatView, DELETE_WARNING, STOPPED } from "../src/chatView";
 import { FakeQuickPick, quickPicks, shown, warningAnswers } from "./fake_vscode";
 import type { ChatCommand, ToolReply } from "../src/server";
@@ -63,8 +64,12 @@ class Host implements ChatHost {
     return Promise.resolve(this.listed);
   }
 
-  async call(_root: string, _local: boolean, tool: string, args: Record<string, unknown>): Promise<ToolReply> {
+  /** The side of each call, as the view named it to the host. */
+  callSides: boolean[] = [];
+
+  async call(_root: string, local: boolean, tool: string, args: Record<string, unknown>): Promise<ToolReply> {
     this.calls.push({ tool, ...args });
+    this.callSides.push(local);
     if (!this.running) {
       this.running = true;
       this.started++;
@@ -95,8 +100,32 @@ class Host implements ChatHost {
     return this.running ? this.started : -1;
   }
 
-  wanted(): Side {
-    return "auto";
+  /** The setting, and the side the view finds for a new chat: undefined when unknown. */
+  setting: Mode = "auto";
+  found: boolean | undefined = undefined;
+
+  mode(): Mode {
+    return this.setting;
+  }
+
+  async preview(): Promise<boolean | undefined> {
+    return this.found;
+  }
+
+  /** What the server of each side finishes, and the sides that were asked. */
+  completions: Array<{ local: boolean; text: string }> = [];
+  completed: { text: string; candidates: string[] } | undefined;
+
+  async complete(_root: string, local: boolean, text: string) {
+    this.completions.push({ local, text });
+    return this.completed;
+  }
+
+  /** Each mark the view asked for. */
+  marks: Array<{ start: number; end: number; local: boolean }> = [];
+
+  mark(_editor: unknown, start: number, end: number, local: boolean): void {
+    this.marks.push({ start, end, local });
   }
 
   filters(): Filters {
@@ -528,7 +557,11 @@ test("a listing that throws before it starts leaves no unhandled rejection", asy
 test("/new keeps the side and the model of the last chat, as ish chat does", async () => {
   const host = new Host();
   host.local = false;
-  const { chat, ask, posted } = open(host);
+  host.found = false;
+  const { chat, ask, posted, send } = open(host);
+  // The line above the box names the server before the first question.
+  send({ type: "ready" });
+  await settle();
   host.answers.push(
     turnReply("It resets."),
     saidReply("Model: haiku. Choices: sonnet, haiku.", { model: "haiku", models: ["sonnet", "haiku"] }),
@@ -561,8 +594,10 @@ test("a change of the side starts a new chat that keeps no side and no model", a
   );
   await ask("why?");
   await ask("/model haiku");
-  view.newChat(false);
   host.local = false;
+  host.found = false;
+  view.newChat(false);
+  await settle();
   host.answers.push(turnReply("It waits."));
   await ask("and then?");
   assert.equal(host.sides, 2);
@@ -653,4 +688,195 @@ test("a kept chat shown again lists the commands of its server", async () => {
   pick.accept(pick.items[0]);
   await settle();
   assert.deepEqual(listedNames(posted), ["/more", "/model"]);
+});
+
+/** The line above the box and the chip that name the side of the next question. */
+function sideLine(posted: Array<Record<string, unknown>>): string {
+  const chips = String(posted.filter((message) => message.type === "turns").at(-1)?.chips);
+  return chips;
+}
+
+test("the view names the side of the next question before it is sent", async () => {
+  const host = new Host();
+  host.setting = "auto";
+  host.found = false;
+  const { send, posted } = open(host);
+  send({ type: "ready" });
+  await settle();
+  // Under `auto` the view found the server, and the screen says so.
+  assert.ok(sideLine(posted).includes('title="the next question goes to the server"'));
+  assert.ok(sideLine(posted).includes(">asks the server</a>"));
+});
+
+test("a question never goes to a server the screen did not name", async () => {
+  const host = new Host();
+  host.local = false;
+  host.found = undefined;
+  const { send, posted, chat } = open(host);
+  send({ type: "ready" });
+  await settle();
+  host.answers.push(turnReply("It resets."));
+  send({ type: "ask", text: "why?" });
+  await settle();
+  // The side was not named as the server, so the question waits.
+  assert.equal(host.calls.length, 0);
+  assert.equal(chat(), undefined);
+  assert.ok(String(posted.filter((m) => m.type === "turns").at(-1)?.notice).includes("the server"));
+  // The held text is back in the box.
+  assert.equal(fills(posted).at(-1)?.text, "why?");
+  assert.ok(sideLine(posted).includes(">asks the server</a>"));
+  // The line names the server now, so the next send goes.
+  send({ type: "ask", text: "why?" });
+  await settle();
+  assert.equal(host.calls.length, 1);
+  assert.equal(chat()?.local, false);
+});
+
+test("a question to this machine waits for no line", async () => {
+  const host = new Host();
+  host.local = true;
+  const { send, chat } = open(host);
+  host.answers.push(turnReply("It resets."));
+  send({ type: "ask", text: "why?" });
+  await settle();
+  assert.equal(host.calls.length, 1);
+  assert.equal(chat()?.local, true);
+});
+
+test("a change of the setting shows the new side and leaves the chat to its own", async () => {
+  const host = new Host();
+  host.setting = "local";
+  host.found = true;
+  const { view, send, posted } = open(host);
+  send({ type: "ready" });
+  await settle();
+  assert.ok(sideLine(posted).includes(">asks this machine</a>"));
+  host.setting = "remote";
+  host.found = false;
+  view.refresh();
+  await settle();
+  assert.ok(sideLine(posted).includes(">asks the server</a>"));
+});
+
+test("Tab finishes a filter word on the server the chat reads", async () => {
+  const host = new Host();
+  host.local = false;
+  const { send, posted, ask } = open(host);
+  host.answers.push(turnReply("It resets."));
+  await ask("why?");
+  host.completed = { text: "type:", candidates: ["type:"] };
+  send({ type: "complete", text: "ty" });
+  await settle();
+  assert.deepEqual(host.completions, [{ local: false, text: "ty" }]);
+  assert.deepEqual(posted.at(-1), {
+    type: "completed",
+    text: "ty",
+    completion: { text: "type:", candidates: ["type:"] },
+  });
+});
+
+test("a failed completion tells the page nothing to take", async () => {
+  const host = new Host();
+  const { send, posted } = open(host);
+  host.completed = undefined;
+  send({ type: "complete", text: "ty" });
+  await settle();
+  assert.equal(posted.at(-1)?.completion, undefined);
+});
+
+test("the query of the picker is asked as a question, also when it starts with a slash", async () => {
+  const host = new Host();
+  const { view, chat } = open(host);
+  host.answers.push(turnReply("It resets."));
+  await view.ask("/etc/passwd parser");
+  assert.deepEqual(host.calls.at(-1), { tool: "chat", question: "/etc/passwd parser" });
+  assert.equal(chat()?.turns[0].question, "/etc/passwd parser");
+  await view.ask("  ");
+  assert.equal(host.calls.length, 1);
+});
+
+test("a source of the chat opens through the one mark of the window", async () => {
+  const host = new Host();
+  const { send, ask } = open(host);
+  host.answers.push(() => ({
+    text: JSON.stringify({ chat: "c1", text: "It resets [^1].", cited: [], searched: [] }),
+    meta: {
+      chat: "c1",
+      standing: "new",
+      steps: [],
+      sources: [
+        {
+          n: 1,
+          cited: true,
+          path: "src/a.py",
+          symbol: "f",
+          type: "code",
+          url: "",
+          location: { kind: "lines", start: 12, end: 30 },
+        },
+      ],
+    },
+  }));
+  await ask("why?");
+  send({ type: "open", turn: 0, n: 1 });
+  await settle();
+  assert.deepEqual(host.marks, [{ start: 12, end: 30, local: true }]);
+});
+
+/** The box fills the page was told to make. */
+function fills(posted: Array<Record<string, unknown>>) {
+  return posted.filter((message) => message.type === "fill");
+}
+
+test("after /new on the server the line names the server, and the question goes there", async () => {
+  const host = new Host();
+  host.local = false;
+  host.found = false;
+  const { send, posted, ask } = open(host);
+  send({ type: "ready" });
+  await settle();
+  host.answers.push(turnReply("It resets."));
+  await ask("why?");
+  await ask("/new");
+  // The preview now finds this machine. The chat that /new left asks the server.
+  host.found = true;
+  host.setting = "auto";
+  send({ type: "ready" });
+  await settle();
+  const turns = posted.filter((message) => message.type === "turns").at(-1);
+  assert.ok(String(turns?.chips).includes(">asks the server</a>"));
+  assert.ok(String(turns?.chips).includes('title="the next question goes to the server"'));
+  host.answers.push(turnReply("It waits."));
+  const before = host.calls.length;
+  await ask("and then?");
+  assert.equal(host.calls.length, before + 1);
+  assert.equal(host.callSides.at(-1), false);
+});
+
+test("a held question comes back to the box, typed or from the picker", async () => {
+  for (const how of ["typed", "picker"]) {
+    const host = new Host();
+    host.local = false;
+    host.found = undefined;
+    const { view, send, posted, chat } = open(host);
+    send({ type: "ready" });
+    await settle();
+    host.answers.push(turnReply("It resets."));
+    if (how === "typed") {
+      send({ type: "ask", text: "why?" });
+    } else {
+      void view.ask("why?");
+    }
+    await settle();
+    assert.equal(host.calls.length, 0, how);
+    assert.equal(fills(posted).length, 1, how);
+    assert.equal(fills(posted)[0].text, "why?", how);
+    assert.equal(fills(posted)[0].editing, false, how);
+    // The second send asks the server.
+    send({ type: "ask", text: "why?" });
+    await settle();
+    assert.equal(host.callSides.at(-1), false, how);
+    assert.equal(chat()?.local, false, how);
+    assert.equal(fills(posted).length, 1, how);
+  }
 });

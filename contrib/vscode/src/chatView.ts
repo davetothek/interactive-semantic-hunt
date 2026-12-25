@@ -40,7 +40,6 @@ import {
   parseSaid,
   placeLine,
   refusesModel,
-  type Side,
   sideWord,
   slashCommands,
   sourcesOf,
@@ -52,7 +51,9 @@ import {
   updateAdvice,
   withoutValue,
 } from "./chat";
-import type { ChatCommand, ToolReply } from "./server";
+import { nextSideName } from "./side";
+import type { ChatCommand, Completion, ToolReply } from "./server";
+import type { Mode } from "./source";
 
 /** What the view asks of the extension. */
 export interface ChatHost {
@@ -77,8 +78,21 @@ export interface ChatHost {
   stop(root: string, local: boolean): void;
   /** How many times the chat server of *root* started, as `IshServer.starts` counts. */
   starts(root: string, local: boolean): number;
-  /** Where the person chose that a new chat asks. */
-  wanted(): Side;
+  /**
+   * The side a new chat of *root* would read right now, with no question
+   * to the person: true for this machine, false for the server, and
+   * undefined when it is not known. The view shows it before a question.
+   */
+  preview(root: string): Promise<boolean | undefined>;
+  /** The setting `ish.source`, the one place of the side. */
+  mode(): Mode;
+  /**
+   * Finish the filter word that *text* ends in, on the server of the
+   * side *local* names. Resolve undefined when the server gives no answer.
+   */
+  complete(root: string, local: boolean, text: string): Promise<Completion | undefined>;
+  /** Mark lines *start* to *end*, 1-based, of the document of *editor*, as one mark of the window. */
+  mark(editor: vscode.TextEditor, start: number, end: number, local: boolean): void;
   /** The filters the workspace keeps. */
   filters(): Filters;
   keepFilters(filters: Filters): Thenable<void>;
@@ -178,22 +192,18 @@ export class ChatView implements vscode.WebviewViewProvider {
   private notice: string | undefined;
   /** The text the box takes once the page is ready. */
   private pendingFill: { text: string; editing: boolean; focus: boolean } | undefined;
-  /** How the lines of an opened source are marked. */
-  private readonly marked = vscode.window.createTextEditorDecorationType({
-    isWholeLine: true,
-    backgroundColor: new vscode.ThemeColor("editor.rangeHighlightBackground"),
-    borderColor: new vscode.ThemeColor("focusBorder"),
-    borderStyle: "solid",
-    borderWidth: "0 0 0 2px",
-    overviewRulerColor: new vscode.ThemeColor("editorOverviewRuler.rangeHighlightForeground"),
-    overviewRulerLane: vscode.OverviewRulerLane.Left,
-  });
+  /**
+   * The side the next new chat reads, as `preview` last found it for
+   * *root* under the setting *mode*. The view shows it above the box.
+   */
+  private upcoming: { root: string; mode: Mode; local: boolean | undefined } | undefined;
+  private looking = false;
+  /** Whether the last `conversation()` held a question until the side shows. */
+  private holding = false;
 
   constructor(private readonly host: ChatHost) {}
 
-  dispose(): void {
-    this.marked.dispose();
-  }
+  dispose(): void {}
 
   resolveWebviewView(view: vscode.WebviewView): void {
     this.view = view;
@@ -235,6 +245,11 @@ export class ChatView implements vscode.WebviewViewProvider {
       case "side":
         void vscode.commands.executeCommand("ish.chatSide");
         return;
+      case "complete":
+        if (typeof message.text === "string") {
+          void this.complete(message.text);
+        }
+        return;
       case "cancelEdit":
         this.say(EDIT_CANCELLED);
         return;
@@ -265,6 +280,7 @@ export class ChatView implements vscode.WebviewViewProvider {
       : undefined;
     this.book.leave();
     this.notice = undefined;
+    this.upcoming = undefined;
     this.show();
   }
 
@@ -497,9 +513,67 @@ export class ChatView implements vscode.WebviewViewProvider {
     this.show();
   }
 
+  /** Show the chat in view again, as after another file or folder comes to the front. */
+  update(): void {
+    this.show();
+  }
+
   /** Show the chat in view again, as after a change of the side. */
   refresh(): void {
+    this.upcoming = undefined;
     this.show();
+  }
+
+  /**
+   * Ask *text* as a question, in the chat in view or a new one. The text
+   * never reads as a command, so a query that starts with a slash is
+   * asked as it is.
+   */
+  async ask(text: string): Promise<void> {
+    const line = text.trim();
+    if (line === "" || this.waiting()) {
+      return;
+    }
+    this.notice = undefined;
+    await this.question(line);
+  }
+
+  /**
+   * Finish the filter word at the end of *text*, and tell the page. The
+   * server is the one the chat reads: the chat in view names its own,
+   * and with no chat it is the side the view shows.
+   */
+  private async complete(text: string): Promise<void> {
+    const chat = this.book.current;
+    const root = chat?.root ?? this.host.root();
+    if (root === undefined) {
+      return;
+    }
+    const local =
+      chat?.local ?? this.upcoming?.local ?? (this.host.mode() !== "remote");
+    let completion: Completion | undefined;
+    try {
+      completion = await this.host.complete(root, local, text);
+    } catch {
+      completion = undefined;
+    }
+    void this.view?.webview.postMessage({ type: "completed", text, completion });
+  }
+
+  /** Find the side a new chat reads, and show it. A question waits for none of this. */
+  private look(root: string, mode: Mode): void {
+    if (this.looking) {
+      return;
+    }
+    this.looking = true;
+    void this.host
+      .preview(root)
+      .catch(() => undefined)
+      .then((local) => {
+        this.upcoming = { root, mode, local };
+        this.looking = false;
+        this.show();
+      });
   }
 
   private waiting(): boolean {
@@ -518,7 +592,16 @@ export class ChatView implements vscode.WebviewViewProvider {
   private show(scroll = false): void {
     const chat = this.book.current;
     const folder = path.basename(chat?.root ?? this.host.root() ?? "");
-    const wanted = this.host.wanted();
+    const mode = this.host.mode();
+    const rootNow = chat?.root ?? this.host.root();
+    if (
+      chat === undefined &&
+      rootNow !== undefined &&
+      (this.upcoming?.root !== rootNow || this.upcoming.mode !== mode)
+    ) {
+      this.look(rootNow, mode);
+    }
+    const next = chat === undefined && rootNow !== undefined ? this.shownSide(rootNow) : undefined;
     if (this.view !== undefined) {
       this.view.description = chat === undefined ? undefined : titleOf(chat, 40);
     }
@@ -533,7 +616,7 @@ export class ChatView implements vscode.WebviewViewProvider {
     void this.view?.webview.postMessage({
       type: "turns",
       html: turnsHtml(chat?.turns ?? [], this.busy),
-      chips: chipsHtml(this.host.filters(), sideWord(chat, wanted), placeLine(chat, folder, wanted), chosen),
+      chips: chipsHtml(this.host.filters(), sideWord(chat, mode, next), placeLine(chat, folder, mode, next), chosen),
       notice: this.notice ?? "",
       commands: slashCommands((chat ?? carried)?.models, this.listed),
       busy: this.busy,
@@ -589,28 +672,70 @@ export class ChatView implements vscode.WebviewViewProvider {
       void vscode.window.showWarningMessage("ish: open a folder or a file first.");
       return undefined;
     }
-    const carried = this.carried;
-    this.carried = undefined;
-    if (carried !== undefined && carried.root === root) {
+    const carried = this.carriedHere();
+    let local: boolean | undefined;
+    if (carried !== undefined) {
       // The chat that /new left was about this tree, so the new one asks
       // the same side, with the same model.
-      const kept = this.book.start(root, carried.local, Date.now());
-      kept.model = carried.model;
-      kept.models = carried.models;
-      void this.learn(kept);
-      return kept;
+      local = carried.local;
+    } else {
+      this.carried = undefined;
+      this.busy = true;
+      this.show();
+      local = await this.host.side(root).catch(() => undefined);
+      this.busy = false;
+      if (local === undefined) {
+        this.show();
+        return undefined;
+      }
     }
-    this.busy = true;
-    this.show();
-    const local = await this.host.side(root).catch(() => undefined);
-    this.busy = false;
-    if (local === undefined) {
+    // The line above the box names the side of the next question. A side
+    // that the line did not name, the server above all, holds the question
+    // until the person sees it. This is the one place of that rule.
+    const shown = this.shownSide(root);
+    if (shown !== local && (shown !== undefined || !local)) {
+      this.upcoming = { root, mode: this.host.mode(), local };
+      this.notice = `This question would go to ${nextSideName(this.host.mode(), local)}. Send it again to ask there.`;
+      this.holding = true;
       this.show();
       return undefined;
     }
+    this.carried = undefined;
     const started = this.book.start(root, local, Date.now());
+    if (carried !== undefined) {
+      started.model = carried.model;
+      started.models = carried.models;
+    }
     void this.learn(started);
     return started;
+  }
+
+  /**
+   * The side the line above the box names for a new chat of *root*: the
+   * side that /new kept, else the side the view found.
+   */
+  private shownSide(root: string): boolean | undefined {
+    const carried = this.carriedHere();
+    if (carried !== undefined) {
+      return carried.local;
+    }
+    return this.upcoming?.root === root && this.upcoming.mode === this.host.mode()
+      ? this.upcoming.local
+      : undefined;
+  }
+
+  /**
+   * Put a held question back in the box. The page clears the box when it
+   * sends, and a question of the picker was never in it. Return true
+   * when a question was held.
+   */
+  private giveBack(text: string): boolean {
+    if (!this.holding) {
+      return false;
+    }
+    this.holding = false;
+    this.fill(text);
+    return true;
   }
 
   /**
@@ -635,6 +760,7 @@ export class ChatView implements vscode.WebviewViewProvider {
   private async question(text: string): Promise<void> {
     const chat = await this.conversation();
     if (chat === undefined) {
+      this.giveBack(text);
       return;
     }
     const turn: Turn = { question: text, cited: [], searched: [] };
@@ -892,6 +1018,7 @@ export class ChatView implements vscode.WebviewViewProvider {
   private async steer(line: string, quiet = false): Promise<void> {
     const chat = await this.conversation();
     if (chat === undefined) {
+      this.giveBack(line);
       return;
     }
     const [word, value] = commandOf(line);
@@ -1050,8 +1177,8 @@ export class ChatView implements vscode.WebviewViewProvider {
         preview: false,
         viewColumn: vscode.ViewColumn.One,
       });
-      editor.setDecorations(this.marked, [range]);
       editor.revealRange(range, vscode.TextEditorRevealType.InCenter);
+      this.host.mark(editor, target.line, target.end ?? target.line, chat.local);
     } catch (error) {
       void vscode.window.showWarningMessage(`ish: cannot open ${cited.path}: ${reason(error)}`);
     }

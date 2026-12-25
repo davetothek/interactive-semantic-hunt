@@ -1,7 +1,17 @@
 import * as assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { isFilterWord, lastWord, takeCandidate } from "../src/completion";
+import { asksAbout, isFilterWord, lastWord, takeCandidate } from "../src/completion";
+
+test("a query asks about something when it holds a word that is no filter", () => {
+  assert.equal(asksAbout("how does the gate work"), true);
+  assert.equal(asksAbout("type:doc how does the gate work"), true);
+  assert.equal(asksAbout(""), false);
+  assert.equal(asksAbout("   "), false);
+  assert.equal(asksAbout("type:code"), false);
+  assert.equal(asksAbout("type:code under:/src/ lang:"), false);
+  assert.equal(asksAbout("type:"), false);
+});
 
 test("the last word follows the last space", () => {
   assert.equal(lastWord("state machine ty"), "ty");

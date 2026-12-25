@@ -300,20 +300,22 @@ test("the chips show each filter with a cross, the model, and the side", () => {
   const html = chipsHtml(
     { types: ["code"], labels: ["a<b"], under: "fw/" },
     "this machine",
-    "this tree: fw",
+    "this machine: fw",
     "haiku",
   );
   assert.ok(html.includes('<span class="fchip">type:code<a class="x" href="#" data-remove="type" data-value="code"'));
   assert.ok(html.includes('data-remove="label" data-value="a&lt;b"'));
   assert.ok(html.includes('data-remove="under" data-value="fw/"'));
   assert.ok(html.includes('data-remove="model" data-value="haiku"'));
-  assert.ok(html.endsWith('<a class="side" href="#" data-action="side" title="this tree: fw">this machine</a>'));
+  assert.ok(html.endsWith('<a class="side" href="#" data-action="side" title="this machine: fw">asks this machine</a>'));
   assert.equal(chipsHtml({ types: [], labels: [] }, "x", "y").match(/fchip/g), null);
 });
 
 test("the side chip names where the chat asks", () => {
   assert.equal(sideWord({ local: true }, "remote"), "this machine");
-  assert.equal(sideWord({ local: false, host: "docs.example.com" }, "auto"), "docs.example.com");
+  // One wording: the name of the server stays in the title of the chip.
+  assert.equal(sideWord(undefined, "auto", false), "the server");
+  assert.equal(sideWord(undefined, "auto", true), "this machine");
   assert.equal(sideWord({ local: false }, "auto"), "the server");
   assert.equal(sideWord(undefined, "local"), "this machine");
   assert.equal(sideWord(undefined, "remote"), "the server");

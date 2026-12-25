@@ -1,15 +1,12 @@
 // The rows of the search picker, as data.
 //
 // Nothing here touches the editor, so each rule of a row is tested
-// alone: the folder groups, the left cut of a long place, the parts of
+// alone: the file groups, the left cut of a long place, the parts of
 // an item, the title, and the text a selection or a chat starts from.
 
-import { iconFor, type Result } from "./results";
+import { iconFor, lineSpan, type Result } from "./results";
 
-/** The characters of the description of a row, `file:line`, before it is cut. */
-export const DESCRIPTION_CHARS = 40;
-
-/** The characters of the folder of a separator, before it is cut. */
+/** The characters of the path of a separator, before it is cut. */
 export const SEPARATOR_CHARS = 60;
 
 /** The characters of a selection that start a search. A query is a phrase, not a file. */
@@ -42,41 +39,30 @@ export function cutLeft(text: string, width: number): string {
   return `…${kept}`;
 }
 
-/** The parts of a path, with either separator the server writes. */
-function partsOf(path: string): string[] {
-  return path.split(/[\\/]/);
-}
-
-/** The folder of *path*, with forward slashes. A file at the top has the folder "". */
-export function folderOf(path: string): string {
-  return partsOf(path).slice(0, -1).join("/");
-}
-
-/** The name of the file of *path*. */
+/** The name of the file of *path*, with either separator the server writes. */
 export function fileOf(path: string): string {
-  return partsOf(path).at(-1) ?? path;
+  return path.split(/[\\/]/).at(-1) ?? path;
 }
 
-/** The results of one folder, in the order of their rank. */
+/** The results of one file, in the order of their rank. */
 export interface Group {
-  folder: string;
+  path: string;
   results: Result[];
 }
 
 /**
- * Group *results* by their folder.
+ * Group *results* by their file.
  *
- * A folder takes the place of its best result, and the results inside
+ * A file takes the place of its best result, and the results inside
  * it keep their rank, so the first row is still the best match.
  */
-export function groupByFolder(results: readonly Result[]): Group[] {
+export function groupByFile(results: readonly Result[]): Group[] {
   const groups = new Map<string, Group>();
   for (const result of results) {
-    const folder = folderOf(result.path);
-    let group = groups.get(folder);
+    let group = groups.get(result.path);
     if (group === undefined) {
-      group = { folder, results: [] };
-      groups.set(folder, group);
+      group = { path: result.path, results: [] };
+      groups.set(result.path, group);
     }
     group.results.push(result);
   }
@@ -84,14 +70,25 @@ export function groupByFolder(results: readonly Result[]): Group[] {
 }
 
 /**
- * The label of the separator of *folder*. A file at the top of the tree
- * shows under the name of the tree, *tree*. With *onServer*, the label
- * says that the folder is on the server. A long folder is cut from the
- * left, so its last folders stay in view.
+ * The label of the separator of the file *path*. A long path is cut
+ * from the left, so its file name stays in view. With *onServer*, the
+ * label says that the file is on the server.
  */
-export function folderLabel(folder: string, tree: string, onServer = false): string {
-  const shown = cutLeft(folder === "" ? tree : folder, SEPARATOR_CHARS);
+export function fileLabel(path: string, onServer = false): string {
+  const shown = cutLeft(path, SEPARATOR_CHARS);
   return onServer ? `${shown} · server` : shown;
+}
+
+/**
+ * The lines of *result* as a row shows them: `41–118`, or `41` for one
+ * line. A result with no lines shows the place the server gives, such
+ * as `page 3`. Return "" when it has neither.
+ */
+export function linesOf(result: Result): string {
+  if (result.startLine === undefined) {
+    return result.place ?? "";
+  }
+  return lineSpan(result.startLine, result.endLine);
 }
 
 /** What one row shows. The score stays out: the order says it. */
@@ -104,20 +101,20 @@ export interface Row {
 /**
  * The parts of the row of *result*.
  *
- * The label is the symbol, after the codicon of its kind. A section
- * names the path of its headings, so its label is the last heading,
- * and its detail is the whole path. Any other result shows the line
- * the server gives of what it holds, else its kind.
+ * The label is the symbol, after the codicon of its kind. The
+ * description is its lines, because the separator above the row names
+ * the file. The detail is the kind as a word. A section adds the path
+ * of its headings, and any other result adds the line the server gives
+ * of what it holds.
  */
 export function rowOf(result: Result): Row {
   const headings = result.symbol.split(" > ");
   const label = headings.at(-1) ?? result.symbol;
-  const detail =
-    headings.length > 1 ? headings.join(HEADING_MARK) : (result.summary ?? result.kind);
+  const more = headings.length > 1 ? headings.join(HEADING_MARK) : result.summary;
   return {
     label: `$(${iconFor(result.kind)}) ${label}`,
-    description: cutLeft(`${fileOf(result.path)}:${result.startLine}`, DESCRIPTION_CHARS),
-    detail,
+    description: linesOf(result),
+    detail: more === undefined || more === "" ? result.kind : `${result.kind} · ${more}`,
   };
 }
 
@@ -164,9 +161,12 @@ export function selectionSeed(text: string): string {
   return space > 0 ? cut.slice(0, space) : cut;
 }
 
-/** `path:line`, the way an editor and a terminal open a place. */
+/**
+ * `path:line`, the way an editor and a terminal open a place. A result
+ * with no lines has its path alone.
+ */
 export function locator(result: Result): string {
-  return `${result.path}:${result.startLine}`;
+  return result.startLine === undefined ? result.path : `${result.path}:${result.startLine}`;
 }
 
 /**
@@ -176,5 +176,8 @@ export function locator(result: Result): string {
  */
 export function chatDraft(result: Result): string {
   const name = result.symbol.split(" > ").at(-1) ?? result.symbol;
-  return `About ${name} in ${result.path}:${result.startLine}-${result.endLine}: `;
+  if (result.startLine === undefined) {
+    return `About ${name} in ${result.path}${result.place ? ` (${result.place})` : ""}: `;
+  }
+  return `About ${name} in ${result.path}:${result.startLine}-${result.endLine ?? result.startLine}: `;
 }

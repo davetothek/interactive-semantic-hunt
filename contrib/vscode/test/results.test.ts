@@ -1,8 +1,11 @@
 import * as assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { sourceLabel } from "../src/chat";
+
 import {
   iconFor,
+  lineSpan,
   noteOnce,
   parseEntry,
   parseResult,
@@ -99,8 +102,20 @@ test("an entry with an empty summary or no score still reads", () => {
   assert.equal(result?.score, 0);
 });
 
-test("an entry with no lines, or that is no entry, is not a result", () => {
-  assert.equal(parseEntry({ ...ENTRY, location: { kind: "page", start: 1, end: 2 } }), undefined);
+test("an entry with a page, a slide, a section, or cells gives the place, and no line", () => {
+  const read = (location: unknown) => parseEntry({ ...ENTRY, location });
+  assert.equal(read({ kind: "page", start: 3, end: 3 })?.place, "page 3");
+  assert.equal(read({ kind: "page", start: 3, end: 5 })?.place, "pages 3–5");
+  assert.equal(read({ kind: "slide", start: 2, end: 2 })?.place, "slide 2");
+  assert.equal(read({ kind: "section", number: "1.2", title: "Gate" })?.place, "section 1.2");
+  assert.equal(read({ kind: "cells", sheet: "Data", cells: "A2:F40" })?.place, "Data!A2:F40");
+  assert.equal(read({ kind: "page", start: 3, end: 3 })?.startLine, undefined);
+});
+
+test("an entry with no place to show, or that is no entry, is not a result", () => {
+  assert.equal(parseEntry({ ...ENTRY, location: { kind: "page" } }), undefined);
+  assert.equal(parseEntry({ ...ENTRY, location: { kind: "unit", start: 1 } }), undefined);
+  assert.equal(parseEntry({ ...ENTRY, location: { kind: "lines", start: 1 } }), undefined);
   assert.equal(parseEntry({ ...ENTRY, location: undefined }), undefined);
   assert.equal(parseEntry({ ...ENTRY, symbol: 3 }), undefined);
   assert.equal(parseEntry("[0.71] src/app.py:14-31  function  parse_config"), undefined);
@@ -122,4 +137,11 @@ test("the lines stand for the results when the server sends no entries", () => {
     ["other"],
   );
   assert.deepEqual(resultsOf({ lines: [], entries: [] }), []);
+});
+
+test("the picker and the Chat view read the lines of a place the same way", () => {
+  assert.equal(lineSpan(41, 118), "41–118");
+  assert.equal(lineSpan(7, 7), "7");
+  assert.equal(lineSpan(7), "7");
+  assert.equal(sourceLabel({ n: 1, path: "a.py", symbol: "", type: "", url: "", line: 41, end: 118 }), "a.py:41–118");
 });

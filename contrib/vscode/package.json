@@ -53,6 +53,16 @@
         "category": "ish"
       },
       {
+        "command": "ish.copyPlace",
+        "title": "Copy the place of the result",
+        "category": "ish"
+      },
+      {
+        "command": "ish.askQuery",
+        "title": "Ask the chat about the query",
+        "category": "ish"
+      },
+      {
         "command": "ish.indexMenu",
         "title": "Refresh the index or choose the side",
         "category": "ish"
@@ -98,7 +108,7 @@
       },
       {
         "command": "ish.chatSide",
-        "title": "Ask this tree or the server",
+        "title": "Choose where a search and a chat read",
         "category": "ish",
         "icon": "$(remote)"
       },
@@ -163,6 +173,16 @@
         "key": "ctrl+enter",
         "mac": "cmd+enter",
         "when": "inQuickOpen && ish.pickerOpen"
+      },
+      {
+        "command": "ish.copyPlace",
+        "key": "ctrl+y",
+        "when": "inQuickOpen && ish.pickerOpen"
+      },
+      {
+        "command": "ish.askQuery",
+        "key": "alt+enter",
+        "when": "inQuickOpen && ish.pickerOpen"
       }
     ],
     "configuration": {
@@ -216,12 +236,12 @@
             "remote"
           ],
           "enumDescriptions": [
-            "The index of this folder when there is one, the server when one is set, and both when both are.",
-            "The index of this folder only.",
+            "This machine when the folder has an index, and the server when one is set. A search reads both, and a chat reads one.",
+            "The index of this folder only, on this machine.",
             "The server that ISH_REMOTE or the user config names only."
           ],
           "default": "auto",
-          "description": "Where a search and a question go. With no index and no server, ish asks once a folder before it builds an index."
+          "description": "The side that a search and the Chat view read. With no index and no server, ish asks once a folder before it builds an index."
         },
         "ish.chat.show": {
           "type": "boolean",
@@ -238,6 +258,14 @@
         },
         {
           "command": "ish.openToSide",
+          "when": "false"
+        },
+        {
+          "command": "ish.copyPlace",
+          "when": "false"
+        },
+        {
+          "command": "ish.askQuery",
           "when": "false"
         },
         {

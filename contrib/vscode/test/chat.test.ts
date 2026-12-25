@@ -119,7 +119,7 @@ test("the heading that repeats the question is left out", () => {
 
 test("a source reads as its path and its lines", () => {
   const [code, slide] = parseReply(REPLY).cited;
-  assert.equal(sourceLabel(code), "src/boot.c:12-27");
+  assert.equal(sourceLabel(code), "src/boot.c:12–27");
   assert.equal(sourceLabel({ ...code, end: 12 }), "src/boot.c:12");
   assert.equal(sourceLabel(slide), "docs/plan.pptx");
 });
@@ -169,7 +169,7 @@ test("the turns show the question, the answer, and its sources", () => {
   assert.ok(
     html.includes(
       '<a class="row" href="#" data-turn="0" data-source="0"><span class="chip">1</span>' +
-        '<span class="row-name">arm_watchdog</span><span class="dim row-where">src/boot.c:12-27</span>',
+        '<span class="row-name">arm_watchdog</span><span class="dim row-where">src/boot.c:12–27</span>',
     ),
   );
   // A server that reports no steps and no footer gets none.
@@ -359,10 +359,16 @@ test("a reply of a server names the server that searched", () => {
 
 test("the view says where the next question goes", () => {
   // The side a person chose showed nowhere until the first answer came.
-  assert.equal(placeLine(undefined, "fw", "remote"), "a new chat asks the server");
-  assert.equal(placeLine(undefined, "fw", "local"), "a new chat asks this tree");
-  assert.ok(placeLine(undefined, "fw", "auto").includes("when the tree has no index"));
-  assert.equal(placeLine({ local: true }, "fw", "remote"), "this tree: fw");
+  assert.equal(placeLine(undefined, "fw", "remote"), "the next question goes to the server");
+  assert.equal(placeLine(undefined, "fw", "local"), "the next question goes to this machine");
+  assert.equal(
+    placeLine(undefined, "fw", "auto"),
+    "the next question goes to this machine or the server",
+  );
+  // A side that the view found names one side, also under `auto`.
+  assert.equal(placeLine(undefined, "fw", "auto", false), "the next question goes to the server");
+  assert.equal(placeLine(undefined, "fw", "auto", true), "the next question goes to this machine");
+  assert.equal(placeLine({ local: true }, "fw", "remote"), "this machine: fw");
   assert.equal(placeLine({ local: false }, "fw", "auto"), "the server");
   assert.equal(
     placeLine({ local: false, host: "docs.example.com" }, "fw", "auto"),

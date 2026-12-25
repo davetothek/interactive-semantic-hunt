@@ -10,7 +10,7 @@ resident server per workspace folder, started on the first search and
 reused after, so a query costs a round trip and no process start.
 Nothing here searches on its own. A question runs `ish ask`, the
 command line of the same package, or `ish remote ask` for a server.
-`ish.source` chooses this tree, a server, or both, as the
+`ish.source` chooses this machine, the server, or both, for the search and for the chat, as the
 [client guide](https://davetothek.github.io/interactive-semantic-hunt/clients/#this-tree-a-server-or-both)
 says.
 
@@ -47,25 +47,39 @@ Type to search. With text selected, `Ctrl+Alt+I` starts the search with
 that text, and `Search ish for the selection` in the context menu of
 the editor does the same.
 
-The results are grouped by folder, best match first. Each row shows
-the symbol, then the file and the line, and below them the first line
-of a docstring or a comment, or the path of the headings of a section.
-That line is the first line as the file writes it, the same text a
-search already returns. It comes from a file of this machine, so a
-result of a tree on a server shows its kind. The title names the side, the count, and the time of the search:
+The results are grouped by file, best match first. A separator names
+the file, cut from the left when the path is long, and a file takes the
+place of its best result. When the list holds this machine and the
+server, a separator of the server ends with `· server`. Each row shows
+the symbol after the icon of its kind, then the lines of the result,
+such as `41–118`, or one number for one line. A result of a page, a
+slide, a section, or a block of cells shows the place the server gives,
+such as `pages 3–4`, and no line. Below the row, the kind stands as a
+word, then the first line of a docstring or a comment, or the path of the
+headings of a section. That line comes from a file of this machine, so a
+result of a tree on a server shows its kind alone. The score stays out of
+the row. The title names the side, the count, and the time of the search:
 `ish: tree · this machine · 6 results · 38 ms`.
 
 Move the highlight and the chunk shows in the editor beside the
 picker, with its lines selected. Press Enter to open it for editing, or
 Escape to go back to where you were. An opened chunk is in the center,
-with the cursor at its first line, and its lines are marked for a
-moment. The buttons of a row:
+with the cursor at its first line. Its lines keep a mark until you open
+the next result, edit the file, or close it: a tint of the theme, and a
+bar in the gutter. The bar is orange for a result of this machine and
+teal for a result of the server. Only one mark exists in the window, so
+a source that the Chat view opens takes the mark from the chunk before
+it. When you switch to another tab and come back, the mark is there.
 
-| button | what it does |
-|---|---|
-| split | open the chunk to the side. `Ctrl+Enter` (`Cmd+Enter` on a Mac) does the same |
-| copy | copy `path:line`, the way an editor and a terminal open it |
-| chat | open the Chat view with a question about the chunk started |
+The keys of the picker, and the buttons of a row:
+
+| key | button | what it does |
+|---|---|---|
+| `Ctrl+Enter` (`Cmd+Enter` on a Mac) | split | open the chunk to the side |
+| `Ctrl+Y` | copy | copy `path:line`, the way an editor and a terminal open it |
+| `Alt+Enter` | | take the query to the Chat view as a question, with its filters, as `Alt+Enter` does in the window. A query of filters alone asks nothing |
+| | chat | open the Chat view with a question about the chunk started |
+| `Tab` | | finish a filter word |
 
 The status bar item on the right shows the index and the side:
 `ish · 12,431 chunks · this machine`, or `ish · embedding 312 of 488
@@ -77,7 +91,10 @@ than a minute, it shows `ish · server not answering`. It asks less
 often after each failure, at most every 5 minutes. A restart ends the
 watch of a refresh, so nothing calls the stopped server again. A click offers a refresh, a restart
 of the servers, and the choice of the side, which is the `ish.source`
-setting of the workspace.
+setting of the workspace. The same choice is in the menu of the chip of
+the Chat view and in `ish: Choose where a search and a chat read`. A
+change of the side, by any of them or in the settings, updates the picker
+title, the Chat view, and this item.
 
 Narrow without leaving the query line, with the same words every ish
 interface takes:
@@ -94,7 +111,11 @@ Press Tab to finish a filter word. `ty` becomes `type:`, `lang:cp`
 becomes `lang:cpp`, and a word with several answers grows as far as
 they agree and lists them at the head of the results, where Enter takes
 one. A QuickPick has no hook for a key inside its input, so Tab is
-bound only while this picker is open.
+bound only while this picker is open. The text box of the Chat view
+finishes a filter word the same way, with the same server call. When
+several values fit, they show in the list of the commands. Tab, Enter,
+or a click takes one, and Escape hides the list. Tab on a word that is no
+filter word moves the focus as a browser does.
 
 Run `ish: Ask a question` for an answer in place of a list. Type the
 question, and the answer opens as a Markdown document beside the
@@ -166,7 +187,11 @@ lists those of them that it runs, in the words of `ish chat`. An ish of
 
 The filters and the side show as chips above the text box. A click on
 the cross of a filter clears it, and a click on the side chooses where
-a new chat asks. The ish server runs `/retry`, `/model`, `/type`,
+Search and Chat read. The line above the box says where the next
+question goes, `this machine` or `the server`, before you send it. With
+`auto`, a chat reads this machine when the tree has an index, and the
+server otherwise. A question that would go to a server the line did not
+name waits, and the view asks you to send it again. The ish server runs `/retry`, `/model`, `/type`,
 `/label`, `/under`, `/more`, and the changed question of `/edit`, as
 `ish chat` does. The view runs `/new`, and puts the question of `/edit`
 in the text box. Each acts as it does in `ish chat`, so a command works
@@ -184,10 +209,11 @@ The buttons of the view title:
 | history | show a chat that ish kept of this tree, and go on with it. The buttons of a row pin a chat, unpin it, or delete it after a dialog asks. A pinned chat lists first. Pin and delete need an ish newer than 0.21.0 |
 | `+` | start a new chat. The chat you leave stays in the history |
 | `...` → Narrow the chat by type and label | narrow each question to the types and the labels you tick. The tree gives the values |
-| `...` → Ask this tree or the server | choose where a new chat asks: this tree, the server, or as the search does |
+| `...` → Choose where a search and a chat read | the side of Search and Chat: automatic, this machine, or the server. It writes `ish.source` |
 
-The filters and the side stay with the workspace. A chat stays with the
-tree and the side of its first question. The view holds the chats of
+The filters stay with the workspace. The side is the setting `ish.source`,
+for Search and for Chat. A chat stays with the tree and the side of its
+first question, so a change of the side starts a new chat. The view holds the chats of
 a window in memory, so a reload of the window forgets them. ish keeps
 each chat on this machine, as `ish chat` does, unless `keep_chats` is
 off, and the history opens a kept chat again. When the server
@@ -208,7 +234,7 @@ new one, and the view says so.
 | `ish: New chat` | leave the chat of the view, and start a new one |
 | `ish: Chats of this window` | show an earlier chat again |
 | `ish: Narrow the chat by type and label` | choose the filters of each question |
-| `ish: Ask this tree or the server` | choose where a new chat asks |
+| `ish: Choose where a search and a chat read` | choose the side of Search and Chat |
 | `ish: Ask ish about this` | put the selection in the text box of the Chat view, as a quote |
 | `ish: Search by meaning` | open the picker over the workspace folder of the file in view |
 | `ish: Search below this file's directory` | the same, with `under:` set to the file's directory |
@@ -238,7 +264,7 @@ time and the tokens of each answer.
 | `ish.preview` | `true` | show the highlighted chunk while the picker is open |
 | `ish.refreshOnSave` | `true` | refresh the index when a file in a searched folder is saved |
 | `ish.askCommand` | `ish` | the command that answers a question, and starts `ish remote mcp` |
-| `ish.source` | `auto` | where a search and a question go: `auto`, `local`, or `remote` |
+| `ish.source` | `auto` | the side of a search and of the chat: `auto`, `local` (this machine), or `remote` (the server) |
 
 What is indexed, which backend embeds it, and how paths are sorted into
 `code`, `doc`, `test`, and `config` come from ish's own config file,
