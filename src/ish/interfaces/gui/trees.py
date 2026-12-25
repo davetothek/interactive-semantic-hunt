@@ -1365,7 +1365,7 @@ class TreesView:
         typed = (self.tree_path.value or "").strip()
         if typed:
             self.add_dialog.close()
-            await self.home.open_tree(Path(typed).expanduser())
+            await self.home.open_tree(Path(typed))
 
     @anchored
     async def browse(self) -> None:

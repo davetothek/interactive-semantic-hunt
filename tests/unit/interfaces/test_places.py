@@ -20,6 +20,7 @@ from ish.interfaces.places import (
     Carried,
     Kept,
     Known,
+    NoFolder,
     Opened,
     Place,
     Places,
@@ -152,6 +153,8 @@ class TestTheWords:
 
     def test_a_typed_path_is_made_whole(self, monkeypatch, tmp_path: Path) -> None:
         monkeypatch.setenv("HOME", str(tmp_path))
+        for name in ("app", "lib"):
+            (tmp_path / name).mkdir()
         assert places.tree_at("~/app/../lib").path == (tmp_path / "lib").resolve()
 
     def test_the_home_directory_is_written_short(self, monkeypatch) -> None:
@@ -159,6 +162,57 @@ class TestTheWords:
         assert places.short_path(Path("/home/me")) == "~"
         assert places.short_path(Path("/home/me/src")) == "~/src"
         assert places.short_path(Path("/srv")) == "/srv"
+
+    def test_a_user_with_no_home_sees_the_whole_path(self, monkeypatch) -> None:
+        def none() -> Path:
+            raise RuntimeError("Could not determine home directory.")
+
+        monkeypatch.setattr(Path, "home", none)
+        assert places.short_path(Path("/srv/app")) == "/srv/app"
+
+
+class TestAPathThatNamesNoFolder:
+    """Each typed path ends in one line, and never in an error of Python."""
+
+    @pytest.mark.parametrize(
+        ("typed", "told"),
+        [
+            ("~no-such-user/x", "Cannot read ~no-such-user/x: "),
+            ("/srv/a\0b", "Cannot read /srv/ab: "),
+            ("/srv/no-such-folder", "/srv/no-such-folder is no folder."),
+            (__file__, "test_places.py is no folder."),
+            (f"{__file__}/x", "test_places.py/x is no folder."),
+        ],
+    )
+    def test_it_says_so_in_one_line(self, typed: str, told: str) -> None:
+        with pytest.raises(NoFolder) as refused:
+            places.tree_at(typed)
+        assert told in str(refused.value)
+        assert str(refused.value).endswith(".")
+        assert not str(refused.value).endswith("..")
+
+    def test_a_long_paste_is_cut(self) -> None:
+        with pytest.raises(NoFolder) as refused:
+            places.tree_at("/" + "x" * 9000)
+        assert "File name too long" in str(refused.value)
+        assert len(str(refused.value)) < 300
+
+    def test_a_link_that_leads_to_itself(self, tmp_path: Path) -> None:
+        loop = tmp_path / "loop"
+        loop.symlink_to(loop)
+        with pytest.raises(NoFolder, match=r"^Cannot read .*loop: "):
+            places.tree_at(str(loop))
+
+    def test_a_folder_with_no_permission(self, monkeypatch, tmp_path: Path) -> None:
+        monkeypatch.setattr(places.os, "access", lambda _path, _mode: False)
+        with pytest.raises(NoFolder, match=r"^Cannot read .*: Permission denied\.$"):
+            places.tree_at(str(tmp_path))
+
+    def test_no_character_of_the_path_reaches_the_terminal(self) -> None:
+        with pytest.raises(NoFolder) as refused:
+            places.tree_at("/srv/go\x1b[31mne\nx")
+        assert "\x1b" not in str(refused.value)
+        assert "\n" not in str(refused.value)
 
 
 class TestWhyNot:

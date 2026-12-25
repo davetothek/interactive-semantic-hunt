@@ -1977,6 +1977,19 @@ class TestTheLineChatGoesToAnotherPlace:
         assert _chat(Session(), "/tree", "/server") == 0
         assert capsys.readouterr().err.count(ONE_PLACE) == 2
 
+    @pytest.mark.parametrize(
+        "typed", ["~no-such-user/x", "/srv/a\0b", "/" + "x" * 5000]
+    )
+    def test_a_path_that_does_not_resolve_leaves_the_line_chat(
+        self, tmp_path, capsys, typed
+    ) -> None:
+        """The error of such a path ended the chat."""
+        walk = Walk(tmp_path)
+        walk.run(f"/tree {typed}", "why")
+        assert "Cannot read " in capsys.readouterr().err
+        assert [asked[0] for asked in walk.start.asked] == ["why"]
+        assert len(walk.opened) == 1
+
     def test_the_open_tree_and_a_folder_that_is_gone_open_nothing(
         self, tmp_path, capsys
     ) -> None:

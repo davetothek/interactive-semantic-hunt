@@ -59,6 +59,8 @@ from ish.interfaces.icons import ICON
 from ish.interfaces.places import (
     PLACE_CELLS,
     RECENT_TREES,
+    NoFolder,
+    folder_at,
     needs_login,
     short_path,
 )
@@ -993,9 +995,10 @@ class Window:
         # The click came from an element that the switch deletes, such as
         # a row of Trees. Run in the slot of the anchor, which stays.
         with self.anchor:
-            tree = tree.resolve()
-            if not tree.is_dir():
-                ui.notify(f"{tree} is no folder.", type="warning")
+            try:
+                tree = folder_at(tree)
+            except NoFolder as exc:
+                ui.notify(str(exc), type="warning")
                 return
             self._wanted = tree
             if tree != self.session.path:

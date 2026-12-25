@@ -8,7 +8,6 @@ marks its highlighted row with a bar, and a source shows in one preview.
 """
 
 import asyncio
-import os
 import subprocess
 import sys
 from collections.abc import Callable, Collection, Mapping, Sequence
@@ -38,10 +37,12 @@ from ish.interfaces.places import (
     Carried,
     Joinable,
     Kept,
+    NoFolder,
     Opened,
     Place,
     Places,
     Switch,
+    folder_at,
     why_not,
 )
 from ish.interfaces.plain import plain, plain_line
@@ -500,8 +501,11 @@ class Framed[R](App[R]):
         wait.
         """
         why = self.stays()
-        if not why and place.host is None and not os.path.isdir(place.path):
-            why = f"{plain_line(place.key)} is no folder."
+        if not why and place.host is None:
+            try:
+                folder_at(place.key)
+            except NoFolder as exc:
+                why = str(exc)
         if why:
             self.notify(why, severity="warning", markup=False)
             return False

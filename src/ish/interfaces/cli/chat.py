@@ -76,6 +76,7 @@ from ish.interfaces.places import (
     ONE_PLACE,
     Carried,
     Kept,
+    NoFolder,
     Place,
     Places,
     Switch,
@@ -835,7 +836,12 @@ def _change_place(
         if not places.remote:
             _say(NO_SERVER)
     elif word == "/tree":
-        return _go(loop, read, tree_at(value), places)
+        try:
+            place = tree_at(value)
+        except NoFolder as exc:
+            _say(str(exc))
+            return None
+        return _go(loop, read, place, places)
     elif not places.remote:
         _say(NO_SERVER)
     else:
@@ -853,9 +859,7 @@ def _go(
     nothing here.
     """
     here = places.place
-    if place.host is None and not place.path.is_dir():
-        _say(f"{plain_line(place.key)} is no folder.")
-        return None
+
     if place == here:
         _say(f"Reading {here.name}.")
         return None

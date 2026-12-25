@@ -13,9 +13,11 @@ the new place in the same process.
 This module imports no toolkit of a window or a terminal, and no adapter.
 """
 
+import errno
 import json
 import logging
 import os
+import stat
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -44,6 +46,9 @@ log = logging.getLogger(__name__)
 
 # What a list says of the side of the server.
 TEAM_SERVER = "Team server"
+
+# The width of a path in the line that refuses it. A paste can hold any text.
+REFUSED_CELLS = 200
 
 # What a list says of a tree whose folder does not exist.
 GONE = "Folder is gone"
@@ -85,7 +90,11 @@ def needs_login(exc: BaseException | str) -> bool:
 
 def short_path(path: Path) -> str:
     """Return *path* with the home directory written as ``~``."""
-    home = Path.home()
+    try:
+        home = Path.home()
+    except RuntimeError:
+        # A user with no home directory, such as the one of a container.
+        return str(path)
     if path == home or path.is_relative_to(home):
         return "~/" + str(path.relative_to(home)) if path != home else "~"
     return str(path)
@@ -136,9 +145,39 @@ def of(session: Placed) -> Place:
     return Place(session.place)
 
 
+class NoFolder(Exception):
+    """A path names no folder that this program can read. The text says why."""
+
+
+def folder_at(path: str | Path) -> Path:
+    """Return the folder at *path*, which can start with a ``~``, in full.
+
+    Raise ``NoFolder`` with one line for a person when there is none. A
+    typed path can hold anything, and a window must outlive each of them.
+    """
+    shown = cut_left(plain_line(str(path)), REFUSED_CELLS)
+    try:
+        folder = Path(path).expanduser().resolve()
+        found = os.stat(folder)
+    except (FileNotFoundError, NotADirectoryError) as exc:
+        raise NoFolder(f"{shown} is no folder.") from exc
+    except OSError as exc:
+        why = exc.strerror or exc
+        raise NoFolder(plain_line(f"Cannot read {shown}: {why}.")) from exc
+    except (RuntimeError, ValueError) as exc:
+        # A "~" of a user that this machine does not know, and a null character.
+        why = str(exc).rstrip(".")
+        raise NoFolder(plain_line(f"Cannot read {shown}: {why}.")) from exc
+    if not stat.S_ISDIR(found.st_mode):
+        raise NoFolder(f"{shown} is no folder.")
+    if not os.access(folder, os.R_OK | os.X_OK):
+        raise NoFolder(f"Cannot read {shown}: {os.strerror(errno.EACCES)}.")
+    return folder
+
+
 def tree_at(path: str) -> Place:
-    """Return the tree at *path*, as a person types it."""
-    return Place(str(Path(path).expanduser().resolve()))
+    """Return the tree at *path*, as a person types it, or raise ``NoFolder``."""
+    return Place(str(folder_at(path)))
 
 
 def arrival(place: Place, left: Place, *, kept: bool, list_with: str) -> str:

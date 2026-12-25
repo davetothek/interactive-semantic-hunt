@@ -133,6 +133,7 @@ from ish.interfaces.places import (
     Carried,
     Joinable,
     Kept,
+    NoFolder,
     Opened,
     Place,
     Places,
@@ -1232,7 +1233,12 @@ class ChatApp(Framed[Switch | None]):
         elif word == "/tree" and not value:
             self.action_places()
         elif word == "/tree":
-            return self.go(tree_at(value))
+            try:
+                place = tree_at(value)
+            except NoFolder as exc:
+                self.notify(str(exc), severity="warning", markup=False)
+                return False
+            return self.go(place)
         elif not self.places.remote:
             self.notify(NO_SERVER, severity="warning", markup=False)
         else:

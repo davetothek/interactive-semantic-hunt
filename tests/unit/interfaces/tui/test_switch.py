@@ -603,6 +603,24 @@ class TestAnotherTree:
 
         machine.run(act)
 
+    @pytest.mark.parametrize(
+        "typed", ["~no-such-user/x", "/srv/a\0b", "/" + "x" * 5000]
+    )
+    def test_a_path_that_does_not_resolve_keeps_the_chat(self, tmp_path, typed) -> None:
+        """The error of such a path ended the window with a traceback."""
+        machine = Machine(tmp_path)
+
+        async def act(app: Any, pilot: Any) -> None:
+            assert app.change_place("/tree", typed) is False
+            await pilot.pause()
+            assert told(app)[-1].startswith("Cannot read ")
+            await line(app, pilot, "why")
+            await _until(lambda: machine.trees["app"].asked)
+            app.exit()
+
+        machine.run(act)
+        assert machine.opened == []
+
     def test_the_last_of_two_choices_wins(self, tmp_path) -> None:
         machine = Machine(tmp_path)
         machine.gate.clear()

@@ -2586,6 +2586,17 @@ class TestChooseTree:
 
         simulate(FakeSession(), test, tmp_path, open_session=self.opener(made))
 
+    def test_a_typed_path_with_no_such_user_says_so(self, tmp_path: Path) -> None:
+        """The error of such a path went to the log, and Open did nothing."""
+
+        async def test(user: User, window: app.Window) -> None:
+            window.trees_view.tree_path.set_value("~no-such-user/x")
+            with user:
+                await window.trees_view._open_typed()
+            await user.should_see("Cannot read ~no-such-user/x")
+
+        simulate(FakeSession(), test, tmp_path)
+
     def test_what_is_no_folder_says_so(self, tmp_path: Path) -> None:
         made: list[Path] = []
 
