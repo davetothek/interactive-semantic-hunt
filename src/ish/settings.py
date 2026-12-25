@@ -69,6 +69,7 @@ for an error that tells the user to set it.
 """
 
 DEFAULT_EMBEDDER = "ollama"
+KEYMAPS = ("standard", "vim")
 DEFAULT_IGNORE = (".git", ".venv", "venv", "__pycache__")
 
 
@@ -112,6 +113,7 @@ INDEXED = "what enters the index"
 EMBEDDING = "embedding"
 STORAGE = "where the index lives"
 MAINTENANCE = "maintenance"
+KEYS = "keys (-i, ish chat)"
 PICKER = "interactive picker (-i)"
 WINDOW = "graphical interface (ish gui)"
 SERVER = "server over HTTP (ish mcp --http)"
@@ -127,6 +129,7 @@ SECTIONS = (
     EMBEDDING,
     STORAGE,
     MAINTENANCE,
+    KEYS,
     PICKER,
     WINDOW,
     AGENTS,
@@ -174,6 +177,7 @@ SECTION_COMMANDS: Mapping[str, tuple[str, ...]] = {
     EMBEDDING: _INDEXES,
     STORAGE: _INDEXES,
     MAINTENANCE: _INDEXES,
+    KEYS: ("pick", "chat", REMOTE_CHAT),
     PICKER: ("pick",),
     WINDOW: (),
     AGENTS: (),
@@ -750,16 +754,36 @@ class Settings:
             metavar="NAME",
         ),
     )
-    tui_keymap: str = field(
+    keymap: str = field(
         default="standard",
         metadata=_opt(
-            PICKER,
-            "Keys of the picker and the chat. standard moves with the arrows, "
-            "ctrl+n and ctrl+p, and ctrl+j and ctrl+k. vim adds a normal mode "
-            "on Esc, with j, k, gg, G, o, yy, and q.",
+            KEYS,
+            "Keys of every interface: the picker, the chat of the terminal, "
+            "and the GUI. standard keeps the field ready for typing. vim adds "
+            "a normal mode on Esc, with the keys of Vim to move and to edit.",
             tree=True,
-            choices=["standard", "vim"],
+            choices=list(KEYMAPS),
+        ),
+    )
+    tui_keymap: str = field(
+        default="",
+        metadata=_opt(
+            PICKER,
+            "Keys of the picker and the chat of the terminal, over keymap. "
+            "Empty takes keymap.",
+            tree=True,
+            choices=["", *KEYMAPS],
             commands=("pick", "chat", REMOTE_CHAT),
+        ),
+    )
+    gui_keymap: str = field(
+        default="",
+        metadata=_opt(
+            WINDOW,
+            "Keys of the question field of the GUI, over keymap. Empty takes keymap. "
+            "ish gui takes no flag: set it in a config file or ISH_GUI_KEYMAP.",
+            tree=True,
+            choices=["", *KEYMAPS],
         ),
     )
     tui_preview: bool = field(
@@ -1582,6 +1606,15 @@ def query_scope_names() -> tuple[str, ...]:
     make the next refresh prune whatever the call excluded.
     """
     return tuple(f.name for f in fields(Settings) if f.metadata.get("scope") == "query")
+
+
+def keymap_of(settings: Settings, interface: str) -> str:
+    """Return the keymap of *interface*, ``tui`` or ``gui``.
+
+    Its own option wins, and ``keymap`` decides while that one is empty.
+    """
+    own = {"tui": settings.tui_keymap, "gui": settings.gui_keymap}[interface]
+    return own or settings.keymap
 
 
 def option_value(name: str, value: Any) -> Any:

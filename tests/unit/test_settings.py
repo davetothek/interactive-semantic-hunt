@@ -22,6 +22,7 @@ from ish.settings import (
     Settings,
     _opt,
     find_project_config,
+    keymap_of,
     load_settings,
     option_names,
     project_configs,
@@ -1671,3 +1672,37 @@ class TestServersWithNames:
         with pytest.raises(ConfigError, match="has no URL") as refused:
             load_settings(start=tmp_path, environ={})
         assert str(path) in str(refused.value)
+
+
+class TestTheKeymapOfAnInterface:
+    """``keymap`` holds for every interface, and each one can take its own."""
+
+    @pytest.mark.parametrize(
+        ("options", "tui", "gui"),
+        [
+            ({}, "standard", "standard"),
+            ({"keymap": "vim"}, "vim", "vim"),
+            ({"tui_keymap": "vim"}, "vim", "standard"),
+            ({"tui_keymap": "standard"}, "standard", "standard"),
+            ({"gui_keymap": "vim"}, "standard", "vim"),
+            ({"keymap": "vim", "tui_keymap": "standard"}, "standard", "vim"),
+            ({"keymap": "vim", "gui_keymap": "standard"}, "vim", "standard"),
+            ({"keymap": "standard", "tui_keymap": "vim"}, "vim", "standard"),
+            ({"keymap": "vim", "tui_keymap": "", "gui_keymap": ""}, "vim", "vim"),
+        ],
+    )
+    def test_each_combination(self, options, tui: str, gui: str) -> None:
+        settings = Settings(**options)
+        assert (keymap_of(settings, "tui"), keymap_of(settings, "gui")) == (tui, gui)
+
+    def test_an_empty_variable_takes_keymap_again(self, tmp_path) -> None:
+        user_config_path().parent.mkdir(parents=True, exist_ok=True)
+        user_config_path().write_text('keymap = "vim"\ntui_keymap = "standard"\n')
+        kept = load_settings(start=tmp_path, environ={})
+        cleared = load_settings(start=tmp_path, environ={"ISH_TUI_KEYMAP": ""})
+        assert keymap_of(kept, "tui") == "standard"
+        assert keymap_of(cleared, "tui") == "vim"
+
+    def test_the_command_line_wins(self, tmp_path) -> None:
+        given = load_settings({"keymap": "vim"}, start=tmp_path, environ={})
+        assert keymap_of(given, "gui") == "vim"

@@ -25,7 +25,7 @@ from ish.interfaces.tui.frame import (
 )
 from ish.interfaces.tui.keymap import Modes
 from ish.interfaces.tui.screens import Choice, SettingsScreen
-from ish.settings import user_config_path
+from ish.settings import Settings, user_config_path
 from tests.unit.interfaces.tui.fakes import (
     FakeSession,
     Session,
@@ -37,7 +37,14 @@ from tests.unit.interfaces.tui.fakes import (
 )
 
 # The rows of the screen, in order.
-ROWS = ["tui_theme", "tui_keymap", "tui_kind_style", "tui_preview", "tui_group"]
+ROWS = [
+    "tui_theme",
+    "keymap",
+    "tui_keymap",
+    "tui_kind_style",
+    "tui_preview",
+    "tui_group",
+]
 
 
 def run(coro):
@@ -140,6 +147,7 @@ class TestTheSettingsScreen:
         assert shown == [
             "Theme ish-ink",
             "Keymap standard",
+            "Terminal keymap as Keymap says",
             "Kind column text",
             "Preview at start on",
             "Group at start auto",
@@ -184,7 +192,7 @@ class TestTheSettingsScreen:
                 return shown, app.modes.normal, app._exit
 
         shown, normal, ended = run(body())
-        assert written() == 'tui_keymap = "vim"\n'
+        assert written() == 'keymap = "vim"\n'
         assert shown == "Keymap vim"
         assert (normal, ended) == (True, False)
 
@@ -217,7 +225,7 @@ class TestTheSettingsScreen:
             async with app.run_test(size=(80, 24)) as pilot:
                 await _ready(app, pilot)
                 before = row_text(app, 0)
-                await change(app, pilot, 2, "right", "right")
+                await change(app, pilot, 3, "right", "right")
                 return before, row_text(app, 0)
 
         before, after = run(body())
@@ -231,10 +239,10 @@ class TestTheSettingsScreen:
         async def body():
             async with app.run_test(size=(80, 24)) as pilot:
                 await _ready(app, pilot)
-                await change(app, pilot, 3, "space")
+                await change(app, pilot, 4, "space")
                 await pilot.press("down", "left")
                 await pilot.pause()
-                return app.start_preview, app.start_group, rows(app)[3:]
+                return app.start_preview, app.start_group, rows(app)[4:]
 
         preview, group, shown = run(body())
         assert (preview, group) == (False, "flat")
@@ -245,16 +253,18 @@ class TestTheSettingsScreen:
         self, monkeypatch
     ) -> None:
         monkeypatch.setenv("ISH_TUI_KEYMAP", "standard")
-        app = IshApp(FakeSession(), Path("."))
+        # A real session reads the variable into its settings.
+        given = Settings(tui_keymap="standard")
+        app = IshApp(FakeSession(settings=given), Path("."))
 
         async def body():
             async with app.run_test(size=(80, 24)) as pilot:
                 await _ready(app, pilot)
-                await change(app, pilot, 1, "enter")
-                return rows(app)[1], app.modes.keymap, notices(app)
+                await change(app, pilot, 2, "enter")
+                return rows(app)[2], app.modes.keymap, notices(app)
 
         shown, keymap, said = run(body())
-        assert shown == "Keymap standard set by ISH_TUI_KEYMAP"
+        assert shown == "Terminal keymap standard set by ISH_TUI_KEYMAP"
         assert keymap == "standard"
         assert "ISH_TUI_KEYMAP sets tui_keymap, so nothing is written." in said
         assert written() == ""
@@ -273,7 +283,7 @@ class TestTheSettingsScreen:
         shown, keymap, said = run(body())
         assert shown == "Keymap standard"
         assert keymap == "standard"
-        assert any(n.startswith("Cannot write tui_keymap: ") for n in said)
+        assert any(n.startswith("Cannot write keymap: ") for n in said)
         assert written() == "this is = = not toml\n"
 
     @pytest.mark.parametrize("key", ["escape", "f2", "q"])
@@ -296,7 +306,7 @@ class TestTheSettingsScreen:
             async with app.run_test(size=(80, 30)) as pilot:
                 await ask(app, pilot, "why?", 1)
                 await change(app, pilot, 0, "enter")
-                await pilot.press("down", "enter", "down", "enter")
+                await pilot.press("down", "enter", "down", "down", "enter")
                 await pilot.press("escape")
                 await pilot.pause()
                 status = app.query_one("#status").render().plain
@@ -305,7 +315,7 @@ class TestTheSettingsScreen:
         vim, status = run(body())
         assert vim
         assert "-- INSERT --" in status
-        assert 'tui_keymap = "vim"' in written()
+        assert 'keymap = "vim"' in written()
         assert 'tui_kind_style = "nerd"' in written()
 
 

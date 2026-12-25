@@ -12,7 +12,7 @@ import subprocess
 import sys
 from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import AbstractContextManager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -67,7 +67,7 @@ from ish.interfaces.tui.theme import (
 )
 from ish.interfaces.vocabulary import Shared, shared_help, side_words
 from ish.interfaces.worker import DaemonWorker, in_thread
-from ish.settings import Settings, set_above_the_user
+from ish.settings import Settings, keymap_of, set_above_the_user
 
 # The width at which the panes of a window stand side by side. A
 # narrower terminal shows them one above the other.
@@ -483,7 +483,9 @@ class Framed[R](App[R]):
         super().__init__()
         register_themes(self)
         self._settings = settings
-        self.modes = Modes(settings.tui_keymap)
+        # The settings that hold the keymap options, which F2 changes.
+        self._keymaps = settings
+        self.modes = Modes(keymap_of(settings, "tui"))
         self.modes.normal = carried.normal and self.modes.vim
         self.kind_style = settings.tui_kind_style
         # The two options of the start. The window reads them as it
@@ -956,7 +958,13 @@ class Framed[R](App[R]):
 
         rows = [
             ("tui_theme", "Theme", tuple(sorted(self.available_themes)), self.theme),
-            ("tui_keymap", "Keymap", KEYMAPS, self.modes.keymap),
+            ("keymap", "Keymap", KEYMAPS, self._keymaps.keymap),
+            (
+                "tui_keymap",
+                "Terminal keymap",
+                ("", *KEYMAPS),
+                self._keymaps.tui_keymap,
+            ),
             ("tui_kind_style", "Kind column", KIND_STYLES, self.kind_style),
             ("tui_preview", "Preview at start", (True, False), self.start_preview),
             ("tui_group", "Group at start", GROUPS, self.start_group),
@@ -990,8 +998,9 @@ class Framed[R](App[R]):
             # The file holds it now, so the end of the window writes nothing.
             self._themes.first = value
             self.redraw_preview()
-        elif name == "tui_keymap":
-            self.modes.use(value)
+        elif name in ("keymap", "tui_keymap"):
+            self._keymaps = replace(self._keymaps, **{name: value})
+            self.modes.use(keymap_of(self._keymaps, "tui"))
             self.show_mode()
         elif name == "tui_kind_style":
             self.kind_style = value

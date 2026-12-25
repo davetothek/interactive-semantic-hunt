@@ -109,6 +109,12 @@ def test_both_sets_of_rules_answer_each_key_alike() -> None:
     keys = [*"hlwbe0^$xDCjkiaIAu", *"gGJKoyq?/]["]
     keys += [a + b for a in "dc" for b in "dcwbe$0x"]
     texts = ["", "a", "one two.three\n\n  four  \nfive_6 ", "\n", "a \U0001f680 b"]
+    # Marks, blank lines, and the characters that are blank to one language
+    # and not to the other.
+    texts += [
+        "e\u0301a \u0301b\n\n\n c",
+        "a\u001cb\u0085c\ufeffd\u00a0e\u2007f\n  \n",
+    ]
     cases = [
         {
             "name": f"{text!r} {cursor} {key}",
@@ -151,3 +157,254 @@ def test_a_sent_field_starts_with_nothing_to_take_back() -> None:
     state = Editing(normal=True, since=None, undo=(("a", 0),), pending="d")
     assert editing.sent(state) == Editing(normal=True, since=None)
     assert editing.sent(replace(state, normal=False)) == Editing()
+
+
+# A textarea and a document that hold only what ``editing_field.js`` reads.
+# ``press()`` dispatches one keydown, and ``fire()`` one event of the page.
+FAKE_PAGE = """
+const listeners = {};
+globalThis.window = globalThis;
+globalThis.document = {
+  addEventListener: (name, run) => { (listeners[name] ||= []).push(run); },
+  getElementById: () => null,
+};
+globalThis.setTimeout = (run) => run();
+const load = (path) => require("fs").readFileSync(path, "utf8");
+const [rules, glue] = process.argv.slice(1);
+const {ishEditing, ishField} = new Function(
+  load(rules) + load(glue) + "return {ishEditing, ishField};")();
+globalThis.ishField = ishField;
+const box = {dataset: {}, vim: true};
+const inputs = [];
+const field = {
+  tagName: "TEXTAREA", value: "one two", selectionStart: 7, selectionEnd: 7,
+  readOnly: false,
+  closest: (name) => (name === ".ish-vim" ? (box.vim ? box : null) : box),
+  setSelectionRange(from, to) { this.selectionStart = from; this.selectionEnd = to; },
+  dispatchEvent() {
+    inputs.push([this.value, this.selectionStart, this.selectionEnd]);
+  },
+};
+const fire = (name, more = {}) => {
+  let prevented = false;
+  const event = {target: field, preventDefault: () => { prevented = true; }, ...more};
+  for (const run of listeners[name] || []) run(event);
+  return prevented;
+};
+const keydown = (key, more = {}) => {
+  let prevented = false;
+  const {altGraph, ...rest} = more;
+  return {target: field, key, preventDefault: () => { prevented = true; },
+    getModifierState: (name) => name === "AltGraph" && !!altGraph,
+    get defaultPrevented() { return prevented; }, ...rest};
+};
+const actions = [];
+const press = (key, more = {}, listOpen = false) => {
+  const event = keydown(key, more);
+  const used = ishField.key(event, listOpen, (action) => actions.push(action));
+  return [used, event.defaultPrevented, field.value, field.selectionStart,
+    field.selectionEnd, box.dataset.ishMode || ""];
+};
+"""
+
+
+def in_a_page(script: str) -> dict:
+    """Run *script* after ``FAKE_PAGE`` in node, and return its ``out``."""
+    glue = RULES.parent / "editing_field.js"
+    program = (
+        FAKE_PAGE
+        + "const out = {};\n"
+        + script
+        + "\nprocess.stdout.write(JSON.stringify(out));"
+    )
+    done = subprocess.run(
+        [str(NODE), "-e", program, str(RULES), str(glue)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    return json.loads(done.stdout)
+
+
+@needs_node
+def test_a_textarea_reads_the_normal_mode() -> None:
+    found = in_a_page("""
+out.typing = press("x");
+out.pasteInInsert = fire("beforeinput");
+out.escOfAList = press("Escape", {}, true);
+out.esc = press("Escape");
+out.readOnly = field.readOnly;
+out.pasteInNormal = fire("beforeinput");
+out.move = press("b");
+out.cut = press("x");
+out.event = inputs.at(-1);
+out.backspace = press("Backspace");
+out.tab = press("Tab");
+out.shortcut = press("k", {ctrlKey: true});
+out.page = press("d", {ctrlKey: true});
+out.left = press("ArrowLeft");
+out.newLine = press("Enter", {shiftKey: true});
+out.ask = press("Enter");
+press("d");
+out.escOfAChord = press("Escape");
+ishField.sent(field);
+out.undoAfterSent = press("u");
+box.vim = false;
+out.standard = press("x");
+out.writable = field.readOnly;
+box.vim = true;
+out.again = press("x");
+out.actions = actions;
+""")
+    assert found == {
+        "typing": [False, False, "one two", 7, 7, ""],
+        "pasteInInsert": False,
+        "escOfAList": [False, False, "one two", 7, 7, ""],
+        "esc": [False, False, "one two", 6, 7, "normal"],
+        # No input method and no dead key writes into a read-only field.
+        "readOnly": True,
+        "pasteInNormal": True,
+        "move": [True, True, "one two", 4, 5, "normal"],
+        "cut": [True, True, "one wo", 4, 5, "normal"],
+        # The selection is the block cursor when the page reads the value.
+        "event": ["one wo", 4, 5],
+        "backspace": [True, True, "one wo", 4, 5, "normal"],
+        "tab": [False, False, "one wo", 4, 5, "normal"],
+        "shortcut": [False, False, "one wo", 4, 5, "normal"],
+        "page": [True, True, "one wo", 4, 5, "normal"],
+        "left": [True, True, "one wo", 3, 4, "normal"],
+        "newLine": [True, True, "one wo", 3, 4, "normal"],
+        "ask": [False, False, "one wo", 3, 4, "normal"],
+        "escOfAChord": [True, True, "one wo", 3, 4, "normal"],
+        "undoAfterSent": [True, True, "one wo", 3, 4, "normal"],
+        "standard": [False, False, "one wo", 3, 4, ""],
+        "writable": False,
+        "again": [False, False, "one wo", 3, 4, ""],
+        "actions": ["page(1)"],
+    }
+
+
+@needs_node
+def test_the_pending_key_ends_where_the_cursor_moves() -> None:
+    found = in_a_page("""
+const chorded = (between) => {
+  field.value = "one two";
+  field.setSelectionRange(0, 0);
+  press("Escape");
+  press("0");
+  press("d");
+  between();
+  return press("w")[2];
+};
+out.click = chorded(() => fire("mousedown", {target: {}}));
+out.focus = chorded(() => fire("focusout"));
+out.moved = chorded(() => field.setSelectionRange(2, 3));
+out.written = chorded(() => { field.value = "six ten"; });
+out.kept = chorded(() => {});
+""")
+    assert found == {
+        "click": "one two",
+        "focus": "one two",
+        "moved": "one two",
+        "written": "six ten",
+        "kept": "two",
+    }
+
+
+@needs_node
+def test_a_dead_key_types_nothing_and_gives_the_caret() -> None:
+    found = in_a_page("""
+field.value = "  one two";
+field.setSelectionRange(9, 9);
+press("Escape");
+const dead = (code, shiftKey, more = {}) => {
+  field.setSelectionRange(8, 9);
+  return press("Dead", {code, shiftKey, ...more});
+};
+out.nordic = dead("BracketRight", true);
+out.german = dead("Backquote", false, {isComposing: true, keyCode: 229});
+out.acute = dead("Equal", false);
+out.degree = dead("Backquote", true);
+field.setSelectionRange(8, 9);
+out.caret = press("^", {shiftKey: true});
+// AltGr+4 types $, and Windows reports AltGr as ctrl and alt together.
+field.setSelectionRange(2, 3);
+out.dollar = press("$", {ctrlKey: true, altKey: true, altGraph: true});
+out.shortcut = press("$", {ctrlKey: true, altKey: true});
+press("i");
+out.composing = press("Dead", {code: "BracketRight", shiftKey: true,
+  isComposing: true, keyCode: 229});
+out.imeKey = press("a", {isComposing: true, keyCode: 229});
+out.imeEsc = press("Escape", {isComposing: true, keyCode: 229});
+""")
+    assert found == {
+        "nordic": [True, True, "  one two", 2, 3, "normal"],
+        "german": [True, True, "  one two", 2, 3, "normal"],
+        "acute": [True, True, "  one two", 8, 9, "normal"],
+        "degree": [True, True, "  one two", 8, 9, "normal"],
+        "caret": [True, True, "  one two", 2, 3, "normal"],
+        "dollar": [True, True, "  one two", 8, 9, "normal"],
+        "shortcut": [False, False, "  one two", 8, 9, "normal"],
+        # The input method of the insert mode keeps its keys.
+        "composing": [False, False, "  one two", 8, 8, "insert"],
+        "imeKey": [False, False, "  one two", 8, 8, "insert"],
+        "imeEsc": [False, False, "  one two", 8, 8, "insert"],
+    }
+
+
+@needs_node
+def test_the_normal_mode_cuts_a_selection_and_undoes() -> None:
+    found = in_a_page("""
+press("Escape");
+const copied = [];
+const cut = () => fire("cut",
+  {clipboardData: {setData: (kind, text) => copied.push(text)}});
+out.enabled = fire("beforecut");
+out.block = [cut(), field.value];
+field.setSelectionRange(0, 4);
+out.selection = [cut(), field.value, field.selectionStart, field.selectionEnd];
+out.undo = press("z", {ctrlKey: true});
+out.meta = [press("x"), press("z", {metaKey: true})][1];
+out.redo = press("z", {ctrlKey: true, shiftKey: true});
+out.copied = copied;
+press("i");
+out.inserting = [fire("cut"), press("z", {ctrlKey: true})[0]];
+""")
+    assert found == {
+        "enabled": True,
+        "block": [True, "one two"],
+        "selection": [True, "two", 0, 1],
+        "undo": [True, True, "one two", 0, 1, "normal"],
+        "meta": [True, True, "one two", 0, 1, "normal"],
+        "redo": [False, False, "one two", 0, 1, "normal"],
+        "copied": ["one "],
+        "inserting": [False, False],
+    }
+
+
+@needs_node
+def test_a_text_that_the_page_wrote_starts_u_again() -> None:
+    found = in_a_page("""
+press("Escape");
+press("x");
+field.value = "a quote";
+ishField.refresh(field);
+out.undo = press("u")[2];
+press("A");
+box.vim = false;
+ishField.refresh(field);
+out.standard = [field.readOnly, box.dataset.ishMode || ""];
+""")
+    assert found == {"undo": "a quote", "standard": [False, ""]}
+
+
+@needs_node
+def test_the_block_cursor_covers_a_character_with_its_mark() -> None:
+    found = in_a_page("""
+field.value = "ae\\u0301";
+field.setSelectionRange(3, 3);
+press("Escape");
+out.block = [field.selectionStart, field.selectionEnd];
+""")
+    assert found == {"block": [1, 3]}

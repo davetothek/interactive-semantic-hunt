@@ -1193,6 +1193,50 @@ button.ish-cite:hover, .ish-cite.ish-on {{
 .ish-send-hint {{ flex: 0 1 auto; min-width: 0; }}
 @media (max-width: 1400px) {{ .ish-send-hint {{ display: none; }} }}
 .q-btn.ish-send {{ width: 36px; height: 36px; border-radius: 10px; }}
+/* The keymap vim: the mode above the question, the prompt before it, and
+   the keys below it. The normal mode draws its cursor as a selection of
+   one character, and on an empty field as a block at its start. */
+.ish-vim-modes, .ish-vim-keys {{ display: none; }}
+.ish-composer-box.ish-vim .ish-vim-modes {{
+  display: flex; max-width: 820px; justify-content: flex-end; padding: 0 4px 4px;
+  font-family: {CODE_FONT}; font-size: 12px;
+}}
+.ish-composer-box.ish-vim .ish-vim-keys {{
+  display: flex; max-width: 820px; gap: 16px; padding: 10px 4px 0;
+  color: var(--ish-muted); font-size: 12px;
+}}
+.ish-vim-keys b {{ font-family: {CODE_FONT}; color: var(--ish-primary); }}
+.ish-remote .ish-vim-keys b {{ color: var(--ish-secondary); }}
+.ish-composer-box.ish-vim .ish-send-hint {{ display: none; }}
+.ish-vim-modes .ish-vim-insert {{ color: var(--ish-muted); }}
+.ish-vim-modes .ish-vim-normal {{ color: var(--ish-warning); font-weight: 600; }}
+.ish-composer-box.ish-vim:not([data-ish-mode=normal]) .ish-vim-normal,
+.ish-composer-box.ish-vim[data-ish-mode=normal] .ish-vim-insert,
+.ish-composer-box.ish-vim[data-ish-mode=normal] .ish-slash {{ display: none; }}
+.ish-vim .ish-question::before {{
+  content: "❯"; align-self: flex-start; margin-right: 10px;
+  font-size: 15px; font-weight: 700; line-height: 40px;
+  color: var(--ish-primary-on-field);
+  margin-top: 9px;
+}}
+.ish-vim[data-ish-mode=normal] .ish-question::before {{ content: "❮"; }}
+.ish-remote .ish-vim .ish-question::before {{
+  color: var(--ish-secondary-on-field);
+}}
+.ish-vim[data-ish-mode=normal] textarea::selection {{
+  background: var(--ish-primary); color: var(--ish-field);
+}}
+.ish-vim[data-ish-mode=normal] textarea:placeholder-shown {{
+  caret-color: transparent;
+}}
+.ish-vim[data-ish-mode=normal]
+  .q-field__control-container:has(textarea:placeholder-shown)::before {{
+  content: ""; position: absolute; left: 0; top: 20px; width: 0.55em;
+  height: 20px; font-size: 15px; background: var(--ish-primary); opacity: 0.55;
+}}
+.ish-remote .ish-vim[data-ish-mode=normal] textarea::selection {{
+  background: var(--ish-secondary);
+}}
 /* The commands of a chat, over the question while it starts with "/". */
 .ish-slash {{
   max-width: 820px; max-height: 280px; overflow-y: auto; margin-bottom: 8px;

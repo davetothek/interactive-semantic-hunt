@@ -354,6 +354,13 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   each socket goes through `OwnWindowOnly` of
   `src/ish/interfaces/gui/guard.py`, because a page of another site in the
   browser reaches the loopback address too.
+- `keymap_of()` of `settings.py` alone resolves the keymap of an
+  interface from `keymap`, `tui_keymap`, and `gui_keymap`.
+- The browser edits the question of the keymap `vim`, through
+  `assets/editing_field.js`. The view gets an action, never a key.
+- A write of the question by the program goes through `write_field()` in
+  the TUI, and through `_write_question()` or `sent` in the window, so
+  `u` fits the text.
 - Test with NiceGUI's simulated user against a page. The GUI is not
   excluded from coverage.
 

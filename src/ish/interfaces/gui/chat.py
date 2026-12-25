@@ -42,7 +42,7 @@ import secrets
 import sys
 import time
 from collections.abc import Callable, Coroutine, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -107,6 +107,7 @@ from ish.interfaces.gui.home import (
 from ish.interfaces.gui.palette import COMMANDS as COMMAND_GROUP
 from ish.interfaces.gui.palette import OPEN_KEY, Action
 from ish.interfaces.gui.theme import CODE_CLASS, CODE_PANE
+from ish.interfaces.icons import ASSETS
 from ish.interfaces.places import needs_login
 from ish.interfaces.results import lines_of
 from ish.interfaces.vocabulary import (
@@ -117,6 +118,7 @@ from ish.interfaces.vocabulary import (
     side_words,
 )
 from ish.interfaces.worker import DaemonWorker
+from ish.settings import Settings, keymap_of
 
 log = logging.getLogger("ish.gui")
 
@@ -182,18 +184,33 @@ CHIP_SCRIPT = """(event) => {
 # whether the list of the commands shows at the moment of the key. While
 # it shows, the arrows move its mark, and Tab and Enter take the marked
 # line, with the text the field holds. Else Enter sends the question, and
-# Shift+Enter writes a new line. Esc closes the list, or cancels /edit. A
-# key that an input method composes is left alone.
+# Shift+Enter writes a new line. Esc closes the list, or cancels /edit.
+# Under the keymap vim, ``ishField`` takes the keys of the normal mode
+# first, scrolls the chat, and sends each other action of the window. A key
+# that an input method composes is left alone, apart from a dead key that
+# ``ishField`` takes in the normal mode.
 COMPOSER_KEYS_SCRIPT = """(event) => {
-  if (event.isComposing || event.keyCode === 229) return;
-  if (event.key === "Escape") {
-    emit({escape: true});
-    return;
-  }
-  const plain = !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey;
   const list = document.getElementById("LIST");
   const open = !!(list && list.offsetParent !== null
     && list.querySelector("[role=option]"));
+  const act = (action) => {
+    const chat = document.getElementById("CHAT");
+    const half = chat.clientHeight / 2;
+    const lines = {
+      "move(1)": 40, "move(-1)": -40, "page(1)": half, "page(-1)": -half,
+    };
+    if (action in lines) chat.scrollBy(0, lines[action]);
+    else if (action === "top") chat.scrollTop = 0;
+    else if (action === "bottom") chat.scrollTop = chat.scrollHeight;
+    else emit({vim: action});
+  };
+  if (window.ishField && ishField.key(event, open, act)) return;
+  if (event.isComposing || event.keyCode === 229) return;
+  if (event.key === "Escape") {
+    emit({escape: true, list: open});
+    return;
+  }
+  const plain = !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey;
   if (open && plain) {
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
@@ -210,6 +227,52 @@ COMPOSER_KEYS_SCRIPT = """(event) => {
   event.preventDefault();
   emit({send: true});
 }"""
+
+# The rules of the keys of Vim, and their use on a textarea.
+VIM_FILES = ("editing.js", "editing_field.js")
+
+# Run a function of ``ishField`` on the textarea of the question.
+FIELD_SCRIPT = """
+(() => {
+  const root = document.getElementById("ID");
+  const field = root && (root.matches("textarea")
+    ? root : root.querySelector("textarea"));
+  if (field && window.ishField) ishField.NAME(field);
+})();
+"""
+
+# The keys of each mode that the lines below the question name.
+VIM_HINTS = {
+    "insert": (("esc", "normal"), ("↵", "ask"), ("/", "commands")),
+    "normal": (
+        ("i a", "insert"),
+        ("w b", "word"),
+        ("cw", "change"),
+        ("dd", "clear"),
+        ("↵", "ask"),
+    ),
+}
+
+# The keys that ``?`` adds under the keymap vim.
+VIM_KEYS: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("Esc",), "the normal mode, from the question"),
+    (("i", "a", "I", "A"), "type at the cursor, after it, at the start or end"),
+    (("h", "l", "w", "b", "e"), "move by character or word"),
+    (("0", "^", "$"), "the start, the first word, or the end of the line"),
+    (("x", "D", "dd"), "delete a character, to the end, or the line"),
+    (("dw", "db", "de", "d$", "d0"), "delete a word, or to an end of the line"),
+    (("cw", "cb", "ce", "c$", "c0", "C", "cc"), "delete the same, and type"),
+    (("u",), "undo"),
+    (("j", "k"), "move a line, and scroll the chat from the first or last line"),
+    (("gg", "G"), "the start or the end of the chat"),
+    (("ctrl+d", "ctrl+u"), "scroll the chat half a page"),
+    (("J", "K"), "the next or the previous source"),
+    (("]f", "[f"), "the sources of the next or the previous answer"),
+    (("o",), "open the selected source"),
+    (("yy",), "copy the last answer"),
+)
+
+NO_ANSWER = "There is no answer yet. Ask a question first."
 
 # Show "Ask about this" below a text selected in an answer, and keep the
 # text, because a click on the button can clear the selection. A chip
@@ -787,6 +850,8 @@ class Shown:
     # The time the kept chat began, which tells a file that changed since.
     since: float = 0.0
     tokens: list[str] = field(default_factory=list)
+    # The reply as the store keeps it, which ``yy`` copies.
+    answer: str = ""
 
 
 class ChatView:
@@ -855,6 +920,10 @@ class ChatView:
         self._closed_for: str | None = None
         # The row of each kept chat as the list shows it, by the id of the chat.
         self._rows: dict[str, Any] = {}
+        # The settings that hold the keymap options, as the window has them.
+        self._keymaps = Settings()
+        # What opens the selected source, while the panel can open it.
+        self._open_selected: Callable[[], None] | None = None
 
     # ------------------------------------------------------------------
     # Layout
@@ -863,6 +932,8 @@ class ChatView:
     def build(self) -> None:
         """Add the widgets of the view to the page."""
         ui.add_body_html(QUOTE_SCRIPT)
+        for name in VIM_FILES:
+            ui.add_body_html(f"<script>{(ASSETS / name).read_text('utf-8')}</script>")
         for name, event in PANEL_EVENTS.items():
             key = PANEL_ACTIONS[name][1]
             ui.add_body_html(key_script(key, event, scope=".ish-chat-view"))
@@ -906,6 +977,8 @@ class ChatView:
         self.home.source_texts.clear()
         self.show_panel(CHATS, settings.gui_chat_list)
         self.show_panel(SOURCES, settings.gui_chat_sources)
+        self._keymaps = settings
+        self._show_keymap()
         self._show_head()
         self._show_sources()
         self._draw_chats()
@@ -1002,8 +1075,37 @@ class ChatView:
             self._tips[name] = ui.tooltip("")
         self._toggles[name] = button
 
+    def take_keymap(self, name: str, value: str) -> None:
+        """Use *value* of the keymap option *name* in the question."""
+        self._keymaps = replace(self._keymaps, **{name: value})
+        self._show_keymap()
+        self._on_field("refresh")
+
+    @property
+    def vim(self) -> bool:
+        """Return True while the question reads the keys of Vim."""
+        return keymap_of(self._keymaps, "gui") == "vim"
+
+    def _show_keymap(self) -> None:
+        if self.vim:
+            self.composer_box.classes(add="ish-vim")
+        else:
+            self.composer_box.classes(remove="ish-vim")
+
+    def _on_field(self, name: str) -> None:
+        """Run the function *name* of ``ishField`` on the question."""
+        self.question.client.run_javascript(
+            FIELD_SCRIPT.replace("ID", self.question.html_id).replace("NAME", name)
+        )
+
+    def _write_question(self, text: str) -> None:
+        """Put *text* in the question, and draw the cursor of Vim again."""
+        self.question.set_value(text)
+        if self.vim:
+            self._on_field("refresh")
+
     def _build_composer(self) -> None:
-        with ui.column().classes("w-full ish-composer-box"):
+        with ui.column().classes("w-full ish-composer-box") as self.composer_box:
             # The field names the marked line, so the list takes no focus.
             self.slash_list = (
                 ui.column()
@@ -1012,6 +1114,11 @@ class ChatView:
                 .mark("slash")
             )
             self.slash_list.set_visibility(False)
+            with ui.row().classes("w-full ish-vim-modes"):
+                for mode in VIM_HINTS:
+                    ui.label(f"-- {mode.upper()} --").classes(f"ish-vim-{mode}").mark(
+                        f"vim-{mode}"
+                    )
             with ui.column().classes("w-full gap-1 ish-composer"):
                 # The question is a combobox of the list of the commands.
                 self.question = (
@@ -1024,7 +1131,7 @@ class ChatView:
                         "role=combobox aria-autocomplete=list aria-expanded=false "
                         f"aria-controls={self.slash_list.html_id}"
                     )
-                    .classes("w-full")
+                    .classes("w-full ish-question")
                     .mark("question")
                 )
                 self.question.on(
@@ -1032,7 +1139,7 @@ class ChatView:
                     self._composer_key,
                     js_handler=COMPOSER_KEYS_SCRIPT.replace(
                         "LIST", self.slash_list.html_id
-                    ),
+                    ).replace("CHAT", self.messages.html_id),
                 )
                 self.question.on("keydown.ctrl.n.prevent", self.new_chat)
                 self.question.on("keydown.f1.prevent", self.show_keys)
@@ -1058,6 +1165,10 @@ class ChatView:
                     ui.button(icon="arrow_upward", on_click=self.ask).props(
                         'unelevated round dense aria-label="Send"'
                     ).classes("ish-send shrink-0").mark("send")
+            for mode, keys in VIM_HINTS.items():
+                with ui.row().classes(f"w-full ish-vim-keys ish-vim-{mode}"):
+                    for key, does in keys:
+                        ui.html(f"<b>{html.escape(key)}</b> {html.escape(does)}")
 
     def _build_sources(self) -> None:
         with (
@@ -1408,7 +1519,7 @@ class ChatView:
             text, self._slash, self._slash_mark, enter=enter, moved=self._slash_moved
         )
         if chosen != text:
-            self.question.set_value(chosen)
+            self._write_question(chosen)
         if send:
             self.show_slash("")
             return self.ask()
@@ -1435,7 +1546,7 @@ class ChatView:
         """
         key = dict(event.args) if isinstance(event.args, dict) else {}
         if key.get("escape"):
-            if self._slash:
+            if self._slash and key.get("list", True):
                 self.close_slash()
             else:
                 self.cancel_edit()
@@ -1446,7 +1557,52 @@ class ChatView:
             return self.pick_slash(text, enter=bool(key.get("enter")))
         elif key.get("send"):
             return self.ask()
+        elif "vim" in key:
+            self.vim_action(str(key["vim"]))
         return None
+
+    def vim_action(self, action: str) -> None:
+        """Run an action of the normal mode that the browser leaves to the view.
+
+        The browser scrolls the chat itself. ``q`` closes nothing.
+        """
+        if action in ("aside(1)", "aside(-1)"):
+            self._step_source(1 if action == "aside(1)" else -1)
+        elif action in ("file(1)", "file(-1)"):
+            self._step_answer(1 if action == "file(1)" else -1)
+        elif action == "open":
+            if self._open_selected is not None:
+                self._open_selected()
+        elif action == "copy":
+            self._copy_last()
+        elif action == "keys":
+            self.show_keys()
+
+    def _step_source(self, step: int) -> None:
+        """Select the source *step* on in the panel, or its first one."""
+        shown = self._turn(self.panel_turn) or (self.turns[-1] if self.turns else None)
+        if shown is None or not shown.sources:
+            return
+        at = 0
+        if self.selected is not None and self.panel_turn == shown.number:
+            at = max(0, min(len(shown.sources) - 1, self.selected + step))
+        self.select_source(shown.number, at)
+
+    def _step_answer(self, step: int) -> None:
+        """Select the first source of the next or the previous answer."""
+        listed = [turn for turn in self.turns if turn.sources]
+        if not listed:
+            return
+        shown = self._turn(self.panel_turn)
+        at = listed.index(shown) if shown in listed else len(listed) - 1
+        self.select_source(listed[max(0, min(len(listed) - 1, at + step))].number, 0)
+
+    def _copy_last(self) -> None:
+        answer = next((t.answer for t in reversed(self.turns) if t.answer), "")
+        if answer:
+            self.copy(answer)
+        else:
+            ui.notify(NO_ANSWER, type="warning")
 
     def _want_values(self, line: str) -> None:
         """Ask for the values that *line* needs, once for the side the window reads."""
@@ -1498,6 +1654,8 @@ class ChatView:
             self.cancel_edit()
             return
         self.question.set_value("")
+        if self.vim:
+            self._on_field("sent")
         editing, self.editing = self.editing, False
         conversation = self._conversation()
         word, value = command_of(line)
@@ -1552,7 +1710,7 @@ class ChatView:
         except LookupError as exc:
             ui.notify(str(exc))
             return
-        self.question.set_value(question)
+        self._write_question(question)
         self.editing = True
         ui.notify(EDITING)
 
@@ -1561,7 +1719,7 @@ class ChatView:
         if not self.editing:
             return
         self.editing = False
-        self.question.set_value("")
+        self._write_question("")
         ui.notify(EDIT_CANCELLED)
 
     async def steer(self, word: str, value: str) -> None:
@@ -1721,6 +1879,7 @@ class ChatView:
         reply.set_content(reply_html(answered.shown, self._chips_of(shown_turn)))
         with answer:
             self._actions(answered.markdown, answered.cited, answered.usage)
+        shown_turn.answer = answered.markdown
         self.follow()
         # The store keeps the title the rerank model wrote after the first
         # answer, which names the chat in place of its first question.
@@ -1899,6 +2058,7 @@ class ChatView:
         shown = self._turn(self.panel_turn) or (self.turns[-1] if self.turns else None)
         self.source_list.clear()
         self.source_preview = None
+        self._open_selected = None
         if shown is None:
             self.cited_count.set_visibility(False)
             self.read_count.set_visibility(False)
@@ -2007,6 +2167,7 @@ class ChatView:
             def read_it() -> None:
                 home.read_in_window(chunk)
 
+        self._open_selected = open_it
         self.source_preview = (
             ui.html(code)
             .classes(f"w-full ish-source-code {CODE_PANE}")
@@ -2088,7 +2249,7 @@ class ChatView:
             return
         asked = quoted(text)
         before = (self.question.value or "").rstrip()
-        self.question.set_value(f"{before}\n{asked}" if before else asked)
+        self._write_question(f"{before}\n{asked}" if before else asked)
         self.question.run_method("focus")
 
     # ------------------------------------------------------------------
@@ -2117,7 +2278,8 @@ class ChatView:
     def show_keys(self) -> None:
         """Show every key of the view in a dialog, which Esc closes."""
         keys_dialog(
-            KEYS, "F1 shows the keys. ? shows them while the question has no focus."
+            (*KEYS, *VIM_KEYS) if self.vim else KEYS,
+            "F1 shows the keys. ? shows them while the question has no focus.",
         )
 
     # ------------------------------------------------------------------
@@ -2161,6 +2323,7 @@ class ChatView:
             shown = self._add_turn(turn.question, sources, reply, [asked, answer])
             shown.kept = True
             shown.since = kept.started
+            shown.answer = turn.answer
             answered = without_sources(turn.answer)
             reply.set_content(reply_html(answered, self._chips_of(shown)))
             with answer:
@@ -2187,6 +2350,9 @@ class ChatView:
         self._chips = {}
         self.panel_turn, self.selected = None, None
         self._title = ""
+        # A draft stays, and u no longer reaches the chat before.
+        if self.vim:
+            self._on_field("refresh")
         self._show_sources()
         self._show_head()
         self._draw_chats()

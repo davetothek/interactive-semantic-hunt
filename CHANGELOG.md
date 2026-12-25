@@ -8,9 +8,19 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+
+- The option `keymap = "vim"` turns the keys of Vim on in the picker, the
+  chat of the terminal, and the window. `tui_keymap` and `gui_keymap`
+  override it for one interface. A config that sets `tui_keymap` acts as
+  before. F2 and Settings change these options.
+- With the keymap `vim`, the question of Chat in the window has a normal
+  mode on Esc. It moves and edits with the keys of Vim, scrolls the chat,
+  and selects the sources of an answer.
+
 ### Changed
 
-- Under `tui_keymap = "vim"`, the normal mode of the picker and the chat
+- With the keymap `vim`, the normal mode of the picker and the chat
   edits the query or the question: `h`, `l`, `w`, `b`, `e`, `0`, `^`,
   `$`, `x`, `D`, `C`, `dd`, `cc`, `d` and `c` with a motion, `I`, `A`, and
   `u`. Esc moves the cursor one character back, as in Vim.

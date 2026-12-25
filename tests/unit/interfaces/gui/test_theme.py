@@ -277,6 +277,12 @@ ACCENT_RULES: dict[str, tuple[tuple[str, ...], float]] = {
         ("secondary_tint",),
         TEXT,
     ),
+    # The keys of each mode of Vim below the question, on the pane of the
+    # chat, and the prompt before the question, in its field.
+    ".ish-vim-keys b": (("panel",), TEXT),
+    ".ish-remote .ish-vim-keys b": (("panel",), TEXT),
+    ".ish-vim .ish-question::before": (("field",), TEXT),
+    ".ish-remote .ish-vim .ish-question::before": (("field",), TEXT),
 }
 
 # A color property in an accent, or in a role of a text on a highlight,

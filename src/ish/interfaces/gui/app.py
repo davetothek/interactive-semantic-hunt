@@ -1672,6 +1672,10 @@ class Window:
         """Show or hide the side panel of Chat that option *name* keeps."""
         self.chat_view.show_panel(name, shown)
 
+    def show_keymap(self, name: str, value: str) -> None:
+        """Use *value* of the keymap option *name* in the question of Chat."""
+        self.chat_view.take_keymap(name, value)
+
     async def ask_in_chat(self, question: str) -> None:
         """Show Chat, and ask *question* there, as a question.
 

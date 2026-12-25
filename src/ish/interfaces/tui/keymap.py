@@ -16,6 +16,7 @@ from dataclasses import replace
 
 from ish.interfaces import editing
 from ish.interfaces.editing import NORMAL, Editing, Step
+from ish.settings import KEYMAPS
 
 __all__ = [
     "INSERT_GLYPH",
@@ -29,7 +30,6 @@ __all__ = [
 
 STANDARD = "standard"
 VIM = "vim"
-KEYMAPS = (STANDARD, VIM)
 
 # The prompt of the field in each mode. The normal mode points back.
 INSERT_GLYPH = "❯"

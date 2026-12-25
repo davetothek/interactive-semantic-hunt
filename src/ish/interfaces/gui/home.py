@@ -237,6 +237,10 @@ class Home(Protocol):
         """Show or hide the side panel of Chat that option *name* keeps."""
         ...
 
+    def show_keymap(self, name: str, value: str) -> None:
+        """Use *value* of the keymap option *name* in the question of Chat."""
+        ...
+
     async def ask_in_chat(self, question: str) -> None:
         """Show Chat, and ask *question* there, as if it was typed."""
         ...
